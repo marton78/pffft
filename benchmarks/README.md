@@ -55,6 +55,7 @@ python3 benchmarks/run.py --target ios --fftw -o ios.csv
 python3 benchmarks/run.py -- --sizes 1024,4096 --prec f32 --trials 3   # after --: bench_fft options
 python3 benchmarks/compare.py master .                   # the working tree against master
 python3 benchmarks/compare.py c14802c master --target android -o cmp.csv
+python3 benchmarks/compare.py master master --cmake B="-T ClangCL"  # Windows: clang-cl vs MSVC
 python3 benchmarks/compare_many.py master a=HEAD~2 b=HEAD~1 c=HEAD --sizes 32,64,1024 -o many.csv
 python3 benchmarks/compare_many.py base=HEAD s8m=HEAD --tune s8m=split=8m --sizes 1048576  # a tuning
 python3 benchmarks/tune.py                               # the best thresholds for this CPU
@@ -83,6 +84,9 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   difference too: a cycle difference without one is layout or a stall.
   Under the tables, the losses: every case where B is 2% or more slower
   (`--loss`), with its range, as the Losses section of a PR lists them.
+  `--cmake A="ARGS"` (B, or `*` for both) builds a side with more CMake
+  arguments: two compilers, e.g. `--cmake B="-T ClangCL"` for clang-cl
+  against MSVC; `accuracy.py` takes the same option.
   `--fftw` adds FFTW as a reference. `compare.py X X` shows the noise floor.
   `-o` saves the measurements of all launches as one CSV, for plot.py;
   `--report FILE` prints the tables of such a CSV again.

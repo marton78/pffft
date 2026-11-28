@@ -91,7 +91,11 @@ runners for most changes. Which check a change needs:
   Mac, SSE/AVX/FMA on the same Mac under Rosetta (configure with
   `-DCMAKE_OSX_ARCHITECTURES=x86_64` and run with `ROSETTA_ADVERTISE_AVX=1`;
   accuracy needs no timing). Add one gcc run (an x86 or Arm Linux runner),
-  as gcc contracts `a*b+c` into FMA by default where clang and MSVC do not.
+  as gcc's code differs most from clang's (pffft builds with -std=c99, where
+  gcc does not contract `a*b+c`, but for RISC-V, where CMake sets
+  -ffp-contract=fast; clang and clang-cl fuse within one expression, MSVC
+  does not). On Windows, `accuracy.py master . --cmake B="-T ClangCL"`
+  checks clang-cl against MSVC.
   The phones run the same NEON code with the same compiler: not needed.
 - **Twiddles or anything in the setup:** the full run in both precisions;
   they affect every length.
@@ -162,13 +166,22 @@ lands on one of several CPUs:
 | Label | CPUs (how often) |
 |---|---|
 | ubuntu-26.04 | Xeon 6975P-C (about 1 run in 30), Xeon Platinum 8573C, EPYC 9V45, 9V74, 7763 |
-| windows-2025 | EPYC 7763, 9V74, Xeon Platinum 8573C, 8370C, 6973P-C (MSVC) |
+| windows-2025 | EPYC 7763, 9V74, 9V45, Xeon Platinum 8573C, 8370C, 6973P-C (MSVC; clang-cl with `--cmake 'LABEL=-T ClangCL'`) |
 | macos-26-intel | Core i7-8700B |
 | ubuntu-26.04-arm | Neoverse N2 |
-| windows-11-arm | Cobalt 100 (MSVC) |
+| windows-11-arm | Cobalt 100, now and then Cobalt 200 (MSVC; clang-cl likewise) |
 
-Only the Linux runners count cycles (perf); the others are timed in ns, and
-the VMs are shared, so expect noise and repeat a loss before working on it.
+Only the Linux runners count cycles (perf), and not every Linux VM (the EPYC
+7763 came up without a counter); the others are timed in ns, and the VMs are
+shared, so expect noise and repeat a loss before working on it. A runner can
+be noisy for a whole job (a Xeon 8573C once moved by 10% between rounds of
+one job): trust a narrow band only next to an A/A of the same job.
+
+- **clang-cl** (Visual Studio's `-T ClangCL`, clang 22 with lld-link)
+  generates faster code for pffft than MSVC, on average (README). Measure it as a label of
+  its own: `compare.py A B --cmake B="-T ClangCL"`, `compare_many.py
+  msvc=HEAD cl=HEAD --cmake 'cl=-T ClangCL'`, and `--pads` work with it.
+  clang-cl 22.1 for ARM64 crashes with `-falign-loops`.
 
 - **Use every landing once.** `benchmarks/ci_dispatch.py TABLE.json OUT`
   dispatches the workflow until every CPU of the table has done its entry:
