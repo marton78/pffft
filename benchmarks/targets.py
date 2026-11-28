@@ -31,8 +31,10 @@ where serial and udid are None when the spec names none.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -167,6 +169,26 @@ def export_rev(rev: str):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     return commit, dst
+
+
+def cmake_options(specs, labels) -> dict:
+    """--cmake LABEL=ARGS (repeatable; * for every label) as {label: [args]}.
+    Raises Error on a malformed spec or an unknown label."""
+    out = {label: [] for label in labels}
+    for spec in specs:
+        label, sep, extra = spec.partition("=")
+        if not sep or (label != "*" and label not in out):
+            raise Error(f"--cmake: expected LABEL=ARGS with LABEL one of {', '.join(labels)} or *, got '{spec}'")
+        for l in (labels if label == "*" else [label]):
+            out[l] += shlex.split(extra)
+    return out
+
+
+def variant_name(args, kind: str = "") -> str:
+    """The name of the build directory of a library built with args added:
+    kind (e.g. split), and a hash of args."""
+    h = hashlib.sha1(" ".join(args).encode()).hexdigest()[:10] if args else ""
+    return "-".join(x for x in (kind, h) if x)
 
 
 def build_dir(target: str, kind: str, src: Path) -> Path:

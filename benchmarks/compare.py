@@ -3,7 +3,7 @@
 
     python3 benchmarks/compare.py REV_A REV_B [--target T] [--sizes LIST] [--prec LIST]
                              [--xform LIST] [--launches 3] [--trials 2] [--fftw] [--loss 2]
-                             [-o FILE]
+                             [--cmake A|B|*=ARGS ...] [-o FILE]
     python3 benchmarks/compare.py --report FILE [--loss 2]
 
 A revision is anything git rev-parse understands, or '.' for the working tree.
@@ -20,6 +20,9 @@ without one is layout or a stall. Under the tables come the losses: the
 cases where B is slower by --loss percent or more (default 2), as a PR's
 Losses section lists them. -o saves the measurements of all launches as one
 CSV, for plot.py; --report FILE prints the tables of such a CSV again.
+--cmake A="ARGS" builds A's library with these CMake arguments added (B, or
+* for both, likewise): e.g. two compilers, --cmake B="-T ClangCL" for
+clang-cl against MSVC on Windows.
 """
 from __future__ import annotations
 
@@ -45,6 +48,8 @@ def main() -> None:
     ap.add_argument("rev_b", metavar="REV_B", nargs="?", help="the same; B vs A > 0 means B is faster")
     ap.add_argument("--report", metavar="FILE", type=Path,
                     help="print the tables of a CSV that compare.py -o saved, instead of measuring")
+    ap.add_argument("--cmake", action="append", default=[], metavar="A|B|*=ARGS",
+                    help="CMake arguments for the library of A, of B, or of both with * (repeatable)")
     ap.add_argument("--loss", type=float, default=2.0, metavar="PCT",
                     help="list the cases where B is slower by PCT %% or more, under the tables (default: 2)")
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
@@ -61,6 +66,10 @@ def main() -> None:
         return
     if not args.rev_b:
         ap.error("give two revisions, or --report FILE")
+    try:  # before anything is built
+        cmake = targets.cmake_options(args.cmake, ["A", "B"])
+    except targets.Error as e:
+        ap.error(str(e))
     if args.launches < 1:
         ap.error("--launches must be at least 1")
     if args.o and not os.access(args.o.parent, os.W_OK):  # fail now, not after measuring
@@ -69,7 +78,8 @@ def main() -> None:
     target = targets.make_target(args.target)
     (commit_a, src_a), (commit_b, src_b) = targets.export_rev(args.rev_a), targets.export_rev(args.rev_b)
     harness = target.build_harness(targets.REPO, fftw=args.fftw)
-    libs = {"A": target.build_lib(src_a, "A"), "B": target.build_lib(src_b, "B")}
+    libs = {"A": target.build_lib(src_a, "A", cmake["A"], targets.variant_name(cmake["A"])),
+            "B": target.build_lib(src_b, "B", cmake["B"], targets.variant_name(cmake["B"]))}
     if libs["B"] == libs["A"]:
         # a copy, so that the process loads the code twice, as for two revisions
         libs["B"] = libs["A"].with_name("copy-" + libs["A"].name)
@@ -89,11 +99,14 @@ def main() -> None:
     if args.o:
         meta.update(trials=args.launches * args.trials, launches=args.launches,
                     A=f"{args.rev_a} ({commit_a[:10]})", B=f"{args.rev_b} ({commit_b[:10]})")
+        if args.cmake:
+            meta.update(cmake=" ; ".join(args.cmake))
         results.write_csv(args.o, meta, rows)
 
     for label, rev, commit in (("A", args.rev_a, commit_a), ("B", args.rev_b, commit_b)):
-        print(f"{label} = {rev} ({'working tree' if commit == '.' else commit})")
-    if commit_a == commit_b:
+        extra = f", CMake {' '.join(cmake[label])}" if cmake[label] else ""
+        print(f"{label} = {rev} ({'working tree' if commit == '.' else commit}{extra})")
+    if commit_a == commit_b and cmake["A"] == cmake["B"]:
         print("A and B are the same code: the differences show the noise floor")
     print(f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}")
     print(f"pffft_transform_ordered, B vs A: median and range over {args.launches} launches "
@@ -111,7 +124,8 @@ def saved_report(path: Path, loss: float) -> str:
     engines = ["pffft@A", "pffft@B"] + [e for e in present if e not in ("pffft@A", "pffft@B")]
     trials = meta.get("trials", "?")
     launches = meta.get("launches", "?")
-    head = [f"A = {meta.get('A', '?')}", f"B = {meta.get('B', '?')}",
+    cmake = f", CMake: {meta['cmake']}" if meta.get("cmake") else ""
+    head = [f"A = {meta.get('A', '?')}", f"B = {meta.get('B', '?')}{cmake}",
             f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}",
             f"pffft_transform_ordered, B vs A: median and range over {trials} trials "
             f"({launches} launches); positive: B is faster", ""]

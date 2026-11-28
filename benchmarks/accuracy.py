@@ -2,7 +2,8 @@
 """The accuracy gate: pffft at two revisions against an exact FFT, on the same inputs.
 
     python3 benchmarks/accuracy.py REV_A REV_B [--bits] [--target T] [--sizes LIST] [--max N]
-                              [--seeds 4] [--prec LIST] [--xform LIST] [-o FILE]
+                              [--seeds 4] [--prec LIST] [--xform LIST] [--cmake A|B|*=ARGS ...]
+                              [-o FILE]
 
 A revision is anything git rev-parse understands, or '.' for the working tree.
 Each is built twice as a shared library: as configured by default, and as the
@@ -30,6 +31,10 @@ double-double FFT (error about 1e-31), forward on a random signal and
 backward on a random spectrum. The round trip is shown, not judged: errors of
 the twiddles largely cancel in it. docs/accuracy.md has the calibration
 of the tolerances.
+
+--cmake A="ARGS" builds A's libraries with these CMake arguments added (B,
+or * for both, likewise): e.g. --cmake B="-T ClangCL" checks clang-cl's
+build against MSVC's on Windows.
 """
 from __future__ import annotations
 
@@ -77,19 +82,27 @@ def main() -> None:
     ap.add_argument("--bits", action="store_true",
                     help="B must give A's bits in every case; no errors against the exact FFT (fast)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print every case, not only the flagged ones")
+    ap.add_argument("--cmake", action="append", default=[], metavar="A|B|*=ARGS",
+                    help="CMake arguments for the libraries of A, of B, or of both with * (repeatable)")
     ap.add_argument("-o", metavar="FILE", type=Path, help="save the CSV of bench_fft --accuracy to FILE")
     args = ap.parse_args()
     if args.o and not os.access(args.o.parent, os.W_OK):
         ap.error(f"cannot write to {args.o.parent}")
 
+    try:  # before anything is built
+        cmake = targets.cmake_options(args.cmake, ["A", "B"])
+    except targets.Error as e:
+        ap.error(str(e))
     target = targets.make_target(args.target)
     revs = {"A": targets.export_rev(args.rev_a), "B": targets.export_rev(args.rev_b)}
     harness = target.build_harness(targets.REPO)
     libs = {}
     for label, (commit, src) in revs.items():
-        libs[label] = target.build_lib(src, label)
+        extra = cmake[label]
+        libs[label] = target.build_lib(src, label, extra, targets.variant_name(extra))
         if not args.no_split:
-            libs[f"{label}-split"] = target.build_lib(src, f"{label}-split", ["-DPFFFT_SPLIT_MAX=1024"], "split")
+            split = extra + ["-DPFFFT_SPLIT_MAX=1024"]
+            libs[f"{label}-split"] = target.build_lib(src, f"{label}-split", split, "split" if not extra else targets.variant_name(split, "split"))
     bench_args = ["--accuracy", "--seeds", str(args.seeds), "--sizes", args.sizes, "--min", "16",
                   "--max", str(args.max)]
     for label in libs:
@@ -102,12 +115,15 @@ def main() -> None:
             bench_args += [f"--{option}", getattr(args, option)]
     text = target.run(harness, bench_args, libs)
     if args.o:
-        args.o.write_text(text)
+        extra = "".join(f"# cmake {label}: {' '.join(cmake[label])}\n" for label in "AB" if cmake[label])
+        first, _, rest = text.partition("\n")  # after the format line, among the header's
+        args.o.write_text(first + "\n" + extra + rest if extra else text)
     meta, rows = read(text)
 
     for label, rev in (("A", args.rev_a), ("B", args.rev_b)):
         commit = revs[label][0]
-        print(f"{label} = {rev} ({'working tree' if commit == '.' else commit})")
+        more = f", CMake {' '.join(cmake[label])}" if cmake[label] else ""
+        print(f"{label} = {rev} ({'working tree' if commit == '.' else commit}{more})")
     print(f"{meta.get('cpu')}, {meta.get('os')}, {meta.get('compiler')}, pffft {meta.get('pffft_simd')}; "
           f"at least {meta.get('seeds')} x 4096 points per case\n")
     failures = report(rows, args)
