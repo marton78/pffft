@@ -23,11 +23,16 @@
 # every object (.text$mn), whose functions are aligned to 16 bytes each.
 # /include keeps the function, which nothing calls. (A pad of data would go to
 # a section of its own: the linker merges only parts of the same kind.)
+# clang-cl: the same object, but its function stays in .text, where clang-cl
+# puts all code: .text sorts before any .text$..., so that a pad in .text$a
+# would come after the code. Within .text the linker (lld-link) keeps the
+# order of the objects, and the pad's object is the first.
 #
 # The objects' code is the same at every pad. The library's symbol addresses
 # show where the functions went: nm reads them (layout.py), and with MSVC the
 # linker writes them to pffft.map in the build directory (/MAP, which changes
-# nothing in the library).
+# nothing in the library); with clang-cl lld-link does (/map: in lower case,
+# see below).
 #
 # -DPFFFT_LAYOUT_ALIGN=16 (GCC only) builds the library with functions and
 # loops aligned to 16 bytes exactly: -falign-functions=16 -falign-loops=16
@@ -66,6 +71,8 @@ if (PFFFT_LAYOUT_PAD GREATER 0)
   if (MSVC)
     if (CMAKE_C_COMPILER_ARCHITECTURE_ID MATCHES "ARM" OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM|arm|aarch)")
       math(EXPR nops "${PFFFT_LAYOUT_PAD} / 4 - 1")  # 4 bytes each, and the return
+    elseif (CMAKE_C_COMPILER_ID STREQUAL "Clang")
+      math(EXPR nops "${PFFFT_LAYOUT_PAD} - 1")  # 1 byte each, and the return
     else()
       # 1 byte each, and the return; MSVC begins an x64 function with an
       # instruction of 2 bytes at least (here 66 90), so that it can be patched
@@ -75,13 +82,20 @@ if (PFFFT_LAYOUT_PAD GREATER 0)
       set(nops 0)
     endif()
     string(REPEAT "  __nop();\n" ${nops} body)
+    # MSVC puts code in .text$mn, so .text$a comes first; clang-cl puts it in
+    # .text, which sorts before any .text$..., so that there the pad stays in
+    # .text, where the linker keeps the order of the objects (the pad's first)
+    set(seg_on "#pragma code_seg(\".text$a\")\n")
+    set(seg_off "#pragma code_seg()\n")
+    if (CMAKE_C_COMPILER_ID STREQUAL "Clang")
+      set(seg_on "")
+      set(seg_off "")
+    endif()
     set(PFFFT_LAYOUT_PAD_FILE "${CMAKE_BINARY_DIR}/pffft_layout_pad.c")
     pffft_layout_pad_write("${PFFFT_LAYOUT_PAD_FILE}" "${head}#include <intrin.h>
-#pragma code_seg(\".text$a\")
-__declspec(noinline) void pffft_layout_pad(void) {
+${seg_on}__declspec(noinline) void pffft_layout_pad(void) {
 ${body}}
-#pragma code_seg()
-#pragma comment(linker, \"/include:pffft_layout_pad\")
+${seg_off}#pragma comment(linker, \"/include:pffft_layout_pad\")
 ")
   else()
     # A label of its own makes it an atom for ld64 (Mach-O), which keeps it.
@@ -131,7 +145,12 @@ function(pffft_layout_pad_apply)
     endforeach()
     set_property(SOURCE "${first}" APPEND PROPERTY COMPILE_OPTIONS -include "${PFFFT_LAYOUT_PAD_FILE}")
   endif()
-  if (MSVC)
+  if (MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    # clang-cl: Visual Studio links with lld-link (-T ClangCL) and gives it no
+    # /MAP from the project's map settings, which is where CMake puts /MAP;
+    # in lower case CMake passes it on as it is
+    target_link_options(PFFFT PRIVATE "/map:${CMAKE_BINARY_DIR}/pffft.map")
+  elseif (MSVC)
     target_link_options(PFFFT PRIVATE "/MAP:${CMAKE_BINARY_DIR}/pffft.map")
   endif()
   if (PFFFT_LAYOUT_ALIGN)
