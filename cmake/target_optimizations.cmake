@@ -199,7 +199,8 @@ if (PFFFT_TARGET_IS_X86)
         set(_pffft_fma_arch "haswell")
         # "native" is resolved by the compiler on the build machine, so whether
         # it implies FMA is unknown here -- stay quiet rather than guess wrong
-        if ( ("${TARGET_C_ARCH}" STREQUAL "haswell") OR ("${TARGET_C_ARCH}" STREQUAL "native") )
+        if ( ("${TARGET_C_ARCH}" STREQUAL "haswell") OR ("${TARGET_C_ARCH}" STREQUAL "native")
+             OR ("${CMAKE_C_COMPILER_FRONTEND_VARIANT}" STREQUAL "MSVC" AND "${TARGET_C_ARCH}" MATCHES "AVX2|AVX512|AVX10") )
             set(_pffft_have_fma TRUE)
         endif()
     endif()
@@ -497,6 +498,43 @@ function(_pffft_resolve_arch lang target out_arch)
     set(${out_arch} "${_arch}" PARENT_SCOPE)
 endfunction()
 
+# _pffft_march_option(<C|CXX> <arch> <out_option>)
+# The option that selects arch: -march=arch for gcc and clang, /arch:arch for
+# MSVC. clang-cl (Clang with MSVC's command line, e.g. Visual Studio's
+# -T ClangCL) takes /arch: for x86's AVX, AVX2, AVX512(F), AVX10.1 and
+# AVX10.2 only (and for IA32, SSE and SSE2 on 32-bit x86) and ignores any
+# other /arch: with a warning, so MSVC's other values are translated: SSE2
+# on x64 is the default (no option), SSE4.2 is -msse4.2, AVX10.N/256 and /512
+# are AVX10.N, and ARM's armvX.Y is gcc's armvX.Y-a (armv8.0: armv8-a). Any
+# other value, e.g. native or haswell, is gcc's -march. clang-cl gets gcc's
+# options behind /clang:. Empty: no option.
+function(_pffft_march_option lang arch out_option)
+    set(_opt "-march=${arch}")
+    if (CMAKE_${lang}_COMPILER_ID MATCHES "MSVC")
+        set(_opt "/arch:${arch}")
+    elseif ("${CMAKE_${lang}_COMPILER_FRONTEND_VARIANT}" STREQUAL "MSVC")
+        if (arch MATCHES "^(AVX|AVX2|AVX512|AVX512F|AVX10\\.[12])$")
+            set(_opt "/arch:${arch}")
+        elseif (arch MATCHES "^(AVX10\\.[12])/(256|512)$")
+            set(_opt "/arch:${CMAKE_MATCH_1}")
+        elseif (arch MATCHES "^(IA32|SSE|SSE2)$")
+            set(_opt "")  # x64's default
+            if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+                set(_opt "/arch:${arch}")
+            endif()
+        elseif (arch STREQUAL "SSE4.2")
+            set(_opt "/clang:-msse4.2")
+        elseif (arch MATCHES "^armv([89])\\.0$")
+            set(_opt "/clang:-march=armv${CMAKE_MATCH_1}-a")
+        elseif (arch MATCHES "^armv[89]\\.[1-9]$")
+            set(_opt "/clang:-march=${arch}-a")
+        else()
+            set(_opt "/clang:-march=${arch}")
+        endif()
+    endif()
+    set(${out_option} "${_opt}" PARENT_SCOPE)
+endfunction()
+
 function(target_set_c_arch_flags target)
     if (PFFFT_USE_HELIUM)
         target_compile_definitions(${target} PRIVATE PFFFT_ENABLE_HELIUM=1)
@@ -519,10 +557,12 @@ function(target_set_c_arch_flags target)
         if ( (CMAKE_C_COMPILER_ID STREQUAL "GNU") OR (CMAKE_C_COMPILER_ID STREQUAL "Clang") OR (CMAKE_C_COMPILER_ID STREQUAL "AppleClang") )
             # auto's -march goes first, so that one from the target's compile
             # options, which auto could not see, comes later and wins
-            if ("${TARGET_C_ARCH}" STREQUAL "auto")
-                _pffft_prepend_compile_option(${target} "-march=${_arch}")
+            _pffft_march_option(C "${_arch}" _opt)
+            if ("${_opt}" STREQUAL "")
+            elseif ("${TARGET_C_ARCH}" STREQUAL "auto")
+                _pffft_prepend_compile_option(${target} "${_opt}")
             else()
-                target_compile_options(${target} PRIVATE "-march=${_arch}")
+                target_compile_options(${target} PRIVATE "${_opt}")
             endif()
             message(STATUS "C ARCH for target ${target} set: ${_arch}")
         elseif (CMAKE_C_COMPILER_ID MATCHES "MSVC")
@@ -568,10 +608,12 @@ function(target_set_cxx_arch_flags target)
         if ( (CMAKE_CXX_COMPILER_ID STREQUAL "GNU") OR (CMAKE_CXX_COMPILER_ID STREQUAL "Clang") OR (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang") )
             # auto's -march goes first, so that one from the target's compile
             # options, which auto could not see, comes later and wins
-            if ("${TARGET_CXX_ARCH}" STREQUAL "auto")
-                _pffft_prepend_compile_option(${target} "-march=${_arch}")
+            _pffft_march_option(CXX "${_arch}" _opt)
+            if ("${_opt}" STREQUAL "")
+            elseif ("${TARGET_CXX_ARCH}" STREQUAL "auto")
+                _pffft_prepend_compile_option(${target} "${_opt}")
             else()
-                target_compile_options(${target} PRIVATE "-march=${_arch}")
+                target_compile_options(${target} PRIVATE "${_opt}")
             endif()
             message(STATUS "C++ ARCH for target ${target} set: ${_arch}")
         elseif (CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
@@ -601,7 +643,10 @@ macro(target_set_cxx_arch_option target gcc_clang_arch gcc_clang_extra msvc_arch
     if ( (CMAKE_CXX_COMPILER_ID STREQUAL "GNU") OR (CMAKE_CXX_COMPILER_ID STREQUAL "Clang") OR (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang") )
 
         if ( NOT (("${gcc_clang_arch}" STREQUAL "") OR ("${gcc_clang_arch}" STREQUAL "none") ) )
-            target_compile_options(${target} PRIVATE "-march=${gcc_clang_arch}")
+            _pffft_march_option(CXX "${gcc_clang_arch}" _pffft_opt)
+            if (NOT "${_pffft_opt}" STREQUAL "")
+                target_compile_options(${target} PRIVATE "${_pffft_opt}")
+            endif()
             message(STATUS "C++ ARCH for target ${target}: ${gcc_clang_arch}")
         endif()
         if (NOT ( ("${gcc_clang_extra}" STREQUAL "") OR ("${gcc_clang_extra}" STREQUAL "none") ) )
