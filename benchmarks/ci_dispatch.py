@@ -23,7 +23,9 @@ TABLE.json:
                            "rounds": [{"name": "split", "many": "base=HEAD s1m=HEAD s8m=HEAD",
                                        "args": "--tune s1m=split=1m --tune s8m=split=8m"}]}}}}
 
-"cpu" is a regex for the model name, "cycles" asks for a cycle counter. A
+"cpu" is a regex for the model name, "cycles" asks for a cycle counter.
+"sweep_cmake" gives the sweep's build CMake arguments (run.py --cmake, e.g.
+"-T ClangCL"). A
 compare may have options of its own, "args", after the entry's
 "compare_args" (e.g. "--cmake 'B=-T ClangCL'", quoted, as the runner splits
 it into words). A round is one more

@@ -64,7 +64,9 @@ uv run --with matplotlib python3 benchmarks/plot.py local.csv android.csv -o dev
 uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --names 1.1.0,1.3.1 -o cmp.png
 ```
 
-- **run.py** prints the tables and saves the CSV with `-o`. bench_fft options
+- **run.py** prints the tables and saves the CSV with `-o`. `--cmake=ARGS`
+  builds bench_fft (pffft and every other engine) and, on Windows, FFTW with
+  more CMake arguments: `--cmake="-T ClangCL"` for clang-cl. bench_fft options
   after `--` take the form `--opt value`. run.py and compare.py build for
   this computer's CPU: `TARGET_C_ARCH=native` (-march=native; with MSVC
   /arch:AVX512 or AVX2 where the CPU has them), for pffft, the other engines

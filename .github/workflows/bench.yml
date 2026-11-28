@@ -55,7 +55,7 @@ on:
         type: string
         default: ""
       by_cpu:
-        description: "JSON {CPU regex: {sweep, fftw, compares: [{revs: 'A B', name, args}], compare_args, many, many_args, rounds: [{name, many, args}], accuracy: [{revs: 'A B', name, args}]}}: a runner does the entry of its CPU instead of the inputs above, or nothing (benchmarks/ci_dispatch.py)"
+        description: "JSON {CPU regex: {sweep, sweep_cmake, fftw, compares: [{revs: 'A B', name, args}], compare_args, many, many_args, rounds: [{name, many, args}], accuracy: [{revs: 'A B', name, args}]}}: a runner does the entry of its CPU instead of the inputs above, or nothing (benchmarks/ci_dispatch.py)"
         type: string
         default: ""
 
@@ -97,6 +97,7 @@ jobs:
       MANY_ARGS: ${{ inputs.many_args }}
       ROUNDS: ""
       ACCURACY: ""
+      SWEEP_CMAKE: ""
     steps:
       - uses: actions/checkout@v7
         with:
@@ -145,6 +146,7 @@ jobs:
                   e = table[key]; print(f"entry {key!r}: {json.dumps(e)}")
                   with open(f"out/{os.environ['RUNNER_LABEL']}-entry.txt", "w") as f: f.write(key + "\n")
                   env.write(f"SWEEP={'true' if e.get('sweep') else 'false'}\n")
+                  env.write(f"SWEEP_CMAKE={e.get('sweep_cmake', '')}\n")
                   env.write(f"FFTW={'true' if e.get('fftw', e.get('sweep')) else 'false'}\n")
                   env.write("COMPARES=" + json.dumps(e.get("compares", [])) + "\n")
                   env.write("ROUNDS=" + json.dumps(e.get("rounds", [])) + "\n")
@@ -162,7 +164,7 @@ jobs:
           if [ "$FFTW" = true ] && { [ "$RUNNER_OS" != Windows ] || [ "$RUNNER_ARCH" = X64 ]; }; then fftw=--fftw; fi
           # BENCH_ARGS and fftw are split into words on purpose
           # shellcheck disable=SC2086
-          $PY benchmarks/run.py $fftw -o "out/$RUNNER_LABEL.csv" -- $BENCH_ARGS --quiet
+          $PY benchmarks/run.py $fftw ${SWEEP_CMAKE:+"--cmake=$SWEEP_CMAKE"} -o "out/$RUNNER_LABEL.csv" -- $BENCH_ARGS --quiet
 
       - name: Diagnose
         # if the sweep failed: each engine alone on one small case, to see which fails
