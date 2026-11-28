@@ -24,15 +24,20 @@ TABLE.json:
                                        "args": "--tune s1m=split=1m --tune s8m=split=8m"}]}}}}
 
 "cpu" is a regex for the model name, "cycles" asks for a cycle counter. A
-round is one more compare_many.py run (its LABEL=REV list in "many", its
-options in "args"), so that a CPU does every sweep it needs in one landing.
+compare may have options of its own, "args", after the entry's
+"compare_args" (e.g. "--cmake 'B=-T ClangCL'", quoted, as the runner splits
+it into words). A round is one more
+compare_many.py run (its LABEL=REV list in "many", its options in "args"),
+and an accuracy check one accuracy.py run ({"revs": "A B", "name", "args"}),
+so that a CPU does everything it needs in one landing.
 On the runner, master is origin/master. Each part of an entry (the sweep,
 each compare, each round) is done once: a later run of the entry gets only
 the parts still missing, and the entry is complete when all are there, with
 a cycle count if asked. Runs are repeated, in waves, until every entry is
 complete. OUT/status.json records per entry the parts done and their files
 (<runner>.csv for the sweep, <runner>-cmp-<name>.csv per compare,
-<runner>-r-<name>.csv per round), OUT/<entry>/run-<id>/ holds the artifacts.
+<runner>-r-<name>.csv per round, <runner>-acc-<name>.csv per accuracy
+check), OUT/<entry>/run-<id>/ holds the artifacts.
 Started again with the same OUT, it goes on where it stopped; to measure a
 part again, take it out of the entry's "done" there.
 Needs gh, logged in, and bench.yml on the repository's default branch.
@@ -59,10 +64,11 @@ def run_ids(repo: str) -> list[int]:
 
 
 def parts(runner: str, job: dict) -> list:
-    """(part name, file) of every part of a job: sweep, compares, rounds, many."""
+    """(part name, file) of every part of a job: sweep, compares, rounds, accuracy, many."""
     out = [("sweep", f"{runner}.csv")] if job.get("sweep") else []
     out += [(f"cmp-{c['name']}", f"{runner}-cmp-{c['name']}.csv") for c in job.get("compares", [])]
     out += [(r["name"], f"{runner}-r-{r['name']}.csv") for r in job.get("rounds", [])]
+    out += [(f"acc-{a['name']}", f"{runner}-acc-{a['name']}.csv") for a in job.get("accuracy", [])]
     return out + ([("many", f"{runner}-many.csv")] if job.get("many") else [])
 
 
@@ -74,6 +80,7 @@ def todo(entry: dict, st: dict) -> dict:
         job["sweep"] = job["fftw"] = False
     job["compares"] = [c for c in job.get("compares", []) if f"cmp-{c['name']}" not in done]
     job["rounds"] = [r for r in job.get("rounds", []) if r["name"] not in done]
+    job["accuracy"] = [a for a in job.get("accuracy", []) if f"acc-{a['name']}" not in done]
     if "many" in done:
         job["many"] = ""
     return job
@@ -149,7 +156,9 @@ def main() -> None:
             files = list(old.get("files", []))
             for part, fname in parts(runner, entry["job"]):
                 f = glob.glob(f"{dst}/*/{fname}")
-                if f and part not in done and (not entry.get("cycles") or "perf_event" in open(f[0]).read(3000)):
+                timed = not part.startswith("acc-")  # an accuracy check counts no cycles
+                if f and part not in done and (not entry.get("cycles") or not timed
+                                               or "perf_event" in open(f[0]).read(3000)):
                     done.add(part)
                     files.append(f[0])
             ok = all(part in done for part, _ in parts(runner, entry["job"]))
