@@ -75,9 +75,15 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   into one bench_fft and prints the cost of A and B per case, and "B vs A":
   B's speed-up over A (A's cost over B's), the median over 3 launches of 2
   trials each (`--launches`, `--trials`), with its range. Positive means B is
-  faster.
+  faster. "B-A" is the difference per transform (of the medians, in cycles
+  or ns): constant over n, it is a cost per call; growing with n, a cost per
+  point. Where instructions are counted (Linux), "instr B-A" gives their
+  difference too: a cycle difference without one is layout or a stall.
+  Under the tables, the losses: every case where B is 2% or more slower
+  (`--loss`), with its range, as the Losses section of a PR lists them.
   `--fftw` adds FFTW as a reference. `compare.py X X` shows the noise floor.
-  `-o` saves the measurements of all launches as one CSV, for plot.py.
+  `-o` saves the measurements of all launches as one CSV, for plot.py;
+  `--report FILE` prints the tables of such a CSV again.
   Each revision builds with its own defaults, so v1.0.0 and v1.1.0 get no
   NEON on arm64.
 - **compare_many.py** does the same for any number of revisions, each an
