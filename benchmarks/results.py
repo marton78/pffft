@@ -1,6 +1,7 @@
 """Read the CSV that bench_fft writes, aggregate over trials, format tables."""
 from __future__ import annotations
 
+import re
 import statistics
 from pathlib import Path
 
@@ -27,7 +28,8 @@ def read_csv(source):
     or from text; text may be console output with the CSV between #BEGIN-CSV
     and #END-CSV. Returns (meta, rows): meta maps the header's keys to their
     values (strings); each row is a dict with numbers converted and None for
-    empty fields."""
+    empty fields. simd is the SIMD variant the row's setups ran (None for
+    engines other than pffft, and in files from before the column)."""
     text = Path(source).read_text() if isinstance(source, Path) or "\n" not in source else source
     if "#BEGIN-CSV" in text:
         text = extract_csv(text)
@@ -58,6 +60,7 @@ def read_csv(source):
             for key in columns:  # bench_fft --events: hardware events per transform
                 if key.startswith("ev:"):
                     row[key] = float(row[key]) if row[key] else None
+            row["simd"] = row.get("simd") or None
             rows.append(row)
     if columns is None:
         raise ValueError("no pffft-bench CSV found")
@@ -65,14 +68,126 @@ def read_csv(source):
 
 
 def write_csv(path: Path, meta, rows) -> None:
-    """Write meta and rows as read_csv returns them, as a pffft-bench CSV."""
+    """Write meta and rows as read_csv returns them, as a pffft-bench CSV.
+    The columns are those of every row (rows read from files of other
+    versions of bench_fft can differ), empty where a row has none."""
     def cell(v):
         return "" if v is None else str(v)
     lines = ["# pffft-bench 1"] + [f"# {k}: {v}" for k, v in meta.items() if k != "format"]
-    columns = list(rows[0]) if rows else ["engine"]
+    columns = list(dict.fromkeys(c for r in rows for c in r)) if rows else ["engine"]
     lines.append(",".join(columns))
-    lines += [",".join(cell(r[c]) for c in columns) for r in rows]
+    lines += [",".join(cell(r.get(c)) for c in columns) for r in rows]
     Path(path).write_text("\n".join(lines) + "\n")
+
+
+INT_MAX = 2**31 - 1
+
+
+def tune_simd(spec: str):
+    """The SIMD variant a tuning SPEC (bench_fft --tune LABEL=SPEC) forces:
+    K of its last simd=K, as bench_fft takes the last value, or None if it
+    sets none. Raises ValueError if K is not a variant number (decimal, 0
+    the default, up to INT_MAX)."""
+    k = None
+    for item in spec.split(","):
+        key, _, value = item.partition("=")
+        if key == "simd":
+            if not re.fullmatch(r"[0-9]+", value) or int(value) > INT_MAX:
+                raise ValueError(f"bad value for simd in '{spec}': a variant number (0 the default, 1, 2, ...)")
+            k = int(value)
+    return k
+
+
+def tune_label(engine: str) -> str:
+    """The label of an engine's pffft in --tune and in the header's tune and
+    simd lines: LABEL for pffft@LABEL, pffft for the built-in pffft engines
+    (pffft, pffft-ip, pffft-un). In the CSV of bench_fft --accuracy the
+    engine is the label."""
+    if engine.startswith("pffft@"):
+        return engine[len("pffft@"):]
+    return "pffft" if engine.startswith("pffft") else engine
+
+
+def simd_variants(meta, label: str, prec: str):
+    """The SIMD variants of the pffft of label in precision prec, from the
+    header line '# simd LABEL PREC: 1=SSE1 2=SSE1+FMA; default=SSE1+FMA':
+    ({K: name}, the name its untuned setups run on this CPU). A library
+    without variants ('# simd LABEL PREC: NEON (no variants)') gives ({},
+    NEON); None if the header has no such line (files from before them)."""
+    line = meta.get(f"simd {label} {prec}")
+    if not line:
+        return None
+    if line.endswith(" (no variants)"):
+        return {}, line.removesuffix(" (no variants)")
+    names, _, default = line.partition(";")
+    variants = {}
+    for item in names.split():
+        k, _, name = item.partition("=")
+        if k.isdigit() and name:
+            variants[int(k)] = name
+    return variants, default.strip().removeprefix("default=")
+
+
+def simd_summary(meta, rows, tunes=None, engines=(), revisions=None):
+    """What SIMD variant each pffft ran, from the simd column of the rows:
+    lines 'pffft@LABEL f32 SSE1+FMA, f64 AVX+FMA' (with '(simd=K)' where
+    the tuning forced variant K), one per engine, or one per revision
+    LABEL+PAD whose pads all ran the same; and warnings: an engine forced
+    to simd=K >= 1 ran another variant than K (or the header or its rows do
+    not say which one), one engine ran more than one variant in one
+    precision, or the pads of one revision ran different ones. tunes maps a label to its tuning SPEC, by default the
+    header's '# tune LABEL: SPEC' lines. revisions maps each engine
+    pffft@LABEL+PAD of a run of compare_many.py --pads to its revision
+    pffft@LABEL; without it every engine is its own revision. The engines
+    come in the order of engines, then the others by name; engines without the column (files
+    from before it, engines other than pffft) give nothing. Returns
+    (lines, warnings)."""
+    if tunes is None:
+        tunes = {k[len("tune "):]: v for k, v in meta.items() if k.startswith("tune ")}
+    ran = {}  # engine -> prec -> the variants its rows ran
+    for r in rows:
+        if r.get("simd"):
+            ran.setdefault(r["engine"], {}).setdefault(r["prec"], set()).add(r["simd"])
+    groups, warnings = {}, []
+    for engine, prec in dict.fromkeys((r["engine"], r["prec"]) for r in rows if not r.get("simd")):
+        try:
+            k = tune_simd(tunes.get(tune_label(engine), ""))
+        except ValueError:
+            continue  # bench_fft refuses such a SPEC; warned below where the column is there
+        if k:
+            warnings.append(f"{engine} {prec}: simd={k}, but its rows do not say which variant ran")
+    for engine in [e for e in engines if e in ran] + sorted(e for e in ran if e not in engines):
+        label, precs = tune_label(engine), ran[engine]
+        try:
+            k = tune_simd(tunes.get(label, ""))
+        except ValueError as e:
+            warnings.append(f"{engine}: {e}")
+            k = None
+        for prec in sorted(precs):
+            names = " and ".join(sorted(precs[prec]))
+            if len(precs[prec]) > 1:
+                warnings.append(f"{engine} {prec} ran more than one SIMD variant: {names}")
+            if k:
+                variants = simd_variants(meta, label, prec)
+                want = variants[0].get(k) if variants else None
+                if want is None:
+                    warnings.append(f"{engine} {prec}: simd={k}, but the header does not name variant {k}, "
+                                    "so what ran cannot be checked")
+                elif precs[prec] != {want.replace(",", ";")}:  # bench_fft writes ',' in a field as ';'
+                    warnings.append(f"{engine} {prec}: simd={k} is {want}, but its setups ran {names}")
+        text = ", ".join(f"{prec} {' and '.join(sorted(precs[prec]))}" for prec in sorted(precs))
+        revision = (revisions or {}).get(engine, engine)  # pffft@LABEL of pffft@LABEL+PAD of compare_many.py --pads
+        groups.setdefault(revision, []).append((engine, text + (f" (simd={k})" if k else "")))
+    lines = []
+    for key, members in groups.items():
+        texts = {text for _, text in members}
+        if len(members) > 1 and len(texts) == 1:
+            lines.append(f"{key} ({len(members)} pads) {texts.pop()}")
+        else:
+            lines += [f"{engine} {text}" for engine, text in members]
+            if len(members) > 1:
+                warnings.append(f"{key}: the pads ran different SIMD variants")
+    return lines, warnings
 
 
 def by_case(rows, field):

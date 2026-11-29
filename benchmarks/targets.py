@@ -189,6 +189,26 @@ def cmake_options(specs, labels) -> dict:
     return out
 
 
+def tune_options(specs, labels) -> dict:
+    """--tune LABEL=SPEC (repeatable; * for every label) as {label: SPEC},
+    the SPECs of one label joined with ',' in the order given (bench_fft
+    takes one --tune per label, and the last value of a key), '' for a label
+    without one. Raises Error on a malformed spec, an unknown label or a bad
+    simd value; the other keys bench_fft checks."""
+    out = {label: [] for label in labels}
+    for spec in specs:
+        label, sep, tune = spec.partition("=")
+        if not sep or not tune or (label != "*" and label not in out):
+            raise Error(f"--tune: expected LABEL=SPEC with LABEL one of {', '.join(labels)} or *, got '{spec}'")
+        try:
+            results.tune_simd(tune)
+        except ValueError as e:
+            raise Error(f"--tune {spec}: {e}") from None
+        for l in (labels if label == "*" else [label]):
+            out[l].append(tune)
+    return {label: ",".join(tunes) for label, tunes in out.items()}
+
+
 def variant_name(args, kind: str = "") -> str:
     """The name of the build directory of a library built with args added:
     kind (e.g. split), and a hash of args."""

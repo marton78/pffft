@@ -3,7 +3,7 @@
 
     python3 benchmarks/compare.py REV_A REV_B [--target T] [--sizes LIST] [--prec LIST]
                              [--xform LIST] [--launches 3] [--trials 2] [--fftw] [--loss 2]
-                             [--cmake A|B|*=ARGS ...] [-o FILE]
+                             [--cmake A|B|*=ARGS ...] [--tune A|B|*=SPEC ...] [-o FILE]
     python3 benchmarks/compare.py --report FILE [--loss 2]
 
 A revision is anything git rev-parse understands, or '.' for the working tree.
@@ -23,6 +23,13 @@ CSV, for plot.py; --report FILE prints the tables of such a CSV again.
 --cmake A="ARGS" builds A's library with these CMake arguments added (B, or
 * for both, likewise): e.g. two compilers, --cmake B="-T ClangCL" for
 clang-cl against MSVC on Windows.
+--tune A=SPEC makes A's setups with its library's default tuning changed by
+SPEC (bench_fft --help; B, or * for both, likewise; the SPECs of a side are
+joined, the last value of a key wins): e.g. --tune B=simd=2 times B's SIMD
+variant 2, and bench_fft refuses to start if B's library cannot run it on
+this CPU. Two tunings of one build load the same library file. The report
+says which SIMD variant each side ran per precision (bench_fft's simd
+column) and warns if a side ran another variant than it was forced to.
 """
 from __future__ import annotations
 
@@ -50,6 +57,8 @@ def main() -> None:
                     help="print the tables of a CSV that compare.py -o saved, instead of measuring")
     ap.add_argument("--cmake", action="append", default=[], metavar="A|B|*=ARGS",
                     help="CMake arguments for the library of A, of B, or of both with * (repeatable)")
+    ap.add_argument("--tune", action="append", default=[], metavar="A|B|*=SPEC",
+                    help="tuning of the setups of A, of B, or of both with *, e.g. B=simd=2 (repeatable)")
     ap.add_argument("--loss", type=float, default=2.0, metavar="PCT",
                     help="list the cases where B is slower by PCT %% or more, under the tables (default: 2)")
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
@@ -68,6 +77,7 @@ def main() -> None:
         ap.error("give two revisions, or --report FILE")
     try:  # before anything is built
         cmake = targets.cmake_options(args.cmake, ["A", "B"])
+        tune = targets.tune_options(args.tune, ["A", "B"])
     except targets.Error as e:
         ap.error(str(e))
     if args.launches < 1:
@@ -80,13 +90,17 @@ def main() -> None:
     harness = target.build_harness(targets.REPO, fftw=args.fftw)
     libs = {"A": target.build_lib(src_a, "A", cmake["A"], targets.variant_name(cmake["A"])),
             "B": target.build_lib(src_b, "B", cmake["B"], targets.variant_name(cmake["B"]))}
-    if libs["B"] == libs["A"]:
-        # a copy, so that the process loads the code twice, as for two revisions
+    if libs["B"] == libs["A"] and tune["A"] == tune["B"]:
+        # a copy, so that the process loads the code twice, as for two revisions;
+        # two tunings of one build load the same file, so that they run the same code
         libs["B"] = libs["A"].with_name("copy-" + libs["A"].name)
         shutil.copy2(libs["A"], libs["B"])
 
     engines = ["pffft@A", "pffft@B"] + (["fftw-meas"] if args.fftw else [])
     bench_args = ["--sizes", args.sizes, "--trials", str(args.trials), "--engines", ",".join(engines)]
+    for label in "AB":
+        if tune[label]:
+            bench_args += ["--tune", f"{label}={tune[label]}"]
     for option in ("prec", "xform"):
         if getattr(args, option):
             bench_args += [f"--{option}", getattr(args, option)]
@@ -101,14 +115,18 @@ def main() -> None:
                     A=f"{args.rev_a} ({commit_a[:10]})", B=f"{args.rev_b} ({commit_b[:10]})")
         if args.cmake:
             meta.update(cmake=" ; ".join(args.cmake))
+        if args.tune:
+            meta.update(tune=" ; ".join(args.tune))
         results.write_csv(args.o, meta, rows)
 
     for label, rev, commit in (("A", args.rev_a, commit_a), ("B", args.rev_b, commit_b)):
         extra = f", CMake {' '.join(cmake[label])}" if cmake[label] else ""
+        extra += f", tune {tune[label]}" if tune[label] else ""
         print(f"{label} = {rev} ({'working tree' if commit == '.' else commit}{extra})")
-    if commit_a == commit_b and cmake["A"] == cmake["B"]:
+    if commit_a == commit_b and cmake["A"] == cmake["B"] and tune["A"] == tune["B"]:
         print("A and B are the same code: the differences show the noise floor")
     print(f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}")
+    print(simd_lines(meta, rows), end="")
     print(f"pffft_transform_ordered, B vs A: median and range over {args.launches} launches "
           f"x {args.trials} trials; positive: B is faster\n")
     print(compare_tables(rows, engines, args.loss), end="")
@@ -125,11 +143,19 @@ def saved_report(path: Path, loss: float) -> str:
     trials = meta.get("trials", "?")
     launches = meta.get("launches", "?")
     cmake = f", CMake: {meta['cmake']}" if meta.get("cmake") else ""
-    head = [f"A = {meta.get('A', '?')}", f"B = {meta.get('B', '?')}{cmake}",
+    tune = {label: f", tune {meta[f'tune {label}']}" if meta.get(f"tune {label}") else "" for label in "AB"}
+    head = [f"A = {meta.get('A', '?')}{tune['A']}", f"B = {meta.get('B', '?')}{tune['B']}{cmake}",
             f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}",
-            f"pffft_transform_ordered, B vs A: median and range over {trials} trials "
+            simd_lines(meta, rows) + f"pffft_transform_ordered, B vs A: median and range over {trials} trials "
             f"({launches} launches); positive: B is faster", ""]
     return "\n".join(head) + "\n" + compare_tables(rows, engines, loss)
+
+
+def simd_lines(meta, rows) -> str:
+    """What SIMD variant A and B ran, then the warnings (results.simd_summary),
+    a line each; '' for files from before the simd column."""
+    lines, warnings = results.simd_summary(meta, rows, engines=["pffft@A", "pffft@B"])
+    return "".join(f"{line}\n" for line in lines + [f"WARNING: {w}" for w in warnings])
 
 
 def signed(x) -> str:
