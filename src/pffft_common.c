@@ -63,6 +63,7 @@ PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 #include <string.h>
 
 #include "pffft_tuning.h"
+#include "pf_cpu_features.h"
 
 typedef struct cpu_info {
   int arch;          /* PFFFT_CPU_* */
@@ -72,25 +73,11 @@ typedef struct cpu_info {
                         core (of its cluster or CCD where shared); 0 if unknown */
   char vendor_text[13]; /* x86: cpuid's vendor string */
   int hybrid;        /* x86: cores of two kinds, whose caches differ (cache[] is 0) */
+  unsigned features; /* x86: PF_X86_* (pf_cpu_features.h); 0 if not detected */
 } cpu_info;
 
-/* ---- x86: cpuid ----
-   not ARM64EC, which defines _M_X64 too, and whose cpuid would describe the
-   emulated x86 CPU */
-#if (defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)) && !defined(_M_ARM64EC)
-#  if defined(_MSC_VER)
-#    include <intrin.h>
-static void cpuid(unsigned leaf, unsigned sub, unsigned r[4]) {
-  int v[4];
-  __cpuidex(v, (int)leaf, (int)sub);
-  r[0] = (unsigned)v[0]; r[1] = (unsigned)v[1]; r[2] = (unsigned)v[2]; r[3] = (unsigned)v[3];
-}
-#  else
-#    include <cpuid.h>
-static void cpuid(unsigned leaf, unsigned sub, unsigned r[4]) {
-  __cpuid_count(leaf, sub, r[0], r[1], r[2], r[3]);
-}
-#  endif
+/* ---- x86: cpuid (pf_cpu_features.h) ---- */
+#if defined(PF_X86_CPUID)
 
 /* the cache sizes from the deterministic cache parameters, leaf 4 or
    0x8000001D: 1 if any were found */
@@ -99,7 +86,7 @@ static int x86_caches(unsigned leaf, cpu_info *c) {
   int found = 0;
   for (i = 0; i < 16; i++) {
     unsigned type, level;
-    cpuid(leaf, i, r);
+    pf_cpuid(leaf, i, r);
     type = r[0] & 0x1f;
     level = (r[0] >> 5) & 7;
     if (!type) break;
@@ -113,7 +100,7 @@ static int x86_caches(unsigned leaf, cpu_info *c) {
 
 static void cpu_detect(cpu_info *c) {
   unsigned r[4], max, ext;
-  cpuid(0, 0, r);
+  pf_cpuid(0, 0, r);
   max = r[0];
   memcpy(c->vendor_text, &r[1], 4);
   memcpy(c->vendor_text + 4, &r[3], 4);
@@ -125,26 +112,26 @@ static void cpu_detect(cpu_info *c) {
             : !strcmp(c->vendor_text, "HygonGenuine") ? X86_HYGON : 0;
   if (max >= 1) {
     unsigned family, model;
-    cpuid(1, 0, r);
+    pf_cpuid(1, 0, r);
     family = (r[0] >> 8) & 0xf;
     model = (r[0] >> 4) & 0xf;
     if (family == 0xf) family += (r[0] >> 20) & 0xff;
     if (family == 6 || family >= 0xf) model |= ((r[0] >> 16) & 0xf) << 4;
     c->id = family << 8 | model;
   }
-  cpuid(0x80000000, 0, r);
+  pf_cpuid(0x80000000, 0, r);
   ext = r[0];
   if (c->vendor == X86_AMD || c->vendor == X86_HYGON) {
     /* 0x8000001D with the topology extensions; the L3 is that of a CCD */
     int topoext = 0;
     if (ext >= 0x80000001) {
-      cpuid(0x80000001, 0, r);
+      pf_cpuid(0x80000001, 0, r);
       topoext = (r[2] >> 22) & 1;
     }
     if ((!topoext || ext < 0x8000001D || !x86_caches(0x8000001D, c)) && ext >= 0x80000006) {
-      cpuid(0x80000005, 0, r);
+      pf_cpuid(0x80000005, 0, r);
       c->cache[0] = (size_t)(r[2] >> 24) << 10;
-      cpuid(0x80000006, 0, r);
+      pf_cpuid(0x80000006, 0, r);
       c->cache[1] = (size_t)(r[2] >> 16) << 10;
       c->cache[2] = (size_t)(r[3] >> 18) << 19;
     }
@@ -156,12 +143,13 @@ static void cpu_detect(cpu_info *c) {
      and the L1 data caches of the two kinds differ (48 and 32 KiB). The
      rows' fixed values serve them better than a size from either. */
   if (max >= 7) {
-    cpuid(7, 0, r);
+    pf_cpuid(7, 0, r);
     if ((r[3] >> 15) & 1) {
       c->hybrid = 1;
       c->cache[0] = c->cache[1] = c->cache[2] = 0;
     }
   }
+  c->features = pf_x86_features();
 }
 
 /* ---- Arm, Linux and Android: /proc/cpuinfo and sysfs ---- */

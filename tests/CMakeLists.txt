@@ -48,6 +48,9 @@ target_link_libraries( test_accuracy  PFFFT ${ASANLIB} ${MATHLIB} )
 
 ######################################################
 
+add_executable( test_cpu_features  test_cpu_features.c )
+target_include_directories( test_cpu_features PRIVATE ${PFFFT_SOURCE_DIR}/src )
+
 add_executable( test_fft_factors  test_fft_factors.c )
 if (PFFFT_USE_TYPE_FLOAT)
   target_compile_definitions(test_fft_factors PRIVATE PFFFT_ENABLE_FLOAT)
@@ -186,6 +189,11 @@ add_test(NAME test_pffft_cpp_11
 
 add_test(NAME test_fft_factors
   COMMAND test_fft_factors
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+add_test(NAME test_cpu_features
+  COMMAND test_cpu_features
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 
