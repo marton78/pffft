@@ -128,6 +128,7 @@ typedef struct result {
   double events[BENCH_MAX_EVENTS]; /* --events per transform, of the cheapest clean batch */
   double ghz;   /* the engine's clock, cycles per nanosecond */
   double clock; /* its clock relative to the other engines' (1: the same) */
+  const char *variant; /* pffft engines: the SIMD variant the setup ran, or NULL */
 } result;
 
 static registry g_reg[NPREC];
@@ -468,6 +469,7 @@ static void add_result(slot *s, int prec, int cplx, int n, int trial) {
   }
   r = &g_results[g_nresults++];
   r->e = s->e;
+  r->variant = s->inst.variant;
   r->prec = prec;
   r->cplx = cplx;
   r->n = n;
@@ -656,6 +658,19 @@ static void write_tunings(FILE *f, const char *prefix, const options *o) {
   for (int i = 0; i < o->ntunes; i++) fprintf(f, "%stune %s: %s\n", prefix, o->tune[i].label, o->tune[i].spec);
 }
 
+/* "simd LABEL PREC: ..." per pffft and precision: its SIMD variants
+   (bench_variant_describe) */
+static void write_simd(FILE *f, const char *prefix, const options *o) {
+  char buf[200], err[256];
+  for (int i = -1; i < o->nlibs; i++) {
+    void *lib = NULL;
+    if (i >= 0 && !(lib = bench_dl_open(o->lib[i].path, err, sizeof err))) continue;
+    for (int p = 0; p < NPREC; p++)
+      if (o->prec[p] && bench_variant_describe(lib, p == F64, buf, sizeof buf))
+        fprintf(f, "%ssimd %s %s: %s\n", prefix, i < 0 ? "pffft" : o->lib[i].label, prec_name[p], buf);
+  }
+}
+
 static void write_header(FILE *f, const char *prefix, const options *o, const char *date) {
   fprintf(f, "%sdate: %s\n", prefix, date);
   bench_platform_describe(f, prefix);
@@ -668,12 +683,13 @@ static void write_header(FILE *f, const char *prefix, const options *o, const ch
   fprintf(f, "%sseed: %lu\n", prefix, o->seed);
   if (o->events) fprintf(f, "%sevents: %s\n", prefix, o->events);
   write_tunings(f, prefix, o);
+  write_simd(f, prefix, o);
 }
 
 static void write_csv(FILE *f, const options *o, const char *date) {
   fprintf(f, "# pffft-bench 1\n");
   write_header(f, "# ", o, date);
-  fprintf(f, "engine,prec,xform,n,trial,pairs,batches,clean,ns,ns_median,cycles,cycles_median,instructions,mflops,ghz,clock");
+  fprintf(f, "engine,prec,xform,n,trial,pairs,batches,clean,ns,ns_median,cycles,cycles_median,instructions,mflops,ghz,clock,simd");
   for (int i = 0; i < bench_event_count(); i++) {
     /* a column name without the commas of PMU/FIELDS/ */
     fprintf(f, ",ev:");
@@ -692,6 +708,8 @@ static void write_csv(FILE *f, const options *o, const char *date) {
     if (r->ghz > 0) fprintf(f, "%.4f,", r->ghz);
     else fprintf(f, ",");
     if (r->clock > 0) fprintf(f, "%.4f", r->clock);
+    fputc(',', f);
+    for (const char *c = r->variant ? r->variant : ""; *c; c++) fputc(*c == ',' ? ';' : *c, f); /* a field */
     for (int k = 0; k < bench_event_count(); k++) {
       if (r->events[k] >= 0) fprintf(f, ",%.3f", r->events[k]);
       else fprintf(f, ",");
@@ -1018,6 +1036,7 @@ static int accuracy_main(options *o, const int *sizes, int nsizes, const char *d
     fprintf(csv, "# target_arch: %s\n", BENCH_TARGET_ARCH[0] ? BENCH_TARGET_ARCH : "none");
     fprintf(csv, "# seed: %lu\n# seeds: %d\n# bits_only: %d\n", o->seed, o->seeds, o->bits_only);
     write_tunings(csv, "# ", o);
+    write_simd(csv, "# ", o);
     bench_accuracy_columns(csv);
   }
   failed = bench_accuracy(csv, libs, nlibs, sizes, nsizes, o->prec, o->xform, o->seeds, o->seed, o->bits_only);
@@ -1052,6 +1071,7 @@ int main(int argc, char **argv) {
       for (int i = 0; i < g_reg[p].nall; i++) printf(" %s", g_reg[p].all[i].name);
       printf("\n");
     }
+    write_simd(stdout, "", &o);
     return 0;
   }
   if (engines == 0) die("no engines to run");
