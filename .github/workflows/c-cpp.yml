@@ -5,10 +5,12 @@ on:
     branches:
       - master
       - github_actions
+      - 'release/**'
   pull_request:
     branches:
       - master
       - github_actions
+      - 'release/**'
 
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
