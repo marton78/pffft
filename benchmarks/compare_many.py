@@ -260,17 +260,17 @@ def fresh_copies(order, launch):
 
 
 def save_libs(built, where: Path) -> None:
-    """Copies of the libraries as LABEL.<suffix>, and with MSVC their maps as
-    LABEL.map, for layout.py (loops, diff) on another computer."""
+    """Copies of the libraries as LABEL.<suffix>, and their maps (MSVC,
+    lld-link, Apple's linker) as LABEL.map, for layout.py (loops, diff,
+    copies) on another computer."""
     where.mkdir(parents=True, exist_ok=True)
     for label, path in built.items():
         name = label.replace("/", "_")
         shutil.copy2(path, where / f"{name}{path.suffix}")
-        if path.suffix.lower() == ".dll":
-            try:
-                shutil.copy2(layout.find_map(path), where / f"{name}.map")
-            except layout.Error:
-                pass
+        try:
+            shutil.copy2(layout.find_map(path), where / f"{name}.map")
+        except layout.Error:
+            pass
 
 
 def layout_report(built, bases, pads, commits) -> dict:
