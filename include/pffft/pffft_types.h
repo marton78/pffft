@@ -79,6 +79,12 @@ extern "C" {
        that changes the results (in the last bits): all others choose
        between ways that give the same bits. */
     size_t radix6_max;
+    /* the SIMD variant the setup runs: 0 the best this CPU runs, k >= 1
+       the k-th variant built in (pffft_variant_name()) */
+    int variant;
+    /* unused, 0: makes the struct a multiple of 8 bytes on 32-bit targets
+       too, as it is on 64-bit ones */
+    int reserved;
   } pffft_tuning_t;
 
   /* simple helper to determine next power of 2

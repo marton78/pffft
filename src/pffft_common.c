@@ -368,6 +368,8 @@ void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   t->prefetch_min_real = rule_value(&r->prefetch_min_real, &c);
   t->prefetch_min_complex = rule_value(&r->prefetch_min_complex, &c);
   t->radix6_max = rule_value(&r->radix6_max, &c);
+  t->variant = 0;
+  t->reserved = 0;
 }
 
 static void cache_text(char *buf, size_t n, const char *name, size_t bytes) {
