@@ -101,7 +101,7 @@ endif()
 # compiles the library's sources itself, with malloc and free replaced
 if (PFFFT_USE_TYPE_FLOAT)
   add_executable(test_alloc_fail test_alloc_fail.c)
-  target_compile_definitions(test_alloc_fail PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE)
+  target_compile_definitions(test_alloc_fail PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE PFFASTCONV_STATIC_DEFINE)
   target_include_directories(test_alloc_fail PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
   target_link_libraries(test_alloc_fail ${ASANLIB} ${MATHLIB})
 endif()

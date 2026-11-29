@@ -71,6 +71,8 @@ PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterL
     return NULL;
 
   s = pffastconv_malloc( sizeof(struct PFFASTCONV_Setup) );
+  if ( !s )
+    return NULL;
 
   if ( *blockLen > Nfft ) {
     Nfft = *blockLen;
@@ -87,6 +89,10 @@ PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterL
   s->Hf = pffastconv_malloc((unsigned)Nfft * sizeof(float));
   s->Mf = pffastconv_malloc((unsigned)Nfft * sizeof(float));
   s->st = pffft_new_setup(Nfft, PFFFT_REAL);  /* with complex: we do 2 x fft() */
+  if ( !s->Xt || !s->Xf || !s->Hf || !s->Mf || !s->st ) {
+    pffastconv_destroy_setup( s );
+    return NULL;
+  }
   s->filterLen = filterLen;        /* filterLen == convolution length == length of impulse response */
   if ( cplxFactor == 2 )
     s->filterLen = 2 * filterLen - 1;
