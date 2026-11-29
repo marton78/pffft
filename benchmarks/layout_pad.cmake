@@ -32,7 +32,9 @@
 # show where the functions went: nm reads them (layout.py), and with MSVC the
 # linker writes them to pffft.map in the build directory (/MAP, which changes
 # nothing in the library); with clang-cl lld-link does (/map: in lower case,
-# see below).
+# see below). On Apple's platforms the linker writes pffft.map too (-map),
+# for the object each static function came from, which a Mach-O library does
+# not keep (ELF keeps it in its symbol table).
 #
 # -DPFFFT_LAYOUT_ALIGN=16 (GCC only) builds the library with functions and
 # loops aligned to 16 bytes exactly: -falign-functions=16 -falign-loops=16
@@ -143,6 +145,9 @@ function(pffft_layout_pad_apply)
         set(first "${src}")
       endif()
     endforeach()
+    if (NOT first)
+      message(FATAL_ERROR "layout_pad.cmake: the library target PFFFT has no C source of its own for the pad")
+    endif()
     set_property(SOURCE "${first}" APPEND PROPERTY COMPILE_OPTIONS -include "${PFFFT_LAYOUT_PAD_FILE}")
   endif()
   if (MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
@@ -152,6 +157,9 @@ function(pffft_layout_pad_apply)
     target_link_options(PFFFT PRIVATE "/map:${CMAKE_BINARY_DIR}/pffft.map")
   elseif (MSVC)
     target_link_options(PFFFT PRIVATE "/MAP:${CMAKE_BINARY_DIR}/pffft.map")
+  elseif (APPLE)
+    # ld64 and ld-prime take it; the library stays the same
+    target_link_options(PFFFT PRIVATE "LINKER:-map,${CMAKE_BINARY_DIR}/pffft.map")
   endif()
   if (PFFFT_LAYOUT_ALIGN)
     if (NOT CMAKE_C_COMPILER_ID STREQUAL "GNU")

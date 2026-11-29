@@ -97,8 +97,10 @@ same at every pad: `layout.py diff` finds the functions equal, but for the
 addresses in the jump tables that MSVC keeps in the code section after some
 functions, which it cannot tell from code.
 The run reads where the functions went (nm, or the map that MSVC's linker
-writes) and prints how far each pad moved them, warns if a pad moved nothing
-or repeated another pad's layout, and says per revision how many offsets
+writes; on macOS the linker writes a map too, for the object of each static
+function, which a Mach-O library does not keep) and prints how far each pad
+moved them, warns if a pad moved nothing or repeated another pad's layout,
+and says per revision how many offsets
 modulo 64 the kernels of the short transforms took over the pads, and
 whether the two revisions' kernels took the same ones.
 
@@ -165,9 +167,10 @@ prints them per pad next to the instructions: perf's generic names
 case keeps its instruction count.
 
 `-o FILE` also saves the functions' addresses (`FILE.layout.json`) and the
-libraries (`FILE.libs/`, with MSVC's map), so that `layout.py loops LIB` (the
-loop heads modulo 64 and 32) and `layout.py diff A B` (which functions two
-builds differ in, with the addresses taken out) also work on another
+libraries (`FILE.libs/`, with the linker's map), so that `layout.py loops
+LIB` (the loop heads modulo 64 and 32), `layout.py diff A B` (which functions two
+builds differ in, with the addresses taken out) and `layout.py copies LIB`
+(the copies of `pffft_priv_impl.h` in a library) also work on another
 computer, e.g. on the runners' artifacts.
 
 ## What it found
