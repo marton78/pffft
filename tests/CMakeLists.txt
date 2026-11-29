@@ -91,6 +91,9 @@ if (PFFFT_USE_TYPE_FLOAT)
   if (EMSCRIPTEN)
     target_link_options(test_pffastconv PRIVATE "-sALLOW_MEMORY_GROWTH=1")
   endif()
+
+  add_executable(test_pffastconv_direct test_pffastconv_direct.c)
+  target_link_libraries(test_pffastconv_direct PFFASTCONV ${ASANLIB} ${MATHLIB})
 endif()
 
 ######################################################
@@ -169,6 +172,11 @@ if (PFFFT_USE_TYPE_FLOAT)
 
   add_test(NAME test_pfconv_lens_non_sym
     COMMAND test_pffastconv "--no-bench" "--quick"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+
+  add_test(NAME test_pffastconv_direct
+    COMMAND test_pffastconv_direct
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
 
