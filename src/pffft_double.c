@@ -87,7 +87,8 @@
 #  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
 #  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
 #  define RESTRICT __restrict
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__];
+/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size */
+#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
 #elif defined(COMPILER_MSVC)
 #  define ALWAYS_INLINE(return_type) __forceinline return_type
 #  define NEVER_INLINE(return_type) __declspec(noinline) return_type
@@ -109,6 +110,9 @@
    vectors should be limited to these macros 
 */
 #include "simd/pf_double.h"
+#ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
+#  define PF_STACK_ARRAY_ALIGN
+#endif
 
 /* have code comparable with this definition */
 #define float double

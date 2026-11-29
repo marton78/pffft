@@ -2705,7 +2705,7 @@ static NEVER_INLINE(void) split_top_ps(int p, int mode, int M, const v4sf *in, v
    shortest transforms on x86 up to 19%). */
 static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, v4sf *y,
                                                 const float *wa, const v4sf *e, int pf) {
-  v4sf stk[SPLIT_TOP_STACK_BYTES / sizeof(v4sf)];
+  v4sf stk[SPLIT_TOP_STACK_BYTES / sizeof(v4sf)] PF_STACK_ARRAY_ALIGN;
   size_t k;
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk, SPLIT_TOP_STACK_BYTES / 5, pf);
