@@ -526,7 +526,9 @@ def normalize(insns, code: dict, immediates: bool = True) -> list:
     with the code."""
     starts = sorted((v[0][0], n) for n, v in code.items())
     addrs = [a for a, _ in starts]
-    lo, hi = (addrs[0], max(v[-1][0] for v in code.values()) + 16) if addrs else (0, 0)
+    # one past the last instruction: a target inside a function is the start of
+    # one of its instructions, and the stubs may follow the code at once
+    lo, hi = (addrs[0], max(v[-1][0] for v in code.values()) + 1) if addrs else (0, 0)
 
     def sub(m):
         v = int(m.group(2), 16)
