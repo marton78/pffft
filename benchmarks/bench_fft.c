@@ -263,13 +263,20 @@ static void load_engines(const options *o) {
     r->nall = r->nbuiltin = builtin_engines(p, r->all, BENCH_MAX_ENGINES);
     for (int i = 0; i < r->nbuiltin; i++)
       if (!strncmp(r->all[i].name, "pffft", 5)) r->all[i].tune = tune_of(o, "pffft");
+    /* a forced SIMD variant is checked before anything is timed */
+    if (bench_variant_check(NULL, p == F64, tune_of(o, "pffft"), err, sizeof err))
+      die("--tune pffft (%s): %s", prec_name[p], err);
     for (int i = 0; i < o->nlibs; i++) {
       int added;
       err[0] = 0;
       added = lib_engines(p, o->lib[i].label, o->lib[i].path, r->all + r->nall, BENCH_MAX_ENGINES - r->nall, err,
                           sizeof err);
       if (added < 0) die("--lib %s=%s: %s", o->lib[i].label, o->lib[i].path, err);
-      for (int k = 0; k < added; k++) r->all[r->nall + k].tune = tune_of(o, o->lib[i].label);
+      for (int k = 0; k < added; k++) {
+        r->all[r->nall + k].tune = tune_of(o, o->lib[i].label);
+        if (bench_variant_check(r->all[r->nall + k].lib, p == F64, r->all[r->nall + k].tune, err, sizeof err))
+          die("--tune %s (%s, %s): %s", o->lib[i].label, prec_name[p], o->lib[i].path, err);
+      }
       r->nall += added;
       loaded[i] += added;
     }
@@ -532,7 +539,12 @@ static void run_trial(const options *o, const registry *reg, int prec, int cplx,
     memset(s, 0, sizeof *s);
     s->e = reg->sel[c];
     s->column = c;
-    if (s->e->create(s->e, n, cplx, &bufs, &s->inst) == 0) count++; /* else not a case for this engine */
+    {
+      int made = s->e->create(s->e, n, cplx, &bufs, &s->inst);
+      if (made < 0) die("%s: no setup for %s %s n=%d with the SIMD variant its --tune forces", s->e->name,
+                        prec_name[prec], xform_name[cplx], n);
+      if (made == 0) count++; /* else not a case for this engine */
+    }
   }
 
   /* Only now, when all engines exist: memory that the check allocates and
@@ -757,7 +769,9 @@ static void usage(FILE *f) {
           "                      prefetch_complex or radix6 (split and prefetch: both\n"
           "                      kinds) and VALUE bytes, with a suffix k or m, or\n"
           "                      never (pffft_tuning_t in pffft_types.h); a library without\n"
-          "                      the tuning ignores it\n"
+          "                      the tuning ignores it. variant=K forces the K-th SIMD\n"
+          "                      variant built in (0: the default); the run stops before\n"
+          "                      timing if the library cannot run it on this CPU\n"
           "  --trials T          default 1\n"
           "  --rounds R          default 100\n"
           "  --batch-us U        default 300\n"
@@ -986,6 +1000,10 @@ static int accuracy_main(options *o, const int *sizes, int nsizes, const char *d
     libs[i].lib = bench_dl_open(o->lib[i].path, err, sizeof err);
     if (!libs[i].lib) die("--lib %s=%s: %s", o->lib[i].label, o->lib[i].path, err);
   }
+  for (int i = 0; i < nlibs; i++) /* a forced SIMD variant is checked before anything is measured */
+    for (int p = 0; p < NPREC; p++)
+      if (o->prec[p] && bench_variant_check(libs[i].lib, p == F64, libs[i].tune, err, sizeof err))
+        die("--tune %s (%s): %s", libs[i].label, prec_name[p], err);
   if (o->csv && strcmp(o->csv, "-") != 0) {
     csv = fopen(o->csv, "w");
     if (!csv) die("cannot write %s", o->csv);

@@ -62,6 +62,7 @@
 #include "bench.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +78,9 @@ typedef int (*is_valid_size_fn)(int n, int transform);
 typedef void (*destroy_setup_fn)(void *setup);
 typedef void (*transform_fn)(const void *setup, const void *in, void *out, void *work, int direction);
 typedef void (*zreorder_fn)(const void *setup, const void *in, void *out, int direction);
+typedef const char *(*simd_arch_fn)(void);
+typedef const char *(*variant_in_use_fn)(const void *setup);
+typedef const char *(*variant_name_fn)(int k);
 
 /* The functions of one pffft in one precision; new_setup is NULL if the
  * library lacks the precision. */
@@ -89,6 +93,11 @@ typedef struct api {
   /* NULL in revisions from before the tuning */
   new_setup_tuned_fn new_setup_tuned;
   default_tuning_fn default_tuning;
+  /* the SIMD variants: simd_arch NULL in very old revisions, the others in
+     revisions from before the variants */
+  simd_arch_fn simd_arch;
+  variant_in_use_fn variant_in_use;
+  variant_name_fn variant_name;
   const bench_tune *tune; /* of the bench_accuracy_lib */
 } api;
 
@@ -104,6 +113,7 @@ void pffft_destroy_setup(void *setup);
 void pffft_transform(const void *setup, const void *in, void *out, void *work, int direction);
 void pffft_transform_ordered(const void *setup, const void *in, void *out, void *work, int direction);
 void pffft_zreorder(const void *setup, const void *in, void *out, int direction);
+const char *pffft_simd_arch(void);
 #endif
 #ifdef BENCH_HAVE_F64
 void *pffftd_new_setup(int n, int transform);
@@ -114,6 +124,7 @@ void pffftd_destroy_setup(void *setup);
 void pffftd_transform(const void *setup, const void *in, void *out, void *work, int direction);
 void pffftd_transform_ordered(const void *setup, const void *in, void *out, void *work, int direction);
 void pffftd_zreorder(const void *setup, const void *in, void *out, int direction);
+const char *pffftd_simd_arch(void);
 #endif
 
 static void builtin_api(int f64, api *a) {
@@ -128,6 +139,7 @@ static void builtin_api(int f64, api *a) {
     a->transform = pffft_transform;
     a->transform_ordered = pffft_transform_ordered;
     a->zreorder = pffft_zreorder;
+    a->simd_arch = pffft_simd_arch;
   }
 #endif
 #ifdef BENCH_HAVE_F64
@@ -140,6 +152,7 @@ static void builtin_api(int f64, api *a) {
     a->transform = pffftd_transform;
     a->transform_ordered = pffftd_transform_ordered;
     a->zreorder = pffftd_zreorder;
+    a->simd_arch = pffftd_simd_arch;
   }
 #endif
 }
@@ -166,6 +179,9 @@ static void lib_api(void *lib, int f64, api *a) {
   lib_function(lib, prefix, "zreorder", &a->zreorder);
   lib_function(lib, prefix, "new_setup_tuned", &a->new_setup_tuned);
   lib_function(lib, prefix, "default_tuning", &a->default_tuning);
+  lib_function(lib, prefix, "simd_arch", &a->simd_arch);
+  lib_function(lib, prefix, "variant_in_use", &a->variant_in_use);
+  lib_function(lib, prefix, "variant_name", &a->variant_name);
   if (!a->destroy_setup || !a->transform || !a->transform_ordered || !a->zreorder) a->new_setup = NULL;
 }
 
@@ -176,6 +192,7 @@ void bench_tune_apply(const bench_tune *tune, bench_tuning *t) {
   if (tune->set & BENCH_TUNE_PREFETCH_REAL) t->prefetch_min_real = tune->tuning.prefetch_min_real;
   if (tune->set & BENCH_TUNE_PREFETCH_COMPLEX) t->prefetch_min_complex = tune->tuning.prefetch_min_complex;
   if (tune->set & BENCH_TUNE_RADIX6_MAX) t->radix6_max = tune->tuning.radix6_max;
+  if (tune->set & BENCH_TUNE_VARIANT) t->variant = tune->tuning.variant;
 }
 
 int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errlen) {
@@ -187,6 +204,7 @@ int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errle
     {"prefetch_real", BENCH_TUNE_PREFETCH_REAL},
     {"prefetch_complex", BENCH_TUNE_PREFETCH_COMPLEX},
     {"radix6", BENCH_TUNE_RADIX6_MAX},
+    {"variant", BENCH_TUNE_VARIANT},
   };
   const char *p = spec;
   memset(tune, 0, sizeof *tune);
@@ -204,10 +222,23 @@ int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errle
     for (k = 0; k < sizeof keys / sizeof keys[0]; k++)
       if (!strcmp(key, keys[k].key)) set = keys[k].set;
     if (!set) {
-      snprintf(err, errlen, "unknown key '%s' (split, split_real, split_complex, prefetch, prefetch_real, prefetch_complex, radix6)", key);
+      snprintf(err, errlen, "unknown key '%s' (split, split_real, split_complex, prefetch, prefetch_real, prefetch_complex, radix6, variant)", key);
       return -1;
     }
     p += len + 1;
+    if (set == BENCH_TUNE_VARIANT) { /* a variant number: decimal, no suffix, no never */
+      long k;
+      errno = 0;
+      k = *p >= '0' && *p <= '9' ? strtol(p, &end, 10) : -1;
+      if (k < 0 || errno == ERANGE || k > INT_MAX || (*end && *end != ',')) {
+        snprintf(err, errlen, "bad value for variant at '%s' (a variant number: 0 the default, 1, 2, ...)", p);
+        return -1;
+      }
+      tune->set |= set;
+      tune->tuning.variant = (int)k;
+      p = *end ? end + 1 : end;
+      continue;
+    }
     if (!strncmp(p, "never", 5)) {
       v = BENCH_TUNE_NEVER;
       end = (char *)p + 5;
@@ -269,6 +300,58 @@ int bench_default_tuning(void *lib, int f64, bench_tuning *t) {
   return 1;
 }
 
+int bench_variant_check(void *lib, int f64, const bench_tune *tune, char *err, size_t errlen) {
+  const int k = BENCH_TUNE_FORCED_VARIANT(tune);
+  const char *name, *in_use;
+  bench_tuning t;
+  void *s;
+  api a;
+  if (k < 1) return 0;
+  if (lib) lib_api(lib, f64, &a);
+  else builtin_api(f64, &a);
+  if (!a.new_setup) return 0; /* not built with this precision: nothing of it runs */
+  if (!a.new_setup_tuned || !a.default_tuning) {
+    snprintf(err, errlen, "variant=%d: no tuning (a revision from before it)", k);
+    return -1;
+  }
+  memset(&t, 0, sizeof t);
+  a.default_tuning(&t, sizeof t);
+  if (!BENCH_TUNING_HAS_VARIANT(&t)) {
+    snprintf(err, errlen, "variant=%d: its tuning has no field variant (a revision from before the SIMD variants)", k);
+    return -1;
+  }
+  if (!a.variant_name || !a.variant_in_use) {
+    snprintf(err, errlen, "variant=%d: no SIMD variants (it lacks %s_variant_name and _variant_in_use)", k,
+             f64 ? "pffftd" : "pffft");
+    return -1;
+  }
+  name = a.variant_name(k);
+  if (!name) {
+    size_t used = 0;
+    int i;
+    used += (size_t)snprintf(err, errlen, "variant=%d: no such variant; built in:", k);
+    for (i = 1; a.variant_name(i) && used < errlen; i++)
+      used += (size_t)snprintf(err + used, errlen - used, " %d=%s", i, a.variant_name(i));
+    if (i == 2 && used < errlen) /* one variant */
+      snprintf(err + used, errlen - used, " (only builds that dispatch at run time have more: x86-64 with TARGET_C_ARCH=none)");
+    return -1;
+  }
+  t.variant = k;
+  s = a.new_setup_tuned(64, 0, &t); /* 64: a real size every pffft takes */
+  if (!s) {
+    snprintf(err, errlen, "variant=%d: this CPU cannot run variant %d (%s)", k, k, name);
+    return -1;
+  }
+  in_use = a.variant_in_use(s);
+  if (!in_use || strcmp(in_use, name) != 0) {
+    snprintf(err, errlen, "variant=%d asks for %s, but its setup runs %s", k, name, in_use ? in_use : "(unknown)");
+    a.destroy_setup(s);
+    return -1;
+  }
+  a.destroy_setup(s);
+  return 0;
+}
+
 #if defined(BENCH_HAVE_F32)
 int pffft_cpu_describe(char *buf, int len);
 #elif defined(BENCH_HAVE_F64)
@@ -296,7 +379,11 @@ int bench_cpu_describe(void *lib, char *buf, int len) {
 /* a setup of the library f, with its tune if it has one and can */
 static void *make_setup(const api *f, int n, int cplx) {
   bench_tuning t;
-  if (!f->tune || !f->new_setup_tuned || !f->default_tuning) return f->new_setup(n, cplx);
+  if (!f->tune || !f->new_setup_tuned || !f->default_tuning) {
+    /* a forced variant without the tuning was refused by bench_variant_check() */
+    if (BENCH_TUNE_FORCED_VARIANT(f->tune)) return NULL;
+    return f->new_setup(n, cplx);
+  }
   memset(&t, 0, sizeof t);
   f->default_tuning(&t, sizeof t);
   bench_tune_apply(f->tune, &t);
@@ -593,6 +680,7 @@ typedef struct tally {
   uint64_t hfwd, hbwd, hun;
   unsigned checks; /* failed checks, by bit */
   int inputs;
+  int no_setup; /* a forced SIMD variant gave no setup at a valid size */
 } tally;
 
 enum { FWD, BWD, RT };
@@ -688,7 +776,10 @@ static void measure_forward(tally *t, const api *f, const arrays *a, int n, int 
   size_t len = (size_t)(cplx ? 2 * n : n), bytes = len * (f64 ? sizeof(double) : sizeof(float)), i;
   double limit = f64 ? LIMIT_F64 : LIMIT_F32;
   void *s = make_setup(f, n, cplx);
-  if (!s) return;
+  if (!s) {
+    t->no_setup = BENCH_TUNE_FORCED_VARIANT(f->tune) != 0;
+    return;
+  }
   for (i = 0; i < len; i++) put(a->in, i, a->x[i], f64);
 
   f->transform_ordered(s, a->in, a->out, a->work, fwd);
@@ -732,7 +823,10 @@ static void measure_backward(tally *t, const api *f, const arrays *a, int n, int
   size_t len = (size_t)(cplx ? 2 * n : n), bytes = len * (f64 ? sizeof(double) : sizeof(float)), i;
   double limit = f64 ? LIMIT_F64 : LIMIT_F32;
   void *s = make_setup(f, n, cplx);
-  if (!s) return;
+  if (!s) {
+    t->no_setup = BENCH_TUNE_FORCED_VARIANT(f->tune) != 0;
+    return;
+  }
   for (i = 0; i < len; i++) put(a->in, i, a->spec[i], f64);
 
   f->transform_ordered(s, a->in, a->back, a->work, bwd);
@@ -843,6 +937,11 @@ int bench_accuracy(FILE *csv, const bench_accuracy_lib *libs, int nlibs, const i
           }
         }
         for (int l = 0; l < nlibs; l++) {
+          if (t[l].no_setup) {
+            fprintf(stderr, "bench_fft --accuracy: %s %s %s n=%d: no setup with variant=%d\n", libs[l].label,
+                    prec_names[f64], xform_names[cplx], n, BENCH_TUNE_FORCED_VARIANT(libs[l].tune));
+            failed++;
+          }
           if (!t[l].inputs) continue;
           failed += report(csv, libs[l].label, &t[l], n, cplx, f64);
           measured++;

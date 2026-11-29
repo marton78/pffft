@@ -111,7 +111,8 @@ struct bench_engine {
 
   /* Set up for n >= 1 points (n real samples, or n complex samples if cplx).
    * Returns 0 on success and nonzero if the engine cannot do this case; it
-   * then leaves nothing allocated. May scribble on the arrays: the driver
+   * then leaves nothing allocated. Negative: an error that ends the run (a
+   * pffft engine whose tune forces a SIMD variant got no setup). May scribble on the arrays: the driver
    * zero-fills them again before timing. */
   int (*create)(const bench_engine *e, int n, int cplx, const bench_bufs *bufs,
                 bench_instance *inst);
@@ -154,7 +155,12 @@ int bench_lib_engines_f64(const char *label, const char *path,
  * only the fields within size, which it sets in its default tuning. */
 typedef struct bench_tuning {
   size_t size, split_max_real, split_max_complex, prefetch_min_real, prefetch_min_complex, radix6_max;
+  int variant; /* 0: the best variant the CPU runs, k >= 1: the k-th built in */
+  int reserved;
 } bench_tuning;
+
+/* whether a library's tuning, as its default_tuning() reported it, has variant */
+#define BENCH_TUNING_HAS_VARIANT(t) ((t)->size >= offsetof(bench_tuning, variant) + sizeof(int))
 
 /* Changes to the default tuning of a library: the fields whose BENCH_TUNE_
  * bit is in set take the value in tuning. */
@@ -168,6 +174,10 @@ typedef struct bench_tune {
 #define BENCH_TUNE_PREFETCH_REAL    4u
 #define BENCH_TUNE_RADIX6_MAX       8u
 #define BENCH_TUNE_PREFETCH_COMPLEX 16u
+#define BENCH_TUNE_VARIANT          32u
+
+/* the SIMD variant that tune forces: k >= 1, or 0 (none: the default) */
+#define BENCH_TUNE_FORCED_VARIANT(tune) ((tune) && ((tune)->set & BENCH_TUNE_VARIANT) ? (tune)->tuning.variant : 0)
 
 /* t with the changes of tune (NULL: none) */
 void bench_tune_apply(const bench_tune *tune, bench_tuning *t);
@@ -176,7 +186,8 @@ void bench_tune_apply(const bench_tune *tune, bench_tuning *t);
  * split (both kinds), split_real, split_complex, prefetch (both kinds),
  * prefetch_real, prefetch_complex and
  * radix6 (radix6_max), VALUE bytes with an optional suffix k or m (KiB,
- * MiB), or never. Returns 0, or -1 with the reason in err. */
+ * MiB), or never; or variant, VALUE a variant number (decimal, 0 the default).
+ * Returns 0, or -1 with the reason in err. */
 int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errlen);
 
 /* "split_real=...,split_complex=...,prefetch_real=...,prefetch_complex=...,radix6=..." of t, the
@@ -187,6 +198,14 @@ void bench_tuning_format(const bench_tuning *t, char *buf, size_t n);
  * one linked in) in a precision: 1, or 0 if it has none (a revision from
  * before the tuning, or not that precision). */
 int bench_default_tuning(void *lib, int f64, bench_tuning *t);
+
+/* Whether a pffft (lib, or NULL for the one linked in) in a precision can
+ * run the SIMD variant that tune forces (BENCH_TUNE_FORCED_VARIANT; none: yes).
+ * It must have the tuning with the field variant and the variants API, have
+ * variant k, and a setup made with it must run it on this CPU. Returns 0, or
+ * -1 with the reason in err. Never times anything: called before a run, so
+ * that a library that would ignore the field cannot be timed as variant k. */
+int bench_variant_check(void *lib, int f64, const bench_tune *tune, char *err, size_t errlen);
 
 /* pffft_cpu_describe() of a pffft (lib, or NULL for the one linked in):
  * 1, or 0 if it has none */
