@@ -75,6 +75,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/")
 include(cmake/target_optimizations.cmake)
 include(cmake/compiler_warnings.cmake)
 include(cmake/simd_backend_probe.cmake)
+include(cmake/simd_dispatch.cmake)
 find_package(PAPI)
 
 
@@ -175,7 +176,10 @@ endif()
 
 ######################################################
 
-add_library(PFFFT ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c src/pffft_tuning.h src/pffft_priv_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
+# the variants of a build that dispatches at run time: after the baseline's
+# sources, before pffft_common.c (cmake/simd_dispatch.cmake)
+pffft_simd_dispatch_sources(PFFFT_DISPATCH_SOURCES)
+add_library(PFFFT ${FLOAT_SOURCES} ${DOUBLE_SOURCES} ${PFFFT_DISPATCH_SOURCES} src/pffft_common.c src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_names.h src/pf_cpu_features.h src/pffft_tuning.h src/pffft_priv_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 set_target_properties(PFFFT PROPERTIES OUTPUT_NAME "pffft")
 target_compile_definitions(PFFFT PRIVATE _USE_MATH_DEFINES)
@@ -209,7 +213,9 @@ endif()
 if (PFFFT_DISABLE_PREFETCH)
   target_compile_definitions(PFFFT PRIVATE PFFFT_DISABLE_PREFETCH=1)
 endif()
+pffft_simd_dispatch_apply(PFFFT)
 pffft_report_simd_backend(PFFFT)
+pffft_simd_dispatch_report()
 target_link_libraries( PFFFT ${ASANLIB} ${MATHLIB} )
 target_include_directories(PFFFT
   PUBLIC

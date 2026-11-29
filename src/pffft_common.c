@@ -390,12 +390,72 @@ PFFFT_EXPORT int pffftd_cpu_describe(char *buf, int len) { return cpu_describe(b
 
 
 /* ------------------------------------------------------------------------
-   The SIMD variants (pffft_tuning_t.simd). This build has one per
-   precision, the backend its compiler targets: variant 1.
+   The SIMD variants (pffft_tuning_t.simd). A build that dispatches at run
+   time (PFFFT_DISPATCH) has several per precision: the dispatcher below
+   holds the public functions. Any other build has one, the backend its
+   compiler targets, variant 1.
    CMake leaves out a precision the build does not have
    (PFFFT_COMMON_NO_FLOAT, PFFFT_COMMON_NO_DOUBLE); a build by hand of one
    precision defines it too.
    ------------------------------------------------------------------------ */
+
+#ifdef PFFFT_DISPATCH
+
+#include "pffft_dispatch.h"
+
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#  define PFFFT_TABLE_HIDDEN __attribute__((visibility("hidden")))
+#else
+#  define PFFFT_TABLE_HIDDEN
+#endif
+
+#ifndef PFFFT_COMMON_NO_FLOAT
+PFFFT_VARIANT_TABLE_TYPE(pffft_variant_t, PFFFT_Setup, float)
+extern const pffft_variant_t pffft_variant_base PFFFT_TABLE_HIDDEN;
+#  ifdef PFFFT_VARIANT_X86V3
+extern const pffft_variant_t pffft_variant_x86v3 PFFFT_TABLE_HIDDEN;
+#  endif
+#  define PD(name) pffft_##name
+#  define PD_VALIDATE(name) validate_pffft_##name
+#  define PD_LOCAL(name) pffft_dispatch_##name
+#  define PD_TABLE(name) pffft_variant_##name
+#  define PD_SETUP PFFFT_Setup
+#  define PD_SCALAR float
+#  define PD_T pffft_variant_t
+#  include "pffft_dispatch_impl.h"
+#  undef PD
+#  undef PD_VALIDATE
+#  undef PD_LOCAL
+#  undef PD_TABLE
+#  undef PD_SETUP
+#  undef PD_SCALAR
+#  undef PD_T
+#endif
+
+#ifndef PFFFT_COMMON_NO_DOUBLE
+PFFFT_VARIANT_TABLE_TYPE(pffftd_variant_t, PFFFTD_Setup, double)
+extern const pffftd_variant_t pffftd_variant_base PFFFT_TABLE_HIDDEN;
+#  ifdef PFFFT_VARIANT_X86V3
+extern const pffftd_variant_t pffftd_variant_x86v3 PFFFT_TABLE_HIDDEN;
+#  endif
+#  define PD(name) pffftd_##name
+#  define PD_VALIDATE(name) validate_pffftd_##name
+#  define PD_LOCAL(name) pffftd_dispatch_##name
+#  define PD_TABLE(name) pffftd_variant_##name
+#  define PD_SETUP PFFFTD_Setup
+#  define PD_SCALAR double
+#  define PD_T pffftd_variant_t
+#  include "pffft_dispatch_impl.h"
+#  undef PD
+#  undef PD_VALIDATE
+#  undef PD_LOCAL
+#  undef PD_TABLE
+#  undef PD_SETUP
+#  undef PD_SCALAR
+#  undef PD_T
+#endif
+
+#else /* one variant per precision */
 
 /* The functions of pffft.c and pffft_double.c that are called here are
    hidden: in an ELF shared library a call to an exported one goes through
@@ -462,3 +522,5 @@ PFFFT_EXPORT int validate_pffftd_simd_variant_ex(int k, FILE *DbgOut) {
   return k == 1 ? pffftd_priv_validate_simd_ex(DbgOut) : -1;
 }
 #endif
+
+#endif /* PFFFT_DISPATCH */

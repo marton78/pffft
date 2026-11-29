@@ -2733,7 +2733,7 @@ struct SETUP_STRUCT {
                      rfft?_split_ps instead of cfftf1_ps / rfft?1_ps */
   int nf_odd;     /* the number of passes (of the blocks if split), odd or even */
   int pf;         /* pf_flags() of the arrays of the transform */
-  size_t pf_min;  /* the prefetch threshold, for the blocks of split transforms */
+  size_t pf_min;  /* the prefetch threshold, for the blocks of split transforms */ PFFFT_SETUP_EXTRA
 };
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per

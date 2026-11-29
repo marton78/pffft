@@ -117,12 +117,34 @@
    vectors should be limited to these macros 
 */
 #include "simd/pf_double.h"
+/* a variant of a build that dispatches at run time names itself (pffft_variant_x86v3_f32.c) */
+#ifdef PFFFT_VARIANT_NAME
+#  undef VARCH
+#  define VARCH PFFFT_VARIANT_NAME
+#endif
 #ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
 #  define PF_STACK_ARRAY_ALIGN
 #endif
 
 /* have code comparable with this definition */
 #define float double
+#ifdef PFFFT_DISPATCH
+/* a build that dispatches at run time (pffft_dispatch.h): this copy's names
+   take a prefix (pffft_dispatch_names.h); the baseline's here, the other variants
+   set theirs (pffft_variant_x86v3_f32.c) */
+#  ifndef PFFFT_VARIANT_PREFIX
+#    if defined(__AVX__) /* the compiler's baseline: AVX if its flags enable it, else SSE2 */
+#      define PFFFT_VARIANT_PREFIX pffftd_avx_
+#    else
+#      define PFFFT_VARIANT_PREFIX pffftd_sse2_
+#    endif
+#    define PFFFT_VARIANT_TABLE pffftd_variant_base
+#  endif
+#  define SETUP_STRUCT               PFFFTD_Setup
+#  define FUNC_ALIGNED_MALLOC        pffftd_aligned_malloc
+#  define FUNC_ALIGNED_FREE          pffftd_aligned_free
+#  include "pffft_dispatch_names.h"
+#else
 #define SETUP_STRUCT               PFFFTD_Setup
 #define FUNC_NEW_SETUP             pffftd_new_setup
 #define FUNC_DESTROY               pffftd_destroy_setup
@@ -156,10 +178,51 @@
 #define FUNC_REAL_FINALIZE_4X4     pffftd_real_finalize_4x4
 #define FUNC_REAL_FINALIZE         pffftd_real_finalize
 #define FUNC_TRANSFORM_INTERNAL    pffftd_transform_internal
+#endif
 
 
+
+#ifdef PFFFT_DISPATCH
+#  include "pffft_dispatch.h"
+void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
+/* none of this copy's functions is exported: pffft_common.c has the public ones */
+#  undef PFFFT_EXPORT
+#  define PFFFT_EXPORT
+/* the table of the variant that made the setup (pffft_dispatch.h) */
+#  define PFFFT_SETUP_EXTRA const void *variant;
+#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#    pragma GCC visibility push(hidden)
+#  endif
+#else
+#  define PFFFT_SETUP_EXTRA
+#endif
 
 #include "pffft_priv_impl.h"
+
+#ifdef PFFFT_DISPATCH
+/* the table of this variant, stored in every setup it makes */
+PFFFT_VARIANT_TABLE_TYPE(pffftd_variant_t, PFFFTD_Setup, double)
+extern const pffftd_variant_t PFFFT_VARIANT_TABLE;
+typedef char PF_VNAME(setup_layout_check)[
+  offsetof(SETUP_STRUCT, variant) == offsetof(struct pffft_setup_layout, variant) ? 1 : -1];
+
+static SETUP_STRUCT *variant_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
+  SETUP_STRUCT *s = FUNC_NEW_SETUP_TUNED(N, transform, tuning);
+  if (s) s->variant = &PFFFT_VARIANT_TABLE;
+  return s;
+}
+
+const pffftd_variant_t PFFFT_VARIANT_TABLE = {
+  FUNC_SIMD_ARCH, variant_new_setup_tuned, FUNC_DESTROY, FUNC_DEFAULT_TUNING,
+  FUNC_TRANSFORM_UNORDRD, FUNC_TRANSFORM_ORDERED, FUNC_ZREORDER,
+  FUNC_ZCONVOLVE_ACCUMULATE, FUNC_ZCONVOLVE_SCALE, FUNC_ZCONVOLVE, FUNC_ZCONVERT_ZP, FUNC_ZCONVOLVE_ZP,
+  FUNC_SIMD_SIZE, FUNC_MIN_FFT_SIZE, FUNC_IS_VALID_SIZE, FUNC_NEAREST_SIZE,
+  FUNC_VALIDATE_SIMD_A, FUNC_VALIDATE_SIMD_EX
+};
+#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#    pragma GCC visibility pop
+#  endif
+#else
 
 /* for pffft_common.c: two of the functions above under hidden names (aliases:
    no code). In an ELF shared library its calls to the exported names would
@@ -175,3 +238,5 @@ int pffftd_priv_validate_simd_ex(FILE *DbgOut) __attribute__((alias("validate_pf
 void pffftd_zconvolve_no_accu(const PFFFTD_Setup *setup, const double *dft_a, const double *dft_b, double *dft_ab, double scaling) {
   pffftd_zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
 }
+
+#endif /* PFFFT_DISPATCH */
