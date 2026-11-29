@@ -86,8 +86,13 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   (`--loss`), with its range, as the Losses section of a PR lists them.
   `--cmake A="ARGS"` (B, or `*` for both) builds a side with more CMake
   arguments: two compilers, e.g. `--cmake B="-T ClangCL"` for clang-cl
-  against MSVC; `accuracy.py` takes the same option.
-  `--fftw` adds FFTW as a reference. `compare.py X X` shows the noise floor.
+  against MSVC; `accuracy.py` takes the same option. `--tune A=SPEC` (B,
+  or `*`) changes a side's tuning as `bench_fft --tune` does: e.g.
+  `--tune B=variant=2` times B's SIMD variant 2, and bench_fft refuses to
+  start if B's library cannot run it on this CPU. The report says which
+  SIMD variant each side ran (the CSV's `simd` column).
+  `--fftw` adds FFTW as a reference. `compare.py X X` shows the noise floor
+  (with equal tunings).
   `-o` saves the measurements of all launches as one CSV, for plot.py;
   `--report FILE` prints the tables of such a CSV again.
   Each revision builds with its own defaults, so v1.0.0 and v1.1.0 get no
@@ -100,9 +105,10 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   LABEL=SPEC` makes the setups of `pffft@LABEL` with a changed tuning (as
   `bench_fft --tune`, see `--help`): e.g. `split=8m`, `prefetch=never`. A
   label with a `--tune` loads its commit's library itself, so that tunings
-  of one commit run the same code. `--cmake LABEL="ARGS"` builds a label's
-  library with more CMake arguments (`*` for every label), e.g. a generic
-  x86 build or `-DPFFFT_DISABLE_PREFETCH=ON`.
+  of one commit run the same code; `variant=K` forces SIMD variant K, and the
+  report starts with the variant each revision ran. `--cmake LABEL="ARGS"`
+  builds a label's library with more CMake arguments (`*` for every
+  label), e.g. a generic x86 build or `-DPFFFT_DISABLE_PREFETCH=ON`.
   `--pads LIST` compares revisions at matched code layouts (see "Code
   layout" below).
 - **layout.py** shows where the code of a library lies: its functions'

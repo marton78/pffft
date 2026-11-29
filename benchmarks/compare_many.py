@@ -17,7 +17,12 @@ over the first one (median and range over launches x trials).
 tuning changed by SPEC (bench_fft --help: e.g. split=8m,prefetch=never). A
 label with a --tune loads the library of its commit itself, not a copy, so
 that tunings of one commit compare the same code: e.g.
-"base=HEAD s8m=HEAD --tune s8m=split=8m".
+"base=HEAD s8m=HEAD --tune s8m=split=8m". --tune "*=SPEC" tunes every
+label; the SPECs of one label are joined, the last value of a key wins.
+variant=K forces SIMD variant K (bench_fft refuses a library that cannot run
+it). The report starts with the variant each revision ran per precision,
+from bench_fft's simd column, and warns if one ran another variant than it
+was forced to, or more than one.
 
 --cmake LABEL="ARGS" builds the library of LABEL with these CMake arguments
 added, e.g. --cmake out="-DPFFFT_DISABLE_PREFETCH=ON"; --cmake "*=ARGS" adds
@@ -106,7 +111,19 @@ def main() -> None:
     if not args.revs:
         ap.error("give at least one REV, or --report FILE")
 
-    tuned = {t.partition("=")[0] for t in args.tune}
+    bases, revs = [], []  # the labels and their revisions
+    for spec in args.revs:
+        base, _, rev = spec.rpartition("=")
+        base = base or rev
+        if base in bases:
+            base += "-copy"
+        bases.append(base)
+        revs.append(rev)
+    try:  # before anything is built
+        tune = targets.tune_options(args.tune, bases)
+    except targets.Error as e:
+        ap.error(str(e))
+    tuned = {label for label, spec in tune.items() if spec}
     cmake = {}
     for c in args.cmake:
         label, sep, extra = c.partition("=")
@@ -125,13 +142,8 @@ def main() -> None:
         ap.error(f"{len(args.revs)} revisions x {len(pads)} pads: bench_fft loads at most {MAX_LIBS} libraries")
     target = targets.make_target(args.target)
     harness = target.build_harness(targets.REPO)
-    libs, commits, seen, built, bases = {}, {}, {}, {}, []
-    for spec in args.revs:
-        base, _, rev = spec.rpartition("=")
-        base = base or rev
-        if base in bases:
-            base += "-copy"
-        bases.append(base)
+    libs, commits, seen, built = {}, {}, {}, {}
+    for base, rev in zip(bases, revs):
         commit, src = targets.export_rev(rev)
         for pad in pads:
             label = base if pad is None else f"{base}+{pad}"
@@ -147,8 +159,7 @@ def main() -> None:
             seen[label] = path
             libs[label] = path
             commits[label] = commit
-    tunes = [f"{b}+{p}={spec}" if p is not None else f"{b}={spec}"
-             for b, _, spec in (t.partition("=") for t in args.tune) for p in pads]
+    tunes = [f"{b}+{p}={spec}" if p is not None else f"{b}={spec}" for b, spec in tune.items() if spec for p in pads]
     places = layout_report(built, bases, pads, commits) if args.pads else None
     engines = [f"pffft@{label}" for label in libs]
     bench_args = ["--sizes", args.sizes, "--trials", str(args.trials), "--engines", ",".join(engines)]
@@ -183,6 +194,7 @@ def main() -> None:
             Path(str(args.o) + ".layout.json").write_text(json.dumps(places, indent=1) + "\n")
             save_libs(built, Path(str(args.o) + ".libs"))
     print(f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}")
+    print("".join(f"{line}\n" for line in simd_lines(meta, rows, engines)), end="")
     print(report_pads(rows, bases, pads) if args.pads else report(rows, engines))
     if args.pads and rows:
         counted = [c for c in rows[0] if c.startswith("ev:")]
@@ -200,6 +212,7 @@ def saved_report(path: Path) -> str:
     meta, rows = results.read_csv(path)
     labels = [x.partition("=")[0] for x in meta.get("revisions", "").split()]
     out = [f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}"]
+    out += simd_lines(meta, rows, [f"pffft@{l}" for l in labels])
     if not meta.get("pads"):
         present = list(dict.fromkeys(r["engine"] for r in rows))
         engines = [e for e in (f"pffft@{l}" for l in labels) if e in present]
@@ -220,6 +233,16 @@ def saved_report(path: Path) -> str:
         counted.insert(0, "instructions")
     out += [report_counts(rows, bases, pads, f) for f in counted]
     return "\n".join(out)
+
+
+def simd_lines(meta, rows, engines) -> list:
+    """What SIMD variant each revision ran, then the warnings
+    (results.simd_summary); nothing for files from before the simd column.
+    In a run with --pads the engines pffft@LABEL+PAD are the pads of the
+    revision pffft@LABEL; without, each engine is a revision."""
+    revisions = {e: e.rpartition("+")[0] for e in engines} if meta.get("pads") else None
+    lines, warnings = results.simd_summary(meta, rows, engines=engines, revisions=revisions)
+    return lines + [f"WARNING: {w}" for w in warnings]
 
 
 def fresh_copies(order, launch):
