@@ -194,12 +194,16 @@ def main() -> None:
 
 def saved_report(path: Path) -> str:
     """The report of a saved run: the revisions and pads from its header,
-    the layout lines from FILE.layout.json if it is there."""
+    the layout lines from FILE.layout.json if it is there. The revisions
+    come in the order given, the first one the base, as in the run: the
+    rows come in another order per case (bench_fft shuffles the engines)."""
     meta, rows = results.read_csv(path)
     labels = [x.partition("=")[0] for x in meta.get("revisions", "").split()]
     out = [f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}"]
     if not meta.get("pads"):
-        engines = list(dict.fromkeys(r["engine"] for r in rows))
+        present = list(dict.fromkeys(r["engine"] for r in rows))
+        engines = [e for e in (f"pffft@{l}" for l in labels) if e in present]
+        engines += [e for e in present if e not in engines]
         return "\n".join(out) + "\n" + report(rows, engines)
     bases = list(dict.fromkeys(l.rpartition("+")[0] for l in labels))
     pads = sorted({int(l.rpartition("+")[2]) for l in labels})
