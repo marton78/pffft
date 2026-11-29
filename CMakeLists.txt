@@ -313,7 +313,7 @@ if (INSTALL_TARGETS)
 
   write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/pffft-config-version.cmake"
-    VERSION 1.3.1
+    VERSION 1.3.2
     COMPATIBILITY SameMajorVersion
   )
 
