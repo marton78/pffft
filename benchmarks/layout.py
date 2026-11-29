@@ -484,7 +484,7 @@ def disassemble(lib: Path) -> dict:
         k = bisect.bisect_right(addrs, addr) - 1
         if k < 0:
             continue
-        text = re.split(r"\s+(?:;|//)\s|\s+#\s", m.group(2).strip())[0].strip()
+        text = re.split(r"\s+(?:;|//)\s|\s+##?\s", m.group(2).strip())[0].strip()
         if not text or text.startswith("<"):
             continue
         out.setdefault(starts[k][1], []).append((addr, text))
@@ -511,7 +511,7 @@ def decode_range(lib: Path, start: int, stop) -> list:
     for line in p.stdout.splitlines():
         m = LINE.match(line)
         if m:
-            text = re.split(r"\s+(?:;|//)\s|\s+#\s", m.group(2).strip())[0].strip()
+            text = re.split(r"\s+(?:;|//)\s|\s+##?\s", m.group(2).strip())[0].strip()
             if text and not text.startswith("<"):
                 out.append((int(m.group(1), 16), text))
     return out
