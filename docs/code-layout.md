@@ -99,10 +99,11 @@ functions, which it cannot tell from code.
 The run reads where the functions went (nm, or the map that MSVC's linker
 writes; on macOS the linker writes a map too, for the object of each static
 function, which a Mach-O library does not keep) and prints how far each pad
-moved them, warns if a pad moved nothing or repeated another pad's layout,
-and says per revision how many offsets
-modulo 64 the kernels of the short transforms took over the pads, and
-whether the two revisions' kernels took the same ones.
+moved them, warns if a pad moved nothing, moved nothing of one copy of the
+code (below) or repeated another pad's layout. After the run it says per
+revision and precision how many offsets modulo 64 the kernels of the short
+transforms took over the pads, in the copy of the code that ran, and whether
+the two revisions' kernels took the same ones.
 
 **What the pads sample** depends on the compiler:
 
@@ -111,7 +112,14 @@ whether the two revisions' kernels took the same ones.
 - GCC aligns functions and loops to 32 or 64 bytes for many CPUs where that
   skips few bytes (`.p2align 5,,15`), and so takes up part of each pad. On the
   N2 most kernels took two offsets, with GCC 15.2 on x86 three quarters of
-  them only one: there the pads hardly sample the layouts.
+  them only one: there the pads hardly sample the layouts. (These counts
+  left out the kernels that GCC compiles as clones, `rfftf1_ps.isra.0` and
+  the like: rfftf1_ps, rfftb1_ps, cfftf1_ps, passf6_ps and passf8_ps,
+  which the tool did not match until it learnt the clones' suffixes. Read
+  again from the saved runs, they took one offset as well with GCC 15.2 on
+  the EPYC 7763 and 9V45 (46 and 45 of 52 kernels, where it said 36 and 35
+  of 42) and on the Xeon 6975 (39 of 52, where it said 35 of 48), and four
+  on the Raspberry Pi 2 with GCC 14, as all its other kernels did.)
   `--cmake '*=-DPFFFT_LAYOUT_ALIGN=16'` builds every label with functions and
   loops aligned to 16 bytes exactly, where the pads move all kernels on the
   N2; on x86 GCC 15.2 still aligns some loops to 64 bytes that way. It is a
@@ -132,9 +140,47 @@ and each revision's band:
 Call a loss **real** if it is `slower*`, larger than the noise of the A/A run
 at that case (the largest difference between two copies of master at the same
 pad), and the kernels were sampled: on the machine's compiler they took two or
-more offsets modulo 64 over the pads (the run's "layout:" lines). Call it **layout** if the
+more offsets modulo 64 over the pads, in the copy that ran (the run's
+"layout:" lines; where they say that the copy that ran is unknown, the
+kernels were not shown to be sampled). Call it **layout** if the
 verdict says so. Anything else is undetermined: more pads, more launches, or
 another compiler (MSVC or Clang on x86).
+
+**Copies of the code.** The kernels are static functions of
+`pffft_priv_impl.h`, which pffft compiles once per precision: `pffft.c` is
+the copy f32, `pffft_double.c` the copy f64, and the same kernel (radf4_ps)
+is in both. A build with SIMD variants has one copy per variant and
+precision; every copy's external functions have the prefix `pffft_TAG_` or
+`pffftd_TAG_`, where TAG is the variant's name in lower case with every other
+character turned into `_` (`SSE1+FMA`: `pffft_sse1_fma_`, the copy
+`f32 sse1_fma`). `layout.py copies LIB` lists a library's copies, the object
+each came from and how many functions it has. The object of each function
+comes from the map with MSVC and clang-cl, from the symbol table with ELF
+(each object's static functions follow the name of its source there), and on
+macOS from the map that the pads make the linker write. A Mach-O library
+without one (the saved libraries of runs before that) gives no objects: its
+static kernels are of an unknown copy.
+
+The "layout:" lines judge the copy that ran, per precision measured: in a
+library with one copy of that precision that copy, else the copy of the
+variant that the CSV's column `simd` names. Where neither tells (no map, or
+no such copy, or the pads or the setups ran different variants), the line
+says that the copy that ran is unknown, and gives no counts. The two
+revisions' kernels are paired by precision and kernel between the copies
+each ran, so that a build with variants running its x86-64-v3 copy compares
+with master built for x86-64-v3. A kernel is matched by its name without the
+suffixes of GCC's clones (`.isra.0`, `.constprop.1`, `.part.0`), and not by
+its `.cold` part. A pad that moved one copy of a library but not another
+gets a warning: `copy X did not move with the pad`; one that moved some of
+a copy's functions but left most of them where they were (GCC 15, which
+aligns functions to 32 or 64 bytes, with a pad of 16) gets one with the
+numbers: `copy X: N of M functions did not move with the pad`.
+
+`FILE.layout.json` has `"format": 2` in every label's entry, with the
+functions (address, name, object, copy, base), the copies and the copy each
+precision ran; it keeps `"symbols"` (the f64 copy of a static function as
+`NAME#2`) for older readers. `--report` on a run saved before that gives the
+lines as they were, over every copy, but now with GCC's clones counted.
 
 A third kind is **relative placement**. The pads move the whole library; a
 change also moves its functions relative to each other, which the pads do

@@ -68,8 +68,13 @@ class Error(Exception):
 
 def text_symbols(lib: Path) -> dict:
     """{name: address} of the functions in lib, in address order."""
+    return numbered(functions(lib))
+
+
+def numbered(fns) -> dict:
+    """text_symbols() of the functions fns (functions())."""
     out, seen = {}, {}
-    for addr, name in sorted((f.addr, f.name) for f in functions(lib)):
+    for addr, name in sorted((f.addr, f.name) for f in fns):
         seen[name] = seen.get(name, 0) + 1
         out[name if seen[name] == 1 else f"{name}#{seen[name]}"] = addr
     return out
