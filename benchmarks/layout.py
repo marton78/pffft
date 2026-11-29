@@ -452,10 +452,15 @@ BRANCH = re.compile(r"^(j[a-z]*|loop[a-z]*|b(\.[a-z]+)?|b[a-z]{2}(\.w)?|cbn?z|tb
 
 def disassemble(lib: Path) -> dict:
     """{function: [(address, instruction text), ...]} for the functions of
-    text_symbols(lib), the comments of the disassembler taken out."""
-    syms = text_symbols(lib)
-    starts = sorted((a, n) for n, a in syms.items() if n != "pffft_layout_pad")
-    addrs = [a for a, _ in starts]
+    text_symbols(lib), the comments of the disassembler taken out. Functions
+    that the linker folded onto one address (the same code: MSVC's /OPT:ICF,
+    e.g. split_leaf_odd of the f32 and the f64 object) share one list."""
+    names = {}
+    for n, a in text_symbols(lib).items():
+        if n != "pffft_layout_pad":
+            names.setdefault(a, []).append(n)
+    addrs = sorted(names)
+    starts = [(a, names[a][0]) for a in addrs]
     p = subprocess.run([objdump(), "-d", "--no-show-raw-insn", str(lib)], stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE, text=True)
     if p.returncode:
@@ -485,6 +490,9 @@ def disassemble(lib: Path) -> dict:
     for addr, name in starts:
         if name in out and out[name][0][0] != addr:
             out[name] = decode_range(lib, addr, ends[name]) or out[name]
+        for other in names[addr][1:]:
+            if name in out:
+                out[other] = out[name]
     return out
 
 
