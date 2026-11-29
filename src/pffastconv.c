@@ -80,10 +80,9 @@ PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterL
 
   Nfft *= cplxFactor;
 
-  if ( (flags & PFFASTCONV_DIRECT_INP) && !(flags & PFFASTCONV_CPLX_INP_OUT) )
-    s->Xt = NULL;
-  else
-    s->Xt = pffastconv_malloc((unsigned)Nfft * sizeof(float));
+  /* also with PFFASTCONV_DIRECT_INP: the filter is staged in it here, and the
+     inverse transforms use it as scratch */
+  s->Xt = pffastconv_malloc((unsigned)Nfft * sizeof(float));
   s->Xf = pffastconv_malloc((unsigned)Nfft * sizeof(float));
   s->Hf = pffastconv_malloc((unsigned)Nfft * sizeof(float));
   s->Mf = pffastconv_malloc((unsigned)Nfft * sizeof(float));
