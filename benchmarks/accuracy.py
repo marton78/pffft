@@ -3,7 +3,7 @@
 
     python3 benchmarks/accuracy.py REV_A REV_B [--bits] [--target T] [--sizes LIST] [--max N]
                               [--seeds 4] [--prec LIST] [--xform LIST] [--cmake A|B|*=ARGS ...]
-                              [-o FILE]
+                              [--tune A|B|*=SPEC ...] [-o FILE]
 
 A revision is anything git rev-parse understands, or '.' for the working tree.
 Each is built twice as a shared library: as configured by default, and as the
@@ -35,6 +35,17 @@ of the tolerances.
 --cmake A="ARGS" builds A's libraries with these CMake arguments added (B,
 or * for both, likewise): e.g. --cmake B="-T ClangCL" checks clang-cl's
 build against MSVC's on Windows.
+
+--tune A=SPEC makes the setups of A's libraries with the default tuning
+changed by SPEC (bench_fft --help; B, or * for both, likewise; the SPECs
+of a side are joined, the last value of a key wins); the split library
+gets SPEC,split=1k. --tune B=variant=K checks B's SIMD variant K: bench_fft
+refuses to start if B's library cannot run it on this CPU (docs/accuracy.md
+has the checks per variant). The report says which variant each library
+ran per precision. Besides the checks above, the gate fails if a library
+measured no case, if A and B have no case in common, if a library ran
+another variant than it was forced to, and, when a variant is forced, if
+A and B, or a split library and its default one, measured different cases.
 """
 from __future__ import annotations
 
@@ -84,6 +95,8 @@ def main() -> None:
     ap.add_argument("-v", "--verbose", action="store_true", help="print every case, not only the flagged ones")
     ap.add_argument("--cmake", action="append", default=[], metavar="A|B|*=ARGS",
                     help="CMake arguments for the libraries of A, of B, or of both with * (repeatable)")
+    ap.add_argument("--tune", action="append", default=[], metavar="A|B|*=SPEC",
+                    help="tuning of the setups of A, of B, or of both with *, e.g. B=variant=1 (repeatable)")
     ap.add_argument("-o", metavar="FILE", type=Path, help="save the CSV of bench_fft --accuracy to FILE")
     args = ap.parse_args()
     if args.o and not os.access(args.o.parent, os.W_OK):
@@ -91,23 +104,27 @@ def main() -> None:
 
     try:  # before anything is built
         cmake = targets.cmake_options(args.cmake, ["A", "B"])
+        tune = targets.tune_options(args.tune, ["A", "B"])
     except targets.Error as e:
         ap.error(str(e))
     target = targets.make_target(args.target)
     revs = {"A": targets.export_rev(args.rev_a), "B": targets.export_rev(args.rev_b)}
     harness = target.build_harness(targets.REPO)
-    libs = {}
+    libs, tunes = {}, {}
     for label, (commit, src) in revs.items():
         extra = cmake[label]
         libs[label] = target.build_lib(src, label, extra, targets.variant_name(extra))
+        tunes[label] = tune[label]
         if not args.no_split:
             split = extra + ["-DPFFFT_SPLIT_MAX=1024"]
             libs[f"{label}-split"] = target.build_lib(src, f"{label}-split", split, "split" if not extra else targets.variant_name(split, "split"))
+            # one --tune per label (bench_fft); split last, so that no split= of SPEC undoes it
+            tunes[f"{label}-split"] = ",".join(x for x in (tune[label], "split=1k") if x)
     bench_args = ["--accuracy", "--seeds", str(args.seeds), "--sizes", args.sizes, "--min", "16",
                   "--max", str(args.max)]
-    for label in libs:
-        if label.endswith("-split"):
-            bench_args += ["--tune", f"{label}=split=1k"]
+    for label, spec in tunes.items():
+        if spec:
+            bench_args += ["--tune", f"{label}={spec}"]
     if args.bits:
         bench_args.append("--bits-only")
     for option in ("prec", "xform"):
@@ -123,12 +140,23 @@ def main() -> None:
     for label, rev in (("A", args.rev_a), ("B", args.rev_b)):
         commit = revs[label][0]
         more = f", CMake {' '.join(cmake[label])}" if cmake[label] else ""
+        more += f", tune {tune[label]}" if tune[label] else ""
         print(f"{label} = {rev} ({'working tree' if commit == '.' else commit}{more})")
-    print(f"{meta.get('cpu')}, {meta.get('os')}, {meta.get('compiler')}, pffft {meta.get('pffft_simd')}; "
-          f"at least {meta.get('seeds')} x 4096 points per case\n")
-    failures = report(rows, args)
+    print(f"{meta.get('cpu')}, {meta.get('os')}, {meta.get('compiler')}; "
+          f"at least {meta.get('seeds')} x 4096 points per case")
+    failures = gate(meta, rows, args, tunes)
     print("\nPASSED" if not failures else f"\nFAILED: {failures}")
     sys.exit(1 if failures else 0)
+
+
+def gate(meta, rows, args, tunes) -> str:
+    """Prints the SIMD variant each library ran and the tables; returns what
+    failed, or '' if all passed. tunes maps each label (A, A-split, ...) to
+    its tuning SPEC."""
+    ran, wrong = results.simd_summary(meta, rows, tunes, list(tunes))
+    print("".join(f"{line}\n" for line in ran + [f"WARNING: {w}" for w in wrong]))
+    forced = any(results.tune_variant(tunes[label]) for label in "AB")
+    return "; ".join(x for x in [report(rows, args, list(tunes), forced)] + wrong if x)
 
 
 def read(text: str):
@@ -158,10 +186,26 @@ MEASURES = ("fwd", "bwd", "rt")
 GATED = ("fwd", "bwd")
 
 
-def report(rows, args) -> str:
-    """Prints the tables; returns what failed, or '' if all passed."""
+def report(rows, args, labels=("A", "B"), forced=False) -> str:
+    """Prints the tables; returns what failed, or '' if all passed. labels
+    are the libraries that must have measured something; forced: a SIMD
+    variant was forced, so A and B, and each split library and its default
+    one, must have measured the same cases."""
     by = {(r["engine"], r["prec"], r["xform"], r["n"]): r for r in rows}
     failed = []
+
+    for label in labels:  # bench_fft leaves out the cases a library made no setup for
+        if not any(k[0] == label for k in by):
+            print(f"{label} measured no case")
+            failed.append(f"{label} measured no case")
+    cases = {label: {k[1:] for k in by if k[0] == label} for label in ("A", "B")}
+    if cases["A"] != cases["B"]:
+        only = {label: sorted(cases[label] - cases[other]) for label, other in (("A", "B"), ("B", "A"))}
+        print("A and B measured different cases: "
+              + "; ".join(f"only {label}: {len(c)} ({', '.join(f'{p} {x} n={n}' for p, x, n in c[:8])}"
+                          f"{' ...' if len(c) > 8 else ''})" for label, c in only.items() if c))
+        if forced:
+            failed.append("A and B measured different cases under a forced SIMD variant")
 
     bad = [r for r in rows if r["checks"]]
     for r in bad:
@@ -179,10 +223,15 @@ def report(rows, args) -> str:
             print(f"  differs: {r['prec']} {r['xform']} n={r['n']}")
         if differ:
             failed.append(f"{split} differs from {label} in {len(differ)} cases")
+        if forced and split in labels and {k[1:] for k in by if k[0] == split} != cases[label]:
+            print(f"{split} and {label} measured different cases")
+            failed.append(f"{split} and {label} measured different cases under a forced SIMD variant")
 
     same = [k for k in by if k[0] == "A" and ("B", *k[1:]) in by]
     identical = sum(all(by[k][h] == by[("B", *k[1:])][h] for h in HASHES) for k in same)
     print(f"B = A bit for bit: {identical} of {len(same)} cases\n")
+    if not same:
+        failed.append("no case that both A and B measured")
     if getattr(args, "bits", False):
         for k in same:
             if any(by[k][h] != by[("B", *k[1:])][h] for h in HASHES):

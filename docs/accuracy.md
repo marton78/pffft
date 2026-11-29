@@ -16,6 +16,9 @@ python3 benchmarks/accuracy.py master . --target rosetta # x86 SSE/AVX/FMA under
 python3 benchmarks/accuracy.py master . -v               # every length, not only the flagged ones
 ```
 
+`--tune B=variant=K` checks one SIMD variant of a build with runtime dispatch
+(see "SIMD variants" below).
+
 It builds each revision twice as a shared library, as configured by default
 and as a split library whose setups split every array of more than 1 KiB into
 blocks (the tuning `split=1k`, see `bench_fft --tune`; revisions from before
@@ -45,7 +48,38 @@ directions). It fails if
 - B's error over A's exceeds 1.05 at one case (`--case-tol`), or its
   geometric mean over the lengths of a precision and kind exceeds 1.01
   (`--class-tol`), for `fwd` or `bwd`;
-- with `--bits`, B differs from A in one bit (then no errors are measured).
+- with `--bits`, B differs from A in one bit (then no errors are measured);
+- a library measured no case, or A and B have no case in common.
+
+## SIMD variants
+
+A build with runtime dispatch carries several SIMD variants of the code and
+picks the best one the CPU runs; `--tune B=variant=K` makes B's setups run
+variant K instead (`bench_fft --tune`), and bench_fft refuses to start if
+B's library does not have K or this CPU cannot run it. The report gives the
+variant each library ran per precision, and the gate fails if one ran
+another than it was forced to, or if A and B measured different cases.
+Every variant is checked on its own:
+
+```sh
+# variant 1, the baseline: the bits of master's default build
+python3 benchmarks/accuracy.py master . --bits --cmake "*=-DTARGET_C_ARCH=none" --tune B=variant=1
+# variant 2 (x86-64-v3): the bits of master built for x86-64-v3
+python3 benchmarks/accuracy.py master . --bits --cmake A=-DTARGET_C_ARCH=x86-64-v3 \
+    --cmake B=-DTARGET_C_ARCH=none --tune B=variant=2
+# the whole gate, once per variant K, against master's default build
+python3 benchmarks/accuracy.py master . --cmake "*=-DTARGET_C_ARCH=none" --tune B=variant=K
+```
+
+A variant is compiled with the flags of a non-dispatch build (the baseline
+with the compiler's default ones), so against master built with the same
+flags it only moves data: `--bits`. Against master's default build, a
+variant with other instructions (FMA) can change the bits, and the full gate
+judges its accuracy. `TARGET_C_ARCH=none` is needed for B because a build
+for one architecture has no variants, and this computer's target builds for
+its own CPU (`native`; under Rosetta `haswell`): the `--cmake` arguments come
+last and win. With MSVC or clang-cl the x86-64-v3 build of master is
+`-DTARGET_C_ARCH=AVX2`; under Rosetta add `--target rosetta`.
 
 ## The reference
 
@@ -80,13 +114,15 @@ libraries): `--seeds K` (at least K · 4096 points per case), `--bits-only`
 as for timing, and `--csv` for one row per library and case:
 
 ```
-engine,prec,xform,n,inputs,fwd,bwd,rt,fwd_max,bwd_max,rt_max,checks,hash_fwd,hash_bwd,hash_un
-pffft,f32,real,128,128,9.0162e-08,8.9543e-08,1.1926e-07,1.0764e-07,1.0468e-07,1.4266e-07,,04c6bc42f58dfdfe,c7a6d58f8640c60f,93ba9f37cb01e4e4
+engine,prec,xform,n,inputs,fwd,bwd,rt,fwd_max,bwd_max,rt_max,checks,hash_fwd,hash_bwd,hash_un,simd
+pffft,f32,real,128,128,8.5787e-08,8.3491e-08,1.2082e-07,1.0910e-07,1.0135e-07,1.4905e-07,,0f1d75158843c1df,5d6170b2a50bfe1d,7e2e36ab01847efa,NEON
 ```
 
 `_max` is the largest error of one input; `checks` lists the failed checks;
 the hashes cover the ordered forward, the ordered backward and the unordered
-forward results of all inputs.
+forward results of all inputs; `simd` is the SIMD variant the setups ran.
+The header lines `# simd LABEL PREC:` list each library's variants by
+number and the one it runs by default (`bench_fft --list` prints them too).
 
 
 `ctest` runs `test_accuracy` and `test_accuracy_split` (tests/test_accuracy.c:

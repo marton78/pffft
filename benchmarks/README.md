@@ -90,7 +90,8 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   or `*`) changes a side's tuning as `bench_fft --tune` does: e.g.
   `--tune B=variant=2` times B's SIMD variant 2, and bench_fft refuses to
   start if B's library cannot run it on this CPU. The report says which
-  SIMD variant each side ran (the CSV's `simd` column).
+  SIMD variant each side ran (the CSV's `simd` column). `accuracy.py`
+  takes `--tune` too (docs/accuracy.md: "SIMD variants").
   `--fftw` adds FFTW as a reference. `compare.py X X` shows the noise floor
   (with equal tunings).
   `-o` saves the measurements of all launches as one CSV, for plot.py;
