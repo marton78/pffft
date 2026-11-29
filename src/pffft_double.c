@@ -115,7 +115,9 @@
 #define SETUP_STRUCT               PFFFTD_Setup
 #define FUNC_NEW_SETUP             pffftd_new_setup
 #define FUNC_DESTROY               pffftd_destroy_setup
-#define FUNC_NEW_SETUP_TUNED       pffftd_new_setup_tuned
+/* the public pffftd_new_setup_tuned() is pffft_common.c's: it checks the SIMD
+   variant that the tuning asks for, then calls this */
+#define FUNC_NEW_SETUP_TUNED       pffftd_priv_new_setup_tuned
 #define FUNC_DEFAULT_TUNING        pffftd_default_tuning
 #define FUNC_TRANSFORM_UNORDRD     pffftd_transform
 #define FUNC_TRANSFORM_ORDERED     pffftd_transform_ordered
@@ -147,6 +149,14 @@
 
 
 #include "pffft_priv_impl.h"
+
+/* for pffft_common.c: two of the functions above under hidden names (aliases:
+   no code). In an ELF shared library its calls to the exported names would
+   go through the PLT, whose new entries would move all the code. */
+#if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
+const char *pffftd_priv_simd_arch(void) __attribute__((alias("pffftd_simd_arch"), visibility("hidden")));
+int pffftd_priv_validate_simd_ex(FILE *DbgOut) __attribute__((alias("validate_pffftd_simd_ex"), visibility("hidden")));
+#endif
 
 
 

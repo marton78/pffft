@@ -114,6 +114,8 @@ void pffft_transform(const void *setup, const void *in, void *out, void *work, i
 void pffft_transform_ordered(const void *setup, const void *in, void *out, void *work, int direction);
 void pffft_zreorder(const void *setup, const void *in, void *out, int direction);
 const char *pffft_simd_arch(void);
+const char *pffft_simd_arch_in_use(const void *setup);
+const char *pffft_simd_variant_name(int k);
 #endif
 #ifdef BENCH_HAVE_F64
 void *pffftd_new_setup(int n, int transform);
@@ -125,6 +127,8 @@ void pffftd_transform(const void *setup, const void *in, void *out, void *work, 
 void pffftd_transform_ordered(const void *setup, const void *in, void *out, void *work, int direction);
 void pffftd_zreorder(const void *setup, const void *in, void *out, int direction);
 const char *pffftd_simd_arch(void);
+const char *pffftd_simd_arch_in_use(const void *setup);
+const char *pffftd_simd_variant_name(int k);
 #endif
 
 static void builtin_api(int f64, api *a) {
@@ -140,6 +144,8 @@ static void builtin_api(int f64, api *a) {
     a->transform_ordered = pffft_transform_ordered;
     a->zreorder = pffft_zreorder;
     a->simd_arch = pffft_simd_arch;
+    a->simd_arch_in_use = pffft_simd_arch_in_use;
+    a->simd_variant_name = pffft_simd_variant_name;
   }
 #endif
 #ifdef BENCH_HAVE_F64
@@ -153,6 +159,8 @@ static void builtin_api(int f64, api *a) {
     a->transform_ordered = pffftd_transform_ordered;
     a->zreorder = pffftd_zreorder;
     a->simd_arch = pffftd_simd_arch;
+    a->simd_arch_in_use = pffftd_simd_arch_in_use;
+    a->simd_variant_name = pffftd_simd_variant_name;
   }
 #endif
 }

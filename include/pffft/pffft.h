@@ -119,7 +119,9 @@ extern "C" {
   /*
     pffft_new_setup() with the thresholds of tuning, or the default ones
     if tuning is NULL. Fields beyond tuning->size take their default.
-    Returns NULL also if tuning->size is 0 (not set).
+    Returns NULL also if tuning->size is 0 (not set), or if
+    tuning->simd asks for a SIMD variant that this build lacks or this CPU
+    cannot run.
   */
   PFFFT_EXPORT PFFFT_Setup *pffft_new_setup_tuned(int N, pffft_transform_t transform,
                                                  const pffft_tuning_t *tuning);
@@ -272,8 +274,16 @@ extern "C" {
   /* return 4 or 1 wether support SSE/NEON/Altivec instructions was enabled when building pffft.c */
   PFFFT_EXPORT int pffft_simd_size(void);
 
-  /* return string identifier of used architecture (SSE/NEON/Altivec/..) */
+  /* the SIMD variant (SSE1, AVX+FMA, NEON, ...) that pffft_new_setup() takes
+     on this CPU */
   PFFFT_EXPORT const char * pffft_simd_arch(void);
+
+  /* the SIMD variant that setup runs; NULL if setup is NULL */
+  PFFFT_EXPORT const char * pffft_simd_arch_in_use(const PFFFT_Setup *setup);
+
+  /* the name of the k-th SIMD variant built in (k = 1, 2, ...: the value
+     of pffft_tuning_t.simd that forces it), NULL past the last */
+  PFFFT_EXPORT const char * pffft_simd_variant_name(int k);
 
 
   /* following functions are identical to the pffftd_ functions; see
