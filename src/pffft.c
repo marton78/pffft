@@ -99,6 +99,9 @@
    vectors should be limited to these macros 
 */
 #include "simd/pf_float.h"
+#ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
+#  define PF_STACK_ARRAY_ALIGN
+#endif
 
 /* have code comparable with this definition */
 #define SETUP_STRUCT               PFFFT_Setup
