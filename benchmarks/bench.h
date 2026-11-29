@@ -204,7 +204,7 @@ int bench_default_tuning(void *lib, int f64, bench_tuning *t);
  * run the SIMD variant that tune forces (BENCH_TUNE_FORCED_VARIANT; none: yes).
  * It must have the tuning with the field variant and the variants API, have
  * variant k, and a setup made with it must run it on this CPU. Returns 0, or
- * -1 with the reason in err. Never times anything: called before a run, so
+ * with the reason in err -2 if this CPU cannot run it, else -1. Never times anything: called before a run, so
  * that a library that would ignore the field cannot be timed as variant k. */
 int bench_variant_check(void *lib, int f64, const bench_tune *tune, char *err, size_t errlen);
 

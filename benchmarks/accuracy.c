@@ -381,7 +381,7 @@ int bench_variant_check(void *lib, int f64, const bench_tune *tune, char *err, s
   s = a.new_setup_tuned(64, 0, &t); /* 64: a real size every pffft takes */
   if (!s) {
     snprintf(err, errlen, "variant=%d: this CPU cannot run variant %d (%s)", k, k, name);
-    return -1;
+    return -2;
   }
   in_use = a.variant_in_use(s);
   if (!in_use || strcmp(in_use, name) != 0) {
