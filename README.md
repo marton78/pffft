@@ -56,8 +56,9 @@ portable scalar code. On ESP32, Espressif's
 [ESP-DSP](https://github.com/espressif/esp-dsp) is likely faster, as it is
 optimized for those chips.
 
-CI runs the tests on Linux and Windows (MSVC and MinGW) on x86-64, on macOS on
-64-bit ARM, on WebAssembly, and under emulation on RISC-V and Cortex-M55.
+CI runs the tests on Linux and Windows (MSVC, clang-cl and MinGW) on x86-64,
+on macOS and Windows (MSVC and clang-cl) on 64-bit ARM, on WebAssembly, and
+under emulation on RISC-V and Cortex-M55.
 
 PFFASTCONV does fast convolution (FIR filtering), of single precision
 real vectors, utilizing the PFFFT library.
@@ -142,7 +143,9 @@ Some of the options:
   respective library (default: ON, OFF, OFF)
 * `TARGET_C_ARCH` / `TARGET_CXX_ARCH` to set the target architecture: a
   `-march` value for gcc/clang (e.g. `haswell`, `armv7-a`, `rv64gcv`, or
-  `native`) or an `/arch` value for MSVC (e.g. `AVX2`). On 64-bit RISC-V,
+  `native`) or an `/arch` value for MSVC (e.g. `AVX2`); clang-cl takes
+  either (MSVC's values, e.g. `AVX2` or `armv8.2`, and gcc's, e.g.
+  `native`). On 64-bit RISC-V,
   `auto` enables the vector extension if the build machine has it (see
   below). Default: `none`, the compiler's default
 * `TARGET_C_EXTRA` / `TARGET_CXX_EXTRA` to add a preset of gcc/clang options,
@@ -179,6 +182,20 @@ cmake -B build
 cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
+
+**On Windows, build with clang-cl.** MSVC generates slower code for pffft
+than Clang. Visual Studio ships Clang as clang-cl (the "C++ Clang tools for
+Windows" component), which builds the same sources with the same options:
+```
+cmake -B build -T ClangCL -DTARGET_C_ARCH=AVX2
+cmake --build build --config Release
+```
+(`-A ARM64` on ARM. `TARGET_C_ARCH` takes MSVC's values, e.g. `AVX2` or
+`armv8.2`, and gcc's, e.g. `native`; CMake 3.14 or later.) With the same
+`/arch`, pffft built with clang-cl was faster than with MSVC on the three
+CPUs measured (EPYC 7763, Xeon Platinum 8573C, Cobalt 100): on average by 23%
+in single precision and 5% in double, as accurate
+([per length](docs/benchmarks/clangcl-vs-msvc-windows.svg)).
 
 With [Emscripten](https://emscripten.org/) for WebAssembly (requires the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html)):
 
@@ -277,7 +294,7 @@ to a real FMA instruction only when the compiler guarantees FMA3:
 | compiler | how to enable |
 | --- | --- |
 | gcc / clang | `-DTARGET_C_ARCH=haswell` (or a later `-march` value), likewise `TARGET_CXX_ARCH` |
-| MSVC | `-DTARGET_C_ARCH=AVX2`, likewise `TARGET_CXX_ARCH` |
+| MSVC, clang-cl | `-DTARGET_C_ARCH=AVX2`, likewise `TARGET_CXX_ARCH` |
 
 Without it, each fused operation costs a separate multiply plus add. Measured
 on the `pffft_zconvolve_accumulate()` inner loop, identical for gcc 12 and

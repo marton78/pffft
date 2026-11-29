@@ -22,19 +22,18 @@ is not available there.
 | iPhone 11 Pro (A13), iOS | 1.06 | 1.43 | 1.07 | 2.22 | 5.06 | 2.48 | 2.96 | 2.36 |
 | MediaTek MT6878, Android | 1.22 | 1.58 | - | 2.24 | 4.90 | 2.52 | 2.45 | 1.98 |
 | Arm Neoverse N2, Linux | 1.30 | 1.77 | - | 1.99 | 5.11 | 2.89 | 4.72 | 2.35 |
-| Microsoft Cobalt 100 (Neoverse N2), Windows | - | - | - | 2.50 | 4.37 | 2.67 | - | 2.20 |
+| Microsoft Cobalt 100 (Neoverse N2), Windows, clang-cl | - | - | - | 2.56 | 4.89 | 2.72 | - | 2.31 |
 | Intel Xeon 6975P-C, Linux | 0.72 | 1.13 | - | 2.01 | 6.71 | 2.81 | 4.29 | 2.71 |
-| Intel Xeon Platinum 8573C, Windows | 0.72 | 1.51 | - | 3.14 | 4.77 | 3.25 | - | 2.15 |
+| Intel Xeon Platinum 8573C, Windows, clang-cl | 0.86 | 1.63 | - | 3.42 | 5.61 | 2.69 | - | 2.25 |
 | AMD EPYC 9V45, Linux | 0.76 | 1.50 | - | 1.73 | 7.40 | 3.17 | 5.50 | 3.12 |
 | Intel Core i7-8700B, macOS (VM) | 0.90 | 1.57 | 0.80 | 2.41 | 5.13 | 2.64 | 3.11 | 1.72 |
 
 KISS FFT and Green FFT are measured in single precision only. vDSP, Green
 FFT and Ooura's FFT do only powers of two, and `FFTW_MEASURE` runs only up
-to n = 65536, so their means are over those cases (on the Cobalt 100,
-Ooura's FFT has no single-precision real n = 32).
+to n = 65536, so their means are over those cases.
 
 - **Portable libraries.** pffft was faster than PocketFFT, KISS FFT,
-  FFTPACK, Green FFT and Ooura's FFT in 4742 of the 4759 cases.
+  FFTPACK, Green FFT and Ooura's FFT in 4743 of the 4760 cases.
   - *Ooura's FFT*, 7 of the 17 exceptions, all but one in double
     precision from n = 2^17 up: on the MediaTek phone real 2^17 to 2^20
     (15%, 14%, 7.6% and 10%), on the Core i7 complex and real 2^20 (2.4%
@@ -58,7 +57,8 @@ Ooura's FFT has no single-precision real n = 32).
     machine (geometric means from 1.37 on the Xeon 6975P-C to 1.88 on the
     Neoverse N2), faster than `FFTW_MEASURE` on every arm64 machine (1.14
     on the M2, 1.23 on the iPhone, 1.39 on the MediaTek phone and 1.50 on
-    the Neoverse N2) and on the Core i7 (1.04).
+    the Neoverse N2), on the Core i7 (1.04) and on the Xeon Platinum 8573C
+    (1.01).
   - *Complex transforms.* pffft was faster than `FFTW_ESTIMATE` everywhere
     but on the Xeon 6975P-C (1.21 to 1.66; 0.94 there). `FFTW_MEASURE` was
     faster on Apple's chips (pffft 0.87 and 0.91) and slower on the MediaTek
@@ -167,8 +167,9 @@ converted to time.
 ![FFT speed on Arm Neoverse N2](benchmarks/neoverse-n2-linux.svg)
 
 ### Microsoft Cobalt 100, Windows (GitHub runner)
-FFTW is left out: its CMake build, the one Windows can use, has no NEON.
-Green FFT crashes on Windows.
+Built with clang-cl, as the README recommends for Windows. FFTW is left out:
+its CMake build, the one Windows can use, has no NEON. Green FFT crashes on
+Windows.
 
 ![FFT speed on Microsoft Cobalt 100](benchmarks/cobalt-100-windows.svg)
 
@@ -176,9 +177,9 @@ Green FFT crashes on Windows.
 ![FFT speed on Intel Xeon 6975P-C](benchmarks/xeon-6975p-c-linux.svg)
 
 ### Intel Xeon Platinum 8573C, Windows (GitHub runner)
-FFTW is built with its CMake build here, with AVX2: that build has no
-AVX-512 code, while pffft and the other libraries were built with
-/arch:AVX512.
+Built with clang-cl, as the README recommends for Windows. FFTW is built
+with its CMake build here, with AVX2: that build has no AVX-512 code, while
+pffft and the other libraries were built with /arch:AVX512.
 
 ![FFT speed on Intel Xeon Platinum 8573C](benchmarks/xeon-platinum-8573c-windows.svg)
 
@@ -209,22 +210,27 @@ This runner exposes no cycle counter, so the chart is in measured time.
   others: its count is divided by the ratio of the clocks.
   [benchmarks/README.md](../benchmarks/README.md) explains the method and
   its limits.
-- **Builds.** Every library was compiled from source with the same flags,
-  the best for the CPU: -march=native with Clang and GCC (the M2, the Linux
-  and macOS runners), /arch:AVX512 with MSVC on the Xeon Platinum 8573C
-  (/arch:AVX2 on the EPYC 7763 of the comparison with 1.1.0), MSVC's default
-  on the Cobalt 100. The phones were built with their toolchain's defaults
-  (NEON). FFTW 3.3.10 was built with its SIMD code (NEON, AVX, AVX2, AVX-512
-  where the CPU has it), except on Windows, where its CMake build has AVX2
-  at most and no NEON (hence no FFTW on the Cobalt 100). vDSP is the
-  system's Accelerate.
+- **Builds.** Every library was compiled from source with the same compiler
+  and flags, the best for the CPU: -march=native with Clang and GCC (the M2,
+  the Linux and macOS runners); on Windows with clang-cl (README, "On
+  Windows, build with clang-cl"), /arch:AVX512 on the Xeon Platinum 8573C
+  and the default on the Cobalt 100; the comparison with 1.1.0 on the EPYC
+  7763 with MSVC and /arch:AVX2 (1.1.0 does not build with clang-cl). The
+  phones were built with their toolchain's defaults (NEON). FFTW 3.3.10 was
+  built with its SIMD code (NEON, AVX, AVX2, AVX-512 where the CPU has it),
+  except on Windows, where its CMake build has AVX2 at most and no NEON
+  (hence no FFTW on the Cobalt 100). vDSP is the system's Accelerate.
 - **Versions.** pffft is commit 459d720. Each machine measured a tree whose
   code does the same on it as 459d720: its tuning table differs only in
   rows the machine does not match. On GitHub's runners that was 02bcef3,
   and for the Neoverse N2, the Cobalt 100 and the EPYC 7763 the earlier
   2c114ea (each with a commit on a scratch branch that adds a step to the
   benchmark workflow); on the M2 and the iPhone 4e3162a, on the MediaTek
-  phone ba941a1. The CSV headers name these revisions, the default tuning
+  phone ba941a1. The two Windows machines were measured later, with
+  clang-cl, at 60f33e3 (Cobalt 100) and 4ec2b79 (Xeon Platinum 8573C),
+  commits of the change that recommends clang-cl: pffft there is 459d720
+  with #141's real backward driver for x86 and the changes for clang-cl.
+  The CSV headers name these revisions, the default tuning
   each machine got (`tuning pffft:`) and what pffft identified the CPU as
   (`pffft_cpu:`).
   1.1.0 is commit c14802c. The phones and the M2 ran the benchmark

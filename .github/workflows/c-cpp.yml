@@ -476,6 +476,60 @@ jobs:
       if: matrix.test
       run: ctest --test-dir build -C $BUILD_TYPE --output-on-failure
 
+  # clang-cl (Clang with MSVC's command line, -T ClangCL), which the README
+  # recommends on Windows: it takes TARGET_C_ARCH as MSVC's /arch values
+  build_win_clang_cl:
+    name: clang-cl ${{ matrix.platform }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            platform: x64
+            # haswell: a gcc -march value, which clang-cl gets behind /clang:
+            archs: none AVX AVX2 AVX512 haswell
+          - os: windows-11-arm
+            platform: ARM64
+            # armv8.2: MSVC's spelling, which clang-cl gets as -march=armv8.2-a
+            archs: none armv8.2
+    defaults:
+      run:
+        shell: bash
+    env:
+      VS_PLATFORM: ${{ matrix.platform }}
+      ARCHS: ${{ matrix.archs }}
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: configure, build and test
+      run: |
+        # AVX512 code runs only where the CPU has it (the runners' CPUs vary)
+        avx512=0
+        if python -c "import ctypes, sys; sys.exit(0 if ctypes.windll.kernel32.IsProcessorFeaturePresent(41) else 1)"; then avx512=1; fi
+        for arch in $ARCHS; do
+          d="build_$arch"
+          echo "::group::$d"
+          cmake -S . -B "$d" -G "Visual Studio 18 2026" -A $VS_PLATFORM -T ClangCL -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
+            $NO_BENCH_FFTS -DTARGET_C_ARCH=$arch -DTARGET_CXX_ARCH=$arch | tee "$d.configure.log"
+          grep -q "CMAKE_C_COMPILER_ID is Clang" "$d.configure.log" || { echo "::error::$d: not built with clang-cl"; exit 1; }
+          if [ $VS_PLATFORM = ARM64 ]; then
+            grep -qF "Detected SIMD backend for PFFFT: float: NEON, double: NEON" "$d.configure.log" \
+              || { echo "::error::expected the NEON backend"; exit 1; }
+          fi
+          cmake --build "$d" --config $BUILD_TYPE | tee "$d.build.log"
+          echo "::endgroup::"
+          # an arch option that clang-cl ignores only warns
+          if grep -qiE "argument unused during compilation|ignoring invalid /arch" "$d.build.log"; then
+            echo "::error::$d: clang-cl ignored the arch option"; exit 1
+          fi
+          if [ $arch = AVX512 ] && [ "$avx512" != 1 ]; then
+            echo "$d: built; not tested, as this CPU has no AVX-512"
+          else
+            ctest --test-dir "$d" -C $BUILD_TYPE --output-on-failure
+          fi
+        done
+
   build_win_mingw:
     runs-on: windows-2025-vs2026
     defaults:

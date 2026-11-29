@@ -55,6 +55,7 @@ python3 benchmarks/run.py --target ios --fftw -o ios.csv
 python3 benchmarks/run.py -- --sizes 1024,4096 --prec f32 --trials 3   # after --: bench_fft options
 python3 benchmarks/compare.py master .                   # the working tree against master
 python3 benchmarks/compare.py c14802c master --target android -o cmp.csv
+python3 benchmarks/compare.py master master --cmake B="-T ClangCL"  # Windows: clang-cl vs MSVC
 python3 benchmarks/compare_many.py master a=HEAD~2 b=HEAD~1 c=HEAD --sizes 32,64,1024 -o many.csv
 python3 benchmarks/compare_many.py base=HEAD s8m=HEAD --tune s8m=split=8m --sizes 1048576  # a tuning
 python3 benchmarks/tune.py                               # the best thresholds for this CPU
@@ -64,7 +65,9 @@ uv run --with matplotlib python3 benchmarks/plot.py local.csv android.csv -o dev
 uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --names 1.1.0,1.3.1 -o cmp.png
 ```
 
-- **run.py** prints the tables and saves the CSV with `-o`. bench_fft options
+- **run.py** prints the tables and saves the CSV with `-o`. `--cmake=ARGS`
+  builds bench_fft (pffft and every other engine) and, on Windows, FFTW with
+  more CMake arguments: `--cmake="-T ClangCL"` for clang-cl. bench_fft options
   after `--` take the form `--opt value`. run.py and compare.py build for
   this computer's CPU: `TARGET_C_ARCH=native` (-march=native; with MSVC
   /arch:AVX512 or AVX2 where the CPU has them), for pffft, the other engines
@@ -75,9 +78,18 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   into one bench_fft and prints the cost of A and B per case, and "B vs A":
   B's speed-up over A (A's cost over B's), the median over 3 launches of 2
   trials each (`--launches`, `--trials`), with its range. Positive means B is
-  faster.
+  faster. "B-A" is the difference per transform (of the medians, in cycles
+  or ns): constant over n, it is a cost per call; growing with n, a cost per
+  point. Where instructions are counted (Linux), "instr B-A" gives their
+  difference too: a cycle difference without one is layout or a stall.
+  Under the tables, the losses: every case where B is 2% or more slower
+  (`--loss`), with its range, as the Losses section of a PR lists them.
+  `--cmake A="ARGS"` (B, or `*` for both) builds a side with more CMake
+  arguments: two compilers, e.g. `--cmake B="-T ClangCL"` for clang-cl
+  against MSVC; `accuracy.py` takes the same option.
   `--fftw` adds FFTW as a reference. `compare.py X X` shows the noise floor.
-  `-o` saves the measurements of all launches as one CSV, for plot.py.
+  `-o` saves the measurements of all launches as one CSV, for plot.py;
+  `--report FILE` prints the tables of such a CSV again.
   Each revision builds with its own defaults, so v1.0.0 and v1.1.0 get no
   NEON on arm64.
 - **compare_many.py** does the same for any number of revisions, each an

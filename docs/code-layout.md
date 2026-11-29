@@ -78,6 +78,14 @@ any revision without touching its sources:
   bytes of no-ops in section `.text$a`, which the linker puts in front of all
   objects' code (`.text$mn`). x64 functions start with a 2-byte instruction
   (66 90), so that the function is pad - 3 one-byte no-ops and a return.
+- clang-cl (`-T ClangCL`): the same object, but its function stays in
+  `.text`, where clang-cl puts all code. `.text` sorts before any
+  `.text$...`, so a pad in `.text$a` would land after the code and move
+  nothing; in `.text` the linker (lld-link) keeps the order of the objects,
+  and the pad's object is the first. Visual Studio gives lld-link no `/MAP`
+  from the project's map settings, so the map is asked for in lower case
+  (`/map:`), which CMake passes on as it is; `layout.py` takes every symbol
+  in a section of code from lld-link's map, which marks no functions.
 
 Both had to be code inside the code section. A pad of data went to a section
 of its own with MSVC, and nothing moved; a pad as an object of its own was
@@ -96,8 +104,8 @@ whether the two revisions' kernels took the same ones.
 
 **What the pads sample** depends on the compiler:
 
-- MSVC and Clang move every function by the pad: each kernel takes four
-  offsets modulo 64.
+- MSVC, clang-cl and Clang move every function by the pad: each kernel takes
+  four offsets modulo 64.
 - GCC aligns functions and loops to 32 or 64 bytes for many CPUs where that
   skips few bytes (`.p2align 5,,15`), and so takes up part of each pad. On the
   N2 most kernels took two offsets, with GCC 15.2 on x86 three quarters of
@@ -211,7 +219,8 @@ What came of them (PR #141):
   #140 as the i7's loss, which made f64 complex 96 and 128 5 to 10% faster
   on that machine; its complex driver changed in a few instructions only.
   Placement inside the driver is the hypothesis; pinning the alignment
-  (below) is the way to test it.
+  (below) could not test it: MSVC cannot align functions, and pinning
+  turned out to pick a layout, not the fast one.
 
 **What decides the band.** With MSVC and Clang, the pads 0/1600, 176/1264,
 400/720 and 928/1888 put every function at the same offset modulo 64. On the
@@ -232,20 +241,32 @@ the decoded-uop cache at every pad, which is why its band is 1%.
   N2, i7, 9V45), give each loss of a short transform the matched-layout
   verdict, measured with MSVC or Clang where possible; on the others a single
   comparison does.
-- **Pinning the alignment** of the hot kernels: on the EPYC 7763 with MSVC, one of
-  the four offsets modulo 64 that the pads tried is the fastest or within 2%
-  of it at every length, and master as built lies up to 10% from it (f32
-  real 96; f64 real 96 6%, f64 real 128 5%):
+- **Pinning the alignment does not help.** On the EPYC 7763 with MSVC (at
+  the master of the measurements above), one of the four offsets modulo 64
+  was the fastest or within 2% of it at every length, and the idea was to
+  pin the hot code there. Measured with clang-cl and Clang, which can align
+  functions (`-falign-functions=64`, `-falign-loops=32` or `=64`, or single
+  groups of kernels with `__attribute__((aligned(64)))`), on the 7763
+  (Windows and Linux), the i7 and the Cobalt (the 8573C's host was too
+  noisy to tell):
+  - **A pinned build is one more layout.** Its band shrinks because the pads
+    then vary only the address bits above 64 bytes, but its speed is a draw:
+    on the 7763 no pinned build came within 1% of the unpinned build at its
+    best layout on average while staying within 3% at every short length.
+    Aligning the loops too did not help consistently: with clang-cl it was
+    worse (up to 21% at f64 real 128), with Clang on Linux the closest on
+    average but still up to 6% from the best layout.
+  - **Aligning a function pins everything after it.** The code that follows
+    keeps its distance, so pinning one kernel shifts the whole rest of the
+    library: which kernel carries the effect stays open.
+  - **The best offset moves with the code.** At the next master no offset
+    class of MSVC's was the best or within 2% everywhere (the best on average,
+    48, was up to 9% from it), and clang-cl has none either: a shift tuned
+    for one revision does not survive the next change.
 
-  | code moved by (modulo 64) | mean loss against each case's best | worst case |
-  |---|---|---|
-  | 0 (master as built) | 1.0% | 10.5% (f32 real 96) |
-  | 16 | 0.4% | 2.3% |
-  | 32 | 1.2% | 9.7% |
-  | 48 | 2.1% | 19.2% (f64 real 64) |
-
-  Aligning the hot kernels to 64 bytes would make that layout stay where it
-  is when unrelated code changes (GCC and Clang: an attribute or
-  `-falign-functions=64`; MSVC has no option for it, but clang-cl does).
-  Which kernel carries the effect is the next thing to find. On the N2 and the
-  Cobalt pinning to 64 bytes would not help.
+  So the band stays a property of the machine, to be measured with the pads,
+  not removed. On Windows the larger lever is the compiler: clang-cl is
+  faster than MSVC at every code layout in most short cases, by more than both
+  compilers' bands in most of them (EPYC 7763: 48 to 49 of 56, 41 to 42
+  beyond the bands, in three jobs; Cobalt 100: 56 of 56, all beyond) (README, "On
+  Windows, build with clang-cl").

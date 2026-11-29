@@ -74,11 +74,12 @@ def unpack(tarball, into):
 CMAKE_SIMD = {"--enable-sse2": "ENABLE_SSE2", "--enable-avx": "ENABLE_AVX", "--enable-avx2": "ENABLE_AVX2"}
 
 
-def build_cmake(prefix, configure_args):
+def build_cmake(prefix, configure_args, cmake_args=()):
     """build() on Windows, where configure cannot run: FFTW's own CMake build
     with the default generator (Visual Studio, MSVC). It knows SSE2, AVX and
     AVX2 only; other SIMD flags are dropped, and on ARM64, where it has no
-    NEON, it refuses, as FFTW would be scalar there."""
+    NEON, it refuses, as FFTW would be scalar there. cmake_args are added,
+    e.g. -T ClangCL to build it with clang-cl."""
     if platform.machine().lower() in ("arm64", "aarch64"):
         sys.exit("build_fftw: FFTW's CMake build, the one Windows can use, has no NEON: "
                  "FFTW would run scalar on Windows ARM64, so it is not built there")
@@ -86,7 +87,7 @@ def build_cmake(prefix, configure_args):
     dropped = [a for a in configure_args if a not in CMAKE_SIMD]
     common = [f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTS=OFF",
               "-DDISABLE_FORTRAN=ON", "-DCMAKE_BUILD_TYPE=Release",
-              "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"] + simd  # FFTW asks for CMake 3.0
+              "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"] + simd + list(cmake_args)  # FFTW asks for CMake 3.0
     args = {"float": common + ["-DENABLE_FLOAT=ON"], "double": common}
     stamp = prefix / "build_fftw.txt"
     recipe = "".join(f"cmake {' '.join(a)}\n" for a in args.values())
@@ -100,6 +101,15 @@ def build_cmake(prefix, configure_args):
     work.mkdir(parents=True)
     log = work / "log.txt"
     unpack(fetch(), work)
+    if cmake_args:
+        # FFTW 3.3.10 gives MSVC /bigobj as a definition, which becomes
+        # /D/bigobj: MSVC lets it pass, clang-cl stops ("macro name must be an
+        # identifier"). It is an option. (MSVC's own build is left as it was.)
+        lists = work / f"fftw-{VERSION}" / "CMakeLists.txt"
+        text = lists.read_text()
+        bad = "target_compile_definitions (${fftw3_lib} PRIVATE /bigobj)"
+        if bad in text:
+            lists.write_text(text.replace(bad, "target_compile_options (${fftw3_lib} PRIVATE /bigobj)"))
     for prec, a in args.items():
         print(f"build_fftw: {prec}: cmake {' '.join(a)}", file=sys.stderr)
         run(["cmake", "-S", work / f"fftw-{VERSION}", "-B", work / prec, *a], work, None, log)
@@ -110,16 +120,16 @@ def build_cmake(prefix, configure_args):
     return prefix
 
 
-def build(prefix, *, cc="cc", cflags="-O3", host=None, configure_args=()):
+def build(prefix, *, cc="cc", cflags="-O3", host=None, configure_args=(), cmake_args=()):
     """Build libfftw3f.a and libfftw3.a and fftw3.h into prefix (lib/, include/)
     unless they are already there; return prefix. host is the autoconf --host
     triplet for cross builds, None for native. configure_args carries the SIMD
     flags, chosen by the caller (the target). On Windows (native only) FFTW's
     CMake build makes fftw3f.lib and fftw3.lib instead; cc and cflags do not
-    apply there."""
+    apply there, cmake_args only there."""
     prefix = Path(prefix).resolve()
     if os.name == "nt" and not host:
-        return build_cmake(prefix, configure_args)
+        return build_cmake(prefix, configure_args, cmake_args)
     common = [f"--prefix={prefix}", "--disable-shared", "--disable-fortran",
               "--disable-doc"] + ([f"--host={host}"] if host else [])
     args = {"float": common + ["--enable-float", *configure_args],

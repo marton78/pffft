@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.10)
 project(examples)
 
-if ( CMAKE_C_COMPILER_ID MATCHES "MSVC" )
-  # using Visual Studio C++
+if ( MSVC )
+  # MSVC or clang-cl (Clang with MSVC's command line): no math library
   message(STATUS "INFO: detected MSVC: will not link math lib m")
   set(MATHLIB "")
   add_definitions("/D_CRT_SECURE_NO_WARNINGS")

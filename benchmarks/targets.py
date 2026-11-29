@@ -31,8 +31,10 @@ where serial and udid are None when the spec names none.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -82,11 +84,16 @@ class Target:
         With fftw, build FFTW for the target first and link it. Returns what
         run() needs to start it: here the file on this computer."""
         args = HARNESS_ARGS + self.cmake_args + list(cmake_args)
+        variant = variant_name(list(cmake_args))  # e.g. another compiler: a build directory of its own
         if fftw:
             import build_fftw  # only --fftw needs it
-            prefix = build_fftw.build(CACHE / f"fftw-{self.name}", **self.fftw_build_args())
+            fargs = self.fftw_build_args()
+            if cmake_args:  # FFTW's CMake build on Windows takes them too (e.g. -T ClangCL)
+                fargs["cmake_args"] = list(cmake_args)
+            prefix = build_fftw.build(CACHE / "-".join(x for x in (f"fftw-{self.name}", variant) if x), **fargs)
             args += [f"-DFFTW3_ROOT={prefix}", "-DPFFFT_USE_BENCH_FFTW=ON"]
-        build = build_dir(self.name, "harness-fftw" if fftw else "harness", src)
+        kind = "-".join(x for x in ("harness-fftw" if fftw else "harness", variant) if x)
+        build = build_dir(self.name, kind, src)
         cmake_build(src, build, args, "bench_fft")
         return find_file(build, ("bench_fft", "bench_fft.exe"))
 
@@ -167,6 +174,26 @@ def export_rev(rev: str):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     return commit, dst
+
+
+def cmake_options(specs, labels) -> dict:
+    """--cmake LABEL=ARGS (repeatable; * for every label) as {label: [args]}.
+    Raises Error on a malformed spec or an unknown label."""
+    out = {label: [] for label in labels}
+    for spec in specs:
+        label, sep, extra = spec.partition("=")
+        if not sep or (label != "*" and label not in out):
+            raise Error(f"--cmake: expected LABEL=ARGS with LABEL one of {', '.join(labels)} or *, got '{spec}'")
+        for l in (labels if label == "*" else [label]):
+            out[l] += shlex.split(extra)
+    return out
+
+
+def variant_name(args, kind: str = "") -> str:
+    """The name of the build directory of a library built with args added:
+    kind (e.g. split), and a hash of args."""
+    h = hashlib.sha1(" ".join(args).encode()).hexdigest()[:10] if args else ""
+    return "-".join(x for x in (kind, h) if x)
 
 
 def build_dir(target: str, kind: str, src: Path) -> Path:

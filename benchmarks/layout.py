@@ -24,8 +24,8 @@ The disassembly is llvm-objdump's (objdump on macOS is llvm-objdump; it reads
 ELF, Mach-O and the DLLs that MSVC links, for x86 and Arm alike).
 
 The addresses come from nm (llvm-nm or GNU nm: ELF and Mach-O), or, for a
-library linked by MSVC, from the map file that layout_pad.cmake makes the
-linker write (pffft.map in the build directory). Static functions are
+library linked by MSVC or lld-link (clang-cl), from the map file that
+layout_pad.cmake makes the linker write (pffft.map in the build directory). Static functions are
 included: they are most of pffft's kernels. A name that occurs more than once
 (the same static function in the f32 and the f64 object) gets #2, #3, ... in
 the order of the addresses.
@@ -95,13 +95,24 @@ def find_map(lib: Path) -> Path:
 MAP_LINE = re.compile(r"^\s*([0-9a-fA-F]{4}):[0-9a-fA-F]{8}\s+(\S+)\s+([0-9a-fA-F]{8,16})\s+(f\s+)?")
 
 
+# " 0001:00000000 00033a77H .text                   CODE"
+MAP_SECTION = re.compile(r"^\s*([0-9a-fA-F]{4}):[0-9a-fA-F]{8}\s+[0-9a-fA-F]+H\s+\S+\s+CODE\s*$")
+
+
 def map_symbols(path: Path) -> list:
     """Functions of an MSVC map file, publics and statics: the lines marked f
-    (function); the pad, which is data, by its name."""
+    (function); the pad, which is data, by its name. lld-link (clang-cl)
+    marks no line f: there every symbol in a section of code counts, but for
+    the records of the compiler (.bf, .ef, $LN11, ...)."""
+    text = path.read_text(errors="replace").splitlines()
+    code = {m.group(1) for m in map(MAP_SECTION.match, text) if m}
+    lines = [m for m in map(MAP_LINE.match, text) if m]
+    marked = any(m.group(4) for m in lines)
     out = []
-    for line in path.read_text(errors="replace").splitlines():
-        m = MAP_LINE.match(line)
-        if m and (m.group(4) or m.group(2) == "pffft_layout_pad"):
+    for m in lines:
+        name = m.group(2)
+        lld = not marked and m.group(1) in code and not name.startswith((".", "$"))  # not .bf/.ef, $LN11
+        if m.group(4) or name == "pffft_layout_pad" or lld:
             out.append((int(m.group(3), 16), m.group(2)))
     return out
 

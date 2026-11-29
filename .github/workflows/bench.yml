@@ -55,7 +55,7 @@ on:
         type: string
         default: ""
       by_cpu:
-        description: "JSON {CPU regex: {sweep, fftw, compares: [{revs: 'A B', name}], compare_args, many, many_args, rounds: [{name, many, args}]}}: a runner does the entry of its CPU instead of the inputs above, or nothing (benchmarks/ci_dispatch.py)"
+        description: "JSON {CPU regex: {sweep, sweep_cmake, fftw, compares: [{revs: 'A B', name, args}], compare_args, many, many_args, rounds: [{name, many, args}], accuracy: [{revs: 'A B', name, args}]}}: a runner does the entry of its CPU instead of the inputs above, or nothing (benchmarks/ci_dispatch.py)"
         type: string
         default: ""
 
@@ -96,6 +96,8 @@ jobs:
       MANY: ${{ inputs.many }}
       MANY_ARGS: ${{ inputs.many_args }}
       ROUNDS: ""
+      ACCURACY: ""
+      SWEEP_CMAKE: ""
     steps:
       - uses: actions/checkout@v7
         with:
@@ -144,9 +146,11 @@ jobs:
                   e = table[key]; print(f"entry {key!r}: {json.dumps(e)}")
                   with open(f"out/{os.environ['RUNNER_LABEL']}-entry.txt", "w") as f: f.write(key + "\n")
                   env.write(f"SWEEP={'true' if e.get('sweep') else 'false'}\n")
+                  env.write(f"SWEEP_CMAKE={e.get('sweep_cmake', '')}\n")
                   env.write(f"FFTW={'true' if e.get('fftw', e.get('sweep')) else 'false'}\n")
                   env.write("COMPARES=" + json.dumps(e.get("compares", [])) + "\n")
                   env.write("ROUNDS=" + json.dumps(e.get("rounds", [])) + "\n")
+                  env.write("ACCURACY=" + json.dumps(e.get("accuracy", [])) + "\n")
                   for k in ("compare_args", "many", "many_args"): env.write(f"{k.upper()}={e.get(k, '')}\n")
           EOF
           fi
@@ -160,7 +164,7 @@ jobs:
           if [ "$FFTW" = true ] && { [ "$RUNNER_OS" != Windows ] || [ "$RUNNER_ARCH" = X64 ]; }; then fftw=--fftw; fi
           # BENCH_ARGS and fftw are split into words on purpose
           # shellcheck disable=SC2086
-          $PY benchmarks/run.py $fftw -o "out/$RUNNER_LABEL.csv" -- $BENCH_ARGS --quiet
+          $PY benchmarks/run.py $fftw ${SWEEP_CMAKE:+"--cmake=$SWEEP_CMAKE"} -o "out/$RUNNER_LABEL.csv" -- $BENCH_ARGS --quiet
 
       - name: Diagnose
         # if the sweep failed: each engine alone on one small case, to see which fails
@@ -188,7 +192,8 @@ jobs:
           $PY benchmarks/compare.py "$rev_a" "$rev_b" $COMPARE_ARGS -o "out/$RUNNER_LABEL-cmp.csv" | tee "out/$RUNNER_LABEL-cmp.txt"
 
       - name: Compares of the CPU's entry
-        if: env.COMPARES != '' && env.COMPARES != '[]' && steps.cpu.outputs.skip != 'true'
+        # !cancelled(): also after a failed part, so that a rare CPU's landing is used
+        if: ${{ !cancelled() && env.COMPARES != '' && env.COMPARES != '[]' && steps.cpu.outputs.skip != 'true' }}
         run: |
           $PY - <<'EOF'
           import json, os, shlex, subprocess, sys
@@ -196,7 +201,7 @@ jobs:
           for c in json.loads(os.environ["COMPARES"]):
               a, b = c["revs"].split()
               cmd = [sys.executable, "benchmarks/compare.py", a, b, *shlex.split(os.environ.get("COMPARE_ARGS", "")),
-                     "-o", f"out/{lab}-cmp-{c['name']}.csv"]
+                     *shlex.split(c.get("args", "")), "-o", f"out/{lab}-cmp-{c['name']}.csv"]
               r = subprocess.run(cmd, capture_output=True, text=True)
               with open(f"out/{lab}-cmp-{c['name']}.txt", "w") as f: f.write(r.stdout + r.stderr)
               print(c["name"], "exit", r.returncode, r.stdout[-2000:], r.stderr[-2000:])
@@ -205,14 +210,16 @@ jobs:
           EOF
 
       - name: Compare many
-        if: env.MANY != '' && steps.cpu.outputs.skip != 'true'
+        # !cancelled(): also after a failed part, so that a rare CPU's landing is used
+        if: ${{ !cancelled() && env.MANY != '' && steps.cpu.outputs.skip != 'true' }}
         run: |
           # shellcheck disable=SC2086
           $PY benchmarks/compare_many.py $MANY $MANY_ARGS -o "out/$RUNNER_LABEL-many.csv" | tee "out/$RUNNER_LABEL-many.txt"
 
       - name: Rounds of the CPU's entry
         # more compare_many.py runs, {name, many: LABEL=REV ..., args}, each to out/<runner>-r-<name>.csv
-        if: env.ROUNDS != '' && env.ROUNDS != '[]' && steps.cpu.outputs.skip != 'true'
+        # !cancelled(): also after a failed part, so that a rare CPU's landing is used
+        if: ${{ !cancelled() && env.ROUNDS != '' && env.ROUNDS != '[]' && steps.cpu.outputs.skip != 'true' }}
         run: |
           $PY - <<'EOF'
           import json, os, shlex, subprocess, sys
@@ -224,6 +231,26 @@ jobs:
               p = subprocess.run(cmd, capture_output=True, text=True)
               with open(f"out/{lab}-r-{r['name']}.txt", "w") as f: f.write(p.stdout + p.stderr)
               print(r["name"], "exit", p.returncode, p.stdout[-3000:], p.stderr[-3000:], flush=True)
+              failed |= p.returncode != 0
+          sys.exit(1 if failed else 0)
+          EOF
+
+      - name: Accuracy checks of the CPU's entry
+        # benchmarks/accuracy.py, {revs: 'A B', name, args}, each to out/<runner>-acc-<name>.csv and .txt
+        # !cancelled(): also after a failed part, so that a rare CPU's landing is used
+        if: ${{ !cancelled() && env.ACCURACY != '' && env.ACCURACY != '[]' && steps.cpu.outputs.skip != 'true' }}
+        run: |
+          $PY - <<'EOF'
+          import json, os, shlex, subprocess, sys
+          lab, failed = os.environ["RUNNER_LABEL"], 0
+          for c in json.loads(os.environ["ACCURACY"]):
+              a, b = c["revs"].split()
+              cmd = [sys.executable, "benchmarks/accuracy.py", a, b, *shlex.split(c.get("args", "")),
+                     "-o", f"out/{lab}-acc-{c['name']}.csv"]
+              print("running", " ".join(cmd), flush=True)
+              p = subprocess.run(cmd, capture_output=True, text=True)
+              with open(f"out/{lab}-acc-{c['name']}.txt", "w") as f: f.write(p.stdout + p.stderr)
+              print(c["name"], "exit", p.returncode, p.stdout[-3000:], p.stderr[-3000:], flush=True)
               failed |= p.returncode != 0
           sys.exit(1 if failed else 0)
           EOF
