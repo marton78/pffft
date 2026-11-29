@@ -373,7 +373,7 @@ int bench_simd_check(void *lib, int f64, const bench_tune *tune, char *err, size
   s = a.new_setup_tuned(64, 0, &t); /* 64: a real size every pffft takes */
   if (!s) {
     snprintf(err, errlen, "simd=%d: this CPU cannot run variant %d (%s)", k, k, name);
-    return -1;
+    return -2;
   }
   in_use = a.simd_arch_in_use(s);
   if (!in_use || strcmp(in_use, name) != 0) {

@@ -44,17 +44,25 @@ typedef double pffft_scalar;
 #include <assert.h>
 #include <string.h>
 
-/* The tuning of every setup, set by the options --split and --prefetch=;
-   NULL: pffft_new_setup() with the default thresholds. */
+/* The tuning of every setup, set by the options --split, --prefetch= and
+   --simd=; NULL: pffft_new_setup() with the default thresholds. */
 static const pffft_tuning_t *g_tuning = NULL;
+/* the SIMD variant that --simd= forces (its name), which every setup must run */
+static const char *g_simd = NULL;
 #ifdef PFFFT_ENABLE_FLOAT
 #  define TEST_NEW_SETUP(N, kind) \
      (g_tuning ? pffft_new_setup_tuned(N, kind, g_tuning) : pffft_new_setup(N, kind))
 #  define TEST_DEFAULT_TUNING pffft_default_tuning
+#  define TEST_IN_USE pffft_simd_arch_in_use
+#  define TEST_VARIANT_NAME pffft_simd_variant_name
+#  define TEST_DESTROY pffft_destroy_setup
 #else
 #  define TEST_NEW_SETUP(N, kind) \
      (g_tuning ? pffftd_new_setup_tuned(N, kind, g_tuning) : pffftd_new_setup(N, kind))
 #  define TEST_DEFAULT_TUNING pffftd_default_tuning
+#  define TEST_IN_USE pffftd_simd_arch_in_use
+#  define TEST_VARIANT_NAME pffftd_simd_variant_name
+#  define TEST_DESTROY pffftd_destroy_setup
 #endif
 
 /* define own constants required to turn off g++ extensions .. */
@@ -127,6 +135,10 @@ int test(int N, int cplx, int useOrdered) {
   assert(s);
   if (!s) {
     printf("Error setting up PFFFT!\n");
+    return 1;
+  }
+  if (g_simd && strcmp(TEST_IN_USE(s), g_simd) != 0) {
+    printf("the setup of N=%d runs %s, not the forced %s\n", N, TEST_IN_USE(s), g_simd);
     return 1;
   }
 
@@ -732,6 +744,10 @@ void validate_pffft_simd();
 int  validate_pffft_simd_ex(FILE * DbgOut);
 void validate_pffftd_simd();
 int  validate_pffftd_simd_ex(FILE * DbgOut);
+/* validate_*_simd_ex() of the k-th SIMD variant: -1 if the build lacks it,
+   -2 if this CPU cannot run it (pffft_common.c) */
+int  validate_pffft_simd_variant_ex(int k, FILE * DbgOut);
+int  validate_pffftd_simd_variant_ex(int k, FILE * DbgOut);
 
 
 
@@ -846,7 +862,10 @@ static int test_tuning(void)
                          they go
      --prefetch=all      every pass prefetches (x86): the kernels with the
                          prefetches run at every size
-     --prefetch=none     no pass prefetches */
+     --prefetch=none     no pass prefetches
+     --simd=K            every setup runs the K-th SIMD variant built in, and
+                         --test-simd tests its macros; exits 77 (skipped) if
+                         this CPU cannot run it */
 int main(int argc, char **argv)
 {
   static pffft_tuning_t tuning;
@@ -859,16 +878,13 @@ int main(int argc, char **argv)
   int inp_power_of_two[] = { 1, 2, 3, 4, 5, 6, 7, 8,  9, 511, 512,  513 };
   int ref_power_of_two[] = { 1, 2, 4, 4, 8, 8, 8, 8, 16, 512, 512, 1024 };
 
+  int testSimd = 0, simd = 0;
+
   for ( i = 1; i < argc; ++i ) {
 
     if (!strcmp(argv[i], "--test-simd")) {
-#ifdef PFFFT_ENABLE_FLOAT
-      int numErrs = validate_pffft_simd_ex(stdout);
-#else
-      int numErrs = validate_pffftd_simd_ex(stdout);
-#endif
-      fprintf( ( numErrs != 0 ? stderr : stdout ), "validate_pffft_simd_ex() returned %d errors!\n", numErrs);
-      return ( numErrs > 0 ? 1 : 0 );
+      testSimd = 1;
+      continue;
     }
     if (!g_tuning) {
       TEST_DEFAULT_TUNING(&tuning, sizeof tuning);
@@ -879,11 +895,54 @@ int main(int argc, char **argv)
       tuning.prefetch_min_real = tuning.prefetch_min_complex = 0;
     } else if (!strcmp(argv[i], "--prefetch=none")) {
       tuning.prefetch_min_real = tuning.prefetch_min_complex = (size_t)-1;
+    } else if (!strncmp(argv[i], "--simd=", 7) && atoi(argv[i] + 7) >= 1) {
+      tuning.simd = simd = atoi(argv[i] + 7);
     } else {
       fprintf(stderr, "unknown option %s\n", argv[i]);
       return 1;
     }
     g_tuning = &tuning;
+  }
+
+  if (simd) {
+    /* the forced variant: built in, runnable here, and run by its setups */
+    const char *name = TEST_VARIANT_NAME(simd);
+#ifdef PFFFT_ENABLE_FLOAT
+    PFFFT_Setup *probe;
+#else
+    PFFFTD_Setup *probe;
+#endif
+    if (!name) {
+      printf("--simd=%d: the build has no variant %d\n", simd, simd);
+      return 1;
+    }
+    probe = TEST_NEW_SETUP(64, PFFFT_REAL);
+    if (!probe) {
+      printf("--simd=%d: this CPU cannot run variant %d (%s): skipped\n", simd, simd, name);
+      return 77;
+    }
+    if (strcmp(TEST_IN_USE(probe), name) != 0) {
+      printf("--simd=%d asks for %s, but the setup runs %s\n", simd, name, TEST_IN_USE(probe));
+      TEST_DESTROY(probe);
+      return 1;
+    }
+    TEST_DESTROY(probe);
+    g_simd = name;
+    printf("SIMD variant %d: %s\n", simd, name);
+  }
+
+  if (testSimd) {
+#ifdef PFFFT_ENABLE_FLOAT
+    int numErrs = simd ? validate_pffft_simd_variant_ex(simd, stdout) : validate_pffft_simd_ex(stdout);
+#else
+    int numErrs = simd ? validate_pffftd_simd_variant_ex(simd, stdout) : validate_pffftd_simd_ex(stdout);
+#endif
+    if (numErrs == -2) {
+      printf("--simd=%d: this CPU cannot run it: skipped\n", simd);
+      return 77;
+    }
+    fprintf( ( numErrs != 0 ? stderr : stdout ), "validate_pffft_simd_ex() returned %d errors!\n", numErrs);
+    return ( numErrs > 0 ? 1 : 0 );
   }
 
   resTuning = test_tuning();

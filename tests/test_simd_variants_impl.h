@@ -1,0 +1,131 @@
+/* One precision of test_simd_variants.c: included with SV_* set to the
+   pffft_ or the pffftd_ names. Returns the number of failures. */
+static int SV_FN(const char *prec, int expect_count, const char *expect_default) {
+  static const int sizes[] = {32, 64, 96, 128, 480, 1024, 2400, 16384};
+  int n, k, a, b, i, failed = 0, nrun = 0, run[16];
+  const char *def;
+  SV_SETUP *s;
+  pffft_tuning_t t;
+  for (n = 0; SV(simd_variant_name)(n + 1); n++) {}
+  printf("%s: %d variant%s:", prec, n, n == 1 ? "" : "s");
+  for (k = 1; k <= n; k++) printf(" %d=%s", k, SV(simd_variant_name)(k));
+  if (n < 1 || n > 15 || SV(simd_variant_name)(0) || SV(simd_variant_name)(-1)) {
+    printf("\nFAILED: %s: no variants, too many, or a name for k < 1\n", prec);
+    return 1;
+  }
+  if (expect_count && n != expect_count) {
+    printf("\nFAILED: %s: %d variants, expected %d\n", prec, n, expect_count);
+    failed++;
+  }
+  /* the default: what default_tuning() fills in, simd_arch() names and
+     new_setup() runs */
+  SV(default_tuning)(&t, sizeof t);
+  def = SV(simd_arch)();
+  printf("; default %d (%s)", t.simd, def);
+  if (t.simd < 1 || t.simd > n || strcmp(SV(simd_variant_name)(t.simd), def) != 0) {
+    printf("\nFAILED: %s: default_tuning() gives variant %d, not the one simd_arch() names\n", prec, t.simd);
+    failed++;
+  }
+  s = SV(new_setup)(64, PFFFT_REAL);
+  if (!s || strcmp(SV(simd_arch_in_use)(s), def) != 0) {
+    printf("\nFAILED: %s: new_setup() does not run %s\n", prec, def);
+    failed++;
+  }
+  SV(destroy_setup)(s);
+  if (expect_default && strcmp(def, expect_default) != 0) {
+    printf("\nFAILED: %s: this CPU gets %s, expected %s\n", prec, def, expect_default);
+    failed++;
+  }
+  /* the variants this CPU runs; the first (the baseline) runs everywhere */
+  for (k = 1; k <= n; k++) {
+    t.simd = k;
+    s = SV(new_setup_tuned)(64, PFFFT_REAL, &t);
+    if (s && strcmp(SV(simd_arch_in_use)(s), SV(simd_variant_name)(k)) != 0) {
+      printf("\nFAILED: %s: simd=%d runs %s\n", prec, k, SV(simd_arch_in_use)(s));
+      failed++;
+    }
+    if (s) run[nrun++] = k;
+    else if (k == 1) {
+      printf("\nFAILED: %s: no setup of the baseline variant\n", prec);
+      failed++;
+    }
+    SV(destroy_setup)(s);
+  }
+  printf("; this CPU runs");
+  for (i = 0; i < nrun; i++) printf(" %d", run[i]);
+  printf("\n");
+  /* simd = 0 asks for the best variant this CPU runs: the last it runs, the
+     default; so does a tuning that is all zero but its size */
+  if (nrun > 0 && strcmp(SV(simd_variant_name)(run[nrun - 1]), def) != 0) {
+    printf("FAILED: %s: the default %s is not the best variant this CPU runs (%s)\n", prec, def,
+           SV(simd_variant_name)(run[nrun - 1]));
+    failed++;
+  }
+  memset(&t, 0, sizeof t);
+  t.size = sizeof t;
+  s = SV(new_setup_tuned)(64, PFFFT_REAL, &t);
+  if (!s || strcmp(SV(simd_arch_in_use)(s), def) != 0) {
+    printf("FAILED: %s: simd=0 does not run the default %s\n", prec, def);
+    failed++;
+  }
+  SV(destroy_setup)(s);
+  SV(default_tuning)(&t, sizeof t);
+  /* every variant computes the same layout: a spectrum of one goes back
+     with another, and the spectra agree to rounding */
+  for (i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); i++) {
+    int cplx;
+    for (cplx = 0; cplx < 2; cplx++) {
+      int N = sizes[i], len = cplx ? 2 * N : N, j;
+      SV_SCALAR *x, *y[16], *z, *w;
+      SV_SETUP *st[16];
+      double tol = sizeof(SV_SCALAR) == 4 ? 1e-4 : 1e-12;
+      if (!SV(is_valid_size)(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL)) continue;
+      x = (SV_SCALAR *)SV(aligned_malloc)(len * sizeof(SV_SCALAR));
+      z = (SV_SCALAR *)SV(aligned_malloc)(len * sizeof(SV_SCALAR));
+      w = (SV_SCALAR *)SV(aligned_malloc)(len * sizeof(SV_SCALAR));
+      for (j = 0; j < len; j++) x[j] = (SV_SCALAR)(((j * 7919) % 1009) / 1009.0 - 0.5);
+      for (a = 0; a < nrun; a++) {
+        t.simd = run[a];
+        st[a] = SV(new_setup_tuned)(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL, &t);
+        y[a] = (SV_SCALAR *)SV(aligned_malloc)(len * sizeof(SV_SCALAR));
+        SV(transform)(st[a], x, y[a], w, PFFFT_FORWARD);
+      }
+      for (a = 0; a < nrun; a++) {
+        for (b = 0; b < nrun; b++) {
+          double err = 0, ref = 0;
+          SV(transform)(st[b], y[a], z, w, PFFFT_BACKWARD);
+          for (j = 0; j < len; j++) {
+            double d = z[j] - (double)N * x[j];
+            err += d * d;
+            ref += (double)N * x[j] * (double)N * x[j];
+          }
+          if (!(err <= tol * tol * ref)) {
+            printf("FAILED: %s %s N=%d: forward with %s, backward with %s: error %.3g\n", prec,
+                   cplx ? "cplx" : "real", N, SV(simd_variant_name)(run[a]), SV(simd_variant_name)(run[b]),
+                   sqrt(err / ref));
+            failed++;
+          }
+          err = ref = 0;
+          for (j = 0; j < len; j++) {
+            double d = (double)y[a][j] - y[b][j];
+            err += d * d;
+            ref += (double)y[b][j] * y[b][j];
+          }
+          if (!(err <= tol * tol * ref)) {
+            printf("FAILED: %s %s N=%d: the spectra of %s and %s differ by %.3g\n", prec, cplx ? "cplx" : "real", N,
+                   SV(simd_variant_name)(run[a]), SV(simd_variant_name)(run[b]), sqrt(err / ref));
+            failed++;
+          }
+        }
+      }
+      for (a = 0; a < nrun; a++) {
+        SV(destroy_setup)(st[a]);
+        SV(aligned_free)(y[a]);
+      }
+      SV(aligned_free)(x);
+      SV(aligned_free)(z);
+      SV(aligned_free)(w);
+    }
+  }
+  return failed;
+}

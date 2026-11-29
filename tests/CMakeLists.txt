@@ -206,6 +206,48 @@ add_test(NAME test_accuracy_split
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 
+add_executable( test_simd_variants test_simd_variants.c test_simd_variants_impl.h )
+if (PFFFT_USE_TYPE_FLOAT)
+  target_compile_definitions(test_simd_variants PRIVATE PFFFT_ENABLE_FLOAT)
+endif()
+if (PFFFT_USE_TYPE_DOUBLE)
+  target_compile_definitions(test_simd_variants PRIVATE PFFFT_ENABLE_DOUBLE)
+endif()
+target_link_libraries(test_simd_variants PFFFT ${ASANLIB} ${MATHLIB})
+add_test(NAME test_simd_variants
+  COMMAND test_simd_variants
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+# A build with more than one SIMD variant (PFFFT_SIMD_VARIANT_COUNT; one that
+# dispatches at run time) runs the tests once per variant, forced through the
+# tuning (--simd=K). A variant that this CPU cannot run is skipped (exit 77).
+if (NOT PFFFT_SIMD_VARIANT_COUNT)
+  set(PFFFT_SIMD_VARIANT_COUNT 1)
+endif()
+function(pffft_add_variant_test name k)
+  add_test(NAME ${name}_simd${k}
+    COMMAND ${ARGN} --simd=${k}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(${name}_simd${k} PROPERTIES SKIP_RETURN_CODE 77)
+endfunction()
+if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
+  foreach( k RANGE 1 ${PFFFT_SIMD_VARIANT_COUNT} )
+    foreach( prec float double )
+      if (TARGET test_pffft_${prec})
+        pffft_add_variant_test(test_pffft_${prec} ${k} test_pffft_${prec})
+        pffft_add_variant_test(test_pffft_${prec}_split ${k} test_pffft_${prec} --split)
+        pffft_add_variant_test(test_simd_${prec} ${k} test_pffft_${prec} --test-simd)
+      endif()
+    endforeach()
+    pffft_add_variant_test(test_pffft_cpp ${k} test_pffft_cpp)
+    pffft_add_variant_test(test_pffft_cpp_11 ${k} test_pffft_cpp_11)
+    pffft_add_variant_test(test_accuracy ${k} test_accuracy)
+    pffft_add_variant_test(test_accuracy_split ${k} test_accuracy --split)
+  endforeach()
+endif()
+
 if (PFFFT_USE_FFTPACK)
   add_test(NAME test_fftpack_float
     COMMAND test_fftpack_float
