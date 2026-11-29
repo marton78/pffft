@@ -79,6 +79,7 @@ typedef void (*destroy_setup_fn)(void *setup);
 typedef void (*transform_fn)(const void *setup, const void *in, void *out, void *work, int direction);
 typedef void (*zreorder_fn)(const void *setup, const void *in, void *out, int direction);
 typedef const char *(*simd_arch_fn)(void);
+typedef const char *(*default_variant_fn)(void);
 typedef const char *(*variant_in_use_fn)(const void *setup);
 typedef const char *(*variant_name_fn)(int k);
 
@@ -96,6 +97,7 @@ typedef struct api {
   /* the SIMD variants: simd_arch NULL in very old revisions, the others in
      revisions from before the variants */
   simd_arch_fn simd_arch;
+  default_variant_fn default_variant;
   variant_in_use_fn variant_in_use;
   variant_name_fn variant_name;
   const bench_tune *tune; /* of the bench_accuracy_lib */
@@ -114,6 +116,9 @@ void pffft_transform(const void *setup, const void *in, void *out, void *work, i
 void pffft_transform_ordered(const void *setup, const void *in, void *out, void *work, int direction);
 void pffft_zreorder(const void *setup, const void *in, void *out, int direction);
 const char *pffft_simd_arch(void);
+const char *pffft_default_variant(void);
+const char *pffft_variant_in_use(const void *setup);
+const char *pffft_variant_name(int k);
 #endif
 #ifdef BENCH_HAVE_F64
 void *pffftd_new_setup(int n, int transform);
@@ -125,6 +130,9 @@ void pffftd_transform(const void *setup, const void *in, void *out, void *work, 
 void pffftd_transform_ordered(const void *setup, const void *in, void *out, void *work, int direction);
 void pffftd_zreorder(const void *setup, const void *in, void *out, int direction);
 const char *pffftd_simd_arch(void);
+const char *pffftd_default_variant(void);
+const char *pffftd_variant_in_use(const void *setup);
+const char *pffftd_variant_name(int k);
 #endif
 
 static void builtin_api(int f64, api *a) {
@@ -140,6 +148,9 @@ static void builtin_api(int f64, api *a) {
     a->transform_ordered = pffft_transform_ordered;
     a->zreorder = pffft_zreorder;
     a->simd_arch = pffft_simd_arch;
+    a->default_variant = pffft_default_variant;
+    a->variant_in_use = pffft_variant_in_use;
+    a->variant_name = pffft_variant_name;
   }
 #endif
 #ifdef BENCH_HAVE_F64
@@ -153,6 +164,9 @@ static void builtin_api(int f64, api *a) {
     a->transform_ordered = pffftd_transform_ordered;
     a->zreorder = pffftd_zreorder;
     a->simd_arch = pffftd_simd_arch;
+    a->default_variant = pffftd_default_variant;
+    a->variant_in_use = pffftd_variant_in_use;
+    a->variant_name = pffftd_variant_name;
   }
 #endif
 }
@@ -180,6 +194,7 @@ static void lib_api(void *lib, int f64, api *a) {
   lib_function(lib, prefix, "new_setup_tuned", &a->new_setup_tuned);
   lib_function(lib, prefix, "default_tuning", &a->default_tuning);
   lib_function(lib, prefix, "simd_arch", &a->simd_arch);
+  lib_function(lib, prefix, "default_variant", &a->default_variant);
   lib_function(lib, prefix, "variant_in_use", &a->variant_in_use);
   lib_function(lib, prefix, "variant_name", &a->variant_name);
   if (!a->destroy_setup || !a->transform || !a->transform_ordered || !a->zreorder) a->new_setup = NULL;
@@ -321,7 +336,8 @@ int bench_variant_describe(void *lib, int f64, char *buf, size_t n) {
   }
   for (int k = 1; a.variant_name(k) && used < n; k++)
     used += (size_t)snprintf(buf + used, n - used, "%s%d=%s", k > 1 ? " " : "", k, a.variant_name(k));
-  if (used < n) snprintf(buf + used, n - used, "; default=%s", a.simd_arch());
+  /* the default variant: default_variant(), or simd_arch() in a revision without it */
+  if (used < n) snprintf(buf + used, n - used, "; default=%s", a.default_variant ? a.default_variant() : a.simd_arch());
   return 1;
 }
 

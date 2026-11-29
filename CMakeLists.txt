@@ -179,6 +179,14 @@ add_library(PFFFT ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c src/pfff
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 set_target_properties(PFFFT PROPERTIES OUTPUT_NAME "pffft")
 target_compile_definitions(PFFFT PRIVATE _USE_MATH_DEFINES)
+# pffft_common.c holds functions of both precisions (pffft_new_setup_tuned and
+# the SIMD variants): leave out the one not built
+if (NOT PFFFT_USE_TYPE_FLOAT)
+  target_compile_definitions(PFFFT PRIVATE PFFFT_COMMON_NO_FLOAT)
+endif()
+if (NOT PFFFT_USE_TYPE_DOUBLE)
+  target_compile_definitions(PFFFT PRIVATE PFFFT_COMMON_NO_DOUBLE)
+endif()
 target_activate_c_compiler_warnings(PFFFT)
 if (PFFFT_USE_SCALAR_VECT)
   target_compile_definitions(PFFFT PRIVATE PFFFT_SCALVEC_ENABLED=1)

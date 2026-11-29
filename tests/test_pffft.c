@@ -745,11 +745,18 @@ static int test_tuning(void)
   PFFFT_Setup *s;
 #  define TT_NEW pffft_new_setup_tuned
 #  define TT_DESTROY pffft_destroy_setup
+#  define TT_IN_USE pffft_variant_in_use
+#  define TT_NAME pffft_variant_name
+#  define TT_DEFAULT pffft_default_variant
 #else
   PFFFTD_Setup *s;
 #  define TT_NEW pffftd_new_setup_tuned
 #  define TT_DESTROY pffftd_destroy_setup
+#  define TT_IN_USE pffftd_variant_in_use
+#  define TT_NAME pffftd_variant_name
+#  define TT_DEFAULT pffftd_default_variant
 #endif
+  int k, nvariants;
   memset(&t, 0, sizeof t);
   TEST_DEFAULT_TUNING(&t, sizeof t);
   if (t.size != sizeof t) { printf("default_tuning: size %d, not %d\n", (int)t.size, (int)sizeof t); ret = 1; }
@@ -780,8 +787,54 @@ static int test_tuning(void)
   s = TT_NEW(64, PFFFT_COMPLEX, &t);
   if (!s) { printf("new_setup_tuned with an old size failed\n"); ret = 1; }
   TT_DESTROY(s);
+  /* the SIMD variants: the default is one this CPU runs, the one that
+     new_setup() takes; one past the last, and a negative one, give NULL */
+  TEST_DEFAULT_TUNING(&t, sizeof t);
+  for (nvariants = 0; TT_NAME(nvariants + 1); nvariants++) {}
+  if (nvariants < 1 || TT_NAME(0) || TT_NAME(-1)) { printf("variant_name: %d variants, or a name for k < 1\n", nvariants); ret = 1; }
+  if (t.variant < 1 || t.variant > nvariants || strcmp(TT_NAME(t.variant), TT_DEFAULT()) != 0) {
+    printf("default_tuning: variant %d, not the variant of default_variant() (%s)\n", t.variant, TT_DEFAULT());
+    ret = 1;
+  }
+  s = TT_NEW(64, PFFFT_REAL, NULL);
+  if (!s || strcmp(TT_IN_USE(s), TT_DEFAULT()) != 0) { printf("new_setup does not run default_variant()\n"); ret = 1; }
+  TT_DESTROY(s);
+  if (TT_IN_USE(NULL)) { printf("variant_in_use(NULL) is not NULL\n"); ret = 1; }
+  for (k = 1; k <= nvariants; k++) { /* a variant this CPU cannot run gives NULL too */
+    t.variant = k;
+    s = TT_NEW(64, PFFFT_REAL, &t);
+    if (s && strcmp(TT_IN_USE(s), TT_NAME(k)) != 0) { printf("variant=%d runs %s, not %s\n", k, TT_IN_USE(s), TT_NAME(k)); ret = 1; }
+    if (k == 1 && !s) { printf("variant=1, the baseline, gave no setup\n"); ret = 1; }
+    TT_DESTROY(s);
+  }
+  /* variant = 0: the best variant this CPU runs, the one new_setup() takes;
+     also from a struct that is all zero but its size */
+  t.variant = 0;
+  s = TT_NEW(64, PFFFT_REAL, &t);
+  if (!s || strcmp(TT_IN_USE(s), TT_DEFAULT()) != 0) { printf("variant=0 does not run default_variant()\n"); ret = 1; }
+  TT_DESTROY(s);
+  {
+    pffft_tuning_t z;
+    memset(&z, 0, sizeof z);
+    z.size = sizeof z;
+    s = TT_NEW(64, PFFFT_REAL, &z);
+    if (!s || strcmp(TT_IN_USE(s), TT_DEFAULT()) != 0) { printf("a zeroed tuning does not run default_variant()\n"); ret = 1; }
+    TT_DESTROY(s);
+  }
+  TEST_DEFAULT_TUNING(&t, sizeof t);
+  t.variant = nvariants + 1;
+  s = TT_NEW(64, PFFFT_REAL, &t);
+  if (s) { printf("variant=%d, past the last variant, did not fail\n", nvariants + 1); ret = 1; }
+  TT_DESTROY(s);
+  t.variant = -1;
+  s = TT_NEW(64, PFFFT_REAL, &t);
+  if (s) { printf("variant=-1 did not fail\n"); ret = 1; }
+  TT_DESTROY(s);
 #undef TT_NEW
 #undef TT_DESTROY
+#undef TT_IN_USE
+#undef TT_NAME
+#undef TT_DEFAULT
   if (!ret) printf("tests for pffft_new_setup_tuned() succeeded successfully.\n");
   return ret;
 }
