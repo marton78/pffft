@@ -101,6 +101,7 @@ typedef struct bench_instance {
   void *out;    /* where a pair leaves its result; equals in for in-place */
   size_t len;   /* scalars of signal in in and out: n if real, 2*n if complex */
   double gain;  /* after one pair, out[i] == gain * (in[i] before the pair) */
+  const char *simd; /* pffft engines: the SIMD variant the setup runs, or NULL */
 } bench_instance;
 
 /* An FFT library, or one way of calling it. A "pair" is one forward transform
@@ -206,6 +207,17 @@ int bench_default_tuning(void *lib, int f64, bench_tuning *t);
  * -1 with the reason in err. Never times anything: called before a run, so
  * that a library that would ignore the field cannot be timed as variant k. */
 int bench_simd_check(void *lib, int f64, const bench_tune *tune, char *err, size_t errlen);
+
+/* The SIMD variant that a setup of a pffft (lib, or NULL for the one linked
+ * in) runs: its simd_arch_in_use(), or for a revision without it the one
+ * backend it has (simd_arch()); NULL if it has neither. */
+const char *bench_simd_in_use(void *lib, int f64, const void *setup);
+
+/* The SIMD variants of a pffft in a precision for the CSV header and --list:
+ * "1=SSE1 2=SSE1+FMA; default=SSE1+FMA" (its variants by number, and the one
+ * its new_setup() takes on this CPU), "SSE1 (no variants)" for a revision
+ * without them; 1, or 0 if it says neither (or lacks the precision). */
+int bench_simd_describe(void *lib, int f64, char *buf, size_t n);
 
 /* pffft_cpu_describe() of a pffft (lib, or NULL for the one linked in):
  * 1, or 0 if it has none */

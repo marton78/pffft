@@ -300,6 +300,31 @@ int bench_default_tuning(void *lib, int f64, bench_tuning *t) {
   return 1;
 }
 
+const char *bench_simd_in_use(void *lib, int f64, const void *setup) {
+  api a;
+  if (lib) lib_api(lib, f64, &a);
+  else builtin_api(f64, &a);
+  if (a.simd_arch_in_use) return a.simd_arch_in_use(setup);
+  return a.simd_arch ? a.simd_arch() : NULL;
+}
+
+int bench_simd_describe(void *lib, int f64, char *buf, size_t n) {
+  size_t used = 0;
+  api a;
+  if (lib) lib_api(lib, f64, &a);
+  else builtin_api(f64, &a);
+  buf[0] = 0;
+  if (!a.new_setup || !a.simd_arch) return 0;
+  if (!a.simd_variant_name) {
+    snprintf(buf, n, "%s (no variants)", a.simd_arch());
+    return 1;
+  }
+  for (int k = 1; a.simd_variant_name(k) && used < n; k++)
+    used += (size_t)snprintf(buf + used, n - used, "%s%d=%s", k > 1 ? " " : "", k, a.simd_variant_name(k));
+  if (used < n) snprintf(buf + used, n - used, "; default=%s", a.simd_arch());
+  return 1;
+}
+
 int bench_simd_check(void *lib, int f64, const bench_tune *tune, char *err, size_t errlen) {
   const int k = BENCH_TUNE_FORCED_SIMD(tune);
   const char *name, *in_use;
@@ -681,14 +706,15 @@ typedef struct tally {
   unsigned checks; /* failed checks, by bit */
   int inputs;
   int no_setup; /* a forced SIMD variant gave no setup at a valid size */
+  const char *simd; /* the SIMD variant the setups ran (the first one's) */
 } tally;
 
 enum { FWD, BWD, RT };
 static const char *const check_names[] = {"ip-fwd", "reorder-fwd", "ip-un", "ip-bwd", "reorder-bwd",
-                                          "fwd-limit", "bwd-limit", "rt-limit"};
+                                          "fwd-limit", "bwd-limit", "rt-limit", "simd-differs"};
 enum { IP_FWD = 1, REORDER_FWD = 2, IP_UN = 4, IP_BWD = 8, REORDER_BWD = 16, FWD_LIMIT = 32, BWD_LIMIT = 64,
-       RT_LIMIT = 128 };
-#define NCHECKS 8
+       RT_LIMIT = 128, SIMD_DIFFERS = 256 };
+#define NCHECKS 9
 
 static uint64_t mix(uint64_t h, uint64_t v) {
   return (h ^ v) * 0x9E3779B97F4A7C15u + 0x632BE59BD9B4E019u;
@@ -769,6 +795,14 @@ static void random_fill(double *v, size_t len, int f64, uint64_t *state) {
   }
 }
 
+/* which SIMD variant setup s of f runs, into t */
+static void note_simd(tally *t, const api *f, const void *s) {
+  const char *v = f->simd_arch_in_use ? f->simd_arch_in_use(s) : f->simd_arch ? f->simd_arch() : NULL;
+  if (!v) return;
+  if (!t->simd) t->simd = v;
+  else if (strcmp(t->simd, v) != 0) t->checks |= SIMD_DIFFERS; /* setups of one case ran different variants */
+}
+
 /* Forward: the ordered transform of x (a->r holds its exact DFT), in and out
  * of place, unordered and reordered, and the round trip. */
 static void measure_forward(tally *t, const api *f, const arrays *a, int n, int cplx, int f64, int exact) {
@@ -780,6 +814,7 @@ static void measure_forward(tally *t, const api *f, const arrays *a, int n, int 
     t->no_setup = BENCH_TUNE_FORCED_SIMD(f->tune) != 0;
     return;
   }
+  note_simd(t, f, s);
   for (i = 0; i < len; i++) put(a->in, i, a->x[i], f64);
 
   f->transform_ordered(s, a->in, a->out, a->work, fwd);
@@ -827,6 +862,7 @@ static void measure_backward(tally *t, const api *f, const arrays *a, int n, int
     t->no_setup = BENCH_TUNE_FORCED_SIMD(f->tune) != 0;
     return;
   }
+  note_simd(t, f, s);
   for (i = 0; i < len; i++) put(a->in, i, a->spec[i], f64);
 
   f->transform_ordered(s, a->in, a->back, a->work, bwd);
@@ -863,9 +899,11 @@ static int report(FILE *csv, const char *label, const tally *t, int n, int cplx,
       snprintf(bwd, sizeof bwd, "%.4e", sqrt(t->err[BWD] / t->ref[BWD]));
       snprintf(bwd_max, sizeof bwd_max, "%.4e", t->max[BWD]);
     }
-    fprintf(csv, "%s,%s,%s,%d,%d,%s,%s,%.4e,%s,%s,%.4e,%s,%016llx,%016llx,%016llx\n", label, prec_names[f64],
+    fprintf(csv, "%s,%s,%s,%d,%d,%s,%s,%.4e,%s,%s,%.4e,%s,%016llx,%016llx,%016llx,", label, prec_names[f64],
             xform_names[cplx], n, t->inputs, fwd, bwd, sqrt(t->err[RT] / t->ref[RT]), fwd_max, bwd_max, t->max[RT],
             checks, (unsigned long long)t->hfwd, (unsigned long long)t->hbwd, (unsigned long long)t->hun);
+    for (const char *c = t->simd ? t->simd : ""; *c; c++) fputc(*c == ',' ? ';' : *c, csv); /* a field */
+    fputc('\n', csv);
   }
   if (failed)
     fprintf(stderr, "bench_fft --accuracy: %s %s %s n=%d fails: %s (largest fwd %.3g, bwd %.3g, rt %.3g)\n", label,
@@ -874,7 +912,7 @@ static int report(FILE *csv, const char *label, const tally *t, int n, int cplx,
 }
 
 void bench_accuracy_columns(FILE *csv) {
-  fprintf(csv, "engine,prec,xform,n,inputs,fwd,bwd,rt,fwd_max,bwd_max,rt_max,checks,hash_fwd,hash_bwd,hash_un\n");
+  fprintf(csv, "engine,prec,xform,n,inputs,fwd,bwd,rt,fwd_max,bwd_max,rt_max,checks,hash_fwd,hash_bwd,hash_un,simd\n");
 }
 
 int bench_accuracy(FILE *csv, const bench_accuracy_lib *libs, int nlibs, const int *sizes, int nsizes,

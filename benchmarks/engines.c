@@ -38,6 +38,7 @@ typedef PFFFT_Setup pf_setup;
 #define MKL_PRECISION DFTI_SINGLE
 #define BENCH_ENGINES bench_engines_f32
 #define BENCH_LIB_ENGINES bench_lib_engines_f32
+#define BENCH_IS_F64 0
 #elif defined(BENCH_PREC_F64) && !defined(BENCH_PREC_F32)
 #include "pffft/pffft_double.h"
 typedef double scalar;
@@ -50,6 +51,7 @@ typedef PFFFTD_Setup pf_setup;
 #define MKL_PRECISION DFTI_DOUBLE
 #define BENCH_ENGINES bench_engines_f64
 #define BENCH_LIB_ENGINES bench_lib_engines_f64
+#define BENCH_IS_F64 1
 #else
 #error "compile engines.c with exactly one of BENCH_PREC_F32 and BENCH_PREC_F64"
 #endif
@@ -140,6 +142,7 @@ static int create_pffft(const bench_engine *e, int n, int cplx, const bench_bufs
     return BENCH_TUNE_FORCED_SIMD(e->tune) ? -1 : 1; /* a valid size: the variant failed */
   }
   s->bufs = *bufs;
+  inst->simd = bench_simd_in_use(NULL, BENCH_IS_F64, s->setup);
   return instance_ready(inst, s, bufs, e->variant == 1 ? IN_PLACE : OUT_OF_PLACE, n, cplx,
                         (double)n);
 }
@@ -256,6 +259,7 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
   lib_function(e->lib, PF_SYMBOL("transform_ordered"), &s->transform);
   lib_function(e->lib, PF_SYMBOL("destroy_setup"), &s->destroy_setup);
   s->bufs = *bufs;
+  inst->simd = bench_simd_in_use(e->lib, BENCH_IS_F64, s->setup);
   return instance_ready(inst, s, bufs, OUT_OF_PLACE, n, cplx, (double)n);
 }
 
