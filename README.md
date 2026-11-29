@@ -37,7 +37,10 @@ It supports these platforms and SIMD instruction sets:
 
 - **x86 and x86-64** (PCs, Intel Macs, servers): SSE for float; SSE2, or AVX
   with `-mavx`, for double. Fused multiply-add with FMA3, e.g. via
-  `-march=haswell` or `/arch:AVX2`.
+  `-march=haswell` or `/arch:AVX2`. On x86-64 a build that chooses no target
+  compiles both the compiler's baseline and x86-64-v3 (FMA, and AVX for
+  double) and runs the best one the CPU has: see
+  [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch).
 - **64-bit ARM** (Apple Silicon Macs, iPhone and iPad, Android arm64-v8a,
   Raspberry Pi 3 and later with a 64-bit OS, ARM servers): NEON for float and
   double, with fused multiply-add.
@@ -139,6 +142,9 @@ Some of the options:
 * `PFFFT_USE_SCALAR_VECT` to emulate 4-wide vectors in scalar code when no SIMD is available (default: ON)
 * `PFFFT_USE_WASM_RELAXED_SIMD` to use WebAssembly Relaxed SIMD multiply-add instructions, which may be fused when supported by the runtime (default: OFF)
 * `PFFFT_USE_HELIUM` to use the experimental ARM Helium (MVE) backend (default: OFF)
+* `PFFFT_RUNTIME_DISPATCH` on x86-64 without `TARGET_C_ARCH`: compile the
+  compiler's baseline and x86-64-v3, and run the best the CPU has (default:
+  ON; see [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch))
 * `INSTALL_PFFFT`, `INSTALL_PFFASTCONV`, `INSTALL_PFDSP` to install the
   respective library (default: ON, OFF, OFF)
 * `TARGET_C_ARCH` / `TARGET_CXX_ARCH` to set the target architecture: a
@@ -284,16 +290,69 @@ When pffft is the top-level project, these default to `ON`. When included as a s
 Compiler- and architecture-specific tips for getting the best performance out
 of pffft.
 
+### x86-64: runtime SIMD dispatch
+
+A build for x86-64 that chooses no target (`TARGET_C_ARCH` and
+`TARGET_C_EXTRA` `none`, the default) compiles pffft twice: for the compiler's
+baseline (SSE for float, SSE2 for double) and for x86-64-v3, the level of
+Intel Haswell (2013) and AMD Excavator (2015) and later, with FMA and AVX2
+(`-march=x86-64-v3`, with MSVC and clang-cl `/arch:AVX2`). `pffft_new_setup()`
+picks the best variant the CPU runs: float runs the same SSE code with VEX
+encoding and fused multiply-adds (`SSE1+FMA`), double AVX with fused
+multiply-adds (`AVX+FMA`). Packages built once for many machines, by
+distributions, conda-forge, pip wheels and the like, so get FMA and 256-bit
+double precision where the CPU has them. `cmake` prints the variants, or why
+the build does not dispatch:
+
+```
+-- Runtime SIMD dispatch for PFFFT: float: SSE1 + SSE1+FMA, double: SSE2 + AVX+FMA (x86-64-v3: -march=x86-64-v3)
+```
+
+The CPU must have the whole x86-64-v3 set (AVX, AVX2, FMA, F16C, BMI1, BMI2,
+LZCNT, MOVBE and x86-64-v2 below them), and the operating system must save
+the AVX registers; pffft checks once per process.
+
+- **Which builds dispatch:** x86-64 builds with SIMD and without
+  `TARGET_C_ARCH`, whose compiler flags (`CMAKE_C_FLAGS` included, as
+  distributions pass them) do not enable x86-64-v3 already. A compiler whose
+  default target is x86-64-v3, or flags such as `-march=x86-64-v3` or
+  `-march=native` on a recent CPU, give one variant, which then has it all.
+  `TARGET_C_ARCH`, `-DPFFFT_RUNTIME_DISPATCH=OFF`, 32-bit x86, other
+  architectures and universal macOS builds build one variant as before.
+- **Which variant runs:** `pffft_simd_arch()` names the one `pffft_new_setup()`
+  takes on this CPU, `pffft_simd_arch_in_use(setup)` the one a setup runs, and
+  `pffft_simd_variant_name(k)` the k-th built in (1 the baseline; NULL past the
+  last). The same for `pffftd_`, and in the C++ wrapper.
+- **Forcing a variant:** set `simd` in the tuning to k (0: the best this CPU
+  runs) and call `pffft_new_setup_tuned()`, which returns NULL if the CPU
+  cannot run k or the build lacks it. `bench_fft --tune simd=K` runs a
+  variant, and the tests run once per variant.
+- **Results** can differ in the last bit between CPUs that run different
+  variants, as fused multiply-adds round once where a multiply and an add
+  round twice. Each variant is checked against an exact FFT, and within each
+  the usual equivalences hold bit for bit (split or not, in place or not,
+  ordered or reordered).
+- **Alignment:** the contract stays as the headers say: 16 bytes for float,
+  32 bytes for double on x86. Buffers of doubles aligned to 16 bytes, which
+  the SSE2 baseline has always taken (and `malloc` gives), work with the AVX
+  variant too: it loads and stores with unaligned instructions, which cost
+  nothing on aligned data.
+- **Building by hand** (without CMake): `pffft_common.c` holds functions of
+  both precisions; a build of one precision defines `PFFFT_COMMON_NO_DOUBLE`
+  (or `PFFFT_COMMON_NO_FLOAT`) for it. Builds by hand do not dispatch.
+
 ### x86: enable FMA
 
-On x86 the fused multiply-add paths are **opt-in**, and the default build does
-not get them. The complex multiply at the heart of `pffft_zconvolve*()` and of
-every radix pass uses pffft's multiply-add macros `VMADD`/`VMSUB`. They compile
-to a real FMA instruction only when the compiler guarantees FMA3:
+A build that dispatches at run time (above) gets FMA on every CPU that has
+it. In a build with one variant, the fused multiply-add paths are
+**opt-in**, and the default does not get them. The complex multiply at the
+heart of `pffft_zconvolve*()` and of every radix pass uses pffft's
+multiply-add macros `VMADD`/`VMSUB`. They compile to a real FMA instruction
+only when the compiler guarantees FMA3:
 
 | compiler | how to enable |
 | --- | --- |
-| gcc / clang | `-DTARGET_C_ARCH=haswell` (or a later `-march` value), likewise `TARGET_CXX_ARCH` |
+| gcc / clang | `-DTARGET_C_ARCH=haswell` or `x86-64-v3` (or a later `-march` value), likewise `TARGET_CXX_ARCH` |
 | MSVC, clang-cl | `-DTARGET_C_ARCH=AVX2`, likewise `TARGET_CXX_ARCH` |
 
 Without it, each fused operation costs a separate multiply plus add. Measured
@@ -306,8 +365,9 @@ cmake -DTARGET_C_ARCH=haswell -DTARGET_CXX_ARCH=haswell ..
 ```
 
 This is not the default on purpose: FMA3 requires an Intel Haswell (2013) or
-AMD Piledriver CPU, so enabling it unconditionally would break older hardware.
-`cmake` prints a reminder when the selected x86 architecture has no FMA.
+AMD Piledriver CPU, so enabling it unconditionally would break older hardware;
+on x86-64 the default build dispatches instead. `cmake` prints a reminder when
+a build without dispatch has no FMA.
 
 Note that FMA changes results by up to one ULP, since it rounds once where the
 separate multiply and add round twice.
@@ -595,6 +655,7 @@ The main changes on top of the original include:
 * improved benchmarking, see [https://github.com/hayguen/pffft_benchmarks](https://github.com/hayguen/pffft_benchmarks)
 * double support
 * AVX support for double
+* runtime SIMD dispatch on x86-64: the compiler's baseline and x86-64-v3 in one library
 * NEON double, a dedicated WASM SIMD, RISC-V RVV, and ARM Helium backends
 * C++ headers (wrapper)
 * additional API helper functions
