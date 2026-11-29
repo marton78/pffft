@@ -54,6 +54,13 @@ typedef PFFFTD_Setup pf_setup;
 #error "compile engines.c with exactly one of BENCH_PREC_F32 and BENCH_PREC_F64"
 #endif
 
+/* bench_tuning spells out pffft_tuning_t (bench.h), and accuracy.c passes
+   one to the pffft linked in: their layouts must agree */
+typedef char bench_tuning_layout_matches_pffft_tuning_t[
+  sizeof(bench_tuning) == sizeof(pffft_tuning_t) &&
+  offsetof(bench_tuning, radix6_max) == offsetof(pffft_tuning_t, radix6_max) &&
+  offsetof(bench_tuning, simd) == offsetof(pffft_tuning_t, simd) ? 1 : -1];
+
 /* the array in which a pair leaves its result */
 enum { IN_PLACE = 0, OUT_OF_PLACE = 2 };
 
@@ -103,12 +110,14 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   b.prefetch_min_real = t.prefetch_min_real;
   b.prefetch_min_complex = t.prefetch_min_complex;
   b.radix6_max = t.radix6_max;
+  b.simd = t.simd;
   bench_tune_apply(tune, &b);
   t.split_max_real = b.split_max_real;
   t.split_max_complex = b.split_max_complex;
   t.prefetch_min_real = b.prefetch_min_real;
   t.prefetch_min_complex = b.prefetch_min_complex;
   t.radix6_max = b.radix6_max;
+  t.simd = b.simd;
   return t;
 }
 
@@ -128,7 +137,7 @@ static int create_pffft(const bench_engine *e, int n, int cplx, const bench_bufs
   }
   if (!s->setup) {
     free(s);
-    return 1;
+    return BENCH_TUNE_FORCED_SIMD(e->tune) ? -1 : 1; /* a valid size: the variant failed */
   }
   s->bufs = *bufs;
   return instance_ready(inst, s, bufs, e->variant == 1 ? IN_PLACE : OUT_OF_PLACE, n, cplx,
@@ -235,12 +244,14 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
     default_tuning(&t, sizeof t);
     bench_tune_apply(e->tune, &t);
     s->setup = new_setup_tuned(n, kind, &t);
-  } else {
+  } else if (!BENCH_TUNE_FORCED_SIMD(e->tune)) { /* bench_simd_check() refused the forced one */
     s->setup = new_setup(n, kind);
+  } else {
+    s->setup = NULL;
   }
   if (!s->setup) {
     free(s);
-    return 1;
+    return BENCH_TUNE_FORCED_SIMD(e->tune) ? -1 : 1; /* a valid size: the variant failed */
   }
   lib_function(e->lib, PF_SYMBOL("transform_ordered"), &s->transform);
   lib_function(e->lib, PF_SYMBOL("destroy_setup"), &s->destroy_setup);
