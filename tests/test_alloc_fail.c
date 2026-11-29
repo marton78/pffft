@@ -27,6 +27,7 @@ static void test_free(void *p) {
 #define free test_free
 #include "pffft_common.c"
 #include "pffft.c"
+#include "pffastconv.c"
 #undef malloc
 #undef free
 
@@ -55,10 +56,18 @@ static void *new_real(void) { return pffft_new_setup(1024, PFFFT_REAL); }
 static void *new_complex(void) { return pffft_new_setup(1024, PFFFT_COMPLEX); }
 static void destroy_pffft(void *s) { pffft_destroy_setup((PFFFT_Setup *)s); }
 
+static void *new_conv(void) {
+  static const float h[8] = { 1 };
+  int blockLen = 64;
+  return pffastconv_new_setup(h, 8, &blockLen, 0);
+}
+static void destroy_conv(void *s) { pffastconv_destroy_setup((PFFASTCONV_Setup *)s); }
+
 int main(void) {
   int errors = 0;
   errors += test("pffft_new_setup real", new_real, destroy_pffft);
   errors += test("pffft_new_setup complex", new_complex, destroy_pffft);
+  errors += test("pffastconv_new_setup", new_conv, destroy_conv);
   printf("%s\n", errors ? "FAILED" : "passed");
   return errors ? 1 : 0;
 }
