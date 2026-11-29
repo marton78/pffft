@@ -24,7 +24,7 @@
 # The variants above the baseline need the whole x86-64-v3 set, which
 # pffft_common.c detects at run time (src/pf_cpu_features.h).
 
-option(PFFFT_RUNTIME_DISPATCH "x86-64 builds without TARGET_C_ARCH: compile for the compiler's baseline and for x86-64-v3 too, and run the best the CPU has" OFF)
+option(PFFFT_RUNTIME_DISPATCH "x86-64 builds without TARGET_C_ARCH: compile for the compiler's baseline and for x86-64-v3 too, and run the best the CPU has" ON)
 
 include(CheckCCompilerFlag)
 include(CheckCSourceCompiles)
@@ -136,5 +136,8 @@ function(pffft_simd_dispatch_report)
         message(STATUS "Runtime SIMD dispatch for PFFFT: ${_parts} (x86-64-v3: ${PFFFT_DISPATCH_FLAG})")
     else()
         message(STATUS "Runtime SIMD dispatch for PFFFT: off (${PFFFT_DISPATCH_WHY})")
+        if (PFFFT_NO_FMA_HINT AND NOT PFFFT_DISPATCH_BASELINE_V3)
+            message(STATUS "${PFFFT_NO_FMA_HINT}")
+        endif()
     endif()
 endfunction()

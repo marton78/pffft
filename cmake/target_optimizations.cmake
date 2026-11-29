@@ -187,7 +187,11 @@ endforeach()
 # x86-64 and i686, float and double alike).
 #
 # The default is deliberately left alone: FMA3 needs Haswell (2013) or
-# Piledriver, and raising the baseline would break older CPUs. So just say so.
+# Piledriver, and raising the baseline would break older CPUs. On x86-64,
+# runtime dispatch (cmake/simd_dispatch.cmake) gives pffft FMA on the CPUs
+# that have it; a build that does not dispatch is told how to get it:
+# PFFFT_NO_FMA_HINT, which the dispatch report prints.
+set(PFFFT_NO_FMA_HINT "")
 if (PFFFT_TARGET_IS_X86)
     set(_pffft_have_fma FALSE)
     if (CMAKE_C_COMPILER_ID MATCHES "MSVC")
@@ -199,15 +203,15 @@ if (PFFFT_TARGET_IS_X86)
         set(_pffft_fma_arch "haswell")
         # "native" is resolved by the compiler on the build machine, so whether
         # it implies FMA is unknown here -- stay quiet rather than guess wrong
-        if ( ("${TARGET_C_ARCH}" STREQUAL "haswell") OR ("${TARGET_C_ARCH}" STREQUAL "native")
+        if ( ("${TARGET_C_ARCH}" MATCHES "^(haswell|native|x86-64-v[34])$")
              OR ("${CMAKE_C_COMPILER_FRONTEND_VARIANT}" STREQUAL "MSVC" AND "${TARGET_C_ARCH}" MATCHES "AVX2|AVX512|AVX10") )
             set(_pffft_have_fma TRUE)
         endif()
     endif()
     if (NOT _pffft_have_fma)
-        message(STATUS "TARGET_C_ARCH='${TARGET_C_ARCH}' has no FMA;"
-                       " use -DTARGET_C_ARCH=${_pffft_fma_arch} for ~40% fewer FP ops"
-                       " in the convolution loops (requires Haswell/Piledriver or later)")
+        string(CONCAT PFFFT_NO_FMA_HINT "TARGET_C_ARCH='${TARGET_C_ARCH}' has no FMA;"
+                                        " use -DTARGET_C_ARCH=${_pffft_fma_arch} for ~40% fewer FP ops"
+                                        " in the convolution loops (requires Haswell/Piledriver or later)")
     endif()
 endif()
 
