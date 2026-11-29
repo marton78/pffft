@@ -122,9 +122,14 @@ int test(int N, int cplx, int useOrdered) {
      radix-3/5 codelets' outputs are zero no matter what their twiddle
      constants are. For non-power-of-two N use a step coprime to N (full
      period, every stage sees distinct inputs). Powers of two keep N/16,
-     which also visits the DC and Nyquist bins. */
+     which also visits the DC and Nyquist bins. Below N = 32 that would
+     give a step of 0 or less: there, every bin (step 1). */
+  if ( step < 1 )
+    step = 1;
   if ( N & (N-1) ) {
     int a, b;
+    if ( step < 2 )
+      step = 2;  /* the loop below starts with --step */
     do {
       --step;
       for ( a = step, b = N; b; ) { int t = a % b; a = b; b = t; }  /* a = gcd(step, N) */
@@ -807,6 +812,34 @@ int main(int argc, char **argv)
 
       if (!resN)
         printf("tests for size %d succeeded successfully.\n", N);
+    }
+  }
+  /* complex sizes whose N/SIMD_SZ has no factor 4, so that the last pass
+     is a radix-3 or radix-5 one at ido == 1 (passf3_ps and passf5_ps get
+     ido == 2): a single pass (3, 5), 3s and 5s (15, 45, 75, 135, 375,
+     1875), only 3s (9, 81), only 5s (25, 125), and a lone 2 with them (6,
+     10, 30, 50, 250). Never with SIMD_SZ == 4, where these sizes are not
+     valid; with SIMD_SZ == 1, any N = 2^a * 3^b * 5^c with a <= 1. */
+  {
+    static const int sizes[] = { 3, 5, 6, 9, 10, 15, 25, 30,
+                                 45, 50, 75, 81, 125, 135, 250, 375, 1875 };
+    for ( i = 0; i < (int)(sizeof(sizes)/sizeof(sizes[0])); ++i )
+    {
+      N = sizes[i];
+#ifdef PFFFT_ENABLE_FLOAT
+      if (!pffft_is_valid_size(N, PFFFT_COMPLEX))
+#else
+      if (!pffftd_is_valid_size(N, PFFFT_COMPLEX))
+#endif
+        continue;
+      result = test(N, 1 /* cplx fft */, 1 /* useOrdered */);
+      resN = result;
+      resFFT |= result;
+      result = test(N, 1 /* cplx fft */, 0 /* useOrdered */);
+      resN |= result;
+      resFFT |= result;
+      if (!resN)
+        printf("tests for complex size %d succeeded successfully.\n", N);
     }
   }
 

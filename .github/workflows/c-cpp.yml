@@ -5,10 +5,12 @@ on:
     branches:
       - master
       - github_actions
+      - 'release/**'
   pull_request:
     branches:
       - master
       - github_actions
+      - 'release/**'
 
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
@@ -192,6 +194,22 @@ jobs:
     - name: build_w64_simd_full
       working-directory: ${{runner.workspace}}
       run: X=$(pwd) && cd $GITHUB_WORKSPACE && bash ./cross_build_mingw64.sh simd_full -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DPFFFT_USE_BENCH_GREEN=OFF -DPFFFT_USE_BENCH_KISS=OFF -DPFFFT_USE_BENCH_POCKET=OFF -DTARGET_CXX_ARCH=sandybridge -DTARGET_C_ARCH=sandybridge -DMIPP_INCLUDE_DIRS=$X/include/mipp
+    # On Windows a shared library is two files: the DLL, a RUNTIME artifact
+    # that belongs in bin/, and its import library, an ARCHIVE in lib/.
+    # Install both, and check that the exported CMake package points at the DLL.
+    - name: build_w64_shared and install
+      working-directory: ${{runner.workspace}}
+      run: |
+        cd $GITHUB_WORKSPACE
+        bash ./cross_build_mingw64.sh shared -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DBUILD_SHARED_LIBS=ON -DINSTALL_PFFASTCONV=ON -DPFFFT_USE_BENCH_GREEN=OFF -DPFFFT_USE_BENCH_KISS=OFF -DPFFFT_USE_BENCH_POCKET=OFF
+        cmake --install build_w64_shared --prefix "$PWD/install_w64_shared"
+        find install_w64_shared -type f | sort
+        for lib in pffft pffastconv; do
+          test -f install_w64_shared/bin/lib$lib.dll || { echo "::error::lib$lib.dll was not installed to bin/"; exit 1; }
+          test -f install_w64_shared/lib/lib$lib.dll.a || { echo "::error::lib$lib.dll.a was not installed to lib/"; exit 1; }
+        done
+        grep -q 'bin/libpffft\.dll' install_w64_shared/lib/cmake/pffft/pffft-targets-*.cmake \
+          || { echo "::error::the exported targets do not locate libpffft.dll"; exit 1; }
 
     - name: compress
       run: tar zcvf pffft_cross-build-windows-from-linux-amd64.tar.gz --exclude=CMakeFiles --exclude=*.cmake --exclude=Makefile --exclude=CMakeCache.txt  build_w32_no-simd build_w32_simd_full build_w64_no-simd build_w64_simd_full
@@ -332,6 +350,61 @@ jobs:
         grep -q "Detected SIMD backend for PFFFT: float: 4xScalar, double: 4xScalar" configure_arm64ec.log
         if grep -q "has no FMA" configure_arm64ec.log; then echo "ARM64EC treated as x86"; exit 1; fi
         cmake --build build_arm64ec --config $BUILD_TYPE
+
+  # clang-cl (Clang with MSVC's command line, -T ClangCL), which the README
+  # recommends on Windows: it takes TARGET_C_ARCH as MSVC's /arch values
+  build_win_clang_cl:
+    name: clang-cl ${{ matrix.platform }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025-vs2026
+            platform: x64
+            # haswell: a gcc -march value, which clang-cl gets behind /clang:
+            archs: none AVX AVX2 AVX512 haswell
+          - os: windows-11-arm
+            platform: ARM64
+            # armv8.2: MSVC's spelling, which clang-cl gets as -march=armv8.2-a
+            archs: none armv8.2
+    defaults:
+      run:
+        shell: bash
+    env:
+      VS_PLATFORM: ${{ matrix.platform }}
+      ARCHS: ${{ matrix.archs }}
+      NO_BENCH_FFTS: -DPFFFT_USE_BENCH_GREEN=OFF -DPFFFT_USE_BENCH_KISS=OFF -DPFFFT_USE_BENCH_POCKET=OFF
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: configure, build and test
+      run: |
+        # AVX512 code runs only where the CPU has it (the runners' CPUs vary)
+        avx512=0
+        if python -c "import ctypes, sys; sys.exit(0 if ctypes.windll.kernel32.IsProcessorFeaturePresent(41) else 1)"; then avx512=1; fi
+        for arch in $ARCHS; do
+          d="build_$arch"
+          echo "::group::$d"
+          cmake -S . -B "$d" -G "Visual Studio 18 2026" -A $VS_PLATFORM -T ClangCL -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
+            $NO_BENCH_FFTS -DTARGET_C_ARCH=$arch -DTARGET_CXX_ARCH=$arch | tee "$d.configure.log"
+          grep -q "CMAKE_C_COMPILER_ID is Clang" "$d.configure.log" || { echo "::error::$d: not built with clang-cl"; exit 1; }
+          if [ $VS_PLATFORM = ARM64 ]; then
+            grep -qF "Detected SIMD backend for PFFFT: float: NEON, double: NEON" "$d.configure.log" \
+              || { echo "::error::expected the NEON backend"; exit 1; }
+          fi
+          cmake --build "$d" --config $BUILD_TYPE | tee "$d.build.log"
+          echo "::endgroup::"
+          # an arch option that clang-cl ignores only warns
+          if grep -qiE "argument unused during compilation|ignoring invalid /arch" "$d.build.log"; then
+            echo "::error::$d: clang-cl ignored the arch option"; exit 1
+          fi
+          if [ $arch = AVX512 ] && [ "$avx512" != 1 ]; then
+            echo "$d: built; not tested, as this CPU has no AVX-512"
+          else
+            ctest --test-dir "$d" -C $BUILD_TYPE --output-on-failure
+          fi
+        done
 
   build_win_mingw:
     runs-on: windows-2025-vs2026

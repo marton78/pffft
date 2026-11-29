@@ -114,8 +114,8 @@ if(NOT CMAKE_BUILD_TYPE)
    message(STATUS "Build type not specified: defaulting to release.")
 endif(NOT CMAKE_BUILD_TYPE)
 
-if ( CMAKE_C_COMPILER_ID MATCHES "MSVC" )
-  # using Visual Studio C++
+if ( MSVC )
+  # using Visual Studio C++, or clang-cl
   add_definitions("/D_CRT_SECURE_NO_WARNINGS")
 
   set(MSVC_DISABLED_WARNINGS_LIST
@@ -289,6 +289,9 @@ if (INSTALL_TARGETS)
     EXPORT pffft-targets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    # a DLL is a RUNTIME artifact; CMake fills in a default destination for
+    # it only when neither ARCHIVE nor RUNTIME is given
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
   install( FILES  ${INSTALL_HEADERS}  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pffft)
 
@@ -310,7 +313,7 @@ if (INSTALL_TARGETS)
 
   write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/pffft-config-version.cmake"
-    VERSION 1.3.1
+    VERSION 1.3.2
     COMPATIBILITY SameMajorVersion
   )
 

@@ -91,6 +91,19 @@ if (PFFFT_USE_TYPE_FLOAT)
   if (EMSCRIPTEN)
     target_link_options(test_pffastconv PRIVATE "-sALLOW_MEMORY_GROWTH=1")
   endif()
+
+  add_executable(test_pffastconv_direct test_pffastconv_direct.c)
+  target_link_libraries(test_pffastconv_direct PFFASTCONV ${ASANLIB} ${MATHLIB})
+endif()
+
+######################################################
+
+# compiles the library's sources itself, with malloc and free replaced
+if (PFFFT_USE_TYPE_FLOAT)
+  add_executable(test_alloc_fail test_alloc_fail.c)
+  target_compile_definitions(test_alloc_fail PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE PFFASTCONV_STATIC_DEFINE)
+  target_include_directories(test_alloc_fail PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
+  target_link_libraries(test_alloc_fail ${ASANLIB} ${MATHLIB})
 endif()
 
 ######################################################
@@ -103,6 +116,10 @@ if (PFFFT_USE_TYPE_FLOAT)
   # self-test of the SIMD macros; passes trivially when SIMD is compiled out
   add_test(NAME test_simd_float
     COMMAND test_pffft_float --test-simd
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  add_test(NAME test_alloc_fail
+    COMMAND test_alloc_fail
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
 endif()
@@ -155,6 +172,11 @@ if (PFFFT_USE_TYPE_FLOAT)
 
   add_test(NAME test_pfconv_lens_non_sym
     COMMAND test_pffastconv "--no-bench" "--quick"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+
+  add_test(NAME test_pffastconv_direct
+    COMMAND test_pffastconv_direct
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
 

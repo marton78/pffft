@@ -92,7 +92,10 @@
 #  define ALWAYS_INLINE(return_type) __forceinline return_type
 #  define NEVER_INLINE(return_type) __declspec(noinline) return_type
 #  define RESTRICT __restrict
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ *varname__ = (type__*)_alloca(size__ * sizeof(type__))
+/* _alloca aligns to 16 bytes only: AVX vectors (32 bytes) need more, and clang-cl
+   loads them with instructions that fault where they are not aligned */
+#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ *varname__ = \
+     (type__*)(((uintptr_t)_alloca((size__) * sizeof(type__) + 64) + 63) & ~(uintptr_t)63)
 #endif
 
 
