@@ -342,6 +342,150 @@ jobs:
       run: ctest --test-dir build_m55 --output-on-failure -E "^bench_"
 
   # Linux and macOS, natively
+  # Runtime SIMD dispatch on x86-64 (cmake/simd_dispatch.cmake): one library
+  # with the compiler's baseline and x86-64-v3. Every runner has AVX2, so every
+  # variant runs and no test may be skipped, and x86-64-v3 must be the default.
+  build_x86_dispatch:
+    name: x86-64 dispatch (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: gcc, os: ubuntu-26.04, cc: gcc, cxx: g++, opts: "" }
+          - { name: clang, os: ubuntu-26.04, cc: clang, cxx: clang++, opts: "" }
+          - { name: gcc shared, os: ubuntu-26.04, cc: gcc, cxx: g++, opts: "-DBUILD_SHARED_LIBS=ON" }
+          - { name: Apple clang, os: macos-26-intel, cc: cc, cxx: c++, opts: "" }
+    defaults:
+      run:
+        shell: bash  # -eo pipefail: ctest's status survives the tee
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      OPTS: ${{ matrix.opts }}
+    steps:
+    - uses: actions/checkout@v7
+    - name: configure, build and test
+      run: |
+        # a compiler whose default target is x86-64-v3 already does not
+        # dispatch (as it should): give it the plain x86-64 baseline here
+        $CC --version | head -1
+        BASE=""
+        if echo | $CC -dM -E - | grep -q "__AVX2__"; then
+          echo "::notice::$CC targets AVX2 by default: built with -march=x86-64"
+          BASE="-march=x86-64 -mtune=generic"
+        fi
+        # OPTS is split into words on purpose
+        # shellcheck disable=SC2086
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS -DPFFFT_RUNTIME_DISPATCH=ON $OPTS \
+          "-DCMAKE_C_FLAGS=$BASE" "-DCMAKE_CXX_FLAGS=$BASE" | tee configure.log
+        grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + SSE1+FMA, double: SSE2 + AVX+FMA" configure.log \
+          || { echo "::error::the build does not dispatch"; exit 1; }
+        cmake --build build --parallel
+        ctest --test-dir build --output-on-failure | tee ctest.log
+        if grep -qE "\(Skipped\)|Not Run" ctest.log; then echo "::error::tests skipped on a CPU with AVX2"; exit 1; fi
+        grep -q "100% tests passed" ctest.log || { echo "::error::tests failed"; exit 1; }
+        grep -qE "test_pffft_align16 \.+ +Passed" ctest.log || { echo "::error::test_pffft_align16 did not pass"; exit 1; }
+        if [ -z "$OPTS" ]; then
+          grep -qE "check_avx_fma_f64_moves \.+ +Passed" ctest.log || { echo "::error::the move check did not pass"; exit 1; }
+        fi
+        build/tests/test_simd_variants --expect-count=2 --expect-default-f32=SSE1+FMA --expect-default-f64=AVX+FMA
+    - name: the shared library exports no variant
+      if: matrix.opts != ''
+      run: |
+        if nm -D --defined-only build/libpffft.so | grep -E "pffftd?_(sse1|sse2|avx)|_variant_(base|x86v3)"; then
+          echo "::error::a variant's symbols are exported"; exit 1
+        fi
+
+  build_win_x86_dispatch:
+    name: x86-64 dispatch (${{ matrix.name }})
+    runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: MSVC, toolset: "" }
+          - { name: clang-cl, toolset: "-T ClangCL" }
+    defaults:
+      run:
+        shell: bash
+    env:
+      TOOLSET: ${{ matrix.toolset }}
+    steps:
+    - uses: actions/checkout@v7
+    - name: configure, build and test
+      run: |
+        # TOOLSET is split into words on purpose
+        # shellcheck disable=SC2086
+        cmake -S . -B build -G "Visual Studio 18 2026" -A x64 $TOOLSET -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
+          $NO_BENCH_FFTS -DPFFFT_RUNTIME_DISPATCH=ON | tee configure.log
+        grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + SSE1+FMA, double: SSE2 + AVX+FMA" configure.log \
+          || { echo "::error::the build does not dispatch"; exit 1; }
+        cmake --build build --config $BUILD_TYPE
+        ctest --test-dir build -C $BUILD_TYPE --output-on-failure | tee ctest.log
+        if grep -qE "\(Skipped\)|Not Run" ctest.log; then echo "::error::tests skipped on a CPU with AVX2"; exit 1; fi
+        grep -q "100% tests passed" ctest.log || { echo "::error::tests failed"; exit 1; }
+        grep -qE "test_pffft_align16 \.+ +Passed" ctest.log || { echo "::error::test_pffft_align16 did not pass"; exit 1; }
+        grep -qE "check_avx_fma_f64_moves \.+ +Passed" ctest.log || { echo "::error::the move check did not pass"; exit 1; }
+        build/tests/$BUILD_TYPE/test_simd_variants.exe --expect-count=2 --expect-default-f32=SSE1+FMA --expect-default-f64=AVX+FMA
+
+  # The variant chosen on CPUs with less than x86-64-v3, emulated by qemu; and
+  # the builds that do not dispatch.
+  build_x86_dispatch_qemu:
+    name: x86-64 dispatch under qemu
+    # not 26.04: its system libraries are built for x86-64-v3, which the
+    # older CPUs below cannot run
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+    - name: install qemu
+      run: sudo apt-get -qq update && sudo apt-get install -y qemu-user
+    - name: build
+      run: |
+        # the plain x86-64 baseline, whatever the compiler's default: the
+        # baseline must run on the oldest of the CPUs below
+        gcc --version | head -1
+        echo | gcc -dM -E - | grep -E "__AVX2__|__FMA__" || echo "gcc's default target: no AVX2"
+        BASE="-march=x86-64 -mtune=generic"
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY -DPFFFT_RUNTIME_DISPATCH=ON \
+          "-DCMAKE_C_FLAGS=$BASE" "-DCMAKE_CXX_FLAGS=$BASE"
+        cmake --build build --parallel
+    - name: the variant each CPU gets
+      run: |
+        check() {  # <qemu CPU model> <variant expected for float> <for double>
+          echo "::group::-cpu $1"
+          qemu-x86_64 -cpu "$1" build/tests/test_simd_variants --expect-count=2 \
+            --expect-default-f32="$2" --expect-default-f64="$3" || { echo "::error::-cpu $1: wrong variant"; exit 1; }
+          for t in test_pffft_float test_pffft_double test_accuracy test_pffft_align16; do
+            qemu-x86_64 -cpu "$1" build/tests/$t > $t.log 2>&1 || { tail -30 $t.log; echo "::error::$t under -cpu $1"; exit 1; }
+          done
+          qemu-x86_64 -cpu "$1" build/tests/test_pffastconv --no-bench --quick > conv.log 2>&1 \
+            || { tail -30 conv.log; echo "::error::test_pffastconv under -cpu $1"; exit 1; }
+          echo "::endgroup::"
+        }
+        check Westmere SSE1 SSE2
+        check SandyBridge SSE1 SSE2
+        check Haswell-noTSX SSE1+FMA AVX+FMA
+        check Haswell-noTSX,-bmi2 SSE1 SSE2
+        check Haswell-noTSX,-xsave SSE1 SSE2
+    - name: builds that do not dispatch, and a partial baseline that does
+      run: |
+        configure() {  # <build dir> <expected text of the dispatch report> <cmake options>
+          cmake -S . -B "$1" -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY "${@:3}" | tee "$1.log"
+          grep -qF "Runtime SIMD dispatch for PFFFT: $2" "$1.log" || { echo "::error::$1: expected '$2'"; exit 1; }
+        }
+        BASE="-march=x86-64 -mtune=generic"
+        configure build_off "off (PFFFT_RUNTIME_DISPATCH=OFF)" -DPFFFT_RUNTIME_DISPATCH=OFF
+        configure build_target "off (TARGET_C_ARCH=haswell" -DPFFFT_RUNTIME_DISPATCH=ON -DTARGET_C_ARCH=haswell -DTARGET_CXX_ARCH=haswell
+        configure build_v3flags "off (the compiler's flags enable x86-64-v3 already)" -DPFFFT_RUNTIME_DISPATCH=ON "-DCMAKE_C_FLAGS=-march=x86-64-v3"
+        configure build_avx "float: SSE1 + SSE1+FMA, double: AVX + AVX+FMA" -DPFFFT_RUNTIME_DISPATCH=ON "-DCMAKE_C_FLAGS=$BASE -mavx"
+        for d in build_v3flags build_avx; do cmake --build $d --parallel --target test_simd_variants; done
+        build_v3flags/tests/test_simd_variants --expect-count=1
+        build_avx/tests/test_simd_variants --expect-count=2 --expect-default-f32=SSE1+FMA --expect-default-f64=AVX+FMA
+
   build_unix:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -550,3 +694,14 @@ jobs:
       run: cmake --build build_mgw64
     - name: test
       run: ctest --test-dir build_mgw64 --output-on-failure
+    - name: dispatch at run time (x86-64-v3 on this CPU)
+      run: |
+        set -o pipefail
+        CC=gcc cmake -S . -B build_disp -DMINGW=ON -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS -DPFFFT_RUNTIME_DISPATCH=ON | tee configure.log
+        grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + SSE1+FMA, double: SSE2 + AVX+FMA" configure.log \
+          || { echo "::error::the build does not dispatch"; exit 1; }
+        cmake --build build_disp
+        ctest --test-dir build_disp --output-on-failure | tee ctest.log
+        if grep -qE "\(Skipped\)|Not Run" ctest.log; then echo "::error::tests skipped on a CPU with AVX2"; exit 1; fi
+        grep -q "100% tests passed" ctest.log || { echo "::error::tests failed"; exit 1; }
+        build_disp/tests/test_simd_variants --expect-count=2 --expect-default-f32=SSE1+FMA --expect-default-f64=AVX+FMA
