@@ -4,7 +4,7 @@
     python3 benchmarks/compare_many.py --report FILE
     python3 benchmarks/compare_many.py REV [REV ...] [--tune LABEL=SPEC ...] [--sizes LIST]
                                   [--prec LIST] [--xform LIST] [--launches 3] [--trials 2]
-                                  [--pads LIST] [--events LIST]
+                                  [--pads LIST] [--pad-offset LABEL=BYTES] [--events LIST]
                                   [--target T] [-o FILE]
 
 A REV is a git revision, optionally LABEL=REV. Each distinct commit is built once
@@ -52,6 +52,13 @@ FILE.layout.json, and the libraries to FILE.libs/ (layout.py loops and diff
 read them).
 bench_fft loads at most 16 libraries: revisions x pads <= 16.
 
+--pad-offset LABEL=BYTES builds LABEL with BYTES more at every pad; its
+engines keep the pad's name (pffft@LABEL+PAD), so that they pair with the
+other revisions' at that pad. For two revisions whose code lies apart by
+a fixed amount for a reason the pads cannot see, e.g. dynamic symbols
+that an ELF linker puts in front of the code: with the offset the same
+code lies at the same address in both.
+
 --shuffle (always on with --pads) loads the libraries in another order in
 each launch, each from a new copy of its file. On an EPYC 9V45 (a VM) the
 library file that the build wrote ran 14%, and in another run 40%, slower
@@ -98,6 +105,8 @@ def main() -> None:
                     help="CMake arguments for the library of LABEL, or of every label with * (repeatable)")
     ap.add_argument("--pads", metavar="LIST", help="build every revision at each of these pads, "
                     "in bytes, and compare the revisions pad by pad (e.g. 0,16,32,48, or spread)")
+    ap.add_argument("--pad-offset", action="append", default=[], metavar="LABEL=BYTES",
+                    help="with --pads: build LABEL with BYTES more at every pad, named by the pad (repeatable)")
     ap.add_argument("--events", metavar="LIST", help="bench_fft --events: hardware events to count too (Linux)")
     ap.add_argument("--shuffle", action="store_true",
                     help="load the libraries in another order, each from a new copy, in each launch (always with --pads)")
@@ -142,6 +151,12 @@ def main() -> None:
             ap.error(f"--pads: expected numbers of bytes, got '{args.pads}'")
         if min(pads) < 0:
             ap.error("--pads: a pad cannot be negative")
+    offsets = {}
+    for o in args.pad_offset:
+        label, sep, value = o.partition("=")
+        if not args.pads or not sep or label not in bases or not value.isdigit():
+            ap.error(f"--pad-offset: expected LABEL=BYTES with LABEL one of {', '.join(bases)}, and --pads; got '{o}'")
+        offsets[label] = int(value)
     if len(args.revs) * len(pads) > MAX_LIBS:
         ap.error(f"{len(args.revs)} revisions x {len(pads)} pads: bench_fft loads at most {MAX_LIBS} libraries")
     target = targets.make_target(args.target)
@@ -151,7 +166,7 @@ def main() -> None:
         commit, src = targets.export_rev(rev)
         for pad in pads:
             label = base if pad is None else f"{base}+{pad}"
-            extra = cmake.get("*", []) + cmake.get(base, []) + ([] if pad is None else pad_args(pad))
+            extra = cmake.get("*", []) + cmake.get(base, []) + ([] if pad is None else pad_args(pad + offsets.get(base, 0)))
             # a build directory per set of arguments; the variant names it
             variant = hashlib.sha1(" ".join(extra).encode()).hexdigest()[:10] if extra else ""
             path = target.build_lib(src, label.replace("/", "_"), extra, variant)
@@ -190,6 +205,8 @@ def main() -> None:
         meta.update(cmake=" ; ".join(args.cmake))
     if args.pads:
         meta.update(pads=args.pads)
+    if offsets:
+        meta.update(pad_offsets=" ".join(f"{l}={b}" for l, b in offsets.items()))
     if args.pads or args.shuffle:
         meta.update(load_order="shuffled per launch, each library from a new copy")
     lines = layout_lines(places, rows, bases, pads) if places else []  # also notes the copy each label ran
