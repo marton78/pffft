@@ -20,12 +20,14 @@
  * (shift_math_cc returns its own running phase; the limited unroll loops
  * renormalise every 128 samples, so a split there changes nothing; the
  * oscillators never renormalise), the two must also agree bit for bit
- * (but see below). So must the three _sse_ loops, which differ only in the
- * layout of their tables, and the in-place and out-of-place versions of
+ * (but see below). So must the in-place and out-of-place versions of
  * shift_unroll and of the recursive oscillator. Those of shift_addfast and
- * of shift_limited_unroll are checked against the reference only: their
- * loops are written differently, and clang with -ffp-contract=fast fuses
- * them differently, so the source does not promise the same bits. The
+ * of shift_limited_unroll, and the three _sse_ loops (which differ in the
+ * layout of their tables), are checked against the reference only: their
+ * loops are written differently, and compilers fuse or schedule them
+ * differently (clang with -ffp-contract=fast; Apple clang's Debug build
+ * with the address sanitizer on arm64 for the _sse_ loops), so the source
+ * does not promise the same bits. The
  * addfast and unroll pairs compute the phase they return for the next call
  * with the same expression, outside the loop: that must be the same.
  *
@@ -410,7 +412,7 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
   double *ref = (double *)malloc(2 * MAX_LEN * sizeof(double));
   double err[M_COUNT], err2[M_COUNT], err_renorm[M_COUNT], err_modulus[M_COUNT], rec_change = 0.0, rec_sse_change = 0.0;
   float ret[M_COUNT];
-  int split_ok[M_COUNT], pairs_ok[4] = {1, 1, 1, 1}, ret_ok[2] = {1, 1}, gen_ok = 1, table_ok = 1;
+  int split_ok[M_COUNT], pairs_ok[2] = {1, 1}, ret_ok[2] = {1, 1}, gen_ok = 1, table_ok = 1;
   int failures = 0, nomem = 0;
   uint32_t seed = 1;
   shift_table_data_t table;
@@ -474,9 +476,8 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
         }
         /* pairs that do the same arithmetic, on the shorter length */
         {
-          static const int pairs[4][2] = {
-              {M_UNROLL, M_UNROLL_INP}, {M_SSE_A, M_SSE_B}, {M_SSE_A, M_SSE_C}, {M_REC, M_REC_INP}};
-          for (int k = 0; k < 4; k++) {
+          static const int pairs[2][2] = {{M_UNROLL, M_UNROLL_INP}, {M_REC, M_REC_INP}};
+          for (int k = 0; k < 2; k++) {
             int a = pairs[k][0], b = pairs[k][1];
             int n = len[a] < len[b] ? len[a] : len[b];
             if (n && !same_bits(out + (size_t)a * MAX_LEN, out + (size_t)b * MAX_LEN, n)) pairs_ok[k] = 0;
@@ -551,11 +552,7 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
   failures += pfdsp_test_check(variant, "shift_addfast_cc, _inp_c: same returned phase", ret_ok[0]);
   failures += pfdsp_test_check(variant, "shift_unroll_cc, _inp_c: same returned phase", ret_ok[1]);
   failures += pfdsp_test_check(variant, "shift_unroll_cc == shift_unroll_inp_c", pairs_ok[0]);
-  if (have_sse) {
-    failures += pfdsp_test_check(variant, "shift_limited_unroll_A_sse_inp_c == B", pairs_ok[1]);
-    failures += pfdsp_test_check(variant, "shift_limited_unroll_A_sse_inp_c == C", pairs_ok[2]);
-  }
-  failures += pfdsp_test_check(variant, "shift_recursive_osc_cc == shift_recursive_osc_inp_c", pairs_ok[3]);
+  failures += pfdsp_test_check(variant, "shift_recursive_osc_cc == shift_recursive_osc_inp_c", pairs_ok[1]);
   failures += pfdsp_test_check(variant, "gen_recursive_osc_c == shift_recursive_osc_cc of 1", gen_ok);
   failures += pfdsp_test_check(variant, "shift_table_cc: deterministic, finite (not exact, #148)", table_ok);
 
