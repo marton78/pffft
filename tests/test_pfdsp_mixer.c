@@ -57,6 +57,7 @@
 #  pragma clang diagnostic ignored "-Wstrict-prototypes"
 #endif
 #include "pffft/pf_mixer.h"
+#include "pfdsp_dispatch_mixer.h" /* struct pfdsp_mixer_table */
 #if defined(__clang__)
 #  pragma clang diagnostic pop
 #endif
@@ -71,73 +72,13 @@
 #define PI_F ((float)3.14159265358979323846)
 #define PI_D 3.14159265358979323846
 
-struct pfdsp_test_mixer_fns {
-  int (*have_sse_shift_mixer_impl)(void);
-  float (*shift_math_cc)(const complexf *, complexf *, int, float, float);
-  shift_table_data_t (*shift_table_init)(int);
-  void (*shift_table_deinit)(shift_table_data_t);
-  float (*shift_table_cc)(complexf *, complexf *, int, float, shift_table_data_t, float);
-  shift_addfast_data_t (*shift_addfast_init)(float);
-  float (*shift_addfast_cc)(complexf *, complexf *, int, shift_addfast_data_t *, float);
-  float (*shift_addfast_inp_c)(complexf *, int, shift_addfast_data_t *, float);
-  shift_unroll_data_t (*shift_unroll_init)(float, int);
-  void (*shift_unroll_deinit)(shift_unroll_data_t *);
-  float (*shift_unroll_cc)(complexf *, complexf *, int, shift_unroll_data_t *, float);
-  float (*shift_unroll_inp_c)(complexf *, int, shift_unroll_data_t *, float);
-  shift_limited_unroll_data_t (*shift_limited_unroll_init)(float);
-  void (*shift_limited_unroll_cc)(const complexf *, complexf *, int, shift_limited_unroll_data_t *);
-  void (*shift_limited_unroll_inp_c)(complexf *, int, shift_limited_unroll_data_t *);
-  shift_limited_unroll_A_sse_data_t (*shift_limited_unroll_A_sse_init)(float, float);
-  void (*shift_limited_unroll_A_sse_inp_c)(complexf *, int, shift_limited_unroll_A_sse_data_t *);
-  shift_limited_unroll_B_sse_data_t (*shift_limited_unroll_B_sse_init)(float, float);
-  void (*shift_limited_unroll_B_sse_inp_c)(complexf *, int, shift_limited_unroll_B_sse_data_t *);
-  shift_limited_unroll_C_sse_data_t (*shift_limited_unroll_C_sse_init)(float, float);
-  void (*shift_limited_unroll_C_sse_inp_c)(complexf *, int, shift_limited_unroll_C_sse_data_t *);
-  void (*shift_recursive_osc_init)(float, float, shift_recursive_osc_conf_t *, shift_recursive_osc_t *);
-  void (*shift_recursive_osc_update_rate)(float, shift_recursive_osc_conf_t *, shift_recursive_osc_t *);
-  void (*shift_recursive_osc_cc)(const complexf *, complexf *, int, const shift_recursive_osc_conf_t *,
-                                 shift_recursive_osc_t *);
-  void (*shift_recursive_osc_inp_c)(complexf *, int, const shift_recursive_osc_conf_t *, shift_recursive_osc_t *);
-  void (*gen_recursive_osc_c)(complexf *, int, const shift_recursive_osc_conf_t *, shift_recursive_osc_t *);
-  void (*shift_recursive_osc_sse_init)(float, float, shift_recursive_osc_sse_conf_t *, shift_recursive_osc_sse_t *);
-  void (*shift_recursive_osc_sse_update_rate)(float, shift_recursive_osc_sse_conf_t *, shift_recursive_osc_sse_t *);
-  void (*shift_recursive_osc_sse_inp_c)(complexf *, int, const shift_recursive_osc_sse_conf_t *,
-                                        shift_recursive_osc_sse_t *);
-};
-
-const pfdsp_test_mixer_fns *pfdsp_test_mixer_public(void) {
+const struct pfdsp_mixer_table *pfdsp_test_mixer_public(void) {
   /* filled at run time: the address of a function imported from a DLL is
    * no constant */
-  static pfdsp_test_mixer_fns f;
-  f.have_sse_shift_mixer_impl = have_sse_shift_mixer_impl;
-  f.shift_math_cc = shift_math_cc;
-  f.shift_table_init = shift_table_init;
-  f.shift_table_deinit = shift_table_deinit;
-  f.shift_table_cc = shift_table_cc;
-  f.shift_addfast_init = shift_addfast_init;
-  f.shift_addfast_cc = shift_addfast_cc;
-  f.shift_addfast_inp_c = shift_addfast_inp_c;
-  f.shift_unroll_init = shift_unroll_init;
-  f.shift_unroll_deinit = shift_unroll_deinit;
-  f.shift_unroll_cc = shift_unroll_cc;
-  f.shift_unroll_inp_c = shift_unroll_inp_c;
-  f.shift_limited_unroll_init = shift_limited_unroll_init;
-  f.shift_limited_unroll_cc = shift_limited_unroll_cc;
-  f.shift_limited_unroll_inp_c = shift_limited_unroll_inp_c;
-  f.shift_limited_unroll_A_sse_init = shift_limited_unroll_A_sse_init;
-  f.shift_limited_unroll_A_sse_inp_c = shift_limited_unroll_A_sse_inp_c;
-  f.shift_limited_unroll_B_sse_init = shift_limited_unroll_B_sse_init;
-  f.shift_limited_unroll_B_sse_inp_c = shift_limited_unroll_B_sse_inp_c;
-  f.shift_limited_unroll_C_sse_init = shift_limited_unroll_C_sse_init;
-  f.shift_limited_unroll_C_sse_inp_c = shift_limited_unroll_C_sse_inp_c;
-  f.shift_recursive_osc_init = shift_recursive_osc_init;
-  f.shift_recursive_osc_update_rate = shift_recursive_osc_update_rate;
-  f.shift_recursive_osc_cc = shift_recursive_osc_cc;
-  f.shift_recursive_osc_inp_c = shift_recursive_osc_inp_c;
-  f.gen_recursive_osc_c = gen_recursive_osc_c;
-  f.shift_recursive_osc_sse_init = shift_recursive_osc_sse_init;
-  f.shift_recursive_osc_sse_update_rate = shift_recursive_osc_sse_update_rate;
-  f.shift_recursive_osc_sse_inp_c = shift_recursive_osc_sse_inp_c;
+  static struct pfdsp_mixer_table f;
+#define PUBLIC(ret, name, params, args) f.name = name;
+  PFDSP_MIXER_FUNCTIONS(PUBLIC)
+#undef PUBLIC
   return &f;
 }
 
@@ -325,7 +266,7 @@ static void scale_phasors(float *i, float *q, float scale) {
  * one the first call returned (ret may be NULL). Those that renormalise
  * (mixer_info.renorm) start from their phasor times scale. Returns 0, or -1
  * if the function's init could not allocate. */
-static int run(const pfdsp_test_mixer_fns *f, int id, float rate, float phase, complexf *in, complexf *out,
+static int run(const struct pfdsp_mixer_table *f, int id, float rate, float phase, complexf *in, complexf *out,
                int n, int split, float scale, float *ret) {
   int s = (split > 0 && split < n) ? split : n;
   int rest = n - s;
@@ -435,7 +376,7 @@ static int run(const pfdsp_test_mixer_fns *f, int id, float rate, float phase, c
 /* The recursive oscillators (sse: the _sse_ one) on in[0..n), at rate1 up
  * to sample s and at rate2 from there (..._update_rate); returns the
  * largest error. */
-static double rate_change(const pfdsp_test_mixer_fns *f, int sse, float rate1, float rate2, float phase,
+static double rate_change(const struct pfdsp_mixer_table *f, int sse, float rate1, float rate2, float phase,
                           const complexf *in, complexf *out, double *ref, int n, int s) {
   double w1 = increment(rate1) / 2, w2 = increment(rate2) / 2;
   memcpy(out, in, (size_t)n * sizeof(complexf));
@@ -459,7 +400,7 @@ static double rate_change(const pfdsp_test_mixer_fns *f, int sse, float rate1, f
   return max_error(out, ref, n);
 }
 
-int pfdsp_test_mixer(const pfdsp_test_mixer_fns *f, const char *variant) {
+int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
   const int have_sse = f->have_sse_shift_mixer_impl();
   complexf *in = (complexf *)malloc(MAX_LEN * sizeof(complexf));
   complexf *ones = (complexf *)malloc(MAX_LEN * sizeof(complexf));
@@ -626,4 +567,70 @@ done:
   free(out);
   free(ref);
   return nomem ? -1 : failures;
+}
+
+/* For a and b, every mixer on the same inputs (the shorter length, every
+ * rate and starting phase, in one call and in two), the rate changes of
+ * the recursive oscillators and shift_table_cc: the same bits, and the
+ * same returned phases. */
+int pfdsp_test_mixer_same(const struct pfdsp_mixer_table *a, const struct pfdsp_mixer_table *b,
+                          const char *variant, const char *what) {
+  const int have_sse = a->have_sse_shift_mixer_impl();
+  complexf *in = (complexf *)malloc(MAX_LEN * sizeof(complexf));
+  complexf *oa = (complexf *)malloc(MAX_LEN * sizeof(complexf));
+  complexf *ob = (complexf *)malloc(MAX_LEN * sizeof(complexf));
+  double *ref = (double *)malloc(2 * MAX_LEN * sizeof(double));
+  int ok = have_sse == b->have_sse_shift_mixer_impl(), r = -1;
+  uint32_t seed = 1;
+  shift_table_data_t table;
+
+  if (!in || !oa || !ob || !ref) goto done;
+  for (int k = 0; k < MAX_LEN; k++) {
+    in[k].i = (float)(pfdsp_test_uniform(&seed) * 0.7071);
+    in[k].q = (float)(pfdsp_test_uniform(&seed) * 0.7071);
+  }
+  for (int ri = 0; ri < COUNT(rates); ri++) {
+    for (int pi = 0; pi < COUNT(start_phases); pi++) {
+      const float rate = rates[ri], phase = start_phases[pi];
+      for (int id = 0; id < M_COUNT; id++) {
+        const mixer_info *m = &mixers[id];
+        int n = lengths[1] / m->multiple * m->multiple;
+        if ((m->sse && !have_sse) || (!m->has_phase && pi > 0)) continue;
+        const int splits[2] = {0, n / 2 / m->multiple * m->multiple};
+        for (int si = 0; si < 2; si++) {
+          float pa = 0.0f, pb = 0.0f;
+          if (run(a, id, rate, phase, in, oa, n, splits[si], 1.0f, &pa) ||
+              run(b, id, rate, phase, in, ob, n, splits[si], 1.0f, &pb))
+            goto done;
+          if (!same_bits(oa, ob, n) || memcmp(&pa, &pb, sizeof(float)) != 0) ok = 0;
+        }
+      }
+      {
+        float rate2 = rates[(ri + 1) % COUNT(rates)];
+        int n = lengths[1];
+        for (int sse = 0; sse <= have_sse; sse++) {
+          rate_change(a, sse, rate, rate2, phase, in, oa, ref, n, n / 2);
+          rate_change(b, sse, rate, rate2, phase, in, ob, ref, n, n / 2);
+          if (!same_bits(oa, ob, n)) ok = 0;
+        }
+      }
+    }
+  }
+  /* each table's own (shift_table_cc reads only entry 0, GitHub #148) */
+  for (int t = 0; t < 2; t++) {
+    const struct pfdsp_mixer_table *f = t ? b : a;
+    table = f->shift_table_init(65536);
+    if (!table.table) goto done;
+    f->shift_table_cc(in, t ? ob : oa, lengths[1], rates[1], table, start_phases[1]);
+    f->shift_table_deinit(table);
+  }
+  if (!same_bits(oa, ob, lengths[1])) ok = 0;
+  r = pfdsp_test_check(variant, what, ok);
+
+done:
+  free(in);
+  free(oa);
+  free(ob);
+  free(ref);
+  return r;
 }

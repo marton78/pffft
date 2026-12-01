@@ -9,12 +9,30 @@
  *
  * Builds may differ by more than the last bit (fused multiply-adds in the
  * recursions, by the compiler or by the code), so the bounds are per
- * function, measured on the builds that CI makes, with a margin. Prints
- * every function's largest error and its bound, and every bit-for-bit
- * check; exits 1 if a check fails, 2 if memory runs out. */
+ * function, measured on the builds that CI makes, with a margin.
+ *
+ * The mixers and the carrier generators run once per SIMD variant built in
+ * (pfdsp.h; skipped where the CPU cannot run it), through the variant's
+ * tables (src/pfdsp_dispatch.h). The variants must give the carriers'
+ * bits, as the first variant; the mixers may differ beyond the last bit,
+ * within the bounds. The public functions must give the bits of the
+ * variant that pfdsp_default_variant() names. CIC has one copy, which runs
+ * once.
+ *
+ *   test_pfdsp [--expect-count=N] [--expect-default=NAME]
+ *
+ * The options fail the test unless the library has N variants, or this
+ * CPU gets the variant NAME: CI checks the choice with them.
+ *
+ * Prints every function's largest error and its bound, and every
+ * bit-for-bit check; exits 1 if a check fails, 2 if memory runs out. */
 #include "test_pfdsp.h"
 
+#include "pfdsp_dispatch.h"
+
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 double pfdsp_test_max(double m, double e) {
   return (m != m || e <= m) ? m : e;
@@ -31,34 +49,108 @@ double pfdsp_test_uniform(uint32_t *state) {
 
 int pfdsp_test_error(const char *variant, const char *fn, double max_err, double bound) {
   int fail = !(max_err <= bound);
-  printf("%-8s %-44s max error %9.3e  bound %7.1e  %s\n", variant, fn, max_err, bound, fail ? "FAILED" : "ok");
+  printf("%-10s %-44s max error %9.3e  bound %7.1e  %s\n", variant, fn, max_err, bound, fail ? "FAILED" : "ok");
   return fail;
 }
 
 int pfdsp_test_check(const char *variant, const char *what, int ok) {
-  printf("%-8s %-66s %s\n", variant, what, ok ? "ok" : "FAILED");
+  printf("%-10s %-66s %s\n", variant, what, ok ? "ok" : "FAILED");
   return !ok;
 }
 
-/* Runs every group on the tables of one variant; returns the number of
- * failed checks, or -1 if memory ran out. */
-static int test_variant(const char *variant, const pfdsp_test_mixer_fns *mixer,
-                        const pfdsp_test_carrier_fns *carrier, const pfdsp_test_cic_fns *cic) {
-  int r[3];
-  r[0] = pfdsp_test_mixer(mixer, variant);
-  r[1] = pfdsp_test_carrier(carrier, variant);
-  r[2] = pfdsp_test_cic(cic, variant);
-  if (r[0] < 0 || r[1] < 0 || r[2] < 0) return -1;
-  return r[0] + r[1] + r[2];
-}
-
-int main(void) {
-  int failures = test_variant("pfdsp", pfdsp_test_mixer_public(), pfdsp_test_carrier_public(),
-                              pfdsp_test_cic_public());
-  if (failures < 0) {
-    printf("out of memory\n");
-    return 2;
+int main(int argc, char **argv) {
+  const char *expect_default = NULL, *arch = pfdsp_default_variant();
+  const struct pfdsp_variant *first = NULL, *def = NULL;
+  int expect_count = 0, count = 0, failures = 0, r;
+  for (int i = 1; i < argc; i++) {
+    if (!strncmp(argv[i], "--expect-count=", 15)) {
+      /* a positive number: anything else would turn the check off */
+      char *end;
+      long n = strtol(argv[i] + 15, &end, 10);
+      if (end == argv[i] + 15 || *end || n <= 0 || n > 100) {
+        fprintf(stderr, "bad option %s\n", argv[i]);
+        return 1;
+      }
+      expect_count = (int)n;
+    } else if (!strncmp(argv[i], "--expect-default=", 17)) expect_default = argv[i] + 17;
+    else {
+      fprintf(stderr, "unknown option %s\n", argv[i]);
+      return 1;
+    }
   }
+
+  /* the variants: named, and a table for each that this CPU runs */
+  while (pfdsp_variant_name(count + 1)) count++;
+  printf("pfdsp: %d SIMD variant%s:", count, count == 1 ? "" : "s");
+  for (int k = 1; k <= count; k++) printf(" %s", pfdsp_variant_name(k));
+  printf("; this CPU runs %s\n", arch ? arch : "(null)");
+  for (int k = 1; k <= count; k++) {
+    const struct pfdsp_variant *v = pfdsp_variant_table(k);
+    if (v && strcmp(v->name, pfdsp_variant_name(k)) != 0) {
+      printf("variant %d is %s, its table says %s: FAILED\n", k, pfdsp_variant_name(k), v->name);
+      failures++;
+    }
+    if (v && arch && !strcmp(v->name, arch)) def = v;
+  }
+  failures += pfdsp_test_check("pfdsp", "the variant of pfdsp_default_variant() is built in and runs", def != NULL);
+  failures += pfdsp_test_check("pfdsp", "no variant 0, none past the last",
+                               !pfdsp_variant_name(0) && !pfdsp_variant_table(0) &&
+                                   !pfdsp_variant_name(count + 1) && !pfdsp_variant_table(count + 1));
+  if (expect_count) {
+    char what[64];
+    snprintf(what, sizeof what, "variants built in: %d, as expected", expect_count);
+    failures += pfdsp_test_check("pfdsp", what, count == expect_count);
+  }
+  if (expect_default) {
+    char what[96];
+    snprintf(what, sizeof what, "this CPU runs %s, as expected", expect_default);
+    failures += pfdsp_test_check("pfdsp", what, arch && !strcmp(arch, expect_default));
+  }
+
+  for (int k = 1; k <= count; k++) {
+    const struct pfdsp_variant *v = pfdsp_variant_table(k);
+    if (!v) {
+      printf("%-10s this CPU cannot run it: skipped\n", pfdsp_variant_name(k));
+      continue;
+    }
+    r = pfdsp_test_mixer(v->mixer, v->name);
+    if (r < 0) goto nomem;
+    failures += r;
+    r = pfdsp_test_carrier(v->carrier, v->name);
+    if (r < 0) goto nomem;
+    failures += r;
+    if (!first) {
+      first = v;
+    } else {
+      char what[96];
+      snprintf(what, sizeof what, "carrier generators: the bits of %s", first->name);
+      r = pfdsp_test_carrier_same(first->carrier, v->carrier, v->name, what);
+      if (r < 0) goto nomem;
+      failures += r;
+    }
+  }
+
+  /* the public functions: those of the variant that this CPU runs */
+  if (def) {
+    char what[96];
+    snprintf(what, sizeof what, "mixers: the bits of %s", def->name);
+    r = pfdsp_test_mixer_same(def->mixer, pfdsp_test_mixer_public(), "public", what);
+    if (r < 0) goto nomem;
+    failures += r;
+    snprintf(what, sizeof what, "carrier generators: the bits of %s", def->name);
+    r = pfdsp_test_carrier_same(def->carrier, pfdsp_test_carrier_public(), "public", what);
+    if (r < 0) goto nomem;
+    failures += r;
+  }
+
+  r = pfdsp_test_cic(pfdsp_test_cic_public(), "pfdsp");
+  if (r < 0) goto nomem;
+  failures += r;
+
   printf("%s\n", failures ? "FAILED" : "all checks passed");
   return failures ? 1 : 0;
+
+nomem:
+  printf("out of memory\n");
+  return 2;
 }

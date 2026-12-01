@@ -248,7 +248,11 @@ endif()
 ######################################################
 
 if (PFFFT_USE_TYPE_FLOAT)
-  add_library(PFDSP src/pf_mixer.cpp include/pffft/pf_mixer.h include/pffft/pf_cplx.h src/pf_carrier.cpp include/pffft/pf_carrier.h src/pf_cic.cpp include/pffft/pf_cic.h )
+  # the SIMD variants (src/pfdsp_dispatch.h) after the functions, which
+  # keep their place in the library
+  add_library(PFDSP src/pf_mixer.cpp include/pffft/pf_mixer.h include/pffft/pf_cplx.h src/pf_carrier.cpp include/pffft/pf_carrier.h src/pf_cic.cpp include/pffft/pf_cic.h
+              src/pfdsp_dispatch.cpp src/pfdsp_dispatch_mixer.cpp src/pfdsp_dispatch_carrier.cpp
+              src/pfdsp_dispatch.h src/pfdsp_dispatch_mixer.h src/pfdsp_dispatch_carrier.h include/pffft/pfdsp.h )
   set_property(TARGET PFDSP PROPERTY CXX_STANDARD 11)
   set_property(TARGET PFDSP PROPERTY CXX_STANDARD_REQUIRED ON)
   set_target_properties(PFDSP PROPERTIES OUTPUT_NAME "pfdsp")
@@ -280,7 +284,7 @@ if (PFFFT_USE_TYPE_FLOAT)
   endif()
   if (INSTALL_PFDSP)
       set(INSTALL_TARGETS ${INSTALL_TARGETS} PFDSP)
-      set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pf_mixer.h include/pffft/pf_cplx.h include/pffft/pf_carrier.h include/pffft/pf_cic.h)
+      set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pf_mixer.h include/pffft/pf_cplx.h include/pffft/pf_carrier.h include/pffft/pf_cic.h include/pffft/pfdsp.h)
   endif()
 endif()
 

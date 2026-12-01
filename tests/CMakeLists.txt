@@ -384,8 +384,10 @@ endif()
 
 if (TARGET PFDSP)
   # pfdsp's mixers, carrier generators and CIC down-converters against
-  # references, static or shared (PFDSP_STATIC_DEFINE comes from PFDSP)
+  # references, static or shared (PFDSP_STATIC_DEFINE comes from PFDSP),
+  # every SIMD variant through its tables (src/pfdsp_dispatch.h)
   add_executable(test_pfdsp test_pfdsp.c test_pfdsp.h test_pfdsp_mixer.c test_pfdsp_carrier.c test_pfdsp_cic.c)
+  target_include_directories(test_pfdsp PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
   target_activate_c_compiler_warnings(test_pfdsp)
   if (PFFFT_USE_DEBUG_ASAN)
     target_compile_options(test_pfdsp PRIVATE "-fsanitize=address")
