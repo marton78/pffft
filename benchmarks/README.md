@@ -58,6 +58,7 @@ python3 benchmarks/run.py -- --sizes 1024,4096 --prec f32 --trials 3   # after -
 python3 benchmarks/compare.py master .                   # the working tree against master
 python3 benchmarks/compare.py c14802c master --target android -o cmp.csv
 python3 benchmarks/compare.py master master --cmake B="-T ClangCL"  # Windows: clang-cl vs MSVC
+python3 benchmarks/compare.py master . --bench mixers     # pfdsp (bench_pfdsp) instead of pffft
 python3 benchmarks/compare_many.py master a=HEAD~2 b=HEAD~1 c=HEAD --sizes 32,64,1024 -o many.csv
 python3 benchmarks/compare_many.py base=HEAD s8m=HEAD --tune s8m=split=8m --sizes 1048576  # a tuning
 python3 benchmarks/tune.py                               # the best thresholds for this CPU
@@ -421,6 +422,44 @@ function, `prec` its element type (`f32` for float and complex float data,
 `s16`, `cs16` for complex 16-bit, `cu8`), `pairs` counts calls per batch,
 and the costs are per call; `mflops` is empty. `simd` is the library's
 `pfdsp_default_variant()`, where it has one.
+
+`compare.py --bench mixers` compares two revisions of pfdsp the way it
+compares pffft: it builds bench_pfdsp from the working tree and each
+revision's libpfdsp (CMake target `PFDSP`, shared, in build directories of
+their own), and prints a table per function, per call, with the losses
+under them. `--funcs` and `--sizes` go to bench_pfdsp, `--cmake`,
+`--launches`, `--trials`, `-o`, `--report` and `--loss` work as for the FFT;
+`--fftw`, `--tune`, `--prec` and `--xform` are refused. The local target
+builds C and C++ for this CPU (`TARGET_C_ARCH` and `TARGET_CXX_ARCH`
+native; with MSVC `AVX512` or `AVX2`, as the CPU has them), so a side that
+is to be the default build needs `TARGET_CXX_ARCH=none`; e.g. master's
+default build against master built for x86-64-v3:
+
+```sh
+python3 benchmarks/compare.py origin/master origin/master --bench mixers \
+    --cmake A=-DTARGET_CXX_ARCH=none --cmake B=-DTARGET_CXX_ARCH=x86-64-v3
+python3 benchmarks/compare.py master . --bench mixers --funcs shift_math_cc,cicddc_cu8_c --sizes 1024
+```
+
+In a `ci_dispatch.py` table such a compare is an entry of `compares` with
+these options in its `args`. The workflow puts the entry's `compare_args`
+before every compare's `args`: give a mixers compare its own `--sizes` (the
+last one counts), and do not put it in an entry whose `compare_args` has
+`--prec`, `--xform`, `--tune` or `--fftw`. On the ubuntu-26.04 runners gcc targets AVX2
+by default (AGENTS.md, "Runtime SIMD dispatch"), so there the default side
+is the plain x86-64 baseline only with the flags spelled out:
+
+```sh
+python3 benchmarks/compare.py origin/master origin/master --bench mixers \
+    --cmake "A=-DTARGET_CXX_ARCH=none '-DCMAKE_CXX_FLAGS=-march=x86-64 -mtune=generic'" \
+    --cmake B=-DTARGET_CXX_ARCH=x86-64-v3
+```
+
+On the Windows runners the compiler is MSVC, which gets `TARGET_CXX_ARCH`
+as `/arch:` unchanged and has no `/arch:x86-64-v3`. There B needs
+`-DTARGET_CXX_ARCH=AVX2`, MSVC's nearest to x86-64-v3, or both sides
+clang-cl, `--cmake "*=-T ClangCL"`, which translates x86-64-v3 to its
+`-march`.
 
 ## CMake options and tests
 
