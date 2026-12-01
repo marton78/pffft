@@ -79,6 +79,41 @@ extern const unsigned pfdsp_x86_64_v3_compiled[2] PFDSP_HIDDEN;
 /* The variant that the public functions call: the best one that this CPU
    runs, found at the first call (pfdsp_dispatch.cpp). */
 const struct pfdsp_variant *pfdsp_dispatch_variant(void) PFDSP_HIDDEN;
+
+/* Each dispatching file keeps a pointer to its table of the chosen
+   variant (PFDSP_DISPATCH_FILE), so that a public function is two loads
+   and an indirect jump: the generators take a few nanoseconds on short
+   blocks, which a call to pfdsp_dispatch_variant() on every call would
+   cost a third of. The pointer starts at a table of the file's own
+   functions that look the variant up, store its table and call on, as a
+   resolver does for an ifunc. The tables are constant data, ready before
+   any code runs, so the pointer needs no ordering: a thread that still
+   sees the first table finds the same variant. */
+#  if defined(__GNUC__) || defined(__clang__)
+#    define PFDSP_DISPATCH_LOAD(p) __atomic_load_n(&(p), __ATOMIC_RELAXED)
+#    define PFDSP_DISPATCH_STORE(p, v) __atomic_store_n(&(p), (v), __ATOMIC_RELAXED)
+#    define PFDSP_DISPATCH_PTR(T) const T *
+#  else /* MSVC: an aligned pointer is read and written whole */
+#    define PFDSP_DISPATCH_LOAD(p) (p)
+#    define PFDSP_DISPATCH_STORE(p, v) ((p) = (v))
+#    define PFDSP_DISPATCH_PTR(T) const T *volatile
+#  endif
+/* the public functions of FUNCTIONS (an X-macro of (ret, name, params,
+   args), the order of the table T), calling member's table of the variant */
+#  define PFDSP_DISPATCH_FIRST_(T, member, ret, name, params, args) \
+    static ret pfdsp_first_##name params {                           \
+      const T *t = pfdsp_dispatch_variant()->member;                \
+      PFDSP_DISPATCH_STORE(pfdsp_dispatch_##member, t);             \
+      return t->name args;                                          \
+    }
+#  define PFDSP_DISPATCH_FIRST_DECL(ret, name, params, args) static ret pfdsp_first_##name params;
+#  define PFDSP_DISPATCH_FIRST_ENTRY(ret, name, params, args) pfdsp_first_##name,
+#  define PFDSP_DISPATCH_FILE(T, member, FUNCTIONS, FIRST, CALL)                    \
+    FUNCTIONS(PFDSP_DISPATCH_FIRST_DECL)                                            \
+    static const T pfdsp_first_##member = {FUNCTIONS(PFDSP_DISPATCH_FIRST_ENTRY)}; \
+    static PFDSP_DISPATCH_PTR(T) pfdsp_dispatch_##member = &pfdsp_first_##member;   \
+    FUNCTIONS(FIRST)                                                                \
+    FUNCTIONS(CALL)
 #else
 /* The tables of the functions as this build compiled them, in
    pfdsp_dispatch_mixer.cpp and pfdsp_dispatch_carrier.cpp: their exported
