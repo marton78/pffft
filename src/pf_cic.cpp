@@ -30,7 +30,6 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 /* include own header first, to see missing includes */
 #include "pf_cic.h"
-#include "fmv.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -88,7 +87,6 @@ void cicddc_free(void *state) {
 }
 
 
-PF_TARGET_CLONES
 void cicddc_s16_c(void *state, int16_t *input, complexf *output, int outsize, float rate) {
     cicddc_t *s = (cicddc_t *)state;
     int k;
@@ -138,7 +136,6 @@ void cicddc_s16_c(void *state, int16_t *input, complexf *output, int outsize, fl
     s->phase = phase;
 }
 
-PF_TARGET_CLONES
 void cicddc_cs16_c(void *state, int16_t *input, complexf *output, int outsize, float rate) {
     cicddc_t *s = (cicddc_t *)state;
     int k;
@@ -197,7 +194,6 @@ void cicddc_cs16_c(void *state, int16_t *input, complexf *output, int outsize, f
 
 /* This is almost copy paste from cicddc_cs16_c.
    I'm afraid this is going to be annoying to maintain... */
-PF_TARGET_CLONES
 void cicddc_cu8_c(void *state, uint8_t *input, complexf *output, int outsize, float rate) {
     cicddc_t *s = (cicddc_t *)state;
     int k;
