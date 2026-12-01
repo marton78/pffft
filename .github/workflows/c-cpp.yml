@@ -420,7 +420,8 @@ jobs:
     - name: the shared library exports no variant
       if: contains(matrix.opts, 'BUILD_SHARED_LIBS=ON')
       run: |
-        if nm -D --defined-only build/libpffft.so | grep -E "pffftd?_(baseline|x86_64_v[0-9])_"; then
+        nm -D --defined-only build/libpffft.so > pffft.syms  # under -e, a failing nm fails the step
+        if grep -E "pffftd?_(baseline|x86_64_v[0-9])_" pffft.syms; then
           echo "::error::a variant's symbols are exported"; exit 1
         fi
         nm -D --defined-only build/libpfdsp.so > pfdsp.syms  # under -e, a failing nm fails the step
