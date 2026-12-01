@@ -382,6 +382,22 @@ if (PFFFT_USE_TYPE_FLOAT)
   )
 endif()
 
+if (TARGET PFDSP)
+  # pfdsp's mixers, carrier generators and CIC down-converters against
+  # references, static or shared (PFDSP_STATIC_DEFINE comes from PFDSP)
+  add_executable(test_pfdsp test_pfdsp.c test_pfdsp.h test_pfdsp_mixer.c test_pfdsp_carrier.c test_pfdsp_cic.c)
+  target_activate_c_compiler_warnings(test_pfdsp)
+  if (PFFFT_USE_DEBUG_ASAN)
+    target_compile_options(test_pfdsp PRIVATE "-fsanitize=address")
+  endif()
+  target_link_libraries(test_pfdsp PFDSP ${ASANLIB} ${MATHLIB})
+
+  add_test(NAME test_pfdsp
+    COMMAND test_pfdsp
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+endif()
+
 if (PFFFT_BUILD_BENCHMARKS)
   # Smoke tests of the FFT benchmark: every engine that is built in checks its
   # result and is timed briefly, at powers of two and at another size. One

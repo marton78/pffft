@@ -40,6 +40,7 @@ ctest -R test_pffft_float
 ctest -R test_pffft_double
 ctest -R test_pfconv_lens_symetric
 ctest -R test_pf_conv                  # the kernels of bench_pf_conv_float
+ctest -R test_pfdsp                    # pfdsp's mixers, carriers and CIC against references
 
 # Run specific test executable directly (after build)
 ./test_fft_factors
