@@ -149,8 +149,11 @@ function(_pffft_simd_dispatch_select lang prefix ids)
         set(_why "TARGET_${lang}_ARCH=${TARGET_${lang}_ARCH} TARGET_${lang}_EXTRA=${TARGET_${lang}_EXTRA}: the build has one target")
     elseif (PFFFT_TARGET_PROCESSOR STREQUAL "universal")
         set(_why "a universal macOS build: each slice builds as without dispatch")
-    elseif (NOT (PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 8))
+    elseif (NOT PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$")
         set(_why "no variants for ${PFFFT_TARGET_PROCESSOR}")
+    elseif (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        # an x86-64 processor named for 32-bit code, as by a toolchain file
+        set(_why "no variants for 32-bit code")
     elseif ("${CMAKE_GENERATOR_PLATFORM}" MATCHES "^[Aa][Rr][Mm]64[Ee][Cc]$")
         # CMake before 3.20 reports ARM64EC as x64
         set(_why "no variants for ARM64EC")
