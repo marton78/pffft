@@ -397,4 +397,13 @@ if (PFFFT_BUILD_BENCHMARKS)
     COMMAND bench_fft --sizes 64,96 --rounds 10 --fftw-measure-max 0 --csv -
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
+
+  # bench_pfdsp needs pfdsp as a shared library, and a system where
+  # platform.c loads one: every function once, briefly
+  if (PFFFT_USE_TYPE_FLOAT AND BUILD_SHARED_LIBS AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux|Android"))
+    add_test(NAME bench_pfdsp_smoke
+      COMMAND bench_pfdsp --lib this=$<TARGET_FILE:PFDSP> --sizes 128 --rounds 10 --case-seconds 0 --csv -
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+  endif()
 endif()

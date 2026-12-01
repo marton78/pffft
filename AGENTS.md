@@ -50,6 +50,7 @@ ctest -R test_pf_conv                  # the kernels of bench_pf_conv_float
 # Run the FFT benchmark (see benchmarks/README.md)
 ctest -R bench_fft                                      # its smoke tests
 ./benchmarks/bench_fft --sizes 1024,1152 --prec f32     # pffft against the other libraries
+./benchmarks/bench_pfdsp --lib a=PATH/libpfdsp.so          # pfdsp's hot loops in shared libraries
 ./benchmarks/bench_pf_mixer_float
 ./benchmarks/bench_pf_conv_float
 
