@@ -41,8 +41,16 @@ int main(int argc, char **argv) {
   int i, count = 0, failed = 0;
   const char *def32 = NULL, *def64 = NULL;
   for (i = 1; i < argc; i++) {
-    if (!strncmp(argv[i], "--expect-count=", 15)) count = atoi(argv[i] + 15);
-    else if (!strncmp(argv[i], "--expect-default-f32=", 21)) def32 = argv[i] + 21;
+    if (!strncmp(argv[i], "--expect-count=", 15)) {
+      /* a positive number: anything else would turn the check off */
+      char *end;
+      long n = strtol(argv[i] + 15, &end, 10);
+      if (end == argv[i] + 15 || *end || n <= 0 || n > 100) {
+        fprintf(stderr, "bad option %s\n", argv[i]);
+        return 1;
+      }
+      count = (int)n;
+    } else if (!strncmp(argv[i], "--expect-default-f32=", 21)) def32 = argv[i] + 21;
     else if (!strncmp(argv[i], "--expect-default-f64=", 21)) def64 = argv[i] + 21;
     else {
       fprintf(stderr, "unknown option %s\n", argv[i]);
