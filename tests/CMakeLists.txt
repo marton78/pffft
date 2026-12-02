@@ -398,6 +398,49 @@ if (TARGET PFDSP)
     COMMAND test_pfdsp
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
+
+  # the x86-64-v3 objects of pfdsp in a build that dispatches at run time:
+  # no weak or COMDAT definition (check_pfdsp_variant_comdat.cmake), in the
+  # static library; optimised builds only (unoptimised code may keep inline
+  # functions out of line, which is expected there), not with link-time
+  # optimisation (the objects hold no machine code then), and not with the
+  # address sanitizer (it adds COMDATs of its own)
+  get_target_property(_pfdsp_ipo PFDSP INTERPROCEDURAL_OPTIMIZATION)
+  if (PFDSP_DISPATCH_SOURCES AND NOT BUILD_SHARED_LIBS
+      AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pfdsp_ipo
+      AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}" MATCHES "-flto|/GL"
+      AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "sanitize=address"
+      AND NOT ("${CMAKE_BUILD_TYPE}" MATCHES "^(Debug|)$" AND NOT CMAKE_CONFIGURATION_TYPES))
+    if (WIN32 OR CYGWIN)
+      # COFF: objdump -t; MSVC and clang-cl: the LLVM one, as check_avx_moves
+      set(_pfdsp_format COFF)
+      set(_pfdsp_tool "${CMAKE_OBJDUMP}")
+      if (NOT _pfdsp_tool OR MSVC)
+        get_filename_component(_cxx_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        find_program(PFFFT_LLVM_OBJDUMP NAMES llvm-objdump
+                     HINTS "${_cxx_dir}" "${_cxx_dir}/../../../../../Llvm/x64/bin" "$ENV{VCINSTALLDIR}Tools/Llvm/x64/bin")
+        set(_pfdsp_tool "${PFFFT_LLVM_OBJDUMP}")
+      endif()
+    elseif (APPLE)
+      set(_pfdsp_format MACHO)
+      set(_pfdsp_tool "${CMAKE_NM}")
+    else()
+      set(_pfdsp_format ELF)
+      set(_pfdsp_tool "${CMAKE_NM}")
+    endif()
+    # multi-config: ctest -C picks the configuration, and add_test() limits
+    # the test to the optimised ones (a test property cannot)
+    set(_pfdsp_configs "")
+    if (CMAKE_CONFIGURATION_TYPES)
+      set(_pfdsp_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
+    endif()
+    add_test(NAME check_pfdsp_variant_comdat ${_pfdsp_configs}
+      COMMAND ${CMAKE_COMMAND} "-DTOOL=${_pfdsp_tool}" -DFORMAT=${_pfdsp_format} "-DLIB=$<TARGET_FILE:PFDSP>"
+              -DMEMBERS=pfdsp_variant_x86v3_mixer,pfdsp_variant_x86v3_carrier
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/check_pfdsp_variant_comdat.cmake"
+    )
+    set_tests_properties(check_pfdsp_variant_comdat PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
+  endif()
 endif()
 
 if (PFFFT_BUILD_BENCHMARKS)
