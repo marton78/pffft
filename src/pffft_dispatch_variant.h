@@ -14,13 +14,13 @@
 #endif
 
 /* A variant's requirements (PFFFT_REQUIRES_<id>, from
-   src/variants/variants.cmake): the compiler's flags must enable every one
+   src/variants/<arch>.cmake): the compiler's flags must enable every one
    of them, the variant's flags of that file. */
 #if defined(PFFFT_VARIANT_NAMED) && (PFFFT_VARIANT_REQUIRES) + 0 == 0
 #  error "a SIMD variant (src/variants/) compiled without PFFFT_REQUIRES_<id>, its requirements"
 #endif
 #if (PF_X86_COMPILED & (PFFFT_VARIANT_REQUIRES)) != (PFFFT_VARIANT_REQUIRES)
-#  error "a SIMD variant (src/variants/) compiled without its flags (src/variants/variants.cmake)"
+#  error "a SIMD variant (src/variants/) compiled without its flags (src/variants/<arch>.cmake)"
 #endif
 /* ... and nothing beyond: the requirements must name every feature the
    flags enable, those they imply included (-mavx -mfma enables SSE3 to

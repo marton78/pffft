@@ -65,15 +65,44 @@
 // --variant=K: every Fft runs the K-th SIMD variant built in (0: the default)
 static int g_variant = 0;
 
+// the variant that the Ffts of type T run: --variant's, or the default (0)
+// where T has fewer variants (on 32-bit Arm, double has one)
+template<typename T>
+int
+testVariant()
+{
+  return g_variant && pffft::Fft<T>::variant_name(g_variant) ? g_variant : 0;
+}
+
 // the tuning of every Fft of the tests: the default one, with --variant's variant
 template<typename T>
 pffft::Tuning
 testTuning()
 {
   pffft::Tuning t = pffft::Fft<T>::defaultTuning();
-  if (g_variant)
-    t.variant = g_variant;
+  if (testVariant<T>())
+    t.variant = testVariant<T>();
   return t;
+}
+
+// --variant=K for the Ffts of type T: 1 if T has variant K (and prints the
+// one it runs), 0 if not; sets *cannot if this CPU cannot run it
+template<typename T>
+int
+probeVariant(int* cannot)
+{
+  typedef pffft::Fft<T> Probe;
+  if (!Probe::variant_name(g_variant))
+    return 0;
+  Probe probe(64, testTuning<T>());
+  if (!probe.isValid()) {
+    printf("--variant=%d: this CPU cannot run variant %d (%s): skipped\n", g_variant, g_variant,
+           Probe::variant_name(g_variant));
+    *cannot = 1;
+    return 1;
+  }
+  printf("SIMD variant %d (%s): %s\n", g_variant, sizeof(T) == 4 ? "float" : "double", probe.variant_in_use());
+  return 1;
 }
 
 #define PWR2LOG(PWR) ((PWR) < 1E-30 ? 10.0 * log10(1E-30) : 10.0 * log10(PWR))
@@ -92,8 +121,8 @@ Ttest(int N, bool useOrdered)
   assert(Fft::isPowerOfTwo(N));
 
   Fft fft(N, testTuning<T>());  // instantiate and prepareLength() for length N
-  if (g_variant && (!fft.isValid() || strcmp(fft.variant_in_use(), Fft::variant_name(g_variant)) != 0)) {
-    printf("N=%d does not run the forced SIMD variant %s\n", N, Fft::variant_name(g_variant));
+  if (testVariant<T>() && (!fft.isValid() || strcmp(fft.variant_in_use(), Fft::variant_name(testVariant<T>())) != 0)) {
+    printf("N=%d does not run the forced SIMD variant %s\n", N, Fft::variant_name(testVariant<T>()));
     return true;
   }
 
@@ -611,22 +640,20 @@ main(int argc, char** argv)
     }
   }
   if (g_variant) {
+    // each precision runs variant K, or its default if it has fewer
+    int has = 0, cannot = 0;
 #ifdef PFFFT_ENABLE_FLOAT
-    typedef pffft::Fft<float> Probe;
-#else
-    typedef pffft::Fft<double> Probe;
+    has += probeVariant<float>(&cannot);
 #endif
-    if (!Probe::variant_name(g_variant)) {
+#ifdef PFFFT_ENABLE_DOUBLE
+    has += probeVariant<double>(&cannot);
+#endif
+    if (!has) {
       printf("--variant=%d: the build has no variant %d\n", g_variant, g_variant);
       return 1;
     }
-    Probe probe(64, testTuning<Probe::value_type>());
-    if (!probe.isValid()) {
-      printf("--variant=%d: this CPU cannot run variant %d (%s): skipped\n", g_variant, g_variant,
-             Probe::variant_name(g_variant));
+    if (cannot)
       return 77;
-    }
-    printf("SIMD variant %d: %s\n", g_variant, probe.variant_in_use());
   }
 
   int inp_power_of_two[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 511, 512, 513 };

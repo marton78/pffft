@@ -58,9 +58,9 @@ PFDSP_EXPORT const struct pfdsp_variant *pfdsp_variant_table(int k);
 #ifdef PFDSP_DISPATCH
 /* PFDSP_REQUIRES_X86V3: the CPU features that the x86-64-v3 variant needs
    (pf_cpu_features.h), from the line x86_64_v3 of
-   src/variants/variants.cmake, defined with PFDSP_VARIANT_X86V3 */
+   src/variants/x86_64.cmake, defined with PFDSP_VARIANT_X86V3 */
 #  if defined(PFDSP_VARIANT_X86V3) && !defined(PFDSP_REQUIRES_X86V3)
-#    error "PFDSP_VARIANT_X86V3 without PFDSP_REQUIRES_X86V3, its requirements (src/variants/variants.cmake)"
+#    error "PFDSP_VARIANT_X86V3 without PFDSP_REQUIRES_X86V3, its requirements (src/variants/x86_64.cmake)"
 #  endif
 
 /* The tables of the copies (pfdsp_dispatch_names.h), at the end of

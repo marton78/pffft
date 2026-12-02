@@ -22,7 +22,7 @@ static const struct pfdsp_variant pfdsp_variants[] = {
 #define PFDSP_VARIANT_COUNT ((int)(sizeof(pfdsp_variants) / sizeof(pfdsp_variants[0])))
 
 /* the CPU features that each variant needs (pf_cpu_features.h): those of
-   the line x86_64_v3 of src/variants/variants.cmake; each variant needs
+   the line x86_64_v3 of src/variants/x86_64.cmake; each variant needs
    those of the variants before it */
 static const unsigned pfdsp_required[] = {
     0,

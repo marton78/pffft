@@ -50,7 +50,7 @@ static unsigned long long pf_xgetbv0(void) {
 
 /* x86 feature bits. Positions from Intel's SDM, vol. 2A, CPUID (the same as
    cpuid.h's bit_* macros). A set of features joins them with |, as a SIMD
-   variant's requirements do (src/variants/variants.cmake). */
+   variant's requirements do (src/variants/<arch>.cmake). */
 #define PF_X86_SSE3   (1u << 0)  /* leaf 1 ECX 0 */
 #define PF_X86_SSSE3  (1u << 1)  /* leaf 1 ECX 9 */
 #define PF_X86_SSE41  (1u << 2)  /* leaf 1 ECX 19 */

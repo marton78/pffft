@@ -11,9 +11,16 @@
  * (pffft_new_setup_tuned()), so that the split transforms run at every
  * length, as deep as they go.
  * --variant=K: every setup runs the K-th SIMD variant built in; exits 77
- * (skipped) if this CPU cannot run it.
+ * (skipped) if this CPU cannot run it. A precision that has fewer variants
+ * (on 32-bit Arm, double has one) is not tested then.
  */
 #include "bench.h"
+#ifdef BENCH_HAVE_F32
+#  include "pffft/pffft.h"
+#endif
+#ifdef BENCH_HAVE_F64
+#  include "pffft/pffft_double.h"
+#endif
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -68,6 +75,21 @@ int main(int argc, char **argv) {
     } else {
       sizes[nsizes++] = atoi(argv[i]);
     }
+  }
+  if (tune.set & BENCH_TUNE_VARIANT) { /* a precision without variant K */
+    const int k = tune.tuning.variant;
+    int has[2] = {0, 0};
+#ifdef BENCH_HAVE_F32
+    has[0] = pffft_variant_name(k) != NULL;
+#endif
+#ifdef BENCH_HAVE_F64
+    has[1] = pffftd_variant_name(k) != NULL;
+#endif
+    for (int f64 = 0; f64 < 2; f64++)
+      if (prec[f64] && !has[f64] && has[!f64]) {
+        printf("%s: no variant %d: not tested\n", f64 ? "f64" : "f32", k);
+        prec[f64] = 0;
+      }
   }
   for (int f64 = 0; f64 < 2; f64++) {
     int r = prec[f64] ? bench_variant_check(NULL, f64, lib.tune, err, sizeof err) : 0;

@@ -380,7 +380,7 @@ jobs:
           BASE="-march=x86-64 -mtune=generic"
         fi
         if [ "$V4" = true ]; then  # the table with x86_64_v4 too
-          sed -E 's/^# (pffft_variant\(x86_64_v4)/\1/' src/variants/variants.cmake > v4.cmake
+          sed -E 's/^# (pffft_variant\(x86_64_v4)/\1/' src/variants/x86_64.cmake > v4.cmake
           OPTS="$OPTS -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=v4.cmake"
         fi
         # OPTS is split into words on purpose
@@ -470,8 +470,8 @@ jobs:
         # the table with x86_64_v4 too, and x86_64_v3's requirements as single
         # features joined with |: the definition must reach cl intact
         sed -E -e 's/^# (pffft_variant\(x86_64_v4)/\1/' \
-          -e 's/^(pffft_variant\(x86_64_v3 +)PF_X86_V3/\1"PF_X86_V2 | PF_X86_AVX | PF_X86_AVX2 | PF_X86_FMA | PF_X86_BMI1 | PF_X86_BMI2 | PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE"/' \
-          src/variants/variants.cmake > v4.cmake
+          -e 's/^(pffft_variant\(x86_64_v3 +f32,f64 +)PF_X86_V3/\1"PF_X86_V2 | PF_X86_AVX | PF_X86_AVX2 | PF_X86_FMA | PF_X86_BMI1 | PF_X86_BMI2 | PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE"/' \
+          src/variants/x86_64.cmake > v4.cmake
         grep -q '"PF_X86_V2 |' v4.cmake || { echo "::error::the table was not edited"; exit 1; }
         # TOOLSET is split into words on purpose
         # shellcheck disable=SC2086
@@ -563,8 +563,8 @@ jobs:
         # x86-64-v3: compiling it warns, and the dispatcher must refuse the
         # variant (src/pffft_dispatch_impl.h)
         gate() {  # <name> <variant expected for float> <for double> <sed -E edit of the table> <CMAKE_C_FLAGS>
-          sed -E "$4" src/variants/variants.cmake > "$1.cmake"
-          cmp -s "$1.cmake" src/variants/variants.cmake && { echo "::error::$1: the table was not edited"; exit 1; }
+          sed -E "$4" src/variants/x86_64.cmake > "$1.cmake"
+          cmp -s "$1.cmake" src/variants/x86_64.cmake && { echo "::error::$1: the table was not edited"; exit 1; }
           cmake -S . -B "$1" -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
             "-DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=$1.cmake" "-DCMAKE_C_FLAGS=$5" > "$1.log"
           cmake --build "$1" --parallel --target test_simd_variants 2>&1 | tee "$1.build.log"
@@ -574,15 +574,27 @@ jobs:
         }
         BASE="-march=x86-64 -mtune=generic"
         # it requires x86-64-v2 only, its flags enable x86-64-v3
-        gate gate_req SSE1 SSE2 's/^(pffft_variant\(x86_64_v3 +)PF_X86_V3/\1PF_X86_V2/' "$BASE"
+        gate gate_req SSE1 SSE2 's/^(pffft_variant\(x86_64_v3 +f32,f64 +)PF_X86_V3/\1PF_X86_V2/' "$BASE"
         # its flags enable GFNI, which pffft does not detect; and the same
         # with a baseline that has GFNI too, where it runs
         GFNI='s/"-march=x86-64-v3"/"-march=x86-64-v3 -mgfni"/'
         gate gate_gfni SSE1 SSE2 "$GFNI" "$BASE"
         gate gate_gfni_base SSE1/x86_64_v3 AVX/x86_64_v3 "$GFNI" "$BASE -mgfni"
+    - name: a variant of one precision
+      run: |
+        # x86_64_v3 for float only: double has its baseline alone
+        sed -E 's/^(pffft_variant\(x86_64_v3 +)f32,f64/\1f32/' src/variants/x86_64.cmake > f32only.cmake
+        cmp -s f32only.cmake src/variants/x86_64.cmake && { echo "::error::the table was not edited"; exit 1; }
+        cmake -S . -B build_f32only -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
+          -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=f32only.cmake "-DCMAKE_C_FLAGS=-march=x86-64 -mtune=generic" | tee f32only.log
+        grep -qF "float: SSE1 + x86_64_v3, double: SSE2 (" f32only.log || { echo "::error::wrong configure report"; exit 1; }
+        cmake --build build_f32only --parallel
+        qemu-x86_64 -cpu Haswell-noTSX build_f32only/tests/test_simd_variants --expect-count-f32=2 --expect-count-f64=1 \
+          --expect-default-f32=SSE1/x86_64_v3 --expect-default-f64=SSE2
+        (cd build_f32only && ctest --output-on-failure -R "variant|accuracy|cpp")
     - name: a variant without sources is refused
       run: |
-        echo 'pffft_variant(v5 PF_X86_V3 "-march=x86-64-v3" "/arch:AVX2")' > v5.cmake
+        echo 'pffft_variant(v5 f32,f64 PF_X86_V3 "-march=x86-64-v3" "/arch:AVX2")' > v5.cmake
         if cmake -S . -B build_v5 -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
              -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=v5.cmake > v5.log 2>&1; then
           echo "::error::configure should have failed"; exit 1

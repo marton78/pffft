@@ -23,25 +23,33 @@
    them once */
 PFFFT_TABLE_HIDDEN unsigned pffft_priv_cpu_features(void);
 
-/* The variants above the baseline, in order of preference (those of
-   src/variants/variants.cmake that the build compiles): PFFFT_VARIANT_1 to
-   PFFFT_VARIANT_4 their ids, PFFFT_REQUIRES_<id> their requirements. */
-#if defined(PFFFT_VARIANT_5)
-#  error "pffft_dispatch.c: at most 4 SIMD variants above the baseline"
+/* The variants above the baseline of each precision, in order of
+   preference (those of the table, src/variants/<architecture>.cmake, that
+   the build compiles): PFFFT_F32_VARIANT_1 to _4 and PFFFT_F64_VARIANT_1 to
+   _4 their ids, PFFFT_REQUIRES_<id> their requirements. */
+#if defined(PFFFT_F32_VARIANT_5) || defined(PFFFT_F64_VARIANT_5)
+#  error "pffft_dispatch.c: at most 4 SIMD variants above the baseline per precision"
+#endif
+#if defined(PFFFT_VARIANT_1)
+#  error "pffft_dispatch.c: PFFFT_VARIANT_1... are now PFFFT_F32_VARIANT_1... and PFFFT_F64_VARIANT_1..., one list per precision"
 #endif
 #define PFFFT_REQUIRES_OF(id) (PF_VCAT(PFFFT_REQUIRES_, id)) /* A|B: in parentheses */
 #define PFFFT_COVERED(id) ((PF_X86_COMPILED & PFFFT_REQUIRES_OF(id)) == PFFFT_REQUIRES_OF(id))
 /* a variant whose requirements the compiler's flags here, the baseline's,
    enable already never runs (pffft_dispatch_impl.h); a build by hand where
    that holds for all of them gains nothing (CMake does not dispatch then) */
-#if !((defined(PFFFT_VARIANT_1) && !PFFFT_COVERED(PFFFT_VARIANT_1)) || \
-      (defined(PFFFT_VARIANT_2) && !PFFFT_COVERED(PFFFT_VARIANT_2)) || \
-      (defined(PFFFT_VARIANT_3) && !PFFFT_COVERED(PFFFT_VARIANT_3)) || \
-      (defined(PFFFT_VARIANT_4) && !PFFFT_COVERED(PFFFT_VARIANT_4)))
+#if !((defined(PFFFT_F32_VARIANT_1) && !PFFFT_COVERED(PFFFT_F32_VARIANT_1)) || \
+      (defined(PFFFT_F32_VARIANT_2) && !PFFFT_COVERED(PFFFT_F32_VARIANT_2)) || \
+      (defined(PFFFT_F32_VARIANT_3) && !PFFFT_COVERED(PFFFT_F32_VARIANT_3)) || \
+      (defined(PFFFT_F32_VARIANT_4) && !PFFFT_COVERED(PFFFT_F32_VARIANT_4)) || \
+      (defined(PFFFT_F64_VARIANT_1) && !PFFFT_COVERED(PFFFT_F64_VARIANT_1)) || \
+      (defined(PFFFT_F64_VARIANT_2) && !PFFFT_COVERED(PFFFT_F64_VARIANT_2)) || \
+      (defined(PFFFT_F64_VARIANT_3) && !PFFFT_COVERED(PFFFT_F64_VARIANT_3)) || \
+      (defined(PFFFT_F64_VARIANT_4) && !PFFFT_COVERED(PFFFT_F64_VARIANT_4)))
 #  if defined(_MSC_VER) && !defined(__clang__) /* cl has no #warning */
-#    pragma message("warning: runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/")
+#    pragma message("warning: runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_F32_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/")
 #  else
-#    warning "runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/"
+#    warning "runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_F32_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/"
 #  endif
 #endif
 
@@ -51,7 +59,23 @@ PFFFT_VARIANT_TABLE_TYPE(pffft_variant_t, PFFFT_Setup, float)
 #  define PD_SETUP PFFFT_Setup
 #  define PD_SCALAR float
 #  define PD_T pffft_variant_t
+#  ifdef PFFFT_F32_VARIANT_1
+#    define PD_VARIANT_1 PFFFT_F32_VARIANT_1
+#  endif
+#  ifdef PFFFT_F32_VARIANT_2
+#    define PD_VARIANT_2 PFFFT_F32_VARIANT_2
+#  endif
+#  ifdef PFFFT_F32_VARIANT_3
+#    define PD_VARIANT_3 PFFFT_F32_VARIANT_3
+#  endif
+#  ifdef PFFFT_F32_VARIANT_4
+#    define PD_VARIANT_4 PFFFT_F32_VARIANT_4
+#  endif
 #  include "pffft_dispatch_impl.h"
+#  undef PD_VARIANT_1
+#  undef PD_VARIANT_2
+#  undef PD_VARIANT_3
+#  undef PD_VARIANT_4
 #  undef PD_PREFIX
 #  undef PD_SETUP
 #  undef PD_SCALAR
@@ -64,7 +88,23 @@ PFFFT_VARIANT_TABLE_TYPE(pffftd_variant_t, PFFFTD_Setup, double)
 #  define PD_SETUP PFFFTD_Setup
 #  define PD_SCALAR double
 #  define PD_T pffftd_variant_t
+#  ifdef PFFFT_F64_VARIANT_1
+#    define PD_VARIANT_1 PFFFT_F64_VARIANT_1
+#  endif
+#  ifdef PFFFT_F64_VARIANT_2
+#    define PD_VARIANT_2 PFFFT_F64_VARIANT_2
+#  endif
+#  ifdef PFFFT_F64_VARIANT_3
+#    define PD_VARIANT_3 PFFFT_F64_VARIANT_3
+#  endif
+#  ifdef PFFFT_F64_VARIANT_4
+#    define PD_VARIANT_4 PFFFT_F64_VARIANT_4
+#  endif
 #  include "pffft_dispatch_impl.h"
+#  undef PD_VARIANT_1
+#  undef PD_VARIANT_2
+#  undef PD_VARIANT_3
+#  undef PD_VARIANT_4
 #  undef PD_PREFIX
 #  undef PD_SETUP
 #  undef PD_SCALAR

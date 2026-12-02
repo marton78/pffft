@@ -290,7 +290,7 @@ extern "C" {
      of pffft_tuning_t.variant that forces it), NULL past the last. A build
      that dispatches at run time (x86-64 without TARGET_C_ARCH, see the
      README) has the compiler's baseline and the variants of its table
-     (src/variants/variants.cmake: x86-64-v3); others one. */
+     (src/variants/x86_64.cmake: x86-64-v3); others one. */
   PFFFT_EXPORT const char * pffft_variant_name(int k);
 
 
