@@ -151,9 +151,8 @@ another compiler (MSVC or Clang on x86).
 the copy f32, `pffft_double.c` the copy f64, and the same kernel (radf4_ps)
 is in both. A build with SIMD variants has one copy per variant and
 precision; every copy's external functions have the prefix `pffft_TAG_` or
-`pffftd_TAG_`, where TAG is the variant's name in lower case with every other
-character turned into `_` (`SSE1+FMA`: `pffft_sse1_fma_`, the copy
-`f32 sse1_fma`). `layout.py copies LIB` lists a library's copies, the object
+`pffftd_TAG_`, where TAG is the variant's id (`x86_64_v3`:
+`pffft_x86_64_v3_`, the copy `f32 x86_64_v3`; the baseline's is `baseline`). `layout.py copies LIB` lists a library's copies, the object
 each came from and how many functions it has. The object of each function
 comes from the map with MSVC and clang-cl, from the symbol table with ELF
 (each object's static functions follow the name of its source there), and on

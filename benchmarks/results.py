@@ -110,7 +110,7 @@ def tune_label(engine: str) -> str:
 
 def simd_variants(meta, label: str, prec: str):
     """The SIMD variants of the pffft of label in precision prec, from the
-    header line '# simd LABEL PREC: 1=SSE1 2=SSE1+FMA; default=SSE1+FMA':
+    header line '# simd LABEL PREC: 1=SSE1 2=SSE1/x86_64_v3; default=SSE1/x86_64_v3':
     ({K: name}, the name its untuned setups run on this CPU). A library
     without variants ('# simd LABEL PREC: NEON (no variants)') gives ({},
     NEON); None if the header has no such line (files from before them)."""
@@ -130,7 +130,7 @@ def simd_variants(meta, label: str, prec: str):
 
 def simd_summary(meta, rows, tunes=None, engines=(), revisions=None):
     """What SIMD variant each pffft ran, from the simd column of the rows:
-    lines 'pffft@LABEL f32 SSE1+FMA, f64 AVX+FMA' (with '(variant=K)' where
+    lines 'pffft@LABEL f32 SSE1/x86_64_v3, f64 AVX/x86_64_v3' (with '(variant=K)' where
     the tuning forced variant K), one per engine, or one per revision
     LABEL+PAD whose pads all ran the same; and warnings: an engine forced
     to variant=K >= 1 ran another variant than K (or the header or its rows do

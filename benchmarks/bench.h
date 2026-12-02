@@ -214,7 +214,7 @@ int bench_variant_check(void *lib, int f64, const bench_tune *tune, char *err, s
 const char *bench_variant_in_use(void *lib, int f64, const void *setup);
 
 /* The SIMD variants of a pffft in a precision for the CSV header and --list:
- * "1=SSE1 2=SSE1+FMA; default=SSE1+FMA" (its variants by number, and the one
+ * "1=SSE1 2=SSE1/x86_64_v3; default=SSE1/x86_64_v3" (its variants by number, and the one
  * its new_setup() takes on this CPU), "SSE1 (no variants)" for a revision
  * without them; 1, or 0 if it says neither (or lacks the precision). */
 int bench_variant_describe(void *lib, int f64, char *buf, size_t n);

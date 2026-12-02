@@ -156,6 +156,37 @@ is left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out.
   instruction-cache refills: `--events l1i_cache_refill`). See
   docs/code-layout.md.
 
+## Runtime SIMD dispatch (x86-64)
+
+A build for x86-64 without `TARGET_C_ARCH` compiles the variants of the
+table `PFFFT_SIMD_VARIANTS_FILE` (default `src/variants/variants.cmake`, which
+says what a line holds) besides the compiler's baseline (SSE1, SSE2), by
+default x86-64-v3 (`SSE1/x86_64_v3`, `AVX/x86_64_v3`), and runs the best the
+CPU has. A variant is a line of the table (id, requirements as `PF_X86_*`
+bits joined with `|`, which must name every feature the flags enable; flags)
+and its two one-line sources `src/variants/<id>_f32.c`, `<id>_f64.c`.
+`src/pffft_dispatch.h` explains the rest; README, "x86-64: runtime SIMD
+dispatch". Builds with `TARGET_C_ARCH` (the benchmark tools' local builds use
+`native`), with `-DPFFFT_SIMD_VARIANTS_FILE=` (empty) or for other
+architectures have one variant and must keep master's kernels at master's
+addresses: check a change to `pffft.c`, `pffft_double.c` or
+`pffft_priv_impl.h` with `layout.py diff` against master. `pffft_priv_impl.h`
+must keep its line count where `__LINE__` reaches code (the asserts of
+`validate_*`).
+
+- **Measuring a dispatch build:** give its label `-DTARGET_C_ARCH=none` (the
+  local target pins `native`) and force a variant with `--tune X=variant=K`
+  (`bench_fft` refuses a variant the library cannot run); the `simd` column
+  of the CSVs says what each setup ran. The ubuntu-26.04 runners' gcc targets
+  AVX2 by default: give every label `-march=x86-64 -mtune=generic` there.
+- **The tests** run once per variant (`--variant=K`, skipped where the CPU cannot
+  run it); `test_pffft_align16` checks buffers aligned to 16 bytes, and
+  `check_avx_moves_<id>` that a variant's double precision has no aligned
+  32-byte moves.
+- **Code shared by the copies:** `pffft_common.c` calls only hidden functions
+  (on ELF a call to an exported one adds a PLT entry, which moves all the
+  code), and between copies only pointers and scalars pass.
+
 ## Benchmarking on GitHub's runners
 
 `.github/workflows/bench.yml` measures CPUs we do not own. It runs only when
@@ -293,7 +324,8 @@ int input_len;
 - No space before parentheses in function calls: `func(arg)`
 - Spaces around operators: `a = b + c`
 - Pointer declarations: `float *ptr` or `float* ptr` (be consistent per file)
-- Alignment: 16-byte alignment for SIMD buffers (use `pffft_aligned_malloc()`)
+- Alignment: 16 bytes for float buffers, 32 for double buffers on x86 (the headers'
+  contract; use `pffft_aligned_malloc()`, which aligns to 64)
 
 ### Memory Management
 
@@ -347,7 +379,7 @@ void pffft_transform(...);
 - Use `V4SF`, `V2DF` or similar vector types from SIMD headers
 - Never write intrinsics directly in main code - use macros
 - SIMD size is retrieved via `pffft_simd_size()` (returns 4 or 1)
-- Always align buffers to SIMD vector size requirements (16 bytes typically)
+- Always align buffers to the SIMD vector size: 16 bytes for float, 32 for double on x86
 
 ### Constants and Magic Numbers
 

@@ -279,7 +279,9 @@ extern "C" {
   PFFFT_EXPORT const char * pffftd_variant_in_use(const PFFFTD_Setup *setup);
 
   /* the name of the k-th SIMD variant built in (k = 1, 2, ...: the value
-     of pffft_tuning_t.variant that forces it), NULL past the last */
+     of pffft_tuning_t.variant that forces it), NULL past the last. A build
+     that dispatches at run time (x86-64 without TARGET_C_ARCH, see the
+     README) has two, the compiler's baseline and x86-64-v3; others one. */
   PFFFT_EXPORT const char * pffftd_variant_name(int k);
 
   /* simple helper to get minimum possible fft size */
