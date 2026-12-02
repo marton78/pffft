@@ -1,7 +1,6 @@
 /* Internal: the table of pfdsp's carrier generators (pf_carrier.h), one
    pointer per exported function of pf_carrier.cpp, for a SIMD variant
-   (pfdsp_dispatch.h). Includes pf_carrier.h, so no file includes this and
-   pf_mixer.h or pf_cic.h (GitHub issue #152). */
+   (pfdsp_dispatch.h). */
 
 #ifndef PFDSP_DISPATCH_CARRIER_H
 #define PFDSP_DISPATCH_CARRIER_H

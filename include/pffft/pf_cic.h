@@ -31,6 +31,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #pragma once
 
 #include <stdint.h>
+#include "pf_cplx.h" /* complexf */
 
 #ifndef PFDSP_EXPORT
   #ifdef PFDSP_STATIC_DEFINE
@@ -59,8 +60,6 @@ extern "C" {
  | |___ | | |___  | |_| | |_| | |___
   \____|___\____| |____/|____/ \____|
 */
-
-typedef struct complexf_s { float i; float q; } complexf;
 
 PFDSP_EXPORT void *cicddc_init(int factor);
 PFDSP_EXPORT void cicddc_free(void *state);

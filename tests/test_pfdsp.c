@@ -30,6 +30,21 @@
 
 #include "pfdsp_dispatch.h"
 
+/* The public headers go together in one file, as they once could not: each
+ * defined complexf. (pf_mixer.h declares a function
+ * without a prototype, as C++ code does; recent clang warns about that in
+ * C under -pedantic.) */
+#if defined(__clang__)
+#  pragma clang diagnostic push
+#  pragma clang diagnostic ignored "-Wstrict-prototypes"
+#endif
+#include "pffft/pf_mixer.h"
+#include "pffft/pf_carrier.h"
+#include "pffft/pf_cic.h"
+#if defined(__clang__)
+#  pragma clang diagnostic pop
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

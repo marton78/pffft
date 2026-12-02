@@ -1,9 +1,8 @@
 /* tests/test_pfdsp.h -- what the parts of test_pfdsp share.
  *
- * pf_mixer.h, pf_carrier.h and pf_cic.h each define struct complexf_s, so
- * no file includes two of them (GitHub issue #152): each group of functions
- * is checked in a file of its own (test_pfdsp_mixer.c, test_pfdsp_carrier.c,
- * test_pfdsp_cic.c), and this header includes none of them. A group calls
+ * Each group of functions is checked in a file of its own
+ * (test_pfdsp_mixer.c, test_pfdsp_carrier.c, test_pfdsp_cic.c), and this
+ * header includes none of their headers. A group calls
  * the functions through a table of pointers, opaque here: for the mixers
  * and the carrier generators the library's own (struct pfdsp_mixer_table,
  * struct pfdsp_carrier_table in src/pfdsp_dispatch_*.h), which each SIMD

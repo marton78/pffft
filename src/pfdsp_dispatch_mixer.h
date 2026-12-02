@@ -1,7 +1,5 @@
 /* Internal: the table of pfdsp's mixers (pf_mixer.h), one pointer per
-   exported function of pf_mixer.cpp, for a SIMD variant (pfdsp_dispatch.h).
-   Includes pf_mixer.h, so no file includes this and pf_carrier.h or
-   pf_cic.h (GitHub issue #152). */
+   exported function of pf_mixer.cpp, for a SIMD variant (pfdsp_dispatch.h). */
 
 #ifndef PFDSP_DISPATCH_MIXER_H
 #define PFDSP_DISPATCH_MIXER_H
