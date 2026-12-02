@@ -316,6 +316,74 @@ jobs:
             OBJDUMP=objdump bash .github/scripts/check-riscv64-build.sh build_riscv64 configure_riscv64.log
           '
 
+  # 32-bit Arm, hard-float (armhf), cross-compiled and run under qemu: the
+  # toolchain's baseline has no NEON (ARMv7-A with VFPv3-D16), so float
+  # dispatches to the NEON variant (src/variants/armv7.cmake). qemu takes
+  # its CPU model from QEMU_CPU: a cortex-a7 has NEON and VFPv4, a
+  # cortex-a9 NEON without VFPv4, and a cortex-a9 without NEON (qemu leaves
+  # out NEON only with the upper 16 double registers) the baseline's VFPv3.
+  build_armhf_qemu:
+    name: armhf dispatch under qemu (${{ matrix.cc }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cc: gcc
+            os: ubuntu-26.04
+          - cc: clang
+            os: ubuntu-24.04
+    env:
+      CC_KIND: ${{ matrix.cc }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+    - name: install the armhf cross toolchain and qemu
+      run: |
+        sudo apt-get -qq update
+        sudo apt-get install -y gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf qemu-user
+    - name: configure and build
+      run: |
+        set -o pipefail
+        # cmake options for the cross toolchain and qemu, for every build below
+        CROSS=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm -DCMAKE_FIND_ROOT_PATH=/usr/arm-linux-gnueabihf
+               "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-arm;-L;/usr/arm-linux-gnueabihf")
+        if [ "$CC_KIND" = gcc ]; then
+          CROSS+=(-DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++)
+          arm-linux-gnueabihf-gcc --version | head -1
+        else
+          CROSS+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+                  -DCMAKE_C_COMPILER_TARGET=arm-linux-gnueabihf -DCMAKE_CXX_COMPILER_TARGET=arm-linux-gnueabihf)
+          clang --version | head -1
+        fi
+        configure() {  # <build dir> <expected text of the report for PFFFT> <cmake options>
+          cmake -S . -B "$1" -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY "${CROSS[@]}" "${@:3}" | tee "$1.log"
+          grep -qF "Runtime SIMD dispatch for PFFFT: $2" "$1.log" || { echo "::error::$1: expected '$2'"; exit 1; }
+        }
+        configure build "float: 4xScalar + armv7_neon, double: 4xScalar (armv7_neon: -march=armv7-a -mfpu=neon)"
+        cmake --build build --parallel
+        # builds that do not dispatch
+        configure build_neon "off (armv7_neon: the compiler's flags enable it already)" "-DCMAKE_C_FLAGS=-mfpu=neon"
+        configure build_target "off (TARGET_C_ARCH=armv7-a" -DTARGET_C_ARCH=armv7-a -DTARGET_C_EXTRA=neon_vfpv4
+        configure build_scalar "off (PFFFT_USE_SCALAR_VECT=OFF" -DPFFFT_USE_SCALAR_VECT=OFF
+    - name: the variant each CPU gets, and the tests
+      run: |
+        check() {  # <qemu CPU model> <variant expected for float>
+          echo "::group::-cpu $1"
+          QEMU_CPU="$1" qemu-arm -L /usr/arm-linux-gnueabihf build/tests/test_cpu_features \
+            || { echo "::error::test_cpu_features under -cpu $1"; exit 1; }
+          QEMU_CPU="$1" qemu-arm -L /usr/arm-linux-gnueabihf build/tests/test_simd_variants \
+            --expect-count-f32=2 --expect-count-f64=1 --expect-default-f32="$2" --expect-default-f64=4xScalar \
+            || { echo "::error::-cpu $1: wrong variant"; exit 1; }
+          QEMU_CPU="$1" ctest --test-dir build --output-on-failure --parallel 4 || { echo "::error::ctest under -cpu $1"; exit 1; }
+          echo "::endgroup::"
+        }
+        check cortex-a7 NEON/armv7_neon
+        check cortex-a9 NEON/armv7_neon
+        check cortex-a9,neon=off,vfp-d32=off 4xScalar
+
   build_cortex_m55_qemu:
     runs-on: ubuntu-26.04
 
