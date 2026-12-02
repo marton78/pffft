@@ -64,6 +64,8 @@ typedef struct complexf_s { float i; float q; } complexf;
 
 PFDSP_EXPORT void *cicddc_init(int factor);
 PFDSP_EXPORT void cicddc_free(void *state);
+/* rate: the mixer's phase advances by rate turns per input sample, with
+   -1 < rate < 1 (negative rates allowed) */
 PFDSP_EXPORT void cicddc_s16_c(void *state, int16_t *input, complexf *output, int outsize, float rate);
 PFDSP_EXPORT void cicddc_cs16_c(void *state, int16_t *input, complexf *output, int outsize, float rate);
 PFDSP_EXPORT void cicddc_cu8_c(void *state, uint8_t *input, complexf *output, int outsize, float rate);

@@ -2,7 +2,7 @@
  * down-conversion, a mixer followed by a CIC decimator of order 3.
  *
  * The functions mix their input with a phase accumulator: 64 bits that
- * advance by rate * 2^64 per input sample, of which the top 12 bits index
+ * advance by rate * 2^64 (modulo 2^64) per input sample, of which the top 12 bits index
  * a table of 32767 * cos (truncated to int16), cos itself for the
  * imaginary part and cos at +pi/2 for the real one: the input is
  * multiplied by i * exp(i*theta), theta = 2*pi * (top 12 bits) / 4096.
@@ -21,10 +21,14 @@
  * sqrt(2)/32767 of the input's full scale, which the CIC's positive,
  * normalised weights do not increase) and of the final float conversion.
  *
- * Only rates >= 0: a negative rate converts a negative float to uint64,
- * which is undefined (GitHub issue #149). The integrators are int64 and
- * not reset; the input here is short enough that they cannot overflow
- * (also #149). One call must give the same bits as two. */
+ * Negative rates too (converting a negative float to uint64 directly would
+ * be undefined). One call must give the same bits as two.
+ *
+ * The integrators are never reset and wrap around on a long stream, which
+ * the combs undo: a constant input over WRAP_LEN samples, enough for every
+ * integrator to wrap, must still give its constant output. Integrators of
+ * int64 would overflow there, which is undefined: a build with
+ * -fsanitize=undefined stops there. */
 #include "pffft/pf_cic.h"
 
 #include "test_pfdsp.h"
@@ -63,17 +67,26 @@ static const char *const names[C_COUNT] = {"cicddc_s16_c", "cicddc_cs16_c", "cic
  * that.
  *
  *   function        measured  bound
- *   cicddc_s16_c    2.67e-5   1.5e-4
+ *   cicddc_s16_c    2.85e-5   1.5e-4
  *   cicddc_cs16_c   3.20e-5   1.5e-4
- *   cicddc_cu8_c    3.71e-5   1.5e-4 */
+ *   cicddc_cu8_c    3.71e-5   1.5e-4
+ *
+ * (the negative rates measured with Apple clang 21 on arm64 and x86-64
+ * only; they raised s16's from 2.67e-5) */
 static const double bounds[C_COUNT] = {1.5e-4, 1.5e-4, 1.5e-4};
 
-static const float rates[] = {0.0f, 0.0137f, 0.1919f, 0.25f, 0.4567f, 0.4913f, 0.73f};
+static const float rates[] = {0.0f, 0.0137f, 0.1919f, 0.25f, 0.4567f, 0.4913f, 0.73f, -0.0137f, -0.4913f, -0.73f};
 static const int factors[] = {2, 5, 16};
 /* input samples per run: with int16 input, the second integrator grows by
  * less than 2^31 * IN_LEN^2 / 2, the sum of R of it by R times that: far
  * below 2^63 */
 #define IN_LEN 4096
+
+/* input samples of the wrap-around check: at full scale (2^30 after the
+ * mixer) the second integrator passes 2^64 after about 2^17 samples */
+#define WRAP_LEN (1 << 20)
+#define WRAP_FACTOR 16
+#define WRAP_BOUND 1e-6
 
 #define PI_D 3.14159265358979323846
 
@@ -102,9 +115,10 @@ static int run(const pfdsp_test_cic_fns *f, int c, const void *in, complexf *out
 /* The reference of function c, see above, into ref[2 * (IN_LEN / factor)],
  * in units of the full scale (32767). mixed[] holds IN_LEN complex values. */
 static void reference(int c, const void *in, double *ref, double *mixed, int factor, float rate) {
-  /* the phase increment as the functions compute it: the float rate * 2^64
-   * in float, converted to an integer */
-  uint64_t freq = (uint64_t)(rate * ((float)(1ULL << 63) * 2));
+  /* the phase increment as the functions compute it: |rate| * 2^64 (exact
+   * in float), truncated, negated modulo 2^64 for a negative rate */
+  const float two_64 = (float)(1ULL << 63) * 2;
+  uint64_t freq = rate >= 0 ? (uint64_t)(rate * two_64) : (uint64_t)0 - (uint64_t)(-rate * two_64);
   uint64_t phase = 0;
   int outsize = IN_LEN / factor, hlen = 3 * factor - 2;
   double h[3 * 64];
@@ -141,6 +155,49 @@ static void reference(int c, const void *in, double *ref, double *mixed, int fac
     ref[2 * k] = si / ((double)factor * factor * factor * 32767.0);
     ref[2 * k + 1] = sq / ((double)factor * factor * factor * 32767.0);
   }
+}
+
+/* Function c on WRAP_LEN samples of a constant full-scale input at rate 0,
+ * in calls of IN_LEN samples: the mixer multiplies by i (cos at 0 is 32767,
+ * at pi/2 0), so from the third output on, when the CIC's impulse response
+ * is all inside the input, the output is i * x / 32767 for the input x.
+ * Returns the largest error, or -1 if init could not allocate. */
+static double wrap_error(const pfdsp_test_cic_fns *f, int c, complexf *out) {
+  static int16_t s16[2 * IN_LEN];
+  static uint8_t u8[2 * IN_LEN];
+  void *state = f->cicddc_init(WRAP_FACTOR);
+  const int outsize = IN_LEN / WRAP_FACTOR;
+  double xi, xq, err = 0.0;
+  if (!state) return -1.0;
+  /* s16: real samples; cs16 and cu8: (real, imaginary) pairs */
+  for (int k = 0; k < 2 * IN_LEN; k++) {
+    s16[k] = (int16_t)((k & 1) && c == C_CS16 ? -32767 : 32767);
+    u8[k] = (uint8_t)((k & 1) ? 0 : 255);
+  }
+  if (c == C_S16) {
+    xi = 32767.0;
+    xq = 0.0;
+  } else if (c == C_CS16) {
+    xi = 32767.0;
+    xq = -32767.0;
+  } else {
+    xi = 255 * 256.0 - 32614.0;
+    xq = -32614.0;
+  }
+  for (int call = 0; call < WRAP_LEN / IN_LEN; call++) {
+    if (c == C_CU8)
+      f->cicddc_cu8_c(state, u8, out, outsize, 0.0f);
+    else if (c == C_CS16)
+      f->cicddc_cs16_c(state, s16, out, outsize, 0.0f);
+    else
+      f->cicddc_s16_c(state, s16, out, outsize, 0.0f);
+    for (int k = call ? 0 : 2; k < outsize; k++) {
+      double di = (double)out[k].i + xq / 32767.0, dq = (double)out[k].q - xi / 32767.0;
+      err = pfdsp_test_max(err, sqrt(di * di + dq * dq));
+    }
+  }
+  f->cicddc_free(state);
+  return err;
 }
 
 int pfdsp_test_cic(const pfdsp_test_cic_fns *f, const char *variant) {
@@ -182,6 +239,16 @@ int pfdsp_test_cic(const pfdsp_test_cic_fns *f, const char *variant) {
     }
   }
   for (int c = 0; c < C_COUNT; c++) failures += pfdsp_test_error(variant, names[c], err[c], bounds[c]);
+  for (int c = 0; c < C_COUNT; c++) {
+    char what[64];
+    double e = wrap_error(f, c, out);
+    if (e < 0) {
+      nomem = 1;
+      goto done;
+    }
+    snprintf(what, sizeof what, "%s, wrapping around", names[c]);
+    failures += pfdsp_test_error(variant, what, e, WRAP_BOUND);
+  }
   for (int c = 0; c < C_COUNT; c++) {
     char what[64];
     snprintf(what, sizeof what, "%s: two calls == one", names[c]);
