@@ -398,7 +398,8 @@ the block length n in samples, complex samples for complex data; for the
 CIC decimators n counts input samples, and a call makes n/16 outputs.
 A function skips a size that breaks its length rule (`--list` prints the
 rules): the SSE loops hang unless n is a multiple of 4, and
-`shift_limited_unroll_inp_c` unless it is one of 128; the recursive
+`shift_limited_unroll_inp_c` unless it is one of 128 in older libraries
+(the benchmark keeps that rule); the recursive
 oscillators need 8, the generators 4.
 The `_sse_` loops run only where the library's
 `have_sse_shift_mixer_impl()` says they exist (SSE, or NEON through

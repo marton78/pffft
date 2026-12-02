@@ -48,9 +48,9 @@
  *
  * Length rules (from the loops): the addfast loops do n/4 blocks of 4 and
  * the recursive oscillators n/8 blocks of 8, ignoring the rest; the _sse_
- * loops count down by 4 to exactly 0 and hang otherwise, and
- * shift_limited_unroll_inp_c counts down by 128 likewise. The _sse_
- * functions are assert(0) stubs where have_sse_shift_mixer_impl() is 0. */
+ * loops count down by 4 to exactly 0 and hang otherwise; the limited
+ * unroll loops need a multiple of 4. The _sse_ functions are assert(0)
+ * stubs where have_sse_shift_mixer_impl() is 0. */
 
 /* The header declares have_sse_shift_mixer_impl() without a prototype, as
  * C++ code does; recent clang warns about that in C under -pedantic. */
@@ -184,7 +184,7 @@ static const mixer_info mixers[M_COUNT] = {
     {"shift_unroll_cc", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 8e-2},
     {"shift_unroll_inp_c", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 8e-2},
     {"shift_limited_unroll_cc", 4, 0, 0, PHASE_N, 128, 1, 1.5e-3, 0},
-    {"shift_limited_unroll_inp_c", 128, 0, 0, PHASE_N, 128, 1, 1.5e-3, 0},
+    {"shift_limited_unroll_inp_c", 4, 0, 0, PHASE_N, 128, 1, 1.5e-3, 0},
     {"shift_limited_unroll_A_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 1.5e-3, 0},
     {"shift_limited_unroll_B_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 1.5e-3, 0},
     {"shift_limited_unroll_C_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 1.5e-3, 0},
