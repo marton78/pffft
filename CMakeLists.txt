@@ -271,7 +271,7 @@ if (PFFFT_USE_TYPE_FLOAT)
   endif()
   pfdsp_simd_dispatch_apply(PFDSP)
   pfdsp_simd_dispatch_report()
-  target_link_libraries( PFDSP ${MATHLIB} )
+  target_link_libraries( PFDSP ${ASANLIB} ${MATHLIB} )
   target_include_directories(PFDSP
     PUBLIC
       $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
