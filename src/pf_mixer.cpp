@@ -27,7 +27,9 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
-
+#ifdef PFDSP_DISPATCH
+#include "pfdsp_dispatch_names.h" /* a copy of a build that dispatches at run time */
+#endif
 /* include own header first, to see missing includes */
 #include "pf_mixer.h"
 
@@ -43,8 +45,6 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define qof(complexf_input_p,i) (*(((float*)complexf_input_p)+2*(i)+1))
 
 #define USE_ALIGNED_ADDRESSES  0
-
-
 
 /*
   _____   _____ _____      __                  _   _
@@ -1142,3 +1142,7 @@ void shift_recursive_osc_sse_inp_c(complexf* in_out,
 
 #endif
 
+#ifdef PFDSP_DISPATCH
+#define PFDSP_DISPATCH_TABLE_MIXER 1
+#include "pfdsp_dispatch_names.h" /* this copy's table */
+#endif

@@ -15,8 +15,12 @@
 # do not dispatch: each slice builds as without.
 # These rules are those of the C code (pffft); _pffft_simd_dispatch_select()
 # applies them to C++ code too, with C++'s options (TARGET_CXX_ARCH,
-# TARGET_CXX_EXTRA), compiler and flags (CMAKE_CXX_FLAGS): the two languages
-# decide each on its own, as CC and CXX may be different compilers.
+# TARGET_CXX_EXTRA), compiler and flags (CMAKE_CXX_FLAGS): pfdsp's mixers and
+# carrier generators, which PFDSP then compiles twice, pf_mixer.cpp and
+# pf_carrier.cpp for the baseline, src/pfdsp_variant_x86v3_mixer.cpp and
+# src/pfdsp_variant_x86v3_carrier.cpp for the table's x86_64_v3. The two
+# languages decide each on its own, as CC and CXX may be different
+# compilers.
 #
 # provided:
 #   - function: pffft_simd_dispatch_sources(<out_front> <out_back>)  before add_library(PFFFT):
@@ -26,6 +30,10 @@
 #       the variants' flags and definitions; sets PFFFT_SIMD_VARIANT_COUNT and
 #       PFFFT_DISPATCH_IDS (the variants built)
 #   - function: pffft_simd_dispatch_report()                          after the backend report
+#   - functions: pfdsp_simd_dispatch_sources(<out_var>), pfdsp_simd_dispatch_apply(<target>),
+#       pfdsp_simd_dispatch_report(): the same for PFDSP (src/pfdsp_dispatch.h),
+#       by the rules of C++, with the table's x86_64_v3 only; apply sets
+#       PFDSP_SIMD_VARIANT_COUNT
 
 # a parent project's variable of the name wins (with CMake before 3.21, set()
 # of a new cache entry would hide it)
@@ -311,5 +319,61 @@ function(pffft_simd_dispatch_report)
         if (PFFFT_NO_FMA_HINT AND NOT PFFFT_DISPATCH_BASELINE_V3)
             message(STATUS "${PFFFT_NO_FMA_HINT}")
         endif()
+    endif()
+endfunction()
+
+# PFDSP: the variant above the baseline of the mixers and the carrier
+# generators (pf_cic.cpp has one copy), x86_64_v3 of the table with its
+# flags and requirements, if the C++ code dispatches; the variant's
+# sources after the baseline's (empty if it does not). pfdsp has no other
+# variant: the table's other lines are left out.
+function(pfdsp_simd_dispatch_sources out_var)
+    set(${out_var} "" PARENT_SCOPE)
+    _pffft_simd_read_table()
+    set(_ids "")
+    set(_others "")
+    foreach (_id IN LISTS _pffft_table)
+        if (_id STREQUAL "x86_64_v3")
+            list(APPEND _ids ${_id})
+        else()
+            list(APPEND _others "${_id}: pfdsp has x86_64_v3 only")
+        endif()
+    endforeach()
+    _pffft_simd_dispatch_select(CXX PFDSP "${_ids}")
+    set(PFDSP_DISPATCH_WHY "${PFDSP_DISPATCH_WHY}" PARENT_SCOPE)
+    if (NOT PFDSP_DISPATCH_IDS)
+        return()
+    endif()
+    set(${out_var} src/pfdsp_variant_x86v3_mixer.cpp src/pfdsp_variant_x86v3_carrier.cpp PARENT_SCOPE)
+    set(PFDSP_DISPATCH_FLAG "${PFDSP_DISPATCH_FLAGS_x86_64_v3}" PARENT_SCOPE)
+    set(PFDSP_DISPATCH_REQUIRES "${PFDSP_DISPATCH_REQUIRES_x86_64_v3}" PARENT_SCOPE)
+    set(PFDSP_DISPATCH_NOTES ${PFDSP_DISPATCH_NOTES} ${_others} PARENT_SCOPE)
+endfunction()
+
+function(pfdsp_simd_dispatch_apply target)
+    set(PFDSP_SIMD_VARIANT_COUNT 1 PARENT_SCOPE)
+    if (NOT PFDSP_DISPATCH_SOURCES)
+        return()
+    endif()
+    # COMPILE_FLAGS, not COMPILE_OPTIONS: CMake 3.10 knows only that one
+    set_property(SOURCE ${PFDSP_DISPATCH_SOURCES} APPEND_STRING PROPERTY COMPILE_FLAGS " ${PFDSP_DISPATCH_FLAG}")
+    # the copies rename the public functions with macros, and the
+    # dispatcher defines them: each needs a translation unit of its own
+    set_source_files_properties(${PFDSP_DISPATCH_SOURCES} src/pf_mixer.cpp src/pf_carrier.cpp
+        src/pfdsp_dispatch_mixer.cpp src/pfdsp_dispatch_carrier.cpp
+        PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    target_compile_definitions(${target} PRIVATE PFDSP_DISPATCH=1 PFDSP_VARIANT_X86V3=1
+                               "PFDSP_REQUIRES_X86V3=${PFDSP_DISPATCH_REQUIRES}")
+    set(PFDSP_SIMD_VARIANT_COUNT 2 PARENT_SCOPE)
+endfunction()
+
+function(pfdsp_simd_dispatch_report)
+    foreach (_note IN LISTS PFDSP_DISPATCH_NOTES)
+        message(STATUS "Runtime SIMD dispatch for PFDSP: left out ${_note}")
+    endforeach()
+    if (PFDSP_DISPATCH_SOURCES)
+        message(STATUS "Runtime SIMD dispatch for PFDSP: x86-64 + x86-64-v3 (mixer, carrier; x86-64-v3: ${PFDSP_DISPATCH_FLAG})")
+    else()
+        message(STATUS "Runtime SIMD dispatch for PFDSP: off (${PFDSP_DISPATCH_WHY})")
     endif()
 endfunction()

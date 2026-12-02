@@ -1,10 +1,110 @@
-/* The SIMD variants of pfdsp (pfdsp.h, pfdsp_dispatch.h): this build holds
-   one, the functions as it compiled them, named for the instruction set
-   that it targets. */
+/* The SIMD variants of pfdsp (pfdsp.h, pfdsp_dispatch.h): in a build that
+   dispatches at run time, "x86-64" and "x86-64-v3", and the choice between
+   them; in any other, one, the functions as it compiled them, named for
+   the instruction set that it targets. */
 #include "pfdsp.h"
 #include "pfdsp_dispatch.h"
 
 #include <stddef.h>
+
+#ifdef PFDSP_DISPATCH
+
+#include "pf_cpu_features.h"
+
+/* the variants built in, the baseline first; constant: initialised without
+   code at load time */
+static const struct pfdsp_variant pfdsp_variants[] = {
+    {"x86-64", &pfdsp_x86_64_mixer_table, &pfdsp_x86_64_carrier_table},
+#  ifdef PFDSP_VARIANT_X86V3
+    {"x86-64-v3", &pfdsp_x86_64_v3_mixer_table, &pfdsp_x86_64_v3_carrier_table},
+#  endif
+};
+#define PFDSP_VARIANT_COUNT ((int)(sizeof(pfdsp_variants) / sizeof(pfdsp_variants[0])))
+
+/* the CPU features that each variant needs (pf_cpu_features.h): those of
+   the line x86_64_v3 of src/variants/variants.cmake; each variant needs
+   those of the variants before it */
+static const unsigned pfdsp_required[] = {
+    0,
+#  ifdef PFDSP_VARIANT_X86V3
+    PFDSP_REQUIRES_X86V3,
+#  endif
+};
+
+/* the CPU features that each variant's flags enable (PF_X86_COMPILED,
+   PF_X86_COMPILED_OTHER), the baseline's those of this file */
+static const unsigned pfdsp_baseline_compiled[2] = {PF_X86_COMPILED, PF_X86_COMPILED_OTHER};
+static const unsigned *const pfdsp_compiled[] = {
+    pfdsp_baseline_compiled,
+#  ifdef PFDSP_VARIANT_X86V3
+    pfdsp_x86_64_v3_compiled,
+#  endif
+};
+
+/* whether a CPU with the features runs variant i (0, 1, ...): it has what
+   the variant needs, and the variant's flags enable nothing beyond that and
+   the baseline's flags (a line of the table whose flags enable more than
+   its requirements never runs, as in pffft) */
+static int pfdsp_runs(int i, unsigned features) {
+  return !(pfdsp_required[i] & ~features) &&
+         !(pfdsp_compiled[i][0] & ~(pfdsp_required[i] | pfdsp_compiled[0][0])) &&
+         !(pfdsp_compiled[i][1] & ~pfdsp_compiled[0][1]);
+}
+
+/* the best variant this CPU runs (1, 2, ...) */
+static int pfdsp_detect(void) {
+  unsigned features = 0;
+  int k = PFDSP_VARIANT_COUNT;
+#  if defined(PF_X86_CPUID)
+  features = pf_x86_features();
+#  endif
+  while (k > 1 && !pfdsp_runs(k - 1, features)) k--;
+  return k;
+}
+
+/* The best variant, found once per process where atomics allow it: the
+   number is all that threads share, so a thread that finds it first
+   stores it, and one that finds it at the same time stores the same
+   number. No C++ runtime: no function-local static, no std::atomic. */
+#  if defined(__GNUC__) || defined(__clang__)
+static int pfdsp_best_k; /* 0: not found yet */
+static int pfdsp_best(void) {
+  int k = __atomic_load_n(&pfdsp_best_k, __ATOMIC_ACQUIRE);
+  if (!k) {
+    k = pfdsp_detect();
+    __atomic_store_n(&pfdsp_best_k, k, __ATOMIC_RELEASE);
+  }
+  return k;
+}
+#  elif defined(_MSC_VER)
+#    include <intrin.h>
+static volatile long pfdsp_best_k; /* 0: not found yet */
+static int pfdsp_best(void) {
+  long k = pfdsp_best_k; /* an aligned long is read whole: no lock on every call */
+  if (!k) {
+    k = pfdsp_detect();
+    _InterlockedExchange(&pfdsp_best_k, k);
+  }
+  return (int)k;
+}
+#  else
+static int pfdsp_best(void) { return pfdsp_detect(); }
+#  endif
+
+const struct pfdsp_variant *pfdsp_dispatch_variant(void) { return &pfdsp_variants[pfdsp_best() - 1]; }
+
+/* a CPU that runs a variant runs those before it */
+const struct pfdsp_variant *pfdsp_variant_table(int k) {
+  return k >= 1 && k <= pfdsp_best() ? &pfdsp_variants[k - 1] : NULL;
+}
+
+const char *pfdsp_variant_name(int k) {
+  return k >= 1 && k <= PFDSP_VARIANT_COUNT ? pfdsp_variants[k - 1].name : NULL;
+}
+
+const char *pfdsp_default_variant(void) { return pfdsp_variants[pfdsp_best() - 1].name; }
+
+#else /* one variant */
 
 #include "simd/pf_fma_x86.h" /* PFFFT_X86_HAVE_FMA */
 
@@ -44,3 +144,5 @@ const char *pfdsp_variant_name(int k) {
 }
 
 const char *pfdsp_default_variant(void) { return pfdsp_variants[0].name; }
+
+#endif

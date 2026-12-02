@@ -28,13 +28,13 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
-
+#ifdef PFDSP_DISPATCH
+#include "pfdsp_dispatch_names.h" /* a copy of a build that dispatches at run time */
+#endif
 /* include own header first, to see missing includes */
 #include "pf_carrier.h"
-
 #include <limits.h>
 #include <assert.h>
-
 
 void generate_dc_f(float* output, int size)
 {
@@ -283,3 +283,7 @@ void generate_dc_pos_neg_fs2_s16(short* output, int size)
 }
 
 
+#ifdef PFDSP_DISPATCH
+#define PFDSP_DISPATCH_TABLE_CARRIER 1
+#include "pfdsp_dispatch_names.h" /* this copy's table */
+#endif
