@@ -254,14 +254,17 @@ if (PFFFT_DISPATCH_IDS AND PFFFT_USE_TYPE_DOUBLE AND NOT BUILD_SHARED_LIBS
                  HINTS "${_cc_dir}" "${_cc_dir}/../../../../../Llvm/x64/bin" "$ENV{VCINSTALLDIR}Tools/Llvm/x64/bin")
     set(_objdump "${PFFFT_LLVM_OBJDUMP}")
   endif()
+  # multi-config: ctest -C picks the configuration, and add_test() limits
+  # the test to the optimised ones (a test property cannot)
+  set(_avx_moves_configs "")
+  if (CMAKE_CONFIGURATION_TYPES)
+    set(_avx_moves_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
+  endif()
   foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
-    add_test(NAME check_avx_moves_${_id}
+    add_test(NAME check_avx_moves_${_id} ${_avx_moves_configs}
       COMMAND ${CMAKE_COMMAND} "-DOBJDUMP=${_objdump}" "-DLIB=$<TARGET_FILE:PFFFT>" -DMEMBER=${_id}_f64
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_avx_moves.cmake"
     )
-    if (CMAKE_CONFIGURATION_TYPES) # multi-config: ctest -C picks the configuration
-      set_tests_properties(check_avx_moves_${_id} PROPERTIES CONFIGURATIONS "Release;RelWithDebInfo;MinSizeRel")
-    endif()
     set_tests_properties(check_avx_moves_${_id} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
   endforeach()
 endif()
@@ -382,6 +385,67 @@ if (PFFFT_USE_TYPE_FLOAT)
   )
 endif()
 
+if (TARGET PFDSP)
+  # pfdsp's mixers, carrier generators and CIC down-converters against
+  # references, static or shared (PFDSP_STATIC_DEFINE comes from PFDSP),
+  # every SIMD variant through its tables (src/pfdsp_dispatch.h)
+  add_executable(test_pfdsp test_pfdsp.c test_pfdsp.h test_pfdsp_mixer.c test_pfdsp_carrier.c test_pfdsp_cic.c)
+  target_include_directories(test_pfdsp PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
+  target_activate_c_compiler_warnings(test_pfdsp)
+  if (PFFFT_USE_DEBUG_ASAN)
+    target_compile_options(test_pfdsp PRIVATE "-fsanitize=address")
+  endif()
+  target_link_libraries(test_pfdsp PFDSP ${ASANLIB} ${MATHLIB})
+
+  add_test(NAME test_pfdsp
+    COMMAND test_pfdsp
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+
+  # the x86-64-v3 objects of pfdsp in a build that dispatches at run time:
+  # no weak or COMDAT definition (check_pfdsp_variant_comdat.cmake), in the
+  # static library; optimised builds only (unoptimised code may keep inline
+  # functions out of line, which is expected there), not with link-time
+  # optimisation (the objects hold no machine code then), and not with the
+  # address sanitizer (it adds COMDATs of its own)
+  get_target_property(_pfdsp_ipo PFDSP INTERPROCEDURAL_OPTIMIZATION)
+  if (PFDSP_DISPATCH_SOURCES AND NOT BUILD_SHARED_LIBS
+      AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pfdsp_ipo
+      AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}" MATCHES "-flto|/GL"
+      AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "sanitize=address"
+      AND NOT ("${CMAKE_BUILD_TYPE}" MATCHES "^(Debug|)$" AND NOT CMAKE_CONFIGURATION_TYPES))
+    if (WIN32 OR CYGWIN)
+      # COFF: objdump -t; MSVC and clang-cl: the LLVM one, as check_avx_moves
+      set(_pfdsp_format COFF)
+      set(_pfdsp_tool "${CMAKE_OBJDUMP}")
+      if (NOT _pfdsp_tool OR MSVC)
+        get_filename_component(_cxx_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        find_program(PFFFT_LLVM_OBJDUMP NAMES llvm-objdump
+                     HINTS "${_cxx_dir}" "${_cxx_dir}/../../../../../Llvm/x64/bin" "$ENV{VCINSTALLDIR}Tools/Llvm/x64/bin")
+        set(_pfdsp_tool "${PFFFT_LLVM_OBJDUMP}")
+      endif()
+    elseif (APPLE)
+      set(_pfdsp_format MACHO)
+      set(_pfdsp_tool "${CMAKE_NM}")
+    else()
+      set(_pfdsp_format ELF)
+      set(_pfdsp_tool "${CMAKE_NM}")
+    endif()
+    # multi-config: ctest -C picks the configuration, and add_test() limits
+    # the test to the optimised ones (a test property cannot)
+    set(_pfdsp_configs "")
+    if (CMAKE_CONFIGURATION_TYPES)
+      set(_pfdsp_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
+    endif()
+    add_test(NAME check_pfdsp_variant_comdat ${_pfdsp_configs}
+      COMMAND ${CMAKE_COMMAND} "-DTOOL=${_pfdsp_tool}" -DFORMAT=${_pfdsp_format} "-DLIB=$<TARGET_FILE:PFDSP>"
+              -DMEMBERS=pfdsp_variant_x86v3_mixer,pfdsp_variant_x86v3_carrier
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/check_pfdsp_variant_comdat.cmake"
+    )
+    set_tests_properties(check_pfdsp_variant_comdat PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
+  endif()
+endif()
+
 if (PFFFT_BUILD_BENCHMARKS)
   # Smoke tests of the FFT benchmark: every engine that is built in checks its
   # result and is timed briefly, at powers of two and at another size. One
@@ -397,4 +461,13 @@ if (PFFFT_BUILD_BENCHMARKS)
     COMMAND bench_fft --sizes 64,96 --rounds 10 --fftw-measure-max 0 --csv -
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
+
+  # bench_pfdsp needs pfdsp as a shared library, and a system where
+  # platform.c loads one: every function once, briefly
+  if (PFFFT_USE_TYPE_FLOAT AND BUILD_SHARED_LIBS AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux|Android"))
+    add_test(NAME bench_pfdsp_smoke
+      COMMAND bench_pfdsp --lib this=$<TARGET_FILE:PFDSP> --sizes 128 --rounds 10 --case-seconds 0 --csv -
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+  endif()
 endif()

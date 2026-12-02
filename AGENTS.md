@@ -40,6 +40,7 @@ ctest -R test_pffft_float
 ctest -R test_pffft_double
 ctest -R test_pfconv_lens_symetric
 ctest -R test_pf_conv                  # the kernels of bench_pf_conv_float
+ctest -R test_pfdsp                    # pfdsp's mixers, carriers and CIC against references
 
 # Run specific test executable directly (after build)
 ./test_fft_factors
@@ -50,6 +51,7 @@ ctest -R test_pf_conv                  # the kernels of bench_pf_conv_float
 # Run the FFT benchmark (see benchmarks/README.md)
 ctest -R bench_fft                                      # its smoke tests
 ./benchmarks/bench_fft --sizes 1024,1152 --prec f32     # pffft against the other libraries
+./benchmarks/bench_pfdsp --lib a=PATH/libpfdsp.so          # pfdsp's hot loops in shared libraries
 ./benchmarks/bench_pf_mixer_float
 ./benchmarks/bench_pf_conv_float
 
@@ -174,15 +176,52 @@ addresses: check a change to `pffft.c`, `pffft_double.c` or
 must keep its line count where `__LINE__` reaches code (the asserts of
 `validate_*`).
 
+PFDSP dispatches its mixers and carrier generators the same way, by the C++
+settings (`TARGET_CXX_ARCH`, `TARGET_CXX_EXTRA`, `CMAKE_CXX_FLAGS`): variants
+`x86-64` (`pf_mixer.cpp`, `pf_carrier.cpp` themselves) and `x86-64-v3`
+(`src/pfdsp_variant_x86v3_*.cpp`, which include them; the flags and the
+requirements of the table's line x86_64_v3, `PFDSP_REQUIRES_X86V3`; the
+table's other lines are left out), each with names of
+its own (`src/pfdsp_dispatch_names.h`) and a table; the public functions and
+the choice are in `src/pfdsp_dispatch*.{h,cpp}`. `pf_cic.cpp` has one copy.
+A function added to `pf_mixer.cpp` or `pf_carrier.cpp` goes into the
+X-macro list of `pfdsp_dispatch_mixer.h` or `pfdsp_dispatch_carrier.h` and
+into `pfdsp_dispatch_names.h`. In builds without dispatch the
+`#ifdef PFDSP_DISPATCH` lines of `pf_mixer.cpp` and `pf_carrier.cpp` are
+preprocessed away, so those files compile as before the dispatch existed;
+the X-macro lists still build the one variant's table
+(`pfdsp_dispatch_mixer.cpp`, `pfdsp_dispatch_carrier.cpp`).
+
 - **Measuring a dispatch build:** give its label `-DTARGET_C_ARCH=none` (the
   local target pins `native`) and force a variant with `--tune X=variant=K`
   (`bench_fft` refuses a variant the library cannot run); the `simd` column
   of the CSVs says what each setup ran. The ubuntu-26.04 runners' gcc targets
   AVX2 by default: give every label `-march=x86-64 -mtune=generic` there.
+- **Measuring pfdsp:** `compare.py --bench mixers` (benchmarks/README.md,
+  "bench_pfdsp"). The local target pins `TARGET_CXX_ARCH` too, so a dispatch
+  or default build needs `A=-DTARGET_CXX_ARCH=none` (likewise B); with MSVC
+  `TARGET_CXX_ARCH` goes to `/arch:` unchanged, so x86-64-v3 is `AVX2` there,
+  not `x86-64-v3`. A pfdsp variant cannot be forced: `simd` says which one
+  ran. Cost: the dispatch build against master at x86-64-v3; gain: against
+  master's default build. On the ubuntu-26.04 runners spell out
+  `-DCMAKE_CXX_FLAGS=-march=x86-64 -mtune=generic` too.
 - **The tests** run once per variant (`--variant=K`, skipped where the CPU cannot
   run it); `test_pffft_align16` checks buffers aligned to 16 bytes, and
   `check_avx_moves_<id>` that a variant's double precision has no aligned
   32-byte moves.
+  `test_pfdsp` runs every pfdsp variant the CPU can run in one process
+  (through `pfdsp_variant_table(k)`): the mixers against
+  double-precision references, the carrier generators bit for bit; CIC runs
+  once, against a double-precision reference. `--expect-count=N
+  --expect-default=NAME` fail it unless the library has N variants and this
+  CPU gets NAME (CI checks the choice so).
+- **No weak or COMDAT symbols in pfdsp's x86-64-v3 objects**
+  (`check_pfdsp_variant_comdat`): an inline function of C++ or of a header
+  that the compiler leaves out of line is such a symbol; compiled with AVX2
+  in the variant, the linker may keep that copy for the baseline's callers
+  too, which then fault on a CPU without AVX2. The check reads the static
+  library's symbols (nm, objdump) and is registered only in static,
+  optimised dispatch builds without LTO or ASan, so a Debug build has none.
 - **Code shared by the copies:** `pffft_common.c` calls only hidden functions
   (on ELF a call to an exported one adds a PLT entry, which moves all the
   code), and between copies only pointers and scalars pass.

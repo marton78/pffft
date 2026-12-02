@@ -4,6 +4,7 @@
     python3 benchmarks/compare.py REV_A REV_B [--target T] [--sizes LIST] [--prec LIST]
                              [--xform LIST] [--launches 3] [--trials 2] [--fftw] [--loss 2]
                              [--cmake A|B|*=ARGS ...] [--tune A|B|*=SPEC ...] [-o FILE]
+    python3 benchmarks/compare.py REV_A REV_B --bench mixers [--funcs LIST] [--sizes LIST] ...
     python3 benchmarks/compare.py --report FILE [--loss 2]
 
 A revision is anything git rev-parse understands, or '.' for the working tree.
@@ -30,6 +31,10 @@ variant 2, and bench_fft refuses to start if B's library cannot run it on
 this CPU. Two tunings of one build load the same library file. The report
 says which SIMD variant each side ran per precision (bench_fft's simd
 column) and warns if a side ran another variant than it was forced to.
+--bench mixers compares pfdsp instead (the mixers, carrier generators and
+CIC decimators): bench_pfdsp times the two revisions' libpfdsp, a table per
+function, per call; --funcs picks functions, --sizes the block lengths.
+--fftw, --tune, --prec and --xform are for the FFT only.
 """
 from __future__ import annotations
 
@@ -47,6 +52,12 @@ import targets
 # the odd parts 3, 5, 15, 9 (the radix-3 ido == 3 path), 45, 75, 125, 375 and
 # 3125 (five radix-5 passes)
 DEFAULT_SIZES = "pow2,96,160,480,1152,1440,2400,4000,15360,48000,100000"
+# block lengths of --bench mixers: in L1 and L2, and 1048576 for the outer
+# caches (it still fits a large L2 or L3)
+MIXER_SIZES = "64,256,1024,8192,1048576"
+
+FFT_ENGINES = ["pffft@A", "pffft@B"]
+MIXER_ENGINES = ["pfdsp@A", "pfdsp@B"]
 
 
 def main() -> None:
@@ -62,7 +73,11 @@ def main() -> None:
     ap.add_argument("--loss", type=float, default=2.0, metavar="PCT",
                     help="list the cases where B is slower by PCT %% or more, under the tables (default: 2)")
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
-    ap.add_argument("--sizes", default=DEFAULT_SIZES, help=f"bench_fft --sizes (default: {DEFAULT_SIZES})")
+    ap.add_argument("--bench", choices=("fft", "mixers"), default="fft",
+                    help="fft: pffft with bench_fft (default); mixers: pfdsp with bench_pfdsp")
+    ap.add_argument("--sizes", help=f"bench_fft --sizes (default: {DEFAULT_SIZES}); with --bench mixers "
+                                    f"bench_pfdsp --sizes (default: {MIXER_SIZES})")
+    ap.add_argument("--funcs", help="with --bench mixers: bench_pfdsp --funcs, the functions to time (default: all)")
     ap.add_argument("--prec", help="f32, f64 or f32,f64 (default: all built)")
     ap.add_argument("--xform", help="real, cplx or real,cplx (default: both)")
     ap.add_argument("--launches", type=int, default=3, help="separate runs of bench_fft (default: 3)")
@@ -75,6 +90,14 @@ def main() -> None:
         return
     if not args.rev_b:
         ap.error("give two revisions, or --report FILE")
+    mixers = args.bench == "mixers"
+    if mixers:
+        fft_only = [f"--{o}" for o in ("fftw", "tune", "prec", "xform") if getattr(args, o)]
+        if fft_only:
+            ap.error(f"{', '.join(fft_only)}: for the FFT only, not with --bench mixers")
+    elif args.funcs:
+        ap.error("--funcs: only with --bench mixers")
+    sizes = args.sizes or (MIXER_SIZES if mixers else DEFAULT_SIZES)
     try:  # before anything is built
         cmake = targets.cmake_options(args.cmake, ["A", "B"])
         tune = targets.tune_options(args.tune, ["A", "B"])
@@ -87,17 +110,26 @@ def main() -> None:
 
     target = targets.make_target(args.target)
     (commit_a, src_a), (commit_b, src_b) = targets.export_rev(args.rev_a), targets.export_rev(args.rev_b)
-    harness = target.build_harness(targets.REPO, fftw=args.fftw)
-    libs = {"A": target.build_lib(src_a, "A", cmake["A"], targets.variant_name(cmake["A"])),
-            "B": target.build_lib(src_b, "B", cmake["B"], targets.variant_name(cmake["B"]))}
+    if mixers:
+        harness = target.build_harness(targets.REPO, cmake_target="bench_pfdsp")
+        lib_kind = {"cmake_target": "PFDSP", "names": targets.PFDSP_LIB_NAMES}
+    else:
+        harness = target.build_harness(targets.REPO, fftw=args.fftw)
+        lib_kind = {}
+    libs = {"A": target.build_lib(src_a, "A", cmake["A"], targets.variant_name(cmake["A"]), **lib_kind),
+            "B": target.build_lib(src_b, "B", cmake["B"], targets.variant_name(cmake["B"]), **lib_kind)}
     if libs["B"] == libs["A"] and tune["A"] == tune["B"]:
         # a copy, so that the process loads the code twice, as for two revisions;
         # two tunings of one build load the same file, so that they run the same code
         libs["B"] = libs["A"].with_name("copy-" + libs["A"].name)
         shutil.copy2(libs["A"], libs["B"])
 
-    engines = ["pffft@A", "pffft@B"] + (["fftw-meas"] if args.fftw else [])
-    bench_args = ["--sizes", args.sizes, "--trials", str(args.trials), "--engines", ",".join(engines)]
+    if mixers:
+        engines = MIXER_ENGINES
+        bench_args = ["--sizes", sizes, "--trials", str(args.trials)] + (["--funcs", args.funcs] if args.funcs else [])
+    else:
+        engines = FFT_ENGINES + (["fftw-meas"] if args.fftw else [])
+        bench_args = ["--sizes", sizes, "--trials", str(args.trials), "--engines", ",".join(engines)]
     for label in "AB":
         if tune[label]:
             bench_args += ["--tune", f"{label}={tune[label]}"]
@@ -126,35 +158,40 @@ def main() -> None:
     if commit_a == commit_b and cmake["A"] == cmake["B"] and tune["A"] == tune["B"]:
         print("A and B are the same code: the differences show the noise floor")
     print(f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}")
-    print(simd_lines(meta, rows), end="")
-    print(f"pffft_transform_ordered, B vs A: median and range over {args.launches} launches "
-          f"x {args.trials} trials; positive: B is faster\n")
-    print(compare_tables(rows, engines, args.loss), end="")
+    print(simd_lines(meta, rows, engines[:2]), end="")
+    print(f"{'pfdsp' if mixers else 'pffft_transform_ordered'}, B vs A: median and range over {args.launches} "
+          f"launches x {args.trials} trials; positive: B is faster\n")
+    print(compare_tables(rows, engines, args.loss, per="call" if mixers else "transform"), end="")
 
 
 def saved_report(path: Path, loss: float) -> str:
     """The header and tables of a CSV that compare.py -o saved."""
     meta, rows = results.read_csv(path)
     present = list(dict.fromkeys(r["engine"] for r in rows))
-    if "pffft@A" not in present or "pffft@B" not in present:
+    # bench_pfdsp's CSV says so in its header; the engines tell files without the line
+    mixers = meta.get("bench") == "pfdsp" or all(e in present for e in MIXER_ENGINES)
+    pair = MIXER_ENGINES if mixers else FFT_ENGINES
+    if not all(e in present for e in pair):
         raise targets.Error(f"{path}: not a CSV of compare.py (engines {', '.join(present)}); "
                             "compare_many.py --report reads those of compare_many.py")
-    engines = ["pffft@A", "pffft@B"] + [e for e in present if e not in ("pffft@A", "pffft@B")]
+    engines = pair + [e for e in present if e not in pair]
     trials = meta.get("trials", "?")
     launches = meta.get("launches", "?")
     cmake = f", CMake: {meta['cmake']}" if meta.get("cmake") else ""
     tune = {label: f", tune {meta[f'tune {label}']}" if meta.get(f"tune {label}") else "" for label in "AB"}
     head = [f"A = {meta.get('A', '?')}{tune['A']}", f"B = {meta.get('B', '?')}{tune['B']}{cmake}",
             f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}",
-            simd_lines(meta, rows) + f"pffft_transform_ordered, B vs A: median and range over {trials} trials "
-            f"({launches} launches); positive: B is faster", ""]
-    return "\n".join(head) + "\n" + compare_tables(rows, engines, loss)
+            simd_lines(meta, rows, pair) + f"{'pfdsp' if mixers else 'pffft_transform_ordered'}, B vs A: median "
+            f"and range over {trials} trials ({launches} launches); positive: B is faster", ""]
+    return "\n".join(head) + "\n" + compare_tables(rows, engines, loss, per="call" if mixers else "transform")
 
 
-def simd_lines(meta, rows) -> str:
-    """What SIMD variant A and B ran, then the warnings (results.simd_summary),
-    a line each; '' for files from before the simd column."""
-    lines, warnings = results.simd_summary(meta, rows, engines=["pffft@A", "pffft@B"])
+def simd_lines(meta, rows, engines=FFT_ENGINES) -> str:
+    """What SIMD variant A and B (engines) ran, then the warnings
+    (results.simd_summary), a line each; '' for files from before the simd
+    column, and for libraries that do not say (pfdsp before its runtime
+    dispatch)."""
+    lines, warnings = results.simd_summary(meta, rows, engines=engines)
     return "".join(f"{line}\n" for line in lines + [f"WARNING: {w}" for w in warnings])
 
 
@@ -162,12 +199,13 @@ def signed(x) -> str:
     return "-" if x is None else f"{x:+.2f}" if abs(x) < 100 else f"{x:+.1f}"
 
 
-def compare_tables(rows, engines, loss: float = 2.0) -> str:
-    """One table per (precision, transform kind): cost of A and B, B vs A
-    with its range, B-A (the difference of the medians per transform) and,
-    where counted, the difference in instructions; then the cases where B
-    is slower by loss percent or more. Cycles where A and B have them in
-    every trial, else nanoseconds."""
+def compare_tables(rows, engines, loss: float = 2.0, per: str = "transform") -> str:
+    """One table per (precision, transform kind), or per function of
+    bench_pfdsp: cost of A and B, B vs A with its range, B-A (the difference
+    of the medians per transform, or per call: per) and, where counted, the
+    difference in instructions; then the cases where B is slower by loss
+    percent or more. Cycles where A and B have them in every trial, else
+    nanoseconds."""
     cases = {f: results.by_case(rows, f) for f in ("cycles", "ns", "instructions")}
     blocks, notes, losses = [], set(), []
     for prec, xform in dict.fromkeys((r["prec"], r["xform"]) for r in rows):
@@ -196,7 +234,7 @@ def compare_tables(rows, engines, loss: float = 2.0) -> str:
             mark = ("" if results.is_pow2(n) else "*") + ("" if field == unit else " ns")
             notes.update(mark.split())
             body.append([f"{n}{mark}"] + cells + ([signed(instr)] if counted else []) + ref)
-        title = f"{prec} {xform}: {results.UNITS[unit]}, fastest batch"
+        title = f"{prec} {xform}: {results.UNITS[unit].replace('per transform', f'per {per}')}, fastest batch"
         header = ["n", "A", "B", "B vs A", "range", "B-A"] + (["instr B-A"] if counted else []) + engines[2:]
         blocks.append(results.table(title, header, body))
     texts = {"*": "* not a power of two", "ns": "ns: in nanoseconds, as cycles were not counted in every trial"}
@@ -204,7 +242,7 @@ def compare_tables(rows, engines, loss: float = 2.0) -> str:
     out += f"\nlosses: B slower by {loss:g}% or more (median over trials)"
     if not losses:
         return out + ": none\n"
-    out += (", with the range, B-A per transform"
+    out += (f", with the range, B-A per {per}"
             + (" and in instructions" if any(x[-1] is not None for x in losses) else "") + "\n")
     for prec, xform, n, field, diff, lo, hi, delta, instr in losses:
         out += (f"  {prec} {xform} {n}: {diff:+.2f}% ({lo:+.2f} .. {hi:+.2f}), {signed(delta)} {field}"

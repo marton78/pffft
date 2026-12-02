@@ -1,4 +1,5 @@
-"""Build bench_fft and pffft shared libraries for a machine, and run them there.
+"""Build bench_fft (or bench_pfdsp) and pffft (or pfdsp) shared libraries for a
+machine, and run them there.
 
 A target is a machine that runs bench_fft: this computer (LocalTarget), this
 Mac running x86-64 code under Rosetta (RosettaTarget, for results only), an
@@ -8,10 +9,13 @@ built on this computer, in <repo>/build_bench_cache/ (ignored by git):
     src/<commit>/                    a revision, exported with git archive
     <target>/harness-worktree/       bench_fft from the working tree
     <target>/harness-fftw-worktree/  the same, with FFTW (fftw=True)
+    <target>/harness-bench_pfdsp-worktree/  bench_pfdsp from the working tree
     <target>/lib-<commit>/           pffft of a revision as a shared library
     <target>/lib-worktree/           the same, from the working tree
     <target>/lib-split-<commit>/     the same, splitting every array of more
                                      than 1 KiB (accuracy.py)
+    <target>/lib-pfdsp-<commit>/     pfdsp (the mixers) of a revision as a
+                                     shared library
     fftw-<target>/                   FFTW built by build_fftw.py for the target
 
 A revision's export and build are kept by commit hash; the working tree ('.')
@@ -48,14 +52,17 @@ REPO = Path(__file__).resolve().parent.parent
 CACHE = REPO / "build_bench_cache"
 
 # Both revisions of a comparison, and the harness, get the same flags. The
-# architecture is pinned to pffft's default (the toolchain's own target) so
-# that a revision with another default cannot differ from the others.
-COMMON_ARGS = ["-DCMAKE_BUILD_TYPE=Release", "-DTARGET_C_ARCH=none"]
+# architecture is pinned to pffft's default (the toolchain's own target), for
+# the C code (pffft) and the C++ code (pfdsp) alike, so that a revision with
+# another default cannot differ from the others.
+COMMON_ARGS = ["-DCMAKE_BUILD_TYPE=Release", "-DTARGET_C_ARCH=none", "-DTARGET_CXX_ARCH=none"]
 HARNESS_ARGS = COMMON_ARGS + ["-DPFFFT_BUILD_BENCHMARKS=ON", "-DPFFFT_BUILD_TESTS=OFF",
                               "-DPFFFT_BUILD_EXAMPLES=OFF", "-DPFFFT_USE_BENCH_FFTW=OFF"]
 LIB_ARGS = COMMON_ARGS + ["-DBUILD_SHARED_LIBS=ON", "-DPFFFT_BUILD_BENCHMARKS=OFF",
                           "-DPFFFT_BUILD_TESTS=OFF", "-DPFFFT_BUILD_EXAMPLES=OFF"]
+# the file of a library target as the generators name it
 LIB_NAMES = ("libpffft.dylib", "libpffft.so", "pffft.dll", "libpffft.dll")
+PFDSP_LIB_NAMES = ("libpfdsp.dylib", "libpfdsp.so", "pfdsp.dll", "libpfdsp.dll")
 
 
 class Error(Exception):
@@ -79,10 +86,13 @@ class Target:
         host, configure_args (SIMD flags)."""
         raise NotImplementedError
 
-    def build_harness(self, src: Path, cmake_args=(), fftw: bool = False) -> object:
-        """Build bench_fft from source tree src for this target, incrementally.
-        With fftw, build FFTW for the target first and link it. Returns what
-        run() needs to start it: here the file on this computer."""
+    def build_harness(self, src: Path, cmake_args=(), fftw: bool = False, *,
+                      cmake_target: str = "bench_fft") -> object:
+        """Build bench_fft (or the benchmark program cmake_target, e.g.
+        bench_pfdsp, in a build directory of its own) from source tree src for
+        this target, incrementally. With fftw, build FFTW for the target first
+        and link it. Returns what run() needs to start it: here the file on
+        this computer."""
         args = HARNESS_ARGS + self.cmake_args + list(cmake_args)
         variant = variant_name(list(cmake_args))  # e.g. another compiler: a build directory of its own
         if fftw:
@@ -92,22 +102,27 @@ class Target:
                 fargs["cmake_args"] = list(cmake_args)
             prefix = build_fftw.build(CACHE / "-".join(x for x in (f"fftw-{self.name}", variant) if x), **fargs)
             args += [f"-DFFTW3_ROOT={prefix}", "-DPFFFT_USE_BENCH_FFTW=ON"]
-        kind = "-".join(x for x in ("harness-fftw" if fftw else "harness", variant) if x)
+        harness = "harness-fftw" if fftw else "harness"
+        program = "" if cmake_target == "bench_fft" else cmake_target
+        kind = "-".join(x for x in (harness, program, variant) if x)
         build = build_dir(self.name, kind, src)
-        cmake_build(src, build, args, "bench_fft")
-        return find_file(build, ("bench_fft", "bench_fft.exe"))
+        cmake_build(src, build, args, cmake_target)
+        return find_file(build, (cmake_target, cmake_target + ".exe"))
 
-    def build_lib(self, src: Path, label: str, cmake_args=(), variant: str = "") -> Path:
-        """Build pffft from source tree src as a shared library for this target,
-        with that tree's own CMake; return the library file on this computer.
-        label is a short name, unique within one run and safe in file names: a
-        remote target can use it to name the copy on the device. A variant
-        (e.g. "split") is built with cmake_args added, in a directory of its
-        own."""
-        build = build_dir(self.name, f"lib{'-' + variant if variant else ''}", src)
+    def build_lib(self, src: Path, label: str, cmake_args=(), variant: str = "", *,
+                  cmake_target: str = "PFFFT", names=LIB_NAMES) -> Path:
+        """Build pffft (or the library target cmake_target, e.g. PFDSP, whose
+        file is one of names, in a build directory of its own) from source
+        tree src as a shared library for this target, with that tree's own
+        CMake; return the library file on this computer. label is a short
+        name, unique within one run and safe in file names: a remote target
+        can use it to name the copy on the device. A variant (e.g. "split")
+        is built with cmake_args added, in a directory of its own."""
+        library = "" if cmake_target == "PFFFT" else cmake_target.lower()
+        build = build_dir(self.name, "-".join(x for x in ("lib", library, variant) if x), src)
         try:
-            cmake_build(src, build, LIB_ARGS + self.cmake_args + list(cmake_args), "PFFFT")
-            return find_file(build, LIB_NAMES)
+            cmake_build(src, build, LIB_ARGS + self.cmake_args + list(cmake_args), cmake_target)
+            return find_file(build, names)
         except Error as e:
             if src == REPO:
                 raise
@@ -280,7 +295,8 @@ class LocalTarget(Target):
 
     def __init__(self):
         self.arch = local_arch()
-        self.cmake_args = [f"-DTARGET_C_ARCH={self.arch}"]  # after COMMON_ARGS: wins
+        # after COMMON_ARGS: wins
+        self.cmake_args = [f"-DTARGET_C_ARCH={self.arch}", f"-DTARGET_CXX_ARCH={self.arch}"]
 
     def fftw_build_args(self):
         import build_fftw
@@ -307,7 +323,7 @@ class RosettaTarget(Target):
         self.name = f"rosetta-{arch}"
         self.cmake_args = ["-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_SYSTEM_NAME=Darwin",
                            "-DCMAKE_SYSTEM_PROCESSOR=x86_64",  # older revisions enable SSE only if it is set
-                           f"-DTARGET_C_ARCH={arch}"]
+                           f"-DTARGET_C_ARCH={arch}", f"-DTARGET_CXX_ARCH={arch}"]
 
     def fftw_build_args(self):
         raise Error("no FFTW for the rosetta target")

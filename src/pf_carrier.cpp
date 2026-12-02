@@ -28,16 +28,14 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
-
+#ifdef PFDSP_DISPATCH
+#include "pfdsp_dispatch_names.h" /* a copy of a build that dispatches at run time */
+#endif
 /* include own header first, to see missing includes */
 #include "pf_carrier.h"
-#include "fmv.h"
-
 #include <limits.h>
 #include <assert.h>
 
-
-PF_TARGET_CLONES
 void generate_dc_f(float* output, int size)
 {
     for(int i=0;i<2*size;)
@@ -48,7 +46,6 @@ void generate_dc_f(float* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_dc_s16(short* output, int size)
 {
     for(int i=0;i<2*size;)
@@ -59,7 +56,6 @@ void generate_dc_s16(short* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_pos_fs4_f(float* output, int size)
 {
     /* size must be multiple of 4 */
@@ -81,7 +77,6 @@ void generate_pos_fs4_f(float* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_pos_fs4_s16(short* output, int size)
 {
     /* size must be multiple of 4 */
@@ -103,7 +98,6 @@ void generate_pos_fs4_s16(short* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_neg_fs4_f(float* output, int size)
 {
     /* size must be multiple of 4 */
@@ -125,7 +119,6 @@ void generate_neg_fs4_f(float* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_neg_fs4_s16(short* output, int size)
 {
     /* size must be multiple of 4 */
@@ -149,7 +142,6 @@ void generate_neg_fs4_s16(short* output, int size)
 
 /****************************************************/
 
-PF_TARGET_CLONES
 void generate_dc_pos_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -172,7 +164,6 @@ void generate_dc_pos_fs4_s16(short* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_dc_neg_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -195,7 +186,6 @@ void generate_dc_neg_fs4_s16(short* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_pos_neg_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -221,7 +211,6 @@ void generate_pos_neg_fs4_s16(short* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_dc_pos_neg_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -248,7 +237,6 @@ void generate_dc_pos_neg_fs4_s16(short* output, int size)
 }
 
 
-PF_TARGET_CLONES
 void generate_pos_neg_fs2_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -271,7 +259,6 @@ void generate_pos_neg_fs2_s16(short* output, int size)
     }
 }
 
-PF_TARGET_CLONES
 void generate_dc_pos_neg_fs2_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -296,3 +283,7 @@ void generate_dc_pos_neg_fs2_s16(short* output, int size)
 }
 
 
+#ifdef PFDSP_DISPATCH
+#define PFDSP_DISPATCH_TABLE_CARRIER 1
+#include "pfdsp_dispatch_names.h" /* this copy's table */
+#endif

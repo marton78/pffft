@@ -142,8 +142,8 @@ Some of the options:
 * `PFFFT_USE_SCALAR_VECT` to emulate 4-wide vectors in scalar code when no SIMD is available (default: ON)
 * `PFFFT_USE_WASM_RELAXED_SIMD` to use WebAssembly Relaxed SIMD multiply-add instructions, which may be fused when supported by the runtime (default: OFF)
 * `PFFFT_USE_HELIUM` to use the experimental ARM Helium (MVE) backend (default: OFF)
-* `PFFFT_SIMD_VARIANTS_FILE`, on x86-64 without `TARGET_C_ARCH`: the table of
-  the SIMD variants to compile besides the compiler's baseline, of which
+* `PFFFT_SIMD_VARIANTS_FILE`, on x86-64 without `TARGET_C_ARCH` (PFDSP:
+  `TARGET_CXX_ARCH`): the table of the SIMD variants to compile besides the compiler's baseline, of which
   each CPU runs the best it has (default: `src/variants/variants.cmake`, with
   x86-64-v3; a relative path is from the source directory; empty: no
   dispatch; see
@@ -305,11 +305,12 @@ picks the best variant the CPU runs: float runs the same SSE code with VEX
 encoding and fused multiply-adds (`SSE1/x86_64_v3`), double AVX with fused
 multiply-adds (`AVX/x86_64_v3`). Packages built once for many machines, by
 distributions, conda-forge, pip wheels and the like, so get FMA and 256-bit
-double precision where the CPU has them. `cmake` prints the variants, or why
-the build does not dispatch:
+double precision where the CPU has them. `cmake` prints the variants of each
+library, or why it does not dispatch:
 
 ```
 -- Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3 (x86_64_v3: -march=x86-64-v3)
+-- Runtime SIMD dispatch for PFDSP: x86-64 + x86-64-v3 (mixer, carrier; x86-64-v3: -march=x86-64-v3)
 ```
 
 The CPU must have the whole x86-64-v3 set (AVX, AVX2, FMA, F16C, BMI1, BMI2,
@@ -402,6 +403,27 @@ the AVX registers; pffft checks once per process.
   already (`-march=native` on a recent CPU), CMake does not dispatch;
   `pffft_dispatch.c` warns a build by hand, which still works but gains
   nothing.
+  PFDSP by hand needs `src/pfdsp_dispatch*.cpp` too, for `pfdsp.h`; one
+  that dispatches defines `PFDSP_DISPATCH`, `PFDSP_VARIANT_X86V3` and
+  `PFDSP_REQUIRES_X86V3` (the requirements of x86_64_v3) for all its
+  sources, and adds `src/pfdsp_variant_x86v3_mixer.cpp` and
+  `src/pfdsp_variant_x86v3_carrier.cpp` compiled with the flags of
+  x86_64_v3.
+- **PFDSP:** the mixers (`pf_mixer.h`) and the carrier generators
+  (`pf_carrier.h`) dispatch too, by the same rules applied to the C++
+  settings (`TARGET_CXX_ARCH`, `TARGET_CXX_EXTRA`, `CMAKE_CXX_FLAGS`), between
+  the variants `x86-64` and `x86-64-v3` (the table's line x86_64_v3, with its
+  flags and requirements; pfdsp has no other variant and leaves the table's
+  other lines out), chosen once per process at the first call.
+  `pfdsp_default_variant()` (`pfdsp.h`) names the variant this CPU runs, and
+  `pfdsp_variant_name(k)` the k-th built in (1 the baseline; NULL past
+  the last); a build without dispatch has one, named for its target
+  (`x86-64`, `x86-64-v3`, `x86`, `NEON` or `scalar`). A variant cannot be
+  forced. The carrier generators give the same bits in every variant. The
+  mixers' results can differ between CPUs beyond the last bit, as x86-64-v3
+  fuses multiplies and adds; in most of them the difference grows with the
+  block length, as each sample's phase builds on the last. The CIC decimators
+  (`pf_cic.h`) do not dispatch: x86-64-v3 gave them no consistent gain.
 
 ### x86: enable FMA
 

@@ -1,5 +1,6 @@
 # bench_fft, the FFT benchmark: pffft, other FFT libraries and other builds of
-# pffft, measured side by side in one process. See README.md in this directory.
+# pffft, measured side by side in one process; and bench_pfdsp, the same for
+# the builds of pfdsp. See README.md in this directory.
 #
 # engines.c holds the adapters to all the libraries and is compiled once per
 # precision. A HAVE_<LIBRARY> definition tells it that a library is there.
@@ -171,6 +172,22 @@ target_link_libraries(bench_fft ${bench_libs} ${ASANLIB} ${MATHLIB})
 if (APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux|Android")
   # where platform.c uses dlopen; elsewhere -ldl may not exist (newlib)
   target_link_libraries(bench_fft ${CMAKE_DL_LIBS})
+endif()
+
+######################################################
+
+# bench_pfdsp, the benchmark of pfdsp's hot loops (README.md): the pfdsp
+# shared libraries given with --lib, timed side by side as bench_fft times
+# pffft. It links no pfdsp: the headers give it the types only.
+if (PFFFT_USE_TYPE_FLOAT)
+  add_executable(bench_pfdsp bench_pfdsp.c bench_pfdsp_mixer.c bench_pfdsp_carrier.c bench_pfdsp_cic.c
+                 platform.c bench.h bench_pfdsp.h)
+  bench_target_setup(bench_pfdsp)
+  target_include_directories(bench_pfdsp PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
+  target_link_libraries(bench_pfdsp ${ASANLIB} ${MATHLIB})
+  if (APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux|Android")
+    target_link_libraries(bench_pfdsp ${CMAKE_DL_LIBS})
+  endif()
 endif()
 
 ######################################################

@@ -248,7 +248,14 @@ endif()
 ######################################################
 
 if (PFFFT_USE_TYPE_FLOAT)
-  add_library(PFDSP src/pf_mixer.cpp include/pffft/pf_mixer.h include/pffft/pf_cplx.h src/pf_carrier.cpp include/pffft/pf_carrier.h src/pf_cic.cpp include/pffft/pf_cic.h src/fmv.h )
+  # the SIMD variants (src/pfdsp_dispatch.h) after the functions, which
+  # keep their place in the library: those of a build that dispatches at
+  # run time (cmake/simd_dispatch.cmake), then the dispatcher
+  pfdsp_simd_dispatch_sources(PFDSP_DISPATCH_SOURCES)
+  add_library(PFDSP src/pf_mixer.cpp include/pffft/pf_mixer.h include/pffft/pf_cplx.h src/pf_carrier.cpp include/pffft/pf_carrier.h src/pf_cic.cpp include/pffft/pf_cic.h
+              ${PFDSP_DISPATCH_SOURCES}
+              src/pfdsp_dispatch.cpp src/pfdsp_dispatch_mixer.cpp src/pfdsp_dispatch_carrier.cpp
+              src/pfdsp_dispatch.h src/pfdsp_dispatch_mixer.h src/pfdsp_dispatch_carrier.h src/pfdsp_dispatch_names.h src/pf_cpu_features.h include/pffft/pfdsp.h )
   set_property(TARGET PFDSP PROPERTY CXX_STANDARD 11)
   set_property(TARGET PFDSP PROPERTY CXX_STANDARD_REQUIRED ON)
   set_target_properties(PFDSP PROPERTIES OUTPUT_NAME "pfdsp")
@@ -262,6 +269,8 @@ if (PFFFT_USE_TYPE_FLOAT)
   else()
       target_compile_definitions(PFDSP PRIVATE PFFFT_SIMD_DISABLE=1)
   endif()
+  pfdsp_simd_dispatch_apply(PFDSP)
+  pfdsp_simd_dispatch_report()
   target_link_libraries( PFDSP ${MATHLIB} )
   target_include_directories(PFDSP
     PUBLIC
@@ -280,7 +289,7 @@ if (PFFFT_USE_TYPE_FLOAT)
   endif()
   if (INSTALL_PFDSP)
       set(INSTALL_TARGETS ${INSTALL_TARGETS} PFDSP)
-      set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pf_mixer.h include/pffft/pf_cplx.h include/pffft/pf_carrier.h include/pffft/pf_cic.h)
+      set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pf_mixer.h include/pffft/pf_cplx.h include/pffft/pf_carrier.h include/pffft/pf_cic.h include/pffft/pfdsp.h)
   endif()
 endif()
 

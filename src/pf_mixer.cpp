@@ -27,10 +27,11 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
-
+#ifdef PFDSP_DISPATCH
+#include "pfdsp_dispatch_names.h" /* a copy of a build that dispatches at run time */
+#endif
 /* include own header first, to see missing includes */
 #include "pf_mixer.h"
-#include "fmv.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -44,8 +45,6 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define qof(complexf_input_p,i) (*(((float*)complexf_input_p)+2*(i)+1))
 
 #define USE_ALIGNED_ADDRESSES  0
-
-
 
 /*
   _____   _____ _____      __                  _   _
@@ -150,7 +149,6 @@ int have_sse_shift_mixer_impl()
 /*** ALGO A ***/
 /**************/
 
-PF_TARGET_CLONES
 float shift_math_cc(const complexf *input, complexf* output, int input_size, float rate, float starting_phase)
 {
     rate*=2;
@@ -198,7 +196,6 @@ void shift_table_deinit(shift_table_data_t table_data)
 }
 
 
-PF_TARGET_CLONES
 float shift_table_cc(complexf* input, complexf* output, int input_size, float rate, shift_table_data_t table_data, float starting_phase)
 {
     rate*=2;
@@ -260,7 +257,6 @@ shift_addfast_data_t shift_addfast_init(float rate)
     iof(output,4*i+j)=(cos_vals_ ## j)*iof(input,4*i+j)-(sin_vals_ ## j)*qof(input,4*i+j); \
     qof(output,4*i+j)=(sin_vals_ ## j)*iof(input,4*i+j)+(cos_vals_ ## j)*qof(input,4*i+j);
 
-PF_TARGET_CLONES
 float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_addfast_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
@@ -300,7 +296,6 @@ float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_
     iof(in_out,4*i+j)=(cos_vals_ ## j)*tmp_inp_cos - (sin_vals_ ## j)*tmp_inp_sin; \
     qof(in_out,4*i+j)=(sin_vals_ ## j)*tmp_inp_cos + (cos_vals_ ## j)*tmp_inp_sin;
 
-PF_TARGET_CLONES
 float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
@@ -371,7 +366,6 @@ void shift_unroll_deinit(shift_unroll_data_t* d)
     d->dcos = NULL;
 }
 
-PF_TARGET_CLONES
 float shift_unroll_cc(complexf *input, complexf* output, int input_size, shift_unroll_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
@@ -393,7 +387,6 @@ float shift_unroll_cc(complexf *input, complexf* output, int input_size, shift_u
     return starting_phase;
 }
 
-PF_TARGET_CLONES
 float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, float starting_phase)
 {
     float cos_start = cosf(starting_phase);
@@ -440,7 +433,6 @@ shift_limited_unroll_data_t shift_limited_unroll_init(float rate)
     return output;
 }
 
-PF_TARGET_CLONES
 void shift_limited_unroll_cc(const complexf *input, complexf* output, int size, shift_limited_unroll_data_t* d)
 {
     float cos_start = d->complex_phase.i;
@@ -475,7 +467,6 @@ void shift_limited_unroll_cc(const complexf *input, complexf* output, int size, 
     d->complex_phase.q = sin_val;
 }
 
-PF_TARGET_CLONES
 void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_data_t* d)
 {
     float inp_i[PF_SHIFT_LIMITED_SIMD_SZ];
@@ -569,7 +560,6 @@ shift_limited_unroll_A_sse_data_t shift_limited_unroll_A_sse_init(float relative
 }
 
 
-PF_TARGET_CLONES
 void shift_limited_unroll_A_sse_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_A_sse_data_t* d)
 {
     // "vals := starts := phase_state"
@@ -684,7 +674,6 @@ shift_limited_unroll_B_sse_data_t shift_limited_unroll_B_sse_init(float relative
 }
 
 
-PF_TARGET_CLONES
 void shift_limited_unroll_B_sse_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_B_sse_data_t* d)
 {
     // "vals := starts := phase_state"
@@ -800,7 +789,6 @@ shift_limited_unroll_C_sse_data_t shift_limited_unroll_C_sse_init(float relative
 }
 
 
-PF_TARGET_CLONES
 void shift_limited_unroll_C_sse_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_C_sse_data_t* d)
 {
     // "vals := starts := phase_state"
@@ -948,7 +936,6 @@ void shift_recursive_osc_init(float rate, float starting_phase, shift_recursive_
 }
 
 
-PF_TARGET_CLONES
 void shift_recursive_osc_cc(const complexf *input, complexf* output,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
@@ -982,7 +969,6 @@ void shift_recursive_osc_cc(const complexf *input, complexf* output,
     *state_ext = state;
 }
 
-PF_TARGET_CLONES
 void shift_recursive_osc_inp_c(complexf* in_out,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
@@ -1016,7 +1002,6 @@ void shift_recursive_osc_inp_c(complexf* in_out,
     *state_ext = state;
 }
 
-PF_TARGET_CLONES
 void gen_recursive_osc_c(complexf* output,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
@@ -1094,7 +1079,6 @@ void shift_recursive_osc_sse_init(float rate, float starting_phase, shift_recurs
 }
 
 
-PF_TARGET_CLONES
 void shift_recursive_osc_sse_inp_c(complexf* in_out,
     int N_cplx, const shift_recursive_osc_sse_conf_t *conf, shift_recursive_osc_sse_t* state_ext)
 {
@@ -1158,3 +1142,7 @@ void shift_recursive_osc_sse_inp_c(complexf* in_out,
 
 #endif
 
+#ifdef PFDSP_DISPATCH
+#define PFDSP_DISPATCH_TABLE_MIXER 1
+#include "pfdsp_dispatch_names.h" /* this copy's table */
+#endif

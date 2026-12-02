@@ -1,4 +1,5 @@
-"""The Android target: bench_fft built with the NDK, run on a device over adb.
+"""The Android target: bench_fft (or bench_pfdsp) built with the NDK, run on a
+device over adb.
 
     python3 benchmarks/run.py --target android[:SERIAL] -- --sizes 1024
     python3 benchmarks/compare.py master . --target android
@@ -63,12 +64,13 @@ class AndroidTarget(targets.Target):
         return {"cc": str(cc), "host": host, "configure_args": build_fftw.ARM64_ARGS}
 
     def run(self, harness, bench_args, libs=None):
-        files = {f"{DEVICE_DIR}/bench_fft": harness}
+        program = f"{DEVICE_DIR}/{Path(harness).name}"  # bench_fft or bench_pfdsp
+        files = {program: harness}
         device_libs = {}
         for label, path in (libs or {}).items():
-            device_libs[label] = f"{DEVICE_DIR}/libpffft-{label}.so"
+            device_libs[label] = f"{DEVICE_DIR}/{Path(path).stem}-{label}.so"
             files[device_libs[label]] = path
-        cmd = [f"{DEVICE_DIR}/bench_fft", *bench_args, *targets.lib_options(device_libs), "--csv", "-"]
+        cmd = [program, *bench_args, *targets.lib_options(device_libs), "--csv", "-"]
         try:
             self.call("shell", f"mkdir -p {DEVICE_DIR}")
             for remote, local in files.items():
