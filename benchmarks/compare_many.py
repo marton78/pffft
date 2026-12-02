@@ -400,8 +400,8 @@ def ran(places, rows, base, pads, prec):
     precision prec ran on every pad of revision base, or (None, why it is
     not known). A library with one copy of prec ran that one. With more than
     one (a build with SIMD variants), the rows' column simd names the
-    variant that ran, whose copy has the tag layout.variant_tag() of that
-    name."""
+    variant that ran, whose copy has one of the tags layout.variant_tags()
+    of that name."""
     found = set()
     for p in pads:
         e = places.get(f"{base}+{p}", {})
@@ -424,9 +424,10 @@ def ran(places, rows, base, pads, prec):
             return None, (f"{base}+{p} has the copies {', '.join(copies)}, and its setups ran "
                           + (", ".join(sorted(n for n in names if n)) if len(names) > 1 else "no named variant"))
         name = names.pop()
-        copy = layout.copy_name(prec, layout.variant_tag(name))
-        if copy not in copies:
-            return None, f"{base}+{p} ran {name}, but has no copy {copy}, only {', '.join(copies)}"
+        cands = [layout.copy_name(prec, t) for t in layout.variant_tags(name)]
+        copy = next((c for c in cands if c in copies), None)
+        if copy is None:
+            return None, f"{base}+{p} ran {name}, but has no copy {cands[0]}, only {', '.join(copies)}"
         found.add(copy)
     if len(found) != 1:
         return None, f"the pads of {base} ran other copies: {', '.join(sorted(found))}"

@@ -2720,7 +2720,7 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 #undef PF_NO_PREFETCH
 
 
-struct SETUP_STRUCT {
+struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of its variant, first */
   int     N;
   int     Ncvec;  /* nb of complex simd vectors (N/4 if PFFFT_COMPLEX, N/8 if PFFFT_REAL) */
   /* hold the decomposition into small integers of N */

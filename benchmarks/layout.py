@@ -28,9 +28,10 @@ copies lists the copies of pffft_priv_impl.h in each library, the object
 each came from and how many functions it has. A copy is a precision and a
 tag: pffft.c and pffft_double.c are the copies f32 and f64; in a build with
 SIMD variants every copy's external functions have the prefix
-pffft_TAG_ or pffftd_TAG_, where TAG is the variant's name in lower case
-with every other character turned into _ (SSE1+FMA: pffft_sse1_fma_, the
-copy f32 sse1_fma). The object that holds a copy's *_transform_internal is
+pffft_TAG_ or pffftd_TAG_, where TAG is the variant's id (x86_64_v3:
+pffft_x86_64_v3_, the copy f32 x86_64_v3; the baseline's is baseline; in
+libraries from before the variants were checked in, the variant's name in
+lower case with every other character turned into _: SSE1+FMA, sse1_fma). The object that holds a copy's *_transform_internal is
 that copy, and every function of the object, static ones included, is part
 of it.
 
@@ -84,7 +85,7 @@ class Fn(NamedTuple):
     """A function of a library: its address and name; the object it came
     from (the name of its source without extensions: pffft, pffft_double;
     None if the library does not tell); the copy of pffft_priv_impl.h it is
-    part of (copy_name(): "f32", "f64 avx_fma"; None for the functions of
+    part of (copy_name(): "f32", "f64 x86_64_v3"; None for the functions of
     no copy, e.g. pffft_common.c's; UNKNOWN for a function whose object the
     library does not tell and whose name does not either); and its base (kernel_base(), and
     without the copy's prefix for the FUNC_* names of pffft_priv_impl.h:
@@ -107,7 +108,7 @@ FUNC_BASES = {
     "nearest_transform_size", "simd_arch", "cplx_finalize", "cplx_preprocess", "real_preprocess_4x4",
     "real_preprocess", "real_finalize_4x4", "real_finalize"}
 
-# pffft_transform_internal, pffftd_avx_fma_transform_internal: one per copy
+# pffft_transform_internal, pffftd_x86_64_v3_transform_internal: one per copy
 COPY_ANCHOR = re.compile(r"^(pffftd?)(?:_(\w+?))?_transform_internal$")
 CLONE_SUFFIX = re.compile(r"(\.(isra|constprop|part|lto_priv)\.\d+|\.cold(\.\d+)?)+$")
 
@@ -126,23 +127,27 @@ def is_cold(name: str) -> bool:
     return re.search(r"\.cold(\.\d+)?$", name) is not None
 
 
-def variant_tag(variant: str) -> str:
-    """The tag of the copy that runs SIMD variant variant (its name, as
-    pffft_variant_name() gives it) in a build with variants: lower case,
-    every character but letters and digits turned into _ (SSE1+FMA:
-    sse1_fma, its functions pffft_sse1_fma_...)."""
-    return re.sub(r"[^a-z0-9]", "_", variant.lower())
+def variant_tags(variant: str) -> list:
+    """The tags that the copy which runs SIMD variant variant (its name, as
+    pffft_variant_name() gives it) can have in a build with variants:
+    the variant's id, after the / of its name (AVX/x86_64_v3: x86_64_v3, its
+    functions pffftd_x86_64_v3_...), or baseline for a name without one
+    (SSE2); then, for libraries from before the variants were checked in,
+    the name in lower case, every character but letters and digits turned
+    into _ (SSE1+FMA: sse1_fma)."""
+    new = variant.split("/", 1)[1] if "/" in variant else "baseline"
+    return [new, re.sub(r"[^a-z0-9]", "_", variant.lower())]
 
 
 def copy_name(prec: str, tag: str) -> str:
-    """"f32" or "f64 avx_fma": a copy by its precision and tag (empty for a
+    """"f32" or "f64 x86_64_v3": a copy by its precision and tag (empty for a
     build without variants, whose copies have pffft's own names)."""
     return f"{prec} {tag}" if tag else prec
 
 
 def copy_prefixes(names) -> dict:
     """{prefix: copy} of the copies whose *_transform_internal is among
-    names: pffft_ -> f32, pffftd_avx_fma_ -> f64 avx_fma."""
+    names: pffft_ -> f32, pffftd_x86_64_v3_ -> f64 x86_64_v3."""
     out = {}
     for name in names:
         m = COPY_ANCHOR.match(kernel_base(name))
@@ -154,12 +159,12 @@ def copy_prefixes(names) -> dict:
 
 def named_copy(name: str, prefixes: dict):
     """(copy, base) of a function that its name puts into a copy: the
-    prefix of the copy and one of FUNC_BASES (pffftd_avx_fma_transform ->
-    f64 avx_fma, transform), or validate_PREFIXsimd[_ex]; else (None,
+    prefix of the copy and one of FUNC_BASES (pffftd_x86_64_v3_transform ->
+    f64 x86_64_v3, transform), or validate_PREFIXsimd[_ex]; else (None,
     None). In a build without variants, pffft_common.c's functions have the
     prefix too (pffft_aligned_malloc), but not a FUNC base."""
     base = kernel_base(name)
-    for prefix in sorted(prefixes, key=len, reverse=True):  # pffft_sse1_fma_ before pffft_sse1_
+    for prefix in sorted(prefixes, key=len, reverse=True):  # the longest first: pffft_sse1_fma_ before pffft_sse1_
         if base.startswith(prefix) and base[len(prefix):] in FUNC_BASES:
             return prefixes[prefix], base[len(prefix):]
         if base in (f"validate_{prefix}simd", f"validate_{prefix}simd_ex"):

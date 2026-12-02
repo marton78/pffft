@@ -18,8 +18,10 @@
 #define PF_CPU_FEATURES_H
 
 /* not ARM64EC, which defines _M_X64 too, and whose cpuid would describe the
-   emulated x86 CPU */
-#if (defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)) && !defined(_M_ARM64EC)
+   emulated x86 CPU; nor where the includer needs only the bits below
+   (PF_CPU_FEATURES_NO_DETECT) */
+#if (defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)) && !defined(_M_ARM64EC) && \
+    !defined(PF_CPU_FEATURES_NO_DETECT)
 #  if defined(_MSC_VER) /* cl and clang-cl */
 #    include <intrin.h>
 #    include <immintrin.h> /* _xgetbv */
@@ -47,7 +49,8 @@ static unsigned long long pf_xgetbv0(void) {
 #endif
 
 /* x86 feature bits. Positions from Intel's SDM, vol. 2A, CPUID (the same as
-   cpuid.h's bit_* macros). */
+   cpuid.h's bit_* macros). A set of features joins them with |, as a SIMD
+   variant's requirements do (src/variants/variants.cmake). */
 #define PF_X86_SSE3   (1u << 0)  /* leaf 1 ECX 0 */
 #define PF_X86_SSSE3  (1u << 1)  /* leaf 1 ECX 9 */
 #define PF_X86_SSE41  (1u << 2)  /* leaf 1 ECX 19 */
@@ -77,6 +80,271 @@ static unsigned long long pf_xgetbv0(void) {
                    PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE)
 #define PF_X86_V4 (PF_X86_V3 | PF_X86_AVX512F | PF_X86_AVX512DQ | PF_X86_AVX512CD | PF_X86_AVX512BW | \
                    PF_X86_AVX512VL)
+
+/* The x86 features that the compiler's flags let it use in this translation
+   unit, from its predefined macros: PF_X86_COMPILED, as PF_X86_* bits, and
+   PF_X86_COMPILED_OTHER, the features that compilers use on their own and
+   that pffft does not detect, one bit each. Both are constant expressions
+   that #if takes too. A SIMD variant of a build that dispatches at run time
+   checks its own against what it requires, and records them
+   (pffft_dispatch_variant.h): it runs only where they exceed neither its
+   requirements nor the baseline's. cl (not clang-cl) announces AVX, AVX2 and
+   AVX-512 only: /arch:AVX lets it use SSE4.2 and POPCNT too, /arch:AVX2 the
+   rest of x86-64-v3, /arch:AVX512 x86-64-v4. */
+#if defined(_MSC_VER) && !defined(__clang__) && defined(__AVX512F__)
+#  define PF_XC_CL PF_X86_V4
+#elif defined(_MSC_VER) && !defined(__clang__) && defined(__AVX2__)
+#  define PF_XC_CL PF_X86_V3
+#elif defined(_MSC_VER) && !defined(__clang__) && defined(__AVX__)
+#  define PF_XC_CL (PF_X86_V2 | PF_X86_AVX)
+#else
+#  define PF_XC_CL 0u
+#endif
+#if defined(__SSE3__)
+#  define PF_XC_SSE3 PF_X86_SSE3
+#else
+#  define PF_XC_SSE3 0u
+#endif
+#if defined(__SSSE3__)
+#  define PF_XC_SSSE3 PF_X86_SSSE3
+#else
+#  define PF_XC_SSSE3 0u
+#endif
+#if defined(__SSE4_1__)
+#  define PF_XC_SSE41 PF_X86_SSE41
+#else
+#  define PF_XC_SSE41 0u
+#endif
+#if defined(__SSE4_2__)
+#  define PF_XC_SSE42 PF_X86_SSE42
+#else
+#  define PF_XC_SSE42 0u
+#endif
+#if defined(__POPCNT__)
+#  define PF_XC_POPCNT PF_X86_POPCNT
+#else
+#  define PF_XC_POPCNT 0u
+#endif
+#if defined(__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16)
+#  define PF_XC_CX16 PF_X86_CX16
+#else
+#  define PF_XC_CX16 0u
+#endif
+#if defined(__LAHF_SAHF__)
+#  define PF_XC_LAHF PF_X86_LAHF
+#else
+#  define PF_XC_LAHF 0u
+#endif
+#if defined(__AVX__)
+#  define PF_XC_AVX PF_X86_AVX
+#else
+#  define PF_XC_AVX 0u
+#endif
+#if defined(__FMA__)
+#  define PF_XC_FMA PF_X86_FMA
+#else
+#  define PF_XC_FMA 0u
+#endif
+#if defined(__F16C__)
+#  define PF_XC_F16C PF_X86_F16C
+#else
+#  define PF_XC_F16C 0u
+#endif
+#if defined(__MOVBE__)
+#  define PF_XC_MOVBE PF_X86_MOVBE
+#else
+#  define PF_XC_MOVBE 0u
+#endif
+#if defined(__AVX2__)
+#  define PF_XC_AVX2 PF_X86_AVX2
+#else
+#  define PF_XC_AVX2 0u
+#endif
+#if defined(__BMI__)
+#  define PF_XC_BMI1 PF_X86_BMI1
+#else
+#  define PF_XC_BMI1 0u
+#endif
+#if defined(__BMI2__)
+#  define PF_XC_BMI2 PF_X86_BMI2
+#else
+#  define PF_XC_BMI2 0u
+#endif
+#if defined(__LZCNT__)
+#  define PF_XC_LZCNT PF_X86_LZCNT
+#else
+#  define PF_XC_LZCNT 0u
+#endif
+#if defined(__AVX512F__)
+#  define PF_XC_AVX512F PF_X86_AVX512F
+#else
+#  define PF_XC_AVX512F 0u
+#endif
+#if defined(__AVX512DQ__)
+#  define PF_XC_AVX512DQ PF_X86_AVX512DQ
+#else
+#  define PF_XC_AVX512DQ 0u
+#endif
+#if defined(__AVX512CD__)
+#  define PF_XC_AVX512CD PF_X86_AVX512CD
+#else
+#  define PF_XC_AVX512CD 0u
+#endif
+#if defined(__AVX512BW__)
+#  define PF_XC_AVX512BW PF_X86_AVX512BW
+#else
+#  define PF_XC_AVX512BW 0u
+#endif
+#if defined(__AVX512VL__)
+#  define PF_XC_AVX512VL PF_X86_AVX512VL
+#else
+#  define PF_XC_AVX512VL 0u
+#endif
+#define PF_X86_COMPILED (PF_XC_CL | PF_XC_SSE3 | PF_XC_SSSE3 | PF_XC_SSE41 | PF_XC_SSE42 | \
+    PF_XC_POPCNT | PF_XC_CX16 | PF_XC_LAHF | PF_XC_AVX | PF_XC_FMA | PF_XC_F16C | PF_XC_MOVBE | \
+    PF_XC_AVX2 | PF_XC_BMI1 | PF_XC_BMI2 | PF_XC_LZCNT | PF_XC_AVX512F | PF_XC_AVX512DQ | \
+    PF_XC_AVX512CD | PF_XC_AVX512BW | PF_XC_AVX512VL)
+#if defined(__AVX512FP16__)
+#  define PF_XO_AVX512FP16 (1u << 0)
+#else
+#  define PF_XO_AVX512FP16 0u
+#endif
+#if defined(__AVX512BF16__)
+#  define PF_XO_AVX512BF16 (1u << 1)
+#else
+#  define PF_XO_AVX512BF16 0u
+#endif
+#if defined(__AVX512VNNI__)
+#  define PF_XO_AVX512VNNI (1u << 2)
+#else
+#  define PF_XO_AVX512VNNI 0u
+#endif
+#if defined(__AVX512VBMI__)
+#  define PF_XO_AVX512VBMI (1u << 3)
+#else
+#  define PF_XO_AVX512VBMI 0u
+#endif
+#if defined(__AVX512VBMI2__)
+#  define PF_XO_AVX512VBMI2 (1u << 4)
+#else
+#  define PF_XO_AVX512VBMI2 0u
+#endif
+#if defined(__AVX512BITALG__)
+#  define PF_XO_AVX512BITALG (1u << 5)
+#else
+#  define PF_XO_AVX512BITALG 0u
+#endif
+#if defined(__AVX512VPOPCNTDQ__)
+#  define PF_XO_AVX512VPOPCNTDQ (1u << 6)
+#else
+#  define PF_XO_AVX512VPOPCNTDQ 0u
+#endif
+#if defined(__AVX512IFMA__)
+#  define PF_XO_AVX512IFMA (1u << 7)
+#else
+#  define PF_XO_AVX512IFMA 0u
+#endif
+#if defined(__AVX512ER__)
+#  define PF_XO_AVX512ER (1u << 8)
+#else
+#  define PF_XO_AVX512ER 0u
+#endif
+#if defined(__AVX512PF__)
+#  define PF_XO_AVX512PF (1u << 9)
+#else
+#  define PF_XO_AVX512PF 0u
+#endif
+#if defined(__AVX512VP2INTERSECT__)
+#  define PF_XO_AVX512VP2INTERSECT (1u << 10)
+#else
+#  define PF_XO_AVX512VP2INTERSECT 0u
+#endif
+#if defined(__AVX10_1__)
+#  define PF_XO_AVX10_1 (1u << 11)
+#else
+#  define PF_XO_AVX10_1 0u
+#endif
+#if defined(__AVX10_2__)
+#  define PF_XO_AVX10_2 (1u << 12)
+#else
+#  define PF_XO_AVX10_2 0u
+#endif
+#if defined(__AVXVNNI__)
+#  define PF_XO_AVXVNNI (1u << 13)
+#else
+#  define PF_XO_AVXVNNI 0u
+#endif
+#if defined(__AVXIFMA__)
+#  define PF_XO_AVXIFMA (1u << 14)
+#else
+#  define PF_XO_AVXIFMA 0u
+#endif
+#if defined(__AVXVNNIINT8__)
+#  define PF_XO_AVXVNNIINT8 (1u << 15)
+#else
+#  define PF_XO_AVXVNNIINT8 0u
+#endif
+#if defined(__AVXVNNIINT16__)
+#  define PF_XO_AVXVNNIINT16 (1u << 16)
+#else
+#  define PF_XO_AVXVNNIINT16 0u
+#endif
+#if defined(__AVXNECONVERT__)
+#  define PF_XO_AVXNECONVERT (1u << 17)
+#else
+#  define PF_XO_AVXNECONVERT 0u
+#endif
+#if defined(__FMA4__)
+#  define PF_XO_FMA4 (1u << 18)
+#else
+#  define PF_XO_FMA4 0u
+#endif
+#if defined(__XOP__)
+#  define PF_XO_XOP (1u << 19)
+#else
+#  define PF_XO_XOP 0u
+#endif
+#if defined(__TBM__)
+#  define PF_XO_TBM (1u << 20)
+#else
+#  define PF_XO_TBM 0u
+#endif
+#if defined(__SSE4A__)
+#  define PF_XO_SSE4A (1u << 21)
+#else
+#  define PF_XO_SSE4A 0u
+#endif
+#if defined(__GFNI__)
+#  define PF_XO_GFNI (1u << 22)
+#else
+#  define PF_XO_GFNI 0u
+#endif
+#if defined(__VAES__)
+#  define PF_XO_VAES (1u << 23)
+#else
+#  define PF_XO_VAES 0u
+#endif
+#if defined(__VPCLMULQDQ__)
+#  define PF_XO_VPCLMULQDQ (1u << 24)
+#else
+#  define PF_XO_VPCLMULQDQ 0u
+#endif
+#if defined(__PRFCHW__)
+#  define PF_XO_PRFCHW (1u << 25)
+#else
+#  define PF_XO_PRFCHW 0u
+#endif
+#if defined(__APX_F__)
+#  define PF_XO_APX_F (1u << 26)
+#else
+#  define PF_XO_APX_F 0u
+#endif
+#define PF_X86_COMPILED_OTHER (PF_XO_AVX512FP16 | PF_XO_AVX512BF16 | PF_XO_AVX512VNNI | \
+    PF_XO_AVX512VBMI | PF_XO_AVX512VBMI2 | PF_XO_AVX512BITALG | PF_XO_AVX512VPOPCNTDQ | \
+    PF_XO_AVX512IFMA | PF_XO_AVX512ER | PF_XO_AVX512PF | PF_XO_AVX512VP2INTERSECT | PF_XO_AVX10_1 | \
+    PF_XO_AVX10_2 | PF_XO_AVXVNNI | PF_XO_AVXIFMA | PF_XO_AVXVNNIINT8 | PF_XO_AVXVNNIINT16 | \
+    PF_XO_AVXNECONVERT | PF_XO_FMA4 | PF_XO_XOP | PF_XO_TBM | PF_XO_SSE4A | PF_XO_GFNI | \
+    PF_XO_VAES | PF_XO_VPCLMULQDQ | PF_XO_PRFCHW | PF_XO_APX_F)
 
 #if defined(PF_X86_CPUID)
 #define PF_CPUID_BIT(r, n) (((r) >> (n)) & 1u)

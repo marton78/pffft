@@ -390,12 +390,27 @@ PFFFT_EXPORT int pffftd_cpu_describe(char *buf, int len) { return cpu_describe(b
 
 
 /* ------------------------------------------------------------------------
-   The SIMD variants (pffft_tuning_t.variant). This build has one per
-   precision, the backend its compiler targets: variant 1.
+   The SIMD variants (pffft_tuning_t.variant). A build that dispatches at run
+   time (PFFFT_DISPATCH) has several per precision: pffft_dispatch.c holds
+   its public functions, and asks here for the CPU's features. Any other
+   build has one, the backend its compiler targets, variant 1.
    CMake leaves out a precision the build does not have
    (PFFFT_COMMON_NO_FLOAT, PFFFT_COMMON_NO_DOUBLE); a build by hand of one
    precision defines it too.
    ------------------------------------------------------------------------ */
+
+#ifdef PFFFT_DISPATCH
+
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+__attribute__((visibility("hidden")))
+#endif
+unsigned pffft_priv_cpu_features(void) {
+  cpu_info c;
+  cpu_get(&c);
+  return c.features;
+}
+
+#else /* one variant per precision */
 
 /* The functions of pffft.c and pffft_double.c that are called here are
    hidden: in an ELF shared library a call to an exported one goes through
@@ -464,3 +479,5 @@ PFFFT_EXPORT int validate_pffftd_simd_variant_ex(int k, FILE *DbgOut) {
   return k == 1 ? pffftd_priv_validate_simd_ex(DbgOut) : -1;
 }
 #endif
+
+#endif /* PFFFT_DISPATCH */

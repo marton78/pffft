@@ -1,0 +1,250 @@
+# Runtime SIMD dispatch (src/pffft_dispatch.h): one library that runs the
+# best SIMD variant the CPU has.
+#
+# The variants come from the table PFFFT_SIMD_VARIANTS_FILE (default
+# src/variants/variants.cmake, which says what a line holds; a relative path
+# is from the source directory; empty: no dispatch). A build dispatches when it chooses no target (TARGET_C_ARCH and
+# TARGET_C_EXTRA none), builds x86-64 code with SIMD, and some variant is
+# left: configure leaves out one that the compiler does not take with its
+# flags, and one whose requirements the compiler's own flags enable already,
+# in some configuration built (it would be no better than the baseline). It
+# checks both with a small source on src/pf_cpu_features.h (try_compile).
+# The library then holds pffft.c and pffft_double.c, the baseline, each
+# followed by the variants' sources of its precision with their flags, and
+# src/pffft_dispatch.c, the public functions, last. Universal macOS builds
+# do not dispatch: each slice builds as without.
+#
+# provided:
+#   - function: pffft_simd_dispatch_sources(<out_front> <out_back>)  before add_library(PFFFT):
+#       decides whether this build dispatches; the sources that take the place of
+#       pffft.c and pffft_double.c, and those that go last (both empty if it does not)
+#   - function: pffft_simd_dispatch_apply(<target>)                   after add_library(PFFFT):
+#       the variants' flags and definitions; sets PFFFT_SIMD_VARIANT_COUNT and
+#       PFFFT_DISPATCH_IDS (the variants built)
+#   - function: pffft_simd_dispatch_report()                          after the backend report
+
+# a parent project's variable of the name wins (with CMake before 3.21, set()
+# of a new cache entry would hide it)
+if (NOT DEFINED PFFFT_SIMD_VARIANTS_FILE)
+    set(PFFFT_SIMD_VARIANTS_FILE "${PFFFT_SOURCE_DIR}/src/variants/variants.cmake" CACHE FILEPATH
+        "the SIMD variants (src/variants/variants.cmake; empty: no runtime dispatch). x86-64 builds without TARGET_C_ARCH")
+endif()
+# the former list of variants: only its "no dispatch" (empty, or baseline
+# alone) is still honoured
+if (DEFINED PFFFT_SIMD_VARIANTS)
+    message(WARNING "PFFFT_SIMD_VARIANTS is no longer read but for 'baseline' alone (no runtime dispatch): the "
+                    "variants are in the file PFFFT_SIMD_VARIANTS_FILE (src/variants/variants.cmake; empty: no "
+                    "runtime dispatch). Remove it: cmake -U PFFFT_SIMD_VARIANTS")
+endif()
+
+# pffft_variant(<id> <requires> <flags> <msvc_flags> [<clang_cl_flags>]): a
+# line of the table (src/variants/variants.cmake)
+macro(pffft_variant id requires flags msvc_flags)
+    if (NOT "${id}" MATCHES "^[A-Za-z0-9_]+$" OR "${id}" STREQUAL "baseline" OR "${id}" IN_LIST _pffft_table)
+        message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: the SIMD variant '${id}' (an id takes letters, "
+                            "digits and _, once; not baseline)")
+    endif()
+    list(APPEND _pffft_table ${id})
+    string(REPLACE " " "" _pffft_requires_${id} "${requires}")
+    if (CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" AND NOT "${ARGN}" STREQUAL "")
+        set(_pffft_flags_${id} "${ARGN}")
+    elseif (CMAKE_C_COMPILER_ID STREQUAL "MSVC" OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        set(_pffft_flags_${id} "${msvc_flags}")
+    else()
+        set(_pffft_flags_${id} "${flags}")
+    endif()
+endmacro()
+
+# _pffft_variant_probe(<requires> <flags> <out_var>): whether the compiler
+# takes the flags (on top of CMAKE_C_FLAGS, as try_compile adds them,
+# toolchain flags included) and they enable the requirements
+# (pf_cpu_features.h). Cached.
+function(_pffft_variant_probe requires flags out_var)
+    file(MD5 "${PFFFT_SOURCE_DIR}/src/pf_cpu_features.h" _m)
+    string(MD5 _h "${CMAKE_C_COMPILER};${CMAKE_C_FLAGS};${CMAKE_OSX_ARCHITECTURES};${flags};${requires};${_m}")
+    if (NOT DEFINED PFFFT_VARIANT_PROBE_${_h})
+        set(_dir "${CMAKE_BINARY_DIR}/CMakeFiles/pffft_variant_probe")
+        file(WRITE "${_dir}/probe.c" "#define PF_CPU_FEATURES_NO_DETECT\n#include \"pf_cpu_features.h\"\n"
+            "#if (PF_X86_COMPILED & (PFFFT_PROBE_REQUIRES)) != (PFFFT_PROBE_REQUIRES)\n#  error not enabled\n#endif\n"
+            "int pffft_probe;\n")
+        separate_arguments(_args NATIVE_COMMAND "${flags}")
+        set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+        try_compile(_ok "${_dir}/${_h}" "${_dir}/probe.c"
+                    CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${PFFFT_SOURCE_DIR}/src"
+                    COMPILE_DEFINITIONS "-DPFFFT_PROBE_REQUIRES=${requires}" ${_args})
+        set(PFFFT_VARIANT_PROBE_${_h} ${_ok} CACHE INTERNAL "the flags ${flags} enable ${requires}")
+    endif()
+    set(${out_var} ${PFFFT_VARIANT_PROBE_${_h}} PARENT_SCOPE)
+endfunction()
+
+function(pffft_simd_dispatch_sources out_front out_back)
+    set(${out_front} "" PARENT_SCOPE)
+    set(${out_back} "" PARENT_SCOPE)
+    set(PFFFT_DISPATCH_IDS "" PARENT_SCOPE)
+    set(PFFFT_DISPATCH_BASELINE_V3 FALSE PARENT_SCOPE)
+    set(PFFFT_DISPATCH_NOTES "" PARENT_SCOPE)
+    set(_pffft_table "")
+    if (PFFFT_SIMD_VARIANTS_FILE)
+        # a relative path: from the source directory
+        get_filename_component(_file "${PFFFT_SIMD_VARIANTS_FILE}" ABSOLUTE BASE_DIR "${PFFFT_SOURCE_DIR}")
+        include("${_file}")
+    endif()
+    set(_legacy ${PFFFT_SIMD_VARIANTS})
+    list(REMOVE_ITEM _legacy baseline)
+    set(_why "")
+    if (DEFINED PFFFT_SIMD_VARIANTS AND NOT _legacy)
+        set(_why "PFFFT_SIMD_VARIANTS='${PFFFT_SIMD_VARIANTS}'")
+    elseif (NOT _pffft_table)
+        set(_why "PFFFT_SIMD_VARIANTS_FILE has no variant")
+    elseif (NOT PFFFT_USE_SIMD)
+        set(_why "PFFFT_USE_SIMD=OFF")
+    elseif (NOT ("${TARGET_C_ARCH}" STREQUAL "none" OR "${TARGET_C_ARCH}" STREQUAL "")
+            OR NOT ("${TARGET_C_EXTRA}" STREQUAL "none" OR "${TARGET_C_EXTRA}" STREQUAL ""))
+        set(_why "TARGET_C_ARCH=${TARGET_C_ARCH} TARGET_C_EXTRA=${TARGET_C_EXTRA}: the build has one target")
+    elseif (PFFFT_TARGET_PROCESSOR STREQUAL "universal")
+        set(_why "a universal macOS build: each slice builds as without dispatch")
+    elseif (NOT (PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 8))
+        set(_why "no variants for ${PFFFT_TARGET_PROCESSOR}")
+    elseif ("${CMAKE_GENERATOR_PLATFORM}" MATCHES "^[Aa][Rr][Mm]64[Ee][Cc]$")
+        # CMake before 3.20 reports ARM64EC as x64
+        set(_why "no variants for ARM64EC")
+    endif()
+    if (_why)
+        set(PFFFT_DISPATCH_WHY "${_why}" PARENT_SCOPE)
+        return()
+    endif()
+
+    # the flags of each configuration built that may enable features:
+    # CMAKE_C_FLAGS_<config> and the directory's compile options (a parent
+    # project's add_compile_options()); CMAKE_C_FLAGS come with try_compile
+    _pffft_active_configs(_configs)
+    get_directory_property(_dir_opts COMPILE_OPTIONS)
+    set(_cfg_flags_list "")
+    foreach (_cfg IN LISTS _configs)
+        _pffft_eval_compile_options(C "${_cfg}" "${_dir_opts}" _applied _unevaluated)
+        string(REPLACE ";" " " _applied "${_applied}")
+        string(STRIP "${CMAKE_C_FLAGS_${_cfg}} ${_applied}" _cfg_flags)
+        if (_cfg_flags MATCHES "(^| )(-m|/arch:|-x)")
+            list(APPEND _cfg_flags_list "${_cfg_flags}")
+        endif()
+    endforeach()
+
+    set(_kept "")
+    set(_notes "")
+    foreach (_id IN LISTS _pffft_table)
+        foreach (_p f32 f64)
+            if (NOT EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}.c")
+                message(FATAL_ERROR "the SIMD variant ${_id} (${PFFFT_SIMD_VARIANTS_FILE}) has no source "
+                                    "src/variants/${_id}_${_p}.c")
+            endif()
+        endforeach()
+        set(_req "${_pffft_requires_${_id}}")
+        set(_flags "${_pffft_flags_${_id}}")
+        # the compiler's own flags, in some configuration, enable the
+        # variant's requirements: it would be no better than the baseline
+        _pffft_variant_probe("${_req}" "" _covered)
+        foreach (_cfg_flags IN LISTS _cfg_flags_list)
+            if (NOT _covered)
+                _pffft_variant_probe("${_req}" "${_cfg_flags}" _covered)
+            endif()
+        endforeach()
+        if (_covered)
+            list(APPEND _notes "${_id}: the compiler's flags enable it already")
+            if (_id STREQUAL "x86_64_v3")
+                set(PFFFT_DISPATCH_BASELINE_V3 TRUE PARENT_SCOPE)
+            endif()
+            continue()
+        endif()
+        _pffft_variant_probe("${_req}" "${_flags}" _ok)
+        if (NOT _ok)
+            list(APPEND _notes "${_id}: ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION} does not enable ${_req} with ${_flags}")
+            continue()
+        endif()
+        set(PFFFT_DISPATCH_FLAGS_${_id} "${_flags}" PARENT_SCOPE)
+        set(PFFFT_DISPATCH_REQUIRES_${_id} "${_req}" PARENT_SCOPE)
+        list(APPEND _kept ${_id})
+    endforeach()
+    list(LENGTH _kept _n)
+    if (_n GREATER 4)
+        message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: at most 4 SIMD variants (src/pffft_dispatch.c)")
+    endif()
+    set(PFFFT_DISPATCH_NOTES "${_notes}" PARENT_SCOPE) # the variants left out, and why
+    if (NOT _kept)
+        string(REPLACE ";" "; " _notes "${_notes}")
+        set(PFFFT_DISPATCH_WHY "${_notes}" PARENT_SCOPE)
+        set(PFFFT_DISPATCH_NOTES "" PARENT_SCOPE)
+        return()
+    endif()
+
+    # per precision the baseline, then the variants; the dispatcher last
+    set(_front "")
+    foreach (_p f32 f64)
+        if (_p STREQUAL "f32" AND PFFFT_USE_TYPE_FLOAT)
+            list(APPEND _front src/pffft.c)
+        elseif (_p STREQUAL "f64" AND PFFFT_USE_TYPE_DOUBLE)
+            list(APPEND _front src/pffft_double.c)
+        else()
+            continue()
+        endif()
+        foreach (_id IN LISTS _kept)
+            list(APPEND _front src/variants/${_id}_${_p}.c)
+        endforeach()
+    endforeach()
+    set(${out_front} "${_front}" PARENT_SCOPE)
+    set(${out_back} src/pffft_dispatch.c PARENT_SCOPE)
+    set(PFFFT_DISPATCH_IDS "${_kept}" PARENT_SCOPE)
+    set(PFFFT_DISPATCH_WHY "" PARENT_SCOPE)
+endfunction()
+
+function(pffft_simd_dispatch_apply target)
+    set(PFFFT_SIMD_VARIANT_COUNT 1 PARENT_SCOPE)
+    if (NOT PFFFT_DISPATCH_IDS)
+        return()
+    endif()
+    # a variant's sources come with pffft.c or pffft_double.c, which unity
+    # builds must not merge
+    set(_all src/pffft.c src/pffft_double.c)
+    set(_k 0)
+    foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
+        set(_srcs src/variants/${_id}_f32.c src/variants/${_id}_f64.c)
+        list(APPEND _all ${_srcs})
+        # COMPILE_FLAGS, not COMPILE_OPTIONS: CMake 3.10 knows only that one
+        set_property(SOURCE ${_srcs} APPEND_STRING PROPERTY COMPILE_FLAGS " ${PFFFT_DISPATCH_FLAGS_${_id}}")
+        set_property(SOURCE ${_srcs} APPEND PROPERTY COMPILE_DEFINITIONS PFFFT_VARIANT_ID=${_id})
+        math(EXPR _k "${_k} + 1")
+        target_compile_definitions(${target} PRIVATE PFFFT_VARIANT_${_k}=${_id}
+                                   "PFFFT_REQUIRES_${_id}=${PFFFT_DISPATCH_REQUIRES_${_id}}")
+    endforeach()
+    set_source_files_properties(${_all} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    target_compile_definitions(${target} PRIVATE PFFFT_DISPATCH=1)
+    math(EXPR _k "${_k} + 1")
+    set(PFFFT_SIMD_VARIANT_COUNT ${_k} PARENT_SCOPE)
+endfunction()
+
+function(pffft_simd_dispatch_report)
+    foreach (_note IN LISTS PFFFT_DISPATCH_NOTES)
+        message(STATUS "Runtime SIMD dispatch for PFFFT: left out ${_note}")
+    endforeach()
+    if (PFFFT_DISPATCH_IDS)
+        set(_parts "")
+        set(_flags "")
+        string(REPLACE ";" " + " _ids "${PFFFT_DISPATCH_IDS}")
+        foreach (_p FLOAT DOUBLE)
+            string(TOLOWER "${_p}" _label)
+            if (PFFFT_USE_TYPE_${_p})
+                list(APPEND _parts "${_label}: ${PFFFT_SIMD_BACKEND_${_p}} + ${_ids}")
+            endif()
+        endforeach()
+        foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
+            list(APPEND _flags "${_id}: ${PFFFT_DISPATCH_FLAGS_${_id}}")
+        endforeach()
+        string(REPLACE ";" ", " _parts "${_parts}")
+        string(REPLACE ";" "; " _flags "${_flags}")
+        message(STATUS "Runtime SIMD dispatch for PFFFT: ${_parts} (${_flags})")
+    else()
+        message(STATUS "Runtime SIMD dispatch for PFFFT: off (${PFFFT_DISPATCH_WHY})")
+        if (PFFFT_NO_FMA_HINT AND NOT PFFFT_DISPATCH_BASELINE_V3)
+            message(STATUS "${PFFFT_NO_FMA_HINT}")
+        endif()
+    endif()
+endfunction()

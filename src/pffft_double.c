@@ -61,6 +61,14 @@
    Author: Dario Mambro @ https://github.com/unevens/pffft
 */
 
+/* a SIMD variant above the baseline of a build that dispatches at run time
+   (src/variants/), with MSVC: the C runtime's inline stdio functions,
+   compiled with the variant's flags, could be the copy the linker keeps for
+   every caller */
+#if defined(PFFFT_VARIANT_ID) && defined(_MSC_VER) && !defined(_NO_CRT_STDIO_INLINE)
+#  define _NO_CRT_STDIO_INLINE
+#endif
+
 #include "pffft_double.h"
 
 /* detect compiler flavour */
@@ -109,6 +117,12 @@
    AVX -- adding support for other platforms with 4-element
    vectors should be limited to these macros 
 */
+#if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
+/* a variant above the baseline of a build that dispatches at run time: its
+   vectors aligned to 16 bytes, so that it takes the buffers of the SSE2
+   baseline (simd/pf_avx_double.h) */
+#  define PFFFT_AVX_DOUBLE_UNALIGNED 1
+#endif
 #include "simd/pf_double.h"
 #ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
 #  define PF_STACK_ARRAY_ALIGN
@@ -116,43 +130,41 @@
 
 /* have code comparable with this definition */
 #define float double
-#define SETUP_STRUCT               PFFFTD_Setup
-#define FUNC_NEW_SETUP             pffftd_new_setup
-#define FUNC_DESTROY               pffftd_destroy_setup
-/* the public pffftd_new_setup_tuned() is pffft_common.c's: it checks the SIMD
-   variant that the tuning asks for, then calls this */
-#define FUNC_NEW_SETUP_TUNED       pffftd_priv_new_setup_tuned
-#define FUNC_DEFAULT_TUNING        pffftd_default_tuning
-#define FUNC_TRANSFORM_UNORDRD     pffftd_transform
-#define FUNC_TRANSFORM_ORDERED     pffftd_transform_ordered
-#define FUNC_ZREORDER              pffftd_zreorder
-#define FUNC_ZCONVOLVE_ACCUMULATE  pffftd_zconvolve_accumulate
-#define FUNC_ZCONVOLVE              pffftd_zconvolve
-#define FUNC_ZCONVERT_ZP            pffftd_zconvert_zp
-#define FUNC_ZCONVOLVE_ZP           pffftd_zconvolve_zp
-#define FUNC_ZCONVOLVE_SCALE       pffftd_zconvolve_scale
 
+/* the names of this copy's functions (pffft_names.h) */
+#define SETUP_STRUCT               PFFFTD_Setup
+#define PFFFT_VARIANT_TABLE_T      pffftd_variant_t
 #define FUNC_ALIGNED_MALLOC        pffftd_aligned_malloc
 #define FUNC_ALIGNED_FREE          pffftd_aligned_free
-#define FUNC_SIMD_SIZE             pffftd_simd_size
-#define FUNC_MIN_FFT_SIZE          pffftd_min_fft_size
-#define FUNC_IS_VALID_SIZE         pffftd_is_valid_size
-#define FUNC_NEAREST_SIZE          pffftd_nearest_transform_size
-#define FUNC_SIMD_ARCH             pffftd_simd_arch
-#define FUNC_VALIDATE_SIMD_A       validate_pffftd_simd
-#define FUNC_VALIDATE_SIMD_EX      validate_pffftd_simd_ex
+#ifdef PFFFT_DISPATCH
+/* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
+   src/variants/<id>_f64.c, compiled with PFFFT_VARIANT_ID=<id>, includes
+   this file; without PFFFT_VARIANT_ID, this file is the baseline */
+#  include "pffft_dispatch.h"
+#  ifdef PFFFT_VARIANT_ID
+#    define PFFFT_VARIANT_NAMED 1
+#    define PFFFT_VARIANT_REQUIRES (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/variants.cmake */
+#  else
+#    define PFFFT_VARIANT_ID baseline
+#    define PFFFT_VARIANT_REQUIRES 0u
+#  endif
+#  define PFFFT_PREFIX PF_VCAT3(pffftd_, PFFFT_VARIANT_ID, _)
+#else
+#  ifdef PFFFT_VARIANT_ID
+#    error "src/variants/: a build that dispatches at run time defines PFFFT_DISPATCH"
+#  endif
+#  define PFFFT_PREFIX pffftd_
+/* the public pffftd_new_setup_tuned() is pffft_common.c's: it checks the SIMD
+   variant that the tuning asks for, then calls this */
+#  define FUNC_NEW_SETUP_TUNED     pffftd_priv_new_setup_tuned
+#endif
+#include "pffft_names.h"
 
-#define FUNC_CPLX_FINALIZE         pffftd_cplx_finalize
-#define FUNC_CPLX_PREPROCESS       pffftd_cplx_preprocess
-#define FUNC_REAL_PREPROCESS_4X4   pffftd_real_preprocess_4x4
-#define FUNC_REAL_PREPROCESS       pffftd_real_preprocess
-#define FUNC_REAL_FINALIZE_4X4     pffftd_real_finalize_4x4
-#define FUNC_REAL_FINALIZE         pffftd_real_finalize
-#define FUNC_TRANSFORM_INTERNAL    pffftd_transform_internal
-
-
-
-#include "pffft_priv_impl.h"
+#ifdef PFFFT_DISPATCH
+#  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
+#else
+#  define PFFFT_SETUP_EXTRA
+#  include "pffft_priv_impl.h"
 
 /* for pffft_common.c: two of the functions above under hidden names (aliases:
    no code). In an ELF shared library its calls to the exported names would
@@ -168,3 +180,5 @@ int pffftd_priv_validate_simd_ex(FILE *DbgOut) __attribute__((alias("validate_pf
 void pffftd_zconvolve_no_accu(const PFFFTD_Setup *setup, const double *dft_a, const double *dft_b, double *dft_ab, double scaling) {
   pffftd_zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
 }
+
+#endif /* !PFFFT_DISPATCH */

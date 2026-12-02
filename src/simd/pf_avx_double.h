@@ -48,7 +48,7 @@
 */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__AVX__)
 #include <immintrin.h>
-/* PFFFT_AVX_DOUBLE_UNALIGNED, set by the AVX+FMA variant of a build that
+/* PFFFT_AVX_DOUBLE_UNALIGNED, set by the variants above the baseline of a build that
    dispatches at run time: v4sf aligned to 16 bytes, not 32. GCC, Clang and
    clang-cl then load and store the vectors with vmovupd, which takes the
    buffers aligned to 16 bytes that the SSE2 baseline takes (glibc's malloc
