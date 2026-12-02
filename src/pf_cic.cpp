@@ -51,7 +51,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #define SINESHIFT 12
 #define SINESIZE (1<<SINESHIFT)
-typedef int64_t cic_dt; // data type used for integrators and combs
+/* data type used for integrators and combs: unsigned, as the integrators
+   grow without bound and are meant to wrap around (the combs undo the
+   wrap), which only unsigned arithmetic defines; an output is converted to
+   signed before it is converted to float */
+typedef uint64_t cic_dt;
 typedef struct {
     int factor;
     uint64_t phase;
@@ -60,6 +64,15 @@ typedef struct {
     cic_dt comb0a, comb0b, comb1a, comb1b;
     int16_t *sinetable;
 } cicddc_t;
+
+/* The phase increment per input sample, rate * 2^64 (truncated) modulo
+   2^64, for -1 < rate < 1. A negative rate is negated before the
+   conversion, as converting a negative float to an unsigned type is
+   undefined; |rate| * 2^64 is exact in float and below 2^64. */
+static uint64_t cic_freq(float rate) {
+    const float two_64 = (float)(1ULL << 63) * 2;
+    return rate >= 0 ? (uint64_t)(rate * two_64) : (uint64_t)0 - (uint64_t)(-rate * two_64);
+}
 
 void *cicddc_init(int factor) {
     int i;
@@ -97,7 +110,7 @@ void cicddc_s16_c(void *state, int16_t *input, complexf *output, int outsize, fl
     int16_t *sinetable = s->sinetable;
     float gain = s->gain;
 
-    freq = rate * ((float)(1ULL << 63) * 2);
+    freq = cic_freq(rate);
 
     int16_t *inp = input;
     for(k = 0; k < outsize; k++) {
@@ -125,8 +138,8 @@ void cicddc_s16_c(void *state, int16_t *input, complexf *output, int outsize, fl
         out1a  = out0a - comb1a; out1b  = out0b - comb1b;
         comb1a = out0a;          comb1b = out0b;
 
-        output[k].i = (float)out1a * gain;
-        output[k].q = (float)out1b * gain;
+        output[k].i = (float)(int64_t)out1a * gain;
+        output[k].q = (float)(int64_t)out1b * gain;
     }
 
     s->ig0a = ig0a; s->ig0b = ig0b;
@@ -146,7 +159,7 @@ void cicddc_cs16_c(void *state, int16_t *input, complexf *output, int outsize, f
     int16_t *sinetable = s->sinetable;
     float gain = s->gain;
 
-    freq = rate * ((float)(1ULL << 63) * 2);
+    freq = cic_freq(rate);
 
     int16_t *inp = input;
     for(k = 0; k < outsize; k++) {
@@ -180,8 +193,8 @@ void cicddc_cs16_c(void *state, int16_t *input, complexf *output, int outsize, f
         out1a  = out0a - comb1a; out1b  = out0b - comb1b;
         comb1a = out0a;          comb1b = out0b;
 
-        output[k].i = (float)out1a * gain;
-        output[k].q = (float)out1b * gain;
+        output[k].i = (float)(int64_t)out1a * gain;
+        output[k].q = (float)(int64_t)out1b * gain;
     }
 
     s->ig0a = ig0a; s->ig0b = ig0b;
@@ -204,7 +217,7 @@ void cicddc_cu8_c(void *state, uint8_t *input, complexf *output, int outsize, fl
     int16_t *sinetable = s->sinetable;
     float gain = s->gain;
 
-    freq = rate * ((float)(1ULL << 63) * 2);
+    freq = cic_freq(rate);
 
     uint8_t *inp = input;
     for(k = 0; k < outsize; k++) {
@@ -239,8 +252,8 @@ void cicddc_cu8_c(void *state, uint8_t *input, complexf *output, int outsize, fl
         out1a  = out0a - comb1a; out1b  = out0b - comb1b;
         comb1a = out0a;          comb1b = out0b;
 
-        output[k].i = (float)out1a * gain;
-        output[k].q = (float)out1b * gain;
+        output[k].i = (float)(int64_t)out1a * gain;
+        output[k].q = (float)(int64_t)out1b * gain;
     }
 
     s->ig0a = ig0a; s->ig0b = ig0b;
