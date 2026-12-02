@@ -21,7 +21,8 @@
 # TARGET_CXX_EXTRA), compiler and flags (CMAKE_CXX_FLAGS): pfdsp's mixers and
 # carrier generators, which PFDSP then compiles twice, pf_mixer.cpp and
 # pf_carrier.cpp for the baseline, src/pfdsp_variant_x86v3_mixer.cpp and
-# src/pfdsp_variant_x86v3_carrier.cpp for the table's x86_64_v3. The two
+# src/pfdsp_variant_x86v3_carrier.cpp for the table's x86_64_v3 (32-bit
+# Arm: src/pfdsp_variant_armv7neon_*.cpp for armv7_neon). The two
 # languages decide each on its own, as CC and CXX may be different
 # compilers. At run time pffft_common.c (pffft) and pfdsp_dispatch.cpp
 # (pfdsp) detect the CPU's features (src/pf_cpu_features.h).
@@ -442,20 +443,38 @@ function(pffft_simd_dispatch_report)
 endfunction()
 
 # PFDSP: the variant above the baseline of the mixers and the carrier
-# generators (pf_cic.cpp has one copy), x86_64_v3 of the table with its
-# flags and requirements, if the C++ code dispatches; the variant's
-# sources after the baseline's (empty if it does not). pfdsp has no other
-# variant: the table's other lines are left out.
+# generators (pf_cic.cpp has one copy), if the C++ code dispatches: on
+# x86-64 the line x86_64_v3 of the table, on 32-bit Arm armv7_neon, with
+# its flags and requirements; the variant's sources after the baseline's
+# (empty if it does not). pfdsp has no other variant: the table's other
+# lines are left out. Sets PFDSP_DISPATCH_TAG (X86V3 or ARMV7NEON: the
+# definitions PFDSP_VARIANT_<tag> and PFDSP_REQUIRES_<tag>), _NAMES (the
+# variants' names, as pfdsp_variant_name() gives them), _MEMBERS (the
+# variant's objects, without extension), _PREFIX (of its functions'
+# names), _FLAG and _REQUIRES.
 function(pfdsp_simd_dispatch_sources out_var)
     set(${out_var} "" PARENT_SCOPE)
     _pffft_simd_read_table()
+    if (PFFFT_TARGET_IS_ARM32)
+        set(_want armv7_neon)
+        set(_tag ARMV7NEON)
+        set(_file armv7neon)
+        set(_names "scalar;NEON")
+        set(_prefix pfdsp_neon_)
+    else()
+        set(_want x86_64_v3)
+        set(_tag X86V3)
+        set(_file x86v3)
+        set(_names "x86-64;x86-64-v3")
+        set(_prefix pfdsp_x86_64_v3_)
+    endif()
     set(_ids "")
     set(_others "")
     foreach (_id IN LISTS _pffft_table)
-        if (_id STREQUAL "x86_64_v3")
+        if (_id STREQUAL _want)
             list(APPEND _ids ${_id})
         else()
-            list(APPEND _others "${_id}: pfdsp has x86_64_v3 only")
+            list(APPEND _others "${_id}: pfdsp has ${_want} only")
         endif()
     endforeach()
     _pffft_simd_dispatch_select(CXX PFDSP "${_ids}")
@@ -463,12 +482,15 @@ function(pfdsp_simd_dispatch_sources out_var)
     if (NOT PFDSP_DISPATCH_IDS)
         return()
     endif()
-    set(${out_var} src/pfdsp_variant_x86v3_mixer.cpp src/pfdsp_variant_x86v3_carrier.cpp PARENT_SCOPE)
-    set(PFDSP_DISPATCH_FLAG "${PFDSP_DISPATCH_FLAGS_x86_64_v3}" PARENT_SCOPE)
-    set(PFDSP_DISPATCH_REQUIRES "${PFDSP_DISPATCH_REQUIRES_x86_64_v3}" PARENT_SCOPE)
+    set(${out_var} src/pfdsp_variant_${_file}_mixer.cpp src/pfdsp_variant_${_file}_carrier.cpp PARENT_SCOPE)
+    set(PFDSP_DISPATCH_TAG ${_tag} PARENT_SCOPE)
+    set(PFDSP_DISPATCH_NAMES "${_names}" PARENT_SCOPE)
+    set(PFDSP_DISPATCH_PREFIX ${_prefix} PARENT_SCOPE)
+    set(PFDSP_DISPATCH_MEMBERS pfdsp_variant_${_file}_mixer pfdsp_variant_${_file}_carrier PARENT_SCOPE)
+    set(PFDSP_DISPATCH_FLAG "${PFDSP_DISPATCH_FLAGS_${_want}}" PARENT_SCOPE)
+    set(PFDSP_DISPATCH_REQUIRES "${PFDSP_DISPATCH_REQUIRES_${_want}}" PARENT_SCOPE)
     set(PFDSP_DISPATCH_NOTES ${PFDSP_DISPATCH_NOTES} ${_others} PARENT_SCOPE)
 endfunction()
-
 function(pfdsp_simd_dispatch_apply target)
     set(PFDSP_SIMD_VARIANT_COUNT 1 PARENT_SCOPE)
     if (NOT PFDSP_DISPATCH_SOURCES)
@@ -481,8 +503,8 @@ function(pfdsp_simd_dispatch_apply target)
     set_source_files_properties(${PFDSP_DISPATCH_SOURCES} src/pf_mixer.cpp src/pf_carrier.cpp
         src/pfdsp_dispatch_mixer.cpp src/pfdsp_dispatch_carrier.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
-    target_compile_definitions(${target} PRIVATE PFDSP_DISPATCH=1 PFDSP_VARIANT_X86V3=1
-                               "PFDSP_REQUIRES_X86V3=${PFDSP_DISPATCH_REQUIRES}")
+    target_compile_definitions(${target} PRIVATE PFDSP_DISPATCH=1 PFDSP_VARIANT_${PFDSP_DISPATCH_TAG}=1
+                               "PFDSP_REQUIRES_${PFDSP_DISPATCH_TAG}=${PFDSP_DISPATCH_REQUIRES}")
     set(PFDSP_SIMD_VARIANT_COUNT 2 PARENT_SCOPE)
 endfunction()
 
@@ -491,7 +513,9 @@ function(pfdsp_simd_dispatch_report)
         message(STATUS "Runtime SIMD dispatch for PFDSP: left out ${_note}")
     endforeach()
     if (PFDSP_DISPATCH_SOURCES)
-        message(STATUS "Runtime SIMD dispatch for PFDSP: x86-64 + x86-64-v3 (mixer, carrier; x86-64-v3: ${PFDSP_DISPATCH_FLAG})")
+        list(GET PFDSP_DISPATCH_NAMES 0 _base)
+        list(GET PFDSP_DISPATCH_NAMES 1 _var)
+        message(STATUS "Runtime SIMD dispatch for PFDSP: ${_base} + ${_var} (mixer, carrier; ${_var}: ${PFDSP_DISPATCH_FLAG})")
     else()
         message(STATUS "Runtime SIMD dispatch for PFDSP: off (${PFDSP_DISPATCH_WHY})")
     endif()

@@ -412,7 +412,8 @@ if (TARGET PFDSP)
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
 
-  # the x86-64-v3 objects of pfdsp in a build that dispatches at run time:
+  # the objects of pfdsp's variant (x86-64-v3, NEON) in a build that
+  # dispatches at run time:
   # no weak or COMDAT definition (check_pfdsp_variant_comdat.cmake), in the
   # static library; optimised builds only (unoptimised code may keep inline
   # functions out of line, which is expected there), not with link-time
@@ -447,9 +448,10 @@ if (TARGET PFDSP)
     if (CMAKE_CONFIGURATION_TYPES)
       set(_pfdsp_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
     endif()
+    string(REPLACE ";" "," _pfdsp_members "${PFDSP_DISPATCH_MEMBERS}")
     add_test(NAME check_pfdsp_variant_comdat ${_pfdsp_configs}
       COMMAND ${CMAKE_COMMAND} "-DTOOL=${_pfdsp_tool}" -DFORMAT=${_pfdsp_format} "-DLIB=$<TARGET_FILE:PFDSP>"
-              -DMEMBERS=pfdsp_variant_x86v3_mixer,pfdsp_variant_x86v3_carrier
+              "-DMEMBERS=${_pfdsp_members}" "-DPREFIX=${PFDSP_DISPATCH_PREFIX}"
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_pfdsp_variant_comdat.cmake"
     )
     set_tests_properties(check_pfdsp_variant_comdat PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")

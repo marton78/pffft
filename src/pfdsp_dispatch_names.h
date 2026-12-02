@@ -2,7 +2,8 @@
    build that dispatches at run time (pfdsp_dispatch.h). Every exported
    function of the two files takes the prefix PFDSP_VARIANT_PREFIX,
    pfdsp_<tag>_ with the tag the variant's name in lower case and other
-   characters as '_' (pfdsp_x86_64_, pfdsp_x86_64_v3_), so that the copies
+   characters as '_' (pfdsp_x86_64_, pfdsp_x86_64_v3_; on 32-bit Arm
+   pfdsp_scalar_, pfdsp_neon_), so that the copies
    can be linked together and the tools tell them apart. The public names
    are those of the dispatcher (pfdsp_dispatch_mixer.cpp,
    pfdsp_dispatch_carrier.cpp). pf_cic.cpp has one copy and keeps its
@@ -23,7 +24,11 @@
 /* the baseline: the copy that pf_mixer.cpp and pf_carrier.cpp are
    themselves; a variant's file defines the prefix and includes them */
 #ifndef PFDSP_VARIANT_PREFIX
-#  define PFDSP_VARIANT_PREFIX pfdsp_x86_64_
+#  if defined(__arm__) && !defined(__aarch64__)
+#    define PFDSP_VARIANT_PREFIX pfdsp_scalar_
+#  else
+#    define PFDSP_VARIANT_PREFIX pfdsp_x86_64_
+#  endif
 #endif
 
 #define PFDSP_VCAT_(a, b) a##b

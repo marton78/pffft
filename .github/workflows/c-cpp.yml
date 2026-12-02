@@ -317,8 +317,10 @@ jobs:
           '
 
   # 32-bit Arm, hard-float (armhf), cross-compiled and run under qemu: the
-  # toolchain's baseline has no NEON (ARMv7-A with VFPv3-D16), so float
-  # dispatches to the NEON variant (src/variants/armv7.cmake). qemu takes
+  # toolchain's baseline has no NEON (Ubuntu's gcc and clang: ARMv7-A with
+  # VFPv3-D16), so float
+  # dispatches to the NEON variant (src/variants/armv7.cmake), and so do
+  # pfdsp's mixers and carrier generators. qemu takes
   # its CPU model from QEMU_CPU: a cortex-a7 has NEON and VFPv4, a
   # cortex-a9 NEON without VFPv4, and a cortex-a9 without NEON (qemu leaves
   # out NEON only with the upper 16 double registers) the baseline's VFPv3.
@@ -358,11 +360,15 @@ jobs:
                   -DCMAKE_C_COMPILER_TARGET=arm-linux-gnueabihf -DCMAKE_CXX_COMPILER_TARGET=arm-linux-gnueabihf)
           clang --version | head -1
         fi
+        # for the later steps; no argument contains a space
+        echo "${CROSS[*]}" > cross.args
         configure() {  # <build dir> <expected text of the report for PFFFT> <cmake options>
           cmake -S . -B "$1" -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY "${CROSS[@]}" "${@:3}" | tee "$1.log"
           grep -qF "Runtime SIMD dispatch for PFFFT: $2" "$1.log" || { echo "::error::$1: expected '$2'"; exit 1; }
         }
         configure build "float: 4xScalar + armv7_neon, double: 4xScalar (armv7_neon: -march=armv7-a -mfpu=neon)"
+        grep -qF "Runtime SIMD dispatch for PFDSP: scalar + NEON (mixer, carrier" build.log \
+          || { echo "::error::pfdsp does not dispatch"; exit 1; }
         cmake --build build --parallel
         # builds that do not dispatch
         NEON="-march=armv7-a -mfpu=neon"
@@ -381,19 +387,40 @@ jobs:
         QEMU_CPU=max qemu-arm -L /usr/arm-linux-gnueabihf build_v8/tests/test_pfdsp
     - name: the variant each CPU gets, and the tests
       run: |
-        check() {  # <qemu CPU model> <variant expected for float>
+        check() {  # <qemu CPU model> <variant expected for float> <for pfdsp>
           echo "::group::-cpu $1"
           QEMU_CPU="$1" qemu-arm -L /usr/arm-linux-gnueabihf build/tests/test_cpu_features \
             || { echo "::error::test_cpu_features under -cpu $1"; exit 1; }
           QEMU_CPU="$1" qemu-arm -L /usr/arm-linux-gnueabihf build/tests/test_simd_variants \
             --expect-count-f32=2 --expect-count-f64=1 --expect-default-f32="$2" --expect-default-f64=4xScalar \
             || { echo "::error::-cpu $1: wrong variant"; exit 1; }
+          QEMU_CPU="$1" qemu-arm -L /usr/arm-linux-gnueabihf build/tests/test_pfdsp --expect-count=2 --expect-default="$3" \
+            > pfdsp.log 2>&1 || { tail -30 pfdsp.log; echo "::error::test_pfdsp under -cpu $1"; exit 1; }
           QEMU_CPU="$1" ctest --test-dir build --output-on-failure --parallel 4 || { echo "::error::ctest under -cpu $1"; exit 1; }
           echo "::endgroup::"
         }
-        check cortex-a7 NEON/armv7_neon
-        check cortex-a9 NEON/armv7_neon
-        check cortex-a9,neon=off,vfp-d32=off 4xScalar
+        check cortex-a7 NEON/armv7_neon NEON
+        check cortex-a9 NEON/armv7_neon NEON
+        check cortex-a9,neon=off,vfp-d32=off 4xScalar scalar
+    - name: the table with armv7_neon_vfpv4 too
+      run: |
+        sed -E 's/^# (pffft_variant\(armv7_neon_vfpv4)/\1/' src/variants/armv7.cmake > vfpv4.cmake
+        cmp -s vfpv4.cmake src/variants/armv7.cmake && { echo "::error::the table was not edited"; exit 1; }
+        cmake -S . -B build_vfpv4 -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY $(cat cross.args) \
+          -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=vfpv4.cmake | tee vfpv4.log
+        grep -qF "float: 4xScalar + armv7_neon + armv7_neon_vfpv4, double: 4xScalar" vfpv4.log \
+          || { echo "::error::wrong configure report"; exit 1; }
+        cmake --build build_vfpv4 --parallel --target test_simd_variants test_pffft_float test_accuracy
+        for c in cortex-a7:NEON/armv7_neon_vfpv4 cortex-a9:NEON/armv7_neon; do
+          QEMU_CPU=${c%%:*} qemu-arm -L /usr/arm-linux-gnueabihf build_vfpv4/tests/test_simd_variants \
+            --expect-count-f32=3 --expect-count-f64=1 --expect-default-f32=${c#*:} || { echo "::error::-cpu ${c%%:*}"; exit 1; }
+        done
+        for k in 2 3; do
+          QEMU_CPU=cortex-a7 qemu-arm -L /usr/arm-linux-gnueabihf build_vfpv4/tests/test_pffft_float --variant=$k > f$k.log 2>&1 \
+            || { tail -20 f$k.log; echo "::error::test_pffft_float --variant=$k"; exit 1; }
+          QEMU_CPU=cortex-a7 qemu-arm -L /usr/arm-linux-gnueabihf build_vfpv4/tests/test_accuracy --variant=$k > a$k.log 2>&1 \
+            || { tail -20 a$k.log; echo "::error::test_accuracy --variant=$k"; exit 1; }
+        done
 
   build_cortex_m55_qemu:
     runs-on: ubuntu-26.04

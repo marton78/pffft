@@ -3,9 +3,11 @@
    exported function of pf_carrier.cpp, compiled for one instruction set;
    pf_cic.cpp has one copy only.
 
-   A build that dispatches at run time (PFDSP_DISPATCH, x86-64) compiles
-   pf_mixer.cpp and pf_carrier.cpp twice: as themselves for the compiler's
-   baseline, "x86-64", and as pfdsp_variant_x86v3_*.cpp for "x86-64-v3",
+   A build that dispatches at run time (PFDSP_DISPATCH, x86-64 or 32-bit
+   Arm) compiles pf_mixer.cpp and pf_carrier.cpp twice: as themselves for
+   the compiler's baseline, "x86-64" ("scalar" on 32-bit Arm), and as
+   pfdsp_variant_x86v3_*.cpp for "x86-64-v3" (pfdsp_variant_armv7neon_*.cpp
+   for "NEON"),
    each copy with names of its own (pfdsp_dispatch_names.h) and a table of
    them. The public functions are the dispatcher's
    (pfdsp_dispatch_mixer.cpp, pfdsp_dispatch_carrier.cpp): each calls its
@@ -62,11 +64,35 @@ PFDSP_EXPORT const struct pfdsp_variant *pfdsp_variant_table(int k);
 #  if defined(PFDSP_VARIANT_X86V3) && !defined(PFDSP_REQUIRES_X86V3)
 #    error "PFDSP_VARIANT_X86V3 without PFDSP_REQUIRES_X86V3, its requirements (src/variants/x86_64.cmake)"
 #  endif
+/* PFDSP_REQUIRES_ARMV7NEON likewise, of the line armv7_neon of
+   src/variants/armv7.cmake */
+#  if defined(PFDSP_VARIANT_ARMV7NEON) && !defined(PFDSP_REQUIRES_ARMV7NEON)
+#    error "PFDSP_VARIANT_ARMV7NEON without PFDSP_REQUIRES_ARMV7NEON, its requirements (src/variants/armv7.cmake)"
+#  endif
 
 /* The tables of the copies (pfdsp_dispatch_names.h), at the end of
-   pf_mixer.cpp and pf_carrier.cpp. */
+   pf_mixer.cpp and pf_carrier.cpp: the baseline's, named after it */
+#  if defined(__arm__) && !defined(__aarch64__)
+extern const struct pfdsp_mixer_table pfdsp_scalar_mixer_table PFDSP_HIDDEN;
+extern const struct pfdsp_carrier_table pfdsp_scalar_carrier_table PFDSP_HIDDEN;
+#    define PFDSP_BASELINE_NAME "scalar"
+#    define PFDSP_BASELINE_MIXER (&pfdsp_scalar_mixer_table)
+#    define PFDSP_BASELINE_CARRIER (&pfdsp_scalar_carrier_table)
+#  else
 extern const struct pfdsp_mixer_table pfdsp_x86_64_mixer_table PFDSP_HIDDEN;
 extern const struct pfdsp_carrier_table pfdsp_x86_64_carrier_table PFDSP_HIDDEN;
+#    define PFDSP_BASELINE_NAME "x86-64"
+#    define PFDSP_BASELINE_MIXER (&pfdsp_x86_64_mixer_table)
+#    define PFDSP_BASELINE_CARRIER (&pfdsp_x86_64_carrier_table)
+#  endif
+#  ifdef PFDSP_VARIANT_ARMV7NEON
+extern const struct pfdsp_mixer_table pfdsp_neon_mixer_table PFDSP_HIDDEN;
+extern const struct pfdsp_carrier_table pfdsp_neon_carrier_table PFDSP_HIDDEN;
+/* the CPU features that the flags of the NEON copies enable
+   (PF_ARM_COMPILED, PF_ARM_COMPILED_OTHER), from
+   pfdsp_variant_armv7neon_mixer.cpp */
+extern const unsigned pfdsp_neon_compiled[2] PFDSP_HIDDEN;
+#  endif
 #  ifdef PFDSP_VARIANT_X86V3
 extern const struct pfdsp_mixer_table pfdsp_x86_64_v3_mixer_table PFDSP_HIDDEN;
 extern const struct pfdsp_carrier_table pfdsp_x86_64_v3_carrier_table PFDSP_HIDDEN;
