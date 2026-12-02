@@ -560,6 +560,34 @@ jobs:
         fi
         tr -s ' \n' ' ' < v5.log | grep -qF "has no source src/variants/v5_f32.c" || { cat v5.log; echo "::error::expected 'has no source'"; exit 1; }
 
+  # Debug builds, with the assertions on (every other job builds Release):
+  # among them the alignment of every buffer the transforms take. The test of
+  # buffers aligned to 16 bytes skips itself there, as the assertions check
+  # the 32 bytes documented for double.
+  build_debug:
+    name: Debug (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86-64 dispatch, os: ubuntu-26.04 }
+          - { name: arm64, os: macos-26 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+    - name: configure, build and test
+      run: |
+        BASE=""
+        if echo | cc -dM -E - | grep -q "__AVX2__"; then BASE="-march=x86-64 -mtune=generic"; fi
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug $NO_BENCH_FFTS "-DCMAKE_C_FLAGS=$BASE" "-DCMAKE_CXX_FLAGS=$BASE"
+        cmake --build build --parallel
+        ctest --test-dir build --output-on-failure | tee ctest.log
+        grep -q "100% tests passed" ctest.log || { echo "::error::tests failed"; exit 1; }
+        if grep -E "\(Skipped\)|Not Run" ctest.log | grep -v "test_pffft_align16"; then echo "::error::tests skipped"; exit 1; fi
+
   build_unix:
     runs-on: ${{ matrix.os }}
     strategy:

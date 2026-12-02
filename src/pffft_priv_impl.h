@@ -2897,7 +2897,7 @@ void FUNC_ZREORDER(const SETUP_STRUCT *setup, const float *in, float *out, pffft
   int k, N = setup->N, Ncvec = setup->Ncvec;
   const v4sf *vin = (const v4sf*)in;
   v4sf *vout = (v4sf*)out;
-  assert(in != out);
+  assert(in != out && VALIGNED(in) && VALIGNED(out));
   if (setup->transform == PFFFT_REAL) {
     int dk = N/32;
     if (direction == PFFFT_FORWARD) {
@@ -3599,7 +3599,7 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
      it, so it takes no step of its own */
   int ib = (nf_odd ? 1 : 0);
 
-  assert(VALIGNED(finput) && VALIGNED(foutput));
+  assert(VALIGNED(finput) && VALIGNED(foutput) && (!scratch || VALIGNED(scratch)));
 
   /* assert(finput != foutput); */
   if (setup->split) {
