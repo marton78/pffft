@@ -367,7 +367,8 @@ the AVX registers; pffft checks once per process.
   `pffft_variant_name(k)` the k-th built in (1 the baseline; NULL past the
   last). The same for `pffftd_`, and in the C++ wrapper.
 - **Forcing a variant:** set `variant` in the tuning to k (0: the best this CPU
-  runs) and call `pffft_new_setup_tuned()`, which returns NULL if the CPU
+  runs, what `pffft_default_tuning()` gives, so that a tuning saved on one
+  machine works on any other) and call `pffft_new_setup_tuned()`, which returns NULL if the CPU
   cannot run k or the build lacks it. `bench_fft --tune variant=K` runs a
   variant, and the tests run once per variant.
 - **Results** can differ in the last bit between CPUs that run different

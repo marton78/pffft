@@ -803,13 +803,13 @@ static int test_tuning(void)
   s = TT_NEW(64, PFFFT_COMPLEX, &t);
   if (!s) { printf("new_setup_tuned with an old size failed\n"); ret = 1; }
   TT_DESTROY(s);
-  /* the SIMD variants: the default is one this CPU runs, the one that
-     new_setup() takes; one past the last, and a negative one, give NULL */
+  /* the SIMD variants: the default is 0, the best this CPU runs; one past
+     the last, and a negative one, give NULL */
   TEST_DEFAULT_TUNING(&t, sizeof t);
   for (nvariants = 0; TT_NAME(nvariants + 1); nvariants++) {}
   if (nvariants < 1 || TT_NAME(0) || TT_NAME(-1)) { printf("variant_name: %d variants, or a name for k < 1\n", nvariants); ret = 1; }
-  if (t.variant < 1 || t.variant > nvariants || strcmp(TT_NAME(t.variant), TT_DEFAULT()) != 0) {
-    printf("default_tuning: variant %d, not the variant of default_variant() (%s)\n", t.variant, TT_DEFAULT());
+  if (t.variant != 0) {
+    printf("default_tuning: variant %d, not 0 (the best this CPU runs)\n", t.variant);
     ret = 1;
   }
   s = TT_NEW(64, PFFFT_REAL, NULL);

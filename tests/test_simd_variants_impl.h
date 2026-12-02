@@ -18,18 +18,24 @@ static int SV_FN(const char *prec, int expect_count, const char *expect_default)
     printf("\nFAILED: %s: %d variants, expected %d\n", prec, n, expect_count);
     failed++;
   }
-  /* the default: what default_tuning() fills in, default_variant() names,
-     simd_arch() its backend (the name up to a /), and new_setup() runs */
+  /* the default: default_variant() names it, simd_arch() its backend (the
+     name up to a /), new_setup() runs it, and default_tuning() asks for it
+     with variant 0 (the best this CPU runs) */
   SV(default_tuning)(&t, sizeof t);
   def = SV(default_variant)();
-  printf("; default %d (%s)", t.variant, def);
-  if (t.variant < 1 || t.variant > n || strcmp(SV(variant_name)(t.variant), def) != 0) {
-    printf("\nFAILED: %s: default_tuning() gives variant %d, not the one default_variant() names\n", prec, t.variant);
+  for (k = 1; k <= n && strcmp(SV(variant_name)(k), def) != 0; k++) {}
+  printf("; default %d (%s)", k, def);
+  if (k > n) {
+    printf("\nFAILED: %s: default_variant() names %s, which is not built in\n", prec, def);
     failed++;
   }
   arch_len = strlen(SV(simd_arch)());
   if (strncmp(def, SV(simd_arch)(), arch_len) != 0 || (def[arch_len] != 0 && def[arch_len] != '/')) {
     printf("\nFAILED: %s: simd_arch() gives %s, not the backend of %s\n", prec, SV(simd_arch)(), def);
+    failed++;
+  }
+  if (t.variant != 0) {
+    printf("\nFAILED: %s: default_tuning() gives variant %d, not 0\n", prec, t.variant);
     failed++;
   }
   s = SV(new_setup)(64, PFFFT_REAL);

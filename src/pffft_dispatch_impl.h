@@ -97,10 +97,8 @@ void PD(destroy_setup)(PD_SETUP *setup) {
   if (setup) PD_VARIANT_OF(setup)->destroy_setup(setup);
 }
 
-void PD(default_tuning)(pffft_tuning_t *tuning, size_t size) {
-  PD_BASELINE->default_tuning(tuning, size);
-  if (size >= offsetof(pffft_tuning_t, variant) + sizeof tuning->variant) tuning->variant = PD(dispatch_best)();
-}
+/* variant 0, the best variant this CPU runs, as in every build */
+void PD(default_tuning)(pffft_tuning_t *tuning, size_t size) { PD_BASELINE->default_tuning(tuning, size); }
 
 void PD(transform)(const PD_SETUP *setup, const PD_SCALAR *input, PD_SCALAR *output, PD_SCALAR *work,
                    pffft_direction_t direction) {
