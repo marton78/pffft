@@ -32,6 +32,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <stdio.h>
 #include <stdint.h>
+#include "pf_cplx.h" /* complexf */
 
 #ifndef PFDSP_EXPORT
   #ifdef PFDSP_STATIC_DEFINE
@@ -52,21 +53,6 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-
-/*
-   _____                      _
-  / ____|                    | |
- | |     ___  _ __ ___  _ __ | | _____  __
- | |    / _ \| '_ ` _ \| '_ \| |/ _ \ \/ /
- | |___| (_) | | | | | | |_) | |  __/>  <
-  \_____\___/|_| |_| |_| .__/|_|\___/_/\_\
-                       | |
-                       |_|
-*/
-
-typedef struct complexf_s { float i; float q; } complexf;
-
 
 /* generation functions */
 PFDSP_EXPORT void generate_dc_f(float* output, int size);
