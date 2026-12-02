@@ -71,6 +71,8 @@ template<> struct Types<float>  {
   typedef ::std::complex<Scalar> Complex;
   static int simd_size() { return detail::pffft_simd_size(); }
   static const char * simd_arch() { return detail::pffft_simd_arch(); }
+  static const char * default_variant() { return detail::pffft_default_variant(); }
+  static const char * variant_name(int k) { return detail::pffft_variant_name(k); }
   static int minFFtsize() { return pffft_min_fft_size(detail::PFFFT_REAL); }
   static void defaultTuning(Tuning* t) { detail::pffft_default_tuning(t, sizeof *t); }
   static bool isValidSize(int N) { return pffft_is_valid_size(N, detail::PFFFT_REAL); }
@@ -81,6 +83,8 @@ template<> struct Types< ::std::complex<float> >  {
   typedef ::std::complex<float>  Complex;
   static int simd_size() { return detail::pffft_simd_size(); }
   static const char * simd_arch() { return detail::pffft_simd_arch(); }
+  static const char * default_variant() { return detail::pffft_default_variant(); }
+  static const char * variant_name(int k) { return detail::pffft_variant_name(k); }
   static int minFFtsize() { return pffft_min_fft_size(detail::PFFFT_COMPLEX); }
   static void defaultTuning(Tuning* t) { detail::pffft_default_tuning(t, sizeof *t); }
   static bool isValidSize(int N) { return pffft_is_valid_size(N, detail::PFFFT_COMPLEX); }
@@ -93,6 +97,8 @@ template<> struct Types<double> {
   typedef ::std::complex<Scalar> Complex;
   static int simd_size() { return detail::pffftd_simd_size(); }
   static const char * simd_arch() { return detail::pffftd_simd_arch(); }
+  static const char * default_variant() { return detail::pffftd_default_variant(); }
+  static const char * variant_name(int k) { return detail::pffftd_variant_name(k); }
   static int minFFtsize() { return pffftd_min_fft_size(detail::PFFFT_REAL); }
   static void defaultTuning(Tuning* t) { detail::pffftd_default_tuning(t, sizeof *t); }
   static bool isValidSize(int N) { return pffftd_is_valid_size(N, detail::PFFFT_REAL); }
@@ -103,6 +109,8 @@ template<> struct Types< ::std::complex<double> > {
   typedef ::std::complex<double> Complex;
   static int simd_size() { return detail::pffftd_simd_size(); }
   static const char * simd_arch() { return detail::pffftd_simd_arch(); }
+  static const char * default_variant() { return detail::pffftd_default_variant(); }
+  static const char * variant_name(int k) { return detail::pffftd_variant_name(k); }
   static int minFFtsize() { return pffftd_min_fft_size(detail::PFFFT_COMPLEX); }
   static void defaultTuning(Tuning* t) { detail::pffftd_default_tuning(t, sizeof *t); }
   static bool isValidSize(int N) { return pffftd_is_valid_size(N, detail::PFFFT_COMPLEX); }
@@ -159,6 +167,10 @@ public:
 
   static int simd_size() { return Types<T>::simd_size(); }
   static const char * simd_arch() { return Types<T>::simd_arch(); }
+  // the SIMD variant the default setup runs on this CPU (simd_arch() its backend)
+  static const char * default_variant() { return Types<T>::default_variant(); }
+  // the name of the k-th SIMD variant built in (Tuning::variant = k), NULL past the last
+  static const char * variant_name(int k) { return Types<T>::variant_name(k); }
 
   // simple helper to get minimum possible fft length
   static int minFFtsize() { return Types<T>::minFFtsize(); }
@@ -233,6 +245,11 @@ public:
    * retrieve the transformation length.
    */
   int getLength() const { return length; }
+
+  /*
+   * the SIMD variant that this instance runs, NULL if it is not valid
+   */
+  const char * variant_in_use() const { return setup.variant_in_use(); }
 
   /*
    * retrieve size of complex spectrum vector,
@@ -522,6 +539,8 @@ struct CApi<float>
   { return pffft_new_setup_tuned(N, kind, tuning); }
   static void destroy_setup(Handle* s)
   { pffft_destroy_setup(s); }
+  static const char* variant_in_use(const Handle* s)
+  { return pffft_variant_in_use(s); }
   static void transform_ordered(const Handle* s, const float* input, float* output, float* work, pffft_direction_t direction)
   { pffft_transform_ordered(s, input, output, work, direction); }
   static void transform(const Handle* s, const float* input, float* output, float* work, pffft_direction_t direction)
@@ -553,6 +572,8 @@ struct CApi<double>
   { return pffftd_new_setup_tuned(N, kind, tuning); }
   static void destroy_setup(Handle* s)
   { pffftd_destroy_setup(s); }
+  static const char* variant_in_use(const Handle* s)
+  { return pffftd_variant_in_use(s); }
   static void transform_ordered(const Handle* s, const double* input, double* output, double* work, pffft_direction_t direction)
   { pffftd_transform_ordered(s, input, output, work, direction); }
   static void transform(const Handle* s, const double* input, double* output, double* work, pffft_direction_t direction)
@@ -637,6 +658,8 @@ public:
   }
 
   bool isValid() const { return self != NULL; }
+
+  const char* variant_in_use() const { return Api::variant_in_use(self); }
 
   void transform_ordered(const Scalar* input,
                          Scalar* output,

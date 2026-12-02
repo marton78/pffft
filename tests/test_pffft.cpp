@@ -62,6 +62,20 @@
 
 #define PRINT_SPEC 0
 
+// --variant=K: every Fft runs the K-th SIMD variant built in (0: the default)
+static int g_variant = 0;
+
+// the tuning of every Fft of the tests: the default one, with --variant's variant
+template<typename T>
+pffft::Tuning
+testTuning()
+{
+  pffft::Tuning t = pffft::Fft<T>::defaultTuning();
+  if (g_variant)
+    t.variant = g_variant;
+  return t;
+}
+
 #define PWR2LOG(PWR) ((PWR) < 1E-30 ? 10.0 * log10(1E-30) : 10.0 * log10(PWR))
 
 template<typename T>
@@ -77,7 +91,11 @@ Ttest(int N, bool useOrdered)
 
   assert(Fft::isPowerOfTwo(N));
 
-  Fft fft(N);  // instantiate and prepareLength() for length N
+  Fft fft(N, testTuning<T>());  // instantiate and prepareLength() for length N
+  if (g_variant && (!fft.isValid() || strcmp(fft.variant_in_use(), Fft::variant_name(g_variant)) != 0)) {
+    printf("N=%d does not run the forced SIMD variant %s\n", N, Fft::variant_name(g_variant));
+    return true;
+  }
 
 #if __cplusplus >= 201103L || (defined(_MSC_VER) && _MSC_VER >= 1900)
 
@@ -271,7 +289,7 @@ ZPRejectTest(int N)
   typedef pffft::Fft<T> Fft;
   typedef typename Fft::Scalar FftScalar;
 
-  Fft fft(N);
+  Fft fft(N, testTuning<T>());
   pffft::AlignedVector<FftScalar> A = fft.internalLayoutVector();
   pffft::AlignedVector<FftScalar> B = fft.internalLayoutVector();
 
@@ -306,7 +324,7 @@ ZPtest(int N)
   typedef pffft::Fft<T> Fft;
   typedef typename Fft::Scalar FftScalar;
 
-  Fft fft(N);
+  Fft fft(N, testTuning<T>());
 
   pffft::AlignedVector<T> X = fft.valueVector();
   pffft::AlignedVector<FftScalar> SX = fft.internalLayoutVector();
@@ -377,7 +395,7 @@ AccumulateTest(int N)
   typedef pffft::Fft<T> Fft;
   typedef typename Fft::Scalar FftScalar;
 
-  Fft fft(N);
+  Fft fft(N, testTuning<T>());
   pffft::AlignedVector<T> X = fft.valueVector();
   pffft::AlignedVector<T> Y = fft.valueVector();
   pffft::AlignedVector<FftScalar> A = fft.internalLayoutVector();
@@ -447,7 +465,7 @@ MoveTest(int N)
   static_assert(std::is_nothrow_move_constructible<Fft>::value, "Fft must be nothrow-movable");
   static_assert(std::is_nothrow_move_assignable<Fft>::value, "Fft must be nothrow-move-assignable");
 
-  Fft ref(N);
+  Fft ref(N, testTuning<T>());
   pffft::AlignedVector<T> X = ref.valueVector();
   pffft::AlignedVector<FftComplex> Yref = ref.spectrumVector();
   pffft::AlignedVector<FftComplex> Y = ref.spectrumVector();
@@ -459,7 +477,7 @@ MoveTest(int N)
   // even entries use the heap work buffer, odd ones the stack.
   std::vector<Fft> ffts;
   for (int k = 0; k < 9; ++k)
-    ffts.push_back(Fft(N, (k % 2) ? N : N - 1));
+    ffts.push_back(Fft(N, testTuning<T>(), (k % 2) ? N : N - 1));
 
   bool retError = false;
   for (size_t k = 0; k < ffts.size(); ++k) {
@@ -480,13 +498,13 @@ MoveTest(int N)
     printf("move: move construction left wrong validity\n");
     retError = true;
   }
-  if (!ffts[0].prepareLength(N) || !ffts[0].isValid()) {
+  if (!ffts[0].prepareLength(N, testTuning<T>()) || !ffts[0].isValid()) {
     printf("move: moved-from Fft cannot be prepared again\n");
     retError = true;
   }
 
   // move assignment releases the target's own resources
-  Fft b(2 * N, 0);
+  Fft b(2 * N, testTuning<T>(), 0);
   b = std::move(a);
   if (!b.isValid() || b.getLength() != N || a.isValid()) {
     printf("move: move assignment left wrong validity\n");
@@ -513,14 +531,14 @@ TuningTest(int N)
   typedef pffft::Fft<T> Fft;
   typedef typename Fft::Complex FftComplex;
 
-  pffft::Tuning tuning = Fft::defaultTuning();
+  pffft::Tuning tuning = testTuning<T>();
   if (tuning.size != sizeof(pffft::Tuning)) {
     printf("tuning: defaultTuning() has size %d\n", int(tuning.size));
     return true;
   }
   tuning.split_max_real = tuning.split_max_complex = 1024;
 
-  Fft ref(N), split(N, tuning), again(N);
+  Fft ref(N, testTuning<T>()), split(N, tuning), again(N, testTuning<T>());
   pffft::AlignedVector<T> X = ref.valueVector();
   pffft::AlignedVector<FftComplex> Yref = ref.spectrumVector();
   pffft::AlignedVector<FftComplex> Y = ref.spectrumVector();
@@ -581,6 +599,35 @@ main(int argc, char** argv)
 {
   int N, result, resN, resAll, k, resNextPw2, resIsPw2, resFFT;
   int resZP = 0;
+
+  // --variant=K: the K-th SIMD variant built in; exits 77 (skipped) if this CPU
+  // cannot run it
+  for (int i = 1; i < argc; ++i) {
+    if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {
+      g_variant = atoi(argv[i] + 10);
+    } else {
+      fprintf(stderr, "unknown option %s\n", argv[i]);
+      return 1;
+    }
+  }
+  if (g_variant) {
+#ifdef PFFFT_ENABLE_FLOAT
+    typedef pffft::Fft<float> Probe;
+#else
+    typedef pffft::Fft<double> Probe;
+#endif
+    if (!Probe::variant_name(g_variant)) {
+      printf("--variant=%d: the build has no variant %d\n", g_variant, g_variant);
+      return 1;
+    }
+    Probe probe(64, testTuning<Probe::value_type>());
+    if (!probe.isValid()) {
+      printf("--variant=%d: this CPU cannot run variant %d (%s): skipped\n", g_variant, g_variant,
+             Probe::variant_name(g_variant));
+      return 77;
+    }
+    printf("SIMD variant %d: %s\n", g_variant, probe.variant_in_use());
+  }
 
   int inp_power_of_two[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 511, 512, 513 };
   int ref_power_of_two[] = { 1, 2, 4, 4, 8, 8, 8, 8, 16, 512, 512, 1024 };

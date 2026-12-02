@@ -48,12 +48,30 @@
 */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__AVX__)
 #include <immintrin.h>
+/* PFFFT_AVX_DOUBLE_UNALIGNED, set by the variants above the baseline of a build that
+   dispatches at run time: v4sf aligned to 16 bytes, not 32. GCC, Clang and
+   clang-cl then load and store the vectors with vmovupd, which takes the
+   buffers aligned to 16 bytes that the SSE2 baseline takes (glibc's malloc
+   gives them), at the speed of aligned ones; with 32 they emit vmovapd,
+   which faults there. MSVC (cl) emits unaligned moves anyway. */
+#if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
+typedef __m256d v4sf __attribute__((aligned(16)));
+#  define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */
+#else
 typedef __m256d v4sf;
+#endif
 
 /* 4 doubles by simd vector */
 #  define SIMD_SZ 4
 
+/* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as MSVC does,
+   where the union would keep the 32 bytes of __m256d whatever v4sf says;
+   packed and aligned to 16 it has 16 in both layouts */
+#if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
+typedef union __attribute__((packed, aligned(16))) v4sf_union {
+#else
 typedef union v4sf_union {
+#endif
   v4sf  v;
   double f[SIMD_SZ];
 } v4sf_union;
@@ -134,7 +152,11 @@ A blend, which is not a shuffle: on Intel it runs on more ports than port 5.
 #  define VPAIRS(a, b, lo, hi) { lo = _mm256_unpacklo_pd(a, b); hi = _mm256_unpackhi_pd(a, b); }
 #  define VSTORE_PAIR_LO(p, v) _mm_store_pd(p, _mm256_castpd256_pd128(v))
 #  define VSTORE_PAIR_HI(p, v) _mm_store_pd(p, _mm256_extractf128_pd(v, 1))
+#ifdef PFFFT_AVX_DOUBLE_UNALIGNED
+#  define VLOAD_PAIRS(p, q) _mm256_insertf128_pd(_mm256_castpd128_pd256(_mm_loadu_pd(p)), _mm_loadu_pd(q), 1)
+#else
 #  define VLOAD_PAIRS(p, q) _mm256_insertf128_pd(_mm256_castpd128_pd256(_mm_load_pd(p)), _mm_load_pd(q), 1)
+#endif
 
 /* reverse/flip all floats */
 #  define VREV_S(a)    _mm256_insertf128_pd(_mm256_castpd128_pd256(_mm_permute_pd(_mm256_extractf128_pd(a, 1),1)), _mm_permute_pd(_mm256_castpd256_pd128(a), 1), 1)

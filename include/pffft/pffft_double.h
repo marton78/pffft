@@ -124,7 +124,9 @@ extern "C" {
   /*
     pffftd_new_setup() with the thresholds of tuning, or the default ones
     if tuning is NULL. Fields beyond tuning->size take their default.
-    Returns NULL also if tuning->size is 0 (not set).
+    Returns NULL also if tuning->size is 0 (not set), or if
+    tuning->variant asks for a SIMD variant that this build lacks or this CPU
+    cannot run.
   */
   PFFFT_EXPORT PFFFTD_Setup *pffftd_new_setup_tuned(int N, pffft_transform_t transform,
                                                  const pffft_tuning_t *tuning);
@@ -264,8 +266,24 @@ extern "C" {
   /* return 4 or 1 wether support AVX instructions was enabled when building pffft-double.c */
   PFFFT_EXPORT int pffftd_simd_size(void);
 
-  /* return string identifier of used architecture (AVX/..) */
+  /* the SIMD backend (SSE2, AVX, NEON, ...) of the variant that pffftd_new_setup()
+     takes on this CPU */
   PFFFT_EXPORT const char * pffftd_simd_arch(void);
+
+  /* the SIMD variant that pffftd_new_setup() takes on this CPU: in a build
+     that dispatches at run time its backend, then its id (AVX/x86_64_v3),
+     or the backend alone for the baseline; in any other build the backend */
+  PFFFT_EXPORT const char * pffftd_default_variant(void);
+
+  /* the SIMD variant that setup runs; NULL if setup is NULL */
+  PFFFT_EXPORT const char * pffftd_variant_in_use(const PFFFTD_Setup *setup);
+
+  /* the name of the k-th SIMD variant built in (k = 1, 2, ...: the value
+     of pffft_tuning_t.variant that forces it), NULL past the last. A build
+     that dispatches at run time (x86-64 without TARGET_C_ARCH, see the
+     README) has the compiler's baseline and the variants of its table
+     (src/variants/variants.cmake: x86-64-v3); others one. */
+  PFFFT_EXPORT const char * pffftd_variant_name(int k);
 
   /* simple helper to get minimum possible fft size */
   PFFFT_EXPORT int pffftd_min_fft_size(pffft_transform_t transform);

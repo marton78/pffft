@@ -1,0 +1,63 @@
+# check_avx_moves.cmake: an AVX variant of double precision of a build that
+# dispatches at run time must not load or store vectors with aligned moves
+# of 32 or 64 bytes (vmovapd, vmovaps, vmovdqa, the non-temporal moves, on
+# ymm or zmm), which fault on the buffers aligned to 16
+# bytes that the SSE2 baseline takes. Disassembles the object MEMBER (<id>_f64) of the
+# static library LIB with OBJDUMP; moves on the stack frame (rsp, rbp) and on
+# constants (rip) are fine. Fails also if the object has no unaligned ymm
+# moves at all: then the check would pass for nothing.
+#   cmake -DOBJDUMP=<objdump> -DLIB=<libpffft.a> -DMEMBER=x86_64_v3_f64 -P check_avx_moves.cmake
+if (NOT OBJDUMP)
+  message("SKIPPED: no objdump found")
+  return()
+endif()
+execute_process(COMMAND "${OBJDUMP}" -d --no-show-raw-insn "${LIB}"
+                OUTPUT_VARIABLE dis ERROR_VARIABLE err RESULT_VARIABLE rc)
+if (NOT rc EQUAL 0)
+  if (err MATCHES "file format not recognized|not recognized as a valid object")
+    message("SKIPPED: ${OBJDUMP} cannot read ${LIB} (link-time optimisation?): ${err}")
+    return()
+  endif()
+  message(FATAL_ERROR "${OBJDUMP} -d ${LIB} failed: ${err}")
+endif()
+# the member's disassembly: from its "file format" line to the next one
+# the member's name whole (x86_64_v3_f64 is not v3_f64): after a separator, before its extension
+string(REGEX MATCH "[^\n]*[^A-Za-z0-9_]${MEMBER}[.][^\n]*file format[^\n]*" head "${dis}")
+if (NOT head)
+  message(FATAL_ERROR "no object ${MEMBER} in ${LIB}")
+endif()
+string(FIND "${dis}" "${head}" start)
+string(LENGTH "${head}" head_len)
+math(EXPR body_start "${start} + ${head_len}")
+string(SUBSTRING "${dis}" ${body_start} -1 body)
+string(FIND "${body}" "file format" next)
+if (next GREATER -1)
+  string(SUBSTRING "${body}" 0 ${next} body)
+endif()
+# no instructions at all: an object of link-time optimisation (IR, no code)
+string(REGEX MATCHALL "\n[ ]*[0-9a-f]+:[ \t]" insns "${body}")
+list(LENGTH insns n_insns)
+if (n_insns LESS 100)
+  message("SKIPPED: ${MEMBER} holds no machine code (${n_insns} instructions): link-time optimisation?")
+  return()
+endif()
+string(REGEX MATCHALL "vmovup[sd][^\n]*[yz]mm" unaligned "${body}")
+list(LENGTH unaligned n_unaligned)
+# the moves that fault where memory is not aligned to the register's size:
+# vmovaps/pd, vmovdqa (VEX and EVEX) and the non-temporal ones
+string(REGEX MATCHALL "(vmovap[sd]|vmovdqa(32|64)?|vmovntp[sd]|vmovntdqa?)[ \t][^\n]*[yz]mm[^\n]*" aligned "${body}")
+set(bad "")
+foreach (insn IN LISTS aligned)
+  if (insn MATCHES "\\(" AND NOT insn MATCHES "%rsp\\)|%rbp\\)|%rip\\)|\\[rsp|\\[rbp|\\[rip")
+    list(APPEND bad "${insn}")
+  endif()
+endforeach()
+list(LENGTH bad n_bad)
+message("${MEMBER}: ${n_unaligned} unaligned ymm/zmm moves, ${n_bad} aligned ones on memory other than the stack frame and constants")
+if (n_bad GREATER 0)
+  string(REPLACE ";" "\n  " bad "${bad}")
+  message(FATAL_ERROR "aligned moves of 32 or 64 bytes on memory:\n  ${bad}")
+endif()
+if (n_unaligned LESS 100)
+  message(FATAL_ERROR "too few unaligned ymm/zmm moves: is ${MEMBER} the AVX variant?")
+endif()

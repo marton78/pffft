@@ -25,6 +25,7 @@ static void test_free(void *p) {
 
 #define malloc test_malloc
 #define free test_free
+#define PFFFT_COMMON_NO_DOUBLE /* only pffft.c below */
 #include "pffft_common.c"
 #include "pffft.c"
 #include "pffastconv.c"

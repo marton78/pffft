@@ -228,10 +228,13 @@ int main()
 
 #ifdef PF_CONV_DFLT_IS_PFFFT_BACKEND
     // dflt is compiled like PFFFT: if pf_conv.cmake left out a definition
-    // of PFFFT's, dflt would test another backend, e.g. 4xScalar for Helium
-    if (n_arch > 1 && arches[1] && strcmp(arches[1]->simd_arch, pffft::Types<float>::simd_arch()) != 0)
+    // of PFFFT's, dflt would test another backend, e.g. 4xScalar for Helium.
+    // PFFFT's baseline is its first SIMD variant (a build that dispatches at
+    // run time has more, and runs the best one the CPU has).
+    if (n_arch > 1 && arches[1] && strcmp(arches[1]->simd_arch, pffft::Types<float>::variant_name(1)) != 0)
     {
-        fprintf(stderr, "FAIL: dflt uses the SIMD backend %s, PFFFT %s\n", arches[1]->simd_arch, pffft::Types<float>::simd_arch());
+        fprintf(stderr, "FAIL: dflt uses the SIMD backend %s, PFFFT's baseline %s\n", arches[1]->simd_arch,
+                pffft::Types<float>::variant_name(1));
         ++n_failures;
     }
 #endif

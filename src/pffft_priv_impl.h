@@ -2705,7 +2705,7 @@ static NEVER_INLINE(void) split_top_ps(int p, int mode, int M, const v4sf *in, v
    shortest transforms on x86 up to 19%). */
 static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, v4sf *y,
                                                 const float *wa, const v4sf *e, int pf) {
-  v4sf stk[SPLIT_TOP_STACK_BYTES / sizeof(v4sf)];
+  v4sf stk[SPLIT_TOP_STACK_BYTES / sizeof(v4sf)] PF_STACK_ARRAY_ALIGN;
   size_t k;
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk, SPLIT_TOP_STACK_BYTES / 5, pf);
@@ -2720,7 +2720,7 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 #undef PF_NO_PREFETCH
 
 
-struct SETUP_STRUCT {
+struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of its variant, first */
   int     N;
   int     Ncvec;  /* nb of complex simd vectors (N/4 if PFFFT_COMPLEX, N/8 if PFFFT_REAL) */
   /* hold the decomposition into small integers of N */
@@ -2897,7 +2897,7 @@ void FUNC_ZREORDER(const SETUP_STRUCT *setup, const float *in, float *out, pffft
   int k, N = setup->N, Ncvec = setup->Ncvec;
   const v4sf *vin = (const v4sf*)in;
   v4sf *vout = (v4sf*)out;
-  assert(in != out);
+  assert(in != out && VALIGNED(in) && VALIGNED(out));
   if (setup->transform == PFFFT_REAL) {
     int dk = N/32;
     if (direction == PFFFT_FORWARD) {
@@ -3599,7 +3599,7 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
      it, so it takes no step of its own */
   int ib = (nf_odd ? 1 : 0);
 
-  assert(VALIGNED(finput) && VALIGNED(foutput));
+  assert(VALIGNED(finput) && VALIGNED(foutput) && (!scratch || VALIGNED(scratch)));
 
   /* assert(finput != foutput); */
   if (setup->split) {

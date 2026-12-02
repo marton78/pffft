@@ -47,6 +47,9 @@ def main() -> None:
     if show == "cycles" and any(r["cycles"] is None for r in rows):  # as plot.py does
         show = "ns"
     print("".join(f"{k}: {v}\n" for k, v in meta.items() if k != "format"))
+    lines, warnings = results.simd_summary(meta, rows)  # the SIMD variant each pffft ran
+    if lines or warnings:
+        print("".join(f"{line}\n" for line in lines + [f"WARNING: {w}" for w in warnings]))
     print(results.engine_tables(rows, show), end="")
 
 

@@ -5,11 +5,13 @@
  * the benchmarks: in CI on every SIMD backend, emulators included, also
  * with --split (test_accuracy_split). Exits 1 if a check fails.
  *
- *   test_accuracy [--split] [N ...]    (default: the lengths below)
+ *   test_accuracy [--split] [--variant=K] [N ...]    (default: the lengths below)
  *
  * --split: every setup splits arrays of more than 1 KiB into blocks
  * (pffft_new_setup_tuned()), so that the split transforms run at every
  * length, as deep as they go.
+ * --variant=K: every setup runs the K-th SIMD variant built in; exits 77
+ * (skipped) if this CPU cannot run it.
  */
 #include "bench.h"
 
@@ -44,7 +46,8 @@ int main(int argc, char **argv) {
   static const int defaults[] = {16,  32,  48,  64,   96,   128,  160,  192,  256,  320,  384,
                                  480, 512, 640, 768, 1024, 1152, 1440, 2048, 2400, 3072, 3200, 4096};
   int sizes[64], nsizes = 0, prec[2] = {0, 0}, xform[2] = {1, 1}, failed;
-  bench_tune split;
+  bench_tune tune; /* --split and --variant= */
+  char err[256];
   bench_accuracy_lib lib = {"pffft", NULL, NULL};
 #ifdef BENCH_HAVE_F32
   prec[0] = 1;
@@ -52,12 +55,26 @@ int main(int argc, char **argv) {
 #ifdef BENCH_HAVE_F64
   prec[1] = 1;
 #endif
-  memset(&split, 0, sizeof split);
-  split.set = BENCH_TUNE_SPLIT_REAL | BENCH_TUNE_SPLIT_COMPLEX;
-  split.tuning.split_max_real = split.tuning.split_max_complex = 1024;
+  memset(&tune, 0, sizeof tune);
   for (int i = 1; i < argc && nsizes < 64; i++) {
-    if (!strcmp(argv[i], "--split")) lib.tune = &split;
-    else sizes[nsizes++] = atoi(argv[i]);
+    if (!strcmp(argv[i], "--split")) {
+      tune.set |= BENCH_TUNE_SPLIT_REAL | BENCH_TUNE_SPLIT_COMPLEX;
+      tune.tuning.split_max_real = tune.tuning.split_max_complex = 1024;
+      lib.tune = &tune;
+    } else if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {
+      tune.set |= BENCH_TUNE_VARIANT;
+      tune.tuning.variant = atoi(argv[i] + 10);
+      lib.tune = &tune;
+    } else {
+      sizes[nsizes++] = atoi(argv[i]);
+    }
+  }
+  for (int f64 = 0; f64 < 2; f64++) {
+    int r = prec[f64] ? bench_variant_check(NULL, f64, lib.tune, err, sizeof err) : 0;
+    if (r) {
+      printf("%s: %s%s\n", f64 ? "f64" : "f32", err, r == -2 ? ": skipped" : "");
+      return r == -2 ? 77 : 1;
+    }
   }
   if (!nsizes)
     for (size_t i = 0; i < sizeof defaults / sizeof defaults[0]; i++) sizes[nsizes++] = defaults[i];
