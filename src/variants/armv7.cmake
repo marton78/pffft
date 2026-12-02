@@ -17,6 +17,5 @@
 #             id                precisions requires                            GCC/Clang
 pffft_variant(armv7_neon        f32        "PF_ARM_V7|PF_ARM_NEON"             "-march=armv7-a -mfpu=neon")
 # NEON with VFPv4's fused multiply-add (vfmaq instead of vmlaq), for the CPUs
-# that have it (Cortex-A7, A15, A17, and ARMv8 CPUs in AArch32): no faster
-# than armv7_neon where it was measured (Raspberry Pi 2, within 0.6%)
-# pffft_variant(armv7_neon_vfpv4 f32       "PF_ARM_V7|PF_ARM_NEON|PF_ARM_VFPV4" "-march=armv7-a -mfpu=neon-vfpv4")
+# that have it (Cortex-A7, A15, A17, and ARMv8 CPUs in AArch32)
+pffft_variant(armv7_neon_vfpv4  f32        "PF_ARM_V7|PF_ARM_NEON|PF_ARM_VFPV4" "-march=armv7-a -mfpu=neon-vfpv4")
