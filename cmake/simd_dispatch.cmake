@@ -177,6 +177,18 @@ function(_pffft_simd_dispatch_select lang prefix ids)
             list(APPEND _cfg_flags_list "${_cfg_flags}")
         endif()
     endforeach()
+    # each probe compiles with the flags its cache key covers, those of a
+    # configuration among them, passed explicitly. try_compile() adds the
+    # flags of a configuration of its own (CMAKE_TRY_COMPILE_CONFIGURATION,
+    # Debug under multi-config generators), which the key does not cover:
+    # an -march=x86-64-v3 in CMAKE_C_FLAGS_DEBUG then left the variant out
+    # for every configuration, also where Debug is not built, and for good
+    # once removed (the cached result stayed). So they are emptied here, in
+    # this function's scope only.
+    string(TOUPPER "${CMAKE_TRY_COMPILE_CONFIGURATION}" _try_cfg)
+    foreach (_cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL ${_configs} ${_try_cfg})
+        set(CMAKE_${lang}_FLAGS_${_cfg} "")
+    endforeach()
 
     set(_kept "")
     set(_notes "")
