@@ -146,9 +146,8 @@ typedef struct mixer_info {
  *   shift_math_cc                       3.40e-4   3.40e-4   1.5e-3
  *   shift_table_cc (*)                  3.48e-4   3.48e-4   1.5e-3
  *   shift_addfast_cc, _inp_c            2.99e-5   2.97e-5   1.5e-4
- *     two calls                         1.59e-2   1.59e-2   8e-2
  *   shift_unroll_cc, _inp_c             3.40e-4   3.40e-4   1.5e-3
- *     two calls                         1.60e-2   1.60e-2   8e-2
+ *   returned phase (addfast, unroll)    1.18e-7   1.18e-7   1e-6
  *   shift_limited_unroll_cc, _inp_c     3.41e-4   3.42e-4   1.5e-3
  *     from 1.01                         3.41e-4   3.42e-4   1.5e-3
  *     modulus                           1.58e-7   1.55e-7   1e-6
@@ -173,10 +172,11 @@ typedef struct mixer_info {
  * Most of the error is the phase in single precision: accumulated sample
  * by sample (shift_math_cc, the tables of the unroll loops) or the
  * increment of a block (the recursive oscillators); it grows with n. The
- * addfast and unroll loops have a bound of their own for two calls: they
- * return the phase for the next call as p0 + n*w in single precision,
- * brought into [-pi, pi] by subtracting 2*PI one at a time, which is off
- * by up to 0.016 after 2048 samples near rate 0.5, whatever the build.
+ * addfast and unroll loops return the phase for the next call as p0 + n*w
+ * brought into [-pi, pi], computed in double: "returned phase" is its
+ * distance from that value, modulo 2*pi, after the first of two calls
+ * (computed in float, it was off by up to 0.016 after 2048 samples near
+ * rate 0.5, which made two calls far worse than one).
  *
  * "from 1.01" is the error from sample 128 on of a run whose phasor starts
  * with modulus 1.01 (see above): the first renormalisation brings back the
@@ -196,10 +196,10 @@ typedef struct mixer_info {
 static const mixer_info mixers[M_COUNT] = {
     {"shift_math_cc", 1, 0, 1, PHASE_N, 1, 0, 1.5e-3, 0},
     {"shift_table_cc", 1, 0, 1, PHASE_N, 1, 0, 1.5e-3, 0},
-    {"shift_addfast_cc", 4, 0, 1, PHASE_N_AHEAD, 0, 0, 1.5e-4, 8e-2},
-    {"shift_addfast_inp_c", 4, 0, 1, PHASE_N_AHEAD, 0, 0, 1.5e-4, 8e-2},
-    {"shift_unroll_cc", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 8e-2},
-    {"shift_unroll_inp_c", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 8e-2},
+    {"shift_addfast_cc", 4, 0, 1, PHASE_N_AHEAD, 0, 0, 1.5e-4, 0},
+    {"shift_addfast_inp_c", 4, 0, 1, PHASE_N_AHEAD, 0, 0, 1.5e-4, 0},
+    {"shift_unroll_cc", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 0},
+    {"shift_unroll_inp_c", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 0},
     {"shift_limited_unroll_cc", 4, 0, 0, PHASE_N, 128, 1, 1.5e-3, 0},
     {"shift_limited_unroll_inp_c", 4, 0, 0, PHASE_N, 128, 1, 1.5e-3, 0},
     {"shift_limited_unroll_A_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 1.5e-3, 0},
@@ -210,6 +210,9 @@ static const mixer_info mixers[M_COUNT] = {
     {"gen_recursive_osc_c", 8, 0, 1, PHASE_N_HALF, 1, 0, 1e-3, 0},
     {"shift_recursive_osc_sse_inp_c", 4, 1, 1, PHASE_N_HALF, 1, 0, 1.5e-3, 0},
 };
+
+/* The phase that the addfast and unroll loops return, see above. */
+#define RETURNED_PHASE_BOUND 1e-6
 
 /* The modulus of the phasor of the loops that renormalise, see above. */
 #define RENORM_MODULUS_BOUND 1e-6
@@ -445,6 +448,7 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
   double *ref = (double *)malloc(2 * MAX_LEN * sizeof(double));
   double err[M_COUNT], err2[M_COUNT], err_renorm[M_COUNT], err_modulus[M_COUNT], rec_change = 0.0, rec_sse_change = 0.0;
   double err_small_table = 0.0;
+  double err_ret = 0.0;
   float ret[M_COUNT];
   int split_ok[M_COUNT], pairs_ok[2] = {1, 1}, ret_ok[2] = {1, 1}, gen_ok = 1;
   int failures = 0, nomem = 0;
@@ -490,6 +494,8 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
             goto done;
           }
           err[id] = pfdsp_test_max(err[id], max_error(o, ref, n));
+          if (id == M_ADDFAST || id == M_ADDFAST_INP || id == M_UNROLL || id == M_UNROLL_INP)
+            err_ret = pfdsp_test_max(err_ret, fabs(remainder((double)ret[id] - (p0 + split * w), 2 * PI_D)));
           if (m->bound_two_calls > 0)
             err2[id] = pfdsp_test_max(err2[id], max_error(tmp, ref, n));
           else
@@ -572,6 +578,7 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
     }
   }
   failures += pfdsp_test_error(variant, "shift_table_cc, table of 16", err_small_table, SMALL_TABLE_BOUND);
+  failures += pfdsp_test_error(variant, "addfast, unroll: returned phase", err_ret, RETURNED_PHASE_BOUND);
   failures += pfdsp_test_error(variant, "shift_recursive_osc_update_rate", rec_change, REC_RATE_CHANGE_BOUND);
   if (have_sse)
     failures +=
