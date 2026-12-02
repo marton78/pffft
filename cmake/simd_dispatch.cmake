@@ -125,7 +125,7 @@ function(_pffft_variant_probe lang requires flags out_var)
     if (NOT DEFINED PFFFT_VARIANT_PROBE_${_h})
         set(_dir "${CMAKE_BINARY_DIR}/CMakeFiles/pffft_variant_probe")
         file(WRITE "${_dir}/probe.${_ext}" "#define PF_CPU_FEATURES_NO_DETECT\n#include \"pf_cpu_features.h\"\n"
-            "#if (PF_X86_COMPILED & (PFFFT_PROBE_REQUIRES)) != (PFFFT_PROBE_REQUIRES)\n#  error not enabled\n#endif\n"
+            "#if (PF_CPU_COMPILED & (PFFFT_PROBE_REQUIRES)) != (PFFFT_PROBE_REQUIRES)\n#  error not enabled\n#endif\n"
             "int pffft_probe;\n")
         separate_arguments(_args NATIVE_COMMAND "${flags}")
         set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)

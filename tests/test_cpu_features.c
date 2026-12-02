@@ -1,10 +1,14 @@
-/* The x86 features that pffft detects to choose a SIMD variant
-   (src/pf_cpu_features.h): consistent among themselves and, where the
+/* The features that pffft detects to choose a SIMD variant
+   (src/pf_cpu_features.h). x86: consistent among themselves and, where the
    compiler can say it, the same features as its own __builtin_cpu_supports().
+   32-bit Arm: the same as the kernel's list in /proc/cpuinfo (a 32-bit
+   Linux kernel).
    Prints what it found. Elsewhere there is nothing to check. */
+#define PF_CPU_FEATURES_ARM_DETECT
 #include "pf_cpu_features.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #if defined(PF_X86_CPUID)
 static const struct { unsigned bit; const char *name; } names[] = {
@@ -100,9 +104,60 @@ int main(void) {
 #endif
   return failed;
 }
+#elif defined(PF_ARM_HWCAP)
+int main(void) {
+  static const struct { unsigned bit; const char *name; } names[] = {
+    {PF_ARM_V7, "armv7"}, {PF_ARM_NEON, "neon"}, {PF_ARM_VFPV4, "vfpv4"},
+  };
+  unsigned f = pf_arm_features(), i;
+  int failed = 0;
+  char line[1024];
+  FILE *in;
+  printf("32-bit Arm: HWCAP %#lx:", pf_arm_hwcap());
+  for (i = 0; i < sizeof names / sizeof names[0]; i++)
+    if (f & names[i].bit) printf(" %s", names[i].name);
+  printf("\n");
+  if (f & ~(PF_ARM_V7 | PF_ARM_NEON | PF_ARM_VFPV4)) {
+    printf("FAILED: unknown bits\n");
+    failed = 1;
+  }
+  if ((f & PF_ARM_NEON) && !(f & PF_ARM_V7)) {
+    printf("FAILED: NEON without ARMv7\n");
+    failed = 1;
+  }
+  /* the kernel's names of the features, where it lists them */
+  in = fopen("/proc/cpuinfo", "r");
+  while (in && fgets(line, sizeof line, in)) {
+    /* a 64-bit kernel lists AArch64's names (asimd) to a 32-bit program */
+    if (!strncmp(line, "Features", 8) && strstr(line, " asimd")) {
+      printf("%s(AArch64's names: not compared)\n", line);
+      break;
+    }
+    if (!strncmp(line, "Features", 8)) {
+      const char *words[2] = {"neon", "vfpv4"};
+      const unsigned bits[2] = {PF_ARM_NEON, PF_ARM_VFPV4};
+      printf("%s", line);
+      for (i = 0; i < 2; i++) {
+        char w[16];
+        int has;
+        snprintf(w, sizeof w, " %s", words[i]);
+        has = strstr(line, w) && (strstr(line, w)[strlen(w)] == ' ' || strstr(line, w)[strlen(w)] == '\n' ||
+                                  strstr(line, w)[strlen(w)] == 0);
+        if (has != ((f & bits[i]) != 0)) {
+          printf("FAILED: %s: /proc/cpuinfo says %s, pffft %s\n", words[i], has ? "yes" : "no",
+                 (f & bits[i]) ? "yes" : "no");
+          failed = 1;
+        }
+      }
+      break;
+    }
+  }
+  if (in) fclose(in);
+  return failed;
+}
 #else
 int main(void) {
-  printf("not x86, or a compiler without cpuid: nothing to check\n");
+  printf("not x86 or 32-bit Arm, or no detection there: nothing to check\n");
   return 0;
 }
 #endif

@@ -41,7 +41,7 @@
 /* the table of a variant: T the type, S the setup, R the scalar. simd_arch
    names its SIMD backend (SSE2, AVX); the last four fields: the CPU
    features the variant needs, those its compiler flags enable
-   (PF_X86_COMPILED, PF_X86_COMPILED_OTHER), and its name (AVX/x86_64_v3). */
+   (PF_CPU_COMPILED, PF_CPU_COMPILED_OTHER), and its name (AVX/x86_64_v3). */
 #define PFFFT_VARIANT_TABLE_TYPE(T, S, R)                                                        \
   typedef struct T {                                                                             \
     const char *(*simd_arch)(void);                                                              \

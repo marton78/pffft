@@ -19,7 +19,7 @@
 #  define PFFFT_TABLE_HIDDEN
 #endif
 
-/* the features of this CPU (PF_X86_*), from pffft_common.c, which detects
+/* the features of this CPU (PF_X86_* or PF_ARM_*), from pffft_common.c, which detects
    them once */
 PFFFT_TABLE_HIDDEN unsigned pffft_priv_cpu_features(void);
 
@@ -34,7 +34,7 @@ PFFFT_TABLE_HIDDEN unsigned pffft_priv_cpu_features(void);
 #  error "pffft_dispatch.c: PFFFT_VARIANT_1... are now PFFFT_F32_VARIANT_1... and PFFFT_F64_VARIANT_1..., one list per precision"
 #endif
 #define PFFFT_REQUIRES_OF(id) (PF_VCAT(PFFFT_REQUIRES_, id)) /* A|B: in parentheses */
-#define PFFFT_COVERED(id) ((PF_X86_COMPILED & PFFFT_REQUIRES_OF(id)) == PFFFT_REQUIRES_OF(id))
+#define PFFFT_COVERED(id) ((PF_CPU_COMPILED & PFFFT_REQUIRES_OF(id)) == PFFFT_REQUIRES_OF(id))
 /* a variant whose requirements the compiler's flags here, the baseline's,
    enable already never runs (pffft_dispatch_impl.h); a build by hand where
    that holds for all of them gains nothing (CMake does not dispatch then) */

@@ -65,6 +65,12 @@ PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 #include <string.h>
 
 #include "pffft_tuning.h"
+#ifdef PFFFT_DISPATCH
+/* 32-bit Arm: the SIMD variants need the CPU's features (getauxval()); a
+   build with one variant does not call it, so that its shared library
+   imports nothing more (pf_cpu_features.h) */
+#  define PF_CPU_FEATURES_ARM_DETECT
+#endif
 #include "pf_cpu_features.h"
 
 typedef struct cpu_info {
@@ -75,7 +81,8 @@ typedef struct cpu_info {
                         core (of its cluster or CCD where shared); 0 if unknown */
   char vendor_text[13]; /* x86: cpuid's vendor string */
   int hybrid;        /* x86: cores of two kinds, whose caches differ (cache[] is 0) */
-  unsigned features; /* x86: PF_X86_* (pf_cpu_features.h); 0 if not detected */
+  unsigned features; /* x86: PF_X86_*; 32-bit Arm, in a build that dispatches at
+                        run time: PF_ARM_* (pf_cpu_features.h); 0 if not detected */
 } cpu_info;
 
 /* ---- x86: cpuid (pf_cpu_features.h) ---- */
@@ -288,6 +295,14 @@ static void cpu_detect(cpu_info *c) {
 }
 #endif
 
+/* the CPU, and on 32-bit Arm its features where they are detected */
+static void cpu_find(cpu_info *c) {
+  cpu_detect(c);
+#if defined(PF_ARM_HWCAP)
+  c->features = pf_arm_features();
+#endif
+}
+
 /* The CPU, found once per process where atomics allow it: a thread that
    finds it first publishes it, the others use it or find it themselves. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -300,7 +315,7 @@ static void cpu_get(cpu_info *c) {
     return;
   }
   memset(c, 0, sizeof *c);
-  cpu_detect(c);
+  cpu_find(c);
   if (__atomic_compare_exchange_n(&g_cpu_state, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
     g_cpu = *c;
     __atomic_store_n(&g_cpu_state, 2, __ATOMIC_RELEASE);
@@ -316,7 +331,7 @@ static void cpu_get(cpu_info *c) {
     return;
   }
   memset(c, 0, sizeof *c);
-  cpu_detect(c);
+  cpu_find(c);
   if (_InterlockedCompareExchange(&g_cpu_state, 1, 0) == 0) {
     g_cpu = *c;
     _InterlockedExchange(&g_cpu_state, 2);
@@ -325,7 +340,7 @@ static void cpu_get(cpu_info *c) {
 #else
 static void cpu_get(cpu_info *c) {
   memset(c, 0, sizeof *c);
-  cpu_detect(c);
+  cpu_find(c);
 }
 #endif
 
