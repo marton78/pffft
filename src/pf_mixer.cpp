@@ -37,8 +37,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <stdlib.h>
 #include <assert.h>
 
-//they dropped M_PI in C99, so we define it:
-#define PI ((float)3.14159265358979323846)
+//they dropped M_PI in C99, so we define it, in double, where whole turns
+//are taken off a phase (the float PI is off by 8.7e-8, which grows with
+//every turn), and in float:
+#define PI_D 3.14159265358979323846
+#define PI ((float)PI_D)
 
 //apply to pointers:
 #define iof(complexf_input_p,i) (*(((float*)complexf_input_p)+2*(i)))
@@ -268,15 +271,22 @@ float shift_table_cc(complexf* input, complexf* output, int input_size, float ra
 {
     rate*=2;
     //Shifts the complex spectrum. Basically a complex mixer. This version uses a pre-built sine table.
-    float phase=starting_phase;
+    //the quadrant and index below need a phase in [0, 2*PI], as the loop
+    //keeps it: whole turns off the starting phase, in double, which is exact
+    //enough and quick for a large one
+    float phase=(float)(starting_phase-floor(starting_phase/(2*PI_D))*(2*PI_D));
     float phase_increment=rate*PI;
     float cosval, sinval;
     for(int i=0;i<input_size; i++) //@shift_math_cc
     {
         int sin_index, cos_index, temp_index, sin_sign, cos_sign;
-        int quadrant=(int)(phase/(PI/2.0f)); //between 0 and 3
+        //between 0 and 3; 4 at exactly 2*PI, where index 0 gives sin 0, cos 1
+        int quadrant=(int)(phase/(PI/2.0f));
         float vphase=phase-quadrant*(PI/2.0f);
-        sin_index=(int)(vphase/(PI/2.0f))*table_data.table_size;
+        sin_index=(int)(vphase/(PI/2.0f)*table_data.table_size);
+        //rounding at the edge of a quadrant can take vphase just outside [0, PI/2)
+        if(sin_index<0) sin_index=0;
+        if(sin_index>=table_data.table_size) sin_index=table_data.table_size-1;
         cos_index=table_data.table_size-1-sin_index;
         if(quadrant&1) //in quadrant 1 and 3
         {
