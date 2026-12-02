@@ -414,8 +414,9 @@ call. In the first trial each library makes one call on the same input, and
 the outputs must agree, the floats within rounding, the 16-bit values
 exactly; a disagreement, or NaN, infinity or a value left unwritten, is noted
 on stderr and makes the exit status 1. Nothing checks the outputs against a
-reference: two libraries that are wrong alike pass.
-`shift_table_cc` is timed as it is, broken: it always takes table index 0.
+reference: two libraries that are wrong alike pass. `shift_table_cc` took
+table index 0 for every sample in older libraries, so its outputs disagree
+between an older library and a newer one.
 
 The CSV is bench_fft's (`--csv`, below), with `# bench: pfdsp` and a
 `# lib LABEL: PATH` line per library in the header: `xform` names the

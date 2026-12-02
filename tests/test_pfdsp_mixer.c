@@ -4,8 +4,9 @@
  * Every mixer multiplies its input x[n] by exp(i*phase(n)); the reference
  * does that in double precision. phase(n) is each function's own:
  *
- *   p0 + n*w            shift_math_cc, shift_unroll_*, shift_limited_unroll_*
- *                       (p0 = 0: no starting phase), the _sse_ ones (A, B, C)
+ *   p0 + n*w            shift_math_cc, shift_table_cc, shift_unroll_*,
+ *                       shift_limited_unroll_* (p0 = 0: no starting phase),
+ *                       the _sse_ ones (A, B, C)
  *   p0 + (n+1)*w        shift_addfast_*: one sample ahead
  *   p0 + n*w/2          shift_recursive_osc_*, gen_recursive_osc_c (which
  *                       outputs exp(i*phase(n)) itself)
@@ -17,7 +18,8 @@
  * The state is carried from call to call: each function runs on n samples
  * in one call, and in two calls of about n/2, both against the same
  * reference over n. Where the second call continues the same arithmetic
- * (shift_math_cc returns its own running phase; the limited unroll loops
+ * (shift_math_cc and shift_table_cc return their own running phase; the
+ * limited unroll loops
  * renormalise every 128 samples, so a split there changes nothing; the
  * oscillators never renormalise), the two must also agree bit for bit
  * (but see below). So must the in-place and out-of-place versions of
@@ -42,9 +44,12 @@
  * (..._update_rate): the phase goes on from where it was, at the new rate.
  * The bounds below were measured.
  *
- * shift_table_cc is not checked against the reference: it always takes
- * entry 0 of its table (GitHub issue #148). It only has to give the same
- * finite results twice.
+ * shift_table_cc looks its sines up in a table of TABLE_SIZE entries over a
+ * quarter turn: the sine at the phase rounded down to an entry, the cosine
+ * at the phase rounded up (entry N-1-i is cos((i+1)*step)). That table's
+ * steps are far below the bound, so a table of SMALL_TABLE_SIZE entries,
+ * whose steps set the error, checks which entries it takes, also from
+ * starting phases of many turns.
  *
  * Length rules (from the loops): the addfast loops do n/4 blocks of 4 and
  * the recursive oscillators n/8 blocks of 8, ignoring the rest; the _sse_
@@ -87,6 +92,7 @@ const struct pfdsp_mixer_table *pfdsp_test_mixer_public(void) {
 /* The checked functions. */
 enum {
   M_MATH,
+  M_TABLE,
   M_ADDFAST,
   M_ADDFAST_INP,
   M_UNROLL,
@@ -138,6 +144,7 @@ typedef struct mixer_info {
  *
  *   function                            fused     unfused   bound
  *   shift_math_cc                       3.40e-4   3.40e-4   1.5e-3
+ *   shift_table_cc (*)                  3.48e-4   3.48e-4   1.5e-3
  *   shift_addfast_cc, _inp_c            2.99e-5   2.97e-5   1.5e-4
  *     two calls                         1.59e-2   1.59e-2   8e-2
  *   shift_unroll_cc, _inp_c             3.40e-4   3.40e-4   1.5e-3
@@ -153,6 +160,15 @@ typedef struct mixer_info {
  *   shift_recursive_osc_sse_inp_c       2.10e-4   2.59e-4   1.5e-3
  *   shift_recursive_osc_update_rate     9.47e-5   9.47e-5   4e-4
  *   shift_recursive_osc_sse_update_rate 1.09e-4   1.69e-4   8e-4
+ *
+ * (*) measured in two builds only, Apple clang 21 on arm64 and under Rosetta
+ * at x86-64; as for shift_math_cc,
+ * the phase sets the error (the table adds at most one step,
+ * pi/2/TABLE_SIZE = 2.4e-5).
+ *
+ *   shift_table_cc, table of 16 (*)     9.18e-2   9.18e-2   1.08e-1
+ *
+ * that is 0.93 of a step (pi/32); bound 1.1 steps.
  *
  * Most of the error is the phase in single precision: accumulated sample
  * by sample (shift_math_cc, the tables of the unroll loops) or the
@@ -179,6 +195,7 @@ typedef struct mixer_info {
  * -fno-tree-vectorize shows it. */
 static const mixer_info mixers[M_COUNT] = {
     {"shift_math_cc", 1, 0, 1, PHASE_N, 1, 0, 1.5e-3, 0},
+    {"shift_table_cc", 1, 0, 1, PHASE_N, 1, 0, 1.5e-3, 0},
     {"shift_addfast_cc", 4, 0, 1, PHASE_N_AHEAD, 0, 0, 1.5e-4, 8e-2},
     {"shift_addfast_inp_c", 4, 0, 1, PHASE_N_AHEAD, 0, 0, 1.5e-4, 8e-2},
     {"shift_unroll_cc", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 8e-2},
@@ -213,6 +230,15 @@ static const int lengths[] = {4096, 1000};
 #define MAX_LEN 4096
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+/* shift_table_cc's table: entries over a quarter turn */
+#define TABLE_SIZE 65536
+/* and the small one, its bound and its starting phases (the last two of many
+ * turns: from 2^28 on, subtracting a float 2*pi no longer changes the
+ * phase) */
+#define SMALL_TABLE_SIZE 16
+#define SMALL_TABLE_BOUND (1.1 * PI_D / 2 / SMALL_TABLE_SIZE)
+static const float small_table_starts[] = {0.0f, 1.1f, -2.7f, 1000.3f, 3.0e8f};
 
 /* The phase increment w as the functions compute it. */
 static double increment(float rate) {
@@ -273,13 +299,21 @@ static int run(const struct pfdsp_mixer_table *f, int id, float rate, float phas
   int s = (split > 0 && split < n) ? split : n;
   int rest = n - s;
   float p = 0.0f;
-  if (id != M_MATH && id != M_ADDFAST && id != M_UNROLL && id != M_LIMITED && id != M_REC)
+  if (id != M_MATH && id != M_TABLE && id != M_ADDFAST && id != M_UNROLL && id != M_LIMITED && id != M_REC)
     memcpy(out, in, (size_t)n * sizeof(complexf));
   switch (id) {
   case M_MATH:
     p = f->shift_math_cc(in, out, s, rate, phase);
     if (rest) f->shift_math_cc(in + s, out + s, rest, rate, p);
     break;
+  case M_TABLE: {
+    shift_table_data_t t = f->shift_table_init(TABLE_SIZE);
+    if (!t.table) return -1;
+    p = f->shift_table_cc(in, out, s, rate, t, phase);
+    if (rest) f->shift_table_cc(in + s, out + s, rest, rate, t, p);
+    f->shift_table_deinit(t);
+    break;
+  }
   case M_ADDFAST:
   case M_ADDFAST_INP: {
     shift_addfast_data_t d = f->shift_addfast_init(rate);
@@ -407,17 +441,16 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
   complexf *in = (complexf *)malloc(MAX_LEN * sizeof(complexf));
   complexf *ones = (complexf *)malloc(MAX_LEN * sizeof(complexf));
   complexf *tmp = (complexf *)malloc(MAX_LEN * sizeof(complexf));
-  complexf *tmp2 = (complexf *)malloc(MAX_LEN * sizeof(complexf));
   complexf *out = (complexf *)malloc((size_t)M_COUNT * MAX_LEN * sizeof(complexf));
   double *ref = (double *)malloc(2 * MAX_LEN * sizeof(double));
   double err[M_COUNT], err2[M_COUNT], err_renorm[M_COUNT], err_modulus[M_COUNT], rec_change = 0.0, rec_sse_change = 0.0;
+  double err_small_table = 0.0;
   float ret[M_COUNT];
-  int split_ok[M_COUNT], pairs_ok[2] = {1, 1}, ret_ok[2] = {1, 1}, gen_ok = 1, table_ok = 1;
+  int split_ok[M_COUNT], pairs_ok[2] = {1, 1}, ret_ok[2] = {1, 1}, gen_ok = 1;
   int failures = 0, nomem = 0;
   uint32_t seed = 1;
-  shift_table_data_t table;
 
-  if (!in || !ones || !tmp || !tmp2 || !out || !ref) {
+  if (!in || !ones || !tmp || !out || !ref) {
     nomem = 1;
     goto done;
   }
@@ -505,23 +538,22 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
     }
   }
 
-  /* shift_table_cc (GitHub issue #148): the same finite results twice */
-  table = f->shift_table_init(65536);
-  if (!table.table) {
-    nomem = 1;
-    goto done;
-  }
+  /* shift_table_cc with the small table, see above */
   for (int ri = 0; ri < COUNT(rates); ri++) {
-    for (int pi = 0; pi < COUNT(start_phases); pi++) {
-      int n = lengths[0];
-      f->shift_table_cc(in, tmp, n, rates[ri], table, start_phases[pi]);
-      f->shift_table_cc(in, tmp2, n, rates[ri], table, start_phases[pi]);
-      if (!same_bits(tmp, tmp2, n)) table_ok = 0;
-      for (int k = 0; k < n; k++)
-        if (!(fabsf(tmp[k].i) <= 2.0f && fabsf(tmp[k].q) <= 2.0f)) table_ok = 0;
+    for (int pi = 0; pi < COUNT(small_table_starts); pi++) {
+      const int n = lengths[1];
+      const float p0 = small_table_starts[pi];
+      shift_table_data_t t = f->shift_table_init(SMALL_TABLE_SIZE);
+      if (!t.table) {
+        nomem = 1;
+        goto done;
+      }
+      f->shift_table_cc(in, tmp, n, rates[ri], t, p0);
+      f->shift_table_deinit(t);
+      reference(in, ref, n, (double)p0, increment(rates[ri]), 0);
+      err_small_table = pfdsp_test_max(err_small_table, max_error(tmp, ref, n));
     }
   }
-  f->shift_table_deinit(table);
 
   for (int id = 0; id < M_COUNT; id++) {
     if (mixers[id].sse && !have_sse) continue;
@@ -539,6 +571,7 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
       failures += pfdsp_test_error(variant, what, err_modulus[id], RENORM_MODULUS_BOUND);
     }
   }
+  failures += pfdsp_test_error(variant, "shift_table_cc, table of 16", err_small_table, SMALL_TABLE_BOUND);
   failures += pfdsp_test_error(variant, "shift_recursive_osc_update_rate", rec_change, REC_RATE_CHANGE_BOUND);
   if (have_sse)
     failures +=
@@ -554,22 +587,19 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
   failures += pfdsp_test_check(variant, "shift_unroll_cc == shift_unroll_inp_c", pairs_ok[0]);
   failures += pfdsp_test_check(variant, "shift_recursive_osc_cc == shift_recursive_osc_inp_c", pairs_ok[1]);
   failures += pfdsp_test_check(variant, "gen_recursive_osc_c == shift_recursive_osc_cc of 1", gen_ok);
-  failures += pfdsp_test_check(variant, "shift_table_cc: deterministic, finite (not exact, #148)", table_ok);
 
 done:
   free(in);
   free(ones);
   free(tmp);
-  free(tmp2);
   free(out);
   free(ref);
   return nomem ? -1 : failures;
 }
 
 /* For a and b, every mixer on the same inputs (the shorter length, every
- * rate and starting phase, in one call and in two), the rate changes of
- * the recursive oscillators and shift_table_cc: the same bits, and the
- * same returned phases. */
+ * rate and starting phase, in one call and in two) and the rate changes of
+ * the recursive oscillators: the same bits, and the same returned phases. */
 int pfdsp_test_mixer_same(const struct pfdsp_mixer_table *a, const struct pfdsp_mixer_table *b,
                           const char *variant, const char *what) {
   const int have_sse = a->have_sse_shift_mixer_impl();
@@ -579,7 +609,6 @@ int pfdsp_test_mixer_same(const struct pfdsp_mixer_table *a, const struct pfdsp_
   double *ref = (double *)malloc(2 * MAX_LEN * sizeof(double));
   int ok = have_sse == b->have_sse_shift_mixer_impl(), r = -1;
   uint32_t seed = 1;
-  shift_table_data_t table;
 
   if (!in || !oa || !ob || !ref) goto done;
   for (int k = 0; k < MAX_LEN; k++) {
@@ -613,15 +642,6 @@ int pfdsp_test_mixer_same(const struct pfdsp_mixer_table *a, const struct pfdsp_
       }
     }
   }
-  /* each table's own (shift_table_cc reads only entry 0, GitHub #148) */
-  for (int t = 0; t < 2; t++) {
-    const struct pfdsp_mixer_table *f = t ? b : a;
-    table = f->shift_table_init(65536);
-    if (!table.table) goto done;
-    f->shift_table_cc(in, t ? ob : oa, lengths[1], rates[1], table, start_phases[1]);
-    f->shift_table_deinit(table);
-  }
-  if (!same_bits(oa, ob, lengths[1])) ok = 0;
   r = pfdsp_test_check(variant, what, ok);
 
 done:
