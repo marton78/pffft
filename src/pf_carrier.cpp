@@ -230,6 +230,9 @@ void generate_dc_neg_fs4_s16(short* output, int size)
 #endif
 }
 
+/* m * (pos(n) - i*neg(n)), with pos(n) = exp(i*pi*n/2), neg(n) = exp(-i*pi*n/2):
+   the two fs/4 carriers, the negative one turned by -pi/2. The sum has the
+   constant modulus m*sqrt(2); pos(n) + neg(n) would be the real 2*cos(pi*n/2). */
 void generate_pos_neg_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -241,25 +244,26 @@ void generate_pos_neg_fs4_s16(short* output, int size)
 #else
     for(int i=0;i<2*size;)
     {
-        /* pos(0) + neg(0) = exp(i*  0   ) + exp(i*  0   ) =  1 +i*  0  +  1 +i*  0 */
+        /* pos(0) - i*neg(0) =  1   - i*  1   =  1 +i* -1 */
         output[i++]=m;
         output[i++]=-m;
 
-        /* pos(1) + neg(1) = exp(i* +pi/2) + exp(i* -pi/2) =  0 +i*  1  +  0 +i* -1 */
+        /* pos(1) - i*neg(1) = i*1  - i*(-i)  = -1 +i*  1 */
         output[i++]=-m;
         output[i++]=m;
 
-        /* pos(2) + neg(2) = exp(i* +pi  ) + exp(i* +pi  ) = -1 +i*  0  + -1 +i*  0 */
+        /* pos(2) - i*neg(2) = -1   - i*(-1)  = -1 +i*  1 */
         output[i++]=-m;
         output[i++]=m;
 
-        /* pos(3) + neg(3) = exp(i* -pi/2) + exp(i* +pi/2) =  0 +i* -1  +  0 +i*  1 */
+        /* pos(3) - i*neg(3) = -i   - i*( i)  =  1 +i* -1 */
         output[i++]=m;
         output[i++]=-m;
     }
 #endif
 }
 
+/* m * (dc + pos(n) - i*neg(n)), dc = 1: generate_pos_neg_fs4_s16 plus dc */
 void generate_dc_pos_neg_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -271,19 +275,19 @@ void generate_dc_pos_neg_fs4_s16(short* output, int size)
 #else
     for(int i=0;i<2*size;)
     {
-        /* dc + pos(0) + neg(0) = dc + exp(i*  0   ) + exp(i*  0   ) =  1 +i*  0  +  1 +i*  0 */
+        /* dc + pos(0) - i*neg(0) = 1 +  1   - i*  1   =  2 +i* -1 */
         output[i++]=m+m;
         output[i++]=-m;
 
-        /* dc + pos(1) + neg(1) = dc + exp(i* +pi/2) + exp(i* -pi/2) =  0 +i*  1  +  0 +i* -1 */
+        /* dc + pos(1) - i*neg(1) = 1 + i*1  - i*(-i)  =  0 +i*  1 */
         output[i++]=0;
         output[i++]=m;
 
-        /* dc + pos(2) + neg(2) = dc + exp(i* +pi  ) + exp(i* +pi  ) = -1 +i*  0  + -1 +i*  0 */
+        /* dc + pos(2) - i*neg(2) = 1 + -1   - i*(-1)  =  0 +i*  1 */
         output[i++]=0;
         output[i++]=m;
 
-        /* dc + pos(3) + neg(3) = dc + exp(i* -pi/2) + exp(i* +pi/2) =  0 +i* -1  +  0 +i*  1 */
+        /* dc + pos(3) - i*neg(3) = 1 + -i   - i*( i)  =  2 +i* -1 */
         output[i++]=m+m;
         output[i++]=-m;
     }
@@ -291,6 +295,7 @@ void generate_dc_pos_neg_fs4_s16(short* output, int size)
 }
 
 
+/* m * (-1)^n: at fs/2 pos(n) = neg(n) = exp(i*pi*n) = (-1)^n, written once */
 void generate_pos_neg_fs2_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -302,16 +307,16 @@ void generate_pos_neg_fs2_s16(short* output, int size)
 #else
     for(int i=0;i<2*size;)
     {
-        /* dc + exp(i* 0 ) = +1 */
+        /* exp(i* 0 ) = +1 */
         output[i++]=m;
         output[i++]=0;
-        /* dc + exp(i* pi) = -1 */
+        /* exp(i* pi) = -1 */
         output[i++]=-m;
         output[i++]=0;
-        /* dc + exp(i* 0 ) = +1 */
+        /* exp(i* 0 ) = +1 */
         output[i++]=m;
         output[i++]=0;
-        /* dc + exp(i* pi) = -1 */
+        /* exp(i* pi) = -1 */
         output[i++]=-m;
         output[i++]=0;
     }
