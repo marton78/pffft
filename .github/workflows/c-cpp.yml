@@ -365,7 +365,12 @@ jobs:
         configure build "float: 4xScalar + armv7_neon, double: 4xScalar (armv7_neon: -march=armv7-a -mfpu=neon)"
         cmake --build build --parallel
         # builds that do not dispatch
-        configure build_neon "off (armv7_neon: the compiler's flags enable it already)" "-DCMAKE_C_FLAGS=-mfpu=neon"
+        NEON="-march=armv7-a -mfpu=neon"
+        configure build_neon "off (armv7_neon: the compiler's flags enable it already)" "-DCMAKE_C_FLAGS=$NEON" \
+          "-DCMAKE_CXX_FLAGS=$NEON"
+        # pfdsp's mixers with NEON on ARMv7, through sse2neon
+        cmake --build build_neon --parallel --target test_pfdsp
+        QEMU_CPU=cortex-a7 qemu-arm -L /usr/arm-linux-gnueabihf build_neon/tests/test_pfdsp
         configure build_target "off (TARGET_C_ARCH=armv7-a" -DTARGET_C_ARCH=armv7-a -DTARGET_C_EXTRA=neon_vfpv4
         configure build_scalar "off (PFFFT_USE_SCALAR_VECT=OFF" -DPFFFT_USE_SCALAR_VECT=OFF
         # ARMv8-A in AArch32 with NEON: pfdsp's mixers do without sse2neon,

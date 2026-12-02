@@ -95,7 +95,30 @@ typedef union v4_union {
 } v4_union;
 
 #define VMUL(a,b)                 _mm_mul_ps(a,b)
-#define VDIV(a,b)                 _mm_div_ps(a,b)
+#if defined(__arm__) && !defined(__aarch64__)
+/* 32-bit Arm has no vector division or square root: sse2neon's
+   _mm_div_ps refines the reciprocal's estimate once (about 16 bits), its
+   _mm_sqrt_ps not at all (about 8 bits), too coarse for renormalising the
+   phasors (their modulus drifted by 2e-3). Two Newton steps each give
+   nearly float precision. */
+static inline __m128 pf_arm32_div_ps(__m128 a, __m128 b) {
+  float32x4_t r = vrecpeq_f32(b);
+  r = vmulq_f32(r, vrecpsq_f32(b, r));
+  r = vmulq_f32(r, vrecpsq_f32(b, r));
+  return vmulq_f32(a, r);
+}
+static inline __m128 pf_arm32_sqrt_ps(__m128 x) { /* x > 0: the squared modulus of a phasor */
+  float32x4_t e = vrsqrteq_f32(x);
+  e = vmulq_f32(e, vrsqrtsq_f32(vmulq_f32(x, e), e));
+  e = vmulq_f32(e, vrsqrtsq_f32(vmulq_f32(x, e), e));
+  return vmulq_f32(x, e);
+}
+#  define VDIV(a,b)               pf_arm32_div_ps(a,b)
+#  define VSQRT(a)                pf_arm32_sqrt_ps(a)
+#else
+#  define VDIV(a,b)               _mm_div_ps(a,b)
+#  define VSQRT(a)                _mm_sqrt_ps(a)
+#endif
 #define VADD(a,b)                 _mm_add_ps(a,b)
 #define VSUB(a,b)                 _mm_sub_ps(a,b)
 /* Fused multiply-add, where the target guarantees a real FMA instruction.
@@ -623,7 +646,7 @@ void shift_limited_unroll_A_sse_inp_c(complexf* in_out, int N_cplx, shift_limite
 #else
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = _mm_sqrt_ps(product_re);
+        product_im = VSQRT(product_re);
         cos_starts = cos_vals = VDIV(cos_vals, product_im);
         sin_starts = sin_vals = VDIV(sin_vals, product_im);
 #endif
@@ -734,7 +757,7 @@ void shift_limited_unroll_B_sse_inp_c(complexf* in_out, int N_cplx, shift_limite
 #else
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = _mm_sqrt_ps(product_re);
+        product_im = VSQRT(product_re);
         cos_starts = cos_vals = VDIV(cos_vals, product_im);
         sin_starts = sin_vals = VDIV(sin_vals, product_im);
 #endif
@@ -849,7 +872,7 @@ void shift_limited_unroll_C_sse_inp_c(complexf* in_out, int N_cplx, shift_limite
 #else
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = _mm_sqrt_ps(product_re);
+        product_im = VSQRT(product_re);
         cos_starts = cos_vals = VDIV(cos_vals, product_im);
         sin_starts = sin_vals = VDIV(sin_vals, product_im);
 #endif
