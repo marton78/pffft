@@ -570,8 +570,8 @@ void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unro
         cos_start = cos_val;
         sin_start = sin_val;
 
-        in_out += PF_SHIFT_LIMITED_UNROLL_SIZE;
-        N_cplx -= PF_SHIFT_LIMITED_UNROLL_SIZE;
+        in_out += N;
+        N_cplx -= N;
     }
     // "phase_state := starts"
     d->complex_phase.i = cos_start;

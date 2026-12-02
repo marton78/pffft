@@ -388,7 +388,8 @@ static void run_rec_sse(pfdsp_inst *inst, int calls) {
 /* The length rules come from the loops: the addfast loops do n/4 blocks of
  * 4 and the recursive oscillators n/8 blocks of 8, ignoring the rest; the
  * SSE loops count down by 4 to exactly 0 and hang otherwise, and
- * shift_limited_unroll_inp_c counts down by 128 likewise. */
+ * shift_limited_unroll_inp_c counted down by 128 likewise in older
+ * libraries: it keeps the rule of 128 so that those can be timed too. */
 #define COMPLEX_OUT(name, multiple, create, run) \
   {name, "f32", PFDSP_IN_F32, 2, 0, 8, 1, 1, multiple, 0, create, run, destroy}
 #define IN_PLACE(name, multiple, sse, create, run) \
