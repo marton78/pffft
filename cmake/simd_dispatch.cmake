@@ -3,10 +3,11 @@
 #
 # The variants come from the table PFFFT_SIMD_VARIANTS_FILE (default: the
 # target architecture's, src/variants/x86_64.cmake, which says what a line
-# holds; a relative path is from the source directory; empty: no dispatch).
-# A build dispatches when it chooses no target (TARGET_C_ARCH and
-# TARGET_C_EXTRA none), builds x86-64 code with SIMD, and some variant of a
-# precision it builds is left: configure leaves out one that the compiler
+# holds, or src/variants/armv7.cmake; a relative path is from the source
+# directory; empty: no dispatch). A build dispatches when it chooses no
+# target (TARGET_C_ARCH and TARGET_C_EXTRA none), builds x86-64 or 32-bit
+# Arm code with SIMD (on 32-bit Arm, with 4xScalar, whose layout NEON's
+# is), and some variant of a precision it builds is left: configure leaves out one that the compiler
 # does not take with its flags, and one whose requirements the compiler's
 # own flags enable already, in some configuration built (it would be no
 # better than the baseline). It checks both with a small source on
@@ -44,9 +45,18 @@
 # a parent project's variable of the name wins (with CMake before 3.21, set()
 # of a new cache entry would hide it)
 # the table of the target's architecture, if it has one
+# 32-bit Arm: arm, armhf, armv6l, armv7l, armv8l (a 32-bit system on a
+# 64-bit CPU), armv7 (MSVC), aarch64 with 4-byte pointers (a 32-bit build
+# natively on a 64-bit kernel), ...
+set(PFFFT_TARGET_IS_ARM32 FALSE)
+if (PFFFT_TARGET_PROCESSOR MATCHES "^(arm|aarch64)" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(PFFFT_TARGET_IS_ARM32 TRUE)
+endif()
 set(_pffft_default_table "")
 if (PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$")
     set(_pffft_default_table "${PFFFT_SOURCE_DIR}/src/variants/x86_64.cmake")
+elseif (PFFFT_TARGET_IS_ARM32)
+    set(_pffft_default_table "${PFFFT_SOURCE_DIR}/src/variants/armv7.cmake")
 endif()
 # the default of former versions, one table for every architecture
 if ("${PFFFT_SIMD_VARIANTS_FILE}" STREQUAL "${PFFFT_SOURCE_DIR}/src/variants/variants.cmake"
@@ -57,7 +67,7 @@ if ("${PFFFT_SIMD_VARIANTS_FILE}" STREQUAL "${PFFFT_SOURCE_DIR}/src/variants/var
 endif()
 if (NOT DEFINED PFFFT_SIMD_VARIANTS_FILE)
     set(PFFFT_SIMD_VARIANTS_FILE "${_pffft_default_table}" CACHE FILEPATH
-        "the SIMD variants (default: the architecture's, src/variants/x86_64.cmake; empty: no runtime dispatch). Builds without TARGET_C_ARCH")
+        "the SIMD variants (default: the architecture's, src/variants/x86_64.cmake or armv7.cmake; empty: no runtime dispatch). Builds without TARGET_C_ARCH")
 endif()
 # the former list of variants: only its "no dispatch" (empty, or baseline
 # alone) is still honoured
@@ -182,6 +192,15 @@ function(_pffft_simd_dispatch_select lang prefix ids)
         set(_why "TARGET_${lang}_ARCH=${TARGET_${lang}_ARCH} TARGET_${lang}_EXTRA=${TARGET_${lang}_EXTRA}: the build has one target")
     elseif (PFFFT_TARGET_PROCESSOR STREQUAL "universal")
         set(_why "a universal macOS build: each slice builds as without dispatch")
+    elseif (PFFFT_TARGET_IS_ARM32 AND lang STREQUAL "C" AND NOT PFFFT_USE_SCALAR_VECT)
+        # pffft: plain scalar code has another layout than NEON's
+        set(_why "PFFFT_USE_SCALAR_VECT=OFF: the baseline is plain scalar code")
+    elseif (PFFFT_TARGET_IS_ARM32 AND NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android|FreeBSD)$")
+        # the CPU's features come from the kernel (pf_cpu_features.h); bare
+        # metal (Cortex-M, Cortex-R) has none
+        set(_why "no detection of the CPU's features on ${CMAKE_SYSTEM_NAME}")
+    elseif (PFFFT_TARGET_IS_ARM32)
+        # 32-bit Arm: no more conditions
     elseif (NOT PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$")
         set(_why "no variants for ${PFFFT_TARGET_PROCESSOR}")
     elseif (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -190,6 +209,8 @@ function(_pffft_simd_dispatch_select lang prefix ids)
     elseif ("${CMAKE_GENERATOR_PLATFORM}" MATCHES "^[Aa][Rr][Mm]64[Ee][Cc]$")
         # CMake before 3.20 reports ARM64EC as x64
         set(_why "no variants for ARM64EC")
+    endif()
+    if (_why)
     elseif (NOT _pffft_table)
         set(_why "PFFFT_SIMD_VARIANTS_FILE has no variant")
     elseif (NOT ids)
