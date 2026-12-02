@@ -6,7 +6,8 @@
 #
 #   pffft_variant(<id> <requires> <GCC/Clang flags> <MSVC flags> [<clang-cl flags>])
 #
-#   id        letters, digits and _; its sources are src/variants/<id>_f32.c
+#   id        letters, digits and _, not a predefined macro (linux, unix);
+#             its sources are src/variants/<id>_f32.c
 #             and <id>_f64.c (one line each: #include "../pffft.c", or
 #             "../pffft_double.c"), its functions pffft_<id>_..., its name
 #             the backend's, then the id (AVX/x86_64_v3)

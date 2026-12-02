@@ -180,8 +180,11 @@ endif()
 # pffft.c and pffft_double.c each followed by its precision's SIMD variants
 # (src/variants/), and pffft_dispatch.c last
 pffft_simd_dispatch_sources(PFFFT_DISPATCH_FRONT PFFFT_DISPATCH_BACK)
-if (PFFFT_DISPATCH_FRONT)
+# (CMake before 3.14 refuses REMOVE_ITEM on an empty list)
+if (PFFFT_DISPATCH_FRONT AND FLOAT_SOURCES)
   list(REMOVE_ITEM FLOAT_SOURCES src/pffft.c)
+endif()
+if (PFFFT_DISPATCH_FRONT AND DOUBLE_SOURCES)
   list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.c)
 endif()
 add_library(PFFFT ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_names.h src/pf_cpu_features.h src/pffft_tuning.h src/pffft_priv_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )

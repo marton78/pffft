@@ -21,7 +21,8 @@ if (NOT rc EQUAL 0)
   message(FATAL_ERROR "${OBJDUMP} -d ${LIB} failed: ${err}")
 endif()
 # the member's disassembly: from its "file format" line to the next one
-string(REGEX MATCH "[^\n]*${MEMBER}[^\n]*file format[^\n]*" head "${dis}")
+# the member's name whole (x86_64_v3_f64 is not v3_f64): after a separator, before its extension
+string(REGEX MATCH "[^\n]*[^A-Za-z0-9_]${MEMBER}[.][^\n]*file format[^\n]*" head "${dis}")
 if (NOT head)
   message(FATAL_ERROR "no object ${MEMBER} in ${LIB}")
 endif()
@@ -44,7 +45,7 @@ string(REGEX MATCHALL "vmovup[sd][^\n]*[yz]mm" unaligned "${body}")
 list(LENGTH unaligned n_unaligned)
 # the moves that fault where memory is not aligned to the register's size:
 # vmovaps/pd, vmovdqa (VEX and EVEX) and the non-temporal ones
-string(REGEX MATCHALL "(vmovap[sd]|vmovdqa(32|64)?|vmovntp[sd]|vmovntdq)[ \t][^\n]*[yz]mm[^\n]*" aligned "${body}")
+string(REGEX MATCHALL "(vmovap[sd]|vmovdqa(32|64)?|vmovntp[sd]|vmovntdqa?)[ \t][^\n]*[yz]mm[^\n]*" aligned "${body}")
 set(bad "")
 foreach (insn IN LISTS aligned)
   if (insn MATCHES "\\(" AND NOT insn MATCHES "%rsp\\)|%rbp\\)|%rip\\)|\\[rsp|\\[rbp|\\[rip")

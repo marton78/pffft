@@ -582,7 +582,11 @@ jobs:
       run: |
         BASE=""
         if echo | cc -dM -E - | grep -q "__AVX2__"; then BASE="-march=x86-64 -mtune=generic"; fi
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug $NO_BENCH_FFTS "-DCMAKE_C_FLAGS=$BASE" "-DCMAKE_CXX_FLAGS=$BASE"
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug $NO_BENCH_FFTS "-DCMAKE_C_FLAGS=$BASE" "-DCMAKE_CXX_FLAGS=$BASE" | tee configure.log
+        if [ "$(uname -m)" = x86_64 ]; then
+          grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3" configure.log \
+            || { echo "::error::the build does not dispatch"; exit 1; }
+        fi
         cmake --build build --parallel
         ctest --test-dir build --output-on-failure | tee ctest.log
         grep -q "100% tests passed" ctest.log || { echo "::error::tests failed"; exit 1; }
