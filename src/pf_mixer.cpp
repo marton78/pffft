@@ -73,7 +73,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   #include <xmmintrin.h>
   #define HAVE_SSE_INTRINSICS 1
   
-#elif defined(__ARM_NEON)
+#elif defined(__ARM_NEON) && (!defined(__GNUC__) || defined(__aarch64__) || \
+                               (defined(__arm__) && defined(__ARM_ARCH) && __ARM_ARCH == 7))
+  /* sse2neon.h takes ARMv7-A and AArch64 only (with GCC and Clang): other
+     32-bit Arm code with NEON (ARMv8-A in AArch32, ARMv6) has the scalar
+     mixers */
   #include "sse2neon.h"
   #define HAVE_SSE_INTRINSICS 1
 

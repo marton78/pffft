@@ -368,6 +368,12 @@ jobs:
         configure build_neon "off (armv7_neon: the compiler's flags enable it already)" "-DCMAKE_C_FLAGS=-mfpu=neon"
         configure build_target "off (TARGET_C_ARCH=armv7-a" -DTARGET_C_ARCH=armv7-a -DTARGET_C_EXTRA=neon_vfpv4
         configure build_scalar "off (PFFFT_USE_SCALAR_VECT=OFF" -DPFFFT_USE_SCALAR_VECT=OFF
+        # ARMv8-A in AArch32 with NEON: pfdsp's mixers do without sse2neon,
+        # which takes ARMv7-A only (run on qemu's ARMv8 CPU)
+        V8="-march=armv8-a -mfpu=neon-fp-armv8"
+        configure build_v8 "off (armv7_neon: the compiler's flags enable it already)" "-DCMAKE_C_FLAGS=$V8" "-DCMAKE_CXX_FLAGS=$V8"
+        cmake --build build_v8 --parallel --target test_pfdsp
+        QEMU_CPU=max qemu-arm -L /usr/arm-linux-gnueabihf build_v8/tests/test_pfdsp
     - name: the variant each CPU gets, and the tests
       run: |
         check() {  # <qemu CPU model> <variant expected for float>
