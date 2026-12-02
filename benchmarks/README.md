@@ -441,6 +441,18 @@ python3 benchmarks/compare.py origin/master origin/master --bench mixers \
 python3 benchmarks/compare.py master . --bench mixers --funcs shift_math_cc,cicddc_cu8_c --sizes 1024
 ```
 
+A revision whose default build dispatches at run time (README, "x86-64:
+runtime SIMD dispatch") runs the mixers and carrier generators of x86-64-v3
+on a CPU that has it, and bench_pfdsp cannot force a variant (the `simd`
+column says which one ran). Its plain baseline then needs
+`-DPFFFT_SIMD_VARIANTS_FILE=` (empty) as well, and the cost of the dispatch is the
+dispatch build against the code built for x86-64-v3 without it:
+
+```sh
+python3 benchmarks/compare.py master . --bench mixers \
+    --cmake A=-DTARGET_CXX_ARCH=x86-64-v3 --cmake B=-DTARGET_CXX_ARCH=none
+```
+
 In a `ci_dispatch.py` table such a compare is an entry of `compares` with
 these options in its `args`. The workflow puts the entry's `compare_args`
 before every compare's `args`: give a mixers compare its own `--sizes` (the
@@ -456,9 +468,9 @@ python3 benchmarks/compare.py origin/master origin/master --bench mixers \
 ```
 
 On the Windows runners the compiler is MSVC, which gets `TARGET_CXX_ARCH`
-as `/arch:` unchanged and has no `/arch:x86-64-v3`. There B needs
-`-DTARGET_CXX_ARCH=AVX2`, MSVC's nearest to x86-64-v3, or both sides
-clang-cl, `--cmake "*=-T ClangCL"`, which translates x86-64-v3 to its
+as `/arch:` unchanged and has no `/arch:x86-64-v3`. There the x86-64-v3
+side needs `-DTARGET_CXX_ARCH=AVX2`, MSVC's nearest to x86-64-v3, or both
+sides clang-cl, `--cmake "*=-T ClangCL"`, which translates x86-64-v3 to its
 `-march`.
 
 ## CMake options and tests

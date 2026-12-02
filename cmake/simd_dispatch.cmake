@@ -20,7 +20,8 @@
 # pf_carrier.cpp for the baseline, src/pfdsp_variant_x86v3_mixer.cpp and
 # src/pfdsp_variant_x86v3_carrier.cpp for the table's x86_64_v3. The two
 # languages decide each on its own, as CC and CXX may be different
-# compilers.
+# compilers. At run time pffft_common.c (pffft) and pfdsp_dispatch.cpp
+# (pfdsp) detect the CPU's features (src/pf_cpu_features.h).
 #
 # provided:
 #   - function: pffft_simd_dispatch_sources(<out_front> <out_back>)  before add_library(PFFFT):
