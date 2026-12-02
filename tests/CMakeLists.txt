@@ -254,14 +254,17 @@ if (PFFFT_DISPATCH_IDS AND PFFFT_USE_TYPE_DOUBLE AND NOT BUILD_SHARED_LIBS
                  HINTS "${_cc_dir}" "${_cc_dir}/../../../../../Llvm/x64/bin" "$ENV{VCINSTALLDIR}Tools/Llvm/x64/bin")
     set(_objdump "${PFFFT_LLVM_OBJDUMP}")
   endif()
+  # multi-config: ctest -C picks the configuration, and add_test() limits
+  # the test to the optimised ones (a test property cannot)
+  set(_avx_moves_configs "")
+  if (CMAKE_CONFIGURATION_TYPES)
+    set(_avx_moves_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
+  endif()
   foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
-    add_test(NAME check_avx_moves_${_id}
+    add_test(NAME check_avx_moves_${_id} ${_avx_moves_configs}
       COMMAND ${CMAKE_COMMAND} "-DOBJDUMP=${_objdump}" "-DLIB=$<TARGET_FILE:PFFFT>" -DMEMBER=${_id}_f64
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_avx_moves.cmake"
     )
-    if (CMAKE_CONFIGURATION_TYPES) # multi-config: ctest -C picks the configuration
-      set_tests_properties(check_avx_moves_${_id} PROPERTIES CONFIGURATIONS "Release;RelWithDebInfo;MinSizeRel")
-    endif()
     set_tests_properties(check_avx_moves_${_id} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
   endforeach()
 endif()
