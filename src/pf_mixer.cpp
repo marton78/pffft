@@ -95,6 +95,23 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #  include <arm_neon.h>
 #endif
 
+/* GCC for 32-bit Arm with NEON, which has 32 double registers (D32): the
+   recursive oscillators' loops spill more (about 150 instructions instead
+   of 127 in shift_recursive_osc_cc), 23-33% slower on a Cortex-A7 and an
+   A55 than with 16 (VFPv3-D16, Debian's and Ubuntu's armhf baseline). Their
+   scalar code needs no NEON: compiled for the 16-register FPU (with VFPv4's
+   fused multiply-add where the build has it), the same arithmetic. */
+#if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
+    defined(__ARM_NEON)
+#  if defined(__ARM_FEATURE_FMA)
+#    define PF_MIXER_FPU_D16 __attribute__((target("fpu=vfpv4-d16")))
+#  else
+#    define PF_MIXER_FPU_D16 __attribute__((target("fpu=vfpv3-d16")))
+#  endif
+#else
+#  define PF_MIXER_FPU_D16
+#endif
+
 #ifdef HAVE_SSE_INTRINSICS
 
 typedef __m128 v4sf;
@@ -974,7 +991,7 @@ void shift_recursive_osc_init(float rate, float starting_phase, shift_recursive_
 }
 
 
-void shift_recursive_osc_cc(const complexf *input, complexf* output,
+PF_MIXER_FPU_D16 void shift_recursive_osc_cc(const complexf *input, complexf* output,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
     float tmp[PF_SHIFT_RECURSIVE_SIMD_SZ];
@@ -1007,7 +1024,7 @@ void shift_recursive_osc_cc(const complexf *input, complexf* output,
     *state_ext = state;
 }
 
-void shift_recursive_osc_inp_c(complexf* in_out,
+PF_MIXER_FPU_D16 void shift_recursive_osc_inp_c(complexf* in_out,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
     float tmp[PF_SHIFT_RECURSIVE_SIMD_SZ];
