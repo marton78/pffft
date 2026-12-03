@@ -234,14 +234,14 @@ add_test(NAME test_pffft_align16
 )
 set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 
-# the variants of double precision of a build that dispatches at run time
-# (all AVX: x86-64-v3 and up): no aligned 32-byte moves on memory
+# the variants of double precision of an x86-64 build that dispatches at
+# run time (all AVX: x86-64-v3 and up): no aligned 32-byte moves on memory
 # (check_avx_moves.cmake), in the static library; optimised builds only
 # (unoptimised code keeps locals where it likes), not with link-time
 # optimisation (the objects hold no machine code then), and not with the
 # address sanitizer (it moves locals to a stack of its own)
 get_target_property(_pffft_ipo PFFFT INTERPROCEDURAL_OPTIMIZATION)
-if (PFFFT_DISPATCH_IDS_F64 AND NOT BUILD_SHARED_LIBS
+if (PFFFT_DISPATCH_IDS_F64 AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND NOT BUILD_SHARED_LIBS
     AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pffft_ipo
     AND NOT "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_RELEASE}" MATCHES "-flto|/GL"
     AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_C_FLAGS}" MATCHES "sanitize=address"

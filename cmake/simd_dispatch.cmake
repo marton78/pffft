@@ -3,12 +3,15 @@
 #
 # The variants come from the table PFFFT_SIMD_VARIANTS_FILE (default: the
 # target architecture's, src/variants/x86_64.cmake, which says what a line
-# holds, or src/variants/armv7.cmake; a relative path is from the source
-# directory; empty: no dispatch). A build dispatches when it chooses no
-# target (TARGET_C_ARCH and TARGET_C_EXTRA none), builds x86-64 or 32-bit
-# Arm code with SIMD (on 32-bit Arm, with 4xScalar, whose layout NEON's
-# is), and some variant of a precision it builds is left: configure leaves out one that the compiler
-# does not take with its flags, and one whose requirements the compiler's
+# holds, src/variants/armv7.cmake or src/variants/rv64.cmake; a relative
+# path is from the source directory; empty: no dispatch). A build
+# dispatches when it chooses no target (TARGET_C_ARCH and TARGET_C_EXTRA
+# none), builds x86-64, 32-bit Arm or 64-bit RISC-V code with SIMD (on
+# 32-bit Arm and RISC-V, with 4xScalar, whose layout NEON's and RVV's is),
+# and some variant of a precision it builds is left: configure leaves out
+# one that the compiler does not take with its flags (on RISC-V also one
+# that GCC before 14 or Clang before 16 would compile to scalar code), and
+# one whose requirements the compiler's
 # own flags enable already, in some configuration built (it would be no
 # better than the baseline). It checks both with a small source on
 # src/pf_cpu_features.h (try_compile). The library then holds pffft.c and
@@ -58,6 +61,8 @@ if (PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$")
     set(_pffft_default_table "${PFFFT_SOURCE_DIR}/src/variants/x86_64.cmake")
 elseif (PFFFT_TARGET_IS_ARM32)
     set(_pffft_default_table "${PFFFT_SOURCE_DIR}/src/variants/armv7.cmake")
+elseif (PFFFT_TARGET_IS_RISCV64)
+    set(_pffft_default_table "${PFFFT_SOURCE_DIR}/src/variants/rv64.cmake")
 endif()
 # the default of former versions, one table for every architecture
 if ("${PFFFT_SIMD_VARIANTS_FILE}" STREQUAL "${PFFFT_SOURCE_DIR}/src/variants/variants.cmake"
@@ -68,7 +73,7 @@ if ("${PFFFT_SIMD_VARIANTS_FILE}" STREQUAL "${PFFFT_SOURCE_DIR}/src/variants/var
 endif()
 if (NOT DEFINED PFFFT_SIMD_VARIANTS_FILE)
     set(PFFFT_SIMD_VARIANTS_FILE "${_pffft_default_table}" CACHE FILEPATH
-        "the SIMD variants (default: the architecture's, src/variants/x86_64.cmake or armv7.cmake; empty: no runtime dispatch). Builds without TARGET_C_ARCH")
+        "the SIMD variants (default: the architecture's, src/variants/x86_64.cmake, armv7.cmake or rv64.cmake; empty: no runtime dispatch). Builds without TARGET_C_ARCH")
 endif()
 # the former list of variants: only its "no dispatch" (empty, or baseline
 # alone) is still honoured
@@ -193,8 +198,8 @@ function(_pffft_simd_dispatch_select lang prefix ids)
         set(_why "TARGET_${lang}_ARCH=${TARGET_${lang}_ARCH} TARGET_${lang}_EXTRA=${TARGET_${lang}_EXTRA}: the build has one target")
     elseif (PFFFT_TARGET_PROCESSOR STREQUAL "universal")
         set(_why "a universal macOS build: each slice builds as without dispatch")
-    elseif (PFFFT_TARGET_IS_ARM32 AND lang STREQUAL "C" AND NOT PFFFT_USE_SCALAR_VECT)
-        # pffft: plain scalar code has another layout than NEON's
+    elseif ((PFFFT_TARGET_IS_ARM32 OR PFFFT_TARGET_IS_RISCV64) AND lang STREQUAL "C" AND NOT PFFFT_USE_SCALAR_VECT)
+        # pffft: plain scalar code has another layout than NEON's and RVV's
         set(_why "PFFFT_USE_SCALAR_VECT=OFF: the baseline is plain scalar code")
     elseif (PFFFT_TARGET_IS_ARM32 AND NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android|FreeBSD)$")
         # the CPU's features come from the kernel (pf_cpu_features.h); bare
@@ -202,6 +207,11 @@ function(_pffft_simd_dispatch_select lang prefix ids)
         set(_why "no detection of the CPU's features on ${CMAKE_SYSTEM_NAME}")
     elseif (PFFFT_TARGET_IS_ARM32)
         # 32-bit Arm: no more conditions
+    elseif (PFFFT_TARGET_IS_RISCV64 AND NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+        # the CPU's features come from Linux's riscv_hwprobe (pf_cpu_features.h)
+        set(_why "no detection of the CPU's features on ${CMAKE_SYSTEM_NAME}")
+    elseif (PFFFT_TARGET_IS_RISCV64)
+        # 64-bit RISC-V: no more conditions
     elseif (NOT PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$")
         set(_why "no variants for ${PFFFT_TARGET_PROCESSOR}")
     elseif (NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -281,6 +291,15 @@ function(_pffft_simd_dispatch_select lang prefix ids)
             if (_id STREQUAL "x86_64_v3")
                 set(${prefix}_DISPATCH_BASELINE_V3 TRUE PARENT_SCOPE)
             endif()
+            continue()
+        endif()
+        # GCC before 14 and Clang before 16 turn the GCC vector types of
+        # pffft's RVV backend into scalar code (cmake/simd_backend_probe.cmake):
+        # no better than the baseline
+        if (PFFFT_TARGET_IS_RISCV64
+            AND ((CMAKE_${lang}_COMPILER_ID STREQUAL "GNU" AND CMAKE_${lang}_COMPILER_VERSION VERSION_LESS 14)
+                 OR (CMAKE_${lang}_COMPILER_ID STREQUAL "Clang" AND CMAKE_${lang}_COMPILER_VERSION VERSION_LESS 16)))
+            list(APPEND _notes "${_id}: ${CMAKE_${lang}_COMPILER_ID} ${CMAKE_${lang}_COMPILER_VERSION} compiles the RVV backend to scalar code (GCC 14 and Clang 16 or later do not)")
             continue()
         endif()
         # the compiler takes the variant's flags, and they enable its
@@ -454,6 +473,11 @@ endfunction()
 # names), _FLAG and _REQUIRES.
 function(pfdsp_simd_dispatch_sources out_var)
     set(${out_var} "" PARENT_SCOPE)
+    if (PFFFT_TARGET_IS_RISCV64)
+        # its mixers and carriers have no vector code for RISC-V
+        set(PFDSP_DISPATCH_WHY "no variants for ${PFFFT_TARGET_PROCESSOR}" PARENT_SCOPE)
+        return()
+    endif()
     _pffft_simd_read_table()
     if (PFFFT_TARGET_IS_ARM32)
         set(_want armv7_neon)
