@@ -46,7 +46,10 @@ It supports these platforms and SIMD instruction sets:
   double, with fused multiply-add.
 - **32-bit ARM** (Android armeabi-v7a, Raspberry Pi 2 and later with a 32-bit
   OS): NEON for float, with fused multiply-add on VFPv4; double runs the scalar
-  code.
+  code. Where the compiler targets no NEON (Debian and Ubuntu armhf, Raspberry
+  Pi OS), a build that chooses no target compiles the scalar code and NEON
+  for float and runs NEON where the CPU has it: see
+  [runtime SIMD dispatch on 32-bit ARM](#32-bit-arm-runtime-simd-dispatch).
 - **WebAssembly** (browsers, Node.js, WASI): WASM SIMD for float and double,
   optionally with Relaxed SIMD multiply-add.
 - **RISC-V** with the vector extension: RVV 1.0 for float and double.
@@ -61,7 +64,7 @@ optimized for those chips.
 
 CI runs the tests on Linux and Windows (MSVC, clang-cl and MinGW) on x86-64,
 on macOS and Windows (MSVC and clang-cl) on 64-bit ARM, on WebAssembly, and
-under emulation on RISC-V and Cortex-M55.
+under emulation on 32-bit ARM, RISC-V and Cortex-M55.
 
 PFFASTCONV does fast convolution (FIR filtering), of single precision
 real vectors, utilizing the PFFFT library.
@@ -142,11 +145,12 @@ Some of the options:
 * `PFFFT_USE_SCALAR_VECT` to emulate 4-wide vectors in scalar code when no SIMD is available (default: ON)
 * `PFFFT_USE_WASM_RELAXED_SIMD` to use WebAssembly Relaxed SIMD multiply-add instructions, which may be fused when supported by the runtime (default: OFF)
 * `PFFFT_USE_HELIUM` to use the experimental ARM Helium (MVE) backend (default: OFF)
-* `PFFFT_SIMD_VARIANTS_FILE`, on x86-64 without `TARGET_C_ARCH` (PFDSP:
-  `TARGET_CXX_ARCH`): the table of the SIMD variants to compile besides the compiler's baseline, of which
-  each CPU runs the best it has (default: `src/variants/variants.cmake`, with
-  x86-64-v3; a relative path is from the source directory; empty: no
-  dispatch; see
+* `PFFFT_SIMD_VARIANTS_FILE`, on x86-64 and 32-bit ARM without
+  `TARGET_C_ARCH` (PFDSP: `TARGET_CXX_ARCH`): the table of the SIMD variants
+  to compile besides the compiler's baseline, of which each CPU runs the best
+  it has (default: the architecture's, `src/variants/x86_64.cmake` with
+  x86-64-v3, `src/variants/armv7.cmake` with NEON for float; a relative path
+  is from the source directory; empty: no dispatch; see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch))
 * `INSTALL_PFFFT`, `INSTALL_PFFASTCONV`, `INSTALL_PFDSP` to install the
   respective library (default: ON, OFF, OFF)
@@ -323,33 +327,37 @@ the AVX registers; pffft checks once per process.
   default target is x86-64-v3, or flags such as `-march=x86-64-v3` or
   `-march=native` on a recent CPU, give one variant, which then has it all.
   `TARGET_C_ARCH`, `-DPFFFT_SIMD_VARIANTS_FILE=` (empty), 32-bit x86, other
-  architectures and universal macOS builds build one variant as before.
-- **Choosing the variants:** a table lists them, in order of preference,
-  one line each: its id, the CPU features it needs and its compiler flags.
-  The default, `src/variants/variants.cmake`, has `x86_64_v3`, and
-  `x86_64_v4` (AVX-512) commented out: it was no faster where we measured
-  it. A build with other variants copies the table, edits it and names the
-  copy:
+  architectures (but 32-bit ARM, below) and universal macOS builds build one
+  variant as before.
+- **Choosing the variants:** each architecture has a table of them, in
+  order of preference, one line each: its id, its precisions, the CPU
+  features it needs and its compiler flags. x86-64's,
+  `src/variants/x86_64.cmake`, has `x86_64_v3`, and `x86_64_v4` (AVX-512)
+  commented out: it was no faster where we measured it. A build with other
+  variants copies the table, edits it and names the copy:
 
   ```
-  pffft_variant(x86_64_v3  PF_X86_V3  "-march=x86-64-v3" "/arch:AVX2")
-  pffft_variant(x86_64_v4  PF_X86_V4  "-march=x86-64-v4" "/arch:AVX512" "/arch:AVX512 -mno-prfchw")
+  pffft_variant(x86_64_v3  f32,f64  PF_X86_V3  "-march=x86-64-v3" "/arch:AVX2")
+  pffft_variant(x86_64_v4  f32,f64  PF_X86_V4  "-march=x86-64-v4" "/arch:AVX512" "/arch:AVX512 -mno-prfchw")
   ```
   ```
   cmake -DPFFFT_SIMD_VARIANTS_FILE=/path/to/variants.cmake ...
   ```
 
-  The flags are those of GCC and Clang, then of MSVC and clang-cl, then,
-  where they differ, of clang-cl. The CPU features are the `PF_X86_*` bits of
+  The precisions are `f32`, `f64` or both: a variant of one precision
+  leaves the other with fewer variants, numbered on their own. The flags
+  are those of GCC and Clang, then of MSVC and clang-cl, then, where they
+  differ, of clang-cl; a compiler without flags leaves the variant out. The
+  CPU features are the `PF_X86_*` bits of
   `src/pf_cpu_features.h` joined with `|`, psABI levels and single features
   alike (`PF_X86_V3|PF_X86_AVX512F`); the CPU must have all of them. They
   must name every feature the variant's flags enable, those they imply
   included (`-mavx -mfma` enables SSE3 to SSE4.2 and POPCNT too): the
-  compiler warns where they do not. A variant with a new id needs its two
-  sources, `src/variants/<id>_f32.c` and `<id>_f64.c`, one line each
+  compiler warns where they do not. A variant with a new id needs a source
+  per precision, `src/variants/<id>_f32.c` or `<id>_f64.c`, one line each
   (`#include "../pffft.c"`, `#include "../pffft_double.c"`).
 
-  The baseline is variant 1, the others follow in the order of the table:
+  The baseline is variant 1, the others of its precision follow in the order of the table:
   the last one the CPU runs is the default, and its number is k below. `cmake`
   leaves out a variant whose features the compiler's own flags have already,
   and one the compiler does not compile with its flags. A variant whose flags
@@ -386,13 +394,14 @@ the AVX registers; pffft checks once per process.
   both precisions; a build of one precision defines `PFFFT_COMMON_NO_DOUBLE`
   (or `PFFFT_COMMON_NO_FLOAT`) for it. A build by hand that dispatches
   follows the table: it defines for all its sources `PFFFT_DISPATCH`,
-  `PFFFT_VARIANT_1`, `_2`, ... the ids of its variants in order, and
-  `PFFFT_REQUIRES_<id>` the CPU features of each; it adds
-  `src/pffft_dispatch.c`, and each variant's two sources compiled with its
-  flags and `PFFFT_VARIANT_ID=<id>`. With GCC or Clang and x86_64_v3:
+  `PFFFT_F32_VARIANT_1`, `_2`, ... and `PFFFT_F64_VARIANT_1`, `_2`, ... the
+  ids of each precision's variants in order, and `PFFFT_REQUIRES_<id>` the
+  CPU features of each; it adds `src/pffft_dispatch.c`, and each variant's
+  sources compiled with its flags and `PFFFT_VARIANT_ID=<id>`. With GCC or
+  Clang and x86_64_v3:
 
   ```
-  CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
+  CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
   cc $CF -c src/pffft.c src/pffft_double.c src/pffft_common.c src/pffft_dispatch.c
   cc $CF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.c src/variants/x86_64_v3_f64.c
   ar rcs libpffft.a *.o
@@ -418,12 +427,61 @@ the AVX registers; pffft checks once per process.
   `pfdsp_default_variant()` (`pfdsp.h`) names the variant this CPU runs, and
   `pfdsp_variant_name(k)` the k-th built in (1 the baseline; NULL past
   the last); a build without dispatch has one, named for its target
-  (`x86-64`, `x86-64-v3`, `x86`, `NEON` or `scalar`). A variant cannot be
+  (`x86-64`, `x86-64-v3`, `x86`, `NEON` or `scalar`); on 32-bit ARM the
+  variants are `scalar` and `NEON` (below). A variant cannot be
   forced. The carrier generators give the same bits in every variant. The
   mixers' results can differ between CPUs beyond the last bit, as x86-64-v3
   fuses multiplies and adds; in most of them the difference grows with the
   block length, as each sample's phase builds on the last. The CIC decimators
   (`pf_cic.h`) do not dispatch: x86-64-v3 gave them no consistent gain.
+
+### 32-bit ARM: runtime SIMD dispatch
+
+The compilers of hard-float distributions target no NEON: Debian's and
+Ubuntu's armhf ARMv7-A with VFPv3-D16, Raspberry Pi OS's ARMv6, on which
+pffft runs float in its scalar code (`4xScalar`). A 32-bit ARM build for
+Linux, Android or FreeBSD that chooses no target compiles float three
+times, for that baseline, with `-march=armv7-a -mfpu=neon`
+(`NEON/armv7_neon`) and with `-mfpu=neon-vfpv4` (`NEON/armv7_neon_vfpv4`:
+fused multiply-adds, for the CPUs with VFPv4: Cortex-A7, A15, A17, and
+ARMv8 CPUs running 32-bit code), and `pffft_new_setup()` runs the best the
+kernel reports (`AT_HWCAP`, once per process). Double has no 32-bit NEON
+backend: it keeps the scalar code, its only variant. pfdsp's mixers and
+carrier generators dispatch likewise, between `scalar` and `NEON`. `cmake`
+says so:
+
+```
+-- Runtime SIMD dispatch for PFFFT: float: 4xScalar + armv7_neon + armv7_neon_vfpv4, double: 4xScalar (armv7_neon: -march=armv7-a -mfpu=neon; armv7_neon_vfpv4: -march=armv7-a -mfpu=neon-vfpv4)
+-- Runtime SIMD dispatch for PFDSP: scalar + NEON (mixer, carrier; NEON: -march=armv7-a -mfpu=neon)
+```
+
+- **The table** is `src/variants/armv7.cmake`, the CPU features the
+  `PF_ARM_*` bits of `src/pf_cpu_features.h` (`PF_ARM_V7`, `PF_ARM_NEON`,
+  `PF_ARM_VFPV4`); everything else is as on x86-64 (above).
+- **Which builds dispatch:** those whose compiler targets no NEON with
+  VFPv4. Where it targets NEON without VFPv4 (`-mfpu=neon` in
+  `CMAKE_C_FLAGS`; Android's armeabi-v7a), float dispatches between NEON and
+  NEON with VFPv4, and pfdsp does not; where it targets both (ARMv8 flags,
+  `-mfpu=neon-vfpv4`) or with a `TARGET_C_ARCH`, the build has one variant
+  as before. Soft-float
+  compilers (armel) do not take the NEON flags and do not dispatch, nor
+  bare-metal builds (Cortex-M and Cortex-R: no kernel to report the CPU's
+  features) and builds with `PFFFT_USE_SCALAR_VECT=OFF` (plain scalar code
+  lays out the spectrum differently).
+- **Speed** (float, against the same compiler's default build, mean per
+  length class over the lengths of `docs/benchmarks.md`): on a Raspberry Pi 2
+  (Cortex-A7, Raspberry Pi OS) +5 to +15% with GCC 14 for real transforms
+  and −1 to +14% for complex ones, +12 to +33% with Clang 19; on a phone's
+  Cortex-A78 and Cortex-A55 running 32-bit code (Debian-like ARMv7-A
+  VFPv3-D16 baseline, GCC 13 and Clang 18) +43 to +122%. NEON with VFPv4
+  is 3 to 6% faster than NEON on the Cortex-A55, about as fast on the
+  others. pfdsp's carrier generators gain up to several times, its mixers
+  are about even or gain (the recursive oscillators up to 75% with Clang).
+- **Results:** NEON gives the scalar code's bits; NEON with VFPv4's fused
+  multiply-adds about 4.5% smaller errors (both checked against an exact
+  FFT). NEON on ARMv7 also flushes subnormal numbers to zero.
+- **Compiler:** the NEON copy is compiled by the same compiler; clang's NEON
+  code is better than gcc's ([ARMv7: prefer clang](#armv7-32-bit-arm-prefer-clang-over-gcc)).
 
 ### x86: enable FMA
 

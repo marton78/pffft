@@ -158,15 +158,22 @@ is left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out.
   instruction-cache refills: `--events l1i_cache_refill`). See
   docs/code-layout.md.
 
-## Runtime SIMD dispatch (x86-64)
+## Runtime SIMD dispatch (x86-64, 32-bit Arm)
 
-A build for x86-64 without `TARGET_C_ARCH` compiles the variants of the
-table `PFFFT_SIMD_VARIANTS_FILE` (default `src/variants/variants.cmake`, which
-says what a line holds) besides the compiler's baseline (SSE1, SSE2), by
-default x86-64-v3 (`SSE1/x86_64_v3`, `AVX/x86_64_v3`), and runs the best the
-CPU has. A variant is a line of the table (id, requirements as `PF_X86_*`
-bits joined with `|`, which must name every feature the flags enable; flags)
-and its two one-line sources `src/variants/<id>_f32.c`, `<id>_f64.c`.
+A build for x86-64 or 32-bit Arm without `TARGET_C_ARCH` compiles the
+variants of the table `PFFFT_SIMD_VARIANTS_FILE` (default the architecture's:
+`src/variants/x86_64.cmake`, which says what a line holds, or
+`src/variants/armv7.cmake`) besides the compiler's baseline, and runs the
+best the CPU has: on x86-64 (SSE1, SSE2) x86-64-v3 (`SSE1/x86_64_v3`,
+`AVX/x86_64_v3`); on 32-bit Arm for Linux, Android or FreeBSD, where the
+compiler targets no NEON (4xScalar), NEON for float only
+(`NEON/armv7_neon`, and `NEON/armv7_neon_vfpv4` on CPUs with VFPv4). A variant
+is a line of the table (id; precisions `f32`, `f64` or `f32,f64`;
+requirements as `PF_X86_*` or `PF_ARM_*` bits joined with `|`, which must
+name every feature the flags enable; flags) and a one-line source per
+precision, `src/variants/<id>_f32.c`, `<id>_f64.c`. The variants are
+numbered per precision (`PFFFT_F32_VARIANT_k`, `PFFFT_F64_VARIANT_k`): on
+32-bit Arm double has one.
 `src/pffft_dispatch.h` explains the rest; README, "x86-64: runtime SIMD
 dispatch". Builds with `TARGET_C_ARCH` (the benchmark tools' local builds use
 `native`), with `-DPFFFT_SIMD_VARIANTS_FILE=` (empty) or for other
@@ -174,14 +181,19 @@ architectures have one variant and must keep master's kernels at master's
 addresses: check a change to `pffft.c`, `pffft_double.c` or
 `pffft_priv_impl.h` with `layout.py diff` against master. `pffft_priv_impl.h`
 must keep its line count where `__LINE__` reaches code (the asserts of
-`validate_*`).
+`validate_*`). On 32-bit Arm only builds that dispatch may call
+`getauxval()` (`PF_CPU_FEATURES_ARM_DETECT`): a new import grows the dynamic
+tables of an armhf ELF shared library, which lie in front of its code, and
+moves every function.
 
 PFDSP dispatches its mixers and carrier generators the same way, by the C++
 settings (`TARGET_CXX_ARCH`, `TARGET_CXX_EXTRA`, `CMAKE_CXX_FLAGS`): variants
 `x86-64` (`pf_mixer.cpp`, `pf_carrier.cpp` themselves) and `x86-64-v3`
 (`src/pfdsp_variant_x86v3_*.cpp`, which include them; the flags and the
 requirements of the table's line x86_64_v3, `PFDSP_REQUIRES_X86V3`; the
-table's other lines are left out), each with names of
+table's other lines are left out); on 32-bit Arm `scalar` and `NEON`
+(`src/pfdsp_variant_armv7neon_*.cpp`, the line armv7_neon,
+`PFDSP_REQUIRES_ARMV7NEON`), each with names of
 its own (`src/pfdsp_dispatch_names.h`) and a table; the public functions and
 the choice are in `src/pfdsp_dispatch*.{h,cpp}`. `pf_cic.cpp` has one copy.
 A function added to `pf_mixer.cpp` or `pf_carrier.cpp` goes into the
@@ -205,8 +217,18 @@ the X-macro lists still build the one variant's table
   ran. Cost: the dispatch build against master at x86-64-v3; gain: against
   master's default build. On the ubuntu-26.04 runners spell out
   `-DCMAKE_CXX_FLAGS=-march=x86-64 -mtune=generic` too.
+- **32-bit Arm:** the Raspberry Pi 2 (`ssh raspi`, Raspbian: gcc 14
+  defaults to ARMv6 with VFP, clang 19 to ARMv7-A with VFPv3; both
+  installed). Cost: the dispatch build against master with
+  `-DCMAKE_C_FLAGS='-march=armv7-a -mfpu=neon'` (`CMAKE_CXX_FLAGS` too for
+  pfdsp); gain: against master's default build; `--prec f32` (double has
+  one variant). Labels need `-DTARGET_C_ARCH=none -DTARGET_C_EXTRA=none
+  -DTARGET_CXX_ARCH=none`; clang `-DCMAKE_C_COMPILER=clang
+  -DCMAKE_CXX_COMPILER=clang++`.
 - **The tests** run once per variant (`--variant=K`, skipped where the CPU cannot
-  run it); `test_pffft_align16` checks buffers aligned to 16 bytes, and
+  run it; tests of both precisions run a precision's default where it has
+  fewer variants; `test_simd_variants --expect-count-f32=N
+  --expect-count-f64=N`); `test_pffft_align16` checks buffers aligned to 16 bytes, and
   `check_avx_moves_<id>` that a variant's double precision has no aligned
   32-byte moves.
   `test_pfdsp` runs every pfdsp variant the CPU can run in one process
@@ -214,12 +236,14 @@ the X-macro lists still build the one variant's table
   double-precision references, the carrier generators bit for bit; CIC runs
   once, against a double-precision reference. `--expect-count=N
   --expect-default=NAME` fail it unless the library has N variants and this
-  CPU gets NAME (CI checks the choice so).
-- **No weak or COMDAT symbols in pfdsp's x86-64-v3 objects**
-  (`check_pfdsp_variant_comdat`): an inline function of C++ or of a header
+  CPU gets NAME (CI checks the choice so). CI's armhf job runs under
+  qemu-arm with `cortex-a7` (NEON, VFPv4), `cortex-a9` (NEON) and
+  `cortex-a9,neon=off,vfp-d32=off` (no NEON; qemu refuses `neon=off` alone).
+- **No weak or COMDAT symbols in pfdsp's variant objects** (x86-64-v3, NEON;
+  `check_pfdsp_variant_comdat`): an inline function of C++ or of a header
   that the compiler leaves out of line is such a symbol; compiled with AVX2
-  in the variant, the linker may keep that copy for the baseline's callers
-  too, which then fault on a CPU without AVX2. The check reads the static
+  (NEON) in the variant, the linker may keep that copy for the baseline's
+  callers too, which then fault on a CPU without it. The check reads the static
   library's symbols (nm, objdump) and is registered only in static,
   optimised dispatch builds without LTO or ASan, so a Debug build has none.
 - **Code shared by the copies:** `pffft_common.c` calls only hidden functions

@@ -288,9 +288,10 @@ extern "C" {
 
   /* the name of the k-th SIMD variant built in (k = 1, 2, ...: the value
      of pffft_tuning_t.variant that forces it), NULL past the last. A build
-     that dispatches at run time (x86-64 without TARGET_C_ARCH, see the
-     README) has the compiler's baseline and the variants of its table
-     (src/variants/x86_64.cmake: x86-64-v3); others one. */
+     that dispatches at run time (x86-64 and 32-bit ARM without
+     TARGET_C_ARCH, see the README) has the compiler's baseline and the
+     variants of its table (src/variants/x86_64.cmake: x86-64-v3;
+     src/variants/armv7.cmake: NEON); others one. */
   PFFFT_EXPORT const char * pffft_variant_name(int k);
 
 

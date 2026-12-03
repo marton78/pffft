@@ -282,7 +282,8 @@ extern "C" {
      of pffft_tuning_t.variant that forces it), NULL past the last. A build
      that dispatches at run time (x86-64 without TARGET_C_ARCH, see the
      README) has the compiler's baseline and the variants of its table
-     (src/variants/x86_64.cmake: x86-64-v3); others one. */
+     (src/variants/x86_64.cmake: x86-64-v3); others one, as has double on
+     32-bit ARM, which has no NEON backend. */
   PFFFT_EXPORT const char * pffftd_variant_name(int k);
 
   /* simple helper to get minimum possible fft size */
