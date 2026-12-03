@@ -52,7 +52,11 @@ It supports these platforms and SIMD instruction sets:
   [runtime SIMD dispatch on 32-bit ARM](#32-bit-arm-runtime-simd-dispatch).
 - **WebAssembly** (browsers, Node.js, WASI): WASM SIMD for float and double,
   optionally with Relaxed SIMD multiply-add.
-- **RISC-V** with the vector extension: RVV 1.0 for float and double.
+- **64-bit RISC-V**: RVV 1.0 for float and double where the compiler enables
+  the vector extension (toolchains for the RVA23 profile). Where it does not
+  (distributions built for RV64GC), a build for Linux that chooses no target
+  compiles the scalar code and RVV and runs RVV where the CPU has it: see
+  [runtime SIMD dispatch on 64-bit RISC-V](#64-bit-risc-v-runtime-simd-dispatch).
 - **PowerPC**: AltiVec for float; double runs the scalar code.
 - **ARM Cortex-M microcontrollers**: scalar code; an experimental, opt-in
   Helium backend for float on Cortex-M55 and Cortex-M85.
@@ -145,11 +149,12 @@ Some of the options:
 * `PFFFT_USE_SCALAR_VECT` to emulate 4-wide vectors in scalar code when no SIMD is available (default: ON)
 * `PFFFT_USE_WASM_RELAXED_SIMD` to use WebAssembly Relaxed SIMD multiply-add instructions, which may be fused when supported by the runtime (default: OFF)
 * `PFFFT_USE_HELIUM` to use the experimental ARM Helium (MVE) backend (default: OFF)
-* `PFFFT_SIMD_VARIANTS_FILE`, on x86-64 and 32-bit ARM without
-  `TARGET_C_ARCH` (PFDSP: `TARGET_CXX_ARCH`): the table of the SIMD variants
-  to compile besides the compiler's baseline, of which each CPU runs the best
-  it has (default: the architecture's, `src/variants/x86_64.cmake` with
-  x86-64-v3, `src/variants/armv7.cmake` with NEON for float; a relative path
+* `PFFFT_SIMD_VARIANTS_FILE`, on x86-64, 32-bit ARM and 64-bit RISC-V
+  without `TARGET_C_ARCH` (PFDSP: `TARGET_CXX_ARCH`): the table of the SIMD
+  variants to compile besides the compiler's baseline, of which each CPU runs
+  the best it has (default: the architecture's, `src/variants/x86_64.cmake`
+  with x86-64-v3, `src/variants/armv7.cmake` with NEON for float,
+  `src/variants/rv64.cmake` with RVV; a relative path
   is from the source directory; empty: no dispatch; see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch))
 * `INSTALL_PFFFT`, `INSTALL_PFFASTCONV`, `INSTALL_PFDSP` to install the
@@ -483,6 +488,48 @@ says so:
 - **Compiler:** the NEON copy is compiled by the same compiler; clang's NEON
   code is better than gcc's ([ARMv7: prefer clang](#armv7-32-bit-arm-prefer-clang-over-gcc)).
 
+### 64-bit RISC-V: runtime SIMD dispatch
+
+Distributions built for RV64GC (Debian, Fedora, Ubuntu before 25.10) compile
+for CPUs without the vector extension, on which pffft runs its scalar code
+(`4xScalar`). A 64-bit RISC-V build for Linux or Android that chooses no
+target compiles both precisions twice, for that baseline and with
+`-march=rv64gcv` (`RVV/rv64_v`), and `pffft_new_setup()` runs RVV where the
+kernel reports the vector extension 1.0 and lets the process use it
+(`riscv_hwprobe` and `AT_HWCAP`, Linux 6.4 and later, once per process). `cmake` says so:
+
+```
+-- Runtime SIMD dispatch for PFFFT: float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)
+```
+
+- **The table** is `src/variants/rv64.cmake`, the CPU features the `PF_RV_*`
+  bits of `src/pf_cpu_features.h` (`PF_RV_GC`, which are M, A, F, D and C,
+  and `PF_RV_V`); everything else is as on x86-64 (above).
+- **Which builds dispatch:** those whose compiler targets no V. Toolchains
+  for the RVA23 profile (Ubuntu 25.10 and later) enable V already, and builds
+  with a `TARGET_C_ARCH` (`auto` included) have one variant, as before. GCC
+  before 14 and Clang before 16 compile the RVV backend to scalar code (see
+  below): with them the build does not dispatch. Nor do builds for other
+  systems (no `riscv_hwprobe`) and builds with `PFFFT_USE_SCALAR_VECT=OFF`.
+  pfdsp has no vector code for RISC-V and does not dispatch.
+- **The vector length:** `-march=rv64gcv` assumes no more than V's minimum
+  VLEN of 128 bits, so the variant runs on every CPU with V (tested under
+  QEMU with VLEN 128, 256 and 1024). A table line with a `zvlNNNb` would not
+  run where VLEN is smaller: pffft does not detect VLEN, and leaves such a
+  variant out at run time.
+- **Detection:** V needs both `riscv_hwprobe`'s V and `AT_HWCAP`'s.
+  `riscv_hwprobe` reports V only for version 1.0, while boards with T-Head
+  cores set `AT_HWCAP`'s V bit for their incompatible vector extension
+  0.7.1. `AT_HWCAP` reports V only where this process may use it, while
+  `riscv_hwprobe` does not say: the kernel can turn V off per process
+  (`prctl(PR_RISCV_V_SET_CONTROL)`, `sysctl abi.riscv_v_default_allow`). A
+  kernel without `riscv_hwprobe` (before 6.4) runs the baseline.
+- **Speed:** not measured: no RISC-V CPU with V was at hand. The variant's
+  code is that of a build with `-DTARGET_C_ARCH=rv64gcv`.
+- **Results:** the baseline gives the bits of a default build, RVV those of a
+  build with `-march=rv64gcv` (checked under QEMU); between the two, the
+  last bits differ for some sizes, as between other backends.
+
 ### x86: enable FMA
 
 A build that dispatches at run time (above) gets FMA on every CPU that has
@@ -657,12 +704,14 @@ the WASM SIMD backend.
 
 The RVV 1.0 vector backend in `src/simd/pf_rvv_{float,double}.h` is used
 when the compiler enables the vector extension, V. Toolchains for the RVA23
-profile (e.g. Ubuntu 26.04's) do so by default; for others, pass a `-march`
-with `v`, e.g. `-DTARGET_C_ARCH=rv64gcv -DTARGET_CXX_ARCH=rv64gcv`. Such a
-build runs only on CPUs with V. The backend is written with GCC vector
-types, which gcc 14 and later turn into RVV instructions; gcc 13 compiles
-them to scalar code, which `cmake` reports as `RVV (scalar code)`, with a
-warning.
+profile (e.g. Ubuntu 26.04's) do so by default; for others, a build for Linux
+that chooses no target compiles it besides the scalar code and runs it where
+the CPU has V ([runtime SIMD dispatch](#64-bit-risc-v-runtime-simd-dispatch)),
+or pass a `-march` with `v`, e.g. `-DTARGET_C_ARCH=rv64gcv
+-DTARGET_CXX_ARCH=rv64gcv`. Such a build runs only on CPUs with V. The
+backend is written with GCC vector types, which gcc 14 and later (and clang
+16 and later) turn into RVV instructions; gcc 13 compiles them to scalar
+code, which `cmake` reports as `RVV (scalar code)`, with a warning.
 
 `-DTARGET_C_ARCH=auto -DTARGET_CXX_ARCH=auto` enables V if the build machine
 has it, like `-march=native` does elsewhere. It adds nothing if the compiler
@@ -797,7 +846,7 @@ The main changes on top of the original include:
 * improved benchmarking, see [https://github.com/hayguen/pffft_benchmarks](https://github.com/hayguen/pffft_benchmarks)
 * double support
 * AVX support for double
-* runtime SIMD dispatch on x86-64: the compiler's baseline and x86-64-v3 in one library
+* runtime SIMD dispatch on x86-64, 32-bit ARM and 64-bit RISC-V: the compiler's baseline and x86-64-v3, NEON or RVV in one library
 * NEON double, a dedicated WASM SIMD, RISC-V RVV, and ARM Helium backends
 * C++ headers (wrapper)
 * additional API helper functions
