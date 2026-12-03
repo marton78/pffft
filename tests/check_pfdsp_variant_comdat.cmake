@@ -1,11 +1,11 @@
-# check_pfdsp_variant_comdat.cmake: the x86-64-v3 objects of pfdsp in a build
-# that dispatches at run time must define no symbol the linker may take from
+# check_pfdsp_variant_comdat.cmake: the objects of pfdsp's variant (x86-64-v3,
+# or NEON on 32-bit Arm) in a build that dispatches at run time must define no symbol the linker may take from
 # them in place of another object's copy: no weak symbol (ELF, Mach-O) and no
 # code in a COMDAT that the linker picks among copies (COFF). An inline
 # function of C++, or of a header, that the compiler leaves out of line is
-# such a symbol: compiled with AVX2 in the variant and kept for every caller,
-# it would put AVX2 in the baseline's code, which then faults on a CPU
-# without it.
+# such a symbol: compiled with AVX2 (NEON) in the variant and kept for every
+# caller, it would put AVX2 (NEON) in the baseline's code, which then faults
+# on a CPU without it.
 #
 # Reads the symbol table of the static library LIB with TOOL: nm
 # --defined-only (ELF: symbol types W, w, V, v, u), nm -m (Mach-O: "weak"),
@@ -16,7 +16,11 @@
 # same bytes in every copy.
 #   cmake -DTOOL=<nm|objdump> -DFORMAT=<ELF|MACHO|COFF> -DLIB=<libpfdsp.a>
 #         -DMEMBERS=pfdsp_variant_x86v3_mixer,pfdsp_variant_x86v3_carrier
-#         -P check_pfdsp_variant_comdat.cmake
+#         -DPREFIX=pfdsp_x86_64_v3_ -P check_pfdsp_variant_comdat.cmake
+# PREFIX: that of the variant's functions (pfdsp_dispatch_names.h)
+if (NOT PREFIX)
+  set(PREFIX pfdsp_x86_64_v3_)
+endif()
 if (NOT TOOL)
   message("SKIPPED: no tool to read the symbols (nm, objdump) found")
   return()
@@ -82,7 +86,7 @@ foreach (member IN LISTS members)
     if (NOT in_member)
       continue()
     endif()
-    if (line MATCHES "pfdsp_x86_64_v3_" AND NOT line MATCHES "\\(undefined\\)| U ")
+    if (line MATCHES "${PREFIX}" AND NOT line MATCHES "\\(undefined\\)| U ")
       math(EXPR n_variant "${n_variant} + 1")
     endif()
     if (FORMAT STREQUAL "ELF")
@@ -122,7 +126,7 @@ foreach (member IN LISTS members)
   list(LENGTH bad n_bad)
   message("${member}: ${n_variant} symbols of the variant, ${n_bad} that the linker may take in place of another copy")
   if (n_variant EQUAL 0)
-    message(FATAL_ERROR "${member} defines no pfdsp_x86_64_v3_ symbol: is it the variant, and is it machine code?")
+    message(FATAL_ERROR "${member} defines no ${PREFIX} symbol: is it the variant, and is it machine code?")
   endif()
   if (n_bad GREATER 0)
     string(REPLACE ";" "\n  " bad "${bad}")
@@ -131,5 +135,5 @@ foreach (member IN LISTS members)
 endforeach()
 if (failed)
   string(REPLACE ";" "\n" failed "${failed}")
-  message(FATAL_ERROR "weak or COMDAT definitions in the x86-64-v3 objects:\n${failed}")
+  message(FATAL_ERROR "weak or COMDAT definitions in the variant's objects:\n${failed}")
 endif()

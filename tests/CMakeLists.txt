@@ -241,7 +241,7 @@ set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 # optimisation (the objects hold no machine code then), and not with the
 # address sanitizer (it moves locals to a stack of its own)
 get_target_property(_pffft_ipo PFFFT INTERPROCEDURAL_OPTIMIZATION)
-if (PFFFT_DISPATCH_IDS AND PFFFT_USE_TYPE_DOUBLE AND NOT BUILD_SHARED_LIBS
+if (PFFFT_DISPATCH_IDS_F64 AND NOT BUILD_SHARED_LIBS
     AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pffft_ipo
     AND NOT "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_RELEASE}" MATCHES "-flto|/GL"
     AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_C_FLAGS}" MATCHES "sanitize=address"
@@ -260,7 +260,7 @@ if (PFFFT_DISPATCH_IDS AND PFFFT_USE_TYPE_DOUBLE AND NOT BUILD_SHARED_LIBS
   if (CMAKE_CONFIGURATION_TYPES)
     set(_avx_moves_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
   endif()
-  foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
+  foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F64)
     add_test(NAME check_avx_moves_${_id} ${_avx_moves_configs}
       COMMAND ${CMAKE_COMMAND} "-DOBJDUMP=${_objdump}" "-DLIB=$<TARGET_FILE:PFFFT>" -DMEMBER=${_id}_f64
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_avx_moves.cmake"
@@ -269,12 +269,17 @@ if (PFFFT_DISPATCH_IDS AND PFFFT_USE_TYPE_DOUBLE AND NOT BUILD_SHARED_LIBS
   endforeach()
 endif()
 
-# A build with more than one SIMD variant (PFFFT_SIMD_VARIANT_COUNT; one that
-# dispatches at run time) runs the tests once per variant, forced through the
-# tuning (--variant=K). A variant that this CPU cannot run is skipped (exit 77).
-if (NOT PFFFT_SIMD_VARIANT_COUNT)
-  set(PFFFT_SIMD_VARIANT_COUNT 1)
-endif()
+# A build with more than one SIMD variant (one that dispatches at run time)
+# runs the tests once per variant, forced through the tuning (--variant=K):
+# those of one precision up to its count (PFFFT_SIMD_VARIANT_COUNT_F32,
+# _F64), those of both up to the larger (PFFFT_SIMD_VARIANT_COUNT), where a
+# precision without variant K runs its default. A variant that this CPU
+# cannot run is skipped (exit 77).
+foreach (_v PFFFT_SIMD_VARIANT_COUNT PFFFT_SIMD_VARIANT_COUNT_F32 PFFFT_SIMD_VARIANT_COUNT_F64)
+  if (NOT ${_v})
+    set(${_v} 1)
+  endif()
+endforeach()
 function(pffft_add_variant_test name k)
   add_test(NAME ${name}_variant${k}
     COMMAND ${ARGN} --variant=${k}
@@ -285,7 +290,12 @@ endfunction()
 if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
   foreach( k RANGE 1 ${PFFFT_SIMD_VARIANT_COUNT} )
     foreach( prec float double )
-      if (TARGET test_pffft_${prec})
+      if (prec STREQUAL "float")
+        set(_count ${PFFFT_SIMD_VARIANT_COUNT_F32})
+      else()
+        set(_count ${PFFFT_SIMD_VARIANT_COUNT_F64})
+      endif()
+      if (TARGET test_pffft_${prec} AND _count GREATER 1 AND NOT k GREATER _count)
         pffft_add_variant_test(test_pffft_${prec} ${k} test_pffft_${prec})
         pffft_add_variant_test(test_pffft_${prec}_split ${k} test_pffft_${prec} --split)
         pffft_add_variant_test(test_simd_${prec} ${k} test_pffft_${prec} --test-simd)
@@ -402,7 +412,8 @@ if (TARGET PFDSP)
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
 
-  # the x86-64-v3 objects of pfdsp in a build that dispatches at run time:
+  # the objects of pfdsp's variant (x86-64-v3, NEON) in a build that
+  # dispatches at run time:
   # no weak or COMDAT definition (check_pfdsp_variant_comdat.cmake), in the
   # static library; optimised builds only (unoptimised code may keep inline
   # functions out of line, which is expected there), not with link-time
@@ -437,9 +448,10 @@ if (TARGET PFDSP)
     if (CMAKE_CONFIGURATION_TYPES)
       set(_pfdsp_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
     endif()
+    string(REPLACE ";" "," _pfdsp_members "${PFDSP_DISPATCH_MEMBERS}")
     add_test(NAME check_pfdsp_variant_comdat ${_pfdsp_configs}
       COMMAND ${CMAKE_COMMAND} "-DTOOL=${_pfdsp_tool}" -DFORMAT=${_pfdsp_format} "-DLIB=$<TARGET_FILE:PFDSP>"
-              -DMEMBERS=pfdsp_variant_x86v3_mixer,pfdsp_variant_x86v3_carrier
+              "-DMEMBERS=${_pfdsp_members}" "-DPREFIX=${PFDSP_DISPATCH_PREFIX}"
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_pfdsp_variant_comdat.cmake"
     )
     set_tests_properties(check_pfdsp_variant_comdat PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")

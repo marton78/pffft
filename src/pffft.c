@@ -124,7 +124,7 @@
 #  include "pffft_dispatch.h"
 #  ifdef PFFFT_VARIANT_ID
 #    define PFFFT_VARIANT_NAMED 1
-#    define PFFFT_VARIANT_REQUIRES (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/variants.cmake */
+#    define PFFFT_VARIANT_REQUIRES (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/<arch>.cmake */
 #  else
 #    define PFFFT_VARIANT_ID baseline
 #    define PFFFT_VARIANT_REQUIRES 0u

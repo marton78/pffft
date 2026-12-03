@@ -2,8 +2,8 @@
    (pffft_dispatch.h): the public functions, which call the variant of the
    setup. Included by pffft_dispatch.c with PD_PREFIX the public prefix
    (pffft_ or pffftd_), PD_SETUP, PD_SCALAR and PD_T the type of a variant's
-   table, after PFFFT_VARIANT_1 to _4, the ids of the variants above the
-   baseline in order of preference. */
+   table, after PD_VARIANT_1 to _4, the ids of the precision's variants
+   above the baseline in order of preference. */
 
 #define PD(name) PF_VCAT(PD_PREFIX, name)
 #define PD_VALIDATE(name) PF_VCAT3(validate_, PD_PREFIX, name)
@@ -12,32 +12,32 @@
 /* the tables of the variants: the baseline's, then the others' */
 #define PD_EXTERN(id) extern const PD_T PD_TABLE(id) PFFFT_TABLE_HIDDEN;
 PD_EXTERN(baseline)
-#ifdef PFFFT_VARIANT_1
-PD_EXTERN(PFFFT_VARIANT_1)
+#ifdef PD_VARIANT_1
+PD_EXTERN(PD_VARIANT_1)
 #endif
-#ifdef PFFFT_VARIANT_2
-PD_EXTERN(PFFFT_VARIANT_2)
+#ifdef PD_VARIANT_2
+PD_EXTERN(PD_VARIANT_2)
 #endif
-#ifdef PFFFT_VARIANT_3
-PD_EXTERN(PFFFT_VARIANT_3)
+#ifdef PD_VARIANT_3
+PD_EXTERN(PD_VARIANT_3)
 #endif
-#ifdef PFFFT_VARIANT_4
-PD_EXTERN(PFFFT_VARIANT_4)
+#ifdef PD_VARIANT_4
+PD_EXTERN(PD_VARIANT_4)
 #endif
 #undef PD_EXTERN
 static const PD_T *const PD(dispatch_tables)[] = {
   &PD_TABLE(baseline),
-#ifdef PFFFT_VARIANT_1
-  &PD_TABLE(PFFFT_VARIANT_1),
+#ifdef PD_VARIANT_1
+  &PD_TABLE(PD_VARIANT_1),
 #endif
-#ifdef PFFFT_VARIANT_2
-  &PD_TABLE(PFFFT_VARIANT_2),
+#ifdef PD_VARIANT_2
+  &PD_TABLE(PD_VARIANT_2),
 #endif
-#ifdef PFFFT_VARIANT_3
-  &PD_TABLE(PFFFT_VARIANT_3),
+#ifdef PD_VARIANT_3
+  &PD_TABLE(PD_VARIANT_3),
 #endif
-#ifdef PFFFT_VARIANT_4
-  &PD_TABLE(PFFFT_VARIANT_4),
+#ifdef PD_VARIANT_4
+  &PD_TABLE(PD_VARIANT_4),
 #endif
 };
 #define PD_N_TABLES ((int)(sizeof PD(dispatch_tables) / sizeof PD(dispatch_tables)[0]))
@@ -61,7 +61,7 @@ static const PD_T *PD(dispatch_variant)(int k) {
 
 /* whether this CPU runs variant v: it has the features the variant needs,
    and the variant's flags enable no feature beyond those and the
-   baseline's (a variant whose flags in src/variants/variants.cmake enable
+   baseline's (a variant whose flags in src/variants/<arch>.cmake enable
    more than its requirements never runs) */
 static int PD(dispatch_runs)(const PD_T *v) {
   return v && !(v->required & ~pffft_priv_cpu_features()) &&

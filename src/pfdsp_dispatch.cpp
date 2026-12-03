@@ -1,7 +1,8 @@
 /* The SIMD variants of pfdsp (pfdsp.h, pfdsp_dispatch.h): in a build that
-   dispatches at run time, "x86-64" and "x86-64-v3", and the choice between
-   them; in any other, one, the functions as it compiled them, named for
-   the instruction set that it targets. */
+   dispatches at run time, "x86-64" and "x86-64-v3" (32-bit Arm: "scalar"
+   and "NEON"), and the choice between them; in any other, one, the
+   functions as it compiled them, named for the instruction set that it
+   targets. */
 #include "pfdsp.h"
 #include "pfdsp_dispatch.h"
 
@@ -9,35 +10,46 @@
 
 #ifdef PFDSP_DISPATCH
 
+#define PF_CPU_FEATURES_ARM_DETECT /* 32-bit Arm: getauxval() */
 #include "pf_cpu_features.h"
 
 /* the variants built in, the baseline first; constant: initialised without
    code at load time */
 static const struct pfdsp_variant pfdsp_variants[] = {
-    {"x86-64", &pfdsp_x86_64_mixer_table, &pfdsp_x86_64_carrier_table},
+    {PFDSP_BASELINE_NAME, PFDSP_BASELINE_MIXER, PFDSP_BASELINE_CARRIER},
 #  ifdef PFDSP_VARIANT_X86V3
     {"x86-64-v3", &pfdsp_x86_64_v3_mixer_table, &pfdsp_x86_64_v3_carrier_table},
+#  endif
+#  ifdef PFDSP_VARIANT_ARMV7NEON
+    {"NEON", &pfdsp_neon_mixer_table, &pfdsp_neon_carrier_table},
 #  endif
 };
 #define PFDSP_VARIANT_COUNT ((int)(sizeof(pfdsp_variants) / sizeof(pfdsp_variants[0])))
 
 /* the CPU features that each variant needs (pf_cpu_features.h): those of
-   the line x86_64_v3 of src/variants/variants.cmake; each variant needs
-   those of the variants before it */
+   the line x86_64_v3 of src/variants/x86_64.cmake (armv7_neon of
+   src/variants/armv7.cmake); each variant needs those of the variants
+   before it */
 static const unsigned pfdsp_required[] = {
     0,
 #  ifdef PFDSP_VARIANT_X86V3
     PFDSP_REQUIRES_X86V3,
 #  endif
+#  ifdef PFDSP_VARIANT_ARMV7NEON
+    PFDSP_REQUIRES_ARMV7NEON,
+#  endif
 };
 
-/* the CPU features that each variant's flags enable (PF_X86_COMPILED,
-   PF_X86_COMPILED_OTHER), the baseline's those of this file */
-static const unsigned pfdsp_baseline_compiled[2] = {PF_X86_COMPILED, PF_X86_COMPILED_OTHER};
+/* the CPU features that each variant's flags enable (PF_CPU_COMPILED,
+   PF_CPU_COMPILED_OTHER), the baseline's those of this file */
+static const unsigned pfdsp_baseline_compiled[2] = {PF_CPU_COMPILED, PF_CPU_COMPILED_OTHER};
 static const unsigned *const pfdsp_compiled[] = {
     pfdsp_baseline_compiled,
 #  ifdef PFDSP_VARIANT_X86V3
     pfdsp_x86_64_v3_compiled,
+#  endif
+#  ifdef PFDSP_VARIANT_ARMV7NEON
+    pfdsp_neon_compiled,
 #  endif
 };
 
@@ -55,8 +67,8 @@ static int pfdsp_runs(int i, unsigned features) {
 static int pfdsp_detect(void) {
   unsigned features = 0;
   int k = PFDSP_VARIANT_COUNT;
-#  if defined(PF_X86_CPUID)
-  features = pf_x86_features();
+#  if defined(PF_CPU_DETECTS)
+  features = pf_cpu_features();
 #  endif
   while (k > 1 && !pfdsp_runs(k - 1, features)) k--;
   return k;

@@ -2,13 +2,16 @@
    cmake/simd_dispatch.cmake).
 
    Each SIMD variant is one copy of pffft_priv_impl.h. The variants are
-   listed in src/variants/variants.cmake, in order of preference, each with
-   its id, the CPU features it needs and its compiler flags (that file says
-   what each must hold). A variant's sources src/variants/<id>_f32.c and
-   <id>_f64.c include pffft.c or pffft_double.c, and are compiled with its
-   flags and PFFFT_VARIANT_ID=<id>; every source of the library gets
-   PFFFT_DISPATCH, PFFFT_REQUIRES_<id>=<requires> of each variant built,
-   and PFFFT_VARIANT_1, _2, ... their ids in order. The baseline, compiled
+   listed in the table of the target's architecture,
+   src/variants/<arch>.cmake, in order of preference, each with its id, its
+   precisions, the CPU features it needs and its compiler flags (that file
+   says what each must hold). A variant's sources src/variants/<id>_f32.c
+   and <id>_f64.c (those of its precisions) include pffft.c or
+   pffft_double.c, and are compiled with its flags and
+   PFFFT_VARIANT_ID=<id>; every source of the library gets PFFFT_DISPATCH,
+   PFFFT_REQUIRES_<id>=<requires> of each variant built, and
+   PFFFT_F32_VARIANT_1, _2, ... and PFFFT_F64_VARIANT_1, _2, ... the ids of
+   each precision's in order. The baseline, compiled
    with the compiler's own flags, is pffft.c and pffft_double.c themselves,
    with the id baseline. Every function of a copy takes the prefix
    pffft_<id>_ or pffftd_<id>_ (pffft_names.h) and is hidden. Each copy
@@ -38,7 +41,7 @@
 /* the table of a variant: T the type, S the setup, R the scalar. simd_arch
    names its SIMD backend (SSE2, AVX); the last four fields: the CPU
    features the variant needs, those its compiler flags enable
-   (PF_X86_COMPILED, PF_X86_COMPILED_OTHER), and its name (AVX/x86_64_v3). */
+   (PF_CPU_COMPILED, PF_CPU_COMPILED_OTHER), and its name (AVX/x86_64_v3). */
 #define PFFFT_VARIANT_TABLE_TYPE(T, S, R)                                                        \
   typedef struct T {                                                                             \
     const char *(*simd_arch)(void);                                                              \

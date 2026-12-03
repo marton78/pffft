@@ -374,7 +374,7 @@ int bench_variant_check(void *lib, int f64, const bench_tune *tune, char *err, s
     for (i = 1; a.variant_name(i) && used < errlen; i++)
       used += (size_t)snprintf(err + used, errlen - used, " %d=%s", i, a.variant_name(i));
     if (i == 2 && used < errlen) /* one variant */
-      snprintf(err + used, errlen - used, " (only builds that dispatch at run time have more: x86-64 with TARGET_C_ARCH=none)");
+      snprintf(err + used, errlen - used, " (only builds that dispatch at run time have more: x86-64, and float on 32-bit Arm, with TARGET_C_ARCH=none)");
     return -1;
   }
   t.variant = k;

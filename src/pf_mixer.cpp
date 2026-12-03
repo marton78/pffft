@@ -73,11 +73,56 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   #include <xmmintrin.h>
   #define HAVE_SSE_INTRINSICS 1
   
-#elif defined(__ARM_NEON)
+#elif defined(__ARM_NEON) && (!defined(__GNUC__) || defined(__aarch64__) || \
+                               (defined(__arm__) && defined(__ARM_ARCH) && __ARM_ARCH == 7))
+  /* sse2neon.h takes ARMv7-A and AArch64 only (with GCC and Clang): other
+     32-bit Arm code with NEON (ARMv8-A in AArch32, ARMv6) has the scalar
+     mixers */
   #include "sse2neon.h"
   #define HAVE_SSE_INTRINSICS 1
 
 #endif
+#endif
+
+/* Clang for 32-bit Arm with NEON, without VFPv4's fused multiply-add:
+   gen_recursive_osc_c stores with NEON's interleaving store (see there).
+   With FMA, Clang would then keep the phasors in vector registers, where it
+   does not fuse, while shift_recursive_osc_cc fuses: their results would
+   no longer agree bit for bit. */
+#if defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && defined(__ARM_NEON) && \
+    !defined(__ARM_FEATURE_FMA) && !defined(PFFFT_SIMD_DISABLE)
+#  define PF_MIXER_NEON_VST2 1
+#  include <arm_neon.h>
+#endif
+
+/* GCC for 32-bit Arm with NEON, which has 32 double registers (D32): the
+   recursive oscillators' loops spill more (about 150 instructions instead
+   of 127 in shift_recursive_osc_cc), 23-33% slower on a Cortex-A7 and an
+   A55 than with 16 (VFPv3-D16, Debian's and Ubuntu's armhf baseline). Their
+   scalar code needs no NEON: compiled for the 16-register FPU (with VFPv4's
+   fused multiply-add where the build has it), the same arithmetic. */
+#if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
+    defined(__ARM_NEON)
+#  if defined(__ARM_FEATURE_FMA)
+#    define PF_MIXER_FPU_D16 __attribute__((target("fpu=vfpv4-d16")))
+#  else
+#    define PF_MIXER_FPU_D16 __attribute__((target("fpu=vfpv3-d16")))
+#  endif
+#else
+#  define PF_MIXER_FPU_D16
+#endif
+
+/* GCC for 32-bit Arm with NEON: its straight-line (SLP) vectoriser turns
+   the eight scalar stores per iteration of shift_addfast_inp_c into two
+   128-bit stores by writing the results to the stack one float at a time
+   and reading them back as vectors, which made it 14% slower than the
+   scalar code on a Cortex-A7. Without the SLP vectoriser it stores them as
+   the scalar code does. */
+#if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
+    defined(__ARM_NEON)
+#  define PF_MIXER_NO_SLP __attribute__((optimize("no-tree-slp-vectorize")))
+#else
+#  define PF_MIXER_NO_SLP
 #endif
 
 #ifdef HAVE_SSE_INTRINSICS
@@ -91,7 +136,30 @@ typedef union v4_union {
 } v4_union;
 
 #define VMUL(a,b)                 _mm_mul_ps(a,b)
-#define VDIV(a,b)                 _mm_div_ps(a,b)
+#if defined(__arm__) && !defined(__aarch64__)
+/* 32-bit Arm has no vector division or square root: sse2neon's
+   _mm_div_ps refines the reciprocal's estimate once (about 16 bits), its
+   _mm_sqrt_ps not at all (about 8 bits), too coarse for renormalising the
+   phasors (their modulus drifted by 2e-3). Two Newton steps each give
+   nearly float precision. */
+static inline __m128 pf_arm32_div_ps(__m128 a, __m128 b) {
+  float32x4_t r = vrecpeq_f32(b);
+  r = vmulq_f32(r, vrecpsq_f32(b, r));
+  r = vmulq_f32(r, vrecpsq_f32(b, r));
+  return vmulq_f32(a, r);
+}
+static inline __m128 pf_arm32_sqrt_ps(__m128 x) { /* x > 0: the squared modulus of a phasor */
+  float32x4_t e = vrsqrteq_f32(x);
+  e = vmulq_f32(e, vrsqrtsq_f32(vmulq_f32(x, e), e));
+  e = vmulq_f32(e, vrsqrtsq_f32(vmulq_f32(x, e), e));
+  return vmulq_f32(x, e);
+}
+#  define VDIV(a,b)               pf_arm32_div_ps(a,b)
+#  define VSQRT(a)                pf_arm32_sqrt_ps(a)
+#else
+#  define VDIV(a,b)               _mm_div_ps(a,b)
+#  define VSQRT(a)                _mm_sqrt_ps(a)
+#endif
 #define VADD(a,b)                 _mm_add_ps(a,b)
 #define VSUB(a,b)                 _mm_sub_ps(a,b)
 /* Fused multiply-add, where the target guarantees a real FMA instruction.
@@ -296,7 +364,7 @@ float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_
     iof(in_out,4*i+j)=(cos_vals_ ## j)*tmp_inp_cos - (sin_vals_ ## j)*tmp_inp_sin; \
     qof(in_out,4*i+j)=(sin_vals_ ## j)*tmp_inp_cos + (cos_vals_ ## j)*tmp_inp_sin;
 
-float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase)
+PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
     //fprintf(stderr, "shift_addfast_cc: input_size = %d\n", input_size);
@@ -619,7 +687,7 @@ void shift_limited_unroll_A_sse_inp_c(complexf* in_out, int N_cplx, shift_limite
 #else
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = _mm_sqrt_ps(product_re);
+        product_im = VSQRT(product_re);
         cos_starts = cos_vals = VDIV(cos_vals, product_im);
         sin_starts = sin_vals = VDIV(sin_vals, product_im);
 #endif
@@ -730,7 +798,7 @@ void shift_limited_unroll_B_sse_inp_c(complexf* in_out, int N_cplx, shift_limite
 #else
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = _mm_sqrt_ps(product_re);
+        product_im = VSQRT(product_re);
         cos_starts = cos_vals = VDIV(cos_vals, product_im);
         sin_starts = sin_vals = VDIV(sin_vals, product_im);
 #endif
@@ -845,7 +913,7 @@ void shift_limited_unroll_C_sse_inp_c(complexf* in_out, int N_cplx, shift_limite
 #else
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
         // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = _mm_sqrt_ps(product_re);
+        product_im = VSQRT(product_re);
         cos_starts = cos_vals = VDIV(cos_vals, product_im);
         sin_starts = sin_vals = VDIV(sin_vals, product_im);
 #endif
@@ -936,7 +1004,7 @@ void shift_recursive_osc_init(float rate, float starting_phase, shift_recursive_
 }
 
 
-void shift_recursive_osc_cc(const complexf *input, complexf* output,
+PF_MIXER_FPU_D16 void shift_recursive_osc_cc(const complexf *input, complexf* output,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
     float tmp[PF_SHIFT_RECURSIVE_SIMD_SZ];
@@ -969,7 +1037,7 @@ void shift_recursive_osc_cc(const complexf *input, complexf* output,
     *state_ext = state;
 }
 
-void shift_recursive_osc_inp_c(complexf* in_out,
+PF_MIXER_FPU_D16 void shift_recursive_osc_inp_c(complexf* in_out,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
     float tmp[PF_SHIFT_RECURSIVE_SIMD_SZ];
@@ -1012,11 +1080,24 @@ void gen_recursive_osc_c(complexf* output,
     for(int i=0;i<size/PF_SHIFT_RECURSIVE_SIMD_SZ; i++) //@gen_recursive_osc_c
     {
         // output complex oscillator value
+#ifdef PF_MIXER_NEON_VST2
+        // Clang for 32-bit Arm stores the interleaved values one at a time
+        // (16 single-lane stores and their addresses), 24% slower on a
+        // Cortex-A7 than the scalar code: NEON's interleaving store instead
+        for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j+=4)
+        {
+            float32x4x2_t c;
+            c.val[0] = vld1q_f32(state.u_cos + j);
+            c.val[1] = vld1q_f32(state.v_sin + j);
+            vst2q_f32(&iof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j), c);
+        }
+#else
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
             iof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.u_cos[j];
             qof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.v_sin[j];
         }
+#endif
         // update complex phasor - like incrementing phase
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
             tmp[j] = state.u_cos[j] - k1 * state.v_sin[j];

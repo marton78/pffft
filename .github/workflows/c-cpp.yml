@@ -316,6 +316,97 @@ jobs:
             OBJDUMP=objdump bash .github/scripts/check-riscv64-build.sh build_riscv64 configure_riscv64.log
           '
 
+  # 32-bit Arm, hard-float (armhf), cross-compiled and run under qemu: the
+  # toolchain's baseline has no NEON (Ubuntu's gcc and clang: ARMv7-A with
+  # VFPv3-D16), so float
+  # dispatches to the NEON variants (src/variants/armv7.cmake: NEON, and NEON
+  # with VFPv4's fused multiply-add), pfdsp's mixers and carrier generators
+  # to NEON. qemu takes
+  # its CPU model from QEMU_CPU: a cortex-a7 has NEON and VFPv4, a
+  # cortex-a9 NEON without VFPv4, and a cortex-a9 without NEON (qemu leaves
+  # out NEON only with the upper 16 double registers) the baseline's VFPv3.
+  build_armhf_qemu:
+    name: armhf dispatch under qemu (${{ matrix.cc }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cc: gcc
+            os: ubuntu-26.04
+          - cc: clang
+            os: ubuntu-24.04
+    env:
+      CC_KIND: ${{ matrix.cc }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+    - name: install the armhf cross toolchain and qemu
+      run: |
+        sudo apt-get -qq update
+        sudo apt-get install -y gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf qemu-user
+    - name: configure and build
+      run: |
+        set -o pipefail
+        # cmake options for the cross toolchain and qemu, for every build below
+        CROSS=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm -DCMAKE_FIND_ROOT_PATH=/usr/arm-linux-gnueabihf
+               "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-arm;-L;/usr/arm-linux-gnueabihf")
+        if [ "$CC_KIND" = gcc ]; then
+          CROSS+=(-DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++)
+          arm-linux-gnueabihf-gcc --version | head -1
+        else
+          CROSS+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+                  -DCMAKE_C_COMPILER_TARGET=arm-linux-gnueabihf -DCMAKE_CXX_COMPILER_TARGET=arm-linux-gnueabihf)
+          clang --version | head -1
+        fi
+        configure() {  # <build dir> <expected text of the report for PFFFT> <cmake options>
+          cmake -S . -B "$1" -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY "${CROSS[@]}" "${@:3}" | tee "$1.log"
+          grep -qF "Runtime SIMD dispatch for PFFFT: $2" "$1.log" || { echo "::error::$1: expected '$2'"; exit 1; }
+        }
+        configure build "float: 4xScalar + armv7_neon + armv7_neon_vfpv4, double: 4xScalar (armv7_neon: -march=armv7-a -mfpu=neon; armv7_neon_vfpv4: -march=armv7-a -mfpu=neon-vfpv4)"
+        grep -qF "Runtime SIMD dispatch for PFDSP: scalar + NEON (mixer, carrier" build.log \
+          || { echo "::error::pfdsp does not dispatch"; exit 1; }
+        cmake --build build --parallel
+        # NEON in the compiler's flags: float dispatches between NEON and
+        # NEON with VFPv4, pfdsp does not
+        NEON="-march=armv7-a -mfpu=neon"
+        configure build_neon "float: NEON + armv7_neon_vfpv4, double: 4xScalar" "-DCMAKE_C_FLAGS=$NEON" \
+          "-DCMAKE_CXX_FLAGS=$NEON"
+        grep -qF "Runtime SIMD dispatch for PFDSP: off (armv7_neon: the compiler's flags enable it already)" build_neon.log \
+          || { echo "::error::build_neon: pfdsp dispatches"; exit 1; }
+        # builds that do not dispatch
+        # pfdsp's mixers with NEON on ARMv7, through sse2neon
+        cmake --build build_neon --parallel --target test_pfdsp
+        QEMU_CPU=cortex-a7 qemu-arm -L /usr/arm-linux-gnueabihf build_neon/tests/test_pfdsp
+        configure build_target "off (TARGET_C_ARCH=armv7-a" -DTARGET_C_ARCH=armv7-a -DTARGET_C_EXTRA=neon_vfpv4
+        configure build_scalar "off (PFFFT_USE_SCALAR_VECT=OFF" -DPFFFT_USE_SCALAR_VECT=OFF
+        # ARMv8-A in AArch32 with NEON: pfdsp's mixers do without sse2neon,
+        # which takes ARMv7-A only (run on qemu's ARMv8 CPU)
+        V8="-march=armv8-a -mfpu=neon-fp-armv8"
+        configure build_v8 "off (armv7_neon: the compiler's flags enable it already; armv7_neon_vfpv4: the compiler's flags enable it already)" \
+          "-DCMAKE_C_FLAGS=$V8" "-DCMAKE_CXX_FLAGS=$V8"
+        cmake --build build_v8 --parallel --target test_pfdsp
+        QEMU_CPU=max qemu-arm -L /usr/arm-linux-gnueabihf build_v8/tests/test_pfdsp
+    - name: the variant each CPU gets, and the tests
+      run: |
+        check() {  # <qemu CPU model> <variant expected for float> <for pfdsp>
+          echo "::group::-cpu $1"
+          QEMU_CPU="$1" qemu-arm -L /usr/arm-linux-gnueabihf build/tests/test_cpu_features \
+            || { echo "::error::test_cpu_features under -cpu $1"; exit 1; }
+          QEMU_CPU="$1" qemu-arm -L /usr/arm-linux-gnueabihf build/tests/test_simd_variants \
+            --expect-count-f32=3 --expect-count-f64=1 --expect-default-f32="$2" --expect-default-f64=4xScalar \
+            || { echo "::error::-cpu $1: wrong variant"; exit 1; }
+          QEMU_CPU="$1" qemu-arm -L /usr/arm-linux-gnueabihf build/tests/test_pfdsp --expect-count=2 --expect-default="$3" \
+            > pfdsp.log 2>&1 || { tail -30 pfdsp.log; echo "::error::test_pfdsp under -cpu $1"; exit 1; }
+          QEMU_CPU="$1" ctest --test-dir build --output-on-failure --parallel 4 || { echo "::error::ctest under -cpu $1"; exit 1; }
+          echo "::endgroup::"
+        }
+        check cortex-a7 NEON/armv7_neon_vfpv4 NEON
+        check cortex-a9 NEON/armv7_neon NEON
+        check cortex-a9,neon=off,vfp-d32=off 4xScalar scalar
+
   build_cortex_m55_qemu:
     runs-on: ubuntu-26.04
 
@@ -380,7 +471,7 @@ jobs:
           BASE="-march=x86-64 -mtune=generic"
         fi
         if [ "$V4" = true ]; then  # the table with x86_64_v4 too
-          sed -E 's/^# (pffft_variant\(x86_64_v4)/\1/' src/variants/variants.cmake > v4.cmake
+          sed -E 's/^# (pffft_variant\(x86_64_v4)/\1/' src/variants/x86_64.cmake > v4.cmake
           OPTS="$OPTS -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=v4.cmake"
         fi
         # OPTS is split into words on purpose
@@ -470,8 +561,8 @@ jobs:
         # the table with x86_64_v4 too, and x86_64_v3's requirements as single
         # features joined with |: the definition must reach cl intact
         sed -E -e 's/^# (pffft_variant\(x86_64_v4)/\1/' \
-          -e 's/^(pffft_variant\(x86_64_v3 +)PF_X86_V3/\1"PF_X86_V2 | PF_X86_AVX | PF_X86_AVX2 | PF_X86_FMA | PF_X86_BMI1 | PF_X86_BMI2 | PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE"/' \
-          src/variants/variants.cmake > v4.cmake
+          -e 's/^(pffft_variant\(x86_64_v3 +f32,f64 +)PF_X86_V3/\1"PF_X86_V2 | PF_X86_AVX | PF_X86_AVX2 | PF_X86_FMA | PF_X86_BMI1 | PF_X86_BMI2 | PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE"/' \
+          src/variants/x86_64.cmake > v4.cmake
         grep -q '"PF_X86_V2 |' v4.cmake || { echo "::error::the table was not edited"; exit 1; }
         # TOOLSET is split into words on purpose
         # shellcheck disable=SC2086
@@ -563,8 +654,8 @@ jobs:
         # x86-64-v3: compiling it warns, and the dispatcher must refuse the
         # variant (src/pffft_dispatch_impl.h)
         gate() {  # <name> <variant expected for float> <for double> <sed -E edit of the table> <CMAKE_C_FLAGS>
-          sed -E "$4" src/variants/variants.cmake > "$1.cmake"
-          cmp -s "$1.cmake" src/variants/variants.cmake && { echo "::error::$1: the table was not edited"; exit 1; }
+          sed -E "$4" src/variants/x86_64.cmake > "$1.cmake"
+          cmp -s "$1.cmake" src/variants/x86_64.cmake && { echo "::error::$1: the table was not edited"; exit 1; }
           cmake -S . -B "$1" -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
             "-DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=$1.cmake" "-DCMAKE_C_FLAGS=$5" > "$1.log"
           cmake --build "$1" --parallel --target test_simd_variants 2>&1 | tee "$1.build.log"
@@ -574,15 +665,27 @@ jobs:
         }
         BASE="-march=x86-64 -mtune=generic"
         # it requires x86-64-v2 only, its flags enable x86-64-v3
-        gate gate_req SSE1 SSE2 's/^(pffft_variant\(x86_64_v3 +)PF_X86_V3/\1PF_X86_V2/' "$BASE"
+        gate gate_req SSE1 SSE2 's/^(pffft_variant\(x86_64_v3 +f32,f64 +)PF_X86_V3/\1PF_X86_V2/' "$BASE"
         # its flags enable GFNI, which pffft does not detect; and the same
         # with a baseline that has GFNI too, where it runs
         GFNI='s/"-march=x86-64-v3"/"-march=x86-64-v3 -mgfni"/'
         gate gate_gfni SSE1 SSE2 "$GFNI" "$BASE"
         gate gate_gfni_base SSE1/x86_64_v3 AVX/x86_64_v3 "$GFNI" "$BASE -mgfni"
+    - name: a variant of one precision
+      run: |
+        # x86_64_v3 for float only: double has its baseline alone
+        sed -E 's/^(pffft_variant\(x86_64_v3 +)f32,f64/\1f32/' src/variants/x86_64.cmake > f32only.cmake
+        cmp -s f32only.cmake src/variants/x86_64.cmake && { echo "::error::the table was not edited"; exit 1; }
+        cmake -S . -B build_f32only -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
+          -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=f32only.cmake "-DCMAKE_C_FLAGS=-march=x86-64 -mtune=generic" | tee f32only.log
+        grep -qF "float: SSE1 + x86_64_v3, double: SSE2 (" f32only.log || { echo "::error::wrong configure report"; exit 1; }
+        cmake --build build_f32only --parallel
+        qemu-x86_64 -cpu Haswell-noTSX build_f32only/tests/test_simd_variants --expect-count-f32=2 --expect-count-f64=1 \
+          --expect-default-f32=SSE1/x86_64_v3 --expect-default-f64=SSE2
+        (cd build_f32only && ctest --output-on-failure -R "variant|accuracy|cpp")
     - name: a variant without sources is refused
       run: |
-        echo 'pffft_variant(v5 PF_X86_V3 "-march=x86-64-v3" "/arch:AVX2")' > v5.cmake
+        echo 'pffft_variant(v5 f32,f64 PF_X86_V3 "-march=x86-64-v3" "/arch:AVX2")' > v5.cmake
         if cmake -S . -B build_v5 -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
              -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=v5.cmake > v5.log 2>&1; then
           echo "::error::configure should have failed"; exit 1
