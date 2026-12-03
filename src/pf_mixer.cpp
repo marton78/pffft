@@ -84,6 +84,17 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #endif
 #endif
 
+/* Clang for 32-bit Arm with NEON, without VFPv4's fused multiply-add:
+   gen_recursive_osc_c stores with NEON's interleaving store (see there).
+   With FMA, Clang would then keep the phasors in vector registers, where it
+   does not fuse, while shift_recursive_osc_cc fuses: their results would
+   no longer agree bit for bit. */
+#if defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && defined(__ARM_NEON) && \
+    !defined(__ARM_FEATURE_FMA) && !defined(PFFFT_SIMD_DISABLE)
+#  define PF_MIXER_NEON_VST2 1
+#  include <arm_neon.h>
+#endif
+
 #ifdef HAVE_SSE_INTRINSICS
 
 typedef __m128 v4sf;
@@ -1039,11 +1050,24 @@ void gen_recursive_osc_c(complexf* output,
     for(int i=0;i<size/PF_SHIFT_RECURSIVE_SIMD_SZ; i++) //@gen_recursive_osc_c
     {
         // output complex oscillator value
+#ifdef PF_MIXER_NEON_VST2
+        // Clang for 32-bit Arm stores the interleaved values one at a time
+        // (16 single-lane stores and their addresses), 24% slower on a
+        // Cortex-A7 than the scalar code: NEON's interleaving store instead
+        for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j+=4)
+        {
+            float32x4x2_t c;
+            c.val[0] = vld1q_f32(state.u_cos + j);
+            c.val[1] = vld1q_f32(state.v_sin + j);
+            vst2q_f32(&iof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j), c);
+        }
+#else
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
             iof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.u_cos[j];
             qof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.v_sin[j];
         }
+#endif
         // update complex phasor - like incrementing phase
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
             tmp[j] = state.u_cos[j] - k1 * state.v_sin[j];
