@@ -112,6 +112,19 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #  define PF_MIXER_FPU_D16
 #endif
 
+/* GCC for 32-bit Arm with NEON: its straight-line (SLP) vectoriser turns
+   the eight scalar stores per iteration of shift_addfast_inp_c into two
+   128-bit stores by writing the results to the stack one float at a time
+   and reading them back as vectors, which made it 14% slower than the
+   scalar code on a Cortex-A7. Without the SLP vectoriser it stores them as
+   the scalar code does. */
+#if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
+    defined(__ARM_NEON)
+#  define PF_MIXER_NO_SLP __attribute__((optimize("no-tree-slp-vectorize")))
+#else
+#  define PF_MIXER_NO_SLP
+#endif
+
 #ifdef HAVE_SSE_INTRINSICS
 
 typedef __m128 v4sf;
@@ -351,7 +364,7 @@ float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_
     iof(in_out,4*i+j)=(cos_vals_ ## j)*tmp_inp_cos - (sin_vals_ ## j)*tmp_inp_sin; \
     qof(in_out,4*i+j)=(sin_vals_ ## j)*tmp_inp_cos + (cos_vals_ ## j)*tmp_inp_sin;
 
-float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase)
+PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
     //fprintf(stderr, "shift_addfast_cc: input_size = %d\n", input_size);
