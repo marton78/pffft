@@ -19,8 +19,8 @@
 #  define PFFFT_TABLE_HIDDEN
 #endif
 
-/* the features of this CPU (PF_X86_*, PF_ARM_* or PF_RV_*), from pffft_common.c, which detects
-   them once */
+/* the features of this CPU (PF_X86_*, PF_ARM_*, PF_RV_* or PF_PPC_*), from
+   pffft_common.c, which detects them once */
 PFFFT_TABLE_HIDDEN unsigned pffft_priv_cpu_features(void);
 
 /* The variants above the baseline of each precision, in order of

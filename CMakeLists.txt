@@ -190,7 +190,7 @@ endif()
 # the CPU feature detection: pf_cpu_features.h and the file per architecture
 # that it includes (listed for IDEs)
 set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu_features/arm32.h
-    src/cpu_features/rv64.h)
+    src/cpu_features/rv64.h src/cpu_features/ppc.h)
 add_library(PFFFT ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_priv_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 set_target_properties(PFFFT PROPERTIES OUTPUT_NAME "pffft")

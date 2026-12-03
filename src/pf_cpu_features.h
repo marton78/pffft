@@ -9,6 +9,7 @@
      x86.h    x86 and x86-64: PF_X86_*, pf_x86_features() (cpuid)
      arm32.h  32-bit Arm: PF_ARM_*, pf_arm_features() (AT_HWCAP)
      rv64.h   64-bit RISC-V: PF_RV_*, pf_rv_features() (riscv_hwprobe)
+     ppc.h    PowerPC, 32- and 64-bit: PF_PPC_*, pf_ppc_features() (AT_HWCAP)
    This header includes that file only, and gives it common names:
    pf_cpu_features() is the detection of the architecture built (defined
    where there is one, as PF_CPU_DETECTS), PF_CPU_COMPILED and
@@ -19,7 +20,8 @@
    x86 detects unless the includer needs the bits only
    (PF_CPU_FEATURES_NO_DETECT); elsewhere detection imports a function of
    the C library, so only where the includer asks for it
-   (PF_CPU_FEATURES_ARM_DETECT, PF_CPU_FEATURES_RISCV_DETECT). */
+   (PF_CPU_FEATURES_ARM_DETECT, PF_CPU_FEATURES_RISCV_DETECT,
+   PF_CPU_FEATURES_PPC_DETECT). */
 
 #ifndef PF_CPU_FEATURES_H
 #define PF_CPU_FEATURES_H
@@ -47,6 +49,14 @@
 #  if defined(PF_RV_HWPROBE)
 #    define PF_CPU_DETECTS 1
 #    define pf_cpu_features() pf_rv_features()
+#  endif
+#elif defined(__powerpc__) || defined(__powerpc64__) || defined(__PPC__) || defined(__ppc__) || defined(__ppc64__)
+#  include "cpu_features/ppc.h"
+#  define PF_CPU_COMPILED PF_PPC_COMPILED
+#  define PF_CPU_COMPILED_OTHER PF_PPC_COMPILED_OTHER
+#  if defined(PF_PPC_HWCAP)
+#    define PF_CPU_DETECTS 1
+#    define pf_cpu_features() pf_ppc_features()
 #  endif
 #else
 #  define PF_CPU_COMPILED 0u

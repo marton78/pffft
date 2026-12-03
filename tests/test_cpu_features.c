@@ -5,10 +5,13 @@
    Linux kernel). 64-bit RISC-V: the same single-letter extensions as the
    kernel's AT_HWCAP, but V only where riscv_hwprobe reports it too
    (AT_HWCAP's V may mean T-Head's vector extension 0.7.1,
-   pf_cpu_features.h).
+   pf_cpu_features.h). PowerPC: AltiVec as the kernel's AT_HWCAP has it,
+   and as its /proc/cpuinfo says ("altivec supported"), where that is a
+   PowerPC kernel's (under qemu-user it is the host's).
    Prints what it found. Elsewhere there is nothing to check. */
 #define PF_CPU_FEATURES_ARM_DETECT
 #define PF_CPU_FEATURES_RISCV_DETECT
+#define PF_CPU_FEATURES_PPC_DETECT
 #include "pf_cpu_features.h"
 
 #include <stdio.h>
@@ -216,9 +219,44 @@ int main(void) {
   }
   return failed;
 }
+#elif defined(PF_PPC_HWCAP)
+int main(void) {
+  unsigned long h = pf_ppc_hwcap();
+  unsigned f = pf_ppc_features();
+  int failed = 0, ppc = 0, listed = 0;
+  char line[1024];
+  FILE *in;
+  printf("PowerPC: AT_HWCAP %#lx:%s\n", h, (f & PF_PPC_ALTIVEC) ? " altivec" : "");
+  if (f & ~PF_PPC_ALTIVEC) {
+    printf("FAILED: unknown bits\n");
+    failed = 1;
+  }
+  if (((h >> 28) & 1) != ((f & PF_PPC_ALTIVEC) != 0)) {
+    printf("FAILED: AT_HWCAP's AltiVec bit says %s, pffft %s\n", ((h >> 28) & 1) ? "yes" : "no",
+           (f & PF_PPC_ALTIVEC) ? "yes" : "no");
+    failed = 1;
+  }
+  /* a PowerPC kernel lists its CPU as "cpu : 7400, altivec supported" and
+     has a "timebase" line */
+  in = fopen("/proc/cpuinfo", "r");
+  while (in && fgets(line, sizeof line, in)) {
+    if (!strncmp(line, "timebase", 8)) ppc = 1;
+    if (!strncmp(line, "cpu", 3) && (line[3] == ' ' || line[3] == '\t') && strstr(line, "altivec supported"))
+      listed = 1;
+  }
+  if (in) fclose(in);
+  if (!ppc) {
+    printf("/proc/cpuinfo is not a PowerPC kernel's: not compared\n");
+  } else if (listed != ((f & PF_PPC_ALTIVEC) != 0)) {
+    printf("FAILED: AltiVec: /proc/cpuinfo says %s, pffft %s\n", listed ? "yes" : "no",
+           (f & PF_PPC_ALTIVEC) ? "yes" : "no");
+    failed = 1;
+  }
+  return failed;
+}
 #else
 int main(void) {
-  printf("not x86, 32-bit Arm or 64-bit Linux RISC-V, or no detection there: nothing to check\n");
+  printf("not x86, 32-bit Arm, 64-bit Linux RISC-V or PowerPC, or no detection there: nothing to check\n");
   return 0;
 }
 #endif
