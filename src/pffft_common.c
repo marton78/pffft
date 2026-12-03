@@ -68,8 +68,10 @@ PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 #ifdef PFFFT_DISPATCH
 /* 32-bit Arm: the SIMD variants need the CPU's features (getauxval()); a
    build with one variant does not call it, so that its shared library
-   imports nothing more (pf_cpu_features.h) */
+   imports nothing more (pf_cpu_features.h). 64-bit RISC-V: likewise
+   (riscv_hwprobe and getauxval()). */
 #  define PF_CPU_FEATURES_ARM_DETECT
+#  define PF_CPU_FEATURES_RISCV_DETECT
 #endif
 #include "pf_cpu_features.h"
 
@@ -81,8 +83,9 @@ typedef struct cpu_info {
                         core (of its cluster or CCD where shared); 0 if unknown */
   char vendor_text[13]; /* x86: cpuid's vendor string */
   int hybrid;        /* x86: cores of two kinds, whose caches differ (cache[] is 0) */
-  unsigned features; /* x86: PF_X86_*; 32-bit Arm, in a build that dispatches at
-                        run time: PF_ARM_* (pf_cpu_features.h); 0 if not detected */
+  unsigned features; /* x86: PF_X86_*; 32-bit Arm and 64-bit RISC-V, in a build
+                        that dispatches at run time: PF_ARM_*, PF_RV_*
+                        (pf_cpu_features.h); 0 if not detected */
 } cpu_info;
 
 /* ---- x86: cpuid (pf_cpu_features.h) ---- */
@@ -295,11 +298,14 @@ static void cpu_detect(cpu_info *c) {
 }
 #endif
 
-/* the CPU, and on 32-bit Arm its features where they are detected */
+/* the CPU, and on 32-bit Arm and 64-bit RISC-V its features where they
+   are detected */
 static void cpu_find(cpu_info *c) {
   cpu_detect(c);
 #if defined(PF_ARM_HWCAP)
   c->features = pf_arm_features();
+#elif defined(PF_RV_HWPROBE)
+  c->features = pf_rv_features();
 #endif
 }
 
