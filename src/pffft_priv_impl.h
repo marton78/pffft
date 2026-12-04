@@ -3571,40 +3571,58 @@ static ALWAYS_INLINE(void) load_pairs(const float *p0, const float *p1, const fl
 #  define UNINTERLEAVE2_FROM(p, a, b) UNINTERLEAVE2((p)[0], (p)[1], a, b)
 #endif
 
-/* FUNC_CPLX_FINALIZE, then FUNC_ZREORDER forward */
-static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
-  int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
+/* the 4x4 block k of cplx_finalize_reorder, with the same arithmetic: element
+   4k+q in x[2q], x[2q+1] */
+static ALWAYS_INLINE(void) cplx_finalize_block(const v4sf *in, const v4sf *e, int k, v4sf *x) {
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
   v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  r0 = in[8*k+0]; i0 = in[8*k+1];
+  r1 = in[8*k+2]; i1 = in[8*k+3];
+  r2 = in[8*k+4]; i2 = in[8*k+5];
+  r3 = in[8*k+6]; i3 = in[8*k+7];
+  VTRANSPOSE4(r0,r1,r2,r3);
+  VTRANSPOSE4(i0,i1,i2,i3);
+  VCPLXMUL(r1,i1,e[k*6+0],e[k*6+1]);
+  VCPLXMUL(r2,i2,e[k*6+2],e[k*6+3]);
+  VCPLXMUL(r3,i3,e[k*6+4],e[k*6+5]);
+
+  sr0 = VADD(r0,r2); dr0 = VSUB(r0, r2);
+  sr1 = VADD(r1,r3); dr1 = VSUB(r1, r3);
+  si0 = VADD(i0,i2); di0 = VSUB(i0, i2);
+  si1 = VADD(i1,i3); di1 = VSUB(i1, i3);
+
+  x[0] = VADD(sr0, sr1); x[1] = VADD(si0, si1);
+  x[2] = VADD(dr0, di1); x[3] = VSUB(di0, dr1);
+  x[4] = VSUB(sr0, sr1); x[5] = VSUB(si0, si1);
+  x[6] = VSUB(dr0, di1); x[7] = VADD(di0, dr1);
+}
+
+/* the loop of cplx_finalize_reorder, nb blocks per step (a constant) */
+static ALWAYS_INLINE(void) cplx_finalize_reorder_loop(int dk, const v4sf *in, v4sf *out, const v4sf *e,
+                                                       const int nb) {
+  int k, s;
+  v4sf x[2][8];
+  /* element 4k+q goes to k + q*dk; one pointer per q, which gcc stores
+     through in pairs (with out + 2*(q*dk + k) it doesn't) */
   v4sf *out0 = out, *out1 = out + 2*dk, *out2 = out + 4*dk, *out3 = out + 6*dk;
-  assert(in != out);
-  for (k=0; k < dk; ++k) {
-    r0 = in[8*k+0]; i0 = in[8*k+1];
-    r1 = in[8*k+2]; i1 = in[8*k+3];
-    r2 = in[8*k+4]; i2 = in[8*k+5];
-    r3 = in[8*k+6]; i3 = in[8*k+7];
-    VTRANSPOSE4(r0,r1,r2,r3);
-    VTRANSPOSE4(i0,i1,i2,i3);
-    VCPLXMUL(r1,i1,e[k*6+0],e[k*6+1]);
-    VCPLXMUL(r2,i2,e[k*6+2],e[k*6+3]);
-    VCPLXMUL(r3,i3,e[k*6+4],e[k*6+5]);
-
-    sr0 = VADD(r0,r2); dr0 = VSUB(r0, r2);
-    sr1 = VADD(r1,r3); dr1 = VSUB(r1, r3);
-    si0 = VADD(i0,i2); di0 = VSUB(i0, i2);
-    si1 = VADD(i1,i3); di1 = VSUB(i1, i3);
-
-    r0 = VADD(sr0, sr1); i0 = VADD(si0, si1);
-    r1 = VADD(dr0, di1); i1 = VSUB(di0, dr1);
-    r2 = VSUB(sr0, sr1); i2 = VSUB(si0, si1);
-    r3 = VSUB(dr0, di1); i3 = VADD(di0, dr1);
-
-    /* element 4k+q goes to k + q*dk */
-    INTERLEAVE2_TO(r0, i0, out0 + 2*k);
-    INTERLEAVE2_TO(r1, i1, out1 + 2*k);
-    INTERLEAVE2_TO(r2, i2, out2 + 2*k);
-    INTERLEAVE2_TO(r3, i3, out3 + 2*k);
+  for (k=0; k < dk; k += nb) {
+    for (s = 0; s < nb; ++s) cplx_finalize_block(in, e, k + s, x[s]);
+    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2*(k + s));
+    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2*(k + s));
+    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2*(k + s));
+    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2*(k + s));
   }
+}
+
+/* FUNC_CPLX_FINALIZE, then FUNC_ZREORDER forward. lines (PF_LINES): with
+   16-byte vectors, two blocks per step, so that each of the 4 streams gets
+   a whole 64-byte line (4 vectors) at a time rather than half of one */
+static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e,
+                                                int lines) {
+  int dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
+  assert(in != out);
+  if (lines && sizeof(v4sf) == 16 && dk % 2 == 0) cplx_finalize_reorder_loop(dk, in, out, e, 2);
+  else cplx_finalize_reorder_loop(dk, in, out, e, 1);
 }
 
 /* FUNC_ZREORDER backward, then FUNC_CPLX_PREPROCESS */
@@ -3642,19 +3660,84 @@ static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4s
   }
 }
 
+#ifndef VPAIRS
+/* the loop of real_finalize_reorder, nb blocks per step (a constant); o:
+   block 0, which the caller has computed. Each stream gets its vectors in
+   ascending order, 2*nb at a time: with nb = 2 (PF_LINES, 16-byte vectors,
+   dk even) or 32-byte vectors a whole 64-byte line. The backward streams lie
+   a vector off the lines (block 0 writes one vector), so each step writes
+   the vector of the block before (carried in ca, cb), its own and the first
+   of the next block, or that of the last vector, which comes from block 0
+   (fa0, fb0). */
+static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const v4sf *in, v4sf *out, const v4sf *e,
+                                                       v4sf *o, const int nb) {
+  v4sf *fa = out, *fb = out + 4*dk;            /* forward streams */
+  v4sf *ra = out + 4*dk, *rb = out + 8*dk;     /* backward streams, filled from the end */
+  v4sf q[8], ga0, ga1, gb0, gb1, ca, cb, ha, hb, fa0, fb0, a0, a1, b0, b1;
+  v4sf x0, x1, y0, y1, h0, h1, n0, n1, j0, j1, m0, m1;
+  int k;
+  INTERLEAVE2(o[2], o[3], ga0, ga1); ca = VSWAPHL(ga0, ga1); ha = ga1; fa0 = ga0;
+  INTERLEAVE2(o[6], o[7], gb0, gb1); cb = VSWAPHL(gb0, gb1); hb = gb1; fb0 = gb0;
+  INTERLEAVE2(o[0], o[1], a0, a1);
+  INTERLEAVE2(o[4], o[5], b0, b1);
+  if (nb == 1) {
+    fa[0] = a0; fa[1] = a1; fa += 2;
+    fb[0] = b0; fb[1] = b1; fb += 2;
+    for (k=1; k < dk; ++k) {
+      FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
+      INTERLEAVE2(o[0], o[1], x0, x1);
+      INTERLEAVE2(o[4], o[5], y0, y1);
+      INTERLEAVE2(o[2], o[3], h0, h1);
+      INTERLEAVE2(o[6], o[7], n0, n1);
+      fa[0] = x0; fa[1] = x1; fa += 2;
+      fb[0] = y0; fb[1] = y1; fb += 2;
+      ra -= 2; ra[0] = VSWAPHL(ha, h0); ra[1] = ca;
+      rb -= 2; rb[0] = VSWAPHL(hb, n0); rb[1] = cb;
+      ca = VSWAPHL(h0, h1); ha = h1;
+      cb = VSWAPHL(n0, n1); hb = n1;
+    }
+    ra -= 2; ra[0] = VSWAPHL(ha, fa0); ra[1] = ca;
+    rb -= 2; rb[0] = VSWAPHL(hb, fb0); rb[1] = cb;
+    return;
+  }
+  /* the steps take blocks k and k+1 (k odd), the last one block dk-1 */
+  for (k=1; k < dk; k += 2) {
+    FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
+    INTERLEAVE2(o[0], o[1], x0, x1);
+    INTERLEAVE2(o[4], o[5], y0, y1);
+    INTERLEAVE2(o[2], o[3], h0, h1);
+    INTERLEAVE2(o[6], o[7], n0, n1);
+    if (k + 1 < dk) {
+      FUNC_REAL_FINALIZE_4X4(&in[8*k+7], &in[8*k+8], in + 8*k+9, e + k*6+6, q);
+      INTERLEAVE2(q[2], q[3], j0, j1);
+      INTERLEAVE2(q[6], q[7], m0, m1);
+    } else {
+      j0 = fa0; m0 = fb0; j1 = m1 = VZERO(); /* j1, m1 unused */
+    }
+    fa[0] = a0; fa[1] = a1; fa[2] = x0; fa[3] = x1; fa += 4;
+    fb[0] = b0; fb[1] = b1; fb[2] = y0; fb[3] = y1; fb += 4;
+    ra -= 4; ra[0] = VSWAPHL(h1, j0); ra[1] = VSWAPHL(h0, h1); ra[2] = VSWAPHL(ha, h0); ra[3] = ca;
+    rb -= 4; rb[0] = VSWAPHL(n1, m0); rb[1] = VSWAPHL(n0, n1); rb[2] = VSWAPHL(hb, n0); rb[3] = cb;
+    if (k + 1 < dk) {
+      INTERLEAVE2(q[0], q[1], a0, a1);
+      INTERLEAVE2(q[4], q[5], b0, b1);
+      ca = VSWAPHL(j0, j1); ha = j1;
+      cb = VSWAPHL(m0, m1); hb = m1;
+    }
+  }
+}
+#endif
+
 /* FUNC_REAL_FINALIZE, then FUNC_ZREORDER forward. The finalize writes a
    block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
    forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
-   and out + N, as reversed_copy does. */
-static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
-  int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
+   and out + N, as reversed_copy does (real_finalize_reorder_loop). lines
+   (PF_LINES): each stream a whole 64-byte line at a time. */
+static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e,
+                                                int lines) {
+  int dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf o[8];
   v4sf cr_v = in[0], ci_v = in[Ncvec*2-1], zero = VZERO();
-#ifndef VPAIRS
-  v4sf *fa = out, *fb = out + 4*dk;            /* forward streams */
-  v4sf *ra = out + 4*dk, *rb = out + 8*dk;     /* backward streams, written with *--p */
-  v4sf ga0, ga1, gb0, gb1, h0, h1;
-#endif
   float xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
   v4sf_union cr, ci;
   static const float s = (float)(M_SQRT1_2);
@@ -3676,10 +3759,12 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
   xi3= ci.f[2] - s*(ci.f[1]+ci.f[3]);        o[7] = VSET_LANE0(o[7], xi3);
 
 #ifdef VPAIRS
+  (void)lines; /* each stream gets a whole line per block */
   {
     /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m floats each */
     float *A = (float*)out, *C = (float*)(out + 2*dk), *B = (float*)(out + 4*dk), *D = (float*)(out + 6*dk);
     const int m = 8*dk;
+    int k;
     INTERLEAVE2_TO(o[0], o[1], A);
     INTERLEAVE2_TO(o[4], o[5], B);
     store_pairs(o[2], o[3], C, C + m - 2, C + m - 4, C + m - 6);
@@ -3694,29 +3779,39 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
     }
   }
 #else
-  INTERLEAVE2(o[0], o[1], fa[0], fa[1]); fa += 2;
-  INTERLEAVE2(o[4], o[5], fb[0], fb[1]); fb += 2;
-  INTERLEAVE2(o[2], o[3], ga0, ga1); *--ra = VSWAPHL(ga0, ga1);
-  INTERLEAVE2(o[6], o[7], gb0, gb1); *--rb = VSWAPHL(gb0, gb1);
-  {
-    v4sf fa0 = ga0, fb0 = gb0; /* the first of each backward stream, for its last vector */
-    for (k=1; k < dk; ++k) {
-      FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
-      INTERLEAVE2(o[0], o[1], fa[0], fa[1]); fa += 2;
-      INTERLEAVE2(o[4], o[5], fb[0], fb[1]); fb += 2;
-      INTERLEAVE2(o[2], o[3], h0, h1);
-      *--ra = VSWAPHL(ga1, h0);
-      *--ra = VSWAPHL(h0, h1);
-      ga1 = h1;
-      INTERLEAVE2(o[6], o[7], h0, h1);
-      *--rb = VSWAPHL(gb1, h0);
-      *--rb = VSWAPHL(h0, h1);
-      gb1 = h1;
-    }
-    *--ra = VSWAPHL(ga1, fa0);
-    *--rb = VSWAPHL(gb1, fb0);
-  }
+  if (lines && sizeof(v4sf) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
+  else real_finalize_reorder_loop(dk, in, out, e, o, 1);
 #endif
+}
+
+/* block k of the forward split_cplx_last, with the same arithmetic, from
+   the elements at block *j, index *m on (which it advances): element 4k+q in
+   x[2q], x[2q+1] */
+static ALWAYS_INLINE(void) split_cplx_last_block(int p, int M, const v4sf *src, const v4sf *e, int k,
+                                                 int *j, int *m, v4sf *x) {
+  v4sf r[4], i[4];
+  v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  int q;
+  for (q=0; q < 4; ++q) {
+    const v4sf *s = src + 2*((size_t)*j*M + *m);
+    r[q] = s[0]; i[q] = s[1];
+    if (++*j == p) { *j = 0; ++*m; }
+  }
+  VTRANSPOSE4(r[0],r[1],r[2],r[3]);
+  VTRANSPOSE4(i[0],i[1],i[2],i[3]);
+  VCPLXMUL(r[1],i[1],e[k*6+0],e[k*6+1]);
+  VCPLXMUL(r[2],i[2],e[k*6+2],e[k*6+3]);
+  VCPLXMUL(r[3],i[3],e[k*6+4],e[k*6+5]);
+
+  sr0 = VADD(r[0],r[2]); dr0 = VSUB(r[0], r[2]);
+  sr1 = VADD(r[1],r[3]); dr1 = VSUB(r[1], r[3]);
+  si0 = VADD(i[0],i[2]); di0 = VSUB(i[0], i[2]);
+  si1 = VADD(i[1],i[3]); di1 = VSUB(i[1], i[3]);
+
+  x[0] = VADD(sr0, sr1); x[1] = VADD(si0, si1);
+  x[2] = VADD(dr0, di1); x[3] = VSUB(di0, dr1);
+  x[4] = VSUB(sr0, sr1); x[5] = VSUB(si0, si1);
+  x[6] = VSUB(dr0, di1); x[7] = VADD(di0, dr1);
 }
 
 /* The last step of a split complex transform (cfft_split_blocks_ps): the
@@ -3724,53 +3819,46 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
    reorder == 0), with that and FUNC_ZREORDER (forward, reorder == 1), or with
    the INTERLEAVE2 that ends a backward transform (backward == 1). Element K of
    the DFT is element K / p of block K % p. */
-static NEVER_INLINE(void) split_cplx_last(int p, int M, const v4sf *src, v4sf *out, const v4sf *e,
-                                          int backward, int reorder) {
-  int Ncvec = p*M, k, dk = Ncvec/SIMD_SZ, q;
+/* the forward loop of split_cplx_last, nb blocks per step (a constant) */
+static ALWAYS_INLINE(void) split_cplx_last_loop(int p, int M, const v4sf *src, v4sf *out, const v4sf *e,
+                                                 int reorder, const int nb) {
+  int k, q, s, dk = p*M/SIMD_SZ;
   int j = 0, m = 0; /* block and index of element 4k + q */
-  v4sf r[4], i[4];
-  v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  v4sf x[2][8];
+  /* one pointer per q, as in cplx_finalize_reorder_loop */
+  v4sf *out0 = out, *out1 = out + 2*dk, *out2 = out + 4*dk, *out3 = out + 6*dk;
+  for (k=0; k < dk; k += nb) {
+    for (s = 0; s < nb; ++s) split_cplx_last_block(p, M, src, e, k + s, &j, &m, x[s]);
+    if (reorder) {
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2*(k + s));
+    } else {
+      for (q=0; q < 4; ++q) {
+        out[8*k + 2*q] = x[0][2*q]; out[8*k + 2*q + 1] = x[0][2*q+1];
+      }
+    }
+  }
+}
+
+static NEVER_INLINE(void) split_cplx_last(int p, int M, const v4sf *src, v4sf *out, const v4sf *e,
+                                          int backward, int reorder, int lines) {
+  int Ncvec = p*M, k, dk = Ncvec/SIMD_SZ;
+  int j = 0, m = 0; /* block and index of element k */
   assert(src != out);
   if (backward) {
     for (k=0; k < Ncvec; ++k) {
-      const v4sf *x = src + 2*((size_t)j*M + m);
-      INTERLEAVE2(x[0], x[1], out[2*k], out[2*k+1]);
+      const v4sf *y = src + 2*((size_t)j*M + m);
+      INTERLEAVE2(y[0], y[1], out[2*k], out[2*k+1]);
       if (++j == p) { j = 0; ++m; }
     }
     return;
   }
-  for (k=0; k < dk; ++k) {
-    for (q=0; q < 4; ++q) {
-      const v4sf *x = src + 2*((size_t)j*M + m);
-      r[q] = x[0]; i[q] = x[1];
-      if (++j == p) { j = 0; ++m; }
-    }
-    VTRANSPOSE4(r[0],r[1],r[2],r[3]);
-    VTRANSPOSE4(i[0],i[1],i[2],i[3]);
-    VCPLXMUL(r[1],i[1],e[k*6+0],e[k*6+1]);
-    VCPLXMUL(r[2],i[2],e[k*6+2],e[k*6+3]);
-    VCPLXMUL(r[3],i[3],e[k*6+4],e[k*6+5]);
-
-    sr0 = VADD(r[0],r[2]); dr0 = VSUB(r[0], r[2]);
-    sr1 = VADD(r[1],r[3]); dr1 = VSUB(r[1], r[3]);
-    si0 = VADD(i[0],i[2]); di0 = VSUB(i[0], i[2]);
-    si1 = VADD(i[1],i[3]); di1 = VSUB(i[1], i[3]);
-
-    r[0] = VADD(sr0, sr1); i[0] = VADD(si0, si1);
-    r[1] = VADD(dr0, di1); i[1] = VSUB(di0, dr1);
-    r[2] = VSUB(sr0, sr1); i[2] = VSUB(si0, si1);
-    r[3] = VSUB(dr0, di1); i[3] = VADD(di0, dr1);
-
-    if (reorder) {
-      for (q=0; q < 4; ++q) {
-        INTERLEAVE2(r[q], i[q], out[2*(k + q*dk)], out[2*(k + q*dk) + 1]);
-      }
-    } else {
-      for (q=0; q < 4; ++q) {
-        out[8*k + 2*q] = r[q]; out[8*k + 2*q + 1] = i[q];
-      }
-    }
-  }
+  /* with the reorder, PF_LINES and 16-byte vectors two blocks per step, so
+     that each of the 4 streams gets a whole 64-byte line at a time */
+  if (reorder && lines && sizeof(v4sf) == 16 && dk % 2 == 0) split_cplx_last_loop(p, M, src, out, e, 1, 2);
+  else split_cplx_last_loop(p, M, src, out, e, reorder, 1);
 }
 
 #ifndef VPAIRS
@@ -3852,7 +3940,7 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
       if (vinput == a) { a = b; b = buff[!ib]; } /* in place: the copy at the end may be needed */
       ib = (rfftf_split_ps(Ncvec*2, vinput, a, b, setup->twiddle, setup->ifac, setup->split,
                             setup->thr) == buff[0] ? 0 : 1);
-      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
     } else {
       /* the result is where the uninterleave writes if nf_odd is 0 */
@@ -3870,7 +3958,7 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
                                    setup->thr);
       }
       split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
-                      (v4sf*)setup->e, 0, ordered);
+                      (v4sf*)setup->e, 0, ordered, setup->pf & PF_LINES);
       ib = (res == buff[0]); /* the other one */
     }
     if (setup->transform == PFFFT_REAL) ib = !ib;
@@ -3905,7 +3993,7 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
                                    setup->thr);
       }
       split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
-                      (v4sf*)setup->e, 1, 0);
+                      (v4sf*)setup->e, 1, 0, 0);
       ib = (res == buff[0]); /* the other one */
     }
   }
@@ -3938,7 +4026,7 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
     if (setup->transform == PFFFT_REAL) {
       ib = (rfftf1_ps(Ncvec*2, vinput, buff[ib], buff[!ib],
                       setup->twiddle, &setup->ifac[0], setup->pf) == buff[0] ? 0 : 1);
-      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
     } else {
@@ -3948,7 +4036,7 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
       }
       ib = (cfftf1_ps(Ncvec, buff[ib], buff[!ib], buff[ib],
                       setup->twiddle, &setup->ifac[0], -1, setup->pf) == buff[0] ? 0 : 1);
-      if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+      if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_CPLX_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
     }
