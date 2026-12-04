@@ -34,7 +34,10 @@ jobs:
 
   # 64-bit RISC-V, cross-compiled and run under qemu. TARGET_C_ARCH=none, the
   # default, must leave -march to the toolchain, as on every other target, so
-  # the build runs wherever the toolchain's code runs. TARGET_C_ARCH=auto
+  # the build runs wherever the toolchain's code runs; where the toolchain
+  # has no V (rv64gc), it dispatches at run time (cmake/simd_dispatch.cmake):
+  # the variant rv64_v of src/variants/rv64.cmake, with -march=rv64gcv on its
+  # own sources, runs where the CPU has V. TARGET_C_ARCH=auto
   # enables the vector extension, V, if the build machine has it. qemu takes
   # its CPU model from QEMU_CPU: build_cpu is the machine the configure-time
   # probe runs on, test_cpu the one the tests run on, so a binary built on a
@@ -47,6 +50,7 @@ jobs:
       matrix:
         include:
           # Ubuntu 26.04's gcc 15 targets the RVA23 profile, which has V
+          # dispatch: what cmake must report for it (check-riscv64-build.sh)
           - name: RVA23 toolchain, default
             os: ubuntu-26.04
             gcc: ""
@@ -55,6 +59,7 @@ jobs:
             test_cpu: rva23u64,vlen=256
             backend: RVV
             march: ""
+            dispatch: "off (rv64_v: the compiler's flags enable it already)"
           - name: RVA23 toolchain, auto
             os: ubuntu-26.04
             gcc: ""
@@ -63,6 +68,7 @@ jobs:
             test_cpu: rva23u64,vlen=256
             backend: RVV
             march: ""
+            dispatch: "off (TARGET_C_ARCH=auto"
           # Ubuntu 24.04's gcc 14 targets rv64gc, without V. Its default,
           # gcc 13, compiles the RVV backend to scalar code (see below).
           - name: rv64gc toolchain, default, built with V, run without
@@ -73,6 +79,19 @@ jobs:
             test_cpu: rv64,v=false
             backend: 4xScalar
             march: ""
+            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+          # the same with Clang (Ubuntu 24.04's, 18; gcc 14's cross toolchain
+          # for the C and C++ libraries)
+          - name: rv64gc toolchain, Clang, default
+            os: ubuntu-24.04
+            gcc: "-14"
+            clang: true
+            arch: none
+            build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
+            test_cpu: rv64,v=false
+            backend: 4xScalar
+            march: ""
+            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
           - name: rv64gc toolchain, auto, with V
             os: ubuntu-24.04
             gcc: "-14"
@@ -81,6 +100,7 @@ jobs:
             test_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
             backend: RVV
             march: rv64gcv
+            dispatch: "off (TARGET_C_ARCH=auto"
           - name: rv64gc toolchain, auto, without V
             os: ubuntu-24.04
             gcc: "-14"
@@ -89,6 +109,7 @@ jobs:
             test_cpu: rv64,v=false
             backend: 4xScalar
             march: ""
+            dispatch: "off (TARGET_C_ARCH=auto"
           # no emulator: nothing to probe, and nothing to run the tests on
           - name: rv64gc toolchain, auto, no emulator
             os: ubuntu-24.04
@@ -98,6 +119,7 @@ jobs:
             test_cpu: ""
             backend: 4xScalar
             march: ""
+            dispatch: "off (TARGET_C_ARCH=auto"
           # gcc 13 selects the RVV backend but emits scalar code for it, which
           # cmake must report, with a warning
           - name: gcc 13, rv64gcv
@@ -108,6 +130,17 @@ jobs:
             test_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
             backend: RVV (scalar code)
             march: rv64gcv
+            dispatch: "off (TARGET_C_ARCH=rv64gcv"
+          # and so leaves the variant out: no dispatch, the baseline everywhere
+          - name: gcc 13, default
+            os: ubuntu-24.04
+            gcc: "-13"
+            arch: none
+            build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
+            test_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
+            backend: 4xScalar
+            march: ""
+            dispatch: "off (rv64_v: GNU 13"
     env:
       GCC: ${{ matrix.gcc }}
       ARCH: ${{ matrix.arch }}
@@ -115,12 +148,13 @@ jobs:
       TEST_CPU: ${{ matrix.test_cpu }}
       BACKEND: ${{ matrix.backend }}
       MARCH: ${{ matrix.march }}
+      DISPATCH: ${{ matrix.dispatch }}
       # cmake options for the cross toolchain, and for qemu to run what it
       # builds, expanded unquoted below: no value may contain a space
       CROSS: >-
         -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64
-        -DCMAKE_C_COMPILER=riscv64-linux-gnu-gcc${{ matrix.gcc }}
-        -DCMAKE_CXX_COMPILER=riscv64-linux-gnu-g++${{ matrix.gcc }}
+        ${{ matrix.clang && '-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++' || format('-DCMAKE_C_COMPILER=riscv64-linux-gnu-gcc{0} -DCMAKE_CXX_COMPILER=riscv64-linux-gnu-g++{0}', matrix.gcc) }}
+        ${{ matrix.clang && '-DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu' || '' }}
         -DCMAKE_FIND_ROOT_PATH=/usr/riscv64-linux-gnu
       EMULATOR: "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-riscv64;-L;/usr/riscv64-linux-gnu"
 
@@ -146,6 +180,33 @@ jobs:
       run: QEMU_CPU="$TEST_CPU" ctest --test-dir build_riscv64 --output-on-failure
     - name: check the backend and -march
       run: bash .github/scripts/check-riscv64-build.sh build_riscv64 configure_riscv64.log
+    # a build that dispatches: the variant each CPU gets, and every test on
+    # each (VLEN 128, the least V has, to 1024), with V and without
+    - name: the variant each CPU gets, and the tests
+      if: startsWith(matrix.dispatch, 'float:')
+      run: |
+        check() {  # <qemu CPU model> <variant expected>
+          echo "::group::-cpu $1"
+          QEMU_CPU="$1" qemu-riscv64 -L /usr/riscv64-linux-gnu build_riscv64/tests/test_cpu_features \
+            || { echo "::error::test_cpu_features under -cpu $1"; exit 1; }
+          QEMU_CPU="$1" qemu-riscv64 -L /usr/riscv64-linux-gnu build_riscv64/tests/test_simd_variants \
+            --expect-count-f32=2 --expect-count-f64=2 --expect-default-f32="$2" --expect-default-f64="$2" \
+            || { echo "::error::-cpu $1: wrong variant"; exit 1; }
+          QEMU_CPU="$1" ctest --test-dir build_riscv64 --output-on-failure --parallel 4 \
+            || { echo "::error::ctest under -cpu $1"; exit 1; }
+          echo "::endgroup::"
+        }
+        check rv64,v=false 4xScalar
+        check rv64,v=true,vlen=128,vext_spec=v1.0 RVV/rv64_v
+        check rv64,v=true,vlen=256,vext_spec=v1.0 RVV/rv64_v
+        check rv64,v=true,vlen=1024,vext_spec=v1.0 RVV/rv64_v
+    # a build that does not dispatch has one variant per precision, the
+    # baseline, everywhere
+    - name: one variant
+      if: "!startsWith(matrix.dispatch, 'float:') && matrix.test_cpu != ''"
+      run: |
+        QEMU_CPU="$TEST_CPU" qemu-riscv64 -L /usr/riscv64-linux-gnu build_riscv64/tests/test_simd_variants \
+          --expect-count-f32=1 --expect-count-f64=1
     # auto chooses the -march itself, so a -march in the compiler flags as
     # well is a contradiction, which configuring must reject
     - name: TARGET_C_ARCH=auto rejects a -march in the flags
@@ -231,9 +292,10 @@ jobs:
           || { echo "::error::the backend report does not say it could not see the project's -march"; exit 1; }
     # a multi-config build reports the backend of one configuration, Debug
     # unless CMAKE_TRY_COMPILE_CONFIGURATION says otherwise; an option for
-    # another configuration must not count
+    # another configuration must not count. Runtime dispatch counts every
+    # configuration: one that enables V already leaves the variant out.
     - name: the backend report follows the configuration it probes
-      if: matrix.arch == 'none' && matrix.gcc == '-14'
+      if: matrix.arch == 'none' && matrix.gcc == '-14' && !matrix.clang
       run: |
         sudo apt-get install -y ninja-build
         echo 'add_compile_options("$<$<CONFIG:Release>:-march=rv64gcv>")' > release_v.cmake
@@ -248,6 +310,8 @@ jobs:
         report
         grep -qF "float: 4xScalar, double: 4xScalar (Debug configuration)" multi.log \
           || { echo "::error::the Debug report counted a Release-only -march"; exit 1; }
+        grep -qF "Runtime SIMD dispatch for PFFFT: off (rv64_v: the compiler's flags enable it already)" multi.log \
+          || { grep "Runtime SIMD dispatch for PFFFT" multi.log; echo "::error::dispatch missed the Release -march"; exit 1; }
         report -DCMAKE_TRY_COMPILE_CONFIGURATION=Release
         grep -qF "float: RVV, double: RVV (Release configuration)" multi.log \
           || { echo "::error::the Release report missed its -march"; exit 1; }
@@ -263,30 +327,38 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # dispatches at run time: tests run on test_cpu and on
+          # test_cpu_v, with V, too
           - name: default, built with V, run without
             arch: none
             build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
             test_cpu: rv64,v=false
+            test_cpu_v: rv64,v=true,vlen=128,vext_spec=v1.0
             backend: 4xScalar
             march: ""
+            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
           - name: auto, VLEN 256
             arch: auto
             build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
             test_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
             backend: RVV
             march: rv64gcv_zvl256b
+            dispatch: "off (TARGET_C_ARCH=auto"
           - name: auto, VLEN 128
             arch: auto
             build_cpu: rv64,v=true,vlen=128,vext_spec=v1.0
             test_cpu: rv64,v=true,vlen=128,vext_spec=v1.0
             backend: RVV
             march: rv64gcv
+            dispatch: "off (TARGET_C_ARCH=auto"
     env:
       ARCH: ${{ matrix.arch }}
       BUILD_CPU: ${{ matrix.build_cpu }}
       TEST_CPU: ${{ matrix.test_cpu }}
       BACKEND: ${{ matrix.backend }}
       MARCH: ${{ matrix.march }}
+      DISPATCH: ${{ matrix.dispatch }}
+      TEST_CPU_V: ${{ matrix.test_cpu_v }}
 
     steps:
     - uses: actions/checkout@v7
@@ -299,7 +371,7 @@ jobs:
         # gcc 14, as gcc 13 compiles the RVV backend to scalar code
         docker run --rm --platform linux/riscv64 -v "$PWD:/src" -w /src \
           -e BUILD_TYPE -e TESTS_ONLY \
-          -e ARCH -e BUILD_CPU -e TEST_CPU -e BACKEND -e MARCH \
+          -e ARCH -e BUILD_CPU -e TEST_CPU -e TEST_CPU_V -e BACKEND -e MARCH -e DISPATCH \
           ubuntu:24.04 bash -c '
             set -eo pipefail
             apt-get -qq update
@@ -313,6 +385,11 @@ jobs:
               2>&1 | tee configure_riscv64.log
             cmake --build build_riscv64 -j $(nproc)
             QEMU_CPU="$TEST_CPU" ctest --test-dir build_riscv64 --output-on-failure
+            if [ -n "$TEST_CPU_V" ]; then
+              QEMU_CPU="$TEST_CPU" build_riscv64/tests/test_simd_variants --expect-default-f32=4xScalar --expect-default-f64=4xScalar
+              QEMU_CPU="$TEST_CPU_V" build_riscv64/tests/test_simd_variants --expect-default-f32=RVV/rv64_v --expect-default-f64=RVV/rv64_v
+              QEMU_CPU="$TEST_CPU_V" ctest --test-dir build_riscv64 --output-on-failure
+            fi
             OBJDUMP=objdump bash .github/scripts/check-riscv64-build.sh build_riscv64 configure_riscv64.log
           '
 

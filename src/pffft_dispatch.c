@@ -19,7 +19,7 @@
 #  define PFFFT_TABLE_HIDDEN
 #endif
 
-/* the features of this CPU (PF_X86_* or PF_ARM_*), from pffft_common.c, which detects
+/* the features of this CPU (PF_X86_*, PF_ARM_* or PF_RV_*), from pffft_common.c, which detects
    them once */
 PFFFT_TABLE_HIDDEN unsigned pffft_priv_cpu_features(void);
 

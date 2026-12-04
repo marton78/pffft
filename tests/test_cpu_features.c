@@ -2,13 +2,20 @@
    (src/pf_cpu_features.h). x86: consistent among themselves and, where the
    compiler can say it, the same features as its own __builtin_cpu_supports().
    32-bit Arm: the same as the kernel's list in /proc/cpuinfo (a 32-bit
-   Linux kernel).
+   Linux kernel). 64-bit RISC-V: the same single-letter extensions as the
+   kernel's AT_HWCAP, but V only where riscv_hwprobe reports it too
+   (AT_HWCAP's V may mean T-Head's vector extension 0.7.1,
+   pf_cpu_features.h).
    Prints what it found. Elsewhere there is nothing to check. */
 #define PF_CPU_FEATURES_ARM_DETECT
+#define PF_CPU_FEATURES_RISCV_DETECT
 #include "pf_cpu_features.h"
 
 #include <stdio.h>
 #include <string.h>
+#if defined(PF_RV_HWPROBE)
+#  include <sys/auxv.h>
+#endif
 
 #if defined(PF_X86_CPUID)
 static const struct { unsigned bit; const char *name; } names[] = {
@@ -155,9 +162,63 @@ int main(void) {
   if (in) fclose(in);
   return failed;
 }
+#elif defined(PF_RV_HWPROBE)
+int main(void) {
+  static const struct { unsigned bit; char letter; } letters[] = {
+    {PF_RV_M, 'M'}, {PF_RV_A, 'A'}, {PF_RV_F, 'F'}, {PF_RV_D, 'D'}, {PF_RV_C, 'C'}, {PF_RV_V, 'V'},
+  };
+  unsigned f = pf_rv_features(), i;
+  unsigned long hwcap = getauxval(AT_HWCAP);
+  pf_rv_hwprobe_pair p[2];
+  long rc;
+  int failed = 0;
+  p[0].key = 3;
+  p[0].value = 0;
+  p[1].key = 4;
+  p[1].value = 0;
+  rc = pf_rv_hwprobe(p, 2);
+  printf("64-bit RISC-V: riscv_hwprobe %ld, base behaviour %#lx, IMA_EXT_0 %#lx; AT_HWCAP %#lx:", rc,
+         p[0].value, p[1].value, hwcap);
+  for (i = 0; i < 26; i++)
+    if (hwcap & (1ul << i)) printf(" %c", (char)('A' + i));
+  printf("\npffft:");
+  for (i = 0; i < sizeof letters / sizeof letters[0]; i++)
+    if (f & letters[i].bit) printf(" %c", letters[i].letter);
+  printf("\n");
+  if (f & ~(PF_RV_GC | PF_RV_V)) {
+    printf("FAILED: unknown bits\n");
+    failed = 1;
+  }
+  if (rc != 0) {
+    /* a kernel before 6.4: nothing detected */
+    if (f) {
+      printf("FAILED: features without riscv_hwprobe\n");
+      failed = 1;
+    }
+    printf("no riscv_hwprobe: not compared\n");
+    return failed;
+  }
+  if ((f & PF_RV_V) && !(f & PF_RV_D)) {
+    printf("FAILED: V without D\n");
+    failed = 1;
+  }
+  for (i = 0; i < sizeof letters / sizeof letters[0]; i++) {
+    int k = (hwcap >> (letters[i].letter - 'A')) & 1, has = (f & letters[i].bit) != 0;
+    /* V: AT_HWCAP's (this process may use V) and riscv_hwprobe's (V 1.0,
+       not T-Head's vector extension 0.7.1) */
+    int want = letters[i].bit == PF_RV_V ? k && p[1].key == 4 && (p[1].value & 4u) : k;
+    if (has != want) {
+      printf("FAILED: %c: AT_HWCAP says %s, pffft %s\n", letters[i].letter, k ? "yes" : "no", has ? "yes" : "no");
+      failed = 1;
+    } else if (letters[i].bit == PF_RV_V && k && !has) {
+      printf("AT_HWCAP has V, riscv_hwprobe not: not vector 1.0\n");
+    }
+  }
+  return failed;
+}
 #else
 int main(void) {
-  printf("not x86 or 32-bit Arm, or no detection there: nothing to check\n");
+  printf("not x86, 32-bit Arm or 64-bit Linux RISC-V, or no detection there: nothing to check\n");
   return 0;
 }
 #endif

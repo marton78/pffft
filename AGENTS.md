@@ -158,18 +158,23 @@ is left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out.
   instruction-cache refills: `--events l1i_cache_refill`). See
   docs/code-layout.md.
 
-## Runtime SIMD dispatch (x86-64, 32-bit Arm)
+## Runtime SIMD dispatch (x86-64, 32-bit Arm, 64-bit RISC-V)
 
-A build for x86-64 or 32-bit Arm without `TARGET_C_ARCH` compiles the
-variants of the table `PFFFT_SIMD_VARIANTS_FILE` (default the architecture's:
-`src/variants/x86_64.cmake`, which says what a line holds, or
-`src/variants/armv7.cmake`) besides the compiler's baseline, and runs the
-best the CPU has: on x86-64 (SSE1, SSE2) x86-64-v3 (`SSE1/x86_64_v3`,
-`AVX/x86_64_v3`); on 32-bit Arm for Linux, Android or FreeBSD, where the
-compiler targets no NEON (4xScalar), NEON for float only
-(`NEON/armv7_neon`, and `NEON/armv7_neon_vfpv4` on CPUs with VFPv4). A variant
+A build for x86-64, 32-bit Arm or 64-bit RISC-V without `TARGET_C_ARCH`
+compiles the variants of the table `PFFFT_SIMD_VARIANTS_FILE` (default the
+architecture's: `src/variants/x86_64.cmake`, which says what a line holds,
+`src/variants/armv7.cmake` or `src/variants/rv64.cmake`) besides the
+compiler's baseline, and runs the best the CPU has: on x86-64 (SSE1, SSE2)
+x86-64-v3 (`SSE1/x86_64_v3`, `AVX/x86_64_v3`); on 32-bit Arm for Linux,
+Android or FreeBSD, where the compiler targets no NEON (4xScalar), NEON for
+float only (`NEON/armv7_neon`, and `NEON/armv7_neon_vfpv4` on CPUs with
+VFPv4); on 64-bit RISC-V for Linux or Android, where the compiler targets no
+V (4xScalar; not with GCC before 14 or Clang before 16, which compile the RVV
+backend to scalar code), RVV for both precisions (`RVV/rv64_v`, chosen by
+`riscv_hwprobe`'s V 1.0 and `AT_HWCAP`'s V, which says the process may use
+it; neither alone). A variant
 is a line of the table (id; precisions `f32`, `f64` or `f32,f64`;
-requirements as `PF_X86_*` or `PF_ARM_*` bits joined with `|`, which must
+requirements as `PF_X86_*`, `PF_ARM_*` or `PF_RV_*` bits joined with `|`, which must
 name every feature the flags enable; flags) and a one-line source per
 precision, `src/variants/<id>_f32.c`, `<id>_f64.c`. The variants are
 numbered per precision (`PFFFT_F32_VARIANT_k`, `PFFFT_F64_VARIANT_k`): on
@@ -184,7 +189,9 @@ must keep its line count where `__LINE__` reaches code (the asserts of
 `validate_*`). On 32-bit Arm only builds that dispatch may call
 `getauxval()` (`PF_CPU_FEATURES_ARM_DETECT`): a new import grows the dynamic
 tables of an armhf ELF shared library, which lie in front of its code, and
-moves every function.
+moves every function. On 64-bit RISC-V likewise only they detect
+(`PF_CPU_FEATURES_RISCV_DETECT`: `riscv_hwprobe` by `ecall`, and
+`getauxval()`), so that every other build keeps its code.
 
 PFDSP dispatches its mixers and carrier generators the same way, by the C++
 settings (`TARGET_CXX_ARCH`, `TARGET_CXX_EXTRA`, `CMAKE_CXX_FLAGS`): variants
@@ -225,6 +232,13 @@ the X-macro lists still build the one variant's table
   one variant). Labels need `-DTARGET_C_ARCH=none -DTARGET_C_EXTRA=none
   -DTARGET_CXX_ARCH=none`; clang `-DCMAKE_C_COMPILER=clang
   -DCMAKE_CXX_COMPILER=clang++`.
+- **64-bit RISC-V:** no CPU with V at hand, so no timing; QEMU checks the
+  choice and the tests per VLEN (CI's riscv64 jobs, and
+  `qemu-riscv64 -cpu rv64,v=true,vlen=128,vext_spec=v1.0`; `rv64,v=false`
+  for the baseline). A variant's bits: master with
+  `-DTARGET_C_ARCH=rv64gcv` against the dispatch build forced to it
+  (`bench_fft --accuracy --bits-only --tune B=variant=2` under qemu;
+  `accuracy.py` has no qemu target).
 - **The tests** run once per variant (`--variant=K`, skipped where the CPU cannot
   run it; tests of both precisions run a precision's default where it has
   fewer variants; `test_simd_variants --expect-count-f32=N
@@ -238,7 +252,9 @@ the X-macro lists still build the one variant's table
   --expect-default=NAME` fail it unless the library has N variants and this
   CPU gets NAME (CI checks the choice so). CI's armhf job runs under
   qemu-arm with `cortex-a7` (NEON, VFPv4), `cortex-a9` (NEON) and
-  `cortex-a9,neon=off,vfp-d32=off` (no NEON; qemu refuses `neon=off` alone).
+  `cortex-a9,neon=off,vfp-d32=off` (no NEON; qemu refuses `neon=off` alone),
+  the riscv64 jobs with `rv64,v=false` and with V at VLEN 128, 256 and 1024
+  (qemu's plain `rv64` has no V).
 - **No weak or COMDAT symbols in pfdsp's variant objects** (x86-64-v3, NEON;
   `check_pfdsp_variant_comdat`): an inline function of C++ or of a header
   that the compiler leaves out of line is such a symbol; compiled with AVX2
