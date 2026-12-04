@@ -2648,6 +2648,17 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
         src += 2;
       }
     }
+  } else if (sizeof(v4sf) >= 16 && M % (int)(64/sizeof(v4sf)) == 0) {
+    /* vpl consecutive m of a block at a time: a whole 64-byte line of it,
+       which cores that read a line before a partial write of it do not read */
+    const int vpl = (int)(64/sizeof(v4sf));
+    for (m = 0; m < M; m += vpl) {
+      for (j = 0; j < p; ++j) {
+        int k;
+        for (k = 0; k < vpl; ++k) dst[(size_t)j*M + m + k] = src[(size_t)k*p + j];
+      }
+      src += (size_t)vpl*p;
+    }
   } else {
     for (m = 0; m < M; ++m) {
       for (j = 0; j < p; ++j) {
