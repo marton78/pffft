@@ -175,7 +175,9 @@ backend to scalar code), RVV for both precisions (`RVV/rv64_v`, chosen by
 it; neither alone). A variant
 is a line of the table (id; precisions `f32`, `f64` or `f32,f64`;
 requirements as `PF_X86_*`, `PF_ARM_*` or `PF_RV_*` bits joined with `|`, which must
-name every feature the flags enable; flags) and a one-line source per
+name every feature the flags enable; flags; the bits, their detection and
+what the compiler's flags enable are in `src/cpu_features/<arch>.h`, which
+`src/pf_cpu_features.h` includes for the architecture built) and a one-line source per
 precision, `src/variants/<id>_f32.c`, `<id>_f64.c`. The variants are
 numbered per precision (`PFFFT_F32_VARIANT_k`, `PFFFT_F64_VARIANT_k`): on
 32-bit Arm double has one.

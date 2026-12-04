@@ -2,7 +2,7 @@
 # (src/pffft_dispatch.h), in order of preference: each CPU runs the last one
 # it can. Lines as in src/variants/x86_64.cmake, which says what each
 # column holds; here the CPU features are the PF_RV_* bits of
-# src/pf_cpu_features.h, and only GCC and Clang have flags.
+# src/cpu_features/rv64.h, and only GCC and Clang have flags.
 #
 # Only builds for Linux (and Android), whose kernel reports the CPU's
 # features (riscv_hwprobe), dispatch.

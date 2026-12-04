@@ -354,7 +354,7 @@ the AVX registers; pffft checks once per process.
   are those of GCC and Clang, then of MSVC and clang-cl, then, where they
   differ, of clang-cl; a compiler without flags leaves the variant out. The
   CPU features are the `PF_X86_*` bits of
-  `src/pf_cpu_features.h` joined with `|`, psABI levels and single features
+  `src/cpu_features/x86.h` joined with `|`, psABI levels and single features
   alike (`PF_X86_V3|PF_X86_AVX512F`); the CPU must have all of them. They
   must name every feature the variant's flags enable, those they imply
   included (`-mavx -mfma` enables SSE3 to SSE4.2 and POPCNT too): the
@@ -461,7 +461,7 @@ says so:
 ```
 
 - **The table** is `src/variants/armv7.cmake`, the CPU features the
-  `PF_ARM_*` bits of `src/pf_cpu_features.h` (`PF_ARM_V7`, `PF_ARM_NEON`,
+  `PF_ARM_*` bits of `src/cpu_features/arm32.h` (`PF_ARM_V7`, `PF_ARM_NEON`,
   `PF_ARM_VFPV4`); everything else is as on x86-64 (above).
 - **Which builds dispatch:** those whose compiler targets no NEON with
   VFPv4. Where it targets NEON without VFPv4 (`-mfpu=neon` in
@@ -503,7 +503,7 @@ kernel reports the vector extension 1.0 and lets the process use it
 ```
 
 - **The table** is `src/variants/rv64.cmake`, the CPU features the `PF_RV_*`
-  bits of `src/pf_cpu_features.h` (`PF_RV_GC`, which are M, A, F, D and C,
+  bits of `src/cpu_features/rv64.h` (`PF_RV_GC`, which are M, A, F, D and C,
   and `PF_RV_V`); everything else is as on x86-64 (above).
 - **Which builds dispatch:** those whose compiler targets no V. Toolchains
   for the RVA23 profile (Ubuntu 25.10 and later) enable V already, and builds

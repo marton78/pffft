@@ -2,7 +2,7 @@
 # (src/pffft_dispatch.h), in order of preference: each CPU runs the last one
 # it can. Lines as in src/variants/x86_64.cmake, which says what each
 # column holds; here the CPU features are the PF_ARM_* bits of
-# src/pf_cpu_features.h, and only GCC and Clang have flags (MSVC for 32-bit
+# src/cpu_features/arm32.h, and only GCC and Clang have flags (MSVC for 32-bit
 # Arm always targets NEON).
 #
 # Only builds for an operating system that reports the CPU's features
