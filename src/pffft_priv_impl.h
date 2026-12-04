@@ -205,6 +205,16 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 typedef struct pf_thresholds {
   size_t pf_min, ln_min;
 } pf_thresholds;
+/* call the kernel of f for the flags pf: f##_ps, f##_pf_ps (PF_ALL),
+   f##_ln_ps (PF_LINES) or f##_pfln_ps (both), of those built */
+#if PF_ON && LN_ON
+#  define LN_CALL(pf, f, args) do { if ((pf) & PF_LINES) { if ((pf) & PF_ALL) f##_pfln_ps args; \
+                                        else f##_ln_ps args; } else PF_CALL(pf, f, args); } while (0)
+#elif LN_ON
+#  define LN_CALL(pf, f, args) do { if ((pf) & PF_LINES) f##_ln_ps args; else f##_ps args; } while (0)
+#else
+#  define LN_CALL(pf, f, args) PF_CALL(pf, f, args)
+#endif
 static int pf_flags(size_t bytes, pf_thresholds t) {
   int f = 0;
   if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
@@ -1138,47 +1148,102 @@ static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, in
 
 /* radf4 for an even ido, row by row. Output block j of row k is
    s_j = ch + 4*k + j*ido; s_0 and s_2 fill from the front, s_1 and s_3
-   (at ic = ido - i) from the back. */
+   (at ic = ido - i) from the back.
+   vpl 0: the stores of each butterfly as they come. vpl 4 (16-byte vectors,
+   ido % 4 == 0) or 2 (32-byte vectors): each block in whole 64-byte lines,
+   one line per block per two pairs (vpl 4) or per pair (vpl 2), from the
+   vector carried over from the step before (the first, s_0[0], s_2[0],
+   s_1[ido-1] and s_3[ido-1], from i = 0), so that the last line ends with
+   the row's last element. The lines are aligned where ch is and ido is a
+   multiple of vpl. */
 static ALWAYS_INLINE(void) radf4_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                         const float * RESTRICT wa3, const int pf)
+                                         const float * RESTRICT wa3, const int pf, const int vpl)
 {
   static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
   int i, k, l1ido = l1*ido;
   for (k = 0; k < l1ido; k += ido) {
     v4sf * RESTRICT s0 = ch + 4*k, * RESTRICT s1 = s0 + ido, * RESTRICT s2 = s0 + 2*ido, * RESTRICT s3 = s0 + 3*ido;
-    v4sf o[8];
+    v4sf o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
     {
-      /* i = 0 */
+      /* i = 0: s0[0], s2[0], s1[ido-1], s3[ido-1] */
       v4sf a0 = cc[k], a1 = cc[k + l1ido];
       v4sf a2 = cc[k + 2*l1ido], a3 = cc[k + 3*l1ido];
       v4sf tr1 = VADD(a1, a3);
       v4sf tr2 = VADD(a0, a2);
-      s1[ido-1] = VSUB(a0, a2);
-      s2[0] = VSUB(a3, a1);
-      s0[0] = VADD(tr1, tr2);
-      s3[ido-1] = VSUB(tr2, tr1);
+      x1 = VSUB(a0, a2);
+      x2 = VSUB(a3, a1);
+      x0 = VADD(tr1, tr2);
+      x3 = VSUB(tr2, tr1);
     }
-    for (i = 2; i < ido; i += 2) {
-      int ic = ido - i;
-      PF_PREFETCH(pf, s0 + i - 1, 1);
-      PF_PREFETCH(pf, s2 + i - 1, 1);
-      PF_PREFETCH(pf, s1 + ic - 1, -1);
-      PF_PREFETCH(pf, s3 + ic - 1, -1);
-      radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
-      s0[i-1] = o[0]; s3[ic-1] = o[6]; s2[i-1] = o[2]; s1[ic-1] = o[4];
-      s0[i] = o[1]; s3[ic] = o[7]; s2[i] = o[3]; s1[ic] = o[5];
+    if (vpl == 4) {
+      /* the lines s0[i-2 .. i+1], s2[i-2 .. i+1], s1[ic-2 .. ic+1], s3[ic-2 .. ic+1]
+         from the pairs i and i+2 */
+      for (i = 2; i < ido - 2; i += 4) {
+        int ic = ido - i;
+        PF_PREFETCH(pf, s0 + i - 2, 1);
+        PF_PREFETCH(pf, s2 + i - 2, 1);
+        PF_PREFETCH(pf, s1 + ic - 2, -1);
+        PF_PREFETCH(pf, s3 + ic - 2, -1);
+        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+        radf4_bfly_ps(cc + 1 + k + i, l1ido, i + 2, wa1, wa2, wa3, q, q + 4, q + 2, q + 6);
+        s0[i-2] = x0; s0[i-1] = o[0]; s0[i] = o[1]; s0[i+1] = q[0]; x0 = q[1];
+        s2[i-2] = x2; s2[i-1] = o[2]; s2[i] = o[3]; s2[i+1] = q[2]; x2 = q[3];
+        s1[ic-2] = q[5]; s1[ic-1] = o[4]; s1[ic] = o[5]; s1[ic+1] = x1; x1 = q[4];
+        s3[ic-2] = q[7]; s3[ic-1] = o[6]; s3[ic] = o[7]; s3[ic+1] = x3; x3 = q[6];
+      }
+      /* the pair i = ido-2 (ic = 2), with the last elements */
+      radf4_bfly_ps(cc + 1 + k + ido - 4, l1ido, ido - 2, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+    } else if (vpl == 2) {
+      /* the lines s0[i-2 .. i-1], s2[i-2 .. i-1], s1[ic .. ic+1], s3[ic .. ic+1] */
+      for (i = 2; i < ido; i += 2) {
+        int ic = ido - i;
+        PF_PREFETCH(pf, s0 + i - 2, 1);
+        PF_PREFETCH(pf, s2 + i - 2, 1);
+        PF_PREFETCH(pf, s1 + ic, -1);
+        PF_PREFETCH(pf, s3 + ic, -1);
+        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+        s0[i-2] = x0; s0[i-1] = o[0]; x0 = o[1];
+        s2[i-2] = x2; s2[i-1] = o[2]; x2 = o[3];
+        s1[ic] = o[5]; s1[ic+1] = x1; x1 = o[4];
+        s3[ic] = o[7]; s3[ic+1] = x3; x3 = o[6];
+      }
+    } else {
+      s0[0] = x0; s2[0] = x2; s1[ido-1] = x1; s3[ido-1] = x3;
+      for (i = 2; i < ido; i += 2) {
+        int ic = ido - i;
+        PF_PREFETCH(pf, s0 + i - 1, 1);
+        PF_PREFETCH(pf, s2 + i - 1, 1);
+        PF_PREFETCH(pf, s1 + ic - 1, -1);
+        PF_PREFETCH(pf, s3 + ic - 1, -1);
+        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+        s0[i-1] = o[0]; s3[ic-1] = o[6]; s2[i-1] = o[2]; s1[ic-1] = o[4];
+        s0[i] = o[1]; s3[ic] = o[7]; s2[i] = o[3]; s1[ic] = o[5];
+      }
     }
     {
-      /* i = ido-1 */
+      /* i = ido-1: s0[ido-1], s2[ido-1], s1[0], s3[0] */
       v4sf a = cc[ido-1 + k + l1ido], b = cc[ido-1 + k + 3*l1ido];
       v4sf c = cc[ido-1 + k], d = cc[ido-1 + k + 2*l1ido];
       v4sf ti1 = SVMUL(minus_hsqt2, VADD(a, b));
       v4sf tr1 = SVMUL(minus_hsqt2, VSUB(b, a));
-      s0[ido-1] = VADD(tr1, c);
-      s2[ido-1] = VSUB(c, tr1);
-      s1[0] = VSUB(ti1, d);
-      s3[0] = VADD(ti1, d);
+      y0 = VADD(tr1, c);
+      y2 = VSUB(c, tr1);
+      y1 = VSUB(ti1, d);
+      y3 = VADD(ti1, d);
+    }
+    if (vpl == 4) {
+      s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
+      s2[ido-4] = x2; s2[ido-3] = o[2]; s2[ido-2] = o[3]; s2[ido-1] = y2;
+      s1[0] = y1; s1[1] = o[4]; s1[2] = o[5]; s1[3] = x1;
+      s3[0] = y3; s3[1] = o[6]; s3[2] = o[7]; s3[3] = x3;
+    } else if (vpl == 2) {
+      s0[ido-2] = x0; s0[ido-1] = y0;
+      s2[ido-2] = x2; s2[ido-1] = y2;
+      s1[0] = y1; s1[1] = x1;
+      s3[0] = y3; s3[1] = x3;
+    } else {
+      s0[ido-1] = y0; s2[ido-1] = y2; s1[0] = y1; s3[0] = y3;
     }
   }
 }
@@ -1216,10 +1281,12 @@ static ALWAYS_INLINE(void) radb4_bfly_ps(const v4sf * RESTRICT pc, int ido, int 
 }
 
 /* radb4 for an even ido, row by row. Output block j of row k is
-   s_j = ch + k + j*l1ido; all four fill from the front. */
+   s_j = ch + k + j*l1ido; all four fill from the front. vpl as for
+   radf4_rows_ps: each block in whole lines, the first vector from i = 0,
+   the last line ending with the row's last element. */
 static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                         const float * RESTRICT wa3, const int pf)
+                                         const float * RESTRICT wa3, const int pf, const int vpl)
 {
   static const float minus_sqrt2 = (float)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
   static const float two = 2.f;
@@ -1227,7 +1294,7 @@ static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
   for (k = 0; k < l1ido; k += ido) {
     const v4sf * RESTRICT pc = cc - 1 + 4*k;
     v4sf * RESTRICT s0 = ch + k, * RESTRICT s1 = s0 + l1ido, * RESTRICT s2 = s0 + 2*l1ido, * RESTRICT s3 = s0 + 3*l1ido;
-    v4sf o[8];
+    v4sf o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
     {
       /* i = 0 */
       v4sf a = cc[4*k], b = cc[4*k + 4*ido-1];
@@ -1236,21 +1303,50 @@ static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
       v4sf tr2 = VADD(a, b);
       v4sf tr1 = VSUB(a, b);
       v4sf tr4 = SVMUL(two, c);
-      s0[0] = VADD(tr2, tr3);
-      s2[0] = VSUB(tr2, tr3);
-      s1[0] = VSUB(tr1, tr4);
-      s3[0] = VADD(tr1, tr4);
+      x0 = VADD(tr2, tr3);
+      x2 = VSUB(tr2, tr3);
+      x1 = VSUB(tr1, tr4);
+      x3 = VADD(tr1, tr4);
     }
-    for (i = 2; i < ido; i += 2) {
-      PF_PREFETCH(pf, s0 + i - 1, 1);
-      PF_PREFETCH(pf, s1 + i - 1, 1);
-      PF_PREFETCH(pf, s2 + i - 1, 1);
-      PF_PREFETCH(pf, s3 + i - 1, 1);
-      radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
-      s0[i-1] = o[0]; s0[i] = o[1];
-      s1[i-1] = o[2]; s1[i] = o[3];
-      s2[i-1] = o[4]; s2[i] = o[5];
-      s3[i-1] = o[6]; s3[i] = o[7];
+    if (vpl == 4) {
+      for (i = 2; i < ido - 2; i += 4) {
+        PF_PREFETCH(pf, s0 + i - 2, 1);
+        PF_PREFETCH(pf, s1 + i - 2, 1);
+        PF_PREFETCH(pf, s2 + i - 2, 1);
+        PF_PREFETCH(pf, s3 + i - 2, 1);
+        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
+        radb4_bfly_ps(pc, ido, i + 2, wa1, wa2, wa3, q, 2);
+        s0[i-2] = x0; s0[i-1] = o[0]; s0[i] = o[1]; s0[i+1] = q[0]; x0 = q[1];
+        s1[i-2] = x1; s1[i-1] = o[2]; s1[i] = o[3]; s1[i+1] = q[2]; x1 = q[3];
+        s2[i-2] = x2; s2[i-1] = o[4]; s2[i] = o[5]; s2[i+1] = q[4]; x2 = q[5];
+        s3[i-2] = x3; s3[i-1] = o[6]; s3[i] = o[7]; s3[i+1] = q[6]; x3 = q[7];
+      }
+      radb4_bfly_ps(pc, ido, ido - 2, wa1, wa2, wa3, o, 2);
+    } else if (vpl == 2) {
+      for (i = 2; i < ido; i += 2) {
+        PF_PREFETCH(pf, s0 + i - 2, 1);
+        PF_PREFETCH(pf, s1 + i - 2, 1);
+        PF_PREFETCH(pf, s2 + i - 2, 1);
+        PF_PREFETCH(pf, s3 + i - 2, 1);
+        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
+        s0[i-2] = x0; s0[i-1] = o[0]; x0 = o[1];
+        s1[i-2] = x1; s1[i-1] = o[2]; x1 = o[3];
+        s2[i-2] = x2; s2[i-1] = o[4]; x2 = o[5];
+        s3[i-2] = x3; s3[i-1] = o[6]; x3 = o[7];
+      }
+    } else {
+      s0[0] = x0; s1[0] = x1; s2[0] = x2; s3[0] = x3;
+      for (i = 2; i < ido; i += 2) {
+        PF_PREFETCH(pf, s0 + i - 1, 1);
+        PF_PREFETCH(pf, s1 + i - 1, 1);
+        PF_PREFETCH(pf, s2 + i - 1, 1);
+        PF_PREFETCH(pf, s3 + i - 1, 1);
+        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
+        s0[i-1] = o[0]; s0[i] = o[1];
+        s1[i-1] = o[2]; s1[i] = o[3];
+        s2[i-1] = o[4]; s2[i] = o[5];
+        s3[i-1] = o[6]; s3[i] = o[7];
+      }
     }
     {
       /* i = ido-1 */
@@ -1261,10 +1357,23 @@ static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
       v4sf tr2 = VADD(c, d);
       v4sf ti1 = VADD(b, a);
       v4sf ti2 = VSUB(b, a);
-      s0[ido-1] = VADD(tr2, tr2);
-      s1[ido-1] = SVMUL(minus_sqrt2, VSUB(ti1, tr1));
-      s2[ido-1] = VADD(ti2, ti2);
-      s3[ido-1] = SVMUL(minus_sqrt2, VADD(ti1, tr1));
+      y0 = VADD(tr2, tr2);
+      y1 = SVMUL(minus_sqrt2, VSUB(ti1, tr1));
+      y2 = VADD(ti2, ti2);
+      y3 = SVMUL(minus_sqrt2, VADD(ti1, tr1));
+    }
+    if (vpl == 4) {
+      s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
+      s1[ido-4] = x1; s1[ido-3] = o[2]; s1[ido-2] = o[3]; s1[ido-1] = y1;
+      s2[ido-4] = x2; s2[ido-3] = o[4]; s2[ido-2] = o[5]; s2[ido-1] = y2;
+      s3[ido-4] = x3; s3[ido-3] = o[6]; s3[ido-2] = o[7]; s3[ido-1] = y3;
+    } else if (vpl == 2) {
+      s0[ido-2] = x0; s0[ido-1] = y0;
+      s1[ido-2] = x1; s1[ido-1] = y1;
+      s2[ido-2] = x2; s2[ido-1] = y2;
+      s3[ido-2] = x3; s3[ido-1] = y3;
+    } else {
+      s0[ido-1] = y0; s1[ido-1] = y1; s2[ido-1] = y2; s3[ido-1] = y3;
     }
   }
 }
@@ -1287,8 +1396,14 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
 {
   static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
   int i, k, l1ido = l1*ido;
+  if (ido % 2 == 0 && (pf & PF_LINES)) {
+    if (sizeof(v4sf) == 16 && ido % 4 == 0) radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
+    else if (sizeof(v4sf) == 32) radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
+    else radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+    return;
+  }
   if (RADIX4_ROWS(ido, l1)) {
-    radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+    radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
     return;
   }
   {
@@ -1356,7 +1471,19 @@ static NEVER_INLINE(void) radf4_ps(int ido, int l1, const v4sf *RESTRICT cc, v4s
 #if PF_ON
 static NEVER_INLINE(void) radf4_pf_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
                                       const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
-  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, 1);
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
+}
+#endif
+#if LN_ON
+static NEVER_INLINE(void) radf4_ln_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
+                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_LINES);
+}
+#endif
+#if PF_ON && LN_ON
+static NEVER_INLINE(void) radf4_pfln_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
+                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
 }
 #endif
 
@@ -1369,8 +1496,14 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   static const float two = 2.f;
   int i, k, l1ido = l1*ido;
   v4sf ti1, ti2, tr1, tr2, tr3, tr4;
+  if (ido % 2 == 0 && (pf & PF_LINES)) {
+    if (sizeof(v4sf) == 16 && ido % 4 == 0) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
+    else if (sizeof(v4sf) == 32) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
+    else radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+    return;
+  }
   if (RADIX4_ROWS(ido, l1)) {
-    radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+    radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
     return;
   }
   {
@@ -1437,7 +1570,19 @@ static NEVER_INLINE(void) radb4_ps(int ido, int l1, const v4sf * RESTRICT cc, v4
 #if PF_ON
 static NEVER_INLINE(void) radb4_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                       const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
-  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, 1);
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
+}
+#endif
+#if LN_ON
+static NEVER_INLINE(void) radb4_ln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_LINES);
+}
+#endif
+#if PF_ON && LN_ON
+static NEVER_INLINE(void) radb4_pfln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
 }
 #endif
 
@@ -1957,7 +2102,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      PF_CALL(pf, radf4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      LN_CALL(pf, radf4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
     } break;
     case 3: {
       int ix2 = ido;
@@ -1994,7 +2139,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      PF_CALL(pf, radb4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      LN_CALL(pf, radb4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
     } break;
     case 3: {
       int ix2 = ido;
