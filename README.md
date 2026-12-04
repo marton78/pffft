@@ -606,13 +606,14 @@ a build without dispatch has no FMA.
 Note that FMA changes results by up to one ULP, since it rounds once where the
 separate multiply and add round twice.
 
-### Thresholds chosen for the CPU: prefetching, splitting, radix 6
+### Thresholds chosen for the CPU: prefetching, splitting, radix 6, whole-line stores
 
 Some of pffft's choices pay on one CPU and cost on another: whether the
 passes prefetch what they write, from which size long transforms are split
-into blocks that fit the cache, and up to which size real transforms end
-with a radix-6 pass. `pffft_new_setup()` takes them for the CPU it runs on,
-from a table of kinds of CPU,
+into blocks that fit the cache, up to which size real transforms end
+with a radix-6 pass, and from which size the passes store whole cache lines.
+`pffft_new_setup()` takes them for the CPU it runs on, from a table of kinds
+of CPU,
 [src/pffft_tuning.h](src/pffft_tuning.h): on x86 by vendor,
 family and model (`cpuid`), on Arm by the implementer and part number of the
 fastest core (Linux and Android: `/proc/cpuinfo`, Windows: the registry), on
@@ -700,6 +701,35 @@ CPUs. The best size differs a lot, and not with the cache sizes alone: about
 1 MiB on Intel, 8 MiB on AMD Zen and Apple's chips, 256 KiB on a phone's
 Cortex cores; Arm's Neoverse servers split only complex transforms, from
 8 MiB. Splitting needs SIMD.
+
+**Whole-line stores.** Most passes write several output streams, each a vector
+or two at a time between stores to the others, so a 64-byte cache line of a
+stream fills over several steps. Many cores read a line from memory before
+they write part of it (write-allocate), which reads the output once more. From
+`whole_lines_min_real` or `whole_lines_min_complex` bytes on, the radix-4 passes, the
+deinterleave of split real transforms and the reorder of ordered forward
+transforms store each stream a whole line at a time, so that a core can skip
+that read; the results are the same bits. With SSE and NEON's 16-byte vectors
+that takes two elements per step; f64 with AVX or NEON's two-register vectors
+already writes whole lines in most of these places. Against never, real
+transforms from 32 KiB on ran up to 15% faster on Intel's Xeons (f64; f32 up
+to 7%); on a phone's Cortex-A78 cores (MediaTek MT6878), real and f32 complex
+ones from 128 KiB 7 to 13% on average; on a Neoverse N2, real and complex ones from 16
+and 32 KiB up to 18% (built with MSVC or clang-cl, from 64 KiB and 1 MiB:
+the Cobalt 100, the same core under Windows, lost up to 7% at the smaller
+sizes); on Apple's cores, real ones from 128 KiB up to 5% (f64; f32 up to
+3%). On x86, complex transforms take
+them on Intel's Ice Lake Xeons only (with gcc up to 21% faster from 32 KiB;
+with MSVC, whose plain passes are faster, within -1.6 and +3.5%). AMD Zen CPUs,
+Intel's other cores and the other Neoverse cores never take them: an EPYC 7763
+(Zen 3) lost 5 to 8% with them, a Core i7-8700B 4% in single-precision real
+transforms, a Neoverse V3 up to 18%. Builds for 32-bit ARM and 32-bit x86
+have half the vector registers or fewer, and the loops that store two elements
+per step spill to the stack: running 32-bit code, the phone's Cortex-A55 and
+A78 and a Raspberry Pi 2's Cortex-A7 lost up to 32% in real transforms with
+them. So 32-bit ARM builds never take them for real transforms, and take them
+for complex ones from 1 MiB with gcc (up to 10% faster) and never with clang
+or MSVC (clang lost up to 27%); 32-bit x86 builds never take them.
 
 ### ARMv7 (32-bit ARM): prefer clang over gcc
 
@@ -826,13 +856,12 @@ The `bench_*` tests are excluded because they allocate about 1 GiB.
 pffft is faster than most FFT libraries: on nine machines, from phones to
 servers, arm64 and x86, it beat PocketFFT, KISS FFT, FFTPACK, Green FFT and
 Ooura's FFT at nearly every length. Only FFTW and Apple's vDSP are often
-faster; Ooura's FFT is in double-precision real transforms from 2^17 to
-2^20 on an Android phone and at 2^20 (and real n = 32) on an Intel Core
-i7, and PocketFFT at some complex lengths on an AMD EPYC.
-Thanks to performance fixes, pffft is now on average 34% faster than
-Julien Pommier's original below n = 4096 on Apple's arm64 chips, and 28 to
-30% faster at larger n (up to 2^22); on x86 with Intel CPUs, 31 to 42% and
-42 to 55%.
+faster; Ooura's FFT is in double precision at 2^20 on an Intel Core i7
+and an Intel Xeon, and PocketFFT at some complex lengths on an AMD EPYC.
+Thanks to performance fixes, pffft is now on average 33 to 38% faster than
+Julien Pommier's original below n = 4096 on Apple's arm64 chips, and 29 to
+34% faster at larger n (up to 2^22); on x86 with Intel CPUs, 34 to 43% and
+40 to 60%.
 [docs/benchmarks.md](docs/benchmarks.md) has the details.
 
 `bench_fft` measures pffft against other FFT libraries (FFTPACK, FFTW,
