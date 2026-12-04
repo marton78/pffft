@@ -324,81 +324,128 @@ static NEVER_INLINE(void) passf3_pf_ps(int ido, int l1, const v4sf * RESTRICT cc
 }
 #endif
 
-static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                          const float *wa1, const float *wa2, const float *wa3, const float fsign,
-                                          const int pf) {
-  /* isign == -1 for forward transform and +1 for backward transform */
-
-  int i, k;
+/* the radix-4 butterfly of passf4_loop_ps (and split_top_loop) for one element:
+   its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
+   output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
+   (the plain loops store into ch, the whole-line ones into a local block) */
+static ALWAYS_INLINE(void) passf4_bfly_ps(const v4sf * RESTRICT c, int s,
+                                          const float *w1, const float *w2, const float *w3,
+                                          const float fsign, v4sf * RESTRICT d, int ds) {
   v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
-  int l1ido = l1*ido;
+  float wr1, wi1, wr2, wi2, wr3, wi3;
+  tr1 = VSUB(c[0], c[2*s + 0]);
+  tr2 = VADD(c[0], c[2*s + 0]);
+  ti1 = VSUB(c[1], c[2*s + 1]);
+  ti2 = VADD(c[1], c[2*s + 1]);
+  tr4 = VSUB(c[3*s + 1], c[1*s + 1]);  /* times fsign below */
+  ti4 = VSUB(c[1*s + 0], c[3*s + 0]);
+  tr3 = VADD(c[s + 0], c[3*s + 0]);
+  ti3 = VADD(c[s + 1], c[3*s + 1]);
+
+  d[0] = VADD(tr2, tr3);
+  cr3    = VSUB(tr2, tr3);
+  d[1] = VADD(ti2, ti3);
+  ci3 = VSUB(ti2, ti3);
+
+  cr2 = VADD_FSIGN(tr1, tr4);
+  cr4 = VSUB_FSIGN(tr1, tr4);
+  ci2 = VADD_FSIGN(ti1, ti4);
+  ci4 = VSUB_FSIGN(ti1, ti4);
+  wr1=w1[0]; wi1=fsign*w1[1];
+  VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
+  wr2=w2[0]; wi2=fsign*w2[1];
+  d[ds] = cr2;
+  d[ds + 1] = ci2;
+
+  VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
+  wr3=w3[0]; wi3=fsign*w3[1];
+  d[2*ds] = cr3;
+  d[2*ds + 1] = ci3;
+
+  VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
+  d[3*ds] = cr4;
+  d[3*ds + 1] = ci4;
+}
+
+/* the butterfly of passf4_loop_ps with ido == 2 (no twiddles) for the block c:
+   output j to d[j*ds], d[j*ds + 1] */
+static ALWAYS_INLINE(void) passf4_bfly2_ps(const v4sf * RESTRICT c, const float fsign, v4sf * RESTRICT d, int ds) {
+  const int ido = 2;
+  v4sf ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+  tr1 = VSUB(c[0], c[2*ido + 0]);
+  tr2 = VADD(c[0], c[2*ido + 0]);
+  ti1 = VSUB(c[1], c[2*ido + 1]);
+  ti2 = VADD(c[1], c[2*ido + 1]);
+  ti4 = VSUB(c[1*ido + 0], c[3*ido + 0]);  /* times fsign below */
+  tr4 = VSUB(c[3*ido + 1], c[1*ido + 1]);
+  tr3 = VADD(c[ido + 0], c[3*ido + 0]);
+  ti3 = VADD(c[ido + 1], c[3*ido + 1]);
+
+  d[0] = VADD(tr2, tr3);
+  d[1] = VADD(ti2, ti3);
+  d[ds] = VADD_FSIGN(tr1, tr4);
+  d[ds + 1] = VADD_FSIGN(ti1, ti4);
+  d[2*ds] = VSUB(tr2, tr3);
+  d[2*ds + 1] = VSUB(ti2, ti3);
+  d[3*ds] = VSUB_FSIGN(tr1, tr4);
+  d[3*ds + 1] = VSUB_FSIGN(ti1, ti4);
+}
+
+/* passf4_loop_ps with e elements per step (a constant): 1, or 2 with PF_LINES
+   and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
+   a whole 64-byte line, at a time (with 32-byte vectors one element already
+   is one). With ido == 2 the elements are those of e consecutive k. */
+static ALWAYS_INLINE(void) passf4_steps_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                           const float *wa1, const float *wa2, const float *wa3, const float fsign,
+                                           const int pf, const int e) {
+  int i, j, k, l1ido = l1*ido;
+  v4sf o[8], q[8]; /* with e == 2: the outputs of the step's two elements */
   if (ido == 2) {
-    for (k=0; k < l1ido; k += ido, ch += ido, cc += 4*ido) {
+    for (k=0; k < l1ido; k += e*ido, ch += e*ido, cc += 4*e*ido) {
       PF_PREFETCH(pf, ch, 1);
       PF_PREFETCH(pf, ch + 1*l1ido, 1);
       PF_PREFETCH(pf, ch + 2*l1ido, 1);
       PF_PREFETCH(pf, ch + 3*l1ido, 1);
-      tr1 = VSUB(cc[0], cc[2*ido + 0]);
-      tr2 = VADD(cc[0], cc[2*ido + 0]);
-      ti1 = VSUB(cc[1], cc[2*ido + 1]);
-      ti2 = VADD(cc[1], cc[2*ido + 1]);
-      ti4 = VSUB(cc[1*ido + 0], cc[3*ido + 0]);  /* times fsign below */
-      tr4 = VSUB(cc[3*ido + 1], cc[1*ido + 1]);
-      tr3 = VADD(cc[ido + 0], cc[3*ido + 0]);
-      ti3 = VADD(cc[ido + 1], cc[3*ido + 1]);
-
-      ch[0*l1ido + 0] = VADD(tr2, tr3);
-      ch[0*l1ido + 1] = VADD(ti2, ti3);
-      ch[1*l1ido + 0] = VADD_FSIGN(tr1, tr4);
-      ch[1*l1ido + 1] = VADD_FSIGN(ti1, ti4);
-      ch[2*l1ido + 0] = VSUB(tr2, tr3);
-      ch[2*l1ido + 1] = VSUB(ti2, ti3);
-      ch[3*l1ido + 0] = VSUB_FSIGN(tr1, tr4);
-      ch[3*l1ido + 1] = VSUB_FSIGN(ti1, ti4);
+      if (e == 1) {
+        passf4_bfly2_ps(cc, fsign, ch, l1ido);
+        continue;
+      }
+      passf4_bfly2_ps(cc, fsign, o, 2);
+      passf4_bfly2_ps(cc + 4*ido, fsign, q, 2);
+      for (j = 0; j < 4; ++j) {
+        ch[j*l1ido] = o[2*j]; ch[j*l1ido + 1] = o[2*j+1]; ch[j*l1ido + 2] = q[2*j]; ch[j*l1ido + 3] = q[2*j+1];
+      }
     }
-  } else {
-    for (k=0; k < l1ido; k += ido, ch+=ido, cc += 4*ido) {
-      for (i=0; i<ido-1; i+=2) {
-        float wr1, wi1, wr2, wi2, wr3, wi3;
-        PF_PREFETCH(pf, ch + i, 1);
-        PF_PREFETCH(pf, ch + i + 1*l1ido, 1);
-        PF_PREFETCH(pf, ch + i + 2*l1ido, 1);
-        PF_PREFETCH(pf, ch + i + 3*l1ido, 1);
-        tr1 = VSUB(cc[i + 0], cc[i + 2*ido + 0]);
-        tr2 = VADD(cc[i + 0], cc[i + 2*ido + 0]);
-        ti1 = VSUB(cc[i + 1], cc[i + 2*ido + 1]);
-        ti2 = VADD(cc[i + 1], cc[i + 2*ido + 1]);
-        tr4 = VSUB(cc[i + 3*ido + 1], cc[i + 1*ido + 1]);  /* times fsign below */
-        ti4 = VSUB(cc[i + 1*ido + 0], cc[i + 3*ido + 0]);
-        tr3 = VADD(cc[i + ido + 0], cc[i + 3*ido + 0]);
-        ti3 = VADD(cc[i + ido + 1], cc[i + 3*ido + 1]);
-
-        ch[i] = VADD(tr2, tr3);
-        cr3    = VSUB(tr2, tr3);
-        ch[i + 1] = VADD(ti2, ti3);
-        ci3 = VSUB(ti2, ti3);
-
-        cr2 = VADD_FSIGN(tr1, tr4);
-        cr4 = VSUB_FSIGN(tr1, tr4);
-        ci2 = VADD_FSIGN(ti1, ti4);
-        ci4 = VSUB_FSIGN(ti1, ti4);
-        wr1=wa1[i]; wi1=fsign*wa1[i+1];
-        VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
-        wr2=wa2[i]; wi2=fsign*wa2[i+1];
-        ch[i + l1ido] = cr2;
-        ch[i + l1ido + 1] = ci2;
-
-        VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
-        wr3=wa3[i]; wi3=fsign*wa3[i+1];
-        ch[i + 2*l1ido] = cr3;
-        ch[i + 2*l1ido + 1] = ci3;
-
-        VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
-        ch[i + 3*l1ido] = cr4;
-        ch[i + 3*l1ido + 1] = ci4;
+    return;
+  }
+  for (k=0; k < l1ido; k += ido, ch+=ido, cc += 4*ido) {
+    for (i=0; i<ido-1; i+=2*e) {
+      PF_PREFETCH(pf, ch + i, 1);
+      PF_PREFETCH(pf, ch + i + 1*l1ido, 1);
+      PF_PREFETCH(pf, ch + i + 2*l1ido, 1);
+      PF_PREFETCH(pf, ch + i + 3*l1ido, 1);
+      if (e == 1) {
+        passf4_bfly_ps(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, ch + i, l1ido);
+        continue;
+      }
+      passf4_bfly_ps(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, o, 2);
+      passf4_bfly_ps(cc + i + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, fsign, q, 2);
+      for (j = 0; j < 4; ++j) {
+        ch[i + j*l1ido] = o[2*j]; ch[i + j*l1ido + 1] = o[2*j+1];
+        ch[i + j*l1ido + 2] = q[2*j]; ch[i + j*l1ido + 3] = q[2*j+1];
       }
     }
   }
+}
+
+static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                          const float *wa1, const float *wa2, const float *wa3, const float fsign,
+                                          const int pf) {
+  /* isign == -1 for forward transform and +1 for backward transform */
+  if ((pf & PF_LINES) && sizeof(v4sf) == 16 && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0))
+    passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 2);
+  else
+    passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 1);
 }
 
 /*
@@ -418,9 +465,29 @@ static NEVER_INLINE(void) passf4_ps(int ido, int l1, const v4sf * RESTRICT cc, v
 static NEVER_INLINE(void) passf4_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                        const float *wa1, const float *wa2, const float *wa3, float fsign) {
   if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, 1);
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL);
   } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, 1);
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL);
+  }
+}
+#endif
+#if LN_ON
+static NEVER_INLINE(void) passf4_ln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                       const float *wa1, const float *wa2, const float *wa3, float fsign) {
+  if (fsign < 0) {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_LINES);
+  } else {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_LINES);
+  }
+}
+#endif
+#if PF_ON && LN_ON
+static NEVER_INLINE(void) passf4_pfln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                         const float *wa1, const float *wa2, const float *wa3, float fsign) {
+  if (fsign < 0) {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL | PF_LINES);
+  } else {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_LINES);
   }
 }
 #endif
@@ -2452,7 +2519,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
     case 4: {
       int ix2 = idot;
       int ix3 = ix2 + idot;
-      PF_CALL(pf, passf4, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
+      LN_CALL(pf, passf4, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
     } break;
     case 2: {
       passf2_ps(idot, l1, in, out, &wa[0], isign);
@@ -2718,8 +2785,6 @@ static int split_leaf_odd(const int *ifac, int levels) {
 #  define SPLIT_TOP_CHUNK_BYTES 131072 /* of each block */
 #endif
 #define SPLIT_TOP_STACK_BYTES 16384 /* the chunks of all blocks, in place */
-#define SPLIT_ADD_FSIGN(a, b) (fsign < 0 ? VSUB(a, b) : VADD(a, b)) /* VADD_FSIGN */
-#define SPLIT_SUB_FSIGN(a, b) (fsign < 0 ? VADD(a, b) : VSUB(a, b))
 
 /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
    FUNC_CPLX_PREPROCESS (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
@@ -2795,47 +2860,26 @@ static ALWAYS_INLINE(void) split_top_bfly3(const v4sf *x, v4sf *ch, int i, int i
   ch[i+2*ido+1] = di3;
 }
 
-static ALWAYS_INLINE(void) split_top_bfly4(const v4sf *x, v4sf *ch, int i, int ido,
-                                            const float *wa1, const float *wa2, const float *wa3,
-                                            const float fsign, const int pf) {
-  v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
-  float wr1, wi1, wr2, wi2, wr3, wi3;
+/* the radix-4 butterflies of split_top_loop for e elements (x[8s..8s+7]:
+   element s) at i: passf4_bfly_ps; with e = 2 each output stream gets its two
+   elements, a whole 64-byte line with 16-byte vectors, at a time */
+static ALWAYS_INLINE(void) split_top_bfly4(const v4sf *x, v4sf *ch, int i, int ido, const float *wa,
+                                            const float fsign, const int pf, const int e) {
+  v4sf o[8], q[8];
+  int j;
   PF_PREFETCH(pf, ch + i, 1);
   PF_PREFETCH(pf, ch + i + 1*ido, 1);
   PF_PREFETCH(pf, ch + i + 2*ido, 1);
   PF_PREFETCH(pf, ch + i + 3*ido, 1);
-  tr1 = VSUB(x[0], x[4]);
-  tr2 = VADD(x[0], x[4]);
-  ti1 = VSUB(x[1], x[5]);
-  ti2 = VADD(x[1], x[5]);
-  tr4 = VSUB(x[7], x[3]);  /* times fsign below */
-  ti4 = VSUB(x[2], x[6]);
-  tr3 = VADD(x[2], x[6]);
-  ti3 = VADD(x[3], x[7]);
-
-  ch[i] = VADD(tr2, tr3);
-  cr3    = VSUB(tr2, tr3);
-  ch[i + 1] = VADD(ti2, ti3);
-  ci3 = VSUB(ti2, ti3);
-
-  cr2 = SPLIT_ADD_FSIGN(tr1, tr4);
-  cr4 = SPLIT_SUB_FSIGN(tr1, tr4);
-  ci2 = SPLIT_ADD_FSIGN(ti1, ti4);
-  ci4 = SPLIT_SUB_FSIGN(ti1, ti4);
-  wr1=wa1[i]; wi1=fsign*wa1[i+1];
-  VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
-  wr2=wa2[i]; wi2=fsign*wa2[i+1];
-  ch[i + ido] = cr2;
-  ch[i + ido + 1] = ci2;
-
-  VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
-  wr3=wa3[i]; wi3=fsign*wa3[i+1];
-  ch[i + 2*ido] = cr3;
-  ch[i + 2*ido + 1] = ci3;
-
-  VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
-  ch[i + 3*ido] = cr4;
-  ch[i + 3*ido + 1] = ci4;
+  if (e == 1) {
+    passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2*ido + i, fsign, ch + i, ido);
+    return;
+  }
+  passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2*ido + i, fsign, o, 2);
+  passf4_bfly_ps(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2*ido + i + 2, fsign, q, 2);
+  for (j = 0; j < 4; ++j) {
+    ch[i + j*ido] = o[2*j]; ch[i + j*ido + 1] = o[2*j+1]; ch[i + j*ido + 2] = q[2*j]; ch[i + j*ido + 3] = q[2*j+1];
+  }
 }
 
 static ALWAYS_INLINE(void) split_top_bfly5(const v4sf *x, v4sf *ch, int i, int ido,
@@ -2895,10 +2939,11 @@ static ALWAYS_INLINE(void) split_top_bfly5(const v4sf *x, v4sf *ch, int i, int i
   ch[i + 4*ido + 1] = di5;
 }
 
+/* e elements at i (x[2p*s..]: element s); e > 1 only with p == 4 */
 static ALWAYS_INLINE(void) split_top_bfly(const int p, const v4sf *x, v4sf *ch, int i, int ido,
-                                           const float *wa, const float fsign, const int pf) {
+                                           const float *wa, const float fsign, const int pf, const int e) {
   if (p == 3) split_top_bfly3(x, ch, i, ido, wa, wa + ido, fsign, pf);
-  else if (p == 4) split_top_bfly4(x, ch, i, ido, wa, wa + ido, wa + 2*ido, fsign, pf);
+  else if (p == 4) split_top_bfly4(x, ch, i, ido, wa, fsign, pf, e);
   else split_top_bfly5(x, ch, i, ido, wa, wa + ido, wa + 2*ido, wa + 3*ido, fsign);
 }
 
@@ -2908,14 +2953,20 @@ static ALWAYS_INLINE(void) split_top_loop(const int p, const int mode, int M, co
                                            v4sf *ch, const float *wa, const v4sf *e, v4sf *tmp,
                                            size_t chunk, const float fsign, const int pf) {
   const int ido = 2*M;
-  v4sf x[2*5];
-  int i, j;
+  /* elements per step: 2 with PF_LINES, p == 4 and 16-byte vectors, so that
+     each output stream gets a whole 64-byte line at a time (ido = 2M, a
+     multiple of 8: split_top_fused) */
+  const int ne = (pf & PF_LINES) && p == 4 && sizeof(v4sf) == 16 ? 2 : 1;
+  v4sf x[2*5*2];
+  int i, j, s;
   if (mode == SPLIT_TOP_IL) {
-    for (i = 0; i < ido; i += 2) {
-      for (j = 0; j < p; ++j) {
-        UNINTERLEAVE2(in[i + j*ido], in[i + j*ido + 1], x[2*j], x[2*j+1]);
+    for (i = 0; i < ido; i += 2*ne) {
+      for (s = 0; s < ne; ++s) {
+        for (j = 0; j < p; ++j) {
+          UNINTERLEAVE2(in[i + 2*s + j*ido], in[i + 2*s + j*ido + 1], x[2*p*s + 2*j], x[2*p*s + 2*j+1]);
+        }
       }
-      split_top_bfly(p, x, ch, i, ido, wa, fsign, pf);
+      split_top_bfly(p, x, ch, i, ido, wa, fsign, pf, ne);
     }
   } else {
     /* the preprocess of SPLIT_TOP_CHUNK_BYTES of each block into tmp, then
@@ -2932,11 +2983,13 @@ static ALWAYS_INLINE(void) split_top_loop(const int p, const int mode, int M, co
           split_top_pre_group(mode, in, j*Mg + g0 + g, dk, e, tmp + 8*(j*C + g));
         }
       }
-      for (i = 0; i < (int)(8*gn); i += 2) {
-        for (j = 0; j < p; ++j) {
-          x[2*j] = tmp[8*j*C + i]; x[2*j+1] = tmp[8*j*C + i + 1];
+      for (i = 0; i < (int)(8*gn); i += 2*ne) {
+        for (s = 0; s < ne; ++s) {
+          for (j = 0; j < p; ++j) {
+            x[2*p*s + 2*j] = tmp[8*j*C + i + 2*s]; x[2*p*s + 2*j+1] = tmp[8*j*C + i + 2*s + 1];
+          }
         }
-        split_top_bfly(p, x, ch, (int)(8*g0) + i, ido, wa, fsign, pf);
+        split_top_bfly(p, x, ch, (int)(8*g0) + i, ido, wa, fsign, pf, ne);
       }
     }
   }
@@ -2956,24 +3009,26 @@ static NEVER_INLINE(void) split_top_ps(int p, int mode, int M, const v4sf *in, v
                                         int pf) {
   assert(split_top_fused(p, M) && in != ch);
   (void)pf;
-#define SPLIT_TOP_P(P) do { \
-    if (mode == SPLIT_TOP_IL) { \
-      if (PF_ON && (pf & PF_ALL)) split_top_loop(P, SPLIT_TOP_IL, M, in, ch, wa, e, tmp, chunk, -1, 1); \
-      else split_top_loop(P, SPLIT_TOP_IL, M, in, ch, wa, e, tmp, chunk, -1, 0); \
-    } else if (mode == SPLIT_TOP_PRE) { \
-      if (PF_ON && (pf & PF_ALL)) split_top_loop(P, SPLIT_TOP_PRE, M, in, ch, wa, e, tmp, chunk, +1, 1); \
-      else split_top_loop(P, SPLIT_TOP_PRE, M, in, ch, wa, e, tmp, chunk, +1, 0); \
+  /* the loop for the flags pf: only p == 4 has a PF_LINES version */
+#define SPLIT_TOP_PM(P, MODE, FS) do { \
+    if (PF_ON && (pf & PF_ALL)) { \
+      if (LN_ON && P == 4 && (pf & PF_LINES)) split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_ALL | PF_LINES); \
+      else split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_ALL); \
     } else { \
-      if (PF_ON && (pf & PF_ALL)) split_top_loop(P, SPLIT_TOP_RPRE, M, in, ch, wa, e, tmp, chunk, +1, 1); \
-      else split_top_loop(P, SPLIT_TOP_RPRE, M, in, ch, wa, e, tmp, chunk, +1, 0); \
+      if (LN_ON && P == 4 && (pf & PF_LINES)) split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_LINES); \
+      else split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, 0); \
     } } while (0)
+#define SPLIT_TOP_P(P) do { \
+    if (mode == SPLIT_TOP_IL) SPLIT_TOP_PM(P, SPLIT_TOP_IL, -1); \
+    else if (mode == SPLIT_TOP_PRE) SPLIT_TOP_PM(P, SPLIT_TOP_PRE, +1); \
+    else SPLIT_TOP_PM(P, SPLIT_TOP_RPRE, +1); \
+  } while (0)
   if (p == 3) SPLIT_TOP_P(3);
   else if (p == 4) SPLIT_TOP_P(4);
   else SPLIT_TOP_P(5);
 #undef SPLIT_TOP_P
+#undef SPLIT_TOP_PM
 }
-#undef SPLIT_ADD_FSIGN
-#undef SPLIT_SUB_FSIGN
 
 /* split_top_ps in place, for the backward transform: there is no third array
    for the chunks, so the pass reads a copy of x, made in y, with the chunks on
