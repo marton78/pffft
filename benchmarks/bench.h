@@ -158,6 +158,7 @@ typedef struct bench_tuning {
   size_t size, split_max_real, split_max_complex, prefetch_min_real, prefetch_min_complex, radix6_max;
   int variant; /* 0: the best variant the CPU runs, k >= 1: the k-th built in */
   int reserved;
+  size_t whole_lines_min_real, whole_lines_min_complex;
 } bench_tuning;
 
 /* whether a library's tuning, as its default_tuning() reported it, has variant */
@@ -176,6 +177,8 @@ typedef struct bench_tune {
 #define BENCH_TUNE_RADIX6_MAX       8u
 #define BENCH_TUNE_PREFETCH_COMPLEX 16u
 #define BENCH_TUNE_VARIANT          32u
+#define BENCH_TUNE_WHOLE_LINES_REAL 64u
+#define BENCH_TUNE_WHOLE_LINES_COMPLEX 128u
 
 /* the SIMD variant that tune forces: k >= 1, or 0 (none: the default) */
 #define BENCH_TUNE_FORCED_VARIANT(tune) ((tune) && ((tune)->set & BENCH_TUNE_VARIANT) ? (tune)->tuning.variant : 0)
@@ -185,14 +188,14 @@ void bench_tune_apply(const bench_tune *tune, bench_tuning *t);
 
 /* Parses a --tune spec into tune: comma-separated KEY=VALUE, KEY one of
  * split (both kinds), split_real, split_complex, prefetch (both kinds),
- * prefetch_real, prefetch_complex and
- * radix6 (radix6_max), VALUE bytes with an optional suffix k or m (KiB,
+ * prefetch_real, prefetch_complex, whole_lines (both kinds), whole_lines_real,
+ * whole_lines_complex and radix6 (radix6_max), VALUE bytes with an optional suffix k or m (KiB,
  * MiB), or never; or variant, VALUE a variant number (decimal, 0 the default).
  * Returns 0, or -1 with the reason in err. */
 int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errlen);
 
-/* "split_real=...,split_complex=...,prefetch_real=...,prefetch_complex=...,radix6=..." of t, the
- * fields within t->size; values in bytes, or never */
+/* "split_real=...,split_complex=...,prefetch_real=...,prefetch_complex=...,radix6=...,
+ * whole_lines_real=...,whole_lines_complex=..." of t, the fields within t->size; values in bytes, or never */
 void bench_tuning_format(const bench_tuning *t, char *buf, size_t n);
 
 /* The default tuning of a pffft (lib from bench_dl_open(), or NULL for the
