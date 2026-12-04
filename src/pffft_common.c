@@ -379,6 +379,8 @@ void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   t->prefetch_min_real = rule_value(&r->prefetch_min_real, &c);
   t->prefetch_min_complex = rule_value(&r->prefetch_min_complex, &c);
   t->radix6_max = rule_value(&r->radix6_max, &c);
+  t->lines_min_real = rule_value(&r->lines_min_real, &c);
+  t->lines_min_complex = rule_value(&r->lines_min_complex, &c);
   t->variant = 0; /* the best variant this CPU runs: a tuning saved here works on any CPU */
   t->reserved = 0;
 }

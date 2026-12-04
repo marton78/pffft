@@ -863,6 +863,9 @@ static int test_tuning(void)
      --prefetch=all      every pass prefetches (x86): the kernels with the
                          prefetches run at every size
      --prefetch=none     no pass prefetches
+     --lines=all         every pass that can store whole cache lines at a time
+                         does: those kernels run at every size
+     --lines=none        no pass does
      --variant=K         every setup runs the K-th SIMD variant built in, and
                          --test-simd tests its macros; exits 77 (skipped) if
                          this CPU cannot run it */
@@ -895,6 +898,10 @@ int main(int argc, char **argv)
       tuning.prefetch_min_real = tuning.prefetch_min_complex = 0;
     } else if (!strcmp(argv[i], "--prefetch=none")) {
       tuning.prefetch_min_real = tuning.prefetch_min_complex = (size_t)-1;
+    } else if (!strcmp(argv[i], "--lines=all")) {
+      tuning.lines_min_real = tuning.lines_min_complex = 0;
+    } else if (!strcmp(argv[i], "--lines=none")) {
+      tuning.lines_min_real = tuning.lines_min_complex = (size_t)-1;
     } else if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {
       tuning.variant = variant = atoi(argv[i] + 10);
     } else {

@@ -86,6 +86,15 @@ extern "C" {
     /* unused, 0: makes the struct a multiple of 8 bytes on 32-bit targets
        too, as it is on 64-bit ones */
     int reserved;
+    /* the passes of a real transform over arrays of this size or more
+       store each output stream in whole 64-byte cache lines at a time,
+       where they would otherwise fill a line over several steps between
+       stores to other streams: cores that read a line from memory before
+       they write part of it (write-allocate) then skip that read. Without
+       effect in builds without SIMD (SIMD_SZ 1) */
+    size_t lines_min_real;
+    /* the same for complex transforms */
+    size_t lines_min_complex;
   } pffft_tuning_t;
 
   /* simple helper to determine next power of 2
