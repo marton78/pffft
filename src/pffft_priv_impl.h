@@ -174,25 +174,42 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
       integer arithmetic, which cost clang an instruction per prefetch and up
       to 5% on a Core i7-8700B) lets the compiler fold the offset into the
       instruction. */
-#  define PF_PREFETCH(pf, p, dir) do { if (pf) \
+#  define PF_PREFETCH(pf, p, dir) do { if ((pf) & PF_ALL) \
      _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } while (0)
-   /* call the kernel f##_pf_ps, with the prefetches, if pf, else f##_ps */
-#  define PF_CALL(pf, f, args) do { if (pf) f##_pf_ps args; else f##_ps args; } while (0)
+   /* call the kernel f##_pf_ps, with the prefetches, if pf has PF_ALL, else f##_ps */
+#  define PF_CALL(pf, f, args) do { if ((pf) & PF_ALL) f##_pf_ps args; else f##_ps args; } while (0)
 #  define PF_ON 1
 #else
 #  define PF_PREFETCH(pf, p, dir) ((void)(pf))
 #  define PF_CALL(pf, f, args) f##_ps args
 #  define PF_ON 0
 #endif
+/* whole-line stores (PF_LINES, see pf_flags()): built where the vectors are
+   16 or 32 bytes, so that 4 or 2 of them make a 64-byte line */
+#if SIMD_SZ == 4
+#  define LN_ON 1
+#else
+#  define LN_ON 0
+#endif
 /* The passes of a transform whose arrays take `bytes` prefetch, from the
    setup's prefetch threshold pf_min (bytes per array; every pass writes a
    whole array): PF_ALL in every pass from pf_min on, PF_FIRST in the first
-   pass of rfftb1_ps from pf_min/2 on (see there). */
+   pass of rfftb1_ps from pf_min/2 on (see there). From its threshold ln_min
+   on, PF_LINES: the passes that can store whole 64-byte lines at a time
+   do. The flags of a pass are its pf_flags() & PF_PASS. */
 #define PF_ALL   1
 #define PF_FIRST 2
-static int pf_flags(size_t bytes, size_t pf_min) {
-  if (!PF_ON) return 0;
-  return (bytes >= pf_min ? PF_ALL : 0) | (bytes >= pf_min/2 ? PF_FIRST : 0);
+#define PF_LINES 4
+#define PF_PASS  (PF_ALL | PF_LINES)
+/* the thresholds of a setup (prefetch_min_* and whole_lines_min_* of its tuning) */
+typedef struct pf_thresholds {
+  size_t pf_min, ln_min;
+} pf_thresholds;
+static int pf_flags(size_t bytes, pf_thresholds t) {
+  int f = 0;
+  if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
+  if (LN_ON && bytes >= t.ln_min) f |= PF_LINES;
+  return f;
 }
 
 /*
@@ -1998,7 +2015,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
   }
 }
 
-/* pf_mask: pf_flags() of its arrays, of which only PF_ALL counts here */
+/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
 static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
                                       const float *wa, const int *ifac, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
@@ -2006,7 +2023,7 @@ static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *w
   int nf = ifac[1], k1;
   int l2 = n;
   int iw = n-1;
-  const int pf = pf_mask & PF_ALL; /* the same for every pass */
+  const int pf = pf_mask & PF_PASS; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k1 = 1; k1 <= nf; ++k1) {
@@ -2054,11 +2071,11 @@ static NEVER_INLINE(v4sf *) rfftb1_ps(int n, const v4sf *input_readonly, v4sf *w
   int nf = ifac[1];
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_ALL; /* the same for every pass */
+  const int pf = pf_mask & PF_PASS; /* the same for every pass */
   /* the first pass writes a buffer this transform has not touched yet,
      often out of L1: its stores stall without prefetches already from half
      of the prefetch threshold on (f64 real 1920 to 2560 on Xeons: 2 to 9%) */
-  const int pf_first = (pf_mask & PF_FIRST) != 0;
+  const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   (void)pf; (void)pf_first;
   assert(in != out);
 #if PF_ON
@@ -2310,7 +2327,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
   }
 }
 
-/* pf_mask: pf_flags() of its arrays, of which only PF_ALL counts here */
+/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
 static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2, const float *wa,
                        const int *ifac, int isign, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
@@ -2318,7 +2335,7 @@ static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *wor
   int nf = ifac[1], k1;
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_ALL; /* the same for every pass */
+  const int pf = pf_mask & PF_PASS; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k1=2; k1<=nf+1; k1++) {
@@ -2435,26 +2452,26 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
 }
 
 /* The split transforms take levels, the number of split levels left
-   (split_levels(); 0: the blocks' DFTs are not split), and pf_min, the
-   setup's prefetch threshold for the passes (pf_flags()). */
+   (split_levels(); 0: the blocks' DFTs are not split), and thr, the
+   setup's thresholds for the flags of the passes (pf_flags()). */
 
 /* The first pass and the DFTs of the blocks of cfft_split_ps: returns a or b,
    the array that holds the p results, each a block of n/p; b if the blocks'
    DFTs, cfftf1_ps calls, have an even number of passes. levels > 0. */
 static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
-                                  int isign, int levels, size_t pf_min);
+                                  int isign, int levels, pf_thresholds thr);
 
 /* The complex DFT of length n of a, into a or b (the returned one): a if the
    blocks' DFTs have an even number of passes, as cfftf1_ps(n, a, a, b, ...)
    would. ifac and wa as for cfftf1_ps. */
 static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac, int isign,
-                           int levels, size_t pf_min) {
+                           int levels, pf_thresholds thr) {
   v4sf *res;
   int p, M;
-  if (!levels) return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2*(size_t)n*sizeof(v4sf), pf_min));
+  if (!levels) return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2*(size_t)n*sizeof(v4sf), thr));
   p = ifac[2];
   M = n / p;
-  res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, pf_min);
+  res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr);
   if (res == b) { split_interleave(p, M, 2, b, a); return a; }
   split_interleave(p, M, 2, a, b); return b;
 }
@@ -2462,36 +2479,36 @@ static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *
 /* the DFTs of the p blocks of b, the output of the first pass of
    cfft_split_blocks_ps: returns a or b, as that */
 static v4sf *cfft_split_sub_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
-                               int isign, int levels, size_t pf_min) {
+                               int isign, int levels, pf_thresholds thr) {
   int p = ifac[2], M = n / p, j;
   int sub[IFAC_MAX_SIZE];
   v4sf *res = 0;
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = cfft_split_ps(M, b + 2*(size_t)j*M, a + 2*(size_t)j*M, wa + (p - 1)*2*M, sub, isign,
-                        levels - 1, pf_min);
+                        levels - 1, thr);
   }
   /* every block ends in the same array: res is block p-1 of a or b */
   return (res == b + 2*(size_t)(p - 1)*M) ? b : a;
 }
 
 static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
-                                  int isign, int levels, size_t pf_min) {
+                                  int isign, int levels, pf_thresholds thr) {
   cfft_pass_ps(ifac[2], n / ifac[2], 1, a, b, wa, isign,
-               pf_flags(2*(size_t)n*sizeof(v4sf), pf_min) & PF_ALL);
-  return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, pf_min);
+               pf_flags(2*(size_t)n*sizeof(v4sf), thr) & PF_PASS);
+  return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr);
 }
 
 /* The real forward FFT of length n of in, into a or b (the returned one): a if
    the blocks' FFTs have an odd number of passes. in is not written unless it
    is b; it is not a. */
 static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const float *wa,
-                            const int *ifac, int levels, size_t pf_min) {
+                            const int *ifac, int levels, pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   const v4sf *res = 0;
   assert(in != a);
-  pf = pf_flags((size_t)n*sizeof(v4sf), pf_min);
+  pf = pf_flags((size_t)n*sizeof(v4sf), thr);
   if (!levels) return rfftf1_ps(n, in, a, b, wa, ifac, pf);
   p = ifac[2];
   M = n / p;
@@ -2499,27 +2516,27 @@ static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const float
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = rfftf_split_ps(M, a + (size_t)j*M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M,
-                         sub, levels - 1, pf_min);
+                         sub, levels - 1, thr);
   }
-  if (res == b + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, b, a, wa, pf & PF_ALL); return a; }
-  rfftf_pass_ps(p, M, 1, a, b, wa, pf & PF_ALL); return b;
+  if (res == b + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, b, a, wa, pf & PF_PASS); return a; }
+  rfftf_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS); return b;
 }
 
 /* The real backward FFT of length n of a, into a or b (the returned one): a if
    the blocks' FFTs have an even number of passes. */
 static v4sf *rfftb_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac, int levels,
-                            size_t pf_min) {
+                            pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   v4sf *res = 0;
-  pf = pf_flags((size_t)n*sizeof(v4sf), pf_min);
+  pf = pf_flags((size_t)n*sizeof(v4sf), thr);
   if (!levels) return rfftb1_ps(n, a, a, b, wa, ifac, pf);
   p = ifac[2];
   M = n / p;
-  rfftb_pass_ps(p, M, 1, a, b, wa, pf & PF_ALL);
+  rfftb_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS);
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
-    res = rfftb_split_ps(M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, pf_min);
+    res = rfftb_split_ps(M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
   }
   if (res == b + (size_t)(p - 1)*M) { split_interleave(p, M, 1, b, a); return a; }
   split_interleave(p, M, 1, a, b); return b;
@@ -2802,13 +2819,13 @@ static NEVER_INLINE(void) split_top_ps(int p, int mode, int M, const v4sf *in, v
   (void)pf;
 #define SPLIT_TOP_P(P) do { \
     if (mode == SPLIT_TOP_IL) { \
-      if (PF_ON && pf) split_top_loop(P, SPLIT_TOP_IL, M, in, ch, wa, e, tmp, chunk, -1, 1); \
+      if (PF_ON && (pf & PF_ALL)) split_top_loop(P, SPLIT_TOP_IL, M, in, ch, wa, e, tmp, chunk, -1, 1); \
       else split_top_loop(P, SPLIT_TOP_IL, M, in, ch, wa, e, tmp, chunk, -1, 0); \
     } else if (mode == SPLIT_TOP_PRE) { \
-      if (PF_ON && pf) split_top_loop(P, SPLIT_TOP_PRE, M, in, ch, wa, e, tmp, chunk, +1, 1); \
+      if (PF_ON && (pf & PF_ALL)) split_top_loop(P, SPLIT_TOP_PRE, M, in, ch, wa, e, tmp, chunk, +1, 1); \
       else split_top_loop(P, SPLIT_TOP_PRE, M, in, ch, wa, e, tmp, chunk, +1, 0); \
     } else { \
-      if (PF_ON && pf) split_top_loop(P, SPLIT_TOP_RPRE, M, in, ch, wa, e, tmp, chunk, +1, 1); \
+      if (PF_ON && (pf & PF_ALL)) split_top_loop(P, SPLIT_TOP_RPRE, M, in, ch, wa, e, tmp, chunk, +1, 1); \
       else split_top_loop(P, SPLIT_TOP_RPRE, M, in, ch, wa, e, tmp, chunk, +1, 0); \
     } } while (0)
   if (p == 3) SPLIT_TOP_P(3);
@@ -2856,12 +2873,12 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
                      rfft?_split_ps instead of cfftf1_ps / rfft?1_ps */
   int nf_odd;     /* the number of passes (of the blocks if split), odd or even */
   int pf;         /* pf_flags() of the arrays of the transform */
-  size_t pf_min;  /* the prefetch threshold, for the blocks of split transforms */
+  pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
 };
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
-   array): split_max_* for split_levels(), prefetch_min_* for pf_flags(),
-   radix6_max for rffti1_ps. */
+   array): split_max_* for split_levels(), prefetch_min_* and whole_lines_min_*
+   for pf_flags(), radix6_max for rffti1_ps. */
 void pffft_priv_cpu_tuning(pffft_tuning_t *t); /* pffft_common.c */
 
 static void default_tuning(pffft_tuning_t *t) {
@@ -2926,8 +2943,9 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     cffti1_ps(N/SIMD_SZ, s->twiddle, s->ifac);
   }
   array_bytes = 2*(size_t)s->Ncvec*sizeof(v4sf);
-  s->pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
-  s->pf = pf_flags(array_bytes, s->pf_min);
+  s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
+  s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
+  s->pf = pf_flags(array_bytes, s->thr);
   s->split = 0;
   s->nf_odd = s->ifac[1] & 1;
 #if SIMD_SZ == 4 /* the split transforms need SIMD_SZ == 4 (split_cplx_last) */
@@ -2967,6 +2985,8 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
     TUNING_FIELD(prefetch_min_real);
     TUNING_FIELD(prefetch_min_complex);
     TUNING_FIELD(radix6_max);
+    TUNING_FIELD(whole_lines_min_real);
+    TUNING_FIELD(whole_lines_min_complex);
 #undef TUNING_FIELD
   }
   return new_setup(N, transform, &t);
@@ -3645,7 +3665,7 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
       v4sf *a = buff[!ib], *b = buff[ib];
       if (vinput == a) { a = b; b = buff[!ib]; } /* in place: the copy at the end may be needed */
       ib = (rfftf_split_ps(Ncvec*2, vinput, a, b, setup->twiddle, setup->ifac, setup->split,
-                            setup->pf_min) == buff[0] ? 0 : 1);
+                            setup->thr) == buff[0] ? 0 : 1);
       if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
     } else {
@@ -3654,14 +3674,14 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
       int p = setup->ifac[2];
       if (split_top_fused(p, Ncvec/p)) {
         if (vinput == b) { b = a; a = buff[!nf_odd]; } /* in place: the copy at the end is needed */
-        split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & PF_ALL);
-        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, setup->pf_min);
+        split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & PF_PASS);
+        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, setup->thr);
       } else {
         for (k=0; k < Ncvec; ++k) {
           UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], a[k*2], a[k*2+1]);
         }
         res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split,
-                                   setup->pf_min);
+                                   setup->thr);
       }
       split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
                       (v4sf*)setup->e, 0, ordered);
@@ -3676,7 +3696,7 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
       if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       else FUNC_REAL_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       ib = (rfftb_split_ps(Ncvec*2, buff[ib], buff[!ib], setup->twiddle, setup->ifac, setup->split,
-                            setup->pf_min) == buff[0] ? 0 : 1);
+                            setup->thr) == buff[0] ? 0 : 1);
     } else {
       /* the result is where the preprocess writes if nf_odd is 0 */
       v4sf *a = buff[nf_odd], *b = buff[!nf_odd], *res;
@@ -3685,18 +3705,18 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
         int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
         if (vinput != a && vinput != b) {
           split_top_ps(p, mode, Ncvec/p, vinput, b, setup->twiddle, (v4sf*)setup->e, a,
-                       SPLIT_TOP_CHUNK_BYTES, setup->pf & PF_ALL);
+                       SPLIT_TOP_CHUNK_BYTES, setup->pf & PF_PASS);
         } else {
           if (vinput == a) { a = b; b = buff[nf_odd]; } /* b is vinput */
-          split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (v4sf*)setup->e, setup->pf & PF_ALL);
+          split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (v4sf*)setup->e, setup->pf & PF_PASS);
         }
-        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, setup->pf_min);
+        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, setup->thr);
       } else {
         if (vinput == a) { a = b; b = buff[nf_odd]; } /* in place: the copy at the end is needed */
         if (ordered) cplx_reorder_preprocess(Ncvec, vinput, a, (v4sf*)setup->e);
         else FUNC_CPLX_PREPROCESS(Ncvec, vinput, a, (v4sf*)setup->e);
         res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split,
-                                   setup->pf_min);
+                                   setup->thr);
       }
       split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
                       (v4sf*)setup->e, 1, 0);

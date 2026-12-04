@@ -164,9 +164,12 @@ endif()
 # prefetches (x86) start at tens of KiB, and on some CPUs never:
 # --prefetch=all runs the kernels with them at every size, --prefetch=none
 # those without, and both options together the split transforms with them.
+# The whole-line stores start at hundreds of KiB, or never: --whole-lines=all
+# and --whole-lines=none likewise.
 foreach( prec float double )
   if (TARGET test_pffft_${prec})
-    foreach( option split prefetch=all prefetch=none "split;--prefetch=all" )
+    foreach( option split prefetch=all prefetch=none "split;--prefetch=all"
+             whole-lines=all whole-lines=none "split;--whole-lines=all" "prefetch=all;--whole-lines=all" )
       string( REPLACE "=" "_" name "${option}" )
       string( REPLACE ";--" "_" name "${name}" )
       add_test(NAME test_pffft_${prec}_${name}
