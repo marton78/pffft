@@ -161,7 +161,7 @@ Some of the options:
   respective library (default: ON, OFF, OFF)
 * `TARGET_C_ARCH` / `TARGET_CXX_ARCH` to set the target architecture: a
   `-march` value for gcc/clang (e.g. `haswell`, `armv7-a`, `rv64gcv`, or
-  `native`) or an `/arch` value for MSVC (e.g. `AVX2`); clang-cl takes
+  `native`; on PowerPC an `-mcpu` value, e.g. `7400` or `power8`) or an `/arch` value for MSVC (e.g. `AVX2`); clang-cl takes
   either (MSVC's values, e.g. `AVX2` or `armv8.2`, and gcc's, e.g.
   `native`). On 64-bit RISC-V,
   `auto` enables the vector extension if the build machine has it (see

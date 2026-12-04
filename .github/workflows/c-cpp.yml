@@ -547,6 +547,11 @@ jobs:
         fi
         # builds that do not dispatch
         configure build_altivec powerpc-linux-gnu ppc "$COVERED" -DCMAKE_C_FLAGS=-maltivec
+        # a target CPU: -mcpu, as GCC and Clang for PowerPC have no -march
+        configure build_7400 powerpc-linux-gnu ppc "off (TARGET_C_ARCH=7400" -DTARGET_C_ARCH=7400 -DTARGET_CXX_ARCH=7400
+        grep -qF "Detected SIMD backend for PFFFT: float: ALTIVEC" build_7400.log || { echo "::error::build_7400: no AltiVec"; exit 1; }
+        cmake --build build_7400 --parallel
+        bash .github/scripts/check-altivec-code.sh build_7400/libpffft.a some
         configure build_scalar powerpc-linux-gnu ppc "off (PFFFT_USE_SCALAR_VECT=OFF" -DPFFFT_USE_SCALAR_VECT=OFF
         configure build_off powerpc-linux-gnu ppc "off (PFFFT_SIMD_VARIANTS_FILE has no variant)" -DPFFFT_SIMD_VARIANTS_FILE=
         configure build_ppc64le powerpc64le-linux-gnu ppc64le "off (no variants for ppc64le)"
@@ -574,6 +579,10 @@ jobs:
           check build_ppc64 970 ALTIVEC/ppc_altivec 0
           check build_ppc64 power7 ALTIVEC/ppc_altivec 1
         fi
+        # TARGET_C_ARCH=7400: the AltiVec backend without dispatch
+        echo "::group::build_7400 -cpu 7400"
+        QEMU_CPU=7400 ctest --test-dir build_7400 --output-on-failure --parallel 4 || { echo "::error::build_7400: ctest under -cpu 7400"; exit 1; }
+        echo "::endgroup::"
 
   build_cortex_m55_qemu:
     runs-on: ubuntu-26.04
