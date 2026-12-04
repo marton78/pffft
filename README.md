@@ -561,13 +561,14 @@ a build without dispatch has no FMA.
 Note that FMA changes results by up to one ULP, since it rounds once where the
 separate multiply and add round twice.
 
-### Thresholds chosen for the CPU: prefetching, splitting, radix 6
+### Thresholds chosen for the CPU: prefetching, splitting, radix 6, whole-line stores
 
 Some of pffft's choices pay on one CPU and cost on another: whether the
 passes prefetch what they write, from which size long transforms are split
-into blocks that fit the cache, and up to which size real transforms end
-with a radix-6 pass. `pffft_new_setup()` takes them for the CPU it runs on,
-from a table of kinds of CPU,
+into blocks that fit the cache, up to which size real transforms end
+with a radix-6 pass, and from which size the passes store whole cache lines.
+`pffft_new_setup()` takes them for the CPU it runs on, from a table of kinds
+of CPU,
 [src/pffft_tuning.h](src/pffft_tuning.h): on x86 by vendor,
 family and model (`cpuid`), on Arm by the implementer and part number of the
 fastest core (Linux and Android: `/proc/cpuinfo`, Windows: the registry), on
@@ -655,6 +656,26 @@ CPUs. The best size differs a lot, and not with the cache sizes alone: about
 1 MiB on Intel, 8 MiB on AMD Zen and Apple's chips, 256 KiB on a phone's
 Cortex cores; Arm's Neoverse servers split only complex transforms, from
 8 MiB. Splitting needs SIMD.
+
+**Whole-line stores.** Most passes write several output streams, each a vector
+or two at a time between stores to the others, so a 64-byte cache line of a
+stream fills over several steps. Many cores read a line from memory before
+they write part of it (write-allocate), which reads the output once more. From
+`lines_min_real` or `lines_min_complex` bytes on, the radix-4 passes, the
+deinterleave of split real transforms and the reorder of ordered forward
+transforms store each stream a whole line at a time, so that a core can skip
+that read; the results are the same bits. With SSE and NEON's 16-byte vectors
+that takes two elements per step; f64 with AVX or NEON's two-register vectors
+already writes whole lines in most of these places. Against never, real
+transforms from 32 KiB on ran up to 15% faster on Intel's Xeons (f64; f32 up
+to 7%); on a phone's Cortex-A78 cores (MediaTek MT6878), real and f32 complex
+ones from 128 KiB 7 to 13% on average; on a Neoverse N2, real
+and complex ones from 16 and 32 KiB up to 18%; on Apple's cores, real ones
+from 128 KiB up to 5% (f64; f32 up to 3%). On x86, complex transforms take
+them on Intel's Ice Lake Xeons only (with gcc up to 21% faster from 32 KiB;
+with MSVC, whose plain passes are faster, within -1.6 and +3.5%). AMD Zen CPUs
+and the other Neoverse cores never take them: an EPYC 7763 (Zen 3) lost 5 to
+8% with them, a Neoverse V3 up to 18%.
 
 ### ARMv7 (32-bit ARM): prefer clang over gcc
 
