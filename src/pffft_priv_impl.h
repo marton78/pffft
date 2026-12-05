@@ -3779,8 +3779,7 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
     }
   }
 #else
-  if (lines && sizeof(v4sf) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
-  else real_finalize_reorder_loop(dk, in, out, e, o, 1);
+  (void)lines; real_finalize_reorder_loop(dk, in, out, e, o, 1);
 #endif
 }
 
