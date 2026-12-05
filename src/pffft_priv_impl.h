@@ -1551,7 +1551,7 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
     else radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
     return;
   }
-  if (RADIX4_ROWS(ido, l1)) {
+  if (0 && RADIX4_ROWS(ido, l1)) {
     radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
     return;
   }
