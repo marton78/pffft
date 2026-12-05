@@ -5,7 +5,7 @@
     python3 benchmarks/compare_many.py REV [REV ...] [--tune LABEL=SPEC ...] [--sizes LIST]
                                   [--prec LIST] [--xform LIST] [--launches 3] [--trials 2]
                                   [--pads LIST] [--pad-offset LABEL=BYTES] [--events LIST]
-                                  [--target T] [-o FILE]
+                                  [--in-place] [--target T] [-o FILE]
 
 A REV is a git revision, optionally LABEL=REV. Each distinct commit is built once
 as a shared library; a revision given twice is loaded twice (as a copy), which
@@ -23,6 +23,11 @@ variant=K forces SIMD variant K (bench_fft refuses a library that cannot run
 it). The report starts with the variant each revision ran per precision,
 from bench_fft's simd column, and warns if one ran another variant than it
 was forced to, or more than one.
+
+--in-place times each revision in place too, as pffft-ip@LABEL next to
+pffft@LABEL (one array of n and the work array, instead of three and the
+work array): where a speed depends on how much data the transforms keep in
+cache, it moves between the two.
 
 --cmake LABEL="ARGS" builds the library of LABEL with these CMake arguments
 added, e.g. --cmake out="-DPFFFT_DISABLE_PREFETCH=ON"; --cmake "*=ARGS" adds
@@ -108,6 +113,8 @@ def main() -> None:
     ap.add_argument("--pad-offset", action="append", default=[], metavar="LABEL=BYTES",
                     help="with --pads: build LABEL with BYTES more at every pad, named by the pad (repeatable)")
     ap.add_argument("--events", metavar="LIST", help="bench_fft --events: hardware events to count too (Linux)")
+    ap.add_argument("--in-place", action="store_true",
+                    help="time each revision in place too (pffft-ip@LABEL), not with --pads")
     ap.add_argument("--shuffle", action="store_true",
                     help="load the libraries in another order, each from a new copy, in each launch (always with --pads)")
     ap.add_argument("--sizes", default=DEFAULT_SIZES)
@@ -157,6 +164,8 @@ def main() -> None:
         if not args.pads or not sep or label not in bases or not value.isdigit():
             ap.error(f"--pad-offset: expected LABEL=BYTES with LABEL one of {', '.join(bases)}, and --pads; got '{o}'")
         offsets[label] = int(value)
+    if args.in_place and args.pads:
+        ap.error("--in-place and --pads cannot be combined")
     if len(args.revs) * len(pads) > MAX_LIBS:
         ap.error(f"{len(args.revs)} revisions x {len(pads)} pads: bench_fft loads at most {MAX_LIBS} libraries")
     target = targets.make_target(args.target)
@@ -181,6 +190,8 @@ def main() -> None:
     tunes = [f"{b}+{p}={spec}" if p is not None else f"{b}={spec}" for b, spec in tune.items() if spec for p in pads]
     places = layout_report(built, bases, pads, commits) if args.pads else None
     engines = [f"pffft@{label}" for label in libs]
+    if args.in_place:
+        engines += [f"pffft-ip@{label}" for label in libs]
     bench_args = ["--sizes", args.sizes, "--trials", str(args.trials), "--engines", ",".join(engines)]
     for t in tunes:
         bench_args += ["--tune", t]
@@ -205,6 +216,8 @@ def main() -> None:
         meta.update(cmake=" ; ".join(args.cmake))
     if args.pads:
         meta.update(pads=args.pads)
+    if args.in_place:
+        meta.update(in_place="pffft-ip@LABEL: each revision in place too")
     if offsets:
         meta.update(pad_offsets=" ".join(f"{l}={b}" for l, b in offsets.items()))
     if args.pads or args.shuffle:
@@ -239,7 +252,7 @@ def saved_report(path: Path) -> str:
     out += simd_lines(meta, rows, [f"pffft@{l}" for l in labels])
     if not meta.get("pads"):
         present = list(dict.fromkeys(r["engine"] for r in rows))
-        engines = [e for e in (f"pffft@{l}" for l in labels) if e in present]
+        engines = [e for e in (f"{k}@{l}" for k in ("pffft", "pffft-ip") for l in labels) if e in present]
         engines += [e for e in present if e not in engines]
         return "\n".join(out) + "\n" + report(rows, engines)
     bases = list(dict.fromkeys(l.rpartition("+")[0] for l in labels))

@@ -114,7 +114,9 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   builds a label's library with more CMake arguments (`*` for every
   label), e.g. a generic x86 build or `-DPFFFT_DISABLE_PREFETCH=ON`.
   `--pads LIST` compares revisions at matched code layouts (see "Code
-  layout" below).
+  layout" below). `--in-place` times every revision in place too
+  (`pffft-ip@LABEL`), which keeps two arrays live instead of four: where a
+  result depends on how much data stays in cache, it moves between them.
 - **layout.py** shows where the code of a library lies: its functions'
   addresses, `loops LIB`: where the loops start (modulo 64 and 32), and
   `diff A B`: which functions two libraries have different code in, with
@@ -257,6 +259,7 @@ how, and what was found.
 | `pffft-ip` | this tree, `pffft_transform_ordered` in place | f32, f64 | as pffft | one array and the work array, as Ooura's FFT and FFTPACK run; only with `--engines` |
 | `pffft-un` | this tree, `pffft_transform` | f32, f64 | as pffft | the spectrum in pffft's internal order: no reordering; only with `--engines` |
 | `pffft@L` | a pffft shared library, `--lib L=PATH`, `pffft_transform_ordered` | those it has | as pffft | what compare.py measures |
+| `pffft-ip@L` | the same library, in place | those it has | as pffft | one array and the work array; only with `--engines` (compare_many.py `--in-place`) |
 | `fftpack` | `src/fftpack.c` | f32, f64 | any | |
 | `fftw-est`, `fftw-meas` | FFTW 3.3.10 from `FFTW3_ROOT` | f32, f64 | any; `fftw-meas` up to `--fftw-measure-max` (65536) | FFTW_ESTIMATE plans from a cost model, at once, as pffft sets up; FFTW_MEASURE plans by timing candidate algorithms first (about 5 s at n = 262144 on an M2, outside the timing), an advantage no other engine takes |
 | `kissfft` | submodule `kissfft` | f32 | any (real: even) | |
