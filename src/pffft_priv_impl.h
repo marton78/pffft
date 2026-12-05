@@ -1157,11 +1157,7 @@ static NEVER_INLINE(void) radb3_pf_ps(int ido, int l1, const v4sf *RESTRICT cc, 
 #define RADIX4_ROWS_MAX_BYTES 2048
 #endif
 #ifndef RADIX4_ROWS_MIN_BYTES
-#  if defined(__aarch64__) || defined(_M_ARM64)
-#    define RADIX4_ROWS_MIN_BYTES (64 * 1024)
-#  else
-#    define RADIX4_ROWS_MIN_BYTES 0
-#  endif
+#  define RADIX4_ROWS_MIN_BYTES (64 * 1024)
 #endif
 /* whether radf4_loop_ps/radb4_loop_ps take the rows kernel for the pass,
    whose input and output are 4*l1*ido vectors each */
