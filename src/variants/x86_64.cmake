@@ -15,7 +15,7 @@
 #               #include "../pffft.c", or "../pffft_double.c"). A precision
 #               it lacks runs its other variants only.
 #   requires    the CPU features it needs, as the PF_X86_* bits of
-#               src/pf_cpu_features.h joined with |, psABI levels and single
+#               src/cpu_features/x86.h joined with |, psABI levels and single
 #               features alike (PF_X86_V3|PF_X86_AVX512F): the CPU must have
 #               all of them. It must name every feature the flags enable,
 #               those they imply included (-mavx -mfma enables SSE3 to SSE4.2

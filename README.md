@@ -57,7 +57,11 @@ It supports these platforms and SIMD instruction sets:
   (distributions built for RV64GC), a build for Linux that chooses no target
   compiles the scalar code and RVV and runs RVV where the CPU has it: see
   [runtime SIMD dispatch on 64-bit RISC-V](#64-bit-risc-v-runtime-simd-dispatch).
-- **PowerPC**: AltiVec for float; double runs the scalar code.
+- **PowerPC**: AltiVec for float; double runs the scalar code. Where the
+  compiler targets no AltiVec (32-bit PowerPC, Debian's big-endian ppc64), a
+  build for Linux or FreeBSD that chooses no target compiles the scalar code
+  and AltiVec for float and runs AltiVec where the CPU has it: see
+  [runtime SIMD dispatch on PowerPC](#powerpc-runtime-simd-dispatch).
 - **ARM Cortex-M microcontrollers**: scalar code; an experimental, opt-in
   Helium backend for float on Cortex-M55 and Cortex-M85.
 
@@ -149,19 +153,20 @@ Some of the options:
 * `PFFFT_USE_SCALAR_VECT` to emulate 4-wide vectors in scalar code when no SIMD is available (default: ON)
 * `PFFFT_USE_WASM_RELAXED_SIMD` to use WebAssembly Relaxed SIMD multiply-add instructions, which may be fused when supported by the runtime (default: OFF)
 * `PFFFT_USE_HELIUM` to use the experimental ARM Helium (MVE) backend (default: OFF)
-* `PFFFT_SIMD_VARIANTS_FILE`, on x86-64, 32-bit ARM and 64-bit RISC-V
-  without `TARGET_C_ARCH` (PFDSP: `TARGET_CXX_ARCH`): the table of the SIMD
-  variants to compile besides the compiler's baseline, of which each CPU runs
-  the best it has (default: the architecture's, `src/variants/x86_64.cmake`
-  with x86-64-v3, `src/variants/armv7.cmake` with NEON for float,
-  `src/variants/rv64.cmake` with RVV; a relative path
+* `PFFFT_SIMD_VARIANTS_FILE`, on x86-64, 32-bit ARM, 64-bit RISC-V and
+  big-endian PowerPC without `TARGET_C_ARCH` (PFDSP: `TARGET_CXX_ARCH`): the
+  table of the SIMD variants to compile besides the compiler's baseline, of
+  which each CPU runs the best it has (default: the architecture's,
+  `src/variants/x86_64.cmake` with x86-64-v3, `src/variants/armv7.cmake` with
+  NEON for float, `src/variants/rv64.cmake` with RVV,
+  `src/variants/ppc.cmake` with AltiVec for float; a relative path
   is from the source directory; empty: no dispatch; see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch))
 * `INSTALL_PFFFT`, `INSTALL_PFFASTCONV`, `INSTALL_PFDSP` to install the
   respective library (default: ON, OFF, OFF)
 * `TARGET_C_ARCH` / `TARGET_CXX_ARCH` to set the target architecture: a
   `-march` value for gcc/clang (e.g. `haswell`, `armv7-a`, `rv64gcv`, or
-  `native`) or an `/arch` value for MSVC (e.g. `AVX2`); clang-cl takes
+  `native`; on PowerPC an `-mcpu` value, e.g. `7400` or `power8`) or an `/arch` value for MSVC (e.g. `AVX2`); clang-cl takes
   either (MSVC's values, e.g. `AVX2` or `armv8.2`, and gcc's, e.g.
   `native`). On 64-bit RISC-V,
   `auto` enables the vector extension if the build machine has it (see
@@ -354,7 +359,7 @@ the AVX registers; pffft checks once per process.
   are those of GCC and Clang, then of MSVC and clang-cl, then, where they
   differ, of clang-cl; a compiler without flags leaves the variant out. The
   CPU features are the `PF_X86_*` bits of
-  `src/pf_cpu_features.h` joined with `|`, psABI levels and single features
+  `src/cpu_features/x86.h` joined with `|`, psABI levels and single features
   alike (`PF_X86_V3|PF_X86_AVX512F`); the CPU must have all of them. They
   must name every feature the variant's flags enable, those they imply
   included (`-mavx -mfma` enables SSE3 to SSE4.2 and POPCNT too): the
@@ -461,7 +466,7 @@ says so:
 ```
 
 - **The table** is `src/variants/armv7.cmake`, the CPU features the
-  `PF_ARM_*` bits of `src/pf_cpu_features.h` (`PF_ARM_V7`, `PF_ARM_NEON`,
+  `PF_ARM_*` bits of `src/cpu_features/arm32.h` (`PF_ARM_V7`, `PF_ARM_NEON`,
   `PF_ARM_VFPV4`); everything else is as on x86-64 (above).
 - **Which builds dispatch:** those whose compiler targets no NEON with
   VFPv4. Where it targets NEON without VFPv4 (`-mfpu=neon` in
@@ -503,7 +508,7 @@ kernel reports the vector extension 1.0 and lets the process use it
 ```
 
 - **The table** is `src/variants/rv64.cmake`, the CPU features the `PF_RV_*`
-  bits of `src/pf_cpu_features.h` (`PF_RV_GC`, which are M, A, F, D and C,
+  bits of `src/cpu_features/rv64.h` (`PF_RV_GC`, which are M, A, F, D and C,
   and `PF_RV_V`); everything else is as on x86-64 (above).
 - **Which builds dispatch:** those whose compiler targets no V. Toolchains
   for the RVA23 profile (Ubuntu 25.10 and later) enable V already, and builds
@@ -529,6 +534,46 @@ kernel reports the vector extension 1.0 and lets the process use it
 - **Results:** the baseline gives the bits of a default build, RVV those of a
   build with `-march=rv64gcv` (checked under QEMU); between the two, the
   last bits differ for some sizes, as between other backends.
+
+### PowerPC: runtime SIMD dispatch
+
+The compilers for 32-bit PowerPC and Debian's for big-endian 64-bit
+PowerPC (POWER4) target no AltiVec, on which pffft runs float in its scalar
+code (`4xScalar`). A big-endian PowerPC build for Linux or FreeBSD that
+chooses no target compiles float twice, for that baseline and with
+`-maltivec` added to its flags (`ALTIVEC/ppc_altivec`), and
+`pffft_new_setup()` runs AltiVec where the kernel reports it (`AT_HWCAP`,
+once per process): on the PowerPC 7400 and later G4s, the 970 (G5), and
+POWER6 and later. Double has no AltiVec backend: it keeps the scalar code,
+its only variant. `cmake` says so:
+
+```
+-- Runtime SIMD dispatch for PFFFT: float: 4xScalar + ppc_altivec, double: 4xScalar (ppc_altivec: -maltivec)
+```
+
+- **The table** is `src/variants/ppc.cmake`, the CPU feature the
+  `PF_PPC_ALTIVEC` bit of `src/cpu_features/ppc.h`; everything else is as on
+  x86-64 (above).
+- **Which builds dispatch:** those whose compiler targets no AltiVec.
+  Little-endian `ppc64le` has AltiVec always, and compilers whose default CPU
+  has it (Ubuntu's cross compiler for ppc64, which targets POWER7) build the
+  AltiVec backend as before; so does Clang for 64-bit big-endian PowerPC,
+  which enables AltiVec whatever `-mcpu` says. Nor do builds with a
+  `TARGET_C_ARCH`, builds for other systems and builds with
+  `PFFFT_USE_SCALAR_VECT=OFF`. pfdsp has no AltiVec code and does not
+  dispatch.
+- **Alignment:** without VSX, AltiVec loads and stores whole 16-byte blocks:
+  it ignores the low four bits of an address. Buffers must be aligned to 16
+  bytes, as `pffft.h` says (`pffft_aligned_malloc()` and glibc's `malloc()`
+  give that). With less, the AltiVec variant gives wrong
+  results without any error, where the scalar code worked; debug builds
+  assert the alignment.
+- **Speed:** not measured: no PowerPC was at hand. The variant's code is
+  that of a build with `-DCMAKE_C_FLAGS=-maltivec`.
+- **Results:** the baseline gives the bits of a default build, AltiVec those
+  of a build with `-maltivec` (checked under QEMU, 32- and 64-bit); between
+  the two, the last bits differ and the round-trip errors are of the same
+  size, as between other backends.
 
 ### x86: enable FMA
 
@@ -740,15 +785,19 @@ there, which no longer ships a `-static` binary.
 The AltiVec backend (`src/simd/pf_altivec_float.h`) is **float only**: there
 is no AltiVec double-precision backend, so double precision runs the scalar
 code on PowerPC. It works on big- and little-endian targets and doesn't need
-VSX. It is selected when the compiler defines `__ALTIVEC__`, which is the
-default on little-endian `ppc64le`; elsewhere pass e.g.
-`-DCMAKE_C_FLAGS=-maltivec`. GCC and clang warn that `vec_lvsl` is deprecated
-on little-endian; this is harmless: the unaligned-load idiom it is used for
-is correct there.
+VSX (with VSX, as on every `ppc64le`, it loads unaligned data with one
+instruction). It is selected when the compiler defines `__ALTIVEC__`, which is
+the default on little-endian `ppc64le`. On big-endian PowerPC, a build for
+Linux or FreeBSD that chooses no target compiles it besides the scalar code
+and runs it where the CPU has AltiVec ([runtime SIMD
+dispatch](#powerpc-runtime-simd-dispatch)); or choose a CPU with AltiVec,
+e.g. `-DTARGET_C_ARCH=7400` (on PowerPC it gives `-mcpu`), or pass
+`-DCMAKE_C_FLAGS=-maltivec`, for a build that runs only on such CPUs.
 
 To check that the backend is active, look for `float: ALTIVEC` in CMake's
-"Detected SIMD backend" line, and run `test_pffft_float --test-simd` (also
-registered as the `test_simd_float` ctest test).
+"Detected SIMD backend" line (in a build that dispatches, `ppc_altivec` in
+its "Runtime SIMD dispatch" line), and run `test_pffft_float --test-simd`
+(also registered as the `test_simd_float` ctest test).
 
 ### Arm Cortex-M: experimental Helium backend
 
@@ -846,7 +895,7 @@ The main changes on top of the original include:
 * improved benchmarking, see [https://github.com/hayguen/pffft_benchmarks](https://github.com/hayguen/pffft_benchmarks)
 * double support
 * AVX support for double
-* runtime SIMD dispatch on x86-64, 32-bit ARM and 64-bit RISC-V: the compiler's baseline and x86-64-v3, NEON or RVV in one library
+* runtime SIMD dispatch on x86-64, 32-bit ARM, 64-bit RISC-V and big-endian PowerPC: the compiler's baseline and x86-64-v3, NEON, RVV or AltiVec in one library
 * NEON double, a dedicated WASM SIMD, RISC-V RVV, and ARM Helium backends
 * C++ headers (wrapper)
 * additional API helper functions

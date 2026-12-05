@@ -484,6 +484,106 @@ jobs:
         check cortex-a9 NEON/armv7_neon NEON
         check cortex-a9,neon=off,vfp-d32=off 4xScalar scalar
 
+  # Big-endian PowerPC, 32- and 64-bit, under qemu-user: runtime SIMD dispatch
+  # between 4xScalar and AltiVec (float). Debian's cross compilers: its ppc64
+  # gcc targets POWER4, without AltiVec (Ubuntu's targets POWER7, and its C
+  # library needs one). qemu's 970 and POWER5+ clear 32 bytes with dcbz,
+  # where glibc's memset expects 128 (the cache line): every test runs on the
+  # 32-bit CPUs and on the POWER7 (AltiVec, the variant's code without VSX),
+  # the 970 (AltiVec) and the POWER5+ (none) check the choice only.
+  build_ppc_qemu:
+    name: PowerPC dispatch under qemu (${{ matrix.cc }})
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    env:
+      CC_KIND: ${{ matrix.cc }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+    - name: install the PowerPC cross toolchains and qemu
+      run: |
+        apt-get -qq update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake ninja-build qemu-user \
+          binutils-multiarch clang gcc-14-powerpc-linux-gnu g++-14-powerpc-linux-gnu \
+          gcc-14-powerpc64-linux-gnu g++-14-powerpc64-linux-gnu gcc-14-powerpc64le-linux-gnu g++-14-powerpc64le-linux-gnu
+    - name: configure and build
+      run: |
+        set -o pipefail
+        configure() {  # <build dir> <target triple> <CMAKE_SYSTEM_PROCESSOR> <expected text of the report for PFFFT> <cmake options>
+          local cross=(-G Ninja -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=$3 -DCMAKE_FIND_ROOT_PATH=/usr/$2
+                       "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-$3;-L;/usr/$2")
+          if [ "$CC_KIND" = gcc ]; then
+            cross+=(-DCMAKE_C_COMPILER=$2-gcc-14 -DCMAKE_CXX_COMPILER=$2-g++-14)
+          else
+            cross+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+                    -DCMAKE_C_COMPILER_TARGET=$2 -DCMAKE_CXX_COMPILER_TARGET=$2)
+          fi
+          cmake -S . -B "$1" -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            "${cross[@]}" "${@:5}" | tee "$1.log"
+          grep -qF "Runtime SIMD dispatch for PFFFT: $4" "$1.log" || { echo "::error::$1: expected '$4'"; exit 1; }
+          grep -qF "Runtime SIMD dispatch for PFDSP: off (" "$1.log" || { echo "::error::$1: pfdsp dispatches"; exit 1; }
+        }
+        DISPATCH="float: 4xScalar + ppc_altivec, double: 4xScalar (ppc_altivec: -maltivec)"
+        COVERED="off (ppc_altivec: the compiler's flags enable it already)"
+        # 32-bit: no AltiVec in either compiler's default target
+        configure build_ppc powerpc-linux-gnu ppc "$DISPATCH"
+        cmake --build build_ppc --parallel
+        # AltiVec instructions in the variant's object only
+        bash .github/scripts/check-altivec-code.sh build_ppc/libpffft.a none some
+        # 64-bit: Debian's gcc targets POWER4 (no AltiVec), Clang enables
+        # AltiVec for 64-bit big-endian PowerPC whatever -mcpu says
+        if [ "$CC_KIND" = gcc ]; then
+          configure build_ppc64 powerpc64-linux-gnu ppc64 "$DISPATCH"
+          cmake --build build_ppc64 --parallel
+          OBJDUMP=powerpc64-linux-gnu-objdump bash .github/scripts/check-altivec-code.sh build_ppc64/libpffft.a none some
+        else
+          configure build_ppc64 powerpc64-linux-gnu ppc64 "$COVERED"
+        fi
+        # builds that do not dispatch
+        configure build_altivec powerpc-linux-gnu ppc "$COVERED" -DCMAKE_C_FLAGS=-maltivec
+        # a target CPU: -mcpu, as GCC and Clang for PowerPC have no -march
+        configure build_7400 powerpc-linux-gnu ppc "off (TARGET_C_ARCH=7400" -DTARGET_C_ARCH=7400 -DTARGET_CXX_ARCH=7400
+        grep -qF "Detected SIMD backend for PFFFT: float: ALTIVEC" build_7400.log || { echo "::error::build_7400: no AltiVec"; exit 1; }
+        cmake --build build_7400 --parallel
+        bash .github/scripts/check-altivec-code.sh build_7400/libpffft.a some
+        configure build_scalar powerpc-linux-gnu ppc "off (PFFFT_USE_SCALAR_VECT=OFF" -DPFFFT_USE_SCALAR_VECT=OFF
+        configure build_off powerpc-linux-gnu ppc "off (PFFFT_SIMD_VARIANTS_FILE has no variant)" -DPFFFT_SIMD_VARIANTS_FILE=
+        configure build_ppc64le powerpc64le-linux-gnu ppc64le "off (no variants for ppc64le)"
+    - name: the variant each CPU gets, and the tests
+      run: |
+        check() {  # <build dir> <qemu CPU model> <variant expected for float> <run the tests: 1 or 0>
+          local qemu=qemu-ppc root=/usr/powerpc-linux-gnu
+          [ "$1" = build_ppc64 ] && qemu=qemu-ppc64 root=/usr/powerpc64-linux-gnu
+          echo "::group::$1 -cpu $2"
+          QEMU_CPU="$2" $qemu -L $root $1/tests/test_cpu_features \
+            || { echo "::error::test_cpu_features under -cpu $2"; exit 1; }
+          QEMU_CPU="$2" $qemu -L $root $1/tests/test_simd_variants \
+            --expect-count-f32=2 --expect-count-f64=1 --expect-default-f32="$3" --expect-default-f64=4xScalar \
+            || { echo "::error::$1 -cpu $2: wrong variant"; exit 1; }
+          if [ "$4" = 1 ]; then
+            QEMU_CPU="$2" ctest --test-dir $1 --output-on-failure --parallel 4 || { echo "::error::ctest under -cpu $2"; exit 1; }
+          fi
+          echo "::endgroup::"
+        }
+        check build_ppc G3 4xScalar 1
+        check build_ppc 7400 ALTIVEC/ppc_altivec 1
+        check build_ppc e600 ALTIVEC/ppc_altivec 0
+        if [ "$CC_KIND" = gcc ]; then
+          check build_ppc64 power5+ 4xScalar 0
+          check build_ppc64 970 ALTIVEC/ppc_altivec 0
+          check build_ppc64 power7 ALTIVEC/ppc_altivec 1
+        fi
+        # TARGET_C_ARCH=7400: the AltiVec backend without dispatch
+        echo "::group::build_7400 -cpu 7400"
+        QEMU_CPU=7400 ctest --test-dir build_7400 --output-on-failure --parallel 4 || { echo "::error::build_7400: ctest under -cpu 7400"; exit 1; }
+        echo "::endgroup::"
+
   build_cortex_m55_qemu:
     runs-on: ubuntu-26.04
 

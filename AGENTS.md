@@ -158,12 +158,13 @@ is left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out.
   instruction-cache refills: `--events l1i_cache_refill`). See
   docs/code-layout.md.
 
-## Runtime SIMD dispatch (x86-64, 32-bit Arm, 64-bit RISC-V)
+## Runtime SIMD dispatch (x86-64, 32-bit Arm, 64-bit RISC-V, PowerPC)
 
-A build for x86-64, 32-bit Arm or 64-bit RISC-V without `TARGET_C_ARCH`
-compiles the variants of the table `PFFFT_SIMD_VARIANTS_FILE` (default the
-architecture's: `src/variants/x86_64.cmake`, which says what a line holds,
-`src/variants/armv7.cmake` or `src/variants/rv64.cmake`) besides the
+A build for x86-64, 32-bit Arm, 64-bit RISC-V or big-endian PowerPC without
+`TARGET_C_ARCH` compiles the variants of the table `PFFFT_SIMD_VARIANTS_FILE`
+(default the architecture's: `src/variants/x86_64.cmake`, which says what a
+line holds, `src/variants/armv7.cmake`, `src/variants/rv64.cmake` or
+`src/variants/ppc.cmake`) besides the
 compiler's baseline, and runs the best the CPU has: on x86-64 (SSE1, SSE2)
 x86-64-v3 (`SSE1/x86_64_v3`, `AVX/x86_64_v3`); on 32-bit Arm for Linux,
 Android or FreeBSD, where the compiler targets no NEON (4xScalar), NEON for
@@ -172,13 +173,18 @@ VFPv4); on 64-bit RISC-V for Linux or Android, where the compiler targets no
 V (4xScalar; not with GCC before 14 or Clang before 16, which compile the RVV
 backend to scalar code), RVV for both precisions (`RVV/rv64_v`, chosen by
 `riscv_hwprobe`'s V 1.0 and `AT_HWCAP`'s V, which says the process may use
-it; neither alone). A variant
+it; neither alone); on big-endian PowerPC (32- and 64-bit) for Linux or
+FreeBSD, where the compiler targets no AltiVec (4xScalar), AltiVec for float
+only (`ALTIVEC/ppc_altivec`, `-maltivec` added to the baseline's flags; it
+needs 16-byte buffers, where 4xScalar works with less in release builds). A variant
 is a line of the table (id; precisions `f32`, `f64` or `f32,f64`;
-requirements as `PF_X86_*`, `PF_ARM_*` or `PF_RV_*` bits joined with `|`, which must
-name every feature the flags enable; flags) and a one-line source per
+requirements as `PF_X86_*`, `PF_ARM_*`, `PF_RV_*` or `PF_PPC_*` bits joined with `|`, which must
+name every feature the flags enable; flags; the bits, their detection and
+what the compiler's flags enable are in `src/cpu_features/<arch>.h`, which
+`src/pf_cpu_features.h` includes for the architecture built) and a one-line source per
 precision, `src/variants/<id>_f32.c`, `<id>_f64.c`. The variants are
 numbered per precision (`PFFFT_F32_VARIANT_k`, `PFFFT_F64_VARIANT_k`): on
-32-bit Arm double has one.
+32-bit Arm and PowerPC double has one.
 `src/pffft_dispatch.h` explains the rest; README, "x86-64: runtime SIMD
 dispatch". Builds with `TARGET_C_ARCH` (the benchmark tools' local builds use
 `native`), with `-DPFFFT_SIMD_VARIANTS_FILE=` (empty) or for other
@@ -191,6 +197,7 @@ must keep its line count where `__LINE__` reaches code (the asserts of
 tables of an armhf ELF shared library, which lie in front of its code, and
 moves every function. On 64-bit RISC-V likewise only they detect
 (`PF_CPU_FEATURES_RISCV_DETECT`: `riscv_hwprobe` by `ecall`, and
+`getauxval()`), and on PowerPC (`PF_CPU_FEATURES_PPC_DETECT`:
 `getauxval()`), so that every other build keeps its code.
 
 PFDSP dispatches its mixers and carrier generators the same way, by the C++
@@ -239,6 +246,17 @@ the X-macro lists still build the one variant's table
   `-DTARGET_C_ARCH=rv64gcv` against the dispatch build forced to it
   (`bench_fft --accuracy --bits-only --tune B=variant=2` under qemu;
   `accuracy.py` has no qemu target).
+- **PowerPC:** no PowerPC at hand, so no timing; QEMU checks the choice and
+  the tests (CI's PowerPC job; `qemu-ppc -cpu G3` for the baseline, `7400`
+  for AltiVec). Debian's cross compilers: its ppc64 gcc targets POWER4
+  without AltiVec, while Ubuntu's targets POWER7 (no dispatch) and its C
+  library faults on older CPUs. qemu's `970` and `power5+` clear 32 bytes
+  with `dcbz`, where glibc's `memset` expects 128: tests fail there on
+  master too, so run 64-bit tests on `power7` (the variant's code has no
+  VSX). A variant's bits: master with `-DCMAKE_C_FLAGS=-maltivec` against
+  the dispatch build forced to it (`bench_fft --accuracy --bits-only --tune
+  B=variant=2 --prec f32` under qemu). `TARGET_C_ARCH` gives `-mcpu` there
+  (GCC and Clang for PowerPC have no `-march`).
 - **The tests** run once per variant (`--variant=K`, skipped where the CPU cannot
   run it; tests of both precisions run a precision's default where it has
   fewer variants; `test_simd_variants --expect-count-f32=N
@@ -254,7 +272,10 @@ the X-macro lists still build the one variant's table
   qemu-arm with `cortex-a7` (NEON, VFPv4), `cortex-a9` (NEON) and
   `cortex-a9,neon=off,vfp-d32=off` (no NEON; qemu refuses `neon=off` alone),
   the riscv64 jobs with `rv64,v=false` and with V at VLEN 128, 256 and 1024
-  (qemu's plain `rv64` has no V).
+  (qemu's plain `rv64` has no V), the PowerPC job with `G3` (no AltiVec),
+  `7400` and `e600` (32-bit), and `power5+` (no AltiVec), `970` and `power7`
+  (64-bit; tests on `power7` only), and a `TARGET_C_ARCH=7400` build's tests
+  on `7400`.
 - **No weak or COMDAT symbols in pfdsp's variant objects** (x86-64-v3, NEON;
   `check_pfdsp_variant_comdat`): an inline function of C++ or of a header
   that the compiler leaves out of line is such a symbol; compiled with AVX2
