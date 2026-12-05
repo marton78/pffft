@@ -22,7 +22,7 @@
 #endif
 
 /* pffft's SIMD macros, as pffft.c uses them. The 4xScalar backend
- * (PFFFT_SCALVEC_ENABLED) needs ALWAYS_INLINE, which pffft.c defines. */
+ * (PFFFT_SCALVEC_ENABLED) needs ALWAYS_INLINE (pffft_precision_impl.h). */
 #ifndef ALWAYS_INLINE
 #  if defined(_MSC_VER)
 #    define ALWAYS_INLINE(return_type) __forceinline return_type

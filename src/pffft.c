@@ -58,95 +58,25 @@
   - 2011/10/02, version 1: This is the very first release of this file.
 */
 
-/* a SIMD variant above the baseline of a build that dispatches at run time
-   (src/variants/), with MSVC: the C runtime's inline stdio functions,
-   compiled with the variant's flags, could be the copy the linker keeps for
-   every caller */
-#if defined(PFFFT_VARIANT_ID) && defined(_MSC_VER) && !defined(_NO_CRT_STDIO_INLINE)
-#  define _NO_CRT_STDIO_INLINE
-#endif
+/* the copy f32 of pffft (pffft_precision_impl.h) */
 
-#include "pffft.h"
-
-/* detect compiler flavour */
-#if defined(_MSC_VER)
-#  define COMPILER_MSVC
-#elif defined(__GNUC__)
-#  define COMPILER_GCC
-#endif
-
-#include <stdlib.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <math.h>
-#include <assert.h>
-
-#if defined(COMPILER_GCC)
-#  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
-#  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
-#  define RESTRICT __restrict
-/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size */
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
-#elif defined(COMPILER_MSVC)
-#  define ALWAYS_INLINE(return_type) __forceinline return_type
-#  define NEVER_INLINE(return_type) __declspec(noinline) return_type
-#  define RESTRICT __restrict
-/* _alloca aligns to 16 bytes only: AVX vectors (32 bytes) need more, and clang-cl
-   loads them with instructions that fault where they are not aligned */
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ *varname__ = \
-     (type__*)(((uintptr_t)_alloca((size__) * sizeof(type__) + 64) + 63) & ~(uintptr_t)63)
-#endif
-
-
-#ifdef COMPILER_MSVC
-#pragma warning( disable : 4244 4305 4204 4456 )
-#endif
-
-/* 
-   vector support macros: the rest of the code is independant of
-   SSE/Altivec/NEON -- adding support for other platforms with 4-element
-   vectors should be limited to these macros 
-*/
-#include "simd/pf_float.h"
-#ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
-#  define PF_STACK_ARRAY_ALIGN
-#endif
-
-/* the names of this copy's functions (pffft_names.h) */
+/* the prefix of this copy's functions (in a build that dispatches at run
+   time, pffft_precision_impl.h adds the variant's id), and its names that
+   do not take it */
+#define PFFFT_NAME_STEM            pffft_
 #define SETUP_STRUCT               PFFFT_Setup
 #define PFFFT_VARIANT_TABLE_T      pffft_variant_t
 #define FUNC_ALIGNED_MALLOC        pffft_aligned_malloc
 #define FUNC_ALIGNED_FREE          pffft_aligned_free
-#ifdef PFFFT_DISPATCH
-/* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
-   src/variants/<id>_f32.c, compiled with PFFFT_VARIANT_ID=<id>, includes
-   this file; without PFFFT_VARIANT_ID, this file is the baseline */
-#  include "pffft_dispatch.h"
-#  ifdef PFFFT_VARIANT_ID
-#    define PFFFT_VARIANT_NAMED 1
-#    define PFFFT_VARIANT_REQUIRES (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/<arch>.cmake */
-#  else
-#    define PFFFT_VARIANT_ID baseline
-#    define PFFFT_VARIANT_REQUIRES 0u
-#  endif
-#  define PFFFT_PREFIX PF_VCAT3(pffft_, PFFFT_VARIANT_ID, _)
-#else
-#  ifdef PFFFT_VARIANT_ID
-#    error "src/variants/: a build that dispatches at run time defines PFFFT_DISPATCH"
-#  endif
-#  define PFFFT_PREFIX pffft_
+#ifndef PFFFT_DISPATCH
 /* the public pffft_new_setup_tuned() is pffft_common.c's: it checks the SIMD
    variant that the tuning asks for, then calls this */
 #  define FUNC_NEW_SETUP_TUNED     pffft_priv_new_setup_tuned
 #endif
-#include "pffft_names.h"
 
-#ifdef PFFFT_DISPATCH
-#  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
-#else
-#  define PFFFT_SETUP_EXTRA
-#  include "pffft_priv_impl.h"
+#include "pffft_precision_impl.h"
 
+#ifndef PFFFT_DISPATCH
 /* for pffft_common.c: two of the functions above under hidden names (aliases:
    no code). In an ELF shared library its calls to the exported names would
    go through the PLT, whose new entries would move all the code. */

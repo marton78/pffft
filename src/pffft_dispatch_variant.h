@@ -1,6 +1,6 @@
 /* Internal: pffft_priv_impl.h as one SIMD variant of a build that
-   dispatches at run time (pffft_dispatch.h). Included by pffft.c and
-   pffft_double.c in place of pffft_priv_impl.h, after the names
+   dispatches at run time (pffft_dispatch.h). Included by
+   pffft_precision_impl.h in place of pffft_priv_impl.h, after the names
    (pffft_names.h, with the variant's prefix), SETUP_STRUCT,
    PFFFT_VARIANT_TABLE_T and PFFFT_VARIANT_REQUIRES. This copy's functions
    are hidden: pffft_dispatch.c has the public ones. Its setups begin with

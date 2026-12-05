@@ -61,111 +61,26 @@
    Author: Dario Mambro @ https://github.com/unevens/pffft
 */
 
-/* a SIMD variant above the baseline of a build that dispatches at run time
-   (src/variants/), with MSVC: the C runtime's inline stdio functions,
-   compiled with the variant's flags, could be the copy the linker keeps for
-   every caller */
-#if defined(PFFFT_VARIANT_ID) && defined(_MSC_VER) && !defined(_NO_CRT_STDIO_INLINE)
-#  define _NO_CRT_STDIO_INLINE
-#endif
+/* the copy f64 of pffft (pffft_precision_impl.h) */
+#define PFFFT_PRECISION_DOUBLE
 
-#include "pffft_double.h"
-
-/* detect compiler flavour */
-#if defined(_MSC_VER)
-#  define COMPILER_MSVC
-#elif defined(__GNUC__)
-#  define COMPILER_GCC
-#endif
-
-#ifdef COMPILER_MSVC
-#  ifndef _USE_MATH_DEFINES
-#    define _USE_MATH_DEFINES
-#  endif
-#  include <malloc.h>
-#endif
-
-#include <stdlib.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <math.h>
-#include <assert.h>
-
-#if defined(COMPILER_GCC)
-#  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
-#  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
-#  define RESTRICT __restrict
-/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size */
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
-#elif defined(COMPILER_MSVC)
-#  define ALWAYS_INLINE(return_type) __forceinline return_type
-#  define NEVER_INLINE(return_type) __declspec(noinline) return_type
-#  define RESTRICT __restrict
-/* _alloca aligns to 16 bytes only: AVX vectors (32 bytes) need more, and clang-cl
-   loads them with instructions that fault where they are not aligned */
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ *varname__ = \
-     (type__*)(((uintptr_t)_alloca((size__) * sizeof(type__) + 64) + 63) & ~(uintptr_t)63)
-#endif
-
-
-#ifdef COMPILER_MSVC
-#pragma warning( disable : 4244 4305 4204 4456 )
-#endif
-
-/* 
-   vector support macros: the rest of the code is independant of
-   AVX -- adding support for other platforms with 4-element
-   vectors should be limited to these macros 
-*/
-#if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
-/* a variant above the baseline of a build that dispatches at run time: its
-   vectors aligned to 16 bytes, so that it takes the buffers of the SSE2
-   baseline (simd/pf_avx_double.h) */
-#  define PFFFT_AVX_DOUBLE_UNALIGNED 1
-#endif
-#include "simd/pf_double.h"
-#ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
-#  define PF_STACK_ARRAY_ALIGN
-#endif
-
-/* have code comparable with this definition */
-#define float double
-
-/* the names of this copy's functions (pffft_names.h) */
+/* the prefix of this copy's functions (in a build that dispatches at run
+   time, pffft_precision_impl.h adds the variant's id), and its names that
+   do not take it */
+#define PFFFT_NAME_STEM            pffftd_
 #define SETUP_STRUCT               PFFFTD_Setup
 #define PFFFT_VARIANT_TABLE_T      pffftd_variant_t
 #define FUNC_ALIGNED_MALLOC        pffftd_aligned_malloc
 #define FUNC_ALIGNED_FREE          pffftd_aligned_free
-#ifdef PFFFT_DISPATCH
-/* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
-   src/variants/<id>_f64.c, compiled with PFFFT_VARIANT_ID=<id>, includes
-   this file; without PFFFT_VARIANT_ID, this file is the baseline */
-#  include "pffft_dispatch.h"
-#  ifdef PFFFT_VARIANT_ID
-#    define PFFFT_VARIANT_NAMED 1
-#    define PFFFT_VARIANT_REQUIRES (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/<arch>.cmake */
-#  else
-#    define PFFFT_VARIANT_ID baseline
-#    define PFFFT_VARIANT_REQUIRES 0u
-#  endif
-#  define PFFFT_PREFIX PF_VCAT3(pffftd_, PFFFT_VARIANT_ID, _)
-#else
-#  ifdef PFFFT_VARIANT_ID
-#    error "src/variants/: a build that dispatches at run time defines PFFFT_DISPATCH"
-#  endif
-#  define PFFFT_PREFIX pffftd_
+#ifndef PFFFT_DISPATCH
 /* the public pffftd_new_setup_tuned() is pffft_common.c's: it checks the SIMD
    variant that the tuning asks for, then calls this */
 #  define FUNC_NEW_SETUP_TUNED     pffftd_priv_new_setup_tuned
 #endif
-#include "pffft_names.h"
 
-#ifdef PFFFT_DISPATCH
-#  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
-#else
-#  define PFFFT_SETUP_EXTRA
-#  include "pffft_priv_impl.h"
+#include "pffft_precision_impl.h"
 
+#ifndef PFFFT_DISPATCH
 /* for pffft_common.c: two of the functions above under hidden names (aliases:
    no code). In an ELF shared library its calls to the exported names would
    go through the PLT, whose new entries would move all the code. */
