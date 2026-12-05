@@ -3779,8 +3779,36 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
     }
   }
 #else
-  if (lines && sizeof(v4sf) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
-  else real_finalize_reorder_loop(dk, in, out, e, o, 1);
+  (void)lines;
+  {
+  int k;
+  v4sf *fa = out, *fb = out + 4*dk;            /* forward streams */
+  v4sf *ra = out + 4*dk, *rb = out + 8*dk;     /* backward streams, written with *--p */
+  v4sf ga0, ga1, gb0, gb1, h0, h1;
+  INTERLEAVE2(o[0], o[1], fa[0], fa[1]); fa += 2;
+  INTERLEAVE2(o[4], o[5], fb[0], fb[1]); fb += 2;
+  INTERLEAVE2(o[2], o[3], ga0, ga1); *--ra = VSWAPHL(ga0, ga1);
+  INTERLEAVE2(o[6], o[7], gb0, gb1); *--rb = VSWAPHL(gb0, gb1);
+  {
+    v4sf fa0 = ga0, fb0 = gb0; /* the first of each backward stream, for its last vector */
+    for (k=1; k < dk; ++k) {
+      FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
+      INTERLEAVE2(o[0], o[1], fa[0], fa[1]); fa += 2;
+      INTERLEAVE2(o[4], o[5], fb[0], fb[1]); fb += 2;
+      INTERLEAVE2(o[2], o[3], h0, h1);
+      *--ra = VSWAPHL(ga1, h0);
+      *--ra = VSWAPHL(h0, h1);
+      ga1 = h1;
+      INTERLEAVE2(o[6], o[7], h0, h1);
+      *--rb = VSWAPHL(gb1, h0);
+      *--rb = VSWAPHL(h0, h1);
+      gb1 = h1;
+    }
+    *--ra = VSWAPHL(ga1, fa0);
+    *--rb = VSWAPHL(gb1, fb0);
+  }
+  }
+
 #endif
 }
 
