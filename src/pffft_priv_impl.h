@@ -1154,7 +1154,7 @@ static NEVER_INLINE(void) radb3_pf_ps(int ido, int l1, const v4sf *RESTRICT cc, 
   too (up to 11% with gcc on an EPYC 7763 at 64 to 512 points).
 */
 #ifndef RADIX4_ROWS_MAX_BYTES
-#define RADIX4_ROWS_MAX_BYTES 2048
+#define RADIX4_ROWS_MAX_BYTES 0
 #endif
 #ifndef RADIX4_ROWS_MIN_BYTES
 #  if defined(__aarch64__) || defined(_M_ARM64)
