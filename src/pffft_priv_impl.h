@@ -1481,21 +1481,22 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   if (ido < 2) return;
   if (ido == 3) {
     /* Fast path: inner loop executes exactly once with i=2, ic=ido-i=1 */
-    for (k = 0; k < l1ido; k += ido) {
+    for (k = 0; k < l1ido; k += 3) {
       radf4_bfly_ps(cc + 1 + k, l1ido, 2, wa1, wa2, wa3,
-                    ch + 1 + 4*k, ch + 4*k + 1*ido, ch + 1 + 4*k + 2*ido, ch + 4*k + 3*ido);
+                    ch + 1 + 4*k, ch + 4*k + 3, ch + 1 + 4*k + 6, ch + 4*k + 9);
     }
     return;
   }
   if (ido != 2) {
     for (k = 0; k < l1ido; k += ido) {
-      for (i=2; i<ido; i += 2) {
+      const v4sf * RESTRICT pc = cc + 1 + k;
+      for (i=2; i<ido; i += 2, pc += 2) {
         int ic = ido - i;
         PF_PREFETCH(pf, ch + i - 1 + 4*k, 1);
         PF_PREFETCH(pf, ch + i - 1 + 4*k + 2*ido, 1);
         PF_PREFETCH(pf, ch + ic - 1 + 4*k + 1*ido, -1);
         PF_PREFETCH(pf, ch + ic - 1 + 4*k + 3*ido, -1);
-        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, ch + i - 1 + 4*k,
+        radf4_bfly_ps(pc, l1ido, i, wa1, wa2, wa3, ch + i - 1 + 4*k,
                       ch + ic - 1 + 4*k + 1*ido, ch + i - 1 + 4*k + 2*ido, ch + ic - 1 + 4*k + 3*ido);
       }
     }
@@ -1577,8 +1578,8 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   if (ido < 2) return;
   if (ido == 3) {
     /* Fast path: inner loop executes exactly once with i=2, ic=ido-i=1 */
-    for (k = 0; k < l1ido; k += ido) {
-      radb4_bfly_ps(cc - 1 + 4*k, ido, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
+    for (k = 0; k < l1ido; k += 3) {
+      radb4_bfly_ps(cc - 1 + 4*k, 3, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
     }
     return;
   }
