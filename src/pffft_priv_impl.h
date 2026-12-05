@@ -72,6 +72,20 @@
   #define M_SQRT1_2 0.707106781186547524400844362104849039  /* 1/sqrt(2) */
 #endif
 
+/* placement probe: moves the code after it, never runs */
+static volatile int placement_probe_on;
+static NEVER_INLINE(void) placement_probe(volatile float *p) {
+  p[0] = p[0] * 1.5f + p[0];
+  p[1] = p[7] * 1.5f + p[13];
+  p[2] = p[14] * 1.5f + p[26];
+  p[3] = p[21] * 1.5f + p[39];
+  p[4] = p[28] * 1.5f + p[52];
+  p[5] = p[35] * 1.5f + p[4];
+  p[6] = p[42] * 1.5f + p[17];
+  p[7] = p[49] * 1.5f + p[30];
+  p[8] = p[56] * 1.5f + p[43];
+}
+
 
 int FUNC_SIMD_SIZE(void) { return SIMD_SZ; }
 
@@ -3159,6 +3173,7 @@ SETUP_STRUCT *FUNC_NEW_SETUP(int N, pffft_transform_t transform) {
 }
 
 SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
+  if (placement_probe_on) placement_probe((volatile float *)(void *)&placement_probe_on);
   pffft_tuning_t t;
   default_tuning(&t);
   if (tuning) {
