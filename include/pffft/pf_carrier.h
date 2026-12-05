@@ -32,6 +32,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <stdio.h>
 #include <stdint.h>
+#include "pf_cplx.h" /* complexf */
 
 #ifndef PFDSP_EXPORT
   #ifdef PFDSP_STATIC_DEFINE
@@ -53,21 +54,6 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 extern "C" {
 #endif
 
-
-/*
-   _____                      _
-  / ____|                    | |
- | |     ___  _ __ ___  _ __ | | _____  __
- | |    / _ \| '_ ` _ \| '_ \| |/ _ \ \/ /
- | |___| (_) | | | | | | |_) | |  __/>  <
-  \_____\___/|_| |_| |_| .__/|_|\___/_/\_\
-                       | |
-                       |_|
-*/
-
-typedef struct complexf_s { float i; float q; } complexf;
-
-
 /* generation functions */
 PFDSP_EXPORT void generate_dc_f(float* output, int size);
 PFDSP_EXPORT void generate_dc_s16(short* output, int size);
@@ -78,6 +64,9 @@ PFDSP_EXPORT void generate_neg_fs4_s16(short* output, int size);
 
 PFDSP_EXPORT void generate_dc_pos_fs4_s16(short* output, int size);
 PFDSP_EXPORT void generate_dc_neg_fs4_s16(short* output, int size);
+/* m*(pos(n) - i*neg(n)) and m*(1 + pos(n) - i*neg(n)), m = SHRT_MAX/2,
+   pos(n) = exp(i*pi*n/2), neg(n) = exp(-i*pi*n/2): the negative carrier
+   turned by -pi/2, not pos + neg = 2*cos(pi*n/2) */
 PFDSP_EXPORT void generate_pos_neg_fs4_s16(short* output, int size);
 PFDSP_EXPORT void generate_dc_pos_neg_fs4_s16(short* output, int size);
 

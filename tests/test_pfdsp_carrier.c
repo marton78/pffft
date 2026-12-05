@@ -5,11 +5,14 @@
  * (a multiple of 4; any for generate_dc_*). Every SIMD variant must write
  * the bits of every other (pfdsp_test_carrier_same()): no tolerance here.
  *
- * The patterns are what the functions write, which is the sum their names
- * say (a = 127/128 in float, 32767 in int16; m = 32767 / 2 for sums), but
- * for generate_pos_neg_fs4_s16 and generate_dc_pos_neg_fs4_s16: pos + neg
- * fs/4 is 2*m*cos(pi*n/2), real, where these write other values (their
- * comments neither agree with them). They are checked as they are. */
+ * The patterns are what the names say: one component of amplitude a
+ * (127/128 in float, 32767 in int16), or a sum of components of m = 32767 / 2
+ * each, with these exceptions. In generate_pos_neg_fs4_s16 and
+ * generate_dc_pos_neg_fs4_s16 the negative carrier is turned by -pi/2,
+ * m*(pos(n) - i*neg(n)), not pos + neg = 2*m*cos(pi*n/2). At fs/2, where
+ * pos(n) = neg(n) = (-1)^n, generate_pos_neg_fs2_s16 writes that carrier
+ * once, m*(-1)^n, and generate_dc_pos_neg_fs2_s16 adds a turned dc,
+ * m*(i + (-1)^n). */
 #include "pffft/pf_carrier.h"
 #include "pfdsp_dispatch_carrier.h" /* struct pfdsp_carrier_table */
 
@@ -40,8 +43,8 @@ static const short pos_fs4_s16[8] = {A_S, 0, 0, A_S, -A_S, 0, 0, -A_S};
 static const short neg_fs4_s16[8] = {A_S, 0, 0, -A_S, -A_S, 0, 0, A_S};
 static const short dc_pos_fs4_s16[8] = {2 * M, 0, M, M, 0, 0, M, -M};
 static const short dc_neg_fs4_s16[8] = {2 * M, 0, M, -M, 0, 0, M, M};
-static const short pos_neg_fs4_s16[8] = {M, -M, -M, M, -M, M, M, -M};      /* as written */
-static const short dc_pos_neg_fs4_s16[8] = {2 * M, -M, 0, M, 0, M, 2 * M, -M}; /* as written */
+static const short pos_neg_fs4_s16[8] = {M, -M, -M, M, -M, M, M, -M};         /* pos - i*neg */
+static const short dc_pos_neg_fs4_s16[8] = {2 * M, -M, 0, M, 0, M, 2 * M, -M}; /* dc + pos - i*neg */
 static const short pos_neg_fs2_s16[8] = {M, 0, -M, 0, M, 0, -M, 0};
 static const short dc_pos_neg_fs2_s16[8] = {M, M, -M, M, M, M, -M, M}; /* dc = i*m */
 

@@ -37,12 +37,29 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <stdlib.h>
 #include <assert.h>
 
-//they dropped M_PI in C99, so we define it:
-#define PI ((float)3.14159265358979323846)
+//they dropped M_PI in C99, so we define it, in double, where whole turns
+//are taken off a phase (the float PI is off by 8.7e-8, which grows with
+//every turn), and in float:
+#define PI_D 3.14159265358979323846
+#define PI ((float)PI_D)
 
 //apply to pointers:
 #define iof(complexf_input_p,i) (*(((float*)complexf_input_p)+2*(i)))
 #define qof(complexf_input_p,i) (*(((float*)complexf_input_p)+2*(i)+1))
+
+/* The phase p + n*w brought into [-pi, pi], for the next call of a mixer
+   that returns it. In double: n*w is many turns for a long block, and in
+   float its rounding, and that of subtracting a float 2*pi turn by turn,
+   left the phase off by up to about 0.016 after 2048 samples. The turns
+   taken off are of 2*PI_D, not 2*PI: with the float PI, 1.8e-4 after
+   2048 samples near rate 0.5. rint() is one instruction on arm64 and with
+   SSE4.1; at the x86-64 baseline gcc inlines it, Clang calls the C
+   library's. */
+static float next_phase(float p, int n, float w)
+{
+    double a = (double)p + (double)n * (double)w;
+    return (float)(a - rint(a * (1.0 / (2 * PI_D))) * (2 * PI_D));
+}
 
 #define USE_ALIGNED_ADDRESSES  0
 
@@ -268,15 +285,22 @@ float shift_table_cc(complexf* input, complexf* output, int input_size, float ra
 {
     rate*=2;
     //Shifts the complex spectrum. Basically a complex mixer. This version uses a pre-built sine table.
-    float phase=starting_phase;
+    //the quadrant and index below need a phase in [0, 2*PI], as the loop
+    //keeps it: whole turns off the starting phase, in double, which is exact
+    //enough and quick for a large one
+    float phase=(float)(starting_phase-floor(starting_phase/(2*PI_D))*(2*PI_D));
     float phase_increment=rate*PI;
     float cosval, sinval;
     for(int i=0;i<input_size; i++) //@shift_math_cc
     {
         int sin_index, cos_index, temp_index, sin_sign, cos_sign;
-        int quadrant=(int)(phase/(PI/2.0f)); //between 0 and 3
+        //between 0 and 3; 4 at exactly 2*PI, where index 0 gives sin 0, cos 1
+        int quadrant=(int)(phase/(PI/2.0f));
         float vphase=phase-quadrant*(PI/2.0f);
-        sin_index=(int)(vphase/(PI/2.0f))*table_data.table_size;
+        sin_index=(int)(vphase/(PI/2.0f)*table_data.table_size);
+        //rounding at the edge of a quadrant can take vphase just outside [0, PI/2)
+        if(sin_index<0) sin_index=0;
+        if(sin_index>=table_data.table_size) sin_index=table_data.table_size-1;
         cos_index=table_data.table_size-1-sin_index;
         if(quadrant&1) //in quadrant 1 and 3
         {
@@ -349,10 +373,7 @@ float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_
         cos_start = cos_vals_3;
         sin_start = sin_vals_3;
     }
-    starting_phase+=input_size*d->phase_increment;
-    while(starting_phase>PI) starting_phase-=2*PI;
-    while(starting_phase<-PI) starting_phase+=2*PI;
-    return starting_phase;
+    return next_phase(starting_phase, input_size, d->phase_increment);
 }
 
 #undef SADF_L2
@@ -389,10 +410,7 @@ PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_ad
         cos_start = cos_vals_3;
         sin_start = sin_vals_3;
     }
-    starting_phase+=N_cplx*d->phase_increment;
-    while(starting_phase>PI) starting_phase-=2*PI;
-    while(starting_phase<-PI) starting_phase+=2*PI;
-    return starting_phase;
+    return next_phase(starting_phase, N_cplx, d->phase_increment);
 }
 
 #undef SADF_L1
@@ -449,10 +467,7 @@ float shift_unroll_cc(complexf *input, complexf* output, int input_size, shift_u
         cos_val = cos_start * d->dcos[i] - sin_start * d->dsin[i];
         sin_val = sin_start * d->dcos[i] + cos_start * d->dsin[i];
     }
-    starting_phase+=input_size*d->phase_increment;
-    while(starting_phase>PI) starting_phase-=2*PI;
-    while(starting_phase<-PI) starting_phase+=2*PI;
-    return starting_phase;
+    return next_phase(starting_phase, input_size, d->phase_increment);
 }
 
 float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, float starting_phase)
@@ -470,10 +485,7 @@ float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, flo
         cos_val = cos_start * d->dcos[i] - sin_start * d->dsin[i];
         sin_val = sin_start * d->dcos[i] + cos_start * d->dsin[i];
     }
-    starting_phase += size * d->phase_increment;
-    while(starting_phase>PI) starting_phase-=2*PI;
-    while(starting_phase<-PI) starting_phase+=2*PI;
-    return starting_phase;
+    return next_phase(starting_phase, size, d->phase_increment);
 }
 
 
@@ -570,8 +582,8 @@ void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unro
         cos_start = cos_val;
         sin_start = sin_val;
 
-        in_out += PF_SHIFT_LIMITED_UNROLL_SIZE;
-        N_cplx -= PF_SHIFT_LIMITED_UNROLL_SIZE;
+        in_out += N;
+        N_cplx -= N;
     }
     // "phase_state := starts"
     d->complex_phase.i = cos_start;

@@ -18,8 +18,7 @@
    their public names.
 
    The tables are defined in pfdsp_dispatch_mixer.h and
-   pfdsp_dispatch_carrier.h, which no file includes both of: pf_mixer.h and
-   pf_carrier.h each define struct complexf_s (GitHub issue #152). Here
+   pfdsp_dispatch_carrier.h, with the public header of their group. Here
    they are incomplete types, enough to point at them.
 
    C as well as C++: test_pfdsp runs every variant through these tables. */
