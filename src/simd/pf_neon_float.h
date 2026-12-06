@@ -69,6 +69,32 @@ typedef union v4sf_union {
 #  define LD_PS1(p) vld1q_dup_f32(&(p))
 #  define VLOAD_UNALIGNED(ptr)  vld1q_f32((const float*)(ptr))
 #  define VLOAD_ALIGNED(ptr)    vld1q_f32((const float*)(ptr))
+#  define VSTORE_UNALIGNED(ptr, v) vst1q_f32((float*)(ptr), v)
+/* AArch64; clang's ARM64EC defines __ARM_NEON and _M_ARM64EC, not __aarch64__ */
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+#  define VDIV(a,b) vdivq_f32(a,b)
+#  define VSQRT(a) vsqrtq_f32(a)
+#else
+/* 32-bit Arm has no vector division or square root, only estimates of the
+   reciprocal (vrecpeq_f32) and of the reciprocal square root (vrsqrteq_f32)
+   of about 8 bits. Two Newton steps each give nearly float precision (one
+   step, as sse2neon's _mm_div_ps, about 16 bits). VSQRT needs x > 0: at 0
+   the estimate is infinite and the result NaN. */
+static ALWAYS_INLINE(v4sf) pf_neon32_div(v4sf a, v4sf b) {
+  float32x4_t r = vrecpeq_f32(b);
+  r = vmulq_f32(r, vrecpsq_f32(b, r));
+  r = vmulq_f32(r, vrecpsq_f32(b, r));
+  return vmulq_f32(a, r);
+}
+static ALWAYS_INLINE(v4sf) pf_neon32_sqrt(v4sf x) {
+  float32x4_t e = vrsqrteq_f32(x);
+  e = vmulq_f32(e, vrsqrtsq_f32(vmulq_f32(x, e), e));
+  e = vmulq_f32(e, vrsqrtsq_f32(vmulq_f32(x, e), e));
+  return vmulq_f32(x, e);
+}
+#  define VDIV(a,b) pf_neon32_div(a,b)
+#  define VSQRT(a) pf_neon32_sqrt(a)
+#endif
 #  define INTERLEAVE2(in1, in2, out1, out2) { float32x4x2_t tmp__ = vzipq_f32(in1,in2); out1=tmp__.val[0]; out2=tmp__.val[1]; }
 #  define UNINTERLEAVE2(in1, in2, out1, out2) { float32x4x2_t tmp__ = vuzpq_f32(in1,in2); out1=tmp__.val[0]; out2=tmp__.val[1]; }
 /* ARMv7: use inline asm (vtrn+vswp) which is faster than intrinsics.

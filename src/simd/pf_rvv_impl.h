@@ -43,6 +43,7 @@
     PF_RVV_LANE_ALIGN  the alignment of a vector: that of one lane
     PF_RVV_ALIGN_MASK  PF_RVV_BYTES - 1, for VALIGNED()
     PF_RVV_ZERO        the zero literal
+    PF_RVV_SQRT        the square root of a lane (a GCC/Clang builtin)
 */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__riscv_vector)
 typedef PF_RVV_SCALAR   v4sf __attribute__((vector_size(PF_RVV_BYTES), aligned(PF_RVV_LANE_ALIGN)));
@@ -92,6 +93,15 @@ typedef union v4sf_union {
 #  define LD_PS1(p)     PF_RVV_VEC4(v4sf, (p), (p), (p), (p))
 #  define VLOAD_UNALIGNED(ptr)  (*(const v4sf *)(ptr))
 #  define VLOAD_ALIGNED(ptr)    (*(const v4sf *)(ptr))
+#  define VSTORE_UNALIGNED(ptr, v)  (*(v4sf *)(ptr) = (v))
+#  define VDIV(a,b)     ((a) / (b))
+/* no operator for the square root: lane by lane */
+static ALWAYS_INLINE(v4sf) pf_rvv_sqrt(v4sf a) {
+  a[0] = PF_RVV_SQRT(a[0]); a[1] = PF_RVV_SQRT(a[1]);
+  a[2] = PF_RVV_SQRT(a[2]); a[3] = PF_RVV_SQRT(a[3]);
+  return a;
+}
+#  define VSQRT(a)      pf_rvv_sqrt(a)
 
 /* INTERLEAVE2: {a0,a1,a2,a3},{b0,b1,b2,b3} -> {a0,b0,a1,b1},{a2,b2,a3,b3} */
 #  define INTERLEAVE2(in1, in2, out1, out2) do {                        \

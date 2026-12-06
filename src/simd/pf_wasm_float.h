@@ -67,6 +67,9 @@ typedef union v4sf_union {
 #  define LD_PS1(p) wasm_f32x4_splat(p)
 #  define VLOAD_UNALIGNED(ptr)  wasm_v128_load((const float*)(ptr))
 #  define VLOAD_ALIGNED(ptr)    wasm_v128_load((const float*)(ptr))
+#  define VSTORE_UNALIGNED(ptr, v) wasm_v128_store((float*)(ptr), v)
+#  define VDIV(a,b) wasm_f32x4_div(a,b)
+#  define VSQRT(a) wasm_f32x4_sqrt(a)
 
 #  define INTERLEAVE2(in1, in2, out1, out2) {              \
     v128_t t1__ = wasm_i32x4_shuffle(in1, in2, 0, 4, 1, 5); \

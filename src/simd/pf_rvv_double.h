@@ -50,6 +50,7 @@
 #  define PF_RVV_LANE_ALIGN  8
 #  define PF_RVV_ALIGN_MASK  0x1F
 #  define PF_RVV_ZERO        0.0
+#  define PF_RVV_SQRT        __builtin_sqrt
 #  include "pf_rvv_impl.h"
 #endif
 
