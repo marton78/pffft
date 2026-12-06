@@ -437,7 +437,8 @@ the AVX registers; pffft checks once per process.
   `pfdsp_default_variant()` (`pfdsp.h`) names the variant this CPU runs, and
   `pfdsp_variant_name(k)` the k-th built in (1 the baseline; NULL past
   the last); a build without dispatch has one, named for its target
-  (`x86-64`, `x86-64-v3`, `x86`, `NEON` or `scalar`); on 32-bit ARM the
+  (`x86-64`, `x86-64-v3`, `x86`, `NEON`, `AltiVec`, `RVV`, `WASM-SIMD`,
+  `Helium` or `scalar`); on 32-bit ARM the
   variants are `scalar` and `NEON` (below). A variant cannot be
   forced. The carrier generators give the same bits in every variant. The
   mixers' results can differ between CPUs beyond the last bit, as x86-64-v3
@@ -516,7 +517,8 @@ kernel reports the vector extension 1.0 and lets the process use it
   before 14 and Clang before 16 compile the RVV backend to scalar code (see
   below): with them the build does not dispatch. Nor do builds for other
   systems (no `riscv_hwprobe`) and builds with `PFFFT_USE_SCALAR_VECT=OFF`.
-  pfdsp has no vector code for RISC-V and does not dispatch.
+  pfdsp does not dispatch: its `_sse_` mixers use RVV where the compiler's
+  flags enable V.
 - **The vector length:** `-march=rv64gcv` assumes no more than V's minimum
   VLEN of 128 bits, so the variant runs on every CPU with V (tested under
   QEMU with VLEN 128, 256 and 1024). A table line with a `zvlNNNb` would not
@@ -560,8 +562,8 @@ its only variant. `cmake` says so:
   AltiVec backend as before; so does Clang for 64-bit big-endian PowerPC,
   which enables AltiVec whatever `-mcpu` says. Nor do builds with a
   `TARGET_C_ARCH`, builds for other systems and builds with
-  `PFFFT_USE_SCALAR_VECT=OFF`. pfdsp has no AltiVec code and does not
-  dispatch.
+  `PFFFT_USE_SCALAR_VECT=OFF`. pfdsp does not dispatch: its `_sse_` mixers
+  use AltiVec where the compiler's flags enable it.
 - **Alignment:** without VSX, AltiVec loads and stores whole 16-byte blocks:
   it ignores the low four bits of an address. Buffers must be aligned to 16
   bytes, as `pffft.h` says (`pffft_aligned_malloc()` and glibc's `malloc()`
