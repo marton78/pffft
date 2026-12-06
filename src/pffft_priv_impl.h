@@ -4109,6 +4109,30 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
   assert(buff[ib] == voutput);
 }
 
+/* one step of the loop of the three convolutions below: two complex
+   vectors of a and b, from vector K on, multiplied, and each product x, for
+   vector j of ab, passed to STORE(j, x): ZCONV_ACCUMULATE (ab += x*scaling),
+   ZCONV_SCALE (ab = x*scaling) or ZCONV_PLAIN (ab = x). It uses the
+   caller's va, vb, vab and vscal by name. A macro for the reason and with
+   the rules given above PASSF3_BFLY: one always-inline function for the
+   three loops made a loop longer on MSVC (for x64 and arm64) whichever
+   loop it took, since the loops count in different ways (the indices 2*i
+   or k). */
+#define ZCONV_STEP(K, ar, ai, br, bi, STORE)                                   \
+  ar = va[K+0]; ai = va[K+1];                                                  \
+  br = vb[K+0]; bi = vb[K+1];                                                  \
+  VCPLXMUL(ar, ai, br, bi);                                                    \
+  STORE(K+0, ar);                                                              \
+  STORE(K+1, ai);                                                              \
+  ar = va[K+2]; ai = va[K+3];                                                  \
+  br = vb[K+2]; bi = vb[K+3];                                                  \
+  VCPLXMUL(ar, ai, br, bi);                                                    \
+  STORE(K+2, ar);                                                              \
+  STORE(K+3, ai)
+#define ZCONV_ACCUMULATE(j, x) vab[j] = VMADD(x, vscal, vab[j])
+#define ZCONV_SCALE(j, x) vab[j] = VMUL(x, vscal)
+#define ZCONV_PLAIN(j, x) vab[j] = x
+
 void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const float *a, const float *b, float *ab, float scaling) {
   int Ncvec = s->Ncvec;
   const v4sf *va = (const v4sf*)a;
@@ -4129,16 +4153,7 @@ void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const float *a, const floa
 
   for (i=0; i < Ncvec; i += 2) {
     v4sf ar, ai, br, bi;
-    ar = va[2*i+0]; ai = va[2*i+1];
-    br = vb[2*i+0]; bi = vb[2*i+1];
-    VCPLXMUL(ar, ai, br, bi);
-    vab[2*i+0] = VMADD(ar, vscal, vab[2*i+0]);
-    vab[2*i+1] = VMADD(ai, vscal, vab[2*i+1]);
-    ar = va[2*i+2]; ai = va[2*i+3];
-    br = vb[2*i+2]; bi = vb[2*i+3];
-    VCPLXMUL(ar, ai, br, bi);
-    vab[2*i+2] = VMADD(ar, vscal, vab[2*i+2]);
-    vab[2*i+3] = VMADD(ai, vscal, vab[2*i+3]);
+    ZCONV_STEP(2*i, ar, ai, br, bi, ZCONV_ACCUMULATE);
   }
   if (s->transform == PFFFT_REAL) {
     ((v4sf_union*)vab)[0].f[0] = abr0 + ar0*br0*scaling;
@@ -4163,16 +4178,7 @@ void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const float *a, const float *b,
 
   for (k=0; k < NcvecMulTwo; k += 4) {
     v4sf var, vai, vbr, vbi;
-    var = va[k+0]; vai = va[k+1];
-    vbr = vb[k+0]; vbi = vb[k+1];
-    VCPLXMUL(var, vai, vbr, vbi);
-    vab[k+0] = VMUL(var, vscal);
-    vab[k+1] = VMUL(vai, vscal);
-    var = va[k+2]; vai = va[k+3];
-    vbr = vb[k+2]; vbi = vb[k+3];
-    VCPLXMUL(var, vai, vbr, vbi);
-    vab[k+2] = VMUL(var, vscal);
-    vab[k+3] = VMUL(vai, vscal);
+    ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_SCALE);
   }
 
   if (s->transform == PFFFT_REAL) {
@@ -4198,16 +4204,7 @@ void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const float *a, const float *b, float
 
   for (k=0; k < NcvecMulTwo; k += 4) {
     v4sf var, vai, vbr, vbi;
-    var = va[k+0]; vai = va[k+1];
-    vbr = vb[k+0]; vbi = vb[k+1];
-    VCPLXMUL(var, vai, vbr, vbi);
-    vab[k+0] = var;
-    vab[k+1] = vai;
-    var = va[k+2]; vai = va[k+3];
-    vbr = vb[k+2]; vbi = vb[k+3];
-    VCPLXMUL(var, vai, vbr, vbi);
-    vab[k+2] = var;
-    vab[k+3] = vai;
+    ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_PLAIN);
   }
 
   if (s->transform == PFFFT_REAL) {
@@ -4216,6 +4213,11 @@ void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const float *a, const float *b, float
   }
 }
 
+
+#undef ZCONV_STEP
+#undef ZCONV_ACCUMULATE
+#undef ZCONV_SCALE
+#undef ZCONV_PLAIN
 
 int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *s, const float *in, float *out, float scaling) {
   int j, nv = s->Ncvec * 2;  /* number of simd vectors: alternating real/imag vector pairs */
