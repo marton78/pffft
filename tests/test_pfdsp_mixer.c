@@ -33,6 +33,10 @@
  * addfast and unroll pairs compute the phase they return for the next call
  * with the same expression, outside the loop: that must be the same.
  *
+ * The _sse_ loops load and store unaligned, so they also run, in two
+ * calls, on a buffer 8 bytes off a 16-byte boundary: the bits of the
+ * aligned buffer.
+ *
  * The limited unroll and _sse_ loops renormalise their phasor every 128
  * samples. Without that they would barely drift at these lengths, so they
  * also start once from a phasor of modulus 1.01: from sample 128 on they
@@ -54,8 +58,10 @@
  * Length rules (from the loops): the addfast loops do n/4 blocks of 4 and
  * the recursive oscillators n/8 blocks of 8, ignoring the rest; the _sse_
  * loops count down by 4 to exactly 0 and hang otherwise; the limited
- * unroll loops need a multiple of 4. The _sse_ functions are assert(0)
- * stubs where have_sse_shift_mixer_impl() is 0. */
+ * unroll loops need a multiple of 4. The _sse_ functions use pffft's SIMD
+ * macros (four-lane scalar code where there is no SIMD), so
+ * have_sse_shift_mixer_impl() is 1 in every build; the checks still ask
+ * it. */
 
 /* The header declares have_sse_shift_mixer_impl() without a prototype, as
  * C++ code does; recent clang warns about that in C under -pedantic. */
@@ -72,6 +78,7 @@
 #include "test_pfdsp.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -159,6 +166,21 @@ typedef struct mixer_info {
  *   shift_recursive_osc_sse_inp_c       2.10e-4   2.59e-4   1.5e-3
  *   shift_recursive_osc_update_rate     9.47e-5   9.47e-5   4e-4
  *   shift_recursive_osc_sse_update_rate 1.09e-4   1.69e-4   8e-4
+ *
+ * The _sse_ loops with pffft's other SIMD backends, under QEMU or Node.js:
+ * 32-bit Arm NEON (gcc 13, clang 18; also the four-lane scalar code),
+ * AltiVec with and without VSX (gcc 14; clang 19 without), RVV (gcc 14 and
+ * 15), WebAssembly with and without relaxed SIMD (Emscripten), Helium (gcc
+ * arm-none-eabi): their errors are those above, except the modulus of the
+ * limited unroll loops where the division and square root are estimates
+ * refined by Newton steps: 32-bit Arm NEON 1.96e-7 (1.88e-7 with VFPv4 or
+ * ARMv8), AltiVec without VSX 2.00e-7. With GCC, the four-lane scalar
+ * code's _sse_ loops never fuse (see pf_mixer.cpp): the modulus of the
+ * limited unroll loops is then 1.78e-7, as with Clang where the target
+ * has no FMA. Where it has FMA, the recursive oscillator's errors with
+ * GCC stay close to the fused column (2.09e-4, 1.11e-4 after an update
+ * of the rate), as its update of the rate, which sets its state and
+ * constants, still fuses.
  *
  * (*) measured in two builds only, Apple clang 21 on arm64 and under Rosetta
  * at x86-64; as for shift_math_cc,
@@ -444,17 +466,20 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
   complexf *in = (complexf *)malloc(MAX_LEN * sizeof(complexf));
   complexf *ones = (complexf *)malloc(MAX_LEN * sizeof(complexf));
   complexf *tmp = (complexf *)malloc(MAX_LEN * sizeof(complexf));
+  complexf *unal_buf = (complexf *)malloc((MAX_LEN + 1) * sizeof(complexf));
   complexf *out = (complexf *)malloc((size_t)M_COUNT * MAX_LEN * sizeof(complexf));
   double *ref = (double *)malloc(2 * MAX_LEN * sizeof(double));
+  /* 8 bytes off a 16-byte boundary (malloc aligns to 8 at least) */
+  complexf *unal = unal_buf && ((uintptr_t)unal_buf & 15) == 0 ? unal_buf + 1 : unal_buf;
   double err[M_COUNT], err2[M_COUNT], err_renorm[M_COUNT], err_modulus[M_COUNT], rec_change = 0.0, rec_sse_change = 0.0;
   double err_small_table = 0.0;
   double err_ret = 0.0;
   float ret[M_COUNT];
-  int split_ok[M_COUNT], pairs_ok[2] = {1, 1}, ret_ok[2] = {1, 1}, gen_ok = 1;
+  int split_ok[M_COUNT], unal_ok[M_COUNT], pairs_ok[2] = {1, 1}, ret_ok[2] = {1, 1}, gen_ok = 1;
   int failures = 0, nomem = 0;
   uint32_t seed = 1;
 
-  if (!in || !ones || !tmp || !out || !ref) {
+  if (!in || !ones || !tmp || !unal_buf || !out || !ref) {
     nomem = 1;
     goto done;
   }
@@ -469,6 +494,7 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
     err[id] = err2[id] = err_renorm[id] = err_modulus[id] = 0.0;
     ret[id] = 0.0f;
     split_ok[id] = 1;
+    unal_ok[id] = 1;
   }
 
   for (int li = 0; li < COUNT(lengths); li++) {
@@ -492,6 +518,14 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
               run(f, id, rate, phase, in, tmp, n, split, 1.0f, &ret[id])) {
             nomem = 1;
             goto done;
+          }
+          /* the _sse_ loops on an unaligned buffer: the bits of an aligned one */
+          if (m->sse) {
+            if (run(f, id, rate, phase, in, unal, n, split, 1.0f, NULL)) {
+              nomem = 1;
+              goto done;
+            }
+            if (!same_bits(tmp, unal, n)) unal_ok[id] = 0;
           }
           err[id] = pfdsp_test_max(err[id], max_error(o, ref, n));
           if (id == M_ADDFAST || id == M_ADDFAST_INP || id == M_UNROLL || id == M_UNROLL_INP)
@@ -589,6 +623,12 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
     snprintf(what, sizeof what, "%s: two calls == one", mixers[id].name);
     failures += pfdsp_test_check(variant, what, split_ok[id]);
   }
+  for (int id = 0; id < M_COUNT; id++) {
+    char what[96];
+    if (!mixers[id].sse || !have_sse) continue;
+    snprintf(what, sizeof what, "%s: unaligned buffer == aligned", mixers[id].name);
+    failures += pfdsp_test_check(variant, what, unal_ok[id]);
+  }
   failures += pfdsp_test_check(variant, "shift_addfast_cc, _inp_c: same returned phase", ret_ok[0]);
   failures += pfdsp_test_check(variant, "shift_unroll_cc, _inp_c: same returned phase", ret_ok[1]);
   failures += pfdsp_test_check(variant, "shift_unroll_cc == shift_unroll_inp_c", pairs_ok[0]);
@@ -599,6 +639,7 @@ done:
   free(in);
   free(ones);
   free(tmp);
+  free(unal_buf);
   free(out);
   free(ref);
   return nomem ? -1 : failures;

@@ -599,6 +599,10 @@ function(target_set_c_arch_flags target)
 endfunction()
 
 function(target_set_cxx_arch_flags target)
+    # pfdsp's mixers take the SIMD backends of src/simd/ as pffft does
+    if (PFFFT_USE_HELIUM)
+        target_compile_definitions(${target} PRIVATE PFFFT_ENABLE_HELIUM=1)
+    endif()
     # WebAssembly SIMD (Emscripten or WASI-SDK / plain clang)
     if (PFFFT_TARGET_IS_WASM)
         target_compile_options(${target} PRIVATE "-msimd128")

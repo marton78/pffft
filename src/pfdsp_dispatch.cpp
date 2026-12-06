@@ -134,9 +134,20 @@ const char *pfdsp_default_variant(void) { return pfdsp_variants[pfdsp_best() - 1
 #  endif
 #elif defined(__i386__) || defined(_M_IX86)
 #  define PFDSP_BUILD_NAME "x86"
-#elif defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC) || \
-    defined(__ARM_NEON)
+/* the SIMD backends of the mixers (simd/pf_float.h), on the conditions of
+   their headers. MSVC (cl) for ARM64EC defines neither __ARM_NEON nor
+   _M_ARM64: the mixers take the four-lane scalar code there. */
+#elif defined(__ARM_NEON) || defined(_M_ARM64)
 #  define PFDSP_BUILD_NAME "NEON"
+#elif (defined(__ppc__) || defined(__ppc64__) || defined(__powerpc__) || defined(__powerpc64__)) && \
+    (defined(__VEC__) || defined(__ALTIVEC__))
+#  define PFDSP_BUILD_NAME "AltiVec"
+#elif defined(__riscv_vector)
+#  define PFDSP_BUILD_NAME "RVV"
+#elif defined(__wasm_simd128__)
+#  define PFDSP_BUILD_NAME "WASM-SIMD"
+#elif defined(PFFFT_ENABLE_HELIUM) && defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 2)
+#  define PFDSP_BUILD_NAME "Helium"
 #else
 #  define PFDSP_BUILD_NAME "scalar"
 #endif
