@@ -252,6 +252,52 @@ static NEVER_INLINE(void) passf2_ps(int ido, int l1, const v4sf * RESTRICT cc, v
 }
 
 /*
+  Butterfly macros. Where two loops compute the same butterfly (a pass
+  kernel and the fused split top pass, or the row kernel and the plain
+  loop of a real pass), they share it through a macro (the ones named
+  ..._BFLY). Each expands to exactly the statements its callers had
+  before, so every compiler gets the same program. An always-inline
+  function with the same body (taking element addresses, or pointer and
+  stride as passf4_bfly_ps does) changed the callers' code on almost
+  every compiler: longer inner loops and new spills. With MSVC for x64
+  and AVX2, for example, the inner loops of passf3_ps got 6 to 9 stack
+  accesses per step where they had none.
+
+  The rules for these macros: they work on the caller's locals by name
+  (the temporaries, the constants taur, taui, fsign ...), as VADD_FSIGN
+  does. They evaluate their operands more than once and do not put them
+  in parentheses, so pass array elements and variables, nothing with side
+  effects or operators of low precedence. Each is a sequence of
+  statements: use it as a whole statement inside braces, and one that
+  declares variables at most once per block.
+*/
+
+/* the radix-3 butterfly of passf3_loop_ps and split_top_bfly3 for one
+   element: input j is (cjr, cji), the twiddles w1[k], w1[k+1] and w2[k],
+   w2[k+1] (re, im), output j goes to (djr, dji) */
+#define PASSF3_BFLY(c0r, c0i, c1r, c1i, c2r, c2i, w1, w2, k,                   \
+                    d0r, d0i, d1r, d1i, d2r, d2i)                              \
+  tr2 = VADD(c1r, c2r);                                                        \
+  cr2 = SVMADD(taur, tr2, c0r);                                                \
+  d0r = VADD(c0r, tr2);                                                        \
+  ti2 = VADD(c1i, c2i);                                                        \
+  ci2 = SVMADD(taur, ti2, c0i);                                                \
+  d0i = VADD(c0i, ti2);                                                        \
+  cr3 = SVMUL(taui, VSUB(c1r, c2r));                                           \
+  ci3 = SVMUL(taui, VSUB(c1i, c2i));                                           \
+  dr2 = VSUB(cr2, ci3);                                                        \
+  dr3 = VADD(cr2, ci3);                                                        \
+  di2 = VADD(ci2, cr3);                                                        \
+  di3 = VSUB(ci2, cr3);                                                        \
+  wr1=w1[k]; wi1=fsign*w1[k+1]; wr2=w2[k]; wi2=fsign*w2[k+1];                  \
+  VCPLXMUL(dr2, di2, LD_PS1(wr1), LD_PS1(wi1));                                \
+  d1r = dr2;                                                                   \
+  d1i = di2;                                                                   \
+  VCPLXMUL(dr3, di3, LD_PS1(wr2), LD_PS1(wi2));                                \
+  d2r = dr3;                                                                   \
+  d2i = di3
+
+/*
   passf3 and passb3 has been merged here, fsign = -1 for passf3, +1 for passb3
 
   The radix-3/5 twiddle constants are written as full-precision double literals
@@ -278,25 +324,8 @@ static ALWAYS_INLINE(void) passf3_loop_ps(int ido, int l1, const v4sf * RESTRICT
       PF_PREFETCH(pf, ch + i, 1);
       PF_PREFETCH(pf, ch + i + l1ido, 1);
       PF_PREFETCH(pf, ch + i + 2*l1ido, 1);
-      tr2 = VADD(cc[i+ido], cc[i+2*ido]);
-      cr2 = SVMADD(taur, tr2, cc[i]);
-      ch[i]    = VADD(cc[i], tr2);
-      ti2 = VADD(cc[i+ido+1], cc[i+2*ido+1]);
-      ci2 = SVMADD(taur, ti2, cc[i    +1]);
-      ch[i+1]  = VADD(cc[i+1], ti2);
-      cr3 = SVMUL(taui, VSUB(cc[i+ido], cc[i+2*ido]));
-      ci3 = SVMUL(taui, VSUB(cc[i+ido+1], cc[i+2*ido+1]));
-      dr2 = VSUB(cr2, ci3);
-      dr3 = VADD(cr2, ci3);
-      di2 = VADD(ci2, cr3);
-      di3 = VSUB(ci2, cr3);
-      wr1=wa1[i]; wi1=fsign*wa1[i+1]; wr2=wa2[i]; wi2=fsign*wa2[i+1];
-      VCPLXMUL(dr2, di2, LD_PS1(wr1), LD_PS1(wi1));
-      ch[i+l1ido] = dr2;
-      ch[i+l1ido + 1] = di2;
-      VCPLXMUL(dr3, di3, LD_PS1(wr2), LD_PS1(wi2));
-      ch[i+2*l1ido] = dr3;
-      ch[i+2*l1ido+1] = di3;
+      PASSF3_BFLY(cc[i], cc[i+1], cc[i+ido], cc[i+ido+1], cc[i+2*ido], cc[i+2*ido+1], wa1, wa2, i,
+                  ch[i], ch[i+1], ch[i+l1ido], ch[i+l1ido+1], ch[i+2*l1ido], ch[i+2*l1ido+1]);
     }
   }
 }
@@ -2781,10 +2810,11 @@ static int split_leaf_odd(const int *ifac, int levels) {
   (SPLIT_TOP_IL), or the FUNC_CPLX_PREPROCESS (SPLIT_TOP_PRE) or
   cplx_reorder_preprocess (SPLIT_TOP_RPRE) of the backward one. That saves
   a sweep over the array, which out of cache made 4 to 7% of a transform.
-  The butterflies are copies of those of passf3/4/5_loop_ps with l1 == 1,
-  for the same results bit for bit, rather than a load option of those
-  loops: that cost double-precision complex transforms in cache up to 3.4%
-  on an M2.
+  The butterflies are those of passf3/4/5_loop_ps with l1 == 1, for the
+  same results bit for bit (passf4_bfly_ps, PASSF3_BFLY; radix 5 is a
+  copy), in a loop of its own rather than a load option of those loops:
+  that cost double-precision complex transforms in cache up to 3.4% on an
+  M2.
 
   The p inputs of element m of the pass are elements m + j*M (block j) of
   what the sweep writes. The preprocess makes 4 elements, 4G to 4G+3, from
@@ -2857,25 +2887,8 @@ static ALWAYS_INLINE(void) split_top_bfly3(const v4sf *x, v4sf *ch, int i, int i
   PF_PREFETCH(pf, ch + i, 1);
   PF_PREFETCH(pf, ch + i + ido, 1);
   PF_PREFETCH(pf, ch + i + 2*ido, 1);
-  tr2 = VADD(x[2], x[4]);
-  cr2 = SVMADD(taur, tr2, x[0]);
-  ch[i]    = VADD(x[0], tr2);
-  ti2 = VADD(x[3], x[5]);
-  ci2 = SVMADD(taur, ti2, x[1]);
-  ch[i+1]  = VADD(x[1], ti2);
-  cr3 = SVMUL(taui, VSUB(x[2], x[4]));
-  ci3 = SVMUL(taui, VSUB(x[3], x[5]));
-  dr2 = VSUB(cr2, ci3);
-  dr3 = VADD(cr2, ci3);
-  di2 = VADD(ci2, cr3);
-  di3 = VSUB(ci2, cr3);
-  wr1=wa1[i]; wi1=fsign*wa1[i+1]; wr2=wa2[i]; wi2=fsign*wa2[i+1];
-  VCPLXMUL(dr2, di2, LD_PS1(wr1), LD_PS1(wi1));
-  ch[i+ido] = dr2;
-  ch[i+ido + 1] = di2;
-  VCPLXMUL(dr3, di3, LD_PS1(wr2), LD_PS1(wi2));
-  ch[i+2*ido] = dr3;
-  ch[i+2*ido+1] = di3;
+  PASSF3_BFLY(x[0], x[1], x[2], x[3], x[4], x[5], wa1, wa2, i,
+              ch[i], ch[i+1], ch[i+ido], ch[i+ido+1], ch[i+2*ido], ch[i+2*ido+1]);
 }
 
 /* the radix-4 butterflies of split_top_loop for e elements (x[8s..8s+7]:
@@ -3080,6 +3093,7 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 
 #endif /* SIMD_SZ == 4 */
 
+#undef PASSF3_BFLY
 #undef PF_PREFETCH
 #undef PF_CALL
 #undef PF_ON
