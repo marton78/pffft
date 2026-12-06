@@ -255,13 +255,13 @@ static NEVER_INLINE(void) passf2_ps(int ido, int l1, const v4sf * RESTRICT cc, v
   Butterfly macros. Where two loops compute the same butterfly (a pass
   kernel and the fused split top pass, or the row kernel and the plain
   loop of a real pass), they share it through a macro (the ones named
-  ..._BFLY). Each expands to exactly the statements its callers had
-  before, so every compiler gets the same program. An always-inline
-  function with the same body (taking element addresses, or pointer and
-  stride as passf4_bfly_ps does) changed the callers' code on almost
-  every compiler: longer inner loops and new spills. With MSVC for x64
-  and AVX2, for example, the inner loops of passf3_ps got 6 to 9 stack
-  accesses per step where they had none.
+  ..._BFLY, and the radix-4 edge ones). Each expands to exactly the
+  statements its callers had before, so every compiler gets the same
+  program. An always-inline function with the same body (taking element
+  addresses, or pointer and stride as passf4_bfly_ps does) changed the
+  callers' code on almost every compiler: longer inner loops and new
+  spills. With MSVC for x64 and AVX2, for example, the inner loops of
+  passf3_ps got 6 to 9 stack accesses per step where they had none.
 
   The rules for these macros: they work on the caller's locals by name
   (the temporaries, the constants taur, taui, fsign ...), as VADD_FSIGN
@@ -1267,6 +1267,39 @@ static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, in
   d1[1] = VSUB(tr4, ti3);
 }
 
+/* the radf4 butterfly of element i = 0 of a row (radf4_rows_ps and the
+   plain loop of radf4_loop_ps): c0..c3 are cc(0) of input blocks 0..3;
+   o0 and o2 get ch(0) of output blocks 0 and 2, o1 and o3 ch(ido-1) of
+   blocks 1 and 3. It declares a0..a3, tr1 and tr2 in the caller's block. */
+#define RADF4_FIRST(c0, c1, c2, c3, o0, o1, o2, o3)                            \
+  v4sf a0 = c0, a1 = c1;                                                       \
+  v4sf a2 = c2, a3 = c3;                                                       \
+  v4sf tr1 = VADD(a1, a3);                                                     \
+  v4sf tr2 = VADD(a0, a2);                                                     \
+  o1 = VSUB(a0, a2);                                                           \
+  o2 = VSUB(a3, a1);                                                           \
+  o0 = VADD(tr1, tr2);                                                         \
+  o3 = VSUB(tr2, tr1)
+
+/* the radb4 butterfly of element i = 0 of a row (radb4_rows_ps and the
+   plain loop of radb4_loop_ps): a_ and c_ are cc(0) of input blocks 0
+   and 2, b_ and d_ cc(ido-1) of blocks 3 and 1; o0..o3 get ch(0) of output
+   blocks 0..3. It declares a, b, c and d in the caller's block, uses its
+   constant two and sets its tr1..tr4 (radb4_loop_ps declares them for the
+   whole function, and moving them into the loop changed its code with
+   MSVC). */
+#define RADB4_FIRST(a_, b_, c_, d_, o0, o1, o2, o3)                            \
+  v4sf a = a_, b = b_;                                                         \
+  v4sf c = c_, d = d_;                                                         \
+  tr3 = SVMUL(two, d);                                                         \
+  tr2 = VADD(a, b);                                                            \
+  tr1 = VSUB(a, b);                                                            \
+  tr4 = SVMUL(two, c);                                                         \
+  o0 = VADD(tr2, tr3);                                                         \
+  o2 = VSUB(tr2, tr3);                                                         \
+  o1 = VSUB(tr1, tr4);                                                         \
+  o3 = VADD(tr1, tr4)
+
 /* radf4 for an even ido, row by row. Output block j of row k is
    s_j = ch + 4*k + j*ido; s_0 and s_2 fill from the front, s_1 and s_3
    (at ic = ido - i) from the back.
@@ -1288,14 +1321,7 @@ static ALWAYS_INLINE(void) radf4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
     v4sf o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
     {
       /* i = 0: s0[0], s2[0], s1[ido-1], s3[ido-1] */
-      v4sf a0 = cc[k], a1 = cc[k + l1ido];
-      v4sf a2 = cc[k + 2*l1ido], a3 = cc[k + 3*l1ido];
-      v4sf tr1 = VADD(a1, a3);
-      v4sf tr2 = VADD(a0, a2);
-      x1 = VSUB(a0, a2);
-      x2 = VSUB(a3, a1);
-      x0 = VADD(tr1, tr2);
-      x3 = VSUB(tr2, tr1);
+      RADF4_FIRST(cc[k], cc[k + l1ido], cc[k + 2*l1ido], cc[k + 3*l1ido], x0, x1, x2, x3);
     }
     if (vpl == 4) {
       /* the lines s0[i-2 .. i+1], s2[i-2 .. i+1], s1[ic-2 .. ic+1], s3[ic-2 .. ic+1]
@@ -1418,16 +1444,8 @@ static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
     v4sf o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
     {
       /* i = 0 */
-      v4sf a = cc[4*k], b = cc[4*k + 4*ido-1];
-      v4sf c = cc[4*k + 2*ido], d = cc[4*k + 2*ido-1];
-      v4sf tr3 = SVMUL(two, d);
-      v4sf tr2 = VADD(a, b);
-      v4sf tr1 = VSUB(a, b);
-      v4sf tr4 = SVMUL(two, c);
-      x0 = VADD(tr2, tr3);
-      x2 = VSUB(tr2, tr3);
-      x1 = VSUB(tr1, tr4);
-      x3 = VADD(tr1, tr4);
+      v4sf tr1, tr2, tr3, tr4;
+      RADB4_FIRST(cc[4*k], cc[4*k + 4*ido-1], cc[4*k + 2*ido], cc[4*k + 2*ido-1], x0, x1, x2, x3);
     }
     if (vpl == 4) {
       for (i = 2; i < ido - 2; i += 4) {
@@ -1532,14 +1550,8 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
     v4sf * RESTRICT ch_ = ch;
     while (cc < cc_end) {
       /* this loop represents between 25% and 40% of total radf4_ps cost ! */
-      v4sf a0 = cc[0], a1 = cc[l1ido];
-      v4sf a2 = cc[2*l1ido], a3 = cc[3*l1ido];
-      v4sf tr1 = VADD(a1, a3);
-      v4sf tr2 = VADD(a0, a2);
-      ch[2*ido-1] = VSUB(a0, a2);
-      ch[2*ido  ] = VSUB(a3, a1);
-      ch[0      ] = VADD(tr1, tr2);
-      ch[4*ido-1] = VSUB(tr2, tr1);
+      RADF4_FIRST(cc[0], cc[l1ido], cc[2*l1ido], cc[3*l1ido],
+                  ch[0], ch[2*ido-1], ch[2*ido], ch[4*ido-1]);
       cc += ido; ch += 4*ido;
     }
     cc = cc_; ch = ch_;
@@ -1631,17 +1643,8 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
     const v4sf *RESTRICT cc_ = cc, * RESTRICT ch_end = ch + l1ido;
     v4sf *ch_ = ch;
     while (ch < ch_end) {
-      v4sf a = cc[0], b = cc[4*ido-1];
-      v4sf c = cc[2*ido], d = cc[2*ido-1];
-      tr3 = SVMUL(two,d);
-      tr2 = VADD(a,b);
-      tr1 = VSUB(a,b);
-      tr4 = SVMUL(two,c);
-      ch[0*l1ido] = VADD(tr2, tr3);
-      ch[2*l1ido] = VSUB(tr2, tr3);
-      ch[1*l1ido] = VSUB(tr1, tr4);
-      ch[3*l1ido] = VADD(tr1, tr4);
-
+      RADB4_FIRST(cc[0], cc[4*ido-1], cc[2*ido], cc[2*ido-1],
+                  ch[0*l1ido], ch[1*l1ido], ch[2*l1ido], ch[3*l1ido]);
       cc += 4*ido; ch += ido;
     }
     cc = cc_; ch = ch_;
@@ -3079,6 +3082,8 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 #undef PASSF5_BFLY
 #undef RADF3_BFLY
 #undef RADB3_BFLY
+#undef RADF4_FIRST
+#undef RADB4_FIRST
 #undef PF_PREFETCH
 #undef PF_CALL
 #undef PF_ON
