@@ -698,9 +698,9 @@ the other. This divide and conquer approach makes transforms of 2^20 points
 and more up to 27% faster on ARM (the most on an Android phone and on Apple's
 chips, hardly at all on Arm's Neoverse servers), and 20-39% faster on Intel
 CPUs. The best size differs a lot, and not with the cache sizes alone: about
-1 MiB on Intel, 8 MiB on AMD Zen and Apple's chips, 256 KiB on a phone's
-Cortex cores; Arm's Neoverse servers split only complex transforms, from
-8 MiB. Splitting needs SIMD.
+1 MiB on Intel, 8 MiB on Apple's chips and on AMD Zen (10 MiB for real
+transforms), 256 KiB on a phone's Cortex cores; Arm's Neoverse servers split
+only complex transforms, from 8 MiB. Splitting needs SIMD.
 
 **Whole-line stores.** Most passes write several output streams, each a vector
 or two at a time between stores to the others, so a 64-byte cache line of a
