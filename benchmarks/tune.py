@@ -15,7 +15,10 @@ the same code side by side in one process:
   prefetch  prefetch_min_real and prefetch_min_complex (x86 only): 8 to 64 KiB
             and never, at 1024 to 262144;
   radix6    radix6_max: never (0) to 64 KiB, at the real lengths with a
-            factor 3 from 1536 to 98304.
+            factor 3 from 1536 to 98304;
+  whole_lines
+            whole_lines_min_real and whole_lines_min_complex: 32 KiB to 16 MiB
+            and never, at 8192 to 4194304.
 
 Per threshold, kind (real, complex) and precision it prints the speed of each
 value against the default this CPU gets now (geometric mean over the lengths,
@@ -60,6 +63,7 @@ KIB, MIB = 1 << 10, 1 << 20
 SPLIT_VALUES = [128 * KIB, 256 * KIB, 512 * KIB, MIB, 2 * MIB, 4 * MIB, 8 * MIB, 16 * MIB, NEVER]
 PREFETCH_VALUES = [8 * KIB, 12 * KIB, 16 * KIB, 24 * KIB, 32 * KIB, 48 * KIB, 64 * KIB, NEVER]
 RADIX6_VALUES = [0, 8 * KIB, 16 * KIB, 32 * KIB, 64 * KIB]
+WHOLE_LINES_VALUES = [32 * KIB, 64 * KIB, 128 * KIB, 256 * KIB, 512 * KIB, MIB, 4 * MIB, 16 * MIB, NEVER]
 
 
 def lengths(lo: int, hi: int, odd=(1, 3, 5, 9, 15)) -> list:
@@ -97,7 +101,7 @@ def c_value(v: int) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("rev", nargs="?", default=".", help="git revision, or . for the working tree (default)")
-    ap.add_argument("--only", default="split,prefetch,radix6", help="thresholds to sweep (default: all)")
+    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines", help="thresholds to sweep (default: all)")
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
     ap.add_argument("--launches", type=int, default=2)
     ap.add_argument("--trials", type=int, default=2)
@@ -112,7 +116,7 @@ def main() -> None:
         args.launches = args.trials = 1
     knobs = [k.strip() for k in args.only.split(",") if k.strip()]
     for k in knobs:
-        if k not in ("split", "prefetch", "radix6"):
+        if k not in ("split", "prefetch", "radix6", "whole_lines"):
             ap.error(f"--only: unknown threshold '{k}'")
 
     target = targets.make_target(args.target)
@@ -141,6 +145,9 @@ def main() -> None:
             sweep = dict(keys=("prefetch_real", "prefetch_complex"), values=PREFETCH_VALUES,
                          sizes=lengths(1024, 262144),
                          xforms="real,cplx")
+        elif knob == "whole_lines":
+            sweep = dict(keys=("whole_lines_real", "whole_lines_complex"), values=WHOLE_LINES_VALUES,
+                         sizes=lengths(8192, 4194304), xforms="real,cplx")
         else:
             sweep = dict(keys=("radix6",), values=RADIX6_VALUES, sizes=lengths(1536, 98304, odd=(3, 9, 15)),
                          xforms="real")
@@ -208,7 +215,8 @@ def default_value(meta, knob, xform) -> int | None:
     """The default this CPU gets now, from the CSV header's "tuning default"."""
     text = meta.get("tuning default", "")
     kind = "real" if xform == "real" else "complex"
-    key = {"split": f"split_{kind}", "prefetch": f"prefetch_{kind}", "radix6": "radix6"}[knob]
+    key = {"split": f"split_{kind}", "prefetch": f"prefetch_{kind}", "radix6": "radix6",
+           "whole_lines": f"whole_lines_{kind}"}[knob]
     m = re.search(rf"\b{key}=(\w+)", text)
     if not m:
         return None
@@ -282,7 +290,7 @@ def print_row(meta, best) -> None:
     dflt = {}
     keys = (("split_real", "split", "real"), ("split_complex", "split", "cplx"),
             ("prefetch_real", "prefetch", "real"), ("prefetch_complex", "prefetch", "cplx"),
-            ("radix6", "radix6", "real"))
+            ("radix6", "radix6", "real"), ("whole_lines_real", "whole_lines", "real"), ("whole_lines_complex", "whole_lines", "cplx"))
     for key, knob, xform in keys:
         v = best.get(knob, {}).get(xform)
         dflt[key] = v if v is not None else default_value(meta, knob, xform)

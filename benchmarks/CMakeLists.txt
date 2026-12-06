@@ -202,6 +202,12 @@ if (PFFFT_USE_TYPE_FLOAT AND PFFFT_USE_TYPE_DOUBLE)
   foreach (obj split_depth_f32 split_depth_f64)
     target_include_directories(${obj} PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft ${PFFFT_SOURCE_DIR}/src)
     target_compile_definitions(${obj} PRIVATE PFFFT_STATIC_DEFINE)
+    # the library's SIMD choice: else they compile the default one (SSE2 on
+    # x86-64) in every build, which with MSVC is the slowest to compile
+    target_set_c_arch_flags(${obj})
+    if (NOT PFFFT_USE_SIMD)
+      target_compile_definitions(${obj} PRIVATE PFFFT_SIMD_DISABLE=1)
+    endif()
   endforeach()
   add_executable(split_depth split_depth.c ${PFFFT_SOURCE_DIR}/src/pffft_common.c
                  $<TARGET_OBJECTS:split_depth_f32> $<TARGET_OBJECTS:split_depth_f64>)

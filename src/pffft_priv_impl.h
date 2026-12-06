@@ -174,25 +174,52 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
       integer arithmetic, which cost clang an instruction per prefetch and up
       to 5% on a Core i7-8700B) lets the compiler fold the offset into the
       instruction. */
-#  define PF_PREFETCH(pf, p, dir) do { if (pf) \
+#  define PF_PREFETCH(pf, p, dir) do { if ((pf) & PF_ALL) \
      _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } while (0)
-   /* call the kernel f##_pf_ps, with the prefetches, if pf, else f##_ps */
-#  define PF_CALL(pf, f, args) do { if (pf) f##_pf_ps args; else f##_ps args; } while (0)
+   /* call the kernel f##_pf_ps, with the prefetches, if pf has PF_ALL, else f##_ps */
+#  define PF_CALL(pf, f, args) do { if ((pf) & PF_ALL) f##_pf_ps args; else f##_ps args; } while (0)
 #  define PF_ON 1
 #else
 #  define PF_PREFETCH(pf, p, dir) ((void)(pf))
 #  define PF_CALL(pf, f, args) f##_ps args
 #  define PF_ON 0
 #endif
+/* whole-line stores (PF_LINES, see pf_flags()): built where the vectors are
+   16 or 32 bytes, so that 4 or 2 of them make a 64-byte line */
+#if SIMD_SZ == 4
+#  define LN_ON 1
+#else
+#  define LN_ON 0
+#endif
 /* The passes of a transform whose arrays take `bytes` prefetch, from the
    setup's prefetch threshold pf_min (bytes per array; every pass writes a
    whole array): PF_ALL in every pass from pf_min on, PF_FIRST in the first
-   pass of rfftb1_ps from pf_min/2 on (see there). */
+   pass of rfftb1_ps from pf_min/2 on (see there). From its threshold ln_min
+   on, PF_LINES: the passes that can store whole 64-byte lines at a time
+   do. The flags of a pass are its pf_flags() & PF_PASS. */
 #define PF_ALL   1
 #define PF_FIRST 2
-static int pf_flags(size_t bytes, size_t pf_min) {
-  if (!PF_ON) return 0;
-  return (bytes >= pf_min ? PF_ALL : 0) | (bytes >= pf_min/2 ? PF_FIRST : 0);
+#define PF_LINES 4
+#define PF_PASS  (PF_ALL | PF_LINES)
+/* the thresholds of a setup (prefetch_min_* and whole_lines_min_* of its tuning) */
+typedef struct pf_thresholds {
+  size_t pf_min, ln_min;
+} pf_thresholds;
+/* call the kernel of f for the flags pf: f##_ps, f##_pf_ps (PF_ALL),
+   f##_ln_ps (PF_LINES) or f##_pfln_ps (both), of those built */
+#if PF_ON && LN_ON
+#  define LN_CALL(pf, f, args) do { if ((pf) & PF_LINES) { if ((pf) & PF_ALL) f##_pfln_ps args; \
+                                        else f##_ln_ps args; } else PF_CALL(pf, f, args); } while (0)
+#elif LN_ON
+#  define LN_CALL(pf, f, args) do { if ((pf) & PF_LINES) f##_ln_ps args; else f##_ps args; } while (0)
+#else
+#  define LN_CALL(pf, f, args) PF_CALL(pf, f, args)
+#endif
+static int pf_flags(size_t bytes, pf_thresholds t) {
+  int f = 0;
+  if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
+  if (LN_ON && bytes >= t.ln_min) f |= PF_LINES;
+  return f;
 }
 
 /*
@@ -297,81 +324,128 @@ static NEVER_INLINE(void) passf3_pf_ps(int ido, int l1, const v4sf * RESTRICT cc
 }
 #endif
 
-static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                          const float *wa1, const float *wa2, const float *wa3, const float fsign,
-                                          const int pf) {
-  /* isign == -1 for forward transform and +1 for backward transform */
-
-  int i, k;
+/* the radix-4 butterfly of passf4_loop_ps (and split_top_loop) for one element:
+   its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
+   output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
+   (the plain loops store into ch, the whole-line ones into a local block) */
+static ALWAYS_INLINE(void) passf4_bfly_ps(const v4sf * RESTRICT c, int s,
+                                          const float *w1, const float *w2, const float *w3,
+                                          const float fsign, v4sf * RESTRICT d, int ds) {
   v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
-  int l1ido = l1*ido;
+  float wr1, wi1, wr2, wi2, wr3, wi3;
+  tr1 = VSUB(c[0], c[2*s + 0]);
+  tr2 = VADD(c[0], c[2*s + 0]);
+  ti1 = VSUB(c[1], c[2*s + 1]);
+  ti2 = VADD(c[1], c[2*s + 1]);
+  tr4 = VSUB(c[3*s + 1], c[1*s + 1]);  /* times fsign below */
+  ti4 = VSUB(c[1*s + 0], c[3*s + 0]);
+  tr3 = VADD(c[s + 0], c[3*s + 0]);
+  ti3 = VADD(c[s + 1], c[3*s + 1]);
+
+  d[0] = VADD(tr2, tr3);
+  cr3    = VSUB(tr2, tr3);
+  d[1] = VADD(ti2, ti3);
+  ci3 = VSUB(ti2, ti3);
+
+  cr2 = VADD_FSIGN(tr1, tr4);
+  cr4 = VSUB_FSIGN(tr1, tr4);
+  ci2 = VADD_FSIGN(ti1, ti4);
+  ci4 = VSUB_FSIGN(ti1, ti4);
+  wr1=w1[0]; wi1=fsign*w1[1];
+  VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
+  wr2=w2[0]; wi2=fsign*w2[1];
+  d[ds] = cr2;
+  d[ds + 1] = ci2;
+
+  VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
+  wr3=w3[0]; wi3=fsign*w3[1];
+  d[2*ds] = cr3;
+  d[2*ds + 1] = ci3;
+
+  VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
+  d[3*ds] = cr4;
+  d[3*ds + 1] = ci4;
+}
+
+/* the butterfly of passf4_loop_ps with ido == 2 (no twiddles) for the block c:
+   output j to d[j*ds], d[j*ds + 1] */
+static ALWAYS_INLINE(void) passf4_bfly2_ps(const v4sf * RESTRICT c, const float fsign, v4sf * RESTRICT d, int ds) {
+  const int ido = 2;
+  v4sf ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+  tr1 = VSUB(c[0], c[2*ido + 0]);
+  tr2 = VADD(c[0], c[2*ido + 0]);
+  ti1 = VSUB(c[1], c[2*ido + 1]);
+  ti2 = VADD(c[1], c[2*ido + 1]);
+  ti4 = VSUB(c[1*ido + 0], c[3*ido + 0]);  /* times fsign below */
+  tr4 = VSUB(c[3*ido + 1], c[1*ido + 1]);
+  tr3 = VADD(c[ido + 0], c[3*ido + 0]);
+  ti3 = VADD(c[ido + 1], c[3*ido + 1]);
+
+  d[0] = VADD(tr2, tr3);
+  d[1] = VADD(ti2, ti3);
+  d[ds] = VADD_FSIGN(tr1, tr4);
+  d[ds + 1] = VADD_FSIGN(ti1, ti4);
+  d[2*ds] = VSUB(tr2, tr3);
+  d[2*ds + 1] = VSUB(ti2, ti3);
+  d[3*ds] = VSUB_FSIGN(tr1, tr4);
+  d[3*ds + 1] = VSUB_FSIGN(ti1, ti4);
+}
+
+/* passf4_loop_ps with e elements per step (a constant): 1, or 2 with PF_LINES
+   and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
+   a whole 64-byte line, at a time (with 32-byte vectors one element already
+   is one). With ido == 2 the elements are those of e consecutive k. */
+static ALWAYS_INLINE(void) passf4_steps_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                           const float *wa1, const float *wa2, const float *wa3, const float fsign,
+                                           const int pf, const int e) {
+  int i, j, k, l1ido = l1*ido;
+  v4sf o[8], q[8]; /* with e == 2: the outputs of the step's two elements */
   if (ido == 2) {
-    for (k=0; k < l1ido; k += ido, ch += ido, cc += 4*ido) {
+    for (k=0; k < l1ido; k += e*ido, ch += e*ido, cc += 4*e*ido) {
       PF_PREFETCH(pf, ch, 1);
       PF_PREFETCH(pf, ch + 1*l1ido, 1);
       PF_PREFETCH(pf, ch + 2*l1ido, 1);
       PF_PREFETCH(pf, ch + 3*l1ido, 1);
-      tr1 = VSUB(cc[0], cc[2*ido + 0]);
-      tr2 = VADD(cc[0], cc[2*ido + 0]);
-      ti1 = VSUB(cc[1], cc[2*ido + 1]);
-      ti2 = VADD(cc[1], cc[2*ido + 1]);
-      ti4 = VSUB(cc[1*ido + 0], cc[3*ido + 0]);  /* times fsign below */
-      tr4 = VSUB(cc[3*ido + 1], cc[1*ido + 1]);
-      tr3 = VADD(cc[ido + 0], cc[3*ido + 0]);
-      ti3 = VADD(cc[ido + 1], cc[3*ido + 1]);
-
-      ch[0*l1ido + 0] = VADD(tr2, tr3);
-      ch[0*l1ido + 1] = VADD(ti2, ti3);
-      ch[1*l1ido + 0] = VADD_FSIGN(tr1, tr4);
-      ch[1*l1ido + 1] = VADD_FSIGN(ti1, ti4);
-      ch[2*l1ido + 0] = VSUB(tr2, tr3);
-      ch[2*l1ido + 1] = VSUB(ti2, ti3);
-      ch[3*l1ido + 0] = VSUB_FSIGN(tr1, tr4);
-      ch[3*l1ido + 1] = VSUB_FSIGN(ti1, ti4);
+      if (e == 1) {
+        passf4_bfly2_ps(cc, fsign, ch, l1ido);
+        continue;
+      }
+      passf4_bfly2_ps(cc, fsign, o, 2);
+      passf4_bfly2_ps(cc + 4*ido, fsign, q, 2);
+      for (j = 0; j < 4; ++j) {
+        ch[j*l1ido] = o[2*j]; ch[j*l1ido + 1] = o[2*j+1]; ch[j*l1ido + 2] = q[2*j]; ch[j*l1ido + 3] = q[2*j+1];
+      }
     }
-  } else {
-    for (k=0; k < l1ido; k += ido, ch+=ido, cc += 4*ido) {
-      for (i=0; i<ido-1; i+=2) {
-        float wr1, wi1, wr2, wi2, wr3, wi3;
-        PF_PREFETCH(pf, ch + i, 1);
-        PF_PREFETCH(pf, ch + i + 1*l1ido, 1);
-        PF_PREFETCH(pf, ch + i + 2*l1ido, 1);
-        PF_PREFETCH(pf, ch + i + 3*l1ido, 1);
-        tr1 = VSUB(cc[i + 0], cc[i + 2*ido + 0]);
-        tr2 = VADD(cc[i + 0], cc[i + 2*ido + 0]);
-        ti1 = VSUB(cc[i + 1], cc[i + 2*ido + 1]);
-        ti2 = VADD(cc[i + 1], cc[i + 2*ido + 1]);
-        tr4 = VSUB(cc[i + 3*ido + 1], cc[i + 1*ido + 1]);  /* times fsign below */
-        ti4 = VSUB(cc[i + 1*ido + 0], cc[i + 3*ido + 0]);
-        tr3 = VADD(cc[i + ido + 0], cc[i + 3*ido + 0]);
-        ti3 = VADD(cc[i + ido + 1], cc[i + 3*ido + 1]);
-
-        ch[i] = VADD(tr2, tr3);
-        cr3    = VSUB(tr2, tr3);
-        ch[i + 1] = VADD(ti2, ti3);
-        ci3 = VSUB(ti2, ti3);
-
-        cr2 = VADD_FSIGN(tr1, tr4);
-        cr4 = VSUB_FSIGN(tr1, tr4);
-        ci2 = VADD_FSIGN(ti1, ti4);
-        ci4 = VSUB_FSIGN(ti1, ti4);
-        wr1=wa1[i]; wi1=fsign*wa1[i+1];
-        VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
-        wr2=wa2[i]; wi2=fsign*wa2[i+1];
-        ch[i + l1ido] = cr2;
-        ch[i + l1ido + 1] = ci2;
-
-        VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
-        wr3=wa3[i]; wi3=fsign*wa3[i+1];
-        ch[i + 2*l1ido] = cr3;
-        ch[i + 2*l1ido + 1] = ci3;
-
-        VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
-        ch[i + 3*l1ido] = cr4;
-        ch[i + 3*l1ido + 1] = ci4;
+    return;
+  }
+  for (k=0; k < l1ido; k += ido, ch+=ido, cc += 4*ido) {
+    for (i=0; i<ido-1; i+=2*e) {
+      PF_PREFETCH(pf, ch + i, 1);
+      PF_PREFETCH(pf, ch + i + 1*l1ido, 1);
+      PF_PREFETCH(pf, ch + i + 2*l1ido, 1);
+      PF_PREFETCH(pf, ch + i + 3*l1ido, 1);
+      if (e == 1) {
+        passf4_bfly_ps(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, ch + i, l1ido);
+        continue;
+      }
+      passf4_bfly_ps(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, o, 2);
+      passf4_bfly_ps(cc + i + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, fsign, q, 2);
+      for (j = 0; j < 4; ++j) {
+        ch[i + j*l1ido] = o[2*j]; ch[i + j*l1ido + 1] = o[2*j+1];
+        ch[i + j*l1ido + 2] = q[2*j]; ch[i + j*l1ido + 3] = q[2*j+1];
       }
     }
   }
+}
+
+static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                          const float *wa1, const float *wa2, const float *wa3, const float fsign,
+                                          const int pf) {
+  /* isign == -1 for forward transform and +1 for backward transform */
+  if ((pf & PF_LINES) && sizeof(v4sf) == 16 && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0))
+    passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 2);
+  else
+    passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 1);
 }
 
 /*
@@ -391,9 +465,29 @@ static NEVER_INLINE(void) passf4_ps(int ido, int l1, const v4sf * RESTRICT cc, v
 static NEVER_INLINE(void) passf4_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                        const float *wa1, const float *wa2, const float *wa3, float fsign) {
   if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, 1);
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL);
   } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, 1);
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL);
+  }
+}
+#endif
+#if LN_ON
+static NEVER_INLINE(void) passf4_ln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                       const float *wa1, const float *wa2, const float *wa3, float fsign) {
+  if (fsign < 0) {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_LINES);
+  } else {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_LINES);
+  }
+}
+#endif
+#if PF_ON && LN_ON
+static NEVER_INLINE(void) passf4_pfln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                         const float *wa1, const float *wa2, const float *wa3, float fsign) {
+  if (fsign < 0) {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL | PF_LINES);
+  } else {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_LINES);
   }
 }
 #endif
@@ -1035,12 +1129,356 @@ static NEVER_INLINE(void) radb3_pf_ps(int ido, int l1, const v4sf *RESTRICT cc, 
 }
 #endif
 
+/*
+  radf4 and radb4 with an even ido, one row k at a time.
+
+  FFTPACK's radf4/radb4 loop over k three times: for i = 0, for the pairs
+  (i-1, i) and, with ido even, for the last element. Each loop walks the
+  whole arrays, so where a row is short, the pass reads and writes them
+  two or three times: three times at ido = 4, 1.5 times at ido = 16 (f32).
+  The *_rows_ps kernels do the three parts of a row before the next, with
+  the same arithmetic, so the results are the same bits. Where the rows
+  are long, the edge loops touch few lines, so radf4_loop_ps/radb4_loop_ps
+  take these kernels for rows of up to RADIX4_ROWS_MAX_BYTES: against
+  1 KiB and 512 bytes, 2 KiB was up to 3.4% faster at 8192 and 16384
+  points (EPYC 7763 and 9V45) and never consistently slower.
+
+  On 64-bit Arm they take them only for passes over arrays of at least
+  RADIX4_ROWS_MIN_BYTES, 64 KiB, the L1 data cache of most of its cores:
+  in the L1 the kernels cost f32 real transforms 1 to 3.4% with clang
+  (Neoverse N2 and V3, a MediaTek phone at 256 to 8192 points) and f64
+  ones 1 to 5% on Apple's cores (they gained up to 3.2% there with gcc on
+  f64 on the Neoverses, 1.7% on f32 on an Apple M2, 2.9% on the phone
+  below 256 points), while beyond it they gained 2 to 10% on a Neoverse
+  V3 with gcc and clang alike. On x86 they paid in the cache
+  too (up to 11% with gcc on an EPYC 7763 at 64 to 512 points).
+*/
+#ifndef RADIX4_ROWS_MAX_BYTES
+#define RADIX4_ROWS_MAX_BYTES 2048
+#endif
+#ifndef RADIX4_ROWS_MIN_BYTES
+#  if defined(__aarch64__) || defined(_M_ARM64)
+#    define RADIX4_ROWS_MIN_BYTES (64 * 1024)
+#  else
+#    define RADIX4_ROWS_MIN_BYTES 0
+#  endif
+#endif
+/* whether radf4_loop_ps/radb4_loop_ps take the rows kernel for the pass,
+   whose input and output are 4*l1*ido vectors each; with a minimum of 0
+   without the size test, which gcc's -Wtype-limits flags as always true */
+#if RADIX4_ROWS_MIN_BYTES > 0
+#  define RADIX4_ROWS_LARGE(ido, l1) ((size_t)4*(l1)*(ido)*sizeof(v4sf) >= RADIX4_ROWS_MIN_BYTES)
+#else
+#  define RADIX4_ROWS_LARGE(ido, l1) 1
+#endif
+#define RADIX4_ROWS(ido, l1) ((ido) % 2 == 0 && (size_t)(ido)*sizeof(v4sf) <= RADIX4_ROWS_MAX_BYTES && \
+                              RADIX4_ROWS_LARGE(ido, l1))
+
+/* the butterfly of radf4 for the pair (i-1, i) of a row, pc = cc + 1 + k + i - 2:
+   d0[0..1] are ch(i-1), ch(i) of output block 0, d2[0..1] those of block 2,
+   d1[0..1] and d3[0..1] ch(ic-1), ch(ic) of blocks 1 and 3 (ic = ido - i). Each
+   is stored as soon as it is computed (the three-loop pass stores into ch; the
+   rows kernel into a local block o: d0, d1, d2, d3 = o, o+4, o+2, o+6) */
+static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, int i,
+                                         const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                         const float * RESTRICT wa3, v4sf * RESTRICT d0, v4sf * RESTRICT d1,
+                                         v4sf * RESTRICT d2, v4sf * RESTRICT d3)
+{
+  v4sf wr, wi, cr2, ci2, cr3, ci3, cr4, ci4;
+  v4sf tr1, ti1, tr2, ti2, tr3, ti3, tr4, ti4;
+  cr2 = pc[1*l1ido+0];
+  ci2 = pc[1*l1ido+1];
+  wr = LD_PS1(wa1[i - 2]);
+  wi = LD_PS1(wa1[i - 1]);
+  VCPLXMULCONJ(cr2, ci2, wr, wi);
+  cr3 = pc[2*l1ido+0];
+  ci3 = pc[2*l1ido+1];
+  wr = LD_PS1(wa2[i - 2]);
+  wi = LD_PS1(wa2[i - 1]);
+  VCPLXMULCONJ(cr3, ci3, wr, wi);
+  cr4 = pc[3*l1ido];
+  ci4 = pc[3*l1ido+1];
+  wr = LD_PS1(wa3[i - 2]);
+  wi = LD_PS1(wa3[i - 1]);
+  VCPLXMULCONJ(cr4, ci4, wr, wi);
+  tr1 = VADD(cr2, cr4);
+  tr4 = VSUB(cr4, cr2);
+  tr2 = VADD(pc[0], cr3);
+  tr3 = VSUB(pc[0], cr3);
+  d0[0] = VADD(tr1, tr2);
+  d3[0] = VSUB(tr2, tr1);
+  ti1 = VADD(ci2, ci4);
+  ti4 = VSUB(ci2, ci4);
+  d2[0] = VADD(ti4, tr3);
+  d1[0] = VSUB(tr3, ti4);
+  ti2 = VADD(pc[1], ci3);
+  ti3 = VSUB(pc[1], ci3);
+  d0[1] = VADD(ti1, ti2);
+  d3[1] = VSUB(ti1, ti2);
+  d2[1] = VADD(tr4, ti3);
+  d1[1] = VSUB(tr4, ti3);
+}
+
+/* radf4 for an even ido, row by row. Output block j of row k is
+   s_j = ch + 4*k + j*ido; s_0 and s_2 fill from the front, s_1 and s_3
+   (at ic = ido - i) from the back.
+   vpl 0: the stores of each butterfly as they come. vpl 4 (16-byte vectors,
+   ido % 4 == 0) or 2 (32-byte vectors): each block in whole 64-byte lines,
+   one line per block per two pairs (vpl 4) or per pair (vpl 2), from the
+   vector carried over from the step before (the first, s_0[0], s_2[0],
+   s_1[ido-1] and s_3[ido-1], from i = 0), so that the last line ends with
+   the row's last element. The lines are aligned where ch is and ido is a
+   multiple of vpl. */
+static ALWAYS_INLINE(void) radf4_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                         const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                         const float * RESTRICT wa3, const int pf, const int vpl)
+{
+  static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
+  int i, k, l1ido = l1*ido;
+  for (k = 0; k < l1ido; k += ido) {
+    v4sf * RESTRICT s0 = ch + 4*k, * RESTRICT s1 = s0 + ido, * RESTRICT s2 = s0 + 2*ido, * RESTRICT s3 = s0 + 3*ido;
+    v4sf o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
+    {
+      /* i = 0: s0[0], s2[0], s1[ido-1], s3[ido-1] */
+      v4sf a0 = cc[k], a1 = cc[k + l1ido];
+      v4sf a2 = cc[k + 2*l1ido], a3 = cc[k + 3*l1ido];
+      v4sf tr1 = VADD(a1, a3);
+      v4sf tr2 = VADD(a0, a2);
+      x1 = VSUB(a0, a2);
+      x2 = VSUB(a3, a1);
+      x0 = VADD(tr1, tr2);
+      x3 = VSUB(tr2, tr1);
+    }
+    if (vpl == 4) {
+      /* the lines s0[i-2 .. i+1], s2[i-2 .. i+1], s1[ic-2 .. ic+1], s3[ic-2 .. ic+1]
+         from the pairs i and i+2 */
+      for (i = 2; i < ido - 2; i += 4) {
+        int ic = ido - i;
+        PF_PREFETCH(pf, s0 + i - 2, 1);
+        PF_PREFETCH(pf, s2 + i - 2, 1);
+        PF_PREFETCH(pf, s1 + ic - 2, -1);
+        PF_PREFETCH(pf, s3 + ic - 2, -1);
+        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+        radf4_bfly_ps(cc + 1 + k + i, l1ido, i + 2, wa1, wa2, wa3, q, q + 4, q + 2, q + 6);
+        s0[i-2] = x0; s0[i-1] = o[0]; s0[i] = o[1]; s0[i+1] = q[0]; x0 = q[1];
+        s2[i-2] = x2; s2[i-1] = o[2]; s2[i] = o[3]; s2[i+1] = q[2]; x2 = q[3];
+        s1[ic-2] = q[5]; s1[ic-1] = o[4]; s1[ic] = o[5]; s1[ic+1] = x1; x1 = q[4];
+        s3[ic-2] = q[7]; s3[ic-1] = o[6]; s3[ic] = o[7]; s3[ic+1] = x3; x3 = q[6];
+      }
+      /* the pair i = ido-2 (ic = 2), with the last elements */
+      radf4_bfly_ps(cc + 1 + k + ido - 4, l1ido, ido - 2, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+    } else if (vpl == 2) {
+      /* the lines s0[i-2 .. i-1], s2[i-2 .. i-1], s1[ic .. ic+1], s3[ic .. ic+1] */
+      for (i = 2; i < ido; i += 2) {
+        int ic = ido - i;
+        PF_PREFETCH(pf, s0 + i - 2, 1);
+        PF_PREFETCH(pf, s2 + i - 2, 1);
+        PF_PREFETCH(pf, s1 + ic, -1);
+        PF_PREFETCH(pf, s3 + ic, -1);
+        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+        s0[i-2] = x0; s0[i-1] = o[0]; x0 = o[1];
+        s2[i-2] = x2; s2[i-1] = o[2]; x2 = o[3];
+        s1[ic] = o[5]; s1[ic+1] = x1; x1 = o[4];
+        s3[ic] = o[7]; s3[ic+1] = x3; x3 = o[6];
+      }
+    } else {
+      s0[0] = x0; s2[0] = x2; s1[ido-1] = x1; s3[ido-1] = x3;
+      for (i = 2; i < ido; i += 2) {
+        int ic = ido - i;
+        PF_PREFETCH(pf, s0 + i - 1, 1);
+        PF_PREFETCH(pf, s2 + i - 1, 1);
+        PF_PREFETCH(pf, s1 + ic - 1, -1);
+        PF_PREFETCH(pf, s3 + ic - 1, -1);
+        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+        s0[i-1] = o[0]; s3[ic-1] = o[6]; s2[i-1] = o[2]; s1[ic-1] = o[4];
+        s0[i] = o[1]; s3[ic] = o[7]; s2[i] = o[3]; s1[ic] = o[5];
+      }
+    }
+    {
+      /* i = ido-1: s0[ido-1], s2[ido-1], s1[0], s3[0] */
+      v4sf a = cc[ido-1 + k + l1ido], b = cc[ido-1 + k + 3*l1ido];
+      v4sf c = cc[ido-1 + k], d = cc[ido-1 + k + 2*l1ido];
+      v4sf ti1 = SVMUL(minus_hsqt2, VADD(a, b));
+      v4sf tr1 = SVMUL(minus_hsqt2, VSUB(b, a));
+      y0 = VADD(tr1, c);
+      y2 = VSUB(c, tr1);
+      y1 = VSUB(ti1, d);
+      y3 = VADD(ti1, d);
+    }
+    if (vpl == 4) {
+      s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
+      s2[ido-4] = x2; s2[ido-3] = o[2]; s2[ido-2] = o[3]; s2[ido-1] = y2;
+      s1[0] = y1; s1[1] = o[4]; s1[2] = o[5]; s1[3] = x1;
+      s3[0] = y3; s3[1] = o[6]; s3[2] = o[7]; s3[3] = x3;
+    } else if (vpl == 2) {
+      s0[ido-2] = x0; s0[ido-1] = y0;
+      s2[ido-2] = x2; s2[ido-1] = y2;
+      s1[0] = y1; s1[1] = x1;
+      s3[0] = y3; s3[1] = x3;
+    } else {
+      s0[ido-1] = y0; s2[ido-1] = y2; s1[0] = y1; s3[0] = y3;
+    }
+  }
+}
+
+/* the butterfly of radb4 for the pair (i-1, i) of row k, pc = cc - 1 + 4*k:
+   d[j*ds], d[j*ds + 1] are ch(i-1), ch(i) of output block j, each stored as
+   soon as it is computed (into ch, or a local block o with ds = 2) */
+static ALWAYS_INLINE(void) radb4_bfly_ps(const v4sf * RESTRICT pc, int ido, int i,
+                                         const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                         const float * RESTRICT wa3, v4sf * RESTRICT d, int ds)
+{
+  v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+  tr1 = VSUB(pc[i], pc[4*ido - i]);
+  tr2 = VADD(pc[i], pc[4*ido - i]);
+  ti4 = VSUB(pc[2*ido + i], pc[2*ido - i]);
+  tr3 = VADD(pc[2*ido + i], pc[2*ido - i]);
+  d[0] = VADD(tr2, tr3);
+  cr3 = VSUB(tr2, tr3);
+  ti3 = VSUB(pc[2*ido + i + 1], pc[2*ido - i + 1]);
+  tr4 = VADD(pc[2*ido + i + 1], pc[2*ido - i + 1]);
+  cr2 = VSUB(tr1, tr4);
+  cr4 = VADD(tr1, tr4);
+  ti1 = VADD(pc[i + 1], pc[4*ido - i + 1]);
+  ti2 = VSUB(pc[i + 1], pc[4*ido - i + 1]);
+  d[1] = VADD(ti2, ti3);
+  ci3 = VSUB(ti2, ti3);
+  ci2 = VADD(ti1, ti4);
+  ci4 = VSUB(ti1, ti4);
+  VCPLXMUL(cr2, ci2, LD_PS1(wa1[i-2]), LD_PS1(wa1[i-1]));
+  d[ds] = cr2; d[ds + 1] = ci2;
+  VCPLXMUL(cr3, ci3, LD_PS1(wa2[i-2]), LD_PS1(wa2[i-1]));
+  d[2*ds] = cr3; d[2*ds + 1] = ci3;
+  VCPLXMUL(cr4, ci4, LD_PS1(wa3[i-2]), LD_PS1(wa3[i-1]));
+  d[3*ds] = cr4; d[3*ds + 1] = ci4;
+}
+
+/* radb4 for an even ido, row by row. Output block j of row k is
+   s_j = ch + k + j*l1ido; all four fill from the front. vpl as for
+   radf4_rows_ps: each block in whole lines, the first vector from i = 0,
+   the last line ending with the row's last element. */
+static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                         const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                         const float * RESTRICT wa3, const int pf, const int vpl)
+{
+  static const float minus_sqrt2 = (float)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
+  static const float two = 2.f;
+  int i, k, l1ido = l1*ido;
+  for (k = 0; k < l1ido; k += ido) {
+    const v4sf * RESTRICT pc = cc - 1 + 4*k;
+    v4sf * RESTRICT s0 = ch + k, * RESTRICT s1 = s0 + l1ido, * RESTRICT s2 = s0 + 2*l1ido, * RESTRICT s3 = s0 + 3*l1ido;
+    v4sf o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
+    {
+      /* i = 0 */
+      v4sf a = cc[4*k], b = cc[4*k + 4*ido-1];
+      v4sf c = cc[4*k + 2*ido], d = cc[4*k + 2*ido-1];
+      v4sf tr3 = SVMUL(two, d);
+      v4sf tr2 = VADD(a, b);
+      v4sf tr1 = VSUB(a, b);
+      v4sf tr4 = SVMUL(two, c);
+      x0 = VADD(tr2, tr3);
+      x2 = VSUB(tr2, tr3);
+      x1 = VSUB(tr1, tr4);
+      x3 = VADD(tr1, tr4);
+    }
+    if (vpl == 4) {
+      for (i = 2; i < ido - 2; i += 4) {
+        PF_PREFETCH(pf, s0 + i - 2, 1);
+        PF_PREFETCH(pf, s1 + i - 2, 1);
+        PF_PREFETCH(pf, s2 + i - 2, 1);
+        PF_PREFETCH(pf, s3 + i - 2, 1);
+        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
+        radb4_bfly_ps(pc, ido, i + 2, wa1, wa2, wa3, q, 2);
+        s0[i-2] = x0; s0[i-1] = o[0]; s0[i] = o[1]; s0[i+1] = q[0]; x0 = q[1];
+        s1[i-2] = x1; s1[i-1] = o[2]; s1[i] = o[3]; s1[i+1] = q[2]; x1 = q[3];
+        s2[i-2] = x2; s2[i-1] = o[4]; s2[i] = o[5]; s2[i+1] = q[4]; x2 = q[5];
+        s3[i-2] = x3; s3[i-1] = o[6]; s3[i] = o[7]; s3[i+1] = q[6]; x3 = q[7];
+      }
+      radb4_bfly_ps(pc, ido, ido - 2, wa1, wa2, wa3, o, 2);
+    } else if (vpl == 2) {
+      for (i = 2; i < ido; i += 2) {
+        PF_PREFETCH(pf, s0 + i - 2, 1);
+        PF_PREFETCH(pf, s1 + i - 2, 1);
+        PF_PREFETCH(pf, s2 + i - 2, 1);
+        PF_PREFETCH(pf, s3 + i - 2, 1);
+        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
+        s0[i-2] = x0; s0[i-1] = o[0]; x0 = o[1];
+        s1[i-2] = x1; s1[i-1] = o[2]; x1 = o[3];
+        s2[i-2] = x2; s2[i-1] = o[4]; x2 = o[5];
+        s3[i-2] = x3; s3[i-1] = o[6]; x3 = o[7];
+      }
+    } else {
+      s0[0] = x0; s1[0] = x1; s2[0] = x2; s3[0] = x3;
+      for (i = 2; i < ido; i += 2) {
+        PF_PREFETCH(pf, s0 + i - 1, 1);
+        PF_PREFETCH(pf, s1 + i - 1, 1);
+        PF_PREFETCH(pf, s2 + i - 1, 1);
+        PF_PREFETCH(pf, s3 + i - 1, 1);
+        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
+        s0[i-1] = o[0]; s0[i] = o[1];
+        s1[i-1] = o[2]; s1[i] = o[3];
+        s2[i-1] = o[4]; s2[i] = o[5];
+        s3[i-1] = o[6]; s3[i] = o[7];
+      }
+    }
+    {
+      /* i = ido-1 */
+      int i0 = 4*k + ido;
+      v4sf c = cc[i0-1], d = cc[i0 + 2*ido-1];
+      v4sf a = cc[i0+0], b = cc[i0 + 2*ido+0];
+      v4sf tr1 = VSUB(c, d);
+      v4sf tr2 = VADD(c, d);
+      v4sf ti1 = VADD(b, a);
+      v4sf ti2 = VSUB(b, a);
+      y0 = VADD(tr2, tr2);
+      y1 = SVMUL(minus_sqrt2, VSUB(ti1, tr1));
+      y2 = VADD(ti2, ti2);
+      y3 = SVMUL(minus_sqrt2, VADD(ti1, tr1));
+    }
+    if (vpl == 4) {
+      s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
+      s1[ido-4] = x1; s1[ido-3] = o[2]; s1[ido-2] = o[3]; s1[ido-1] = y1;
+      s2[ido-4] = x2; s2[ido-3] = o[4]; s2[ido-2] = o[5]; s2[ido-1] = y2;
+      s3[ido-4] = x3; s3[ido-3] = o[6]; s3[ido-2] = o[7]; s3[ido-1] = y3;
+    } else if (vpl == 2) {
+      s0[ido-2] = x0; s0[ido-1] = y0;
+      s1[ido-2] = x1; s1[ido-1] = y1;
+      s2[ido-2] = x2; s2[ido-1] = y2;
+      s3[ido-2] = x3; s3[ido-1] = y3;
+    } else {
+      s0[ido-1] = y0; s1[ido-1] = y1; s2[ido-1] = y2; s3[ido-1] = y3;
+    }
+  }
+}
+
+/* The butterflies of radf4_loop_ps read from pc = cc + 1 + k + i - 2. MSVC
+   computes that address afresh from i at every step (on arm64 three integer
+   adds a load, 3% of a small real transform on the Cobalt 100), so for it pc
+   steps by 2; GCC and clang keep the code they were measured with (even an
+   unused pc changes their register allocation). */
+#if defined(_MSC_VER) && !defined(__clang__)
+#  define RADF4_PC_STEP
+#  define RADF4_PC(k, i) pc
+#else
+#  define RADF4_PC(k, i) (cc + 1 + (k) + (i) - 2)
+#endif
+
 static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
                                    const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3,
                                    const int pf)
 {
   static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
   int i, k, l1ido = l1*ido;
+  if (ido % 2 == 0 && (pf & PF_LINES)) {
+    if (sizeof(v4sf) == 16 && ido % 4 == 0) radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
+    else if (sizeof(v4sf) == 32) radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
+    else radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+    return;
+  }
+  if (RADIX4_ROWS(ido, l1)) {
+    radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+    return;
+  }
   {
     const v4sf *RESTRICT cc_ = cc, * RESTRICT cc_end = cc + l1ido;
     v4sf * RESTRICT ch_ = ch;
@@ -1061,91 +1499,28 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   if (ido < 2) return;
   if (ido == 3) {
     /* Fast path: inner loop executes exactly once with i=2, ic=ido-i=1 */
-    v4sf wr, wi, cr2, ci2, cr3, ci3, cr4, ci4;
-    v4sf tr1, ti1, tr2, ti2, tr3, ti3, tr4, ti4;
-    for (k = 0; k < l1ido; k += ido) {
-      cr2 = cc[1 + k + 1*l1ido];
-      ci2 = cc[1 + k + 1*l1ido + 1];
-      wr = LD_PS1(wa1[0]); wi = LD_PS1(wa1[1]);
-      VCPLXMULCONJ(cr2, ci2, wr, wi);
-
-      cr3 = cc[1 + k + 2*l1ido];
-      ci3 = cc[1 + k + 2*l1ido + 1];
-      wr = LD_PS1(wa2[0]); wi = LD_PS1(wa2[1]);
-      VCPLXMULCONJ(cr3, ci3, wr, wi);
-
-      cr4 = cc[1 + k + 3*l1ido];
-      ci4 = cc[1 + k + 3*l1ido + 1];
-      wr = LD_PS1(wa3[0]); wi = LD_PS1(wa3[1]);
-      VCPLXMULCONJ(cr4, ci4, wr, wi);
-
-      tr1 = VADD(cr2, cr4);
-      tr4 = VSUB(cr4, cr2);
-      tr2 = VADD(cc[1 + k], cr3);
-      tr3 = VSUB(cc[1 + k], cr3);
-      ch[1 + 4*k] = VADD(tr1, tr2);
-      ch[0 + 4*k + 3*ido] = VSUB(tr2, tr1);
-      ti1 = VADD(ci2, ci4);
-      ti4 = VSUB(ci2, ci4);
-      ch[1 + 4*k + 2*ido] = VADD(ti4, tr3);
-      ch[0 + 4*k + 1*ido] = VSUB(tr3, ti4);
-      ti2 = VADD(cc[1 + k + 1], ci3);
-      ti3 = VSUB(cc[1 + k + 1], ci3);
-      ch[2 + 4*k] = VADD(ti1, ti2);
-      ch[1 + 4*k + 3*ido] = VSUB(ti1, ti2);
-      ch[2 + 4*k + 2*ido] = VADD(tr4, ti3);
-      ch[1 + 4*k + 1*ido] = VSUB(tr4, ti3);
+    /* 3, not ido: MSVC would compute the offsets from ido at every step */
+    for (k = 0; k < l1ido; k += 3) {
+      radf4_bfly_ps(cc + 1 + k, l1ido, 2, wa1, wa2, wa3,
+                    ch + 1 + 4*k, ch + 4*k + 3, ch + 1 + 4*k + 6, ch + 4*k + 9);
     }
     return;
   }
   if (ido != 2) {
     for (k = 0; k < l1ido; k += ido) {
-      const v4sf * RESTRICT pc = (v4sf*)(cc + 1 + k);
+#ifdef RADF4_PC_STEP
+      const v4sf * RESTRICT pc = cc + 1 + k;
       for (i=2; i<ido; i += 2, pc += 2) {
+#else
+      for (i=2; i<ido; i += 2) {
+#endif
         int ic = ido - i;
-        v4sf wr, wi, cr2, ci2, cr3, ci3, cr4, ci4;
-        v4sf tr1, ti1, tr2, ti2, tr3, ti3, tr4, ti4;
-
         PF_PREFETCH(pf, ch + i - 1 + 4*k, 1);
         PF_PREFETCH(pf, ch + i - 1 + 4*k + 2*ido, 1);
         PF_PREFETCH(pf, ch + ic - 1 + 4*k + 1*ido, -1);
         PF_PREFETCH(pf, ch + ic - 1 + 4*k + 3*ido, -1);
-        cr2 = pc[1*l1ido+0];
-        ci2 = pc[1*l1ido+1];
-        wr=LD_PS1(wa1[i - 2]);
-        wi=LD_PS1(wa1[i - 1]);
-        VCPLXMULCONJ(cr2,ci2,wr,wi);
-
-        cr3 = pc[2*l1ido+0];
-        ci3 = pc[2*l1ido+1];
-        wr = LD_PS1(wa2[i-2]);
-        wi = LD_PS1(wa2[i-1]);
-        VCPLXMULCONJ(cr3, ci3, wr, wi);
-
-        cr4 = pc[3*l1ido];
-        ci4 = pc[3*l1ido+1];
-        wr = LD_PS1(wa3[i-2]);
-        wi = LD_PS1(wa3[i-1]);
-        VCPLXMULCONJ(cr4, ci4, wr, wi);
-
-        /* at this point, on SSE, five of "cr2 cr3 cr4 ci2 ci3 ci4" should be loaded in registers */
-
-        tr1 = VADD(cr2,cr4);
-        tr4 = VSUB(cr4,cr2);
-        tr2 = VADD(pc[0],cr3);
-        tr3 = VSUB(pc[0],cr3);
-        ch[i - 1 + 4*k] = VADD(tr1,tr2);
-        ch[ic - 1 + 4*k + 3*ido] = VSUB(tr2,tr1); /* at this point tr1 and tr2 can be disposed */
-        ti1 = VADD(ci2,ci4);
-        ti4 = VSUB(ci2,ci4);
-        ch[i - 1 + 4*k + 2*ido] = VADD(ti4,tr3);
-        ch[ic - 1 + 4*k + 1*ido] = VSUB(tr3,ti4); /* dispose tr3, ti4 */
-        ti2 = VADD(pc[1],ci3);
-        ti3 = VSUB(pc[1],ci3);
-        ch[i + 4*k] = VADD(ti1, ti2);
-        ch[ic + 4*k + 3*ido] = VSUB(ti1, ti2);
-        ch[i + 4*k + 2*ido] = VADD(tr4, ti3);
-        ch[ic + 4*k + 1*ido] = VSUB(tr4, ti3);
+        radf4_bfly_ps(RADF4_PC(k, i), l1ido, i, wa1, wa2, wa3, ch + i - 1 + 4*k,
+                      ch + ic - 1 + 4*k + 1*ido, ch + i - 1 + 4*k + 2*ido, ch + ic - 1 + 4*k + 3*ido);
       }
     }
     if (ido % 2 == 1) return;
@@ -1169,7 +1544,19 @@ static NEVER_INLINE(void) radf4_ps(int ido, int l1, const v4sf *RESTRICT cc, v4s
 #if PF_ON
 static NEVER_INLINE(void) radf4_pf_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
                                       const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
-  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, 1);
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
+}
+#endif
+#if LN_ON
+static NEVER_INLINE(void) radf4_ln_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
+                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_LINES);
+}
+#endif
+#if PF_ON && LN_ON
+static NEVER_INLINE(void) radf4_pfln_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
+                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
 }
 #endif
 
@@ -1181,7 +1568,17 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   static const float minus_sqrt2 = (float)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
   static const float two = 2.f;
   int i, k, l1ido = l1*ido;
-  v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+  v4sf ti1, ti2, tr1, tr2, tr3, tr4;
+  if (ido % 2 == 0 && (pf & PF_LINES)) {
+    if (sizeof(v4sf) == 16 && ido % 4 == 0) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
+    else if (sizeof(v4sf) == 32) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
+    else radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+    return;
+  }
+  if (RADIX4_ROWS(ido, l1)) {
+    radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+    return;
+  }
   {
     const v4sf *RESTRICT cc_ = cc, * RESTRICT ch_end = ch + l1ido;
     v4sf *ch_ = ch;
@@ -1204,38 +1601,9 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   if (ido < 2) return;
   if (ido == 3) {
     /* Fast path: inner loop executes exactly once with i=2, ic=ido-i=1 */
-    v4sf wa1_r = LD_PS1(wa1[0]), wa1_i = LD_PS1(wa1[1]);
-    v4sf wa2_r = LD_PS1(wa2[0]), wa2_i = LD_PS1(wa2[1]);
-    v4sf wa3_r = LD_PS1(wa3[0]), wa3_i = LD_PS1(wa3[1]);
-    for (k = 0; k < l1ido; k += ido) {
-      tr1 = VSUB(cc[1 + 4*k], cc[9 + 4*k]);
-      tr2 = VADD(cc[1 + 4*k], cc[9 + 4*k]);
-      ti4 = VSUB(cc[7 + 4*k], cc[3 + 4*k]);
-      tr3 = VADD(cc[7 + 4*k], cc[3 + 4*k]);
-      ch[k + 1] = VADD(tr2, tr3);
-      cr3 = VSUB(tr2, tr3);
-
-      ti3 = VSUB(cc[8 + 4*k], cc[4 + 4*k]);
-      tr4 = VADD(cc[8 + 4*k], cc[4 + 4*k]);
-      cr2 = VSUB(tr1, tr4);
-      cr4 = VADD(tr1, tr4);
-
-      ti1 = VADD(cc[2 + 4*k], cc[10 + 4*k]);
-      ti2 = VSUB(cc[2 + 4*k], cc[10 + 4*k]);
-
-      ch[k + 2] = VADD(ti2, ti3);
-      ci3 = VSUB(ti2, ti3);
-      ci2 = VADD(ti1, ti4);
-      ci4 = VSUB(ti1, ti4);
-      VCPLXMUL(cr2, ci2, wa1_r, wa1_i);
-      ch[k + 1 + l1ido] = cr2;
-      ch[k + 2 + l1ido] = ci2;
-      VCPLXMUL(cr3, ci3, wa2_r, wa2_i);
-      ch[k + 1 + 2*l1ido] = cr3;
-      ch[k + 2 + 2*l1ido] = ci3;
-      VCPLXMUL(cr4, ci4, wa3_r, wa3_i);
-      ch[k + 1 + 3*l1ido] = cr4;
-      ch[k + 2 + 3*l1ido] = ci4;
+    /* 3, not ido: MSVC would compute the offsets from ido at every step */
+    for (k = 0; k < l1ido; k += 3) {
+      radb4_bfly_ps(cc - 1 + 4*k, 3, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
     }
     return;
   }
@@ -1243,40 +1611,12 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
     for (k = 0; k < l1ido; k += ido) {
       const v4sf * RESTRICT pc = (v4sf*)(cc - 1 + 4*k);
       v4sf * RESTRICT ph = (v4sf*)(ch + k + 1);
-      for (i = 2; i < ido; i += 2) {
+      for (i = 2; i < ido; i += 2, ph += 2) {
         PF_PREFETCH(pf, ph, 1);
         PF_PREFETCH(pf, ph + l1ido, 1);
         PF_PREFETCH(pf, ph + 2*l1ido, 1);
         PF_PREFETCH(pf, ph + 3*l1ido, 1);
-
-        tr1 = VSUB(pc[i], pc[4*ido - i]);
-        tr2 = VADD(pc[i], pc[4*ido - i]);
-        ti4 = VSUB(pc[2*ido + i], pc[2*ido - i]);
-        tr3 = VADD(pc[2*ido + i], pc[2*ido - i]);
-        ph[0] = VADD(tr2, tr3);
-        cr3 = VSUB(tr2, tr3);
-
-        ti3 = VSUB(pc[2*ido + i + 1], pc[2*ido - i + 1]);
-        tr4 = VADD(pc[2*ido + i + 1], pc[2*ido - i + 1]);
-        cr2 = VSUB(tr1, tr4);
-        cr4 = VADD(tr1, tr4);
-
-        ti1 = VADD(pc[i + 1], pc[4*ido - i + 1]);
-        ti2 = VSUB(pc[i + 1], pc[4*ido - i + 1]);
-
-        ph[1] = VADD(ti2, ti3); ph += l1ido;
-        ci3 = VSUB(ti2, ti3);
-        ci2 = VADD(ti1, ti4);
-        ci4 = VSUB(ti1, ti4);
-        VCPLXMUL(cr2, ci2, LD_PS1(wa1[i-2]), LD_PS1(wa1[i-1]));
-        ph[0] = cr2;
-        ph[1] = ci2; ph += l1ido;
-        VCPLXMUL(cr3, ci3, LD_PS1(wa2[i-2]), LD_PS1(wa2[i-1]));
-        ph[0] = cr3;
-        ph[1] = ci3; ph += l1ido;
-        VCPLXMUL(cr4, ci4, LD_PS1(wa3[i-2]), LD_PS1(wa3[i-1]));
-        ph[0] = cr4;
-        ph[1] = ci4; ph = ph - 3*l1ido + 2;
+        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, ph, l1ido);
       }
     }
     if (ido % 2 == 1) return;
@@ -1303,7 +1643,19 @@ static NEVER_INLINE(void) radb4_ps(int ido, int l1, const v4sf * RESTRICT cc, v4
 #if PF_ON
 static NEVER_INLINE(void) radb4_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                       const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
-  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, 1);
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
+}
+#endif
+#if LN_ON
+static NEVER_INLINE(void) radb4_ln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_LINES);
+}
+#endif
+#if PF_ON && LN_ON
+static NEVER_INLINE(void) radb4_pfln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
 }
 #endif
 
@@ -1823,7 +2175,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      PF_CALL(pf, radf4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      LN_CALL(pf, radf4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
     } break;
     case 3: {
       int ix2 = ido;
@@ -1860,7 +2212,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      PF_CALL(pf, radb4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      LN_CALL(pf, radb4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
     } break;
     case 3: {
       int ix2 = ido;
@@ -1875,7 +2227,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
   }
 }
 
-/* pf_mask: pf_flags() of its arrays, of which only PF_ALL counts here */
+/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
 static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
                                       const float *wa, const int *ifac, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
@@ -1883,7 +2235,7 @@ static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *w
   int nf = ifac[1], k1;
   int l2 = n;
   int iw = n-1;
-  const int pf = pf_mask & PF_ALL; /* the same for every pass */
+  const int pf = pf_mask & PF_PASS; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k1 = 1; k1 <= nf; ++k1) {
@@ -1931,11 +2283,11 @@ static NEVER_INLINE(v4sf *) rfftb1_ps(int n, const v4sf *input_readonly, v4sf *w
   int nf = ifac[1];
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_ALL; /* the same for every pass */
+  const int pf = pf_mask & PF_PASS; /* the same for every pass */
   /* the first pass writes a buffer this transform has not touched yet,
      often out of L1: its stores stall without prefetches already from half
      of the prefetch threshold on (f64 real 1920 to 2560 on Xeons: 2 to 9%) */
-  const int pf_first = (pf_mask & PF_FIRST) != 0;
+  const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   (void)pf; (void)pf_first;
   assert(in != out);
 #if PF_ON
@@ -2173,7 +2525,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
     case 4: {
       int ix2 = idot;
       int ix3 = ix2 + idot;
-      PF_CALL(pf, passf4, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
+      LN_CALL(pf, passf4, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
     } break;
     case 2: {
       passf2_ps(idot, l1, in, out, &wa[0], isign);
@@ -2187,7 +2539,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
   }
 }
 
-/* pf_mask: pf_flags() of its arrays, of which only PF_ALL counts here */
+/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
 static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2, const float *wa,
                        const int *ifac, int isign, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
@@ -2195,7 +2547,7 @@ static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *wor
   int nf = ifac[1], k1;
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_ALL; /* the same for every pass */
+  const int pf = pf_mask & PF_PASS; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k1=2; k1<=nf+1; k1++) {
@@ -2302,6 +2654,17 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
         src += 2;
       }
     }
+  } else if (sizeof(v4sf) >= 16 && M % (int)(64/sizeof(v4sf)) == 0) {
+    /* vpl consecutive m of a block at a time: a whole 64-byte line of it,
+       which cores that read a line before a partial write of it do not read */
+    const int vpl = (int)(64/sizeof(v4sf));
+    for (m = 0; m < M; m += vpl) {
+      for (j = 0; j < p; ++j) {
+        int k;
+        for (k = 0; k < vpl; ++k) dst[(size_t)j*M + m + k] = src[(size_t)k*p + j];
+      }
+      src += (size_t)vpl*p;
+    }
   } else {
     for (m = 0; m < M; ++m) {
       for (j = 0; j < p; ++j) {
@@ -2312,26 +2675,26 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
 }
 
 /* The split transforms take levels, the number of split levels left
-   (split_levels(); 0: the blocks' DFTs are not split), and pf_min, the
-   setup's prefetch threshold for the passes (pf_flags()). */
+   (split_levels(); 0: the blocks' DFTs are not split), and thr, the
+   setup's thresholds for the flags of the passes (pf_flags()). */
 
 /* The first pass and the DFTs of the blocks of cfft_split_ps: returns a or b,
    the array that holds the p results, each a block of n/p; b if the blocks'
    DFTs, cfftf1_ps calls, have an even number of passes. levels > 0. */
 static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
-                                  int isign, int levels, size_t pf_min);
+                                  int isign, int levels, pf_thresholds thr);
 
 /* The complex DFT of length n of a, into a or b (the returned one): a if the
    blocks' DFTs have an even number of passes, as cfftf1_ps(n, a, a, b, ...)
    would. ifac and wa as for cfftf1_ps. */
 static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac, int isign,
-                           int levels, size_t pf_min) {
+                           int levels, pf_thresholds thr) {
   v4sf *res;
   int p, M;
-  if (!levels) return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2*(size_t)n*sizeof(v4sf), pf_min));
+  if (!levels) return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2*(size_t)n*sizeof(v4sf), thr));
   p = ifac[2];
   M = n / p;
-  res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, pf_min);
+  res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr);
   if (res == b) { split_interleave(p, M, 2, b, a); return a; }
   split_interleave(p, M, 2, a, b); return b;
 }
@@ -2339,36 +2702,36 @@ static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *
 /* the DFTs of the p blocks of b, the output of the first pass of
    cfft_split_blocks_ps: returns a or b, as that */
 static v4sf *cfft_split_sub_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
-                               int isign, int levels, size_t pf_min) {
+                               int isign, int levels, pf_thresholds thr) {
   int p = ifac[2], M = n / p, j;
   int sub[IFAC_MAX_SIZE];
   v4sf *res = 0;
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = cfft_split_ps(M, b + 2*(size_t)j*M, a + 2*(size_t)j*M, wa + (p - 1)*2*M, sub, isign,
-                        levels - 1, pf_min);
+                        levels - 1, thr);
   }
   /* every block ends in the same array: res is block p-1 of a or b */
   return (res == b + 2*(size_t)(p - 1)*M) ? b : a;
 }
 
 static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
-                                  int isign, int levels, size_t pf_min) {
+                                  int isign, int levels, pf_thresholds thr) {
   cfft_pass_ps(ifac[2], n / ifac[2], 1, a, b, wa, isign,
-               pf_flags(2*(size_t)n*sizeof(v4sf), pf_min) & PF_ALL);
-  return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, pf_min);
+               pf_flags(2*(size_t)n*sizeof(v4sf), thr) & PF_PASS);
+  return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr);
 }
 
 /* The real forward FFT of length n of in, into a or b (the returned one): a if
    the blocks' FFTs have an odd number of passes. in is not written unless it
    is b; it is not a. */
 static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const float *wa,
-                            const int *ifac, int levels, size_t pf_min) {
+                            const int *ifac, int levels, pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   const v4sf *res = 0;
   assert(in != a);
-  pf = pf_flags((size_t)n*sizeof(v4sf), pf_min);
+  pf = pf_flags((size_t)n*sizeof(v4sf), thr);
   if (!levels) return rfftf1_ps(n, in, a, b, wa, ifac, pf);
   p = ifac[2];
   M = n / p;
@@ -2376,27 +2739,27 @@ static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const float
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = rfftf_split_ps(M, a + (size_t)j*M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M,
-                         sub, levels - 1, pf_min);
+                         sub, levels - 1, thr);
   }
-  if (res == b + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, b, a, wa, pf & PF_ALL); return a; }
-  rfftf_pass_ps(p, M, 1, a, b, wa, pf & PF_ALL); return b;
+  if (res == b + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, b, a, wa, pf & PF_PASS); return a; }
+  rfftf_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS); return b;
 }
 
 /* The real backward FFT of length n of a, into a or b (the returned one): a if
    the blocks' FFTs have an even number of passes. */
 static v4sf *rfftb_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac, int levels,
-                            size_t pf_min) {
+                            pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   v4sf *res = 0;
-  pf = pf_flags((size_t)n*sizeof(v4sf), pf_min);
+  pf = pf_flags((size_t)n*sizeof(v4sf), thr);
   if (!levels) return rfftb1_ps(n, a, a, b, wa, ifac, pf);
   p = ifac[2];
   M = n / p;
-  rfftb_pass_ps(p, M, 1, a, b, wa, pf & PF_ALL);
+  rfftb_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS);
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
-    res = rfftb_split_ps(M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, pf_min);
+    res = rfftb_split_ps(M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
   }
   if (res == b + (size_t)(p - 1)*M) { split_interleave(p, M, 1, b, a); return a; }
   split_interleave(p, M, 1, a, b); return b;
@@ -2439,8 +2802,6 @@ static int split_leaf_odd(const int *ifac, int levels) {
 #  define SPLIT_TOP_CHUNK_BYTES 131072 /* of each block */
 #endif
 #define SPLIT_TOP_STACK_BYTES 16384 /* the chunks of all blocks, in place */
-#define SPLIT_ADD_FSIGN(a, b) (fsign < 0 ? VSUB(a, b) : VADD(a, b)) /* VADD_FSIGN */
-#define SPLIT_SUB_FSIGN(a, b) (fsign < 0 ? VADD(a, b) : VSUB(a, b))
 
 /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
    FUNC_CPLX_PREPROCESS (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
@@ -2516,47 +2877,26 @@ static ALWAYS_INLINE(void) split_top_bfly3(const v4sf *x, v4sf *ch, int i, int i
   ch[i+2*ido+1] = di3;
 }
 
-static ALWAYS_INLINE(void) split_top_bfly4(const v4sf *x, v4sf *ch, int i, int ido,
-                                            const float *wa1, const float *wa2, const float *wa3,
-                                            const float fsign, const int pf) {
-  v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
-  float wr1, wi1, wr2, wi2, wr3, wi3;
+/* the radix-4 butterflies of split_top_loop for e elements (x[8s..8s+7]:
+   element s) at i: passf4_bfly_ps; with e = 2 each output stream gets its two
+   elements, a whole 64-byte line with 16-byte vectors, at a time */
+static ALWAYS_INLINE(void) split_top_bfly4(const v4sf *x, v4sf *ch, int i, int ido, const float *wa,
+                                            const float fsign, const int pf, const int e) {
+  v4sf o[8], q[8];
+  int j;
   PF_PREFETCH(pf, ch + i, 1);
   PF_PREFETCH(pf, ch + i + 1*ido, 1);
   PF_PREFETCH(pf, ch + i + 2*ido, 1);
   PF_PREFETCH(pf, ch + i + 3*ido, 1);
-  tr1 = VSUB(x[0], x[4]);
-  tr2 = VADD(x[0], x[4]);
-  ti1 = VSUB(x[1], x[5]);
-  ti2 = VADD(x[1], x[5]);
-  tr4 = VSUB(x[7], x[3]);  /* times fsign below */
-  ti4 = VSUB(x[2], x[6]);
-  tr3 = VADD(x[2], x[6]);
-  ti3 = VADD(x[3], x[7]);
-
-  ch[i] = VADD(tr2, tr3);
-  cr3    = VSUB(tr2, tr3);
-  ch[i + 1] = VADD(ti2, ti3);
-  ci3 = VSUB(ti2, ti3);
-
-  cr2 = SPLIT_ADD_FSIGN(tr1, tr4);
-  cr4 = SPLIT_SUB_FSIGN(tr1, tr4);
-  ci2 = SPLIT_ADD_FSIGN(ti1, ti4);
-  ci4 = SPLIT_SUB_FSIGN(ti1, ti4);
-  wr1=wa1[i]; wi1=fsign*wa1[i+1];
-  VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
-  wr2=wa2[i]; wi2=fsign*wa2[i+1];
-  ch[i + ido] = cr2;
-  ch[i + ido + 1] = ci2;
-
-  VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
-  wr3=wa3[i]; wi3=fsign*wa3[i+1];
-  ch[i + 2*ido] = cr3;
-  ch[i + 2*ido + 1] = ci3;
-
-  VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
-  ch[i + 3*ido] = cr4;
-  ch[i + 3*ido + 1] = ci4;
+  if (e == 1) {
+    passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2*ido + i, fsign, ch + i, ido);
+    return;
+  }
+  passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2*ido + i, fsign, o, 2);
+  passf4_bfly_ps(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2*ido + i + 2, fsign, q, 2);
+  for (j = 0; j < 4; ++j) {
+    ch[i + j*ido] = o[2*j]; ch[i + j*ido + 1] = o[2*j+1]; ch[i + j*ido + 2] = q[2*j]; ch[i + j*ido + 3] = q[2*j+1];
+  }
 }
 
 static ALWAYS_INLINE(void) split_top_bfly5(const v4sf *x, v4sf *ch, int i, int ido,
@@ -2616,10 +2956,11 @@ static ALWAYS_INLINE(void) split_top_bfly5(const v4sf *x, v4sf *ch, int i, int i
   ch[i + 4*ido + 1] = di5;
 }
 
+/* e elements at i (x[2p*s..]: element s); e > 1 only with p == 4 */
 static ALWAYS_INLINE(void) split_top_bfly(const int p, const v4sf *x, v4sf *ch, int i, int ido,
-                                           const float *wa, const float fsign, const int pf) {
+                                           const float *wa, const float fsign, const int pf, const int e) {
   if (p == 3) split_top_bfly3(x, ch, i, ido, wa, wa + ido, fsign, pf);
-  else if (p == 4) split_top_bfly4(x, ch, i, ido, wa, wa + ido, wa + 2*ido, fsign, pf);
+  else if (p == 4) split_top_bfly4(x, ch, i, ido, wa, fsign, pf, e);
   else split_top_bfly5(x, ch, i, ido, wa, wa + ido, wa + 2*ido, wa + 3*ido, fsign);
 }
 
@@ -2629,14 +2970,20 @@ static ALWAYS_INLINE(void) split_top_loop(const int p, const int mode, int M, co
                                            v4sf *ch, const float *wa, const v4sf *e, v4sf *tmp,
                                            size_t chunk, const float fsign, const int pf) {
   const int ido = 2*M;
-  v4sf x[2*5];
-  int i, j;
+  /* elements per step: 2 with PF_LINES, p == 4 and 16-byte vectors, so that
+     each output stream gets a whole 64-byte line at a time (ido = 2M, a
+     multiple of 8: split_top_fused) */
+  const int ne = (pf & PF_LINES) && p == 4 && sizeof(v4sf) == 16 ? 2 : 1;
+  v4sf x[2*5*2];
+  int i, j, s;
   if (mode == SPLIT_TOP_IL) {
-    for (i = 0; i < ido; i += 2) {
-      for (j = 0; j < p; ++j) {
-        UNINTERLEAVE2(in[i + j*ido], in[i + j*ido + 1], x[2*j], x[2*j+1]);
+    for (i = 0; i < ido; i += 2*ne) {
+      for (s = 0; s < ne; ++s) {
+        for (j = 0; j < p; ++j) {
+          UNINTERLEAVE2(in[i + 2*s + j*ido], in[i + 2*s + j*ido + 1], x[2*p*s + 2*j], x[2*p*s + 2*j+1]);
+        }
       }
-      split_top_bfly(p, x, ch, i, ido, wa, fsign, pf);
+      split_top_bfly(p, x, ch, i, ido, wa, fsign, pf, ne);
     }
   } else {
     /* the preprocess of SPLIT_TOP_CHUNK_BYTES of each block into tmp, then
@@ -2653,11 +3000,13 @@ static ALWAYS_INLINE(void) split_top_loop(const int p, const int mode, int M, co
           split_top_pre_group(mode, in, j*Mg + g0 + g, dk, e, tmp + 8*(j*C + g));
         }
       }
-      for (i = 0; i < (int)(8*gn); i += 2) {
-        for (j = 0; j < p; ++j) {
-          x[2*j] = tmp[8*j*C + i]; x[2*j+1] = tmp[8*j*C + i + 1];
+      for (i = 0; i < (int)(8*gn); i += 2*ne) {
+        for (s = 0; s < ne; ++s) {
+          for (j = 0; j < p; ++j) {
+            x[2*p*s + 2*j] = tmp[8*j*C + i + 2*s]; x[2*p*s + 2*j+1] = tmp[8*j*C + i + 2*s + 1];
+          }
         }
-        split_top_bfly(p, x, ch, (int)(8*g0) + i, ido, wa, fsign, pf);
+        split_top_bfly(p, x, ch, (int)(8*g0) + i, ido, wa, fsign, pf, ne);
       }
     }
   }
@@ -2669,32 +3018,49 @@ static int split_top_fused(int p, int M) {
   return (p == 3 || p == 4 || p == 5) && M % 4 == 0;
 }
 
+/* the pass for radix P and mode MODE (fsign FS) with the flags pf: only P == 4
+   has a PF_LINES version. One function per radix and mode: with all of them
+   in split_top_ps, MSVC's x64 code generator took 388 s on it with SSE2's
+   two-vector f64 type, and hours once radix 4 had its PF_LINES versions */
+#define SPLIT_TOP_FN(NAME, P, MODE, FS) \
+  static NEVER_INLINE(void) NAME(int M, const v4sf *in, v4sf *ch, const float *wa, const v4sf *e, \
+                                 v4sf *tmp, size_t chunk, int pf) { \
+    (void)pf; \
+    if (PF_ON && (pf & PF_ALL)) { \
+      if (LN_ON && P == 4 && (pf & PF_LINES)) split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_ALL | PF_LINES); \
+      else split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_ALL); \
+    } else { \
+      if (LN_ON && P == 4 && (pf & PF_LINES)) split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_LINES); \
+      else split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, 0); \
+    } \
+  }
+SPLIT_TOP_FN(split_top3_il_ps, 3, SPLIT_TOP_IL, -1)
+SPLIT_TOP_FN(split_top3_pre_ps, 3, SPLIT_TOP_PRE, +1)
+SPLIT_TOP_FN(split_top3_rpre_ps, 3, SPLIT_TOP_RPRE, +1)
+SPLIT_TOP_FN(split_top4_il_ps, 4, SPLIT_TOP_IL, -1)
+SPLIT_TOP_FN(split_top4_pre_ps, 4, SPLIT_TOP_PRE, +1)
+SPLIT_TOP_FN(split_top4_rpre_ps, 4, SPLIT_TOP_RPRE, +1)
+SPLIT_TOP_FN(split_top5_il_ps, 5, SPLIT_TOP_IL, -1)
+SPLIT_TOP_FN(split_top5_pre_ps, 5, SPLIT_TOP_PRE, +1)
+SPLIT_TOP_FN(split_top5_rpre_ps, 5, SPLIT_TOP_RPRE, +1)
+#undef SPLIT_TOP_FN
+
 /* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
    backward: they preprocess chunk bytes of each block at a time into tmp
    (p*chunk bytes, or 2*p*M vectors), which is neither in nor ch */
-static NEVER_INLINE(void) split_top_ps(int p, int mode, int M, const v4sf *in, v4sf *ch,
-                                        const float *wa, const v4sf *e, v4sf *tmp, size_t chunk,
-                                        int pf) {
+static void split_top_ps(int p, int mode, int M, const v4sf *in, v4sf *ch, const float *wa,
+                         const v4sf *e, v4sf *tmp, size_t chunk, int pf) {
   assert(split_top_fused(p, M) && in != ch);
-  (void)pf;
 #define SPLIT_TOP_P(P) do { \
-    if (mode == SPLIT_TOP_IL) { \
-      if (PF_ON && pf) split_top_loop(P, SPLIT_TOP_IL, M, in, ch, wa, e, tmp, chunk, -1, 1); \
-      else split_top_loop(P, SPLIT_TOP_IL, M, in, ch, wa, e, tmp, chunk, -1, 0); \
-    } else if (mode == SPLIT_TOP_PRE) { \
-      if (PF_ON && pf) split_top_loop(P, SPLIT_TOP_PRE, M, in, ch, wa, e, tmp, chunk, +1, 1); \
-      else split_top_loop(P, SPLIT_TOP_PRE, M, in, ch, wa, e, tmp, chunk, +1, 0); \
-    } else { \
-      if (PF_ON && pf) split_top_loop(P, SPLIT_TOP_RPRE, M, in, ch, wa, e, tmp, chunk, +1, 1); \
-      else split_top_loop(P, SPLIT_TOP_RPRE, M, in, ch, wa, e, tmp, chunk, +1, 0); \
-    } } while (0)
+    if (mode == SPLIT_TOP_IL) split_top##P##_il_ps(M, in, ch, wa, e, tmp, chunk, pf); \
+    else if (mode == SPLIT_TOP_PRE) split_top##P##_pre_ps(M, in, ch, wa, e, tmp, chunk, pf); \
+    else split_top##P##_rpre_ps(M, in, ch, wa, e, tmp, chunk, pf); \
+  } while (0)
   if (p == 3) SPLIT_TOP_P(3);
   else if (p == 4) SPLIT_TOP_P(4);
   else SPLIT_TOP_P(5);
 #undef SPLIT_TOP_P
 }
-#undef SPLIT_ADD_FSIGN
-#undef SPLIT_SUB_FSIGN
 
 /* split_top_ps in place, for the backward transform: there is no third array
    for the chunks, so the pass reads a copy of x, made in y, with the chunks on
@@ -2733,12 +3099,12 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
                      rfft?_split_ps instead of cfftf1_ps / rfft?1_ps */
   int nf_odd;     /* the number of passes (of the blocks if split), odd or even */
   int pf;         /* pf_flags() of the arrays of the transform */
-  size_t pf_min;  /* the prefetch threshold, for the blocks of split transforms */
+  pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
 };
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
-   array): split_max_* for split_levels(), prefetch_min_* for pf_flags(),
-   radix6_max for rffti1_ps. */
+   array): split_max_* for split_levels(), prefetch_min_* and whole_lines_min_*
+   for pf_flags(), radix6_max for rffti1_ps. */
 void pffft_priv_cpu_tuning(pffft_tuning_t *t); /* pffft_common.c */
 
 static void default_tuning(pffft_tuning_t *t) {
@@ -2803,8 +3169,9 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     cffti1_ps(N/SIMD_SZ, s->twiddle, s->ifac);
   }
   array_bytes = 2*(size_t)s->Ncvec*sizeof(v4sf);
-  s->pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
-  s->pf = pf_flags(array_bytes, s->pf_min);
+  s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
+  s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
+  s->pf = pf_flags(array_bytes, s->thr);
   s->split = 0;
   s->nf_odd = s->ifac[1] & 1;
 #if SIMD_SZ == 4 /* the split transforms need SIMD_SZ == 4 (split_cplx_last) */
@@ -2844,6 +3211,8 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
     TUNING_FIELD(prefetch_min_real);
     TUNING_FIELD(prefetch_min_complex);
     TUNING_FIELD(radix6_max);
+    TUNING_FIELD(whole_lines_min_real);
+    TUNING_FIELD(whole_lines_min_complex);
 #undef TUNING_FIELD
   }
   return new_setup(N, transform, &t);
@@ -3242,40 +3611,58 @@ static ALWAYS_INLINE(void) load_pairs(const float *p0, const float *p1, const fl
 #  define UNINTERLEAVE2_FROM(p, a, b) UNINTERLEAVE2((p)[0], (p)[1], a, b)
 #endif
 
-/* FUNC_CPLX_FINALIZE, then FUNC_ZREORDER forward */
-static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
-  int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
+/* the 4x4 block k of cplx_finalize_reorder, with the same arithmetic: element
+   4k+q in x[2q], x[2q+1] */
+static ALWAYS_INLINE(void) cplx_finalize_block(const v4sf *in, const v4sf *e, int k, v4sf *x) {
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
   v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  r0 = in[8*k+0]; i0 = in[8*k+1];
+  r1 = in[8*k+2]; i1 = in[8*k+3];
+  r2 = in[8*k+4]; i2 = in[8*k+5];
+  r3 = in[8*k+6]; i3 = in[8*k+7];
+  VTRANSPOSE4(r0,r1,r2,r3);
+  VTRANSPOSE4(i0,i1,i2,i3);
+  VCPLXMUL(r1,i1,e[k*6+0],e[k*6+1]);
+  VCPLXMUL(r2,i2,e[k*6+2],e[k*6+3]);
+  VCPLXMUL(r3,i3,e[k*6+4],e[k*6+5]);
+
+  sr0 = VADD(r0,r2); dr0 = VSUB(r0, r2);
+  sr1 = VADD(r1,r3); dr1 = VSUB(r1, r3);
+  si0 = VADD(i0,i2); di0 = VSUB(i0, i2);
+  si1 = VADD(i1,i3); di1 = VSUB(i1, i3);
+
+  x[0] = VADD(sr0, sr1); x[1] = VADD(si0, si1);
+  x[2] = VADD(dr0, di1); x[3] = VSUB(di0, dr1);
+  x[4] = VSUB(sr0, sr1); x[5] = VSUB(si0, si1);
+  x[6] = VSUB(dr0, di1); x[7] = VADD(di0, dr1);
+}
+
+/* the loop of cplx_finalize_reorder, nb blocks per step (a constant) */
+static ALWAYS_INLINE(void) cplx_finalize_reorder_loop(int dk, const v4sf *in, v4sf *out, const v4sf *e,
+                                                       const int nb) {
+  int k, s;
+  v4sf x[2][8];
+  /* element 4k+q goes to k + q*dk; one pointer per q, which gcc stores
+     through in pairs (with out + 2*(q*dk + k) it doesn't) */
   v4sf *out0 = out, *out1 = out + 2*dk, *out2 = out + 4*dk, *out3 = out + 6*dk;
-  assert(in != out);
-  for (k=0; k < dk; ++k) {
-    r0 = in[8*k+0]; i0 = in[8*k+1];
-    r1 = in[8*k+2]; i1 = in[8*k+3];
-    r2 = in[8*k+4]; i2 = in[8*k+5];
-    r3 = in[8*k+6]; i3 = in[8*k+7];
-    VTRANSPOSE4(r0,r1,r2,r3);
-    VTRANSPOSE4(i0,i1,i2,i3);
-    VCPLXMUL(r1,i1,e[k*6+0],e[k*6+1]);
-    VCPLXMUL(r2,i2,e[k*6+2],e[k*6+3]);
-    VCPLXMUL(r3,i3,e[k*6+4],e[k*6+5]);
-
-    sr0 = VADD(r0,r2); dr0 = VSUB(r0, r2);
-    sr1 = VADD(r1,r3); dr1 = VSUB(r1, r3);
-    si0 = VADD(i0,i2); di0 = VSUB(i0, i2);
-    si1 = VADD(i1,i3); di1 = VSUB(i1, i3);
-
-    r0 = VADD(sr0, sr1); i0 = VADD(si0, si1);
-    r1 = VADD(dr0, di1); i1 = VSUB(di0, dr1);
-    r2 = VSUB(sr0, sr1); i2 = VSUB(si0, si1);
-    r3 = VSUB(dr0, di1); i3 = VADD(di0, dr1);
-
-    /* element 4k+q goes to k + q*dk */
-    INTERLEAVE2_TO(r0, i0, out0 + 2*k);
-    INTERLEAVE2_TO(r1, i1, out1 + 2*k);
-    INTERLEAVE2_TO(r2, i2, out2 + 2*k);
-    INTERLEAVE2_TO(r3, i3, out3 + 2*k);
+  for (k=0; k < dk; k += nb) {
+    for (s = 0; s < nb; ++s) cplx_finalize_block(in, e, k + s, x[s]);
+    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2*(k + s));
+    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2*(k + s));
+    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2*(k + s));
+    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2*(k + s));
   }
+}
+
+/* FUNC_CPLX_FINALIZE, then FUNC_ZREORDER forward. lines (PF_LINES): with
+   16-byte vectors, two blocks per step, so that each of the 4 streams gets
+   a whole 64-byte line (4 vectors) at a time rather than half of one */
+static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e,
+                                                int lines) {
+  int dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
+  assert(in != out);
+  if (lines && sizeof(v4sf) == 16 && dk % 2 == 0) cplx_finalize_reorder_loop(dk, in, out, e, 2);
+  else cplx_finalize_reorder_loop(dk, in, out, e, 1);
 }
 
 /* FUNC_ZREORDER backward, then FUNC_CPLX_PREPROCESS */
@@ -3313,19 +3700,84 @@ static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4s
   }
 }
 
+#ifndef VPAIRS
+/* the loop of real_finalize_reorder, nb blocks per step (a constant); o:
+   block 0, which the caller has computed. Each stream gets its vectors in
+   ascending order, 2*nb at a time: with nb = 2 (PF_LINES, 16-byte vectors,
+   dk even) or 32-byte vectors a whole 64-byte line. The backward streams lie
+   a vector off the lines (block 0 writes one vector), so each step writes
+   the vector of the block before (carried in ca, cb), its own and the first
+   of the next block, or that of the last vector, which comes from block 0
+   (fa0, fb0). */
+static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const v4sf *in, v4sf *out, const v4sf *e,
+                                                       v4sf *o, const int nb) {
+  v4sf *fa = out, *fb = out + 4*dk;            /* forward streams */
+  v4sf *ra = out + 4*dk, *rb = out + 8*dk;     /* backward streams, filled from the end */
+  v4sf q[8], ga0, ga1, gb0, gb1, ca, cb, ha, hb, fa0, fb0, a0, a1, b0, b1;
+  v4sf x0, x1, y0, y1, h0, h1, n0, n1, j0, j1, m0, m1;
+  int k;
+  INTERLEAVE2(o[2], o[3], ga0, ga1); ca = VSWAPHL(ga0, ga1); ha = ga1; fa0 = ga0;
+  INTERLEAVE2(o[6], o[7], gb0, gb1); cb = VSWAPHL(gb0, gb1); hb = gb1; fb0 = gb0;
+  INTERLEAVE2(o[0], o[1], a0, a1);
+  INTERLEAVE2(o[4], o[5], b0, b1);
+  if (nb == 1) {
+    fa[0] = a0; fa[1] = a1; fa += 2;
+    fb[0] = b0; fb[1] = b1; fb += 2;
+    for (k=1; k < dk; ++k) {
+      FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
+      INTERLEAVE2(o[0], o[1], x0, x1);
+      INTERLEAVE2(o[4], o[5], y0, y1);
+      INTERLEAVE2(o[2], o[3], h0, h1);
+      INTERLEAVE2(o[6], o[7], n0, n1);
+      fa[0] = x0; fa[1] = x1; fa += 2;
+      fb[0] = y0; fb[1] = y1; fb += 2;
+      ra -= 2; ra[0] = VSWAPHL(ha, h0); ra[1] = ca;
+      rb -= 2; rb[0] = VSWAPHL(hb, n0); rb[1] = cb;
+      ca = VSWAPHL(h0, h1); ha = h1;
+      cb = VSWAPHL(n0, n1); hb = n1;
+    }
+    ra -= 2; ra[0] = VSWAPHL(ha, fa0); ra[1] = ca;
+    rb -= 2; rb[0] = VSWAPHL(hb, fb0); rb[1] = cb;
+    return;
+  }
+  /* the steps take blocks k and k+1 (k odd), the last one block dk-1 */
+  for (k=1; k < dk; k += 2) {
+    FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
+    INTERLEAVE2(o[0], o[1], x0, x1);
+    INTERLEAVE2(o[4], o[5], y0, y1);
+    INTERLEAVE2(o[2], o[3], h0, h1);
+    INTERLEAVE2(o[6], o[7], n0, n1);
+    if (k + 1 < dk) {
+      FUNC_REAL_FINALIZE_4X4(&in[8*k+7], &in[8*k+8], in + 8*k+9, e + k*6+6, q);
+      INTERLEAVE2(q[2], q[3], j0, j1);
+      INTERLEAVE2(q[6], q[7], m0, m1);
+    } else {
+      j0 = fa0; m0 = fb0; j1 = m1 = VZERO(); /* j1, m1 unused */
+    }
+    fa[0] = a0; fa[1] = a1; fa[2] = x0; fa[3] = x1; fa += 4;
+    fb[0] = b0; fb[1] = b1; fb[2] = y0; fb[3] = y1; fb += 4;
+    ra -= 4; ra[0] = VSWAPHL(h1, j0); ra[1] = VSWAPHL(h0, h1); ra[2] = VSWAPHL(ha, h0); ra[3] = ca;
+    rb -= 4; rb[0] = VSWAPHL(n1, m0); rb[1] = VSWAPHL(n0, n1); rb[2] = VSWAPHL(hb, n0); rb[3] = cb;
+    if (k + 1 < dk) {
+      INTERLEAVE2(q[0], q[1], a0, a1);
+      INTERLEAVE2(q[4], q[5], b0, b1);
+      ca = VSWAPHL(j0, j1); ha = j1;
+      cb = VSWAPHL(m0, m1); hb = m1;
+    }
+  }
+}
+#endif
+
 /* FUNC_REAL_FINALIZE, then FUNC_ZREORDER forward. The finalize writes a
    block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
    forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
-   and out + N, as reversed_copy does. */
-static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
-  int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
+   and out + N, as reversed_copy does (real_finalize_reorder_loop). lines
+   (PF_LINES): each stream a whole 64-byte line at a time. */
+static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e,
+                                                int lines) {
+  int dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf o[8];
   v4sf cr_v = in[0], ci_v = in[Ncvec*2-1], zero = VZERO();
-#ifndef VPAIRS
-  v4sf *fa = out, *fb = out + 4*dk;            /* forward streams */
-  v4sf *ra = out + 4*dk, *rb = out + 8*dk;     /* backward streams, written with *--p */
-  v4sf ga0, ga1, gb0, gb1, h0, h1;
-#endif
   float xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
   v4sf_union cr, ci;
   static const float s = (float)(M_SQRT1_2);
@@ -3347,10 +3799,12 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
   xi3= ci.f[2] - s*(ci.f[1]+ci.f[3]);        o[7] = VSET_LANE0(o[7], xi3);
 
 #ifdef VPAIRS
+  (void)lines; /* each stream gets a whole line per block */
   {
     /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m floats each */
     float *A = (float*)out, *C = (float*)(out + 2*dk), *B = (float*)(out + 4*dk), *D = (float*)(out + 6*dk);
     const int m = 8*dk;
+    int k;
     INTERLEAVE2_TO(o[0], o[1], A);
     INTERLEAVE2_TO(o[4], o[5], B);
     store_pairs(o[2], o[3], C, C + m - 2, C + m - 4, C + m - 6);
@@ -3365,29 +3819,39 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
     }
   }
 #else
-  INTERLEAVE2(o[0], o[1], fa[0], fa[1]); fa += 2;
-  INTERLEAVE2(o[4], o[5], fb[0], fb[1]); fb += 2;
-  INTERLEAVE2(o[2], o[3], ga0, ga1); *--ra = VSWAPHL(ga0, ga1);
-  INTERLEAVE2(o[6], o[7], gb0, gb1); *--rb = VSWAPHL(gb0, gb1);
-  {
-    v4sf fa0 = ga0, fb0 = gb0; /* the first of each backward stream, for its last vector */
-    for (k=1; k < dk; ++k) {
-      FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
-      INTERLEAVE2(o[0], o[1], fa[0], fa[1]); fa += 2;
-      INTERLEAVE2(o[4], o[5], fb[0], fb[1]); fb += 2;
-      INTERLEAVE2(o[2], o[3], h0, h1);
-      *--ra = VSWAPHL(ga1, h0);
-      *--ra = VSWAPHL(h0, h1);
-      ga1 = h1;
-      INTERLEAVE2(o[6], o[7], h0, h1);
-      *--rb = VSWAPHL(gb1, h0);
-      *--rb = VSWAPHL(h0, h1);
-      gb1 = h1;
-    }
-    *--ra = VSWAPHL(ga1, fa0);
-    *--rb = VSWAPHL(gb1, fb0);
-  }
+  if (lines && sizeof(v4sf) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
+  else real_finalize_reorder_loop(dk, in, out, e, o, 1);
 #endif
+}
+
+/* block k of the forward split_cplx_last, with the same arithmetic, from
+   the elements at block *j, index *m on (which it advances): element 4k+q in
+   x[2q], x[2q+1] */
+static ALWAYS_INLINE(void) split_cplx_last_block(int p, int M, const v4sf *src, const v4sf *e, int k,
+                                                 int *j, int *m, v4sf *x) {
+  v4sf r[4], i[4];
+  v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  int q;
+  for (q=0; q < 4; ++q) {
+    const v4sf *s = src + 2*((size_t)*j*M + *m);
+    r[q] = s[0]; i[q] = s[1];
+    if (++*j == p) { *j = 0; ++*m; }
+  }
+  VTRANSPOSE4(r[0],r[1],r[2],r[3]);
+  VTRANSPOSE4(i[0],i[1],i[2],i[3]);
+  VCPLXMUL(r[1],i[1],e[k*6+0],e[k*6+1]);
+  VCPLXMUL(r[2],i[2],e[k*6+2],e[k*6+3]);
+  VCPLXMUL(r[3],i[3],e[k*6+4],e[k*6+5]);
+
+  sr0 = VADD(r[0],r[2]); dr0 = VSUB(r[0], r[2]);
+  sr1 = VADD(r[1],r[3]); dr1 = VSUB(r[1], r[3]);
+  si0 = VADD(i[0],i[2]); di0 = VSUB(i[0], i[2]);
+  si1 = VADD(i[1],i[3]); di1 = VSUB(i[1], i[3]);
+
+  x[0] = VADD(sr0, sr1); x[1] = VADD(si0, si1);
+  x[2] = VADD(dr0, di1); x[3] = VSUB(di0, dr1);
+  x[4] = VSUB(sr0, sr1); x[5] = VSUB(si0, si1);
+  x[6] = VSUB(dr0, di1); x[7] = VADD(di0, dr1);
 }
 
 /* The last step of a split complex transform (cfft_split_blocks_ps): the
@@ -3395,53 +3859,46 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
    reorder == 0), with that and FUNC_ZREORDER (forward, reorder == 1), or with
    the INTERLEAVE2 that ends a backward transform (backward == 1). Element K of
    the DFT is element K / p of block K % p. */
-static NEVER_INLINE(void) split_cplx_last(int p, int M, const v4sf *src, v4sf *out, const v4sf *e,
-                                          int backward, int reorder) {
-  int Ncvec = p*M, k, dk = Ncvec/SIMD_SZ, q;
+/* the forward loop of split_cplx_last, nb blocks per step (a constant) */
+static ALWAYS_INLINE(void) split_cplx_last_loop(int p, int M, const v4sf *src, v4sf *out, const v4sf *e,
+                                                 int reorder, const int nb) {
+  int k, q, s, dk = p*M/SIMD_SZ;
   int j = 0, m = 0; /* block and index of element 4k + q */
-  v4sf r[4], i[4];
-  v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  v4sf x[2][8];
+  /* one pointer per q, as in cplx_finalize_reorder_loop */
+  v4sf *out0 = out, *out1 = out + 2*dk, *out2 = out + 4*dk, *out3 = out + 6*dk;
+  for (k=0; k < dk; k += nb) {
+    for (s = 0; s < nb; ++s) split_cplx_last_block(p, M, src, e, k + s, &j, &m, x[s]);
+    if (reorder) {
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2*(k + s));
+    } else {
+      for (q=0; q < 4; ++q) {
+        out[8*k + 2*q] = x[0][2*q]; out[8*k + 2*q + 1] = x[0][2*q+1];
+      }
+    }
+  }
+}
+
+static NEVER_INLINE(void) split_cplx_last(int p, int M, const v4sf *src, v4sf *out, const v4sf *e,
+                                          int backward, int reorder, int lines) {
+  int Ncvec = p*M, k, dk = Ncvec/SIMD_SZ;
+  int j = 0, m = 0; /* block and index of element k */
   assert(src != out);
   if (backward) {
     for (k=0; k < Ncvec; ++k) {
-      const v4sf *x = src + 2*((size_t)j*M + m);
-      INTERLEAVE2(x[0], x[1], out[2*k], out[2*k+1]);
+      const v4sf *y = src + 2*((size_t)j*M + m);
+      INTERLEAVE2(y[0], y[1], out[2*k], out[2*k+1]);
       if (++j == p) { j = 0; ++m; }
     }
     return;
   }
-  for (k=0; k < dk; ++k) {
-    for (q=0; q < 4; ++q) {
-      const v4sf *x = src + 2*((size_t)j*M + m);
-      r[q] = x[0]; i[q] = x[1];
-      if (++j == p) { j = 0; ++m; }
-    }
-    VTRANSPOSE4(r[0],r[1],r[2],r[3]);
-    VTRANSPOSE4(i[0],i[1],i[2],i[3]);
-    VCPLXMUL(r[1],i[1],e[k*6+0],e[k*6+1]);
-    VCPLXMUL(r[2],i[2],e[k*6+2],e[k*6+3]);
-    VCPLXMUL(r[3],i[3],e[k*6+4],e[k*6+5]);
-
-    sr0 = VADD(r[0],r[2]); dr0 = VSUB(r[0], r[2]);
-    sr1 = VADD(r[1],r[3]); dr1 = VSUB(r[1], r[3]);
-    si0 = VADD(i[0],i[2]); di0 = VSUB(i[0], i[2]);
-    si1 = VADD(i[1],i[3]); di1 = VSUB(i[1], i[3]);
-
-    r[0] = VADD(sr0, sr1); i[0] = VADD(si0, si1);
-    r[1] = VADD(dr0, di1); i[1] = VSUB(di0, dr1);
-    r[2] = VSUB(sr0, sr1); i[2] = VSUB(si0, si1);
-    r[3] = VSUB(dr0, di1); i[3] = VADD(di0, dr1);
-
-    if (reorder) {
-      for (q=0; q < 4; ++q) {
-        INTERLEAVE2(r[q], i[q], out[2*(k + q*dk)], out[2*(k + q*dk) + 1]);
-      }
-    } else {
-      for (q=0; q < 4; ++q) {
-        out[8*k + 2*q] = r[q]; out[8*k + 2*q + 1] = i[q];
-      }
-    }
-  }
+  /* with the reorder, PF_LINES and 16-byte vectors two blocks per step, so
+     that each of the 4 streams gets a whole 64-byte line at a time */
+  if (reorder && lines && sizeof(v4sf) == 16 && dk % 2 == 0) split_cplx_last_loop(p, M, src, out, e, 1, 2);
+  else split_cplx_last_loop(p, M, src, out, e, reorder, 1);
 }
 
 #ifndef VPAIRS
@@ -3522,8 +3979,8 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
       v4sf *a = buff[!ib], *b = buff[ib];
       if (vinput == a) { a = b; b = buff[!ib]; } /* in place: the copy at the end may be needed */
       ib = (rfftf_split_ps(Ncvec*2, vinput, a, b, setup->twiddle, setup->ifac, setup->split,
-                            setup->pf_min) == buff[0] ? 0 : 1);
-      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+                            setup->thr) == buff[0] ? 0 : 1);
+      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
     } else {
       /* the result is where the uninterleave writes if nf_odd is 0 */
@@ -3531,17 +3988,17 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
       int p = setup->ifac[2];
       if (split_top_fused(p, Ncvec/p)) {
         if (vinput == b) { b = a; a = buff[!nf_odd]; } /* in place: the copy at the end is needed */
-        split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & PF_ALL);
-        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, setup->pf_min);
+        split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & PF_PASS);
+        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, setup->thr);
       } else {
         for (k=0; k < Ncvec; ++k) {
           UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], a[k*2], a[k*2+1]);
         }
         res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split,
-                                   setup->pf_min);
+                                   setup->thr);
       }
       split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
-                      (v4sf*)setup->e, 0, ordered);
+                      (v4sf*)setup->e, 0, ordered, setup->pf & PF_LINES);
       ib = (res == buff[0]); /* the other one */
     }
     if (setup->transform == PFFFT_REAL) ib = !ib;
@@ -3553,7 +4010,7 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
       if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       else FUNC_REAL_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       ib = (rfftb_split_ps(Ncvec*2, buff[ib], buff[!ib], setup->twiddle, setup->ifac, setup->split,
-                            setup->pf_min) == buff[0] ? 0 : 1);
+                            setup->thr) == buff[0] ? 0 : 1);
     } else {
       /* the result is where the preprocess writes if nf_odd is 0 */
       v4sf *a = buff[nf_odd], *b = buff[!nf_odd], *res;
@@ -3562,21 +4019,21 @@ static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *
         int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
         if (vinput != a && vinput != b) {
           split_top_ps(p, mode, Ncvec/p, vinput, b, setup->twiddle, (v4sf*)setup->e, a,
-                       SPLIT_TOP_CHUNK_BYTES, setup->pf & PF_ALL);
+                       SPLIT_TOP_CHUNK_BYTES, setup->pf & PF_PASS);
         } else {
           if (vinput == a) { a = b; b = buff[nf_odd]; } /* b is vinput */
-          split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (v4sf*)setup->e, setup->pf & PF_ALL);
+          split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (v4sf*)setup->e, setup->pf & PF_PASS);
         }
-        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, setup->pf_min);
+        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, setup->thr);
       } else {
         if (vinput == a) { a = b; b = buff[nf_odd]; } /* in place: the copy at the end is needed */
         if (ordered) cplx_reorder_preprocess(Ncvec, vinput, a, (v4sf*)setup->e);
         else FUNC_CPLX_PREPROCESS(Ncvec, vinput, a, (v4sf*)setup->e);
         res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split,
-                                   setup->pf_min);
+                                   setup->thr);
       }
       split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
-                      (v4sf*)setup->e, 1, 0);
+                      (v4sf*)setup->e, 1, 0, 0);
       ib = (res == buff[0]); /* the other one */
     }
   }
@@ -3609,7 +4066,7 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
     if (setup->transform == PFFFT_REAL) {
       ib = (rfftf1_ps(Ncvec*2, vinput, buff[ib], buff[!ib],
                       setup->twiddle, &setup->ifac[0], setup->pf) == buff[0] ? 0 : 1);
-      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
     } else {
@@ -3619,7 +4076,7 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
       }
       ib = (cfftf1_ps(Ncvec, buff[ib], buff[!ib], buff[ib],
                       setup->twiddle, &setup->ifac[0], -1, setup->pf) == buff[0] ? 0 : 1);
-      if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+      if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_CPLX_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
     }
