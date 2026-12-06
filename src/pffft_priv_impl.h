@@ -4115,21 +4115,6 @@ void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const float *a, const floa
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
 
-#ifdef __arm__
-  __builtin_prefetch(va);
-  __builtin_prefetch(vb);
-  __builtin_prefetch(vab);
-  __builtin_prefetch(va+2);
-  __builtin_prefetch(vb+2);
-  __builtin_prefetch(vab+2);
-  __builtin_prefetch(va+4);
-  __builtin_prefetch(vb+4);
-  __builtin_prefetch(vab+4);
-  __builtin_prefetch(va+6);
-  __builtin_prefetch(vb+6);
-  __builtin_prefetch(vab+6);
-#endif
-
   float ar0, ai0, br0, bi0, abr0, abi0;
   v4sf vscal = LD_PS1(scaling);
   int i;
@@ -4170,28 +4155,12 @@ void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const float *a, const float *b,
   const int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
-#ifdef __arm__
-  __builtin_prefetch(va);
-  __builtin_prefetch(vb);
-  __builtin_prefetch(vab);
-  __builtin_prefetch(va+2);
-  __builtin_prefetch(vb+2);
-  __builtin_prefetch(vab+2);
-  __builtin_prefetch(va+4);
-  __builtin_prefetch(vb+4);
-  __builtin_prefetch(vab+4);
-  __builtin_prefetch(va+6);
-  __builtin_prefetch(vb+6);
-  __builtin_prefetch(vab+6);
-#endif
-
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   sar = ((v4sf_union*)va)[0].f[0];
   sai = ((v4sf_union*)va)[1].f[0];
   sbr = ((v4sf_union*)vb)[0].f[0];
   sbi = ((v4sf_union*)vb)[1].f[0];
 
-  /* default routine, works fine for non-arm cpus with current compilers */
   for (k=0; k < NcvecMulTwo; k += 4) {
     v4sf var, vai, vbr, vbi;
     var = va[k+0]; vai = va[k+1];
@@ -4221,28 +4190,12 @@ void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const float *a, const float *b, float
   const int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
-#ifdef __arm__
-  __builtin_prefetch(va);
-  __builtin_prefetch(vb);
-  __builtin_prefetch(vab);
-  __builtin_prefetch(va+2);
-  __builtin_prefetch(vb+2);
-  __builtin_prefetch(vab+2);
-  __builtin_prefetch(va+4);
-  __builtin_prefetch(vb+4);
-  __builtin_prefetch(vab+4);
-  __builtin_prefetch(va+6);
-  __builtin_prefetch(vb+6);
-  __builtin_prefetch(vab+6);
-#endif
-
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   sar = ((v4sf_union*)va)[0].f[0];
   sai = ((v4sf_union*)va)[1].f[0];
   sbr = ((v4sf_union*)vb)[0].f[0];
   sbi = ((v4sf_union*)vb)[1].f[0];
 
-  /* default routine, works fine for non-arm cpus with current compilers */
   for (k=0; k < NcvecMulTwo; k += 4) {
     v4sf var, vai, vbr, vbi;
     var = va[k+0]; vai = va[k+1];
