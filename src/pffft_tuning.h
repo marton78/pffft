@@ -116,7 +116,20 @@ static const tuning_row tuning_rows[] = {
      AMD Zen 1 to 5 (families 0x17 to 0x1A) and Hygon (Zen 1): splitting from
      8 MiB, as their L3 is fast. At n = 65536 to 4194304 against never splitting,
      the best of 256 KiB to 16 MiB (EPYC 7763 Zen 3 with MSVC, 9V74 Zen 4, 9V45
-     Zen 5: +7.0, +10.3, +7.9%; 1 MiB +2.8, +8.4, +3.0%). No prefetches: they cost
+     Zen 5: +7.0, +10.3, +7.9%; 1 MiB +2.8, +8.4, +3.0%). Real transforms from
+     10 MiB: real arrays of more than 8 and up to 10 MiB (f32 2359296 to
+     2621440 points, f64 1179648 and 1310720) ran up to 15% faster unsplit.
+     Against 8 MiB, with each threshold taking the measured time of the swept
+     thresholds of the same split depth: 7763 +0.40, 9V74 +0.08, 9V45 +0.45%
+     from 65536 points on, no length whose depth changes slower, and the same in
+     an earlier sweep. On the 9V45 and 9V74, thresholds of 10.67 MiB (a third
+     of the L3 of a CCD) and more lost 6 and 12 to 14% at f32 real 2764800
+     (10.55 MiB), which gains from splitting there; the 7763 was 1% faster
+     unsplit at that length and did slightly better with 12 MiB (+0.52%), so
+     the cap of 10 MiB comes from the other two. Splitting in place moves
+     the complex edge up (to 12-15 MiB) but not the real one, so it is a size
+     rather than a fraction of the L3. Complex transforms stay at 8 MiB: 10 MiB
+     cost the 9V74 0.36% (f64 655360 14%). No prefetches: they cost
      the 7763 4 to 9% from 4K to 64K points (#129, 2026 sweep).
      No whole-line stores: against never, the EPYC 7763 (Zen 3) lost 4.6 to 8.2%
      (f32 real) and 2 to 3.9% (f32 complex) at every length from 4096 to
@@ -124,9 +137,9 @@ static const tuning_row tuning_rows[] = {
      1 MiB on was 1.2% slower than never on average over n = 8192 to 4194304
      (f32 real); the 9V74 (Zen 4) gained 0.3% that way. */
   {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF,
-   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER},
+   BYTES(10 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER},
   {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF,
-   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER},
+   BYTES(10 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER},
   /* Intel Ice Lake server cores (Xeon 8370C, model 0x6a; and 0x6c): complex
      transforms prefetch only from 1 MiB on. Prefetching them from 24 KiB on cost
      f32 complex 2.4% (MSVC; up to 6% at 4K-64K), and never prefetching them cost
@@ -149,6 +162,18 @@ static const tuning_row tuning_rows[] = {
      prefetches pay from half the L1 data cache on (#129): 24 KiB on the Xeons
      (48 KiB L1d), 16 KiB on the Core i7 (32 KiB, +0.6% from 1024 to 8192 points
      against 24 KiB, f64 real +1.6%).
+     The Xeon 6975P-C (model 0xad; 0xae, which shares the row, was not
+     measured) splits complex arrays of exactly 1 MiB as well (a threshold of
+     1 MiB - 1): f64 complex 65536 and f32 complex 131072 points gained 14%,
+     +0.38% on average from 65536 points on with the same reading of the sweep
+     as for Zen (and in two earlier sweeps). The Platinum 8573C lost 0.24% that
+     way (f32 complex 524288, split once more, 4.4 to 4.8%), so its row keeps
+     1 MiB.
+     The Core i7-8700B, the only machine measured that takes the last row, was
+     2.5% (real) and 1.5% (complex) faster splitting from 3 MiB on. That row
+     stays at 1 MiB: server Xeons without a row of their own take it too, and
+     the measured ones lost 5 to 11% on average splitting from 2 MiB on (up to
+     42% at single lengths).
      Whole-line stores only on Intel's server cores from Sapphire Rapids on
      (models 0x8f, 0xcf, 0xad and 0xae): real transforms from 32 KiB on
      (against never, 32 KiB to 32 MiB: Xeon 6975P-C f32 +0.5 to +6.8%, f64 +2.2
@@ -162,7 +187,7 @@ static const tuning_row tuning_rows[] = {
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x068f, 0x068f,
    BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER)},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06ad, 0x06ae,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER)},
+   BYTES(1 * MIB), BYTES(1 * MIB - 1), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER)},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06cf, 0x06cf,
    BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER)},
   {"x86", PFFFT_CPU_X86, 0, 0, 0xFFFFFFFF,
