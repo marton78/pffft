@@ -2832,22 +2832,26 @@ static int split_leaf_odd(const int *ifac, int levels) {
 }
 
 /*
-  The 4x4 block of the complex finalize (after the forward passes), shared
-  by its three loops: FUNC_CPLX_FINALIZE, cplx_finalize_block and
-  split_cplx_last_block. A macro, for the reason and with the rules given
-  above PASSF3_BFLY: an always-inline function that took the 8 loaded
-  vectors changed the code of its callers (with clang for x86-64 SSE, an
-  inner loop of split_cplx_last went from 21 to 30 instructions, with more
-  stack accesses). It uses the caller's temporaries sr0, dr0, sr1, dr1,
-  si0, di0, si1 and di1 by name. It is defined here, under the
-  SIMD_SZ == 4 of the split transforms, and used under the later
-  SIMD_SZ == 4 of the finalize functions: the two conditions must stay
-  the same.
+  The 4x4 blocks of the complex finalize (after the forward passes) and
+  preprocess (before the backward ones), each shared by its three loops:
+  FUNC_CPLX_FINALIZE, cplx_finalize_block and split_cplx_last_block, and
+  FUNC_CPLX_PREPROCESS, cplx_reorder_preprocess and split_top_pre_group.
+  Macros, for the reason and with the rules given above PASSF3_BFLY: an
+  always-inline function that took the 8 loaded vectors changed the code
+  of its callers (with clang for x86-64 SSE, an inner loop of
+  split_cplx_last went from 21 to 30 instructions, with more stack
+  accesses; with clang for Windows on x64, the loop of
+  cplx_reorder_preprocess got longer). They use the caller's temporaries
+  sr0, dr0, sr1, dr1, si0, di0, si1 and di1 by name. They are defined
+  here, under the SIMD_SZ == 4 of the split transforms, for
+  split_top_pre_group, and also used under the later SIMD_SZ == 4 of the
+  finalize and preprocess functions: the two conditions must stay the
+  same.
 
-  r0..i3 are the block's 8 vectors, which it transposes in place, and
-  w[k*6+0] to w[k*6+5] the twiddles of block k. The real part of element
-  4k+q goes to d0, d2, d4 or d6 (q = 0..3), its imaginary part to d1, d3,
-  d5 or d7. After the twiddles, each column is
+  CPLX_FINALIZE_4X4: r0..i3 are the block's 8 vectors, which it transposes
+  in place, and w[k*6+0] to w[k*6+5] the twiddles of block k. The real part
+  of element 4k+q goes to d0, d2, d4 or d6 (q = 0..3), its imaginary part
+  to d1, d3, d5 or d7. After the twiddles, each column is
 
       [1   1   1   1   0   0   0   0]   [r0]
       [1   0  -1   0   0  -1   0   1]   [r1]
@@ -2857,6 +2861,9 @@ static int split_leaf_odd(const int *ifac, int levels) {
       [0   1   0  -1   1   0  -1   0]   [i1]
       [0   0   0   0   1  -1   1  -1]   [i2]
       [0  -1   0   1   1   0  -1   0]   [i3]
+
+  CPLX_PREPROCESS_4X4, its inverse, works in place on r0..i3; w0 to w5 are
+  the twiddles of the block.
 */
 #define CPLX_FINALIZE_4X4(r0, i0, r1, i1, r2, i2, r3, i3, w, k,                \
                           d0, d1, d2, d3, d4, d5, d6, d7)                      \
@@ -2873,6 +2880,22 @@ static int split_leaf_odd(const int *ifac, int levels) {
   d2 = VADD(dr0, di1); d3 = VSUB(di0, dr1);                                    \
   d4 = VSUB(sr0, sr1); d5 = VSUB(si0, si1);                                    \
   d6 = VSUB(dr0, di1); d7 = VADD(di0, dr1)
+
+#define CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3,                    \
+                            w0, w1, w2, w3, w4, w5)                            \
+  sr0 = VADD(r0,r2); dr0 = VSUB(r0, r2);                                       \
+  sr1 = VADD(r1,r3); dr1 = VSUB(r1, r3);                                       \
+  si0 = VADD(i0,i2); di0 = VSUB(i0, i2);                                       \
+  si1 = VADD(i1,i3); di1 = VSUB(i1, i3);                                       \
+  r0 = VADD(sr0, sr1); i0 = VADD(si0, si1);                                    \
+  r1 = VSUB(dr0, di1); i1 = VADD(di0, dr1);                                    \
+  r2 = VSUB(sr0, sr1); i2 = VSUB(si0, si1);                                    \
+  r3 = VADD(dr0, di1); i3 = VSUB(di0, dr1);                                    \
+  VCPLXMULCONJ(r1,i1,w0,w1);                                                   \
+  VCPLXMULCONJ(r2,i2,w2,w3);                                                   \
+  VCPLXMULCONJ(r3,i3,w4,w5);                                                   \
+  VTRANSPOSE4(r0,r1,r2,r3);                                                    \
+  VTRANSPOSE4(i0,i1,i2,i3)
 
 /*
   The first pass of a split complex transform (cfft_split_blocks_ps) fused
@@ -2922,24 +2945,7 @@ static ALWAYS_INLINE(void) split_top_pre_group(int mode, const v4sf *in, size_t 
     UNINTERLEAVE2(g[6*dk], g[6*dk+1], r3, i3);
   }
   e += 6*G;
-
-  sr0 = VADD(r0,r2); dr0 = VSUB(r0, r2);
-  sr1 = VADD(r1,r3); dr1 = VSUB(r1, r3);
-  si0 = VADD(i0,i2); di0 = VSUB(i0, i2);
-  si1 = VADD(i1,i3); di1 = VSUB(i1, i3);
-
-  r0 = VADD(sr0, sr1); i0 = VADD(si0, si1);
-  r1 = VSUB(dr0, di1); i1 = VADD(di0, dr1);
-  r2 = VSUB(sr0, sr1); i2 = VSUB(si0, si1);
-  r3 = VADD(dr0, di1); i3 = VSUB(di0, dr1);
-
-  VCPLXMULCONJ(r1,i1,e[0],e[1]);
-  VCPLXMULCONJ(r2,i2,e[2],e[3]);
-  VCPLXMULCONJ(r3,i3,e[4],e[5]);
-
-  VTRANSPOSE4(r0,r1,r2,r3);
-  VTRANSPOSE4(i0,i1,i2,i3);
-
+  CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e[0], e[1], e[2], e[3], e[4], e[5]);
   x[0] = r0; x[1] = i0; x[2] = r1; x[3] = i1;
   x[4] = r2; x[5] = i2; x[6] = r3; x[7] = i3;
 }
@@ -3381,24 +3387,8 @@ void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
     r1 = in[8*k+2]; i1 = in[8*k+3];
     r2 = in[8*k+4]; i2 = in[8*k+5];
     r3 = in[8*k+6]; i3 = in[8*k+7];
-
-    sr0 = VADD(r0,r2); dr0 = VSUB(r0, r2);
-    sr1 = VADD(r1,r3); dr1 = VSUB(r1, r3);
-    si0 = VADD(i0,i2); di0 = VSUB(i0, i2);
-    si1 = VADD(i1,i3); di1 = VSUB(i1, i3);
-
-    r0 = VADD(sr0, sr1); i0 = VADD(si0, si1);
-    r1 = VSUB(dr0, di1); i1 = VADD(di0, dr1);
-    r2 = VSUB(sr0, sr1); i2 = VSUB(si0, si1);
-    r3 = VADD(dr0, di1); i3 = VSUB(di0, dr1);
-
-    VCPLXMULCONJ(r1,i1,e[k*6+0],e[k*6+1]);
-    VCPLXMULCONJ(r2,i2,e[k*6+2],e[k*6+3]);
-    VCPLXMULCONJ(r3,i3,e[k*6+4],e[k*6+5]);
-
-    VTRANSPOSE4(r0,r1,r2,r3);
-    VTRANSPOSE4(i0,i1,i2,i3);
-
+    CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3,
+                        e[k*6+0], e[k*6+1], e[k*6+2], e[k*6+3], e[k*6+4], e[k*6+5]);
     *out++ = r0; *out++ = i0; *out++ = r1; *out++ = i1;
     *out++ = r2; *out++ = i2; *out++ = r3; *out++ = i3;
   }
@@ -3691,24 +3681,8 @@ static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4s
     UNINTERLEAVE2_FROM(in1 + 2*k, r1, i1);
     UNINTERLEAVE2_FROM(in2 + 2*k, r2, i2);
     UNINTERLEAVE2_FROM(in3 + 2*k, r3, i3);
-
-    sr0 = VADD(r0,r2); dr0 = VSUB(r0, r2);
-    sr1 = VADD(r1,r3); dr1 = VSUB(r1, r3);
-    si0 = VADD(i0,i2); di0 = VSUB(i0, i2);
-    si1 = VADD(i1,i3); di1 = VSUB(i1, i3);
-
-    r0 = VADD(sr0, sr1); i0 = VADD(si0, si1);
-    r1 = VSUB(dr0, di1); i1 = VADD(di0, dr1);
-    r2 = VSUB(sr0, sr1); i2 = VSUB(si0, si1);
-    r3 = VADD(dr0, di1); i3 = VSUB(di0, dr1);
-
-    VCPLXMULCONJ(r1,i1,e[k*6+0],e[k*6+1]);
-    VCPLXMULCONJ(r2,i2,e[k*6+2],e[k*6+3]);
-    VCPLXMULCONJ(r3,i3,e[k*6+4],e[k*6+5]);
-
-    VTRANSPOSE4(r0,r1,r2,r3);
-    VTRANSPOSE4(i0,i1,i2,i3);
-
+    CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3,
+                        e[k*6+0], e[k*6+1], e[k*6+2], e[k*6+3], e[k*6+4], e[k*6+5]);
     out[8*k+0] = r0; out[8*k+1] = i0; out[8*k+2] = r1; out[8*k+3] = i1;
     out[8*k+4] = r2; out[8*k+5] = i2; out[8*k+6] = r3; out[8*k+7] = i3;
   }
@@ -3963,6 +3937,7 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
 }
 
 #undef CPLX_FINALIZE_4X4
+#undef CPLX_PREPROCESS_4X4
 
 /* The split transforms (setup->split) of FUNC_TRANSFORM_INTERNAL, out of
    line, so that the driver of all other transforms stays as small as it was
