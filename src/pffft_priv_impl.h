@@ -1062,6 +1062,31 @@ static NEVER_INLINE(void) radf3_pf_ps(int ido, int l1, const v4sf * RESTRICT cc,
 }
 #endif
 
+/* the real radix-3 backward butterfly of radb3_rows_ps and of the ido == 3
+   path of radb3_loop_ps for one pair (i-1, i): inputs (a0r, a0i) of row
+   3k, (a1r, a1i) of row 3k+1 (the mirrored pair ic-1, ic) and (a2r, a2i)
+   of row 3k+2, the twiddles (w1r, w1i), (w2r, w2i) as vectors the caller
+   loaded; output j goes to (djr, dji) */
+#define RADB3_BFLY(a0r, a0i, a1r, a1i, a2r, a2i, w1r, w1i, w2r, w2i,           \
+                   d0r, d0i, d1r, d1i, d2r, d2i)                               \
+  tr2 = VADD(a2r, a1r);                                                        \
+  cr2 = SVMADD(taur, tr2, a0r);                                                \
+  d0r = VADD(a0r, tr2);                                                        \
+  ti2 = VSUB(a2i, a1i);                                                        \
+  ci2 = SVMADD(taur, ti2, a0i);                                                \
+  d0i = VADD(a0i, ti2);                                                        \
+  cr3 = SVMUL(taui, VSUB(a2r, a1r));                                           \
+  ci3 = SVMUL(taui, VADD(a2i, a1i));                                           \
+  dr2 = VSUB(cr2, ci3);                                                        \
+  dr3 = VADD(cr2, ci3);                                                        \
+  di2 = VADD(ci2, cr3);                                                        \
+  di3 = VSUB(ci2, cr3);                                                        \
+  VCPLXMUL(dr2, di2, w1r, w1i);                                                \
+  d1r = dr2;                                                                   \
+  d1i = di2;                                                                   \
+  VCPLXMUL(dr3, di3, w2r, w2i);                                                \
+  d2r = dr3;                                                                   \
+  d2i = di3
 
 /* the i-loop of radb3_loop_ps over all k; with even (ido even), each k
    ends with its Nyquist terms, while its blocks are still in cache.
@@ -1082,24 +1107,13 @@ static ALWAYS_INLINE(void) radb3_rows_ps(int ido, int l1, const v4sf * RESTRICT 
       PF_PREFETCH(pf, ch + i - 1 + k*ido, 1);
       PF_PREFETCH(pf, ch + i - 1 + (k + l1)*ido, 1);
       PF_PREFETCH(pf, ch + i - 1 + (k + 2*l1)*ido, 1);
-      tr2 = VADD(cc[i - 1 + (3*k + 2)*ido], cc[ic - 1 + (3*k + 1)*ido]);
-      cr2 = SVMADD(taur, tr2, cc[i - 1 + 3*k*ido]);
-      ch[i - 1 + k*ido] = VADD(cc[i - 1 + 3*k*ido], tr2);
-      ti2 = VSUB(cc[i + (3*k + 2)*ido], cc[ic + (3*k + 1)*ido]);
-      ci2 = SVMADD(taur, ti2, cc[i + 3*k*ido]);
-      ch[i + k*ido] = VADD(cc[i + 3*k*ido], ti2);
-      cr3 = SVMUL(taui, VSUB(cc[i - 1 + (3*k + 2)*ido], cc[ic - 1 + (3*k + 1)*ido]));
-      ci3 = SVMUL(taui, VADD(cc[i + (3*k + 2)*ido], cc[ic + (3*k + 1)*ido]));
-      dr2 = VSUB(cr2, ci3);
-      dr3 = VADD(cr2, ci3);
-      di2 = VADD(ci2, cr3);
-      di3 = VSUB(ci2, cr3);
-      VCPLXMUL(dr2, di2, LD_PS1(wa1[i-2]), LD_PS1(wa1[i-1]));
-      ch[i - 1 + (k + l1)*ido] = dr2;
-      ch[i + (k + l1)*ido] = di2;
-      VCPLXMUL(dr3, di3, LD_PS1(wa2[i-2]), LD_PS1(wa2[i-1]));
-      ch[i - 1 + (k + 2*l1)*ido] = dr3;
-      ch[i + (k + 2*l1)*ido] = di3;
+      RADB3_BFLY(cc[i - 1 + 3*k*ido], cc[i + 3*k*ido],
+                 cc[ic - 1 + (3*k + 1)*ido], cc[ic + (3*k + 1)*ido],
+                 cc[i - 1 + (3*k + 2)*ido], cc[i + (3*k + 2)*ido],
+                 LD_PS1(wa1[i-2]), LD_PS1(wa1[i-1]), LD_PS1(wa2[i-2]), LD_PS1(wa2[i-1]),
+                 ch[i - 1 + k*ido], ch[i + k*ido],
+                 ch[i - 1 + (k + l1)*ido], ch[i + (k + l1)*ido],
+                 ch[i - 1 + (k + 2*l1)*ido], ch[i + (k + 2*l1)*ido]);
     }
     if (even) {
       /* the Nyquist terms, from Re X0, Im X0 and X1 (see above radf3_loop_ps):
@@ -1135,24 +1149,13 @@ static ALWAYS_INLINE(void) radb3_loop_ps(int ido, int l1, const v4sf *RESTRICT c
     v4sf wa1_r = LD_PS1(wa1[0]), wa1_i = LD_PS1(wa1[1]);
     v4sf wa2_r = LD_PS1(wa2[0]), wa2_i = LD_PS1(wa2[1]);
     for (k=0; k<l1; k++) {
-      tr2 = VADD(cc[1 + (3*k + 2)*ido], cc[0 + (3*k + 1)*ido]);
-      cr2 = SVMADD(taur, tr2, cc[1 + 3*k*ido]);
-      ch[1 + k*ido] = VADD(cc[1 + 3*k*ido], tr2);
-      ti2 = VSUB(cc[2 + (3*k + 2)*ido], cc[1 + (3*k + 1)*ido]);
-      ci2 = SVMADD(taur, ti2, cc[2 + 3*k*ido]);
-      ch[2 + k*ido] = VADD(cc[2 + 3*k*ido], ti2);
-      cr3 = SVMUL(taui, VSUB(cc[1 + (3*k + 2)*ido], cc[0 + (3*k + 1)*ido]));
-      ci3 = SVMUL(taui, VADD(cc[2 + (3*k + 2)*ido], cc[1 + (3*k + 1)*ido]));
-      dr2 = VSUB(cr2, ci3);
-      dr3 = VADD(cr2, ci3);
-      di2 = VADD(ci2, cr3);
-      di3 = VSUB(ci2, cr3);
-      VCPLXMUL(dr2, di2, wa1_r, wa1_i);
-      ch[1 + (k + l1)*ido] = dr2;
-      ch[2 + (k + l1)*ido] = di2;
-      VCPLXMUL(dr3, di3, wa2_r, wa2_i);
-      ch[1 + (k + 2*l1)*ido] = dr3;
-      ch[2 + (k + 2*l1)*ido] = di3;
+      RADB3_BFLY(cc[1 + 3*k*ido], cc[2 + 3*k*ido],
+                 cc[0 + (3*k + 1)*ido], cc[1 + (3*k + 1)*ido],
+                 cc[1 + (3*k + 2)*ido], cc[2 + (3*k + 2)*ido],
+                 wa1_r, wa1_i, wa2_r, wa2_i,
+                 ch[1 + k*ido], ch[2 + k*ido],
+                 ch[1 + (k + l1)*ido], ch[2 + (k + l1)*ido],
+                 ch[1 + (k + 2*l1)*ido], ch[2 + (k + 2*l1)*ido]);
     }
     return;
   }
@@ -3075,6 +3078,7 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 #undef PASSF3_BFLY
 #undef PASSF5_BFLY
 #undef RADF3_BFLY
+#undef RADB3_BFLY
 #undef PF_PREFETCH
 #undef PF_CALL
 #undef PF_ON
