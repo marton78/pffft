@@ -189,8 +189,9 @@ numbered per precision (`PFFFT_F32_VARIANT_k`, `PFFFT_F64_VARIANT_k`): on
 dispatch". Builds with `TARGET_C_ARCH` (the benchmark tools' local builds use
 `native`), with `-DPFFFT_SIMD_VARIANTS_FILE=` (empty) or for other
 architectures have one variant and must keep master's kernels at master's
-addresses: check a change to `pffft.c`, `pffft_double.c` or
-`pffft_priv_impl.h` with `layout.py diff` against master. `pffft_priv_impl.h`
+addresses: check a change to `pffft.c`, `pffft_double.c`,
+`pffft_precision_impl.h` or `pffft_priv_impl.h` with `layout.py diff`
+against master. `pffft_priv_impl.h`
 must keep its line count where `__LINE__` reaches code (the asserts of
 `validate_*`). On 32-bit Arm only builds that dispatch may call
 `getauxval()` (`PF_CPU_FEATURES_ARM_DETECT`): a new import grows the dynamic

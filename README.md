@@ -777,7 +777,7 @@ the WASM SIMD backend.
 
 ### RISC-V: RVV vector backend
 
-The RVV 1.0 vector backend in `src/simd/pf_rvv_{float,double}.h` is used
+The RVV 1.0 vector backend in `src/simd/pf_rvv_impl.h` (both precisions) is used
 when the compiler enables the vector extension, V. Toolchains for the RVA23
 profile (e.g. Ubuntu 26.04's) do so by default; for others, a build for Linux
 that chooses no target compiles it besides the scalar code and runs it where
