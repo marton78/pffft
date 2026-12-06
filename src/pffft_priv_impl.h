@@ -1300,6 +1300,39 @@ static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, in
   o1 = VSUB(tr1, tr4);                                                         \
   o3 = VADD(tr1, tr4)
 
+/* the radf4 butterfly of element i = ido-1 of a row, ido even (radf4_rows_ps
+   and the plain loop of radf4_loop_ps): a_ and b_ are cc(ido-1) of input
+   blocks 1 and 3, c_ and d_ of blocks 0 and 2; o0 and o2 get ch(ido-1) of
+   output blocks 0 and 2, o1 and o3 ch(0) of blocks 1 and 3. It declares a,
+   b, c, d, ti1 and tr1 in the caller's block and uses its minus_hsqt2. */
+#define RADF4_LAST(a_, b_, c_, d_, o0, o1, o2, o3)                             \
+  v4sf a = a_, b = b_;                                                         \
+  v4sf c = c_, d = d_;                                                         \
+  v4sf ti1 = SVMUL(minus_hsqt2, VADD(a, b));                                   \
+  v4sf tr1 = SVMUL(minus_hsqt2, VSUB(b, a));                                   \
+  o0 = VADD(tr1, c);                                                           \
+  o2 = VSUB(c, tr1);                                                           \
+  o1 = VSUB(ti1, d);                                                           \
+  o3 = VADD(ti1, d)
+
+/* the radb4 butterfly of element i = ido-1 of a row, ido even (radb4_rows_ps
+   and the plain loop of radb4_loop_ps): a_ and b_ are cc(0) of input blocks
+   1 and 3, c_ and d_ cc(ido-1) of blocks 0 and 2; o0..o3 get ch(ido-1) of
+   output blocks 0..3. It declares a, b, c and d in the caller's block, sets
+   its tr1, tr2, ti1 and ti2 (as RADB4_FIRST does) and uses its
+   minus_sqrt2. */
+#define RADB4_LAST(a_, b_, c_, d_, o0, o1, o2, o3)                             \
+  v4sf c = c_, d = d_;                                                         \
+  v4sf a = a_, b = b_;                                                         \
+  tr1 = VSUB(c, d);                                                            \
+  tr2 = VADD(c, d);                                                            \
+  ti1 = VADD(b, a);                                                            \
+  ti2 = VSUB(b, a);                                                            \
+  o0 = VADD(tr2, tr2);                                                         \
+  o1 = SVMUL(minus_sqrt2, VSUB(ti1, tr1));                                     \
+  o2 = VADD(ti2, ti2);                                                         \
+  o3 = SVMUL(minus_sqrt2, VADD(ti1, tr1))
+
 /* radf4 for an even ido, row by row. Output block j of row k is
    s_j = ch + 4*k + j*ido; s_0 and s_2 fill from the front, s_1 and s_3
    (at ic = ido - i) from the back.
@@ -1370,14 +1403,8 @@ static ALWAYS_INLINE(void) radf4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
     }
     {
       /* i = ido-1: s0[ido-1], s2[ido-1], s1[0], s3[0] */
-      v4sf a = cc[ido-1 + k + l1ido], b = cc[ido-1 + k + 3*l1ido];
-      v4sf c = cc[ido-1 + k], d = cc[ido-1 + k + 2*l1ido];
-      v4sf ti1 = SVMUL(minus_hsqt2, VADD(a, b));
-      v4sf tr1 = SVMUL(minus_hsqt2, VSUB(b, a));
-      y0 = VADD(tr1, c);
-      y2 = VSUB(c, tr1);
-      y1 = VSUB(ti1, d);
-      y3 = VADD(ti1, d);
+      RADF4_LAST(cc[ido-1 + k + l1ido], cc[ido-1 + k + 3*l1ido], cc[ido-1 + k], cc[ido-1 + k + 2*l1ido],
+                 y0, y1, y2, y3);
     }
     if (vpl == 4) {
       s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
@@ -1490,16 +1517,8 @@ static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
     {
       /* i = ido-1 */
       int i0 = 4*k + ido;
-      v4sf c = cc[i0-1], d = cc[i0 + 2*ido-1];
-      v4sf a = cc[i0+0], b = cc[i0 + 2*ido+0];
-      v4sf tr1 = VSUB(c, d);
-      v4sf tr2 = VADD(c, d);
-      v4sf ti1 = VADD(b, a);
-      v4sf ti2 = VSUB(b, a);
-      y0 = VADD(tr2, tr2);
-      y1 = SVMUL(minus_sqrt2, VSUB(ti1, tr1));
-      y2 = VADD(ti2, ti2);
-      y3 = SVMUL(minus_sqrt2, VADD(ti1, tr1));
+      v4sf tr1, tr2, ti1, ti2;
+      RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1], y0, y1, y2, y3);
     }
     if (vpl == 4) {
       s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
@@ -1586,14 +1605,8 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
     if (ido % 2 == 1) return;
   }
   for (k=0; k<l1ido; k += ido) {
-    v4sf a = cc[ido-1 + k + l1ido], b = cc[ido-1 + k + 3*l1ido];
-    v4sf c = cc[ido-1 + k], d = cc[ido-1 + k + 2*l1ido];
-    v4sf ti1 = SVMUL(minus_hsqt2, VADD(a, b));
-    v4sf tr1 = SVMUL(minus_hsqt2, VSUB(b, a));
-    ch[ido-1 + 4*k] = VADD(tr1, c);
-    ch[ido-1 + 4*k + 2*ido] = VSUB(c, tr1);
-    ch[4*k + 1*ido] = VSUB(ti1, d);
-    ch[4*k + 3*ido] = VADD(ti1, d);
+    RADF4_LAST(cc[ido-1 + k + l1ido], cc[ido-1 + k + 3*l1ido], cc[ido-1 + k], cc[ido-1 + k + 2*l1ido],
+               ch[ido-1 + 4*k], ch[4*k + 1*ido], ch[ido-1 + 4*k + 2*ido], ch[4*k + 3*ido]);
   }
 }
 
@@ -1674,16 +1687,8 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   }
   for (k=0; k < l1ido; k+=ido) {
     int i0 = 4*k + ido;
-    v4sf c = cc[i0-1], d = cc[i0 + 2*ido-1];
-    v4sf a = cc[i0+0], b = cc[i0 + 2*ido+0];
-    tr1 = VSUB(c,d);
-    tr2 = VADD(c,d);
-    ti1 = VADD(b,a);
-    ti2 = VSUB(b,a);
-    ch[ido-1 + k + 0*l1ido] = VADD(tr2,tr2);
-    ch[ido-1 + k + 1*l1ido] = SVMUL(minus_sqrt2, VSUB(ti1, tr1));
-    ch[ido-1 + k + 2*l1ido] = VADD(ti2, ti2);
-    ch[ido-1 + k + 3*l1ido] = SVMUL(minus_sqrt2, VADD(ti1, tr1));
+    RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1],
+               ch[ido-1 + k + 0*l1ido], ch[ido-1 + k + 1*l1ido], ch[ido-1 + k + 2*l1ido], ch[ido-1 + k + 3*l1ido]);
   }
 }
 
@@ -3084,6 +3089,8 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 #undef RADB3_BFLY
 #undef RADF4_FIRST
 #undef RADB4_FIRST
+#undef RADF4_LAST
+#undef RADB4_LAST
 #undef PF_PREFETCH
 #undef PF_CALL
 #undef PF_ON
