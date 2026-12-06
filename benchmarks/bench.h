@@ -108,7 +108,7 @@ typedef struct bench_instance {
  * followed by one backward transform of its result. */
 typedef struct bench_engine bench_engine;
 struct bench_engine {
-  char name[48]; /* "pffft", "fftw-est", "pffft@master", ... */
+  char name[56]; /* "pffft", "fftw-est", "pffft@master", "pffft-ip@master", ... */
 
   /* Set up for n >= 1 points (n real samples, or n complex samples if cplx).
    * Returns 0 on success and nonzero if the engine cannot do this case; it
@@ -131,7 +131,7 @@ struct bench_engine {
   const struct bench_tune *tune;
 };
 
-#define BENCH_MAX_ENGINES 32
+#define BENCH_MAX_ENGINES 64
 
 /* The engines compiled into this program, for one precision. Appends at most
  * `max` entries to list and returns how many. Which of the two functions

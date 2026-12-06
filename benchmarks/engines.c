@@ -197,7 +197,8 @@ static void destroy_pffft(bench_instance *inst)
 
 /* ------------------------------------------------------------------------
  * pffft from a shared library given with --lib: "pffft@label", which calls
- * its pffft_transform_ordered(). The library may be of any revision, so no header describes
+ * its pffft_transform_ordered(), and "pffft-ip@label", the same in place (as
+ * pffft-ip, only when --engines names it). The library may be of any revision, so no header describes
  * it: its functions are called through pointers that spell setups and arrays
  * as void * and enums as int.
  * ---------------------------------------------------------------------- */
@@ -265,7 +266,7 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
   lib_function(e->lib, PF_SYMBOL("destroy_setup"), &s->destroy_setup);
   s->bufs = *bufs;
   inst->variant = bench_variant_in_use(e->lib, BENCH_IS_F64, s->setup);
-  return instance_ready(inst, s, bufs, OUT_OF_PLACE, n, cplx, (double)n);
+  return instance_ready(inst, s, bufs, e->variant == 1 ? IN_PLACE : OUT_OF_PLACE, n, cplx, (double)n);
 }
 
 static void run_lib(const bench_instance *inst, int pairs)
@@ -276,6 +277,18 @@ static void run_lib(const bench_instance *inst, int pairs)
   for (i = 0; i < pairs; i++) {
     s->transform(s->setup, x, y, work, 0); /* PFFFT_FORWARD */
     s->transform(s->setup, y, z, work, 1); /* PFFFT_BACKWARD */
+  }
+}
+
+/* pffft-ip@label: in place, one array of n and the work array */
+static void run_lib_ip(const bench_instance *inst, int pairs)
+{
+  const state_lib *s = inst->state;
+  void *x = s->bufs.buf[0], *work = s->bufs.buf[3];
+  int i;
+  for (i = 0; i < pairs; i++) {
+    s->transform(s->setup, x, x, work, 0); /* PFFFT_FORWARD */
+    s->transform(s->setup, x, x, work, 1); /* PFFFT_BACKWARD */
   }
 }
 
@@ -854,7 +867,7 @@ int BENCH_LIB_ENGINES(const char *label, const char *path, bench_engine *list, i
                                         PF_SYMBOL("transform_ordered")};
   void *lib;
   int i;
-  if (max < 1) {
+  if (max < 2) {
     snprintf(err, errlen, "no room for the engines of %s", path);
     return -1;
   }
@@ -870,5 +883,10 @@ int BENCH_LIB_ENGINES(const char *label, const char *path, bench_engine *list, i
   list->variant = 0;
   list->on_request = 0;
   list->tune = NULL;
-  return 1;
+  list[1] = list[0];
+  snprintf(list[1].name, sizeof list[1].name, "pffft-ip@%s", label);
+  list[1].run = run_lib_ip;
+  list[1].variant = 1;
+  list[1].on_request = 1;
+  return 2;
 }

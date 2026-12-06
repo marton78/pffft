@@ -2598,9 +2598,10 @@ static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *wor
   Arrays of at most split_max_real or split_max_complex bytes
   (pffft_tuning_t) are not split. The best size differs a lot between CPUs,
   and not with their cache sizes alone: about 1 MiB on Intel, 8 MiB on
-  AMD Zen and Apple, never (real) or 8 MiB (complex) on Arm's Neoverse
-  servers, 0.25 MiB on a phone. pffft_tuning.h has the values per
-  kind of CPU and the measurements behind them.
+  Apple and AMD Zen (10 MiB for real transforms on Zen), never (real) or
+  8 MiB (complex) on Arm's Neoverse servers, 0.25 MiB on a phone.
+  pffft_tuning.h has the values per kind of CPU and the measurements
+  behind them.
 */
 
 #if SIMD_SZ == 4 /* the split transforms need split_cplx_last */
