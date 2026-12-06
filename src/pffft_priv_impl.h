@@ -933,6 +933,26 @@ static NEVER_INLINE(void) radb2_pf_ps(int ido, int l1, const v4sf * RESTRICT cc,
 }
 #endif
 
+/* the real radix-3 forward butterfly of radf3_rows_ps and of the ido == 3
+   path of radf3_loop_ps for one pair (i-1, i), after its twiddle
+   multiplications: from the leg-0 pair (c0r, c0i) and the caller's
+   twiddled pairs (dr2, di2), (dr3, di3) of legs 1 and 2, the outputs
+   (d0r, d0i) and (d2r, d2i) of rows 0 and 2 (at i-1, i) and (d1r, d1i) of
+   row 1 (at ic-1, ic) */
+#define RADF3_BFLY(c0r, c0i, d0r, d0i, d1r, d1i, d2r, d2i)                     \
+  cr2 = VADD(dr2, dr3);                                                        \
+  ci2 = VADD(di2, di3);                                                        \
+  d0r = VADD(c0r, cr2);                                                        \
+  d0i = VADD(c0i, ci2);                                                        \
+  tr2 = SVMADD(taur, cr2, c0r);                                                \
+  ti2 = SVMADD(taur, ci2, c0i);                                                \
+  tr3 = SVMUL(taui, VSUB(di2, di3));                                           \
+  ti3 = SVMUL(taui, VSUB(dr3, dr2));                                           \
+  d2r = VADD(tr2, tr3);                                                        \
+  d1r = VSUB(tr2, tr3);                                                        \
+  d2i = VADD(ti2, ti3);                                                        \
+  d1i = VSUB(ti3, ti2)
+
 /*
   The odd-radix passes, radf3/radb3 and radf5/radb5, take an even ido
   too, so that rffti1_ps can put a radix-8 or radix-6 pass last, after
@@ -977,18 +997,10 @@ static ALWAYS_INLINE(void) radf3_rows_ps(int ido, int l1, const v4sf * RESTRICT 
       dr3 = cc[i - 1 + (k + l1*2)*ido]; di3 = cc[i + (k + l1*2)*ido];
       VCPLXMULCONJ(dr3, di3, wr2, wi2);
 
-      cr2 = VADD(dr2, dr3);
-      ci2 = VADD(di2, di3);
-      ch[i - 1 + 3*k*ido] = VADD(cc[i - 1 + k*ido], cr2);
-      ch[i + 3*k*ido] = VADD(cc[i + k*ido], ci2);
-      tr2 = SVMADD(taur, cr2, cc[i - 1 + k*ido]);
-      ti2 = SVMADD(taur, ci2, cc[i + k*ido]);
-      tr3 = SVMUL(taui, VSUB(di2, di3));
-      ti3 = SVMUL(taui, VSUB(dr3, dr2));
-      ch[i - 1 + (3*k + 2)*ido] = VADD(tr2, tr3);
-      ch[ic - 1 + (3*k + 1)*ido] = VSUB(tr2, tr3);
-      ch[i + (3*k + 2)*ido] = VADD(ti2, ti3);
-      ch[ic + (3*k + 1)*ido] = VSUB(ti3, ti2);
+      RADF3_BFLY(cc[i - 1 + k*ido], cc[i + k*ido],
+                 ch[i - 1 + 3*k*ido], ch[i + 3*k*ido],
+                 ch[ic - 1 + (3*k + 1)*ido], ch[ic + (3*k + 1)*ido],
+                 ch[i - 1 + (3*k + 2)*ido], ch[i + (3*k + 2)*ido]);
     }
     if (even) {
       /* the Nyquist terms x_j (see above): with W = exp(-i*pi/3),
@@ -1025,18 +1037,10 @@ static ALWAYS_INLINE(void) radf3_loop_ps(int ido, int l1, const v4sf * RESTRICT 
       VCPLXMULCONJ(dr2, di2, wr1, wi1);
       dr3 = cc[1 + (k + l1*2)*ido]; di3 = cc[2 + (k + l1*2)*ido];
       VCPLXMULCONJ(dr3, di3, wr2, wi2);
-      cr2 = VADD(dr2, dr3);
-      ci2 = VADD(di2, di3);
-      ch[1 + 3*k*ido] = VADD(cc[1 + k*ido], cr2);
-      ch[2 + 3*k*ido] = VADD(cc[2 + k*ido], ci2);
-      tr2 = SVMADD(taur, cr2, cc[1 + k*ido]);
-      ti2 = SVMADD(taur, ci2, cc[2 + k*ido]);
-      tr3 = SVMUL(taui, VSUB(di2, di3));
-      ti3 = SVMUL(taui, VSUB(dr3, dr2));
-      ch[1 + (3*k + 2)*ido] = VADD(tr2, tr3);
-      ch[0 + (3*k + 1)*ido] = VSUB(tr2, tr3);
-      ch[2 + (3*k + 2)*ido] = VADD(ti2, ti3);
-      ch[1 + (3*k + 1)*ido] = VSUB(ti3, ti2);
+      RADF3_BFLY(cc[1 + k*ido], cc[2 + k*ido],
+                 ch[1 + 3*k*ido], ch[2 + 3*k*ido],
+                 ch[0 + (3*k + 1)*ido], ch[1 + (3*k + 1)*ido],
+                 ch[1 + (3*k + 2)*ido], ch[2 + (3*k + 2)*ido]);
     }
     return;
   }
@@ -3070,6 +3074,7 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 
 #undef PASSF3_BFLY
 #undef PASSF5_BFLY
+#undef RADF3_BFLY
 #undef PF_PREFETCH
 #undef PF_CALL
 #undef PF_ON
