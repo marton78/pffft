@@ -521,6 +521,54 @@ static NEVER_INLINE(void) passf4_pfln_ps(int ido, int l1, const v4sf * RESTRICT 
 }
 #endif
 
+/* the radix-5 butterfly of passf5_loop_ps and split_top_bfly5 for one
+   element: input j (j = 1..5) is (xjr, xji), the twiddles w1[k], w1[k+1]
+   .. w4[k], w4[k+1] (re, im), output j goes to (yjr, yji); tr11, ti11,
+   tr12, ti12 are the caller's constants */
+#define PASSF5_BFLY(x1r, x1i, x2r, x2i, x3r, x3i, x4r, x4i, x5r, x5i,           \
+                    w1, w2, w3, w4, k,                                         \
+                    y1r, y1i, y2r, y2i, y3r, y3i, y4r, y4i, y5r, y5i)          \
+  ti5 = VSUB(x2i, x5i);                                                        \
+  ti2 = VADD(x2i, x5i);                                                        \
+  ti4 = VSUB(x3i, x4i);                                                        \
+  ti3 = VADD(x3i, x4i);                                                        \
+  tr5 = VSUB(x2r, x5r);                                                        \
+  tr2 = VADD(x2r, x5r);                                                        \
+  tr4 = VSUB(x3r, x4r);                                                        \
+  tr3 = VADD(x3r, x4r);                                                        \
+  y1r = VADD(x1r, VADD(tr2, tr3));                                             \
+  y1i = VADD(x1i, VADD(ti2, ti3));                                             \
+  cr2 = VADD(x1r, SVMADD(tr11, tr2, SVMUL(tr12, tr3)));                        \
+  ci2 = VADD(x1i, SVMADD(tr11, ti2, SVMUL(tr12, ti3)));                        \
+  cr3 = VADD(x1r, SVMADD(tr12, tr2, SVMUL(tr11, tr3)));                        \
+  ci3 = VADD(x1i, SVMADD(tr12, ti2, SVMUL(tr11, ti3)));                        \
+  cr5 = SVMADD(ti11, tr5, SVMUL(ti12, tr4));                                   \
+  ci5 = SVMADD(ti11, ti5, SVMUL(ti12, ti4));                                   \
+  cr4 = SVMSUB(ti11, tr4, SVMUL(ti12, tr5));                                   \
+  ci4 = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));                                   \
+  dr3 = VSUB(cr3, ci4);                                                        \
+  dr4 = VADD(cr3, ci4);                                                        \
+  di3 = VADD(ci3, cr4);                                                        \
+  di4 = VSUB(ci3, cr4);                                                        \
+  dr5 = VADD(cr2, ci5);                                                        \
+  dr2 = VSUB(cr2, ci5);                                                        \
+  di5 = VSUB(ci2, cr5);                                                        \
+  di2 = VADD(ci2, cr5);                                                        \
+  wr1=w1[k]; wi1=fsign*w1[k+1]; wr2=w2[k]; wi2=fsign*w2[k+1];                  \
+  wr3=w3[k]; wi3=fsign*w3[k+1]; wr4=w4[k]; wi4=fsign*w4[k+1];                  \
+  VCPLXMUL(dr2, di2, LD_PS1(wr1), LD_PS1(wi1));                                \
+  y2r = dr2;                                                                   \
+  y2i = di2;                                                                   \
+  VCPLXMUL(dr3, di3, LD_PS1(wr2), LD_PS1(wi2));                                \
+  y3r = dr3;                                                                   \
+  y3i = di3;                                                                   \
+  VCPLXMUL(dr4, di4, LD_PS1(wr3), LD_PS1(wi3));                                \
+  y4r = dr4;                                                                   \
+  y4i = di4;                                                                   \
+  VCPLXMUL(dr5, di5, LD_PS1(wr4), LD_PS1(wi4));                                \
+  y5r = dr5;                                                                   \
+  y5i = di5
+
 /*
   passf5 and passb5 has been merged here, fsign = -1 for passf5, +1 for passb5
 
@@ -547,46 +595,10 @@ static ALWAYS_INLINE(void) passf5_loop_ps(int ido, int l1, const v4sf * RESTRICT
   assert(ido >= 2);
   for (k = 0; k < l1; ++k, cc += 5*ido, ch += ido) {
     for (i = 0; i < ido-1; i += 2) {
-      ti5 = VSUB(cc_ref(i  , 2), cc_ref(i  , 5));
-      ti2 = VADD(cc_ref(i  , 2), cc_ref(i  , 5));
-      ti4 = VSUB(cc_ref(i  , 3), cc_ref(i  , 4));
-      ti3 = VADD(cc_ref(i  , 3), cc_ref(i  , 4));
-      tr5 = VSUB(cc_ref(i-1, 2), cc_ref(i-1, 5));
-      tr2 = VADD(cc_ref(i-1, 2), cc_ref(i-1, 5));
-      tr4 = VSUB(cc_ref(i-1, 3), cc_ref(i-1, 4));
-      tr3 = VADD(cc_ref(i-1, 3), cc_ref(i-1, 4));
-      ch_ref(i-1, 1) = VADD(cc_ref(i-1, 1), VADD(tr2, tr3));
-      ch_ref(i  , 1) = VADD(cc_ref(i  , 1), VADD(ti2, ti3));
-      cr2 = VADD(cc_ref(i-1, 1), SVMADD(tr11, tr2, SVMUL(tr12, tr3)));
-      ci2 = VADD(cc_ref(i  , 1), SVMADD(tr11, ti2, SVMUL(tr12, ti3)));
-      cr3 = VADD(cc_ref(i-1, 1), SVMADD(tr12, tr2, SVMUL(tr11, tr3)));
-      ci3 = VADD(cc_ref(i  , 1), SVMADD(tr12, ti2, SVMUL(tr11, ti3)));
-      cr5 = SVMADD(ti11, tr5, SVMUL(ti12, tr4));
-      ci5 = SVMADD(ti11, ti5, SVMUL(ti12, ti4));
-      cr4 = SVMSUB(ti11, tr4, SVMUL(ti12, tr5));
-      ci4 = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));
-      dr3 = VSUB(cr3, ci4);
-      dr4 = VADD(cr3, ci4);
-      di3 = VADD(ci3, cr4);
-      di4 = VSUB(ci3, cr4);
-      dr5 = VADD(cr2, ci5);
-      dr2 = VSUB(cr2, ci5);
-      di5 = VSUB(ci2, cr5);
-      di2 = VADD(ci2, cr5);
-      wr1=wa1[i]; wi1=fsign*wa1[i+1]; wr2=wa2[i]; wi2=fsign*wa2[i+1];
-      wr3=wa3[i]; wi3=fsign*wa3[i+1]; wr4=wa4[i]; wi4=fsign*wa4[i+1];
-      VCPLXMUL(dr2, di2, LD_PS1(wr1), LD_PS1(wi1));
-      ch_ref(i - 1, 2) = dr2;
-      ch_ref(i, 2)     = di2;
-      VCPLXMUL(dr3, di3, LD_PS1(wr2), LD_PS1(wi2));
-      ch_ref(i - 1, 3) = dr3;
-      ch_ref(i, 3)     = di3;
-      VCPLXMUL(dr4, di4, LD_PS1(wr3), LD_PS1(wi3));
-      ch_ref(i - 1, 4) = dr4;
-      ch_ref(i, 4)     = di4;
-      VCPLXMUL(dr5, di5, LD_PS1(wr4), LD_PS1(wi4));
-      ch_ref(i - 1, 5) = dr5;
-      ch_ref(i, 5)     = di5;
+      PASSF5_BFLY(cc_ref(i-1, 1), cc_ref(i, 1), cc_ref(i-1, 2), cc_ref(i, 2), cc_ref(i-1, 3), cc_ref(i, 3),
+                  cc_ref(i-1, 4), cc_ref(i, 4), cc_ref(i-1, 5), cc_ref(i, 5), wa1, wa2, wa3, wa4, i,
+                  ch_ref(i-1, 1), ch_ref(i, 1), ch_ref(i-1, 2), ch_ref(i, 2), ch_ref(i-1, 3), ch_ref(i, 3),
+                  ch_ref(i-1, 4), ch_ref(i, 4), ch_ref(i-1, 5), ch_ref(i, 5));
     }
   }
 #undef ch_ref
@@ -2811,10 +2823,9 @@ static int split_leaf_odd(const int *ifac, int levels) {
   cplx_reorder_preprocess (SPLIT_TOP_RPRE) of the backward one. That saves
   a sweep over the array, which out of cache made 4 to 7% of a transform.
   The butterflies are those of passf3/4/5_loop_ps with l1 == 1, for the
-  same results bit for bit (passf4_bfly_ps, PASSF3_BFLY; radix 5 is a
-  copy), in a loop of its own rather than a load option of those loops:
-  that cost double-precision complex transforms in cache up to 3.4% on an
-  M2.
+  same results bit for bit (PASSF3_BFLY, passf4_bfly_ps, PASSF5_BFLY), in
+  a loop of their own rather than a load option of those loops: that cost
+  double-precision complex transforms in cache up to 3.4% on an M2.
 
   The p inputs of element m of the pass are elements m + j*M (block j) of
   what the sweep writes. The preprocess makes 4 elements, 4G to 4G+3, from
@@ -2926,48 +2937,12 @@ static ALWAYS_INLINE(void) split_top_bfly5(const v4sf *x, v4sf *ch, int i, int i
   /* passf5_loop_ps's cc_ref(i-1, j) and cc_ref(i, j) */
 #define xr(j) x[2*((j)-1)]
 #define xi(j) x[2*((j)-1)+1]
-  ti5 = VSUB(xi(2), xi(5));
-  ti2 = VADD(xi(2), xi(5));
-  ti4 = VSUB(xi(3), xi(4));
-  ti3 = VADD(xi(3), xi(4));
-  tr5 = VSUB(xr(2), xr(5));
-  tr2 = VADD(xr(2), xr(5));
-  tr4 = VSUB(xr(3), xr(4));
-  tr3 = VADD(xr(3), xr(4));
-  ch[i]     = VADD(xr(1), VADD(tr2, tr3));
-  ch[i + 1] = VADD(xi(1), VADD(ti2, ti3));
-  cr2 = VADD(xr(1), SVMADD(tr11, tr2, SVMUL(tr12, tr3)));
-  ci2 = VADD(xi(1), SVMADD(tr11, ti2, SVMUL(tr12, ti3)));
-  cr3 = VADD(xr(1), SVMADD(tr12, tr2, SVMUL(tr11, tr3)));
-  ci3 = VADD(xi(1), SVMADD(tr12, ti2, SVMUL(tr11, ti3)));
+  PASSF5_BFLY(xr(1), xi(1), xr(2), xi(2), xr(3), xi(3), xr(4), xi(4), xr(5), xi(5),
+              wa1, wa2, wa3, wa4, i,
+              ch[i], ch[i + 1], ch[i + ido], ch[i + ido + 1], ch[i + 2*ido], ch[i + 2*ido + 1],
+              ch[i + 3*ido], ch[i + 3*ido + 1], ch[i + 4*ido], ch[i + 4*ido + 1]);
 #undef xr
 #undef xi
-  cr5 = SVMADD(ti11, tr5, SVMUL(ti12, tr4));
-  ci5 = SVMADD(ti11, ti5, SVMUL(ti12, ti4));
-  cr4 = SVMSUB(ti11, tr4, SVMUL(ti12, tr5));
-  ci4 = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));
-  dr3 = VSUB(cr3, ci4);
-  dr4 = VADD(cr3, ci4);
-  di3 = VADD(ci3, cr4);
-  di4 = VSUB(ci3, cr4);
-  dr5 = VADD(cr2, ci5);
-  dr2 = VSUB(cr2, ci5);
-  di5 = VSUB(ci2, cr5);
-  di2 = VADD(ci2, cr5);
-  wr1=wa1[i]; wi1=fsign*wa1[i+1]; wr2=wa2[i]; wi2=fsign*wa2[i+1];
-  wr3=wa3[i]; wi3=fsign*wa3[i+1]; wr4=wa4[i]; wi4=fsign*wa4[i+1];
-  VCPLXMUL(dr2, di2, LD_PS1(wr1), LD_PS1(wi1));
-  ch[i + ido]     = dr2;
-  ch[i + ido + 1] = di2;
-  VCPLXMUL(dr3, di3, LD_PS1(wr2), LD_PS1(wi2));
-  ch[i + 2*ido]     = dr3;
-  ch[i + 2*ido + 1] = di3;
-  VCPLXMUL(dr4, di4, LD_PS1(wr3), LD_PS1(wi3));
-  ch[i + 3*ido]     = dr4;
-  ch[i + 3*ido + 1] = di4;
-  VCPLXMUL(dr5, di5, LD_PS1(wr4), LD_PS1(wi4));
-  ch[i + 4*ido]     = dr5;
-  ch[i + 4*ido + 1] = di5;
 }
 
 /* e elements at i (x[2p*s..]: element s); e > 1 only with p == 4 */
@@ -3094,6 +3069,7 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 #endif /* SIMD_SZ == 4 */
 
 #undef PASSF3_BFLY
+#undef PASSF5_BFLY
 #undef PF_PREFETCH
 #undef PF_CALL
 #undef PF_ON
