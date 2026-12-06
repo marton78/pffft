@@ -3559,22 +3559,14 @@ static ALWAYS_INLINE(void) FUNC_REAL_PREPROCESS_4X4(const v4sf *in,
   *out++ = i3;
 }
 
-static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
-  int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
-  /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
+/* the edges of the real preprocess (FUNC_REAL_PREPROCESS and
+   real_reorder_preprocess), in the caller's Xr, Xi (v4sf_union) and floats
+   cr0 .. ci3. REAL_PREPROCESS_GATHER: lane 0 of vectors 2q and 2q+1 of
+   block 0, src, before it is preprocessed, for q = 0..3.
+   REAL_PREPROCESS_EDGE: from those, with s = sqrt(2), the 4 lanes of the
+   first output vector (cr0..cr3) and of the last (ci0..ci3), uout[0] and
+   uout[2*Ncvec-1]:
 
-  v4sf_union Xr, Xi, *uout = (v4sf_union*)out;
-  float cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
-  static const float s = (float)M_SQRT2;
-  assert(in != out);
-  for (k=0; k < 4; ++k) {
-    Xr.f[k] = ((float*)in)[8*k];
-    Xi.f[k] = ((float*)in)[8*k+4];
-  }
-
-  FUNC_REAL_PREPROCESS_4X4(in, e, out+1, 1); /* will write only 6 values */
-
-  /*
     [Xr0 Xr1 Xr2 Xr3 Xi0 Xi1 Xi2 Xi3]
 
     [cr0] [1   0   2   0   1   0   0   0]
@@ -3585,19 +3577,42 @@ static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *
     [ci1] [0   s   0  -s   0  -s   0  -s]
     [ci2] [0   0   0   0   0  -2   0   2]
     [ci3] [0  -s   0   s   0  -s   0  -s]
-  */
+
+   Macros for the reason and with the rules given above PASSF3_BFLY: as
+   always-inline functions they gave gcc for x86-64 longer entry code, with
+   more stack accesses. */
+#define REAL_PREPROCESS_GATHER(src, q)                                         \
+  Xr.f[q] = ((float*)src)[8*q];                                                \
+  Xi.f[q] = ((float*)src)[8*q+4]
+#define REAL_PREPROCESS_EDGE(uout, Ncvec)                                      \
+  cr0=(Xr.f[0]+Xi.f[0]) + 2*Xr.f[2]; uout[0].f[0] = cr0;                       \
+  cr1=(Xr.f[0]-Xi.f[0]) - 2*Xi.f[2]; uout[0].f[1] = cr1;                       \
+  cr2=(Xr.f[0]+Xi.f[0]) - 2*Xr.f[2]; uout[0].f[2] = cr2;                       \
+  cr3=(Xr.f[0]-Xi.f[0]) + 2*Xi.f[2]; uout[0].f[3] = cr3;                       \
+  ci0= 2*(Xr.f[1]+Xr.f[3]);                       uout[2*Ncvec-1].f[0] = ci0;  \
+  ci1= s*(Xr.f[1]-Xr.f[3]) - s*(Xi.f[1]+Xi.f[3]); uout[2*Ncvec-1].f[1] = ci1;  \
+  ci2= 2*(Xi.f[3]-Xi.f[1]);                       uout[2*Ncvec-1].f[2] = ci2;  \
+  ci3=-s*(Xr.f[1]-Xr.f[3]) - s*(Xi.f[1]+Xi.f[3]); uout[2*Ncvec-1].f[3] = ci3
+
+static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+  int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
+  /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
+
+  v4sf_union Xr, Xi, *uout = (v4sf_union*)out;
+  float cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
+  static const float s = (float)M_SQRT2;
+  assert(in != out);
+  for (k=0; k < 4; ++k) {
+    REAL_PREPROCESS_GATHER(in, k);
+  }
+
+  FUNC_REAL_PREPROCESS_4X4(in, e, out+1, 1); /* will write only 6 values */
+
   for (k=1; k < dk; ++k) {
     FUNC_REAL_PREPROCESS_4X4(in+8*k, e + k*6, out-1+k*8, 0);
   }
 
-  cr0=(Xr.f[0]+Xi.f[0]) + 2*Xr.f[2]; uout[0].f[0] = cr0;
-  cr1=(Xr.f[0]-Xi.f[0]) - 2*Xi.f[2]; uout[0].f[1] = cr1;
-  cr2=(Xr.f[0]+Xi.f[0]) - 2*Xr.f[2]; uout[0].f[2] = cr2;
-  cr3=(Xr.f[0]-Xi.f[0]) + 2*Xi.f[2]; uout[0].f[3] = cr3;
-  ci0= 2*(Xr.f[1]+Xr.f[3]);                       uout[2*Ncvec-1].f[0] = ci0;
-  ci1= s*(Xr.f[1]-Xr.f[3]) - s*(Xi.f[1]+Xi.f[3]); uout[2*Ncvec-1].f[1] = ci1;
-  ci2= 2*(Xi.f[3]-Xi.f[1]);                       uout[2*Ncvec-1].f[2] = ci2;
-  ci3=-s*(Xr.f[1]-Xr.f[3]) - s*(Xi.f[1]+Xi.f[3]); uout[2*Ncvec-1].f[3] = ci3;
+  REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
 
 
@@ -3925,22 +3940,14 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
   assert(in != out);
   zreorder_backward_block(0, dk, in, blk);
   for (q=0; q < 4; ++q) {
-    Xr.f[q] = ((float*)blk)[8*q];
-    Xi.f[q] = ((float*)blk)[8*q+4];
+    REAL_PREPROCESS_GATHER(blk, q);
   }
   FUNC_REAL_PREPROCESS_4X4(blk, e, out+1, 1); /* will write only 6 values */
   for (k=1; k < dk; ++k) {
     zreorder_backward_block(k, dk, in, blk);
     FUNC_REAL_PREPROCESS_4X4(blk, e + k*6, out-1+k*8, 0);
   }
-  cr0=(Xr.f[0]+Xi.f[0]) + 2*Xr.f[2]; uout[0].f[0] = cr0;
-  cr1=(Xr.f[0]-Xi.f[0]) - 2*Xi.f[2]; uout[0].f[1] = cr1;
-  cr2=(Xr.f[0]+Xi.f[0]) - 2*Xr.f[2]; uout[0].f[2] = cr2;
-  cr3=(Xr.f[0]-Xi.f[0]) + 2*Xi.f[2]; uout[0].f[3] = cr3;
-  ci0= 2*(Xr.f[1]+Xr.f[3]);                       uout[2*Ncvec-1].f[0] = ci0;
-  ci1= s*(Xr.f[1]-Xr.f[3]) - s*(Xi.f[1]+Xi.f[3]); uout[2*Ncvec-1].f[1] = ci1;
-  ci2= 2*(Xi.f[3]-Xi.f[1]);                       uout[2*Ncvec-1].f[2] = ci2;
-  ci3=-s*(Xr.f[1]-Xr.f[3]) - s*(Xi.f[1]+Xi.f[3]); uout[2*Ncvec-1].f[3] = ci3;
+  REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
 
 #undef CPLX_FINALIZE_4X4
@@ -3948,6 +3955,8 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
 #undef REAL_FINALIZE_EDGE
 #undef REAL_FINALIZE_SET_MEM
 #undef REAL_FINALIZE_SET_REG
+#undef REAL_PREPROCESS_GATHER
+#undef REAL_PREPROCESS_EDGE
 
 /* The split transforms (setup->split) of FUNC_TRANSFORM_INTERNAL, out of
    line, so that the driver of all other transforms stays as small as it was
