@@ -3452,6 +3452,40 @@ static ALWAYS_INLINE(void) FUNC_REAL_FINALIZE_4X4(const v4sf *in0, const v4sf *i
 
 }
 
+/* the 8 scalars of block 0 of the real finalize (FUNC_REAL_FINALIZE and
+   real_finalize_reorder), from cr and ci, the first and the last input
+   vector, with s = 1/sqrt(2), in the caller's floats xr0 .. xi3:
+
+    [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
+
+    [Xr(1)]  ] [1   1   1   1   0   0   0   0]
+    [Xr(N/4) ] [0   0   0   0   1   s   0  -s]
+    [Xr(N/2) ] [1   0  -1   0   0   0   0   0]
+    [Xr(3N/4)] [0   0   0   0   1  -s   0   s]
+    [Xi(1)   ] [1  -1   1  -1   0   0   0   0]
+    [Xi(N/4) ] [0   0   0   0   0  -s  -1  -s]
+    [Xi(N/2) ] [0  -1   0   1   0   0   0   0]
+    [Xi(3N/4)] [0   0   0   0   0  -s   1  -s]
+
+   SET(j, x) puts x into lane 0 of output vector j: through memory in
+   FUNC_REAL_FINALIZE (REAL_FINALIZE_SET_MEM, which writes the caller's
+   uout), in registers in real_finalize_reorder (REAL_FINALIZE_SET_REG, which
+   sets the caller's o[]; see there why). A macro for the reason and with
+   the rules given above PASSF3_BFLY: an always-inline function that
+   returned the 8 scalars made real_finalize_reorder longer (clang for
+   x86-64 with SSE, with more stack accesses, and with AVX-512). */
+#define REAL_FINALIZE_EDGE(SET)                                                \
+  xr0=(cr.f[0]+cr.f[2]) + (cr.f[1]+cr.f[3]); SET(0, xr0);                      \
+  xi0=(cr.f[0]+cr.f[2]) - (cr.f[1]+cr.f[3]); SET(1, xi0);                      \
+  xr2=(cr.f[0]-cr.f[2]);                     SET(4, xr2);                      \
+  xi2=(cr.f[3]-cr.f[1]);                     SET(5, xi2);                      \
+  xr1= ci.f[0] + s*(ci.f[1]-ci.f[3]);        SET(2, xr1);                      \
+  xi1=-ci.f[2] - s*(ci.f[1]+ci.f[3]);        SET(3, xi1);                      \
+  xr3= ci.f[0] - s*(ci.f[1]-ci.f[3]);        SET(6, xr3);                      \
+  xi3= ci.f[2] - s*(ci.f[1]+ci.f[3]);        SET(7, xi3)
+#define REAL_FINALIZE_SET_MEM(j, x) uout[j].f[0] = x
+#define REAL_FINALIZE_SET_REG(j, x) o[j] = VSET_LANE0(o[j], x)
+
 static NEVER_INLINE(void) FUNC_REAL_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
@@ -3465,27 +3499,7 @@ static NEVER_INLINE(void) FUNC_REAL_FINALIZE(int Ncvec, const v4sf *in, v4sf *ou
   assert(in != out);
   FUNC_REAL_FINALIZE_4X4(&zero, &zero, in+1, e, out);
 
-  /*
-    [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
-
-    [Xr(1)]  ] [1   1   1   1   0   0   0   0]
-    [Xr(N/4) ] [0   0   0   0   1   s   0  -s]
-    [Xr(N/2) ] [1   0  -1   0   0   0   0   0]
-    [Xr(3N/4)] [0   0   0   0   1  -s   0   s]
-    [Xi(1)   ] [1  -1   1  -1   0   0   0   0]
-    [Xi(N/4) ] [0   0   0   0   0  -s  -1  -s]
-    [Xi(N/2) ] [0  -1   0   1   0   0   0   0]
-    [Xi(3N/4)] [0   0   0   0   0  -s   1  -s]
-  */
-
-  xr0=(cr.f[0]+cr.f[2]) + (cr.f[1]+cr.f[3]); uout[0].f[0] = xr0;
-  xi0=(cr.f[0]+cr.f[2]) - (cr.f[1]+cr.f[3]); uout[1].f[0] = xi0;
-  xr2=(cr.f[0]-cr.f[2]);                     uout[4].f[0] = xr2;
-  xi2=(cr.f[3]-cr.f[1]);                     uout[5].f[0] = xi2;
-  xr1= ci.f[0] + s*(ci.f[1]-ci.f[3]);        uout[2].f[0] = xr1;
-  xi1=-ci.f[2] - s*(ci.f[1]+ci.f[3]);        uout[3].f[0] = xi1;
-  xr3= ci.f[0] - s*(ci.f[1]-ci.f[3]);        uout[6].f[0] = xr3;
-  xi3= ci.f[2] - s*(ci.f[1]+ci.f[3]);        uout[7].f[0] = xi3;
+  REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_MEM);
 
   for (k=1; k < dk; ++k) {
     v4sf save_next = in[8*k+7];
@@ -3777,14 +3791,7 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
      each vector right after the store of its lane, which store forwarding
      cannot serve, a stall of 10 to 15 cycles per vector */
   FUNC_REAL_FINALIZE_4X4(&zero, &zero, in+1, e, o);
-  xr0=(cr.f[0]+cr.f[2]) + (cr.f[1]+cr.f[3]); o[0] = VSET_LANE0(o[0], xr0);
-  xi0=(cr.f[0]+cr.f[2]) - (cr.f[1]+cr.f[3]); o[1] = VSET_LANE0(o[1], xi0);
-  xr2=(cr.f[0]-cr.f[2]);                     o[4] = VSET_LANE0(o[4], xr2);
-  xi2=(cr.f[3]-cr.f[1]);                     o[5] = VSET_LANE0(o[5], xi2);
-  xr1= ci.f[0] + s*(ci.f[1]-ci.f[3]);        o[2] = VSET_LANE0(o[2], xr1);
-  xi1=-ci.f[2] - s*(ci.f[1]+ci.f[3]);        o[3] = VSET_LANE0(o[3], xi1);
-  xr3= ci.f[0] - s*(ci.f[1]-ci.f[3]);        o[6] = VSET_LANE0(o[6], xr3);
-  xi3= ci.f[2] - s*(ci.f[1]+ci.f[3]);        o[7] = VSET_LANE0(o[7], xi3);
+  REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_REG);
 
 #ifdef VPAIRS
   (void)lines; /* each stream gets a whole line per block */
@@ -3938,6 +3945,9 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
 
 #undef CPLX_FINALIZE_4X4
 #undef CPLX_PREPROCESS_4X4
+#undef REAL_FINALIZE_EDGE
+#undef REAL_FINALIZE_SET_MEM
+#undef REAL_FINALIZE_SET_REG
 
 /* The split transforms (setup->split) of FUNC_TRANSFORM_INTERNAL, out of
    line, so that the driver of all other transforms stays as small as it was
