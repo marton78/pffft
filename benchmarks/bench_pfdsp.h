@@ -7,8 +7,8 @@
  *   bench_pfdsp_cic.c      the cases of pf_cic.h
  *   platform.c             clocks, cycle counters, pinning, library loading
  *
- * One file per header, as each of the three headers defines struct
- * complexf_s, so that no two of them can be included together. No pfdsp is
+ * One file per header (in older versions each of the three defined struct
+ * complexf_s, so that no two could be included together). No pfdsp is
  * linked in: every function comes from a library given with --lib, through
  * bench_pfdsp_sym(), and its state is made by that library's own init
  * functions.
