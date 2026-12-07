@@ -37,6 +37,7 @@
  *   ip-fwd, ip-bwd    the ordered transform in place equals the one out of
  *                     place, forward and backward;
  *   ip-un             the same for the unordered forward transform;
+ *   ip-un-bwd         and for the unordered backward one;
  *   reorder-fwd       the ordered forward transform equals pffft_transform
  *                     followed by pffft_zreorder forward;
  *   reorder-bwd       the ordered backward transform equals pffft_zreorder
@@ -739,10 +740,10 @@ typedef struct tally {
 
 enum { FWD, BWD, RT };
 static const char *const check_names[] = {"ip-fwd", "reorder-fwd", "ip-un", "ip-bwd", "reorder-bwd",
-                                          "fwd-limit", "bwd-limit", "rt-limit", "simd-differs"};
+                                          "fwd-limit", "bwd-limit", "rt-limit", "simd-differs", "ip-un-bwd"};
 enum { IP_FWD = 1, REORDER_FWD = 2, IP_UN = 4, IP_BWD = 8, REORDER_BWD = 16, FWD_LIMIT = 32, BWD_LIMIT = 64,
-       RT_LIMIT = 128, SIMD_DIFFERS = 256 };
-#define NCHECKS 9
+       RT_LIMIT = 128, SIMD_DIFFERS = 256, IP_UN_BWD = 512 };
+#define NCHECKS 10
 
 static uint64_t mix(uint64_t h, uint64_t v) {
   return (h ^ v) * 0x9E3779B97F4A7C15u + 0x632BE59BD9B4E019u;
@@ -903,6 +904,9 @@ static void measure_backward(tally *t, const api *f, const arrays *a, int n, int
   f->zreorder(s, a->in, a->tmp2, bwd);
   f->transform(s, a->tmp2, a->tmp, a->work, bwd);
   if (memcmp(a->tmp, a->back, bytes)) t->checks |= REORDER_BWD;
+  memcpy(a->out, a->tmp2, bytes); /* the unordered spectrum, in place */
+  f->transform(s, a->out, a->out, a->work, bwd);
+  if (memcmp(a->out, a->tmp, bytes)) t->checks |= IP_UN_BWD;
   f->destroy_setup(s);
 }
 
