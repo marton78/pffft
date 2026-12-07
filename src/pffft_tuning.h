@@ -80,16 +80,21 @@ typedef struct tuning_row {
    machine measured (Xeon 6975P-C, Core i7-8700B, EPYC 7763, 9V45, Neoverse
    N2, Apple M2: within -1.4 and +0.4% at the real lengths with a factor 3
    from 1536 to 98304).
-   split_level_sweeps_min_real: BLOCKS(0) everywhere, a sweep per split
-   level. split_level_sweeps_min_complex: NEVER (one sweep over all the
-   split levels, at any number of leaf blocks) where a row does not say
-   otherwise: against a sweep per level, at the default split thresholds,
-   +0.2 to +21% on Intel (split from 1 MiB). From 25 leaf blocks on, a sweep
-   per level on Zen, Hygon and Apple (BLOCKS(25)): at their 8 MiB threshold
-   f64 2764800 and 3000000 split into 25 (two levels of 5), where one sweep
-   lost 4.5 and 8.8% (EPYC 7763), 8.4% at 3000000 (9V45) and 4.5 and 1.6%
-   (M2; the iPhone 11 Pro gained 2.6 and 0.9%); with 16 (f64 4194304) it
-   gained 12.2% (9V45), 3.9% (7763) and 7.7% (iPhone; M2 -1.8%), with 9 (f64
+   split_level_sweeps_min_*: NEVER (one sweep over all the split levels, at
+   any number of leaf blocks; real transforms where the leaves' first pass
+   has radix 8 or 4) where a row does not say otherwise: against a sweep per
+   level, at the default split thresholds, real transforms from 1 MiB on +10
+   to +18% (Xeon 6975P-C, Platinum 8573C, Core i7-8700B), +3 to +10% (Apple
+   M2), complex ones +0.2 to +21% on Intel (split from 1 MiB). On the EPYCs
+   (Zen), whose thresholds leave at most 16 leaf blocks for real transforms
+   up to 8388608 points, the split forced to 256 KiB and 1 MiB gave 64 and
+   256 blocks: f64 +6 to +19% (7763, 9V45), f32 8388608 alone slower (-0.7
+   to -8.7%). Complex transforms from 25 leaf blocks on sweep per level on
+   Zen, Hygon and Apple (BLOCKS(25)): at their 8 MiB threshold f64 2764800
+   and 3000000 split into 25 (two levels of 5), where one sweep lost 4.5
+   and 8.8% (EPYC 7763), 8.4% at 3000000 (9V45) and 4.5 and 1.6% (M2; the
+   iPhone 11 Pro gained 2.6 and 0.9%); with 16 (f64 4194304) it gained
+   12.2% (9V45), 3.9% (7763) and 7.7% (iPhone; M2 -1.8%), with 9 (f64
    2359296) 2.5 to 7.5%. */
 /* Whole-line stores in 32-bit builds. The loops that store two elements
    per step hold twice the vectors of the plain ones, which spill where there
@@ -152,9 +157,9 @@ static const tuning_row tuning_rows[] = {
      1 MiB on was 1.2% slower than never on average over n = 8192 to 4194304
      (f32 real); the 9V74 (Zen 4) gained 0.3% that way. */
   {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF,
-   BYTES(10 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), BLOCKS(25)},
+   BYTES(10 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, BLOCKS(25)},
   {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF,
-   BYTES(10 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), BLOCKS(25)},
+   BYTES(10 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, BLOCKS(25)},
   /* Intel Ice Lake server cores (Xeon 8370C, model 0x6a; and 0x6c): complex
      transforms prefetch only from 1 MiB on. Prefetching them from 24 KiB on cost
      f32 complex 2.4% (MSVC; up to 6% at 4K-64K), and never prefetching them cost
@@ -168,7 +173,7 @@ static const tuning_row tuning_rows[] = {
      passes are faster and the stores do not pay: f32 complex lost 1.2 to 1.6%
      at 4096 to 8192 points and was within -1.0 and +3.5% above. */
   {"Intel Ice Lake server", PFFFT_CPU_X86, X86_INTEL, 0x066a, 0x066c,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), BLOCKS(0), NEVER},
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER},
   /* Intel, and every other x86: splitting from 1 MiB (against never splitting,
      n = 65536 to 4194304: Xeon 6975P-C +31.1%, Platinum 8573C +19.5%, 8370C
      +17.3%, Core i7-8700B +14.0%). 512 KiB did as well on average at those
@@ -200,13 +205,13 @@ static const tuning_row tuning_rows[] = {
      transforms with them on average from 32 KiB to 32 MiB (up to 10 points at
      n = 8192), although its f64 real ones gained 1.7%. */
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x068f, 0x068f,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER), BLOCKS(0), NEVER},
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER), NEVER, NEVER},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06ad, 0x06ae,
-   BYTES(1 * MIB), BYTES(1 * MIB - 1), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER), BLOCKS(0), NEVER},
+   BYTES(1 * MIB), BYTES(1 * MIB - 1), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER), NEVER, NEVER},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06cf, 0x06cf,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER), BLOCKS(0), NEVER},
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER), NEVER, NEVER},
   {"x86", PFFFT_CPU_X86, 0, 0, 0xFFFFFFFF,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), NEVER},
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER},
 
   /* ---- Arm ----
      Apple: from 8 MiB (M2: real +10.7%, complex +17.0% against never splitting;
@@ -219,7 +224,7 @@ static const tuning_row tuning_rows[] = {
      and 2.7% (M2) at n = 8192. Complex ones never (A13 +0.3% at best, M2 -0.4
      to 0%). */
   {"Apple", PFFFT_CPU_ARM, 0x61, 0, 0xFFFFFFFF,
-   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(128 * KIB), NEVER, BLOCKS(0), BLOCKS(25)},
+   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(128 * KIB), NEVER, NEVER, BLOCKS(25)},
   /* Arm Neoverse servers (N1 0xd0c, V1 0xd40, N2 0xd49, V2 0xd4f, V3AE and V3
      0xd83-0xd84, N3 0xd8e; the Cobalt 100 is an N2 by Microsoft): a large, fast
      system cache. Real transforms never split (Neoverse N2, Cobalt 100: no
@@ -247,19 +252,19 @@ static const tuning_row tuning_rows[] = {
 #  define NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX BLOCKS(0)
 #endif
   {"Arm Neoverse N1", PFFFT_CPU_ARM, 0x41, 0xd0c, 0xd0c,
-   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), NEVER},
+   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd40, 0xd40,
-   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), NEVER},
+   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd49, 0xd49,
-   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEOVERSE_N2_WHOLE_LINES, BLOCKS(0), NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX},
+   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEOVERSE_N2_WHOLE_LINES, NEVER, NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd4f, 0xd4f,
-   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), NEVER},
+   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd83, 0xd84,
-   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), NEVER},
+   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd8e, 0xd8e,
-   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), NEVER},
+   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER},
   {"Microsoft Cobalt 100", PFFFT_CPU_ARM, 0x6d, 0xd49, 0xd49,
-   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEOVERSE_N2_WHOLE_LINES, BLOCKS(0), NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX},
+   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEOVERSE_N2_WHOLE_LINES, NEVER, NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX},
   /* Arm's Cortex-A, Cortex-X and C1 cores (part numbers from Linux's cputype.h),
      as in phones: from 256 KiB (MediaTek MT6878, Cortex-A78: real +22.6%,
      complex +21.1% against never splitting, the best of 128 KiB to 16 MiB; at the
@@ -274,36 +279,41 @@ static const tuning_row tuning_rows[] = {
      Apple's cores. Only the A78 was measured; its reads of partly written lines
      are what these stores avoid. In 32-bit builds, the only ones that 32-bit
      cores such as the Cortex-A7 run, ARM_WHOLE_LINES (above) applies.
-     Level sweeps: complex transforms always (MT6878, Cortex-A78, at the
-     256 KiB split threshold): one sweep over all the levels lost at every
-     split length from 262144 points on, f32 4.8 to 8.4%, f64 1 to 4.4% and
-     f64 2097152 24.7%. */
+     Level sweeps: real transforms with 25 leaf blocks or more, complex ones
+     always (MT6878, Cortex-A78, at the 256 KiB split threshold, against a
+     sweep per level). One sweep over all the levels gained +2 to +10% on
+     real transforms with 4 and 16 blocks, but with 25 (two levels of 5,
+     500000) lost f64 4.4% and f32 1.2%, and with 64 and 256 lost
+     f32 2621440 3.0%, f64 2097152 6.6 to 7.0% and f64 2621440 5.2% (and
+     gained f32 and f64 4194304 +1 to +11%); on complex transforms it lost at
+     every split length from 262144 points on, f32 4.8 to 8.4%, f64 1 to
+     4.4% and f64 2097152 24.7%. */
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xc00, 0xd0b,
-   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(0), BLOCKS(0)},
+   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(25), BLOCKS(0)},
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd0d, 0xd3f,
-   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(0), BLOCKS(0)},
+   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(25), BLOCKS(0)},
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd41, 0xd48,
-   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(0), BLOCKS(0)},
+   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(25), BLOCKS(0)},
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd4a, 0xd4e,
-   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(0), BLOCKS(0)},
+   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(25), BLOCKS(0)},
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd80, 0xd82,
-   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(0), BLOCKS(0)},
+   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(25), BLOCKS(0)},
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd85, 0xd8d,
-   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(0), BLOCKS(0)},
+   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(25), BLOCKS(0)},
   {"Arm C1", PFFFT_CPU_ARM, 0x41, 0xd90, 0xd90,
-   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(0), BLOCKS(0)},
+   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(25), BLOCKS(0)},
   /* other Arm CPUs: on Android as the phones, elsewhere as the servers */
 #if defined(__ANDROID__)
   {"Arm, other (Android)", PFFFT_CPU_ARM, 0, 0, 0xFFFFFFFF,
-   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(0), BLOCKS(0)},
+   BYTES(256 * KIB), BYTES(256 * KIB), NEVER, NEVER, BYTES(32 * KIB), ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)), BLOCKS(25), BLOCKS(0)},
 #else
   {"Arm, other", PFFFT_CPU_ARM, 0, 0, 0xFFFFFFFF,
-   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), NEVER},
+   NEVER, BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER},
 #endif
 
   /* ---- anything else ---- */
   {"other", PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF,
-   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, BLOCKS(0), NEVER},
+   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER},
 };
 
 #endif /* PFFFT_TUNING_H */

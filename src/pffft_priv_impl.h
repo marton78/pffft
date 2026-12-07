@@ -2826,10 +2826,11 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
    each); the last step of the transform (split_cplx_last_composed) reads
    every element from its leaf block instead. */
 
-/* The position of element K of a split complex transform of L levels whose
-   levels below the top did not interleave their blocks: with
-   K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is j_1*M_1 + ... + j_L*M_L + m
-   (elements of 2 vectors), M_l the length of the blocks of level l. split_pos_next steps from K to K + 1. */
+/* The position of element K of a split transform of L levels whose levels
+   below the top did not interleave (complex) or deinterleave (real) their
+   blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
+   j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
+   the length of the blocks of level l. split_pos_next steps from K to K + 1. */
 typedef struct split_pos {
   int L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
   size_t M[IFAC_MAX_SIZE], off;
@@ -2906,21 +2907,268 @@ static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, cons
   return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr);
 }
 
+/*
+  The composed real split (thr.compose). With L split levels the
+  forward transform deinterleaves once, straight into the leaf blocks (the
+  blocks that are not split further): leaf block
+  J = j_1 + p_1*(j_2 + p_2*(...)) (j_l its block at level l; P = p_1*...*p_L
+  leaf blocks) gets the elements x[J + P*m] at split_pos's offset of
+  J + P*m. The backward transform interleaves once, from them. The sweeps
+  also do the leaves' first forward pass (their last backward one, ido ==
+  1), of radix 8 or 4; where it has another radix the split is not
+  composed (setup_long_path).
+*/
+
+/* the radix of the leaves' pass the sweeps do, 0 for none */
+static int split_real_fused(const int *ifac, int levels) {
+  int r = ifac[ifac[1] + 1];
+  return levels && (r == 8 || r == 4) ? r : 0;
+}
+
+/* The leaf blocks of the composed sweeps, J = j_1 + p_1*J' in the order of
+   the elements: the inner loop takes j_1 (p_1 blocks M_1 apart), the walker
+   hi the J' of the levels below (split_pos of the blocks of the top level;
+   none with one level). hi.off is the offset of J' plus the element in the
+   block (m) that the walker advances by one per row of J'. */
+static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels, int *P) {
+  int sub[IFAC_MAX_SIZE], l;
+  *P = ifac[2];
+  split_sub_ifac(ifac, sub);
+  split_pos_init(hi, n / ifac[2], sub, levels - 1);
+  for (l = 0; l < levels - 1; ++l) *P *= hi->p[l];
+}
+
+/* The walk of split_real_dein_composed and split_real_inter_composed, in
+   their variables: rows k of the l1 rows of every leaf block, ROWS at a
+   time (hi.off is 8*k at row k); per row, the leaf blocks in the order of
+   their elements x[J + P*m], P/p1 groups (hi: the levels below the top) of
+   p1 blocks M1 apart. LIN, declared by LIN_DECL at a row, steps through the
+   linear array, one vector per block; LEAF, declared by LEAF_DECL at a
+   group, through the leaf blocks, M1 per block. The last argument is the
+   body, a block. */
+#define SPLIT_REAL_WALK(ROWS, LIN_DECL, LIN, LEAF_DECL, LEAF, ...) \
+  for (k = 0; k < l1; k += ROWS) {                                \
+    LIN_DECL;                                                     \
+    for (Jh = 0; Jh < P / p1; ++Jh) {                             \
+      LEAF_DECL;                                                  \
+      for (j = 0; j < p1; ++j, ++LIN, LEAF += M1) __VA_ARGS__     \
+      if (levels > 1) split_pos_next(&hi);                        \
+    }                                                             \
+    hi.off += levels > 1 ? 7 : 8;                                 \
+  }
+
+/* forward: the leaf blocks of the n elements of in into dst, through the
+   leaves' first pass, of radix r (8 or 4: radf8_ps, radf4_ps of ido == 1) */
+static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int levels, int r,
+                                                   const v4sf * RESTRICT in, v4sf * RESTRICT dst) {
+  static const float minus_hsqt2 = (float)-M_SQRT1_2;
+  const int p1 = ifac[2];
+  const size_t M1 = (size_t)(n / p1);
+  split_pos hi;
+  int P, k, Jh, j;
+  split_real_hi_init(&hi, n, ifac, levels, &P);
+  if (r == 8) {
+    const int l1 = n / P / 8;
+    const size_t ls = (size_t)P*l1; /* the legs' stride */
+    SPLIT_REAL_WALK(1, const v4sf *cc = in + (size_t)P*k, cc, v4sf *ch = dst + hi.off, ch, {
+      v4sf x0 = cc[0],    x1 = cc[1*ls], x2 = cc[2*ls], x3 = cc[3*ls];
+      v4sf x4 = cc[4*ls], x5 = cc[5*ls], x6 = cc[6*ls], x7 = cc[7*ls];
+      v4sf a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
+      v4sf b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
+      v4sf s02 = VADD(a0, a2), s13 = VADD(a1, a3);
+      v4sf t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
+      v4sf t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
+      ch[0] = VADD(s02, s13);
+      ch[1] = VADD(b0, t1);
+      ch[2] = VSUB(t2, b2);
+      ch[3] = VSUB(a0, a2);
+      ch[4] = VSUB(a3, a1);
+      ch[5] = VSUB(b0, t1);
+      ch[6] = VADD(b2, t2);
+      ch[7] = VSUB(s02, s13);
+    })
+  } else {
+    /* two rows per block at a time: 8 consecutive vectors per block, as
+       radix 8 writes */
+    const int l1 = n / P / 4;
+    const size_t ls = (size_t)P*l1;
+    assert(r == 4 && l1 % 2 == 0);
+    SPLIT_REAL_WALK(2, const v4sf *cc = in + (size_t)P*k, cc, v4sf *ch = dst + hi.off, ch, {
+      { RADF4_FIRST(cc[0], cc[ls], cc[2*ls], cc[3*ls], ch[0], ch[1], ch[2], ch[3]); }
+      { RADF4_FIRST(cc[P], cc[P + ls], cc[P + 2*ls], cc[P + 3*ls], ch[4], ch[5], ch[6], ch[7]); }
+    })
+  }
+}
+
+/* backward: the n elements of out from the leaf blocks in src, through the
+   leaves' last pass, of radix r (radb8_ps, radb4_ps of ido == 1) */
+static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int levels, int r,
+                                                    const v4sf * RESTRICT src, v4sf * RESTRICT out) {
+  static const float two = 2.f;
+  static const float sqrt2 = (float)M_SQRT2;
+  const int p1 = ifac[2];
+  const size_t M1 = (size_t)(n / p1);
+  split_pos hi;
+  int P, k, Jh, j;
+  split_real_hi_init(&hi, n, ifac, levels, &P);
+  if (r == 8) {
+    const int l1 = n / P / 8;
+    const size_t ls = (size_t)P*l1;
+    SPLIT_REAL_WALK(1, v4sf *ch = out + (size_t)P*k, ch, const v4sf *cc = src + hi.off, cc, {
+      v4sf x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
+      v4sf i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
+      v4sf s = VADD(x0, x4), d = VSUB(x0, x4);
+      v4sf r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
+      v4sf e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
+      v4sf e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
+      v4sf pp = VSUB(r1, r3), qq = VADD(i1, i3);
+      v4sf o0 = SVMUL(two, VADD(r1, r3));
+      v4sf o2 = SVMUL(two, VSUB(i3, i1));
+      v4sf o1 = SVMUL(sqrt2, VSUB(pp, qq));
+      v4sf o3 = SVMUL(sqrt2, VADD(pp, qq));
+      ch[0*ls] = VADD(e0, o0);
+      ch[4*ls] = VSUB(e0, o0);
+      ch[1*ls] = VADD(e1, o1);
+      ch[5*ls] = VSUB(e1, o1);
+      ch[2*ls] = VADD(e2, o2);
+      ch[6*ls] = VSUB(e2, o2);
+      ch[3*ls] = VSUB(e3, o3);
+      ch[7*ls] = VADD(e3, o3);
+    })
+  } else {
+    const int l1 = n / P / 4;
+    const size_t ls = (size_t)P*l1;
+    v4sf tr1, tr2, tr3, tr4;
+    assert(r == 4 && l1 % 2 == 0);
+    SPLIT_REAL_WALK(2, v4sf *ch = out + (size_t)P*k, ch, const v4sf *cc = src + hi.off, cc, {
+      { RADB4_FIRST(cc[0], cc[3], cc[2], cc[1], ch[0], ch[ls], ch[2*ls], ch[3*ls]); }
+      { RADB4_FIRST(cc[4], cc[7], cc[6], cc[5], ch[P], ch[P + ls], ch[P + 2*ls], ch[P + 3*ls]); }
+    })
+  }
+}
+#undef SPLIT_REAL_WALK
+
+/* rfftf1_ps from its second pass on, the first one (radix ifac[nf+1],
+   ido == 1) done: in holds its output */
+static NEVER_INLINE(v4sf *) rfftf1_from2_ps(int n, v4sf *in, v4sf *work1, v4sf *work2,
+                                            const float *wa, const int *ifac, int pf_mask) {
+  v4sf *out = work2;
+  int nf = ifac[1], k1;
+  int l2 = n / ifac[nf + 1];
+  int iw = n-1 - (ifac[nf + 1] - 1);
+  const int pf = pf_mask & PF_PASS;
+  (void)pf;
+  assert(in == work1 && nf >= 2); /* a split's leaves have 2 passes or more */
+  for (k1 = 2; k1 <= nf; ++k1) {
+    int kh = nf - k1;
+    int ip = ifac[kh + 2];
+    int l1 = l2 / ip;
+    int ido = n / l2;
+    iw -= (ip - 1)*ido;
+    rfftf_pass_ps(ip, ido, l1, in, out, &wa[iw], pf);
+    l2 = l1;
+    if (out == work2) {
+      out = work1; in = work2;
+    } else {
+      out = work2; in = work1;
+    }
+  }
+  return in;
+}
+
+/* rfftb1_ps without its last pass (radix ifac[nf+1], ido == 1) */
+static NEVER_INLINE(v4sf *) rfftb1_but_last_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
+                                               const float *wa, const int *ifac, int pf_mask) {
+  v4sf *in  = (v4sf*)input_readonly;
+  v4sf *out = work2;
+  int last = ifac[1] - 1;
+  int l1 = 1;
+  int iw = 0;
+  const int pf = pf_mask & PF_PASS;
+  const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
+  (void)pf; (void)pf_first;
+  assert(in == work1 && last >= 1); /* a split's leaves have 2 passes or more */
+#if PF_ON
+  rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
+  rfftb1_passes(2, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+#else
+  rfftb1_passes(1, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+#endif
+  return in;
+}
+
+/* the composed forward after the sweep: the FFTs of the leaf blocks in x
+   (their first pass done) and the passes of the levels above; returns
+   x or y, the one with the result */
+static v4sf *rfftf_split_up_ps(int n, v4sf *x, v4sf *y, const float *wa, const int *ifac, int levels,
+                               pf_thresholds thr) {
+  int p, M, j, pf = pf_flags((size_t)n*sizeof(v4sf), thr);
+  int sub[IFAC_MAX_SIZE];
+  v4sf *res = 0;
+  if (!levels) return rfftf1_from2_ps(n, x, x, y, wa, ifac, pf);
+  p = ifac[2];
+  M = n / p;
+  split_sub_ifac(ifac, sub);
+  for (j = 0; j < p; ++j) {
+    res = rfftf_split_up_ps(M, x + (size_t)j*M, y + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
+  }
+  if (res == y + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, y, x, wa, pf & PF_PASS); return x; }
+  rfftf_pass_ps(p, M, 1, x, y, wa, pf & PF_PASS); return y;
+}
+
+/* the composed backward before the sweep: the passes of the levels and the
+   FFTs of the leaf blocks (without their last pass) of x; returns x or
+   y, the one with the leaf blocks */
+static v4sf *rfftb_split_down_ps(int n, v4sf *x, v4sf *y, const float *wa, const int *ifac, int levels,
+                                 pf_thresholds thr) {
+  int p, M, j, pf = pf_flags((size_t)n*sizeof(v4sf), thr);
+  int sub[IFAC_MAX_SIZE];
+  v4sf *res = 0;
+  if (!levels) return rfftb1_but_last_ps(n, x, x, y, wa, ifac, pf);
+  p = ifac[2];
+  M = n / p;
+  rfftb_pass_ps(p, M, 1, x, y, wa, pf & PF_PASS);
+  split_sub_ifac(ifac, sub);
+  for (j = 0; j < p; ++j) {
+    res = rfftb_split_down_ps(M, y + (size_t)j*M, x + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
+  }
+  return res == y + (size_t)(p - 1)*M ? y : x;
+}
+
+/* whether the composed backward real transform ends in the other array than
+   the uncomposed one: it moves the data levels + 1 + (the leaves' passes,
+   one fewer) times, that one 2*levels + (the leaves' passes) */
+static int split_real_bwd_flip(int composed, int levels) {
+  return composed && (levels & 1);
+}
+
 /* The real forward FFT of length n of in, into a or b (the returned one): a if
-   the blocks' FFTs have an odd number of passes. in is not written unless it
-   is b; it is not a. */
+   the blocks' FFTs have an odd number of passes; composed (thr.compose), the
+   other one where the sweep would otherwise write over in (in place). in is
+   not written unless it is a or b. Uncomposed, in is not a. */
 static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const float *wa,
                             const int *ifac, int levels, pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   const v4sf *res = 0;
-  assert(in != a);
   pf = pf_flags((size_t)n*sizeof(v4sf), thr);
   if (!levels) return rfftf1_ps(n, in, a, b, wa, ifac, pf);
+  if (thr.compose) {
+    /* the sweep, the leaves' passes (one fewer) and one per level
+       move the data: the sweep writes x so that the result ends where the
+       uncomposed transform has it, but not over in */
+    int r = split_real_fused(ifac, levels), nfl = ifac[1] - levels;
+    v4sf *want = (nfl & 1) ? a : b;
+    v4sf *x = ((nfl + levels) & 1) ? want : (want == a ? b : a);
+    if (x == in) x = (x == a ? b : a); /* in place: the result ends in the other one */
+    split_real_dein_composed(n, ifac, levels, r, in, x);
+    return rfftf_split_up_ps(n, x, x == a ? b : a, wa, ifac, levels, thr);
+  }
+  assert(in != a);
   p = ifac[2];
   M = n / p;
-  split_deinterleave(p, M, 1, in, a);
   split_sub_ifac(ifac, sub);
+  split_deinterleave(p, M, 1, in, a);
   for (j = 0; j < p; ++j) {
     res = rfftf_split_ps(M, a + (size_t)j*M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M,
                          sub, levels - 1, thr);
@@ -2930,7 +3178,8 @@ static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const float
 }
 
 /* The real backward FFT of length n of a, into a or b (the returned one): a if
-   the blocks' FFTs have an even number of passes. */
+   the blocks' FFTs have an even number of passes, uncomposed; composed, the
+   other one where split_real_bwd_flip. */
 static v4sf *rfftb_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac, int levels,
                             pf_thresholds thr) {
   int p, M, j, pf;
@@ -2938,6 +3187,14 @@ static v4sf *rfftb_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int 
   v4sf *res = 0;
   pf = pf_flags((size_t)n*sizeof(v4sf), thr);
   if (!levels) return rfftb1_ps(n, a, a, b, wa, ifac, pf);
+  if (thr.compose) {
+    int r = split_real_fused(ifac, levels);
+    v4sf *out;
+    res = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
+    out = res == a ? b : a;
+    split_real_inter_composed(n, ifac, levels, r, res, out);
+    return out;
+  }
   p = ifac[2];
   M = n / p;
   rfftb_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS);
@@ -3352,6 +3609,8 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
   int nf_odd;     /* the number of passes (of the blocks if split), odd or even;
                      flipped once per split level below the top of a composed
                      complex transform (setup_long_path) */
+  int bwd_flip;   /* split_real_bwd_flip(): the backward real transform ends in the
+                     other array than nf_odd says */
   int ip_compose; /* composed (thr.compose): the directions, IP_COMPOSE_FWD and
                      IP_COMPOSE_BWD, that compose in place too; in place, the
                      others sweep per level (thr_lv, nf_odd_lv), which ends in
@@ -3392,26 +3651,33 @@ static NEVER_INLINE(void) setup_long_path(SETUP_STRUCT *s, size_t level_sweeps_m
   size_t leaves = 1;
   int l;
   s->top_il = 0;
+  s->bwd_flip = 0;
   s->ip_compose = 0;
   s->thr.compose = 0;
   s->nf_odd_lv = s->nf_odd;
 #if SIMD_SZ == 4
   for (l = 0; l < s->split; ++l) leaves *= (size_t)s->ifac[2 + l];
   /* composed: complex transforms from 2 levels on (with one, there is
-     nothing to compose) */
-  if (s->split && leaves < level_sweeps_min) s->thr.compose = s->transform == PFFFT_COMPLEX && s->split >= 2;
+     nothing to compose), real ones where the sweeps can do the leaves'
+     first pass (split_real_fused) */
+  if (s->split && leaves < level_sweeps_min)
+    s->thr.compose = s->transform == PFFFT_COMPLEX ? s->split >= 2 : split_real_fused(s->ifac, s->split) != 0;
   /* In place, with nf_odd the leaves' passes, odd or even: the per-level
-     transform needs the copy at the end where nf_odd is even (backward) or
-     odd (forward, with the fused top pass), the composed one where its own
-     parity says so: it flips nf_odd once per level below the top (each
-     leaves its result in the other array). A direction composes in place
-     where that adds no copy. */
+     transform needs the copy at the end where nf_odd is even (real, both
+     directions; complex backward) or odd (complex forward, with the fused
+     top pass), the composed one where its own parity says so: complex
+     transforms flip nf_odd once per level below the top (each leaves its
+     result in the other array), real ones once per level. A direction
+     composes in place where that adds no copy. */
   if (s->thr.compose && s->transform == PFFFT_COMPLEX) {
     if (!((s->split - 1) & 1)) s->ip_compose = IP_COMPOSE_FWD | IP_COMPOSE_BWD;
     else if (s->nf_odd || !split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2])) s->ip_compose = IP_COMPOSE_FWD;
     else s->ip_compose = IP_COMPOSE_BWD;
     s->nf_odd ^= (s->split - 1) & 1;
   }
+  if (s->thr.compose && s->transform == PFFFT_REAL)
+    s->ip_compose = (s->split & 1) && s->nf_odd ? 0 : IP_COMPOSE_FWD | IP_COMPOSE_BWD;
+  if (s->transform == PFFFT_REAL) s->bwd_flip = split_real_bwd_flip(s->thr.compose, s->split);
   if (s->transform == PFFFT_COMPLEX && !s->split && s->Ncvec*SIMD_SZ >= PFFFT_TOP_IL_MIN_N)
     s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
 #else
@@ -4322,9 +4588,11 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
     if (setup->transform == PFFFT_REAL) {
       /* as rfftf1_ps, the result is in buff[!ib] if nf_odd */
       v4sf *a = buff[!ib], *b = buff[ib];
-      if (vinput == a) { a = b; b = buff[!ib]; } /* in place: the copy at the end may be needed */
+      /* in place: the copy at the end may be needed (composed, rfftf_split_ps
+         picks the arrays) */
+      if (!thr->compose && vinput == a) { a = b; b = buff[!ib]; }
       ib = (rfftf_split_ps(Ncvec*2, vinput, a, b, setup->twiddle, setup->ifac, setup->split,
-                            setup->thr) == buff[0] ? 0 : 1);
+                            *thr) == buff[0] ? 0 : 1);
       if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
     } else {
@@ -4351,6 +4619,7 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
     }
     if (setup->transform == PFFFT_REAL) ib = !ib;
   } else {
+    if (setup->transform == PFFFT_REAL && thr->compose && setup->bwd_flip) ib = !ib;
     if (vinput == buff[ib]) {
       ib = !ib; /* may happen when finput == foutput */
     }
@@ -4358,7 +4627,7 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
       if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       else FUNC_REAL_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       ib = (rfftb_split_ps(Ncvec*2, buff[ib], buff[!ib], setup->twiddle, setup->ifac, setup->split,
-                            setup->thr) == buff[0] ? 0 : 1);
+                            *thr) == buff[0] ? 0 : 1);
     } else {
       /* the result is where the preprocess writes if nf_odd is 0 */
       v4sf *a = buff[nf_odd], *b = buff[!nf_odd], *res;
