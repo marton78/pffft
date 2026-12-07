@@ -62,7 +62,9 @@ typedef char bench_tuning_layout_matches_pffft_tuning_t[
   sizeof(bench_tuning) == sizeof(pffft_tuning_t) &&
   offsetof(bench_tuning, radix6_max) == offsetof(pffft_tuning_t, radix6_max) &&
   offsetof(bench_tuning, variant) == offsetof(pffft_tuning_t, variant) &&
-  offsetof(bench_tuning, whole_lines_min_complex) == offsetof(pffft_tuning_t, whole_lines_min_complex) ? 1 : -1];
+  offsetof(bench_tuning, whole_lines_min_complex) == offsetof(pffft_tuning_t, whole_lines_min_complex) &&
+  offsetof(bench_tuning, split_level_sweeps_min_complex) == offsetof(pffft_tuning_t, split_level_sweeps_min_complex)
+  ? 1 : -1];
 
 /* the array in which a pair leaves its result */
 enum { IN_PLACE = 0, OUT_OF_PLACE = 2 };
@@ -116,6 +118,8 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   b.variant = t.variant;
   b.whole_lines_min_real = t.whole_lines_min_real;
   b.whole_lines_min_complex = t.whole_lines_min_complex;
+  b.split_level_sweeps_min_real = t.split_level_sweeps_min_real;
+  b.split_level_sweeps_min_complex = t.split_level_sweeps_min_complex;
   bench_tune_apply(tune, &b);
   t.split_max_real = b.split_max_real;
   t.split_max_complex = b.split_max_complex;
@@ -125,6 +129,8 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   t.variant = b.variant;
   t.whole_lines_min_real = b.whole_lines_min_real;
   t.whole_lines_min_complex = b.whole_lines_min_complex;
+  t.split_level_sweeps_min_real = b.split_level_sweeps_min_real;
+  t.split_level_sweeps_min_complex = b.split_level_sweeps_min_complex;
   return t;
 }
 

@@ -211,6 +211,9 @@ void bench_tune_apply(const bench_tune *tune, bench_tuning *t) {
   if (tune->set & BENCH_TUNE_VARIANT) t->variant = tune->tuning.variant;
   if (tune->set & BENCH_TUNE_WHOLE_LINES_REAL) t->whole_lines_min_real = tune->tuning.whole_lines_min_real;
   if (tune->set & BENCH_TUNE_WHOLE_LINES_COMPLEX) t->whole_lines_min_complex = tune->tuning.whole_lines_min_complex;
+  if (tune->set & BENCH_TUNE_LEVEL_SWEEPS_REAL) t->split_level_sweeps_min_real = tune->tuning.split_level_sweeps_min_real;
+  if (tune->set & BENCH_TUNE_LEVEL_SWEEPS_COMPLEX)
+    t->split_level_sweeps_min_complex = tune->tuning.split_level_sweeps_min_complex;
 }
 
 int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errlen) {
@@ -224,6 +227,9 @@ int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errle
     {"whole_lines", BENCH_TUNE_WHOLE_LINES_REAL | BENCH_TUNE_WHOLE_LINES_COMPLEX},
     {"whole_lines_real", BENCH_TUNE_WHOLE_LINES_REAL},
     {"whole_lines_complex", BENCH_TUNE_WHOLE_LINES_COMPLEX},
+    {"level_sweeps", BENCH_TUNE_LEVEL_SWEEPS_REAL | BENCH_TUNE_LEVEL_SWEEPS_COMPLEX},
+    {"level_sweeps_real", BENCH_TUNE_LEVEL_SWEEPS_REAL},
+    {"level_sweeps_complex", BENCH_TUNE_LEVEL_SWEEPS_COMPLEX},
     {"radix6", BENCH_TUNE_RADIX6_MAX},
     {"variant", BENCH_TUNE_VARIANT},
   };
@@ -243,7 +249,7 @@ int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errle
     for (k = 0; k < sizeof keys / sizeof keys[0]; k++)
       if (!strcmp(key, keys[k].key)) set = keys[k].set;
     if (!set) {
-      snprintf(err, errlen, "unknown key '%s' (split, split_real, split_complex, prefetch, prefetch_real, prefetch_complex, whole_lines, whole_lines_real, whole_lines_complex, radix6, variant)", key);
+      snprintf(err, errlen, "unknown key '%s' (split, split_real, split_complex, prefetch, prefetch_real, prefetch_complex, whole_lines, whole_lines_real, whole_lines_complex, level_sweeps, level_sweeps_real, level_sweeps_complex, radix6, variant)", key);
       return -1;
     }
     p += len + 1;
@@ -292,23 +298,28 @@ int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errle
     if (set & BENCH_TUNE_RADIX6_MAX) tune->tuning.radix6_max = (size_t)v;
     if (set & BENCH_TUNE_WHOLE_LINES_REAL) tune->tuning.whole_lines_min_real = (size_t)v;
     if (set & BENCH_TUNE_WHOLE_LINES_COMPLEX) tune->tuning.whole_lines_min_complex = (size_t)v;
+    if (set & BENCH_TUNE_LEVEL_SWEEPS_REAL) tune->tuning.split_level_sweeps_min_real = (size_t)v;
+    if (set & BENCH_TUNE_LEVEL_SWEEPS_COMPLEX) tune->tuning.split_level_sweeps_min_complex = (size_t)v;
     p = *end ? end + 1 : end;
   }
   return 0;
 }
 
 void bench_tuning_format(const bench_tuning *t, char *buf, size_t n) {
-  static const char *const names[7] = {"split_real", "split_complex", "prefetch_real", "prefetch_complex", "radix6",
-                                       "whole_lines_real", "whole_lines_complex"};
-  const size_t values[7] = {t->split_max_real, t->split_max_complex, t->prefetch_min_real, t->prefetch_min_complex,
-                            t->radix6_max, t->whole_lines_min_real, t->whole_lines_min_complex};
-  const size_t ends[7] = {offsetof(bench_tuning, split_max_complex), offsetof(bench_tuning, prefetch_min_real),
+  static const char *const names[9] = {"split_real", "split_complex", "prefetch_real", "prefetch_complex", "radix6",
+                                       "whole_lines_real", "whole_lines_complex", "level_sweeps_real",
+                                       "level_sweeps_complex"};
+  const size_t values[9] = {t->split_max_real, t->split_max_complex, t->prefetch_min_real, t->prefetch_min_complex,
+                            t->radix6_max, t->whole_lines_min_real, t->whole_lines_min_complex,
+                            t->split_level_sweeps_min_real, t->split_level_sweeps_min_complex};
+  const size_t ends[9] = {offsetof(bench_tuning, split_max_complex), offsetof(bench_tuning, prefetch_min_real),
                           offsetof(bench_tuning, prefetch_min_complex), offsetof(bench_tuning, radix6_max),
                           offsetof(bench_tuning, variant), offsetof(bench_tuning, whole_lines_min_complex),
-                          sizeof(bench_tuning)};
+                          offsetof(bench_tuning, split_level_sweeps_min_real),
+                          offsetof(bench_tuning, split_level_sweeps_min_complex), sizeof(bench_tuning)};
   size_t used = 0;
   buf[0] = 0;
-  for (int k = 0; k < 7 && used < n; k++) {
+  for (int k = 0; k < 9 && used < n; k++) {
     if (t->size < ends[k]) break; /* beyond what the library knows */
     if (values[k] == BENCH_TUNE_NEVER)
       used += (size_t)snprintf(buf + used, n - used, "%s%s=never", k ? "," : "", names[k]);

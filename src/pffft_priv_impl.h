@@ -3433,6 +3433,8 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
     TUNING_FIELD(radix6_max);
     TUNING_FIELD(whole_lines_min_real);
     TUNING_FIELD(whole_lines_min_complex);
+    TUNING_FIELD(split_level_sweeps_min_real);
+    TUNING_FIELD(split_level_sweeps_min_complex);
 #undef TUNING_FIELD
   }
   return new_setup(N, transform, &t);

@@ -95,6 +95,19 @@ extern "C" {
     size_t whole_lines_min_real;
     /* the same for complex transforms */
     size_t whole_lines_min_complex;
+    /* a split real transform (split_max_real) with this many leaf blocks
+       or more (the blocks that are not split further) moves its data into
+       and out of them one split level at a time, a sweep over the array
+       per level; with fewer, in one sweep over all levels, fused with the
+       first and last pass of the leaf blocks where that pass has radix 8
+       or 4 (other leaves always sweep per level). That sweep has a stream
+       per leaf block, more than some cores keep up with. A number of
+       blocks, not bytes; (size_t)-1: never, 0: always. Without effect in
+       builds without SIMD (SIMD_SZ 1), which do not split */
+    size_t split_level_sweeps_min_real;
+    /* the same for complex transforms split over 2 levels or more (whose
+       one sweep is fused with the last step of the transform) */
+    size_t split_level_sweeps_min_complex;
   } pffft_tuning_t;
 
   /* simple helper to determine next power of 2
