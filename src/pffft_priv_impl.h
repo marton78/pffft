@@ -619,6 +619,15 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
   }
 }
 
+/* ST of PASSF8_LOOP and PASSF6_LOOP: output j of a last pass (ido == 1) is
+   the vector re of real and the vector im of imaginary parts, stored as two
+   (PASS_ST_PLAIN), or interleaved, as the INTERLEAVE2 sweep after the
+   backward complex transform makes them (PASS_ST_IL, for cfftb_il_ps) */
+#define PASS_ST_PLAIN(j, re, im) ch[j*l1ido + 0] = re; ch[j*l1ido + 1] = im
+#define PASS_ST_IL(j, re, im) do {                                             \
+    v4sf re_ = re, im_ = im; INTERLEAVE2(re_, im_, ch[j*l1ido + 0], ch[j*l1ido + 1]); \
+  } while (0)
+
 /*
   passf8 and passb8 merged here, fsign = -1 for passf8, +1 for passb8
 
@@ -631,92 +640,87 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
   and the twiddles are all 1, as in the ido == 2 branch of passf4_ps. So
   this pass takes no twiddles, and the strides are constants.
 */
+#define PASSF8_LOOP(ST)                                                               \
+  static const float K8 = (float)M_SQRT1_2;   /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */ \
+  const float nK8 = -K8;                                                              \
+  const int l1ido = 2*l1;                                                             \
+  int k;                                                                              \
+                                                                                      \
+  for (k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {                                 \
+    /* written out: MSVC does not unroll a loop of these */                           \
+    PF_PREFETCH(pf, ch, 1);                                                           \
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                                 \
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                                 \
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                                 \
+    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                                 \
+    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                                 \
+    PF_PREFETCH(pf, ch + 6*l1ido, 1);                                                 \
+    PF_PREFETCH(pf, ch + 7*l1ido, 1);                                                 \
+    /* Load 8 inputs: cc[2*leg + 0] = real, cc[2*leg + 1] = imag */                   \
+    v4sf x0r = cc[ 0], x0i = cc[ 1];                                                  \
+    v4sf x1r = cc[ 2], x1i = cc[ 3];                                                  \
+    v4sf x2r = cc[ 4], x2i = cc[ 5];                                                  \
+    v4sf x3r = cc[ 6], x3i = cc[ 7];                                                  \
+    v4sf x4r = cc[ 8], x4i = cc[ 9];                                                  \
+    v4sf x5r = cc[10], x5i = cc[11];                                                  \
+    v4sf x6r = cc[12], x6i = cc[13];                                                  \
+    v4sf x7r = cc[14], x7i = cc[15];                                                  \
+                                                                                      \
+    /* Step 1: sums and diffs at stride 4 */                                          \
+    v4sf s0r = VADD(x0r, x4r), s0i = VADD(x0i, x4i);                                  \
+    v4sf s1r = VADD(x1r, x5r), s1i = VADD(x1i, x5i);                                  \
+    v4sf s2r = VADD(x2r, x6r), s2i = VADD(x2i, x6i);                                  \
+    v4sf s3r = VADD(x3r, x7r), s3i = VADD(x3i, x7i);                                  \
+    v4sf d0r = VSUB(x0r, x4r), d0i = VSUB(x0i, x4i);                                  \
+    v4sf d1r = VSUB(x1r, x5r), d1i = VSUB(x1i, x5i);                                  \
+    v4sf d2r = VSUB(x2r, x6r), d2i = VSUB(x2i, x6i);                                  \
+    v4sf d3r = VSUB(x3r, x7r), d3i = VSUB(x3i, x7i);                                  \
+                                                                                      \
+    /* Step 2: twiddle diffs by W8^k */                                               \
+    /* d0 *= W8^0 = 1 (no-op) */                                                      \
+    /* d1 *= W8^1 = K8*(1 + fsign*j) */                                               \
+    { v4sf a = d1r, b = d1i;                                                          \
+      d1r = VMUL(LD_PS1(K8), VSUB_FSIGN(a, b));                                       \
+      d1i = VMUL(LD_PS1(K8), VADD_FSIGN(b, a)); }                                     \
+    /* d2 *= W8^2 = fsign*j: in Step 4 */                                             \
+    /* d3 *= W8^3 = K8*(-1 + fsign*j) */                                              \
+    { v4sf a = d3r, b = d3i;                                                          \
+      d3r = VMUL(LD_PS1(nK8), VADD_FSIGN(a, b));                                      \
+      d3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(b, a)); }                                    \
+                                                                                      \
+    /* Step 3: DFT-4 on sums -> even outputs (0,2,4,6) */                             \
+    {                                                                                 \
+      v4sf t1r = VSUB(s0r, s2r), t1i = VSUB(s0i, s2i);                                \
+      v4sf t2r = VADD(s0r, s2r), t2i = VADD(s0i, s2i);                                \
+      v4sf t4i = VSUB(s1r, s3r);  /* times fsign below */                             \
+      v4sf t4r = VSUB(s3i, s1i);                                                      \
+      v4sf t3r = VADD(s1r, s3r), t3i = VADD(s1i, s3i);                                \
+                                                                                      \
+      ST(0, VADD(t2r, t3r), VADD(t2i, t3i));                                          \
+      ST(2, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));                              \
+      ST(4, VSUB(t2r, t3r), VSUB(t2i, t3i));                                          \
+      ST(6, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));                              \
+    }                                                                                 \
+                                                                                      \
+    /* Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7) */                             \
+    {                                                                                 \
+      /* d2 times fsign*j: d2r' = -fsign*d2i, d2i' = fsign*d2r */                     \
+      v4sf t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);                    \
+      v4sf t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);                    \
+      v4sf t4i = VSUB(d1r, d3r);  /* times fsign below */                             \
+      v4sf t4r = VSUB(d3i, d1i);                                                      \
+      v4sf t3r = VADD(d1r, d3r), t3i = VADD(d1i, d3i);                                \
+                                                                                      \
+      ST(1, VADD(t2r, t3r), VADD(t2i, t3i));                                          \
+      ST(3, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));                              \
+      ST(5, VSUB(t2r, t3r), VSUB(t2i, t3i));                                          \
+      ST(7, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));                              \
+    }                                                                                 \
+  }
+
 static ALWAYS_INLINE(void) passf8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
-  static const float K8 = (float)M_SQRT1_2;   /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */
-  const float nK8 = -K8;
-  const int l1ido = 2*l1;
-  int k;
-
-  for (k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
-    /* written out: MSVC does not unroll a loop of these */
-    PF_PREFETCH(pf, ch, 1);
-    PF_PREFETCH(pf, ch + 1*l1ido, 1);
-    PF_PREFETCH(pf, ch + 2*l1ido, 1);
-    PF_PREFETCH(pf, ch + 3*l1ido, 1);
-    PF_PREFETCH(pf, ch + 4*l1ido, 1);
-    PF_PREFETCH(pf, ch + 5*l1ido, 1);
-    PF_PREFETCH(pf, ch + 6*l1ido, 1);
-    PF_PREFETCH(pf, ch + 7*l1ido, 1);
-    /* Load 8 inputs: cc[2*leg + 0] = real, cc[2*leg + 1] = imag */
-    v4sf x0r = cc[ 0], x0i = cc[ 1];
-    v4sf x1r = cc[ 2], x1i = cc[ 3];
-    v4sf x2r = cc[ 4], x2i = cc[ 5];
-    v4sf x3r = cc[ 6], x3i = cc[ 7];
-    v4sf x4r = cc[ 8], x4i = cc[ 9];
-    v4sf x5r = cc[10], x5i = cc[11];
-    v4sf x6r = cc[12], x6i = cc[13];
-    v4sf x7r = cc[14], x7i = cc[15];
-
-    /* Step 1: sums and diffs at stride 4 */
-    v4sf s0r = VADD(x0r, x4r), s0i = VADD(x0i, x4i);
-    v4sf s1r = VADD(x1r, x5r), s1i = VADD(x1i, x5i);
-    v4sf s2r = VADD(x2r, x6r), s2i = VADD(x2i, x6i);
-    v4sf s3r = VADD(x3r, x7r), s3i = VADD(x3i, x7i);
-    v4sf d0r = VSUB(x0r, x4r), d0i = VSUB(x0i, x4i);
-    v4sf d1r = VSUB(x1r, x5r), d1i = VSUB(x1i, x5i);
-    v4sf d2r = VSUB(x2r, x6r), d2i = VSUB(x2i, x6i);
-    v4sf d3r = VSUB(x3r, x7r), d3i = VSUB(x3i, x7i);
-
-    /* Step 2: twiddle diffs by W8^k */
-    /* d0 *= W8^0 = 1 (no-op) */
-    /* d1 *= W8^1 = K8*(1 + fsign*j) */
-    { v4sf a = d1r, b = d1i;
-      d1r = VMUL(LD_PS1(K8), VSUB_FSIGN(a, b));
-      d1i = VMUL(LD_PS1(K8), VADD_FSIGN(b, a)); }
-    /* d2 *= W8^2 = fsign*j: in Step 4 */
-    /* d3 *= W8^3 = K8*(-1 + fsign*j) */
-    { v4sf a = d3r, b = d3i;
-      d3r = VMUL(LD_PS1(nK8), VADD_FSIGN(a, b));
-      d3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(b, a)); }
-
-    /* Step 3: DFT-4 on sums -> even outputs (0,2,4,6) */
-    {
-      v4sf t1r = VSUB(s0r, s2r), t1i = VSUB(s0i, s2i);
-      v4sf t2r = VADD(s0r, s2r), t2i = VADD(s0i, s2i);
-      v4sf t4i = VSUB(s1r, s3r);  /* times fsign below */
-      v4sf t4r = VSUB(s3i, s1i);
-      v4sf t3r = VADD(s1r, s3r), t3i = VADD(s1i, s3i);
-
-      ch[0*l1ido + 0] = VADD(t2r, t3r);
-      ch[0*l1ido + 1] = VADD(t2i, t3i);
-      ch[2*l1ido + 0] = VADD_FSIGN(t1r, t4r);
-      ch[2*l1ido + 1] = VADD_FSIGN(t1i, t4i);
-      ch[4*l1ido + 0] = VSUB(t2r, t3r);
-      ch[4*l1ido + 1] = VSUB(t2i, t3i);
-      ch[6*l1ido + 0] = VSUB_FSIGN(t1r, t4r);
-      ch[6*l1ido + 1] = VSUB_FSIGN(t1i, t4i);
-    }
-
-    /* Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7) */
-    {
-      /* d2 times fsign*j: d2r' = -fsign*d2i, d2i' = fsign*d2r */
-      v4sf t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);
-      v4sf t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);
-      v4sf t4i = VSUB(d1r, d3r);  /* times fsign below */
-      v4sf t4r = VSUB(d3i, d1i);
-      v4sf t3r = VADD(d1r, d3r), t3i = VADD(d1i, d3i);
-
-      ch[1*l1ido + 0] = VADD(t2r, t3r);
-      ch[1*l1ido + 1] = VADD(t2i, t3i);
-      ch[3*l1ido + 0] = VADD_FSIGN(t1r, t4r);
-      ch[3*l1ido + 1] = VADD_FSIGN(t1i, t4i);
-      ch[5*l1ido + 0] = VSUB(t2r, t3r);
-      ch[5*l1ido + 1] = VSUB(t2i, t3i);
-      ch[7*l1ido + 0] = VSUB_FSIGN(t1r, t4r);
-      ch[7*l1ido + 1] = VSUB_FSIGN(t1i, t4i);
-    }
-  }
+  PASSF8_LOOP(PASS_ST_PLAIN)
 }
 
 /*
@@ -760,63 +764,60 @@ static NEVER_INLINE(void) passf8_pf_ps(int ido, int l1, const v4sf * RESTRICT cc
   4 multiplies per k, for 6 legs; passf8_ps takes 52 adds and 4
   multiplies for its 8.
 */
+#define PASSF6_LOOP(ST)                                                                   \
+  static const float taur = (float)-0.5;                    /* cos(2*pi/3) */             \
+  static const float taui = (float)0.86602540378443864676;  /* sin(2*pi/3) = sqrt(3)/2 */ \
+  const int l1ido = 2*l1;                                                                 \
+  int k;                                                                                  \
+                                                                                          \
+  for (k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {                                     \
+    PF_PREFETCH(pf, ch, 1);                                                               \
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                                     \
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                                     \
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                                     \
+    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                                     \
+    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                                     \
+    /* Load 6 inputs: cc[2*leg + 0] = real, cc[2*leg + 1] = imag */                       \
+    v4sf x0r = cc[ 0], x0i = cc[ 1];                                                      \
+    v4sf x1r = cc[ 2], x1i = cc[ 3];                                                      \
+    v4sf x2r = cc[ 4], x2i = cc[ 5];                                                      \
+    v4sf x3r = cc[ 6], x3i = cc[ 7];                                                      \
+    v4sf x4r = cc[ 8], x4i = cc[ 9];                                                      \
+    v4sf x5r = cc[10], x5i = cc[11];                                                      \
+                                                                                          \
+    /* DFT-2 of (x0, x3), (x2, x5), (x4, x1) */                                           \
+    v4sf s0r = VADD(x0r, x3r), s0i = VADD(x0i, x3i);                                      \
+    v4sf s1r = VADD(x2r, x5r), s1i = VADD(x2i, x5i);                                      \
+    v4sf s2r = VADD(x4r, x1r), s2i = VADD(x4i, x1i);                                      \
+    v4sf d0r = VSUB(x0r, x3r), d0i = VSUB(x0i, x3i);                                      \
+    v4sf d1r = VSUB(x2r, x5r), d1i = VSUB(x2i, x5i);                                      \
+    v4sf d2r = VSUB(x4r, x1r), d2i = VSUB(x4i, x1i);                                      \
+                                                                                          \
+    /* DFT-3 of the sums -> y0, y4, y2. With c = s0 + taur*(s1 + s2) and                  \
+       u = taui*(s1 - s2): Y1 = c + fsign*j*u, Y2 = c - fsign*j*u */                      \
+    {                                                                                     \
+      v4sf tr = VADD(s1r, s2r), ti = VADD(s1i, s2i);                                      \
+      v4sf cr = SVMADD(taur, tr, s0r), ci = SVMADD(taur, ti, s0i);                        \
+      v4sf ur = SVMUL(taui, VSUB(s1r, s2r)), ui = SVMUL(taui, VSUB(s1i, s2i));            \
+      ST(0, VADD(s0r, tr), VADD(s0i, ti));                                                \
+      ST(4, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));                                      \
+      ST(2, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));                                      \
+    }                                                                                     \
+                                                                                          \
+    /* DFT-3 of the differences -> y3, y1, y5 */                                          \
+    {                                                                                     \
+      v4sf tr = VADD(d1r, d2r), ti = VADD(d1i, d2i);                                      \
+      v4sf cr = SVMADD(taur, tr, d0r), ci = SVMADD(taur, ti, d0i);                        \
+      v4sf ur = SVMUL(taui, VSUB(d1r, d2r)), ui = SVMUL(taui, VSUB(d1i, d2i));            \
+      ST(3, VADD(d0r, tr), VADD(d0i, ti));                                                \
+      ST(1, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));                                      \
+      ST(5, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));                                      \
+    }                                                                                     \
+  }
+
 static ALWAYS_INLINE(void) passf6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
-  static const float taur = (float)-0.5;                    /* cos(2*pi/3) */
-  static const float taui = (float)0.86602540378443864676;  /* sin(2*pi/3) = sqrt(3)/2 */
-  const int l1ido = 2*l1;
-  int k;
-
-  for (k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
-    PF_PREFETCH(pf, ch, 1);
-    PF_PREFETCH(pf, ch + 1*l1ido, 1);
-    PF_PREFETCH(pf, ch + 2*l1ido, 1);
-    PF_PREFETCH(pf, ch + 3*l1ido, 1);
-    PF_PREFETCH(pf, ch + 4*l1ido, 1);
-    PF_PREFETCH(pf, ch + 5*l1ido, 1);
-    /* Load 6 inputs: cc[2*leg + 0] = real, cc[2*leg + 1] = imag */
-    v4sf x0r = cc[ 0], x0i = cc[ 1];
-    v4sf x1r = cc[ 2], x1i = cc[ 3];
-    v4sf x2r = cc[ 4], x2i = cc[ 5];
-    v4sf x3r = cc[ 6], x3i = cc[ 7];
-    v4sf x4r = cc[ 8], x4i = cc[ 9];
-    v4sf x5r = cc[10], x5i = cc[11];
-
-    /* DFT-2 of (x0, x3), (x2, x5), (x4, x1) */
-    v4sf s0r = VADD(x0r, x3r), s0i = VADD(x0i, x3i);
-    v4sf s1r = VADD(x2r, x5r), s1i = VADD(x2i, x5i);
-    v4sf s2r = VADD(x4r, x1r), s2i = VADD(x4i, x1i);
-    v4sf d0r = VSUB(x0r, x3r), d0i = VSUB(x0i, x3i);
-    v4sf d1r = VSUB(x2r, x5r), d1i = VSUB(x2i, x5i);
-    v4sf d2r = VSUB(x4r, x1r), d2i = VSUB(x4i, x1i);
-
-    /* DFT-3 of the sums -> y0, y4, y2. With c = s0 + taur*(s1 + s2) and
-       u = taui*(s1 - s2): Y1 = c + fsign*j*u, Y2 = c - fsign*j*u */
-    {
-      v4sf tr = VADD(s1r, s2r), ti = VADD(s1i, s2i);
-      v4sf cr = SVMADD(taur, tr, s0r), ci = SVMADD(taur, ti, s0i);
-      v4sf ur = SVMUL(taui, VSUB(s1r, s2r)), ui = SVMUL(taui, VSUB(s1i, s2i));
-      ch[0*l1ido + 0] = VADD(s0r, tr);
-      ch[0*l1ido + 1] = VADD(s0i, ti);
-      ch[4*l1ido + 0] = VSUB_FSIGN(cr, ui);
-      ch[4*l1ido + 1] = VADD_FSIGN(ci, ur);
-      ch[2*l1ido + 0] = VADD_FSIGN(cr, ui);
-      ch[2*l1ido + 1] = VSUB_FSIGN(ci, ur);
-    }
-
-    /* DFT-3 of the differences -> y3, y1, y5 */
-    {
-      v4sf tr = VADD(d1r, d2r), ti = VADD(d1i, d2i);
-      v4sf cr = SVMADD(taur, tr, d0r), ci = SVMADD(taur, ti, d0i);
-      v4sf ur = SVMUL(taui, VSUB(d1r, d2r)), ui = SVMUL(taui, VSUB(d1i, d2i));
-      ch[3*l1ido + 0] = VADD(d0r, tr);
-      ch[3*l1ido + 1] = VADD(d0i, ti);
-      ch[1*l1ido + 0] = VSUB_FSIGN(cr, ui);
-      ch[1*l1ido + 1] = VADD_FSIGN(ci, ur);
-      ch[5*l1ido + 0] = VADD_FSIGN(cr, ui);
-      ch[5*l1ido + 1] = VSUB_FSIGN(ci, ur);
-    }
-  }
+  PASSF6_LOOP(PASS_ST_PLAIN)
 }
 
 /* fsign as a constant, as in passf8_ps */
@@ -841,6 +842,80 @@ static NEVER_INLINE(void) passf6_pf_ps(int ido, int l1, const v4sf * RESTRICT cc
 }
 #endif
 
+#if SIMD_SZ == 4 /* for cfftb_il_ps */
+/*
+  The last pass of the backward complex transform (ido == 1, radix 8, 6 or
+  4, as cffti1_ps puts them last) with its output interleaved
+  (PASS_ST_IL), for cfftb_il_ps: the INTERLEAVE2 sweep after the
+  transform, fused with the pass. The same butterflies, so the same bits.
+  pf as for the pass in cfft_pass_ps.
+*/
+/* e elements per step: 1, or 2 with PF_LINES and 16-byte vectors, so that
+   each output stream gets a whole 64-byte line at a time, as passf4_steps_ps
+   stores them */
+static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf,
+                                             const int e) {
+  const float fsign = +1;
+  const int l1ido = 2*l1;
+  v4sf o[8], q[8];
+  int k, j;
+  for (k=0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
+    PF_PREFETCH(pf, ch, 1);
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);
+    passf4_bfly2_ps(cc, fsign, o, 2);
+    if (e == 1) {
+      for (j = 0; j < 4; ++j) PASS_ST_IL(j, o[2*j], o[2*j+1]);
+      continue;
+    }
+    passf4_bfly2_ps(cc + 8, fsign, q, 2);
+    for (j = 0; j < 4; ++j) {
+      v4sf a0, a1, a2, a3;
+      INTERLEAVE2(o[2*j], o[2*j+1], a0, a1);
+      INTERLEAVE2(q[2*j], q[2*j+1], a2, a3);
+      ch[j*l1ido] = a0; ch[j*l1ido + 1] = a1; ch[j*l1ido + 2] = a2; ch[j*l1ido + 3] = a3;
+    }
+  }
+}
+
+/* the loops of passf8_ps and passf6_ps (PASSF8_LOOP, PASSF6_LOOP, above),
+   storing with PASS_ST_IL */
+static ALWAYS_INLINE(void) passb8_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
+  const float fsign = +1;
+  PASSF8_LOOP(PASS_ST_IL)
+}
+static ALWAYS_INLINE(void) passb6_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
+  const float fsign = +1;
+  PASSF6_LOOP(PASS_ST_IL)
+}
+
+static NEVER_INLINE(void) passb8_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, int pf) {
+  (void)pf;
+  if (PF_ON && (pf & PF_ALL)) passb8_il_loop_ps(l1, cc, ch, 1);
+  else passb8_il_loop_ps(l1, cc, ch, 0);
+}
+static NEVER_INLINE(void) passb6_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, int pf) {
+  (void)pf;
+  if (PF_ON && (pf & PF_ALL)) passb6_il_loop_ps(l1, cc, ch, 1);
+  else passb6_il_loop_ps(l1, cc, ch, 0);
+}
+static NEVER_INLINE(void) passb4_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, int pf) {
+  (void)pf;
+  if (LN_ON && (pf & PF_LINES) && sizeof(v4sf) == 16 && l1 % 2 == 0) {
+    if (PF_ON && (pf & PF_ALL)) passb4_il_loop_ps(l1, cc, ch, PF_ALL, 2);
+    else passb4_il_loop_ps(l1, cc, ch, 0, 2);
+  } else {
+    if (PF_ON && (pf & PF_ALL)) passb4_il_loop_ps(l1, cc, ch, PF_ALL, 1);
+    else passb4_il_loop_ps(l1, cc, ch, 0, 1);
+  }
+}
+#endif
+
+#undef PASS_ST_IL
+#undef PASS_ST_PLAIN
+#undef PASSF8_LOOP
+#undef PASSF6_LOOP
 #undef VADD_FSIGN
 #undef VSUB_FSIGN
 
@@ -2595,6 +2670,27 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
   }
 }
 
+/* the passes of cfftf1_ps of the factors ifac[K1] to ifac[KL] (2 to nf+1:
+   all of them), with the caller's n, in, out, work1, work2, wa, ifac, k1,
+   l1, iw, isign and pf by name; l1 and iw (the twiddle offset) are those of
+   the first. A macro, so that cfftf1_ps keeps its code: with an
+   always-inline function that cfftf1_ps and cfftf_il_ps called, gcc for
+   AVX-512 made the loop of cfftf1_ps (f64) one instruction longer. */
+#define CFFT_PASSES(K1, KL)                                                    \
+  for (k1=K1; k1<=KL; k1++) {                                                  \
+    int ip = ifac[k1];                                                         \
+    int l2 = ip*l1;                                                            \
+    int ido = n / l2;                                                          \
+    cfft_pass_ps(ip, ido, l1, in, out, &wa[iw], isign, pf);                    \
+    l1 = l2;                                                                   \
+    iw += (ip - 1)*2*ido;                                                      \
+    if (out == work2) {                                                        \
+      out = work1; in = work2;                                                 \
+    } else {                                                                   \
+      out = work2; in = work1;                                                 \
+    }                                                                          \
+  }
+
 /* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
 static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2, const float *wa,
                        const int *ifac, int isign, int pf_mask) {
@@ -2606,19 +2702,7 @@ static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *wor
   const int pf = pf_mask & PF_PASS; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
-  for (k1=2; k1<=nf+1; k1++) {
-    int ip = ifac[k1];
-    int l2 = ip*l1;
-    int ido = n / l2;
-    cfft_pass_ps(ip, ido, l1, in, out, &wa[iw], isign, pf);
-    l1 = l2;
-    iw += (ip - 1)*2*ido;
-    if (out == work2) {
-      out = work1; in = work2;
-    } else {
-      out = work2; in = work1;
-    }
-  }
+  CFFT_PASSES(2, nf+1);
 
   return in; /* this is in fact the output .. */
 }
@@ -3130,8 +3214,67 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
   split_top_ps(p, mode, M, y, x, wa, e, stk, SPLIT_TOP_STACK_BYTES / 5, pf);
 }
 
+/* The forward complex transform of a setup that is not split, from the
+   interleaved input in: the first pass (radix p = ifac[2], l1 == 1) reads in
+   as split_top_ps does, into x, so there is no sweep of its own that
+   uninterleaves in first. The other passes then run as in cfftf1_ps, from
+   x, with y as the other array. Returns x or y, the one with the result:
+   y if the number of passes, ifac[1], is even. pf_mask as for cfftf1_ps.
+   in is not x; it may be y (in place, with an odd number of passes), which
+   the second pass writes only after the first one has read all of in. */
+static NEVER_INLINE(v4sf *) cfftf_il_ps(int n, const v4sf *in, v4sf *x, v4sf *y, const float *wa,
+                                        const int *ifac, int pf_mask) {
+  int p = ifac[2], M = n / p;
+  const int isign = -1, pf = pf_mask & PF_PASS;
+  int nf = ifac[1], k1, l1 = p, iw = (p - 1)*2*M;
+  v4sf *work1 = x, *work2 = y, *out = y;
+  assert(in != x && x != y && split_top_fused(p, M));
+  /* the functions of split_top_ps, called directly: a call of split_top_ps
+     here changed the code that compilers made of its other modes */
+  if (p == 3) split_top3_il_ps(M, in, x, wa, 0, 0, 0, pf);
+  else if (p == 4) split_top4_il_ps(M, in, x, wa, 0, 0, 0, pf);
+  else split_top5_il_ps(M, in, x, wa, 0, 0, 0, pf);
+  in = x;
+  CFFT_PASSES(3, nf+1);
+  return (v4sf*)in;
+}
+
+/* The backward complex transform of a setup that is not split: as
+   cfftf1_ps(n, input, work1, work2, wa, ifac, +1, pf_mask) followed by the
+   INTERLEAVE2 sweep over its result, but the last pass writes its output
+   interleaved. Returns work1 or work2, the one with the result. */
+static NEVER_INLINE(v4sf *) cfftb_il_ps(int n, const v4sf *input, v4sf *work1, v4sf *work2, const float *wa,
+                                        const int *ifac, int pf_mask) {
+  const v4sf *in = input;
+  v4sf *out = (in == work2 ? work1 : work2);
+  int nf = ifac[1], k1, l1 = 1, iw = 0, last;
+  const int isign = +1, pf = pf_mask & PF_PASS;
+  assert(in != out && work1 != work2);
+  CFFT_PASSES(2, nf);
+  last = ifac[nf+1];
+  if (last == 8) passb8_il_ps(l1, in, out, pf);
+  else if (last == 6) passb6_il_ps(l1, in, out, pf);
+  else {
+    assert(last == 4); /* cffti1_ps puts 8, 6 or 4 last */
+    passb4_il_ps(l1, in, out, pf);
+  }
+  return out;
+}
+
+/* complex transforms of at least this length (N) that are not split run
+   cfftf_il_ps (if split_top_fused) and cfftb_il_ps (setup->top_il). At
+   N = 32 the fused sweeps lost 3 to 8% on a Core i7-8700B and a Neoverse
+   N2 (and won 6% on a Xeon 6975P and on Cobalt 100 f64); at N = 48 they
+   won up to 22% (Core i7-8700B), 15% (Xeon 6975P) and 12% (EPYC 7763). */
+#define TOP_IL_FWD 1
+#define TOP_IL_BWD 2
+#ifndef PFFFT_TOP_IL_MIN_N
+#  define PFFFT_TOP_IL_MIN_N 48
+#endif
+
 #endif /* SIMD_SZ == 4 */
 
+#undef CFFT_PASSES
 #undef PASSF3_BFLY
 #undef PASSF5_BFLY
 #undef RADF3_BFLY
@@ -3158,6 +3301,11 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
   float *twiddle; /* points into 'data', N/4 elements */
   int split;      /* split levels (split_levels()); if not 0, cfft_split_ps /
                      rfft?_split_ps instead of cfftf1_ps / rfft?1_ps */
+  int top_il;     /* a complex transform that is not split: TOP_IL_FWD if
+                     the first pass of the forward one reads the interleaved
+                     input (cfftf_il_ps), TOP_IL_BWD if the last pass of the
+                     backward one writes the interleaved output (cfftb_il_ps) */
+  int long_path;  /* split or top_il: transform_long runs the transform */
   int nf_odd;     /* the number of passes (of the blocks if split), odd or even */
   int pf;         /* pf_flags() of the arrays of the transform */
   pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
@@ -3182,6 +3330,16 @@ void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
   tuning->size = size;
 }
 
+
+/* The fields of the setup for transform_long, from its split and nf_odd */
+static NEVER_INLINE(void) setup_long_path(SETUP_STRUCT *s) {
+  s->top_il = 0;
+#if SIMD_SZ == 4
+  if (s->transform == PFFFT_COMPLEX && !s->split && s->Ncvec*SIMD_SZ >= PFFFT_TOP_IL_MIN_N)
+    s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
+#endif
+  s->long_path = s->split || s->top_il;
+}
 
 static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t) {
   SETUP_STRUCT *s = 0;
@@ -3243,6 +3401,7 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     s->nf_odd = split_leaf_odd(s->ifac, s->split);
   }
 #endif
+  setup_long_path(s);
 
   /* check that N is decomposable with allowed prime factors */
   for (k=0, m=1; k < s->ifac[1]; ++k) { m *= s->ifac[2+k]; }
@@ -3958,15 +4117,60 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
 #undef REAL_PREPROCESS_GATHER
 #undef REAL_PREPROCESS_EDGE
 
-/* The split transforms (setup->split) of FUNC_TRANSFORM_INTERNAL, out of
-   line, so that the driver of all other transforms stays as small as it was
-   before them: that path is a large part of the cost of short transforms.
-   buff0 is the output, buff1 the work array; ib as in FUNC_TRANSFORM_INTERNAL.
-   Returns the index of the array that holds the result. */
-static NEVER_INLINE(int) transform_split(const SETUP_STRUCT *setup, const v4sf *vinput, v4sf *buff0, v4sf *buff1,
-                                         int ib, pffft_direction_t direction, int ordered) {
+/* The complex transforms of setup->top_il (not split) of transform_long:
+   the forward one with cfftf_il_ps where it can, the backward one with
+   cfftb_il_ps. Arguments and result as for transform_long. */
+static NEVER_INLINE(int) transform_top_il(const SETUP_STRUCT *setup, const v4sf *vinput, v4sf *buff0,
+                                          v4sf *buff1, int ib, pffft_direction_t direction, int ordered) {
   int k, Ncvec = setup->Ncvec, nf_odd = setup->nf_odd;
   v4sf *buff[2];
+  buff[0] = buff0;
+  buff[1] = buff1;
+  if (direction == PFFFT_FORWARD) {
+    /* the result of the passes must end in buff[1], for the finalize to
+       write buff[0]: the first pass writes buff[nf_odd]. In place with an
+       even number of passes, that is the input; then, and where the first
+       pass cannot read the interleaved input, the sweep and cfftf1_ps. In
+       place, cfftf_il_ps would need a copy at the end, which made short
+       transforms (N = 48 to 2048) 2 to 8% slower than the sweep on
+       Neoverse N2 and EPYC 7763 and 9V45. The two give the same bits in
+       place and out of place, as tested with gcc, clang and MSVC; under
+       -ffp-contract=fast they may round differently, as the split
+       transforms already may. */
+    if ((setup->top_il & TOP_IL_FWD) && vinput != buff[nf_odd]) {
+      ib = (cfftf_il_ps(Ncvec, vinput, buff[nf_odd], buff[!nf_odd], setup->twiddle, setup->ifac,
+                        setup->pf) == buff[0] ? 0 : 1);
+    } else {
+      v4sf *tmp = buff[!nf_odd];
+      for (k=0; k < Ncvec; ++k) {
+        UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
+      }
+      ib = (cfftf1_ps(Ncvec, tmp, buff[0], buff[1], setup->twiddle, setup->ifac, -1, setup->pf)
+            == buff[0] ? 0 : 1);
+    }
+    if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
+    else FUNC_CPLX_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+    return !ib;
+  }
+  if (vinput == buff[ib]) {
+    ib = !ib; /* may happen when finput == foutput */
+  }
+  if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
+  else FUNC_CPLX_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
+  return cfftb_il_ps(Ncvec, buff[ib], buff[0], buff[1], setup->twiddle, setup->ifac, setup->pf) == buff[0] ? 0 : 1;
+}
+
+/* The transforms of setup->long_path of FUNC_TRANSFORM_INTERNAL: the split
+   ones (setup->split) and those of transform_top_il. Out of line, so that
+   the driver of all other transforms stays as small as it was before them:
+   that path is a large part of the cost of short transforms. buff0 is the
+   output, buff1 the work array; ib as in FUNC_TRANSFORM_INTERNAL. Returns
+   the index of the array that holds the result. */
+static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *vinput, v4sf *buff0, v4sf *buff1,
+                                        int ib, pffft_direction_t direction, int ordered) {
+  int k, Ncvec = setup->Ncvec, nf_odd = setup->nf_odd;
+  v4sf *buff[2];
+  if (!setup->split) return transform_top_il(setup, vinput, buff0, buff1, ib, direction, ordered);
   buff[0] = buff0;
   buff[1] = buff1;
   if (direction == PFFFT_FORWARD) {
@@ -4056,8 +4260,8 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
   assert(VALIGNED(finput) && VALIGNED(foutput) && (!scratch || VALIGNED(scratch)));
 
   /* assert(finput != foutput); */
-  if (setup->split) {
-    ib = transform_split(setup, vinput, buff[0], buff[1], ib, direction, ordered);
+  if (setup->long_path) {
+    ib = transform_long(setup, vinput, buff[0], buff[1], ib, direction, ordered);
   } else if (direction == PFFFT_FORWARD) {
     ib = !ib;
     if (setup->transform == PFFFT_REAL) {
