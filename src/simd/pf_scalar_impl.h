@@ -35,9 +35,12 @@
   fallback mode(s) for situations where SSE/AVX/NEON/Altivec are not available, use scalar mode instead
 
   The body of pf_scalar_float.h and pf_scalar_double.h, which include it
-  once. They define PF_SCALAR_ZERO, the zero literal of their precision;
-  pf_float.h and pf_double.h define vsfscalar, the scalar type.
+  once. They define PF_SCALAR_ZERO, the zero literal of their precision,
+  and PF_SCALAR_SQRT, its square root function (math.h); pf_float.h and
+  pf_double.h define vsfscalar, the scalar type.
 */
+
+#include <math.h>
 
 #if !defined(SIMD_SZ) && defined(PFFFT_SCALVEC_ENABLED)
 typedef struct {
@@ -95,6 +98,20 @@ typedef union v4sf_union {
 #  define VLOAD_UNALIGNED(ptr)  (*((v4sf*)(ptr)))
 
 #  define VLOAD_ALIGNED(ptr)    (*((v4sf*)(ptr)))
+  /* one value at a time: not through a pointer to the struct, which may
+     not access the caller's floats (C's aliasing rules) */
+  static ALWAYS_INLINE(void) pf_scalar_vstoreu(vsfscalar *p, v4sf v) {
+    p[0] = v.a; p[1] = v.b; p[2] = v.c; p[3] = v.d;
+  }
+#  define VSTORE_UNALIGNED(ptr, v) pf_scalar_vstoreu((vsfscalar *)(ptr), v)
+  static ALWAYS_INLINE(v4sf) VDIV(v4sf A, v4sf B) {
+    v4sf r = { A.a / B.a, A.b / B.b, A.c / B.c, A.d / B.d };
+    return r;
+  }
+  static ALWAYS_INLINE(v4sf) VSQRT(v4sf A) {
+    v4sf r = { PF_SCALAR_SQRT(A.a), PF_SCALAR_SQRT(A.b), PF_SCALAR_SQRT(A.c), PF_SCALAR_SQRT(A.d) };
+    return r;
+  }
 
 #  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & (sizeof(v4sf)-1) ) == 0)
 
@@ -184,6 +201,9 @@ typedef union v4sf_union {
 #  define LD_PS1(p) (p)
 #  define VLOAD_UNALIGNED(ptr)  (*(ptr))
 #  define VLOAD_ALIGNED(ptr)    (*(ptr))
+#  define VSTORE_UNALIGNED(ptr, v) (*(ptr) = (v))
+#  define VDIV(a,b) ((a)/(b))
+#  define VSQRT(a) PF_SCALAR_SQRT(a)
 #  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & (sizeof(vsfscalar)-1) ) == 0)
 
 #endif

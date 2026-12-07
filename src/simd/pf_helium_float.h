@@ -68,6 +68,24 @@ typedef union v4sf_union {
 #  define LD_PS1(p) vdupq_n_f32(p)
 #  define VLOAD_UNALIGNED(ptr)  vld1q_f32((const float*)(ptr))
 #  define VLOAD_ALIGNED(ptr)    vld1q_f32((const float*)(ptr))
+#  define VSTORE_UNALIGNED(ptr, v) vst1q_f32((float*)(ptr), v)
+/* MVE has no vector division or square root, nor estimates of them: lane by
+   lane with the FPU's scalar instructions */
+static ALWAYS_INLINE(v4sf) pf_helium_div(v4sf a, v4sf b) {
+  v4sf_union x, y;
+  x.v = a; y.v = b;
+  x.f[0] /= y.f[0]; x.f[1] /= y.f[1]; x.f[2] /= y.f[2]; x.f[3] /= y.f[3];
+  return x.v;
+}
+static ALWAYS_INLINE(v4sf) pf_helium_sqrt(v4sf a) {
+  v4sf_union x;
+  x.v = a;
+  x.f[0] = __builtin_sqrtf(x.f[0]); x.f[1] = __builtin_sqrtf(x.f[1]);
+  x.f[2] = __builtin_sqrtf(x.f[2]); x.f[3] = __builtin_sqrtf(x.f[3]);
+  return x.v;
+}
+#  define VDIV(a,b) pf_helium_div(a,b)
+#  define VSQRT(a) pf_helium_sqrt(a)
 #  define INTERLEAVE2(in1, in2, out1, out2) {                                \
     float tmp__[8] __attribute__((aligned(16)));                              \
     float32x4x2_t in__ = {{ in1, in2 }};                                      \

@@ -406,8 +406,8 @@ rules): the SSE loops hang unless n is a multiple of 4, and
 (the benchmark keeps that rule); the recursive
 oscillators need 8, the generators 4.
 The `_sse_` loops run only where the library's
-`have_sse_shift_mixer_impl()` says they exist (SSE, or NEON through
-sse2neon). The largest default size, 2 to 16 MB a block, is for the outer
+`have_sse_shift_mixer_impl()` says they exist (in older libraries only
+with SSE, or NEON through sse2neon). The largest default size, 2 to 16 MB a block, is for the outer
 caches, not for memory: it fits a large L2 or L3 (16 MB on an Apple M2, 32 MB
 on an AMD EPYC 9V45), so a test of memory bandwidth needs a larger `--sizes`.
 The input is random (floats in [-1, 1), any 16- or 8-bit value) and is copied

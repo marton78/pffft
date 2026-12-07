@@ -69,10 +69,39 @@ static inline v4sf ld_ps1(const float *p) { v4sf v=vec_lde(0,p); return vec_spla
 #endif
 #  define LD_PS1(p) ld_ps1(&p)
 #  define VLOAD_ALIGNED(ptr)    vec_ld(0, ptr)
+#if defined(__VSX__)
+#  define VSTORE_UNALIGNED(ptr, v) vec_xst(v, 0, (float *)(ptr))
+#  define VDIV(a,b) vec_div(a,b)
+#  define VSQRT(a) vec_sqrt(a)
+#else
+/* AltiVec has no unaligned store (vec_st ignores the low bits of the
+   address), no vector division and no square root, only estimates of the
+   reciprocal (vec_re) and of the reciprocal square root (vec_rsqrte) of
+   about 12 bits. Two Newton steps each give nearly float precision. VSQRT
+   needs x > 0: at 0 the estimate is infinite and the result NaN. */
+static inline void pf_altivec_storeu(float *p, v4sf v) { memcpy(p, &v, sizeof v); }
+static inline v4sf pf_altivec_div(v4sf a, v4sf b) {
+  const v4sf one = vec_splats(1.0f);
+  v4sf r = vec_re(b);
+  r = vec_madd(r, vec_nmsub(b, r, one), r);
+  r = vec_madd(r, vec_nmsub(b, r, one), r);
+  return VMUL(a, r);
+}
+static inline v4sf pf_altivec_sqrt(v4sf x) {
+  const v4sf half = vec_splats(0.5f), one = vec_splats(1.0f);
+  v4sf e = vec_rsqrte(x);
+  e = vec_madd(VMUL(e, half), vec_nmsub(x, VMUL(e, e), one), e);
+  e = vec_madd(VMUL(e, half), vec_nmsub(x, VMUL(e, e), one), e);
+  return VMUL(x, e);
+}
+#  define VSTORE_UNALIGNED(ptr, v) pf_altivec_storeu((float *)(ptr), v)
+#  define VDIV(a,b) pf_altivec_div(a,b)
+#  define VSQRT(a) pf_altivec_sqrt(a)
+#endif
 #  define INTERLEAVE2(in1, in2, out1, out2) { v4sf tmp__ = vec_mergeh(in1, in2); out2 = vec_mergel(in1, in2); out1 = tmp__; }
 #  define UNINTERLEAVE2(in1, in2, out1, out2) {                           \
-    __vector unsigned char vperm1 =  (__vector unsigned char){0,1,2,3,8,9,10,11,16,17,18,19,24,25,26,27}; \
-    __vector unsigned char vperm2 =  (__vector unsigned char){4,5,6,7,12,13,14,15,20,21,22,23,28,29,30,31}; \
+    __vector unsigned char vperm1 = {0,1,2,3,8,9,10,11,16,17,18,19,24,25,26,27}; \
+    __vector unsigned char vperm2 = {4,5,6,7,12,13,14,15,20,21,22,23,28,29,30,31}; \
     v4sf tmp__ = vec_perm(in1, in2, vperm1); out2 = vec_perm(in1, in2, vperm2); out1 = tmp__; \
   }
 #  define VTRANSPOSE4(x0,x1,x2,x3) {              \

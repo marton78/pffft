@@ -497,7 +497,8 @@ endfunction()
 function(pfdsp_simd_dispatch_sources out_var)
     set(${out_var} "" PARENT_SCOPE)
     if (PFFFT_TARGET_IS_RISCV64 OR PFFFT_TARGET_IS_PPC_BE)
-        # its mixers and carriers have no vector code for RISC-V or PowerPC
+        # no variants there: the _sse_ mixers take the SIMD backend of the
+        # compiler's flags (simd/pf_float.h), the rest is scalar code
         set(PFDSP_DISPATCH_WHY "no variants for ${PFFFT_TARGET_PROCESSOR}" PARENT_SCOPE)
         return()
     endif()

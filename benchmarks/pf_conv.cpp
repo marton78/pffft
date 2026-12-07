@@ -21,8 +21,8 @@
 #error CONV_ARCH_POST not defined
 #endif
 
-/* pffft's SIMD macros, as pffft.c uses them. The 4xScalar backend
- * (PFFFT_SCALVEC_ENABLED) needs ALWAYS_INLINE (pffft_precision_impl.h). */
+/* pffft's SIMD macros, as pffft.c uses them. Some backends (4xScalar,
+ * 32-bit NEON, Helium, RVV) need ALWAYS_INLINE (pffft_precision_impl.h). */
 #ifndef ALWAYS_INLINE
 #  if defined(_MSC_VER)
 #    define ALWAYS_INLINE(return_type) __forceinline return_type

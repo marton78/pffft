@@ -69,6 +69,9 @@ typedef union v4sf_union {
 #  define LD_PS1(p) _mm_set1_ps(p)
 #  define VLOAD_UNALIGNED(ptr)  _mm_loadu_ps(ptr)
 #  define VLOAD_ALIGNED(ptr)    _mm_load_ps(ptr)
+#  define VSTORE_UNALIGNED(ptr, v) _mm_storeu_ps(ptr, v)
+#  define VDIV(a,b) _mm_div_ps(a,b)
+#  define VSQRT(a) _mm_sqrt_ps(a)
 
 #  define INTERLEAVE2(in1, in2, out1, out2) { v4sf tmp__ = _mm_unpacklo_ps(in1, in2); out2 = _mm_unpackhi_ps(in1, in2); out1 = tmp__; }
 #  define UNINTERLEAVE2(in1, in2, out1, out2) { v4sf tmp__ = _mm_shuffle_ps(in1, in2, _MM_SHUFFLE(2,0,2,0)); out2 = _mm_shuffle_ps(in1, in2, _MM_SHUFFLE(3,1,3,1)); out1 = tmp__; }
