@@ -592,7 +592,7 @@ def cmd_loops(lib: Path, names) -> None:
 
 def cmd_diff(a: Path, b: Path, verbose) -> None:
     code_a, code_b = disassemble(a), disassemble(b)
-    same = imm = 0
+    same = imm = pad = 0
     for name in sorted(set(code_a) | set(code_b)):
         if name not in code_a or name not in code_b:
             print(f"only in {'B' if name in code_b else 'A'}: {name}")
@@ -604,11 +604,39 @@ def cmd_diff(a: Path, b: Path, verbose) -> None:
         if normalize(code_a[name], code_a, False) == normalize(code_b[name], code_b, False):
             imm += 1
             continue
+        if loose(code_a[name], code_a) == loose(code_b[name], code_b):
+            pad += 1
+            continue
         changed = sum(1 for op in difflib.SequenceMatcher(None, na, nb, autojunk=False).get_opcodes() if op[0] != "equal")
         print(f"differs: {name}: {len(na)} -> {len(nb)} instructions, {changed} changed runs")
         if name in verbose or name.split("#")[0] in verbose:
             sys.stdout.writelines(difflib.unified_diff([x + "\n" for x in na], [x + "\n" for x in nb], "A", "B", n=2))
-    print(f"{same} functions the same, {imm} the same but for immediates (e.g. the low bits of data addresses on Arm)")
+    print(f"{same} functions the same, {imm} the same but for immediates (e.g. the low bits of data addresses on Arm)"
+          + (f", {pad} the same but for alignment no-ops and data in the code (another order of the functions:"
+             " compare_many.py --orders)" if pad else ""))
+
+
+NOP = re.compile(r"^(nop\w*|xchg\s+%ax,\s*%ax|(data16\s+)*(cs\s+)?nop\w*)\b", re.I)
+DATA = re.compile(r"^(\.word|\.short|\.byte|\.long|\.quad|\.inst)\b")
+
+
+def loose(insns, code: dict) -> list:
+    """normalize() with immediates taken out, and also what moves when the
+    functions change their order but the instructions do not: the alignment
+    no-ops (GCC aligns loops inside a function by skipping a few bytes, so
+    their number follows the function's address), the data in the code
+    (literal pools and jump tables of 32-bit Arm), the offsets of branch
+    targets inside functions, and a zero offset that the disassembler leaves
+    out ([x5] for [x5, #0])."""
+    out = []
+    for t in normalize(insns, code, False):
+        if NOP.match(t) or DATA.match(t) or re.match(r"^[0-9a-f]{2}( [0-9a-f]{2})* \.", t):
+            continue
+        t = re.sub(r"<([^>+]*)\+0x[0-9a-f]+>", r"<\1+OFF>", t)
+        t = re.sub(r"<[^>]*>\((%[a-z0-9]+)\)", r"IMM(\1)", t)  # a stack offset taken for an address
+        t = re.sub(r"\[(\w+)\]", r"[\1, IMM]", t)
+        out.append(t)
+    return out
 
 
 def copies(fns) -> dict:
