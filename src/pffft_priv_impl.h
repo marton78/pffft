@@ -204,6 +204,8 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 /* the thresholds of a setup (prefetch_min_* and whole_lines_min_* of its tuning) */
 typedef struct pf_thresholds {
   size_t pf_min, ln_min;
+  int compose; /* the split transform moves its data in one sweep over all
+                  levels (split_level_sweeps_min_*; setup_long_path) */
 } pf_thresholds;
 /* call the kernel of f for the flags pf: f##_ps, f##_pf_ps (PF_ALL),
    f##_ln_ps (PF_LINES) or f##_pfln_ps (both), of those built */
@@ -2819,15 +2821,53 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
    (split_levels(); 0: the blocks' DFTs are not split), and thr, the
    setup's thresholds for the flags of the passes (pf_flags()). */
 
+/* Composed interleave (thr.compose): with 2 split levels or more, the levels
+   below the top one do not interleave their blocks (a sweep over the array
+   each); the last step of the transform (split_cplx_last_composed) reads
+   every element from its leaf block instead. */
+
+/* The position of element K of a split complex transform of L levels whose
+   levels below the top did not interleave their blocks: with
+   K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is j_1*M_1 + ... + j_L*M_L + m
+   (elements of 2 vectors), M_l the length of the blocks of level l. split_pos_next steps from K to K + 1. */
+typedef struct split_pos {
+  int L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
+  size_t M[IFAC_MAX_SIZE], off;
+} split_pos;
+
+static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
+  int l;
+  s->L = levels; s->off = 0;
+  for (l = 0; l < levels; ++l) {
+    s->p[l] = ifac[2 + l]; s->j[l] = 0;
+    n /= s->p[l]; s->M[l] = (size_t)n;
+  }
+}
+
+static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
+  int l = 0;
+  s->off += s->M[0];
+  while (++s->j[l] == s->p[l]) {
+    s->j[l] = 0;
+    s->off -= (size_t)s->p[l]*s->M[l];
+    if (++l == s->L) { s->off += 1; return; }
+    s->off += s->M[l];
+  }
+}
+
 /* The first pass and the DFTs of the blocks of cfft_split_ps: returns a or b,
    the array that holds the p results, each a block of n/p; b if the blocks'
-   DFTs, cfftf1_ps calls, have an even number of passes. levels > 0. */
+   DFTs, cfftf1_ps calls, have an even number of passes. levels > 0. With
+   thr.compose the levels below do not interleave, and each of them flips
+   that array. */
 static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
                                   int isign, int levels, pf_thresholds thr);
 
 /* The complex DFT of length n of a, into a or b (the returned one): a if the
    blocks' DFTs have an even number of passes, as cfftf1_ps(n, a, a, b, ...)
-   would. ifac and wa as for cfftf1_ps. */
+   would. ifac and wa as for cfftf1_ps. With thr.compose and levels > 0 it
+   does not interleave: it returns the blocks where cfft_split_blocks_ps
+   left them. */
 static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac, int isign,
                            int levels, pf_thresholds thr) {
   v4sf *res;
@@ -2836,6 +2876,9 @@ static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *
   p = ifac[2];
   M = n / p;
   res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr);
+  /* composed: the last step of the whole transform reads the blocks where
+     they are (split_cplx_last_composed) */
+  if (thr.compose) return res;
   if (res == b) { split_interleave(p, M, 2, b, a); return a; }
   split_interleave(p, M, 2, a, b); return b;
 }
@@ -3306,9 +3349,18 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
                      input (cfftf_il_ps), TOP_IL_BWD if the last pass of the
                      backward one writes the interleaved output (cfftb_il_ps) */
   int long_path;  /* split or top_il: transform_long runs the transform */
-  int nf_odd;     /* the number of passes (of the blocks if split), odd or even */
+  int nf_odd;     /* the number of passes (of the blocks if split), odd or even;
+                     flipped once per split level below the top of a composed
+                     complex transform (setup_long_path) */
+  int ip_compose; /* composed (thr.compose): the directions, IP_COMPOSE_FWD and
+                     IP_COMPOSE_BWD, that compose in place too; in place, the
+                     others sweep per level (thr_lv, nf_odd_lv), which ends in
+                     the output there where the composed transform would need
+                     the copy at the end (setup_long_path) */
+  int nf_odd_lv;  /* nf_odd for a sweep per level */
   int pf;         /* pf_flags() of the arrays of the transform */
   pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
+  pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
 };
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
@@ -3331,13 +3383,42 @@ void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
 }
 
 
-/* The fields of the setup for transform_long, from its split and nf_odd */
-static NEVER_INLINE(void) setup_long_path(SETUP_STRUCT *s) {
+/* The fields of the setup for transform_long, from its split and nf_odd;
+   level_sweeps_min is split_level_sweeps_min_* of its tuning */
+#define IP_COMPOSE_FWD 1
+#define IP_COMPOSE_BWD 2
+
+static NEVER_INLINE(void) setup_long_path(SETUP_STRUCT *s, size_t level_sweeps_min) {
+  size_t leaves = 1;
+  int l;
   s->top_il = 0;
+  s->ip_compose = 0;
+  s->thr.compose = 0;
+  s->nf_odd_lv = s->nf_odd;
 #if SIMD_SZ == 4
+  for (l = 0; l < s->split; ++l) leaves *= (size_t)s->ifac[2 + l];
+  /* composed: complex transforms from 2 levels on (with one, there is
+     nothing to compose) */
+  if (s->split && leaves < level_sweeps_min) s->thr.compose = s->transform == PFFFT_COMPLEX && s->split >= 2;
+  /* In place, with nf_odd the leaves' passes, odd or even: the per-level
+     transform needs the copy at the end where nf_odd is even (backward) or
+     odd (forward, with the fused top pass), the composed one where its own
+     parity says so: it flips nf_odd once per level below the top (each
+     leaves its result in the other array). A direction composes in place
+     where that adds no copy. */
+  if (s->thr.compose && s->transform == PFFFT_COMPLEX) {
+    if (!((s->split - 1) & 1)) s->ip_compose = IP_COMPOSE_FWD | IP_COMPOSE_BWD;
+    else if (s->nf_odd || !split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2])) s->ip_compose = IP_COMPOSE_FWD;
+    else s->ip_compose = IP_COMPOSE_BWD;
+    s->nf_odd ^= (s->split - 1) & 1;
+  }
   if (s->transform == PFFFT_COMPLEX && !s->split && s->Ncvec*SIMD_SZ >= PFFFT_TOP_IL_MIN_N)
     s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
+#else
+  (void)level_sweeps_min; (void)leaves; (void)l;
 #endif
+  s->thr_lv = s->thr;
+  s->thr_lv.compose = 0;
   s->long_path = s->split || s->top_il;
 }
 
@@ -3401,7 +3482,7 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     s->nf_odd = split_leaf_odd(s->ifac, s->split);
   }
 #endif
-  setup_long_path(s);
+  setup_long_path(s, transform == PFFFT_REAL ? t->split_level_sweeps_min_real : t->split_level_sweeps_min_complex);
 
   /* check that N is decomposable with allowed prime factors */
   for (k=0, m=1; k < s->ifac[1]; ++k) { m *= s->ifac[2+k]; }
@@ -4059,6 +4140,60 @@ static NEVER_INLINE(void) split_cplx_last(int p, int M, const v4sf *src, v4sf *o
   else split_cplx_last_loop(p, M, src, out, e, reorder, 1);
 }
 
+/* block k of the forward split_cplx_last_composed, as split_cplx_last_block */
+static ALWAYS_INLINE(void) split_cplx_last_cblock(const v4sf *src, const v4sf *e, int k, split_pos *pos, v4sf *x) {
+  v4sf r[4], i[4];
+  v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  int q;
+  for (q=0; q < 4; ++q) {
+    const v4sf *s = src + 2*pos->off;
+    r[q] = s[0]; i[q] = s[1];
+    split_pos_next(pos);
+  }
+  CPLX_FINALIZE_4X4(r[0], i[0], r[1], i[1], r[2], i[2], r[3], i[3], e, k,
+                    x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]);
+}
+
+static ALWAYS_INLINE(void) split_cplx_last_cloop(int Ncvec, const v4sf *src, v4sf *out, const v4sf *e,
+                                                  split_pos *pos, int reorder, const int nb) {
+  int k, q, s, dk = Ncvec/SIMD_SZ;
+  v4sf x[2][8];
+  v4sf *out0 = out, *out1 = out + 2*dk, *out2 = out + 4*dk, *out3 = out + 6*dk;
+  for (k=0; k < dk; k += nb) {
+    for (s = 0; s < nb; ++s) split_cplx_last_cblock(src, e, k + s, pos, x[s]);
+    if (reorder) {
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2*(k + s));
+      for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2*(k + s));
+    } else {
+      for (q=0; q < 4; ++q) {
+        out[8*k + 2*q] = x[0][2*q]; out[8*k + 2*q + 1] = x[0][2*q+1];
+      }
+    }
+  }
+}
+
+/* split_cplx_last for a transform of levels >= 2 split levels composed
+   (thr.compose): Ncvec elements, ifac as in the setup */
+static NEVER_INLINE(void) split_cplx_last_composed(int Ncvec, const int *ifac, int levels, const v4sf *src,
+                                                   v4sf *out, const v4sf *e, int backward, int reorder, int lines) {
+  split_pos pos;
+  int k, dk = Ncvec/SIMD_SZ;
+  assert(src != out);
+  split_pos_init(&pos, Ncvec, ifac, levels);
+  if (backward) {
+    for (k=0; k < Ncvec; ++k) {
+      const v4sf *y = src + 2*pos.off;
+      INTERLEAVE2(y[0], y[1], out[2*k], out[2*k+1]);
+      split_pos_next(&pos);
+    }
+    return;
+  }
+  if (reorder && lines && sizeof(v4sf) == 16 && dk % 2 == 0) split_cplx_last_cloop(Ncvec, src, out, e, &pos, 1, 2);
+  else split_cplx_last_cloop(Ncvec, src, out, e, &pos, reorder, 1);
+}
+
 #ifndef VPAIRS
 /* one vector pair of unreversed_copy(dk, in, ...): the pair it writes j-th */
 static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const v4sf *in, v4sf *o0, v4sf *o1) {
@@ -4172,9 +4307,16 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
                                         int ib, pffft_direction_t direction, int ordered) {
   int k, Ncvec = setup->Ncvec, nf_odd = setup->nf_odd;
   v4sf *buff[2];
+  const pf_thresholds *thr = &setup->thr;
   if (!setup->split) return transform_top_il(setup, vinput, buff0, buff1, ib, direction, ordered);
   buff[0] = buff0;
   buff[1] = buff1;
+  /* in place (buff0 is the output), a direction whose composed transform
+     would need the copy at the end sweeps per level (setup_long_path) */
+  if (vinput == buff0 && !(setup->ip_compose & (direction == PFFFT_FORWARD ? IP_COMPOSE_FWD : IP_COMPOSE_BWD))) {
+    thr = &setup->thr_lv;
+    nf_odd = setup->nf_odd_lv;
+  }
   if (direction == PFFFT_FORWARD) {
     ib = !ib;
     if (setup->transform == PFFFT_REAL) {
@@ -4192,16 +4334,19 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
       if (split_top_fused(p, Ncvec/p)) {
         if (vinput == b) { b = a; a = buff[!nf_odd]; } /* in place: the copy at the end is needed */
         split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & PF_PASS);
-        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, setup->thr);
+        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, *thr);
       } else {
         for (k=0; k < Ncvec; ++k) {
           UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], a[k*2], a[k*2+1]);
         }
-        res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split,
-                                   setup->thr);
+        res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, *thr);
       }
-      split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
-                      (v4sf*)setup->e, 0, ordered, setup->pf & PF_LINES);
+      if (thr->compose && setup->split >= 2) /* always 2 or more where composed */
+        split_cplx_last_composed(Ncvec, setup->ifac, setup->split, res, res == a ? b : a,
+                                 (v4sf*)setup->e, 0, ordered, setup->pf & PF_LINES);
+      else
+        split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
+                        (v4sf*)setup->e, 0, ordered, setup->pf & PF_LINES);
       ib = (res == buff[0]); /* the other one */
     }
     if (setup->transform == PFFFT_REAL) ib = !ib;
@@ -4227,16 +4372,19 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
           if (vinput == a) { a = b; b = buff[nf_odd]; } /* b is vinput */
           split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (v4sf*)setup->e, setup->pf & PF_PASS);
         }
-        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, setup->thr);
+        res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, *thr);
       } else {
         if (vinput == a) { a = b; b = buff[nf_odd]; } /* in place: the copy at the end is needed */
         if (ordered) cplx_reorder_preprocess(Ncvec, vinput, a, (v4sf*)setup->e);
         else FUNC_CPLX_PREPROCESS(Ncvec, vinput, a, (v4sf*)setup->e);
-        res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split,
-                                   setup->thr);
+        res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, *thr);
       }
-      split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
-                      (v4sf*)setup->e, 1, 0, 0);
+      if (thr->compose && setup->split >= 2) /* always 2 or more where composed */
+        split_cplx_last_composed(Ncvec, setup->ifac, setup->split, res, res == a ? b : a,
+                                 (v4sf*)setup->e, 1, 0, 0);
+      else
+        split_cplx_last(setup->ifac[2], Ncvec/setup->ifac[2], res, res == a ? b : a,
+                        (v4sf*)setup->e, 1, 0, 0);
       ib = (res == buff[0]); /* the other one */
     }
   }
