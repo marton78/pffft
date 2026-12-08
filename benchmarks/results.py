@@ -177,17 +177,17 @@ def simd_summary(meta, rows, tunes=None, engines=(), revisions=None):
                 elif precs[prec] != {want.replace(",", ";")}:  # bench_fft writes ',' in a field as ';'
                     warnings.append(f"{engine} {prec}: variant={k} is {want}, but its setups ran {names}")
         text = ", ".join(f"{prec} {' and '.join(sorted(precs[prec]))}" for prec in sorted(precs))
-        revision = (revisions or {}).get(engine, engine)  # pffft@LABEL of pffft@LABEL+PAD of compare_many.py --pads
+        revision = (revisions or {}).get(engine, engine)  # pffft@LABEL of pffft@LABEL+PAD (or +ORDER) of compare_many.py --pads (--orders)
         groups.setdefault(revision, []).append((engine, text + (f" (variant={k})" if k else "")))
     lines = []
     for key, members in groups.items():
         texts = {text for _, text in members}
         if len(members) > 1 and len(texts) == 1:
-            lines.append(f"{key} ({len(members)} pads) {texts.pop()}")
+            lines.append(f"{key} ({len(members)} layouts) {texts.pop()}")
         else:
             lines += [f"{engine} {text}" for engine, text in members]
             if len(members) > 1:
-                warnings.append(f"{key}: the pads ran different SIMD variants")
+                warnings.append(f"{key}: the layouts (pads or orders) ran different SIMD variants")
     return lines, warnings
 
 
