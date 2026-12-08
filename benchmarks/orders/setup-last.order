@@ -1,0 +1,12 @@
+# everything else first, the setup code last, away from the kernels
+*
+*new_setup*
+new_setup
+variant_new_setup_tuned
+setup_long_path
+decompose
+split_levels
+*destroy_setup
+validate*
+*default_tuning
+pffft_assert4

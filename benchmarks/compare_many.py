@@ -4,7 +4,8 @@
     python3 benchmarks/compare_many.py --report FILE
     python3 benchmarks/compare_many.py REV [REV ...] [--tune LABEL=SPEC ...] [--sizes LIST]
                                   [--prec LIST] [--xform LIST] [--launches 3] [--trials 2]
-                                  [--pads LIST] [--pad-offset LABEL=BYTES] [--events LIST]
+                                  [--pads LIST] [--pad-offset LABEL=BYTES] [--orders LIST]
+                                  [--events LIST]
                                   [--in-place] [--target T] [-o FILE]
 
 A REV is a git revision, optionally LABEL=REV. Each distinct commit is built once
@@ -64,7 +65,25 @@ a fixed amount for a reason the pads cannot see, e.g. dynamic symbols
 that an ELF linker puts in front of the code: with the offset the same
 code lies at the same address in both.
 
---shuffle (always on with --pads) loads the libraries in another order in
+--orders LIST compares the revisions at other orders of their functions,
+which the pads cannot vary: they move the whole library, so every function
+keeps its distance to every other one. Every revision is built once per
+order, with function_order.py as the compiler launcher (GCC and Clang; not
+MSVC): each source is compiled to assembly, its functions are put in that
+order and it is assembled, so that every function keeps its instructions
+(but for alignment no-ops that GCC puts inside functions). An order is
+plain (the ordinary build), identity (the compiler's order, through the
+same assembly step), reverse, seed:N (sorted by a hash of N and each
+function's name, so that the functions two revisions share keep the same
+relative order in both) or file:PATH (the names in PATH first, in that
+order). --orders spread is plain,seed:1,seed:2,seed:3,seed:4. The engines
+are pffft@LABEL+TAG (TAG: plain, id, rev, s1, ..., f-NAME); the report is
+that of --pads, with the orders for the pads: the speed-up at the same order,
+the range over the orders, the verdict and each revision's band over its
+orders. A revision given twice (LABEL=REV) is the A/A: the same libraries,
+loaded as copies. Not with --pads.
+
+--shuffle (always on with --pads and --orders) loads the libraries in another order in
 each launch, each from a new copy of its file. On an EPYC 9V45 (a VM) the
 library file that the build wrote ran 14%, and in another run 40%, slower
 than its byte-identical copy at the same pad, in every trial of three
@@ -92,6 +111,41 @@ DEFAULT_SIZES = "1024,2048,4000,4096,8192,15360,16384,32768,48000,65536,100000,1
 MAX_LIBS = 16  # bench_fft's MAX_LIBS
 PAD_CMAKE = targets.REPO / "benchmarks" / "layout_pad.cmake"
 SPREAD = "0,176,400,720,928,1264,1600,1888"  # --pads spread: every 16 bytes modulo 128, bits 7-10 varied
+ORDER_SPREAD = "plain,seed:1,seed:2,seed:3,seed:4"  # --orders spread
+ORDER_PY = targets.REPO / "benchmarks" / "function_order.py"
+NOUN = "pad"  # what the layouts of a run differ in: "pad" (--pads) or "order" (--orders)
+
+
+def order_tag(spec: str) -> str:
+    """The short name of an order in the engines' names: pffft@LABEL+TAG."""
+    kind, _, arg = spec.partition(":")
+    if kind in ("plain", "identity", "reverse") and not arg:
+        return {"plain": "plain", "identity": "id", "reverse": "rev"}[kind]
+    if kind == "seed" and arg.isdigit():
+        return f"s{arg}"
+    if kind == "file" and arg:
+        return f"f-{Path(arg).stem}"[:12]
+    raise ValueError(spec)
+
+
+def order_args(spec: str) -> list:
+    """CMake arguments that build any revision with its functions in order
+    spec; with layout_pad.cmake at pad 0 (no pad) for the linker's map, which
+    layout.py reads on Apple's platforms."""
+    if spec == "plain":
+        return pad_args(0)
+    if spec.startswith("file:"):
+        spec = "file:" + str(Path(spec[5:]).resolve())
+    return pad_args(0) + [f"-DCMAKE_C_COMPILER_LAUNCHER={sys.executable};{ORDER_PY.as_posix()};cc;{spec};--"]
+
+
+def check_ordered(lib: Path, spec: str) -> None:
+    """Raise if the build of lib did not go through function_order.py (a
+    generator that ignores CMAKE_C_COMPILER_LAUNCHER: Xcode, Visual Studio)."""
+    build = next((d for d in [lib.parent, *lib.parents] if (d / "CMakeCache.txt").is_file()), lib.parent)
+    if spec != "plain" and not any(build.rglob("*.o.order")) and not any(build.rglob("*.obj.order")):
+        raise targets.Error(f"{lib}: built without function_order.py (order {spec}); "
+                            "the generator must take CMAKE_C_COMPILER_LAUNCHER (Ninja, Makefiles)")
 
 
 def pad_args(pad: int) -> list:
@@ -112,11 +166,15 @@ def main() -> None:
                     "in bytes, and compare the revisions pad by pad (e.g. 0,16,32,48, or spread)")
     ap.add_argument("--pad-offset", action="append", default=[], metavar="LABEL=BYTES",
                     help="with --pads: build LABEL with BYTES more at every pad, named by the pad (repeatable)")
+    ap.add_argument("--orders", metavar="LIST", help="build every revision with its functions in each "
+                    "of these orders (plain, identity, reverse, seed:N, file:PATH, or spread) and compare "
+                    "the revisions order by order")
     ap.add_argument("--events", metavar="LIST", help="bench_fft --events: hardware events to count too (Linux)")
     ap.add_argument("--in-place", action="store_true",
                     help="time each revision in place too (pffft-ip@LABEL), not with --pads")
     ap.add_argument("--shuffle", action="store_true",
-                    help="load the libraries in another order, each from a new copy, in each launch (always with --pads)")
+                    help="load the libraries in another order, each from a new copy, in each launch "
+                    "(always with --pads and --orders)")
     ap.add_argument("--sizes", default=DEFAULT_SIZES)
     ap.add_argument("--prec")
     ap.add_argument("--xform", default="real")
@@ -164,10 +222,30 @@ def main() -> None:
         if not args.pads or not sep or label not in bases or not value.isdigit():
             ap.error(f"--pad-offset: expected LABEL=BYTES with LABEL one of {', '.join(bases)}, and --pads; got '{o}'")
         offsets[label] = int(value)
-    if args.in_place and args.pads:
-        ap.error("--in-place and --pads cannot be combined")
+    specs = {}  # tag -> order, with --orders
+    if args.orders:
+        global NOUN
+        NOUN = "order"
+        if args.pads:
+            ap.error("--orders and --pads cannot be combined")
+        if args.target == "local" and sys.platform == "win32":
+            ap.error("--orders: function_order.py takes GCC and Clang, not MSVC")
+        for spec in (ORDER_SPREAD if args.orders == "spread" else args.orders).split(","):
+            try:
+                tag = order_tag(spec)
+            except ValueError:
+                ap.error(f"--orders: expected plain, identity, reverse, seed:N or file:PATH, got '{spec}'")
+            if spec.startswith("file:") and not Path(spec[5:]).is_file():
+                ap.error(f"--orders: no file {spec[5:]}")
+            if tag in specs:
+                ap.error(f"--orders: '{spec}' twice")
+            specs[tag] = spec
+        pads = list(specs)
+    layouts = bool(args.pads or args.orders)
+    if args.in_place and layouts:
+        ap.error("--in-place cannot be combined with --pads or --orders")
     if len(args.revs) * len(pads) > MAX_LIBS:
-        ap.error(f"{len(args.revs)} revisions x {len(pads)} pads: bench_fft loads at most {MAX_LIBS} libraries")
+        ap.error(f"{len(args.revs)} revisions x {len(pads)} {NOUN}s: bench_fft loads at most {MAX_LIBS} libraries")
     target = targets.make_target(args.target)
     harness = target.build_harness(targets.REPO)
     libs, commits, seen, built = {}, {}, {}, {}
@@ -175,10 +253,16 @@ def main() -> None:
         commit, src = targets.export_rev(rev)
         for pad in pads:
             label = base if pad is None else f"{base}+{pad}"
-            extra = cmake.get("*", []) + cmake.get(base, []) + ([] if pad is None else pad_args(pad + offsets.get(base, 0)))
+            if specs:
+                place = order_args(specs[pad])
+            else:
+                place = [] if pad is None else pad_args(pad + offsets.get(base, 0))
+            extra = cmake.get("*", []) + cmake.get(base, []) + place
             # a build directory per set of arguments; the variant names it
             variant = hashlib.sha1(" ".join(extra).encode()).hexdigest()[:10] if extra else ""
             path = target.build_lib(src, label.replace("/", "_"), extra, variant)
+            if specs:
+                check_ordered(path, specs[pad])
             built[label] = path
             if path in seen.values() and base not in tuned:  # same library: load a copy, as for another revision
                 copy = path.with_name(f"copy-{label.replace('/', '_')}-{path.name}")
@@ -188,7 +272,7 @@ def main() -> None:
             libs[label] = path
             commits[label] = commit
     tunes = [f"{b}+{p}={spec}" if p is not None else f"{b}={spec}" for b, spec in tune.items() if spec for p in pads]
-    places = layout_report(built, bases, pads, commits) if args.pads else None
+    places = layout_report(built, bases, pads, commits) if layouts else None
     engines = [f"pffft@{label}" for label in libs]
     if args.in_place:
         engines += [f"pffft-ip@{label}" for label in libs]
@@ -201,7 +285,7 @@ def main() -> None:
     rows, meta = [], {}
     for launch in range(args.launches):
         order = list(libs.items())
-        if args.pads or args.shuffle:  # see --shuffle
+        if layouts or args.shuffle:  # see --shuffle
             random.Random(launch).shuffle(order)
             order = fresh_copies(order, launch)
         meta, launch_rows = results.read_csv(target.run(harness, bench_args, dict(order)))
@@ -216,11 +300,13 @@ def main() -> None:
         meta.update(cmake=" ; ".join(args.cmake))
     if args.pads:
         meta.update(pads=args.pads)
+    if specs:
+        meta.update(orders=" ".join(f"{t}={s}" for t, s in specs.items()))
     if args.in_place:
         meta.update(in_place="pffft-ip@LABEL: each revision in place too")
     if offsets:
         meta.update(pad_offsets=" ".join(f"{l}={b}" for l, b in offsets.items()))
-    if args.pads or args.shuffle:
+    if layouts or args.shuffle:
         meta.update(load_order="shuffled per launch, each library from a new copy")
     lines = layout_lines(places, rows, bases, pads) if places else []  # also notes the copy each label ran
     if args.o:
@@ -232,8 +318,8 @@ def main() -> None:
     print("".join(f"{line}\n" for line in simd_lines(meta, rows, engines)), end="")
     for line in lines:
         print(line)
-    print(report_pads(rows, bases, pads) if args.pads else report(rows, engines))
-    if args.pads and rows:
+    print(report_pads(rows, bases, pads) if layouts else report(rows, engines))
+    if layouts and rows:
         counted = [c for c in rows[0] if c.startswith("ev:")]
         if any(r["instructions"] is not None for r in rows):
             counted.insert(0, "instructions")
@@ -250,13 +336,18 @@ def saved_report(path: Path) -> str:
     labels = [x.partition("=")[0] for x in meta.get("revisions", "").split()]
     out = [f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}"]
     out += simd_lines(meta, rows, [f"pffft@{l}" for l in labels])
-    if not meta.get("pads"):
+    global NOUN
+    if not meta.get("pads") and not meta.get("orders"):
         present = list(dict.fromkeys(r["engine"] for r in rows))
         engines = [e for e in (f"{k}@{l}" for k in ("pffft", "pffft-ip") for l in labels) if e in present]
         engines += [e for e in present if e not in engines]
         return "\n".join(out) + "\n" + report(rows, engines)
     bases = list(dict.fromkeys(l.rpartition("+")[0] for l in labels))
-    pads = sorted({int(l.rpartition("+")[2]) for l in labels})
+    if meta.get("orders"):
+        NOUN = "order"
+        pads = [x.partition("=")[0] for x in meta["orders"].split()]
+    else:
+        pads = sorted({int(l.rpartition("+")[2]) for l in labels})
     lay = Path(str(path) + ".layout.json")
     if lay.is_file():
         out += layout_lines(json.loads(lay.read_text()), rows, bases, pads)
@@ -273,7 +364,7 @@ def simd_lines(meta, rows, engines) -> list:
     (results.simd_summary); nothing for files from before the simd column.
     In a run with --pads the engines pffft@LABEL+PAD are the pads of the
     revision pffft@LABEL; without, each engine is a revision."""
-    revisions = {e: e.rpartition("+")[0] for e in engines} if meta.get("pads") else None
+    revisions = {e: e.rpartition("+")[0] for e in engines} if meta.get("pads") or meta.get("orders") else None
     lines, warnings = results.simd_summary(meta, rows, engines=engines, revisions=revisions)
     return lines + [f"WARNING: {w}" for w in warnings]
 
@@ -336,19 +427,23 @@ def layout_report(built, bases, pads, commits) -> dict:
             groups = ", ".join(f"{d:+} ({k})" for d, k in moved["groups"].items())
             note = ""
             if pad != ref[0] and not any(moved["groups"]):
-                note = "; WARNING: the pad moved nothing"
+                note = f"; WARNING: the {NOUN} moved nothing"
             elif pad != ref[0]:
                 for copy, d in copy_shifts(ref[2], fns).items():
                     still = d["groups"].get(0, 0)
                     if d["of"] and still == d["of"]:
-                        note += f"; WARNING: copy {copy} did not move with the pad"
+                        note += f"; WARNING: copy {copy} did not move with the {NOUN}"
                     elif d["shift"] == 0:  # most of it stayed, some moved
-                        note += f"; WARNING: copy {copy}: {still} of {d['of']} functions did not move with the pad"
+                        note += f"; WARNING: copy {copy}: {still} of {d['of']} functions did not move with the {NOUN}"
             key = tuple(sorted(moved["groups"].items()))
             if pad != ref[0] and key in seen:
                 note += f"; WARNING: the same layout as {base}+{seen[key]}"
             seen.setdefault(key, pad)
-            targets.log(f"layout: {label}: functions moved against {base}+{ref[0]} by {groups}{note}")
+            if NOUN == "order":  # each function by its own amount: count them, and their offsets modulo 64
+                same = sum(1 for d, k in moved["groups"].items() if d % 64 == 0 for _ in range(k))
+                groups = (f"{moved['of'] - moved['groups'].get(0, 0)} of {moved['of']} functions moved, "
+                          f"{same} kept their offset modulo 64")
+            targets.log(f"layout: {label}: against {base}+{ref[0]}: {groups}{note}")
             fns.sort(key=lambda f: (f.addr, f.name))
             entry.update(shift=moved, symbols=syms, functions=[list(f) for f in fns],
                          copies=layout.copies(fns), source=source)
@@ -420,7 +515,10 @@ def ran(places, rows, base, pads, prec):
         e = places.get(f"{base}+{p}", {})
         if not e.get("functions"):
             return None, f"no addresses for {base}+{p}"
-        if any(f[3] == layout.UNKNOWN and is_kernel(f) for f in e["functions"]):
+        known = {f[0] for f in e["functions"] if f[3] not in (None, layout.UNKNOWN)}
+        # a kernel that Apple's linker folded into another of the same code has no
+        # object of its own: it is that function, whose copy is known
+        if any(f[3] == layout.UNKNOWN and is_kernel(f) and f[0] not in known for f in e["functions"]):
             return None, f"kernels of {base}+{p} of an unknown copy: {e.get('source')}"
         if any(f[3] is None and is_kernel(f) for f in e["functions"]):
             return None, f"kernels of {base}+{p} in no copy (their object holds no *_transform_internal)"
@@ -443,7 +541,7 @@ def ran(places, rows, base, pads, prec):
             return None, f"{base}+{p} ran {name}, but has no copy {cands[0]}, only {', '.join(copies)}"
         found.add(copy)
     if len(found) != 1:
-        return None, f"the pads of {base} ran other copies: {', '.join(sorted(found))}"
+        return None, f"the {NOUN}s of {base} ran other copies: {', '.join(sorted(found))}"
     return found.pop(), None
 
 
@@ -488,7 +586,7 @@ def overlap_of(sa, sb, a) -> str:
         return f"no common kernels with {a}"
     same = [n for n in names if sorted(s[n] % 64 for s in sa) == sorted(s[n] % 64 for s in sb)]
     differ = [n for n in names if n not in same]
-    return (f"kernels at the same offsets modulo 64 over the pads as {a}: {len(same)} of {len(names)}"
+    return (f"kernels at the same offsets modulo 64 over the {NOUN}s as {a}: {len(same)} of {len(names)}"
             + (f"; others: {' '.join(differ[:12])}{' ...' if len(differ) > 12 else ''}" if differ else ""))
 
 
@@ -541,9 +639,9 @@ def coverage_of(syms) -> str:
     for k in count.values():
         hist[k] = hist.get(k, 0) + 1
     fixed = [n for n, k in count.items() if k == 1]
-    return ("kernels by number of offsets modulo 64 over the pads: "
+    return (f"kernels by number of offsets modulo 64 over the {NOUN}s: "
             + ", ".join(f"{k}: {hist[k]}" for k in sorted(hist, reverse=True))
-            + (f"; the same at every pad: {' '.join(fixed)}" if fixed else ""))
+            + (f"; the same at every {NOUN}: {' '.join(fixed)}" if fixed else ""))
 
 
 def report(rows, engines) -> str:
@@ -575,10 +673,11 @@ def report_pads(rows, bases, pads) -> str:
     out = []
     base = bases[0]
     for prec, xform in dict.fromkeys((r["prec"], r["xform"]) for r in rows):
-        out.append(f"\n{prec} {xform}: speed-up over {base} at the same pad, % (median over trials); >0: faster")
-        out.append(f"  band: each revision at each pad over itself at +{pads[0]}, max - min;"
-                   " slower*/faster*: at every pad, and by more than both bands")
-        head = "n".rjust(7) + "  " + "revision".ljust(14) + "".join(f"+{p}".rjust(7) for p in pads)
+        out.append(f"\n{prec} {xform}: speed-up over {base} at the same {NOUN}, % (median over trials); >0: faster")
+        out.append(f"  band: each revision at each {NOUN} over itself at +{pads[0]}, max - min;"
+                   f" slower*/faster*: at every {NOUN}, and by more than both bands")
+        w = max(7, max(len(f"+{p}") + 1 for p in pads))  # long order tags: f-NAME
+        head = "n".rjust(7) + "  " + "revision".ljust(14) + "".join(f"+{p}".rjust(w) for p in pads)
         out.append(head + "     min     max  verdict" + "       band")
         for n in sorted({r["n"] for r in rows if (r["prec"], r["xform"]) == (prec, xform)}):
             same = [r for r in rows if (r["prec"], r["xform"], r["n"]) == (prec, xform, n)]
@@ -602,7 +701,7 @@ def report_pads(rows, bases, pads) -> str:
                     vals = [gain(f"{base}+{p}", f"{rev}+{p}") for p in pads]
                     verdict = judge(vals, max(spread(base_band), spread(band)))
                     tail = band_txt
-                cells = "".join(("-" if v is None else f"{v:+.1f}").rjust(7) for v in vals)
+                cells = "".join(("-" if v is None else f"{v:+.1f}").rjust(w) for v in vals)
                 known = [v for v in vals if v is not None]
                 span = (f"{min(known):+.2f}".rjust(8) + f"{max(known):+.2f}".rjust(8)) if known else " " * 16
                 out.append(str(n).rjust(7) + "  " + rev[:14].ljust(14) + cells + span + "  " + verdict.ljust(10)
@@ -616,14 +715,15 @@ def report_counts(rows, bases, pads, field) -> str:
     out = []
     for prec, xform in dict.fromkeys((r["prec"], r["xform"]) for r in rows):
         out.append(f"\n{prec} {xform}: {field.removeprefix('ev:')} per transform (median over trials)")
-        out.append("n".rjust(7) + "  " + "revision".ljust(14) + "".join(f"+{p}".rjust(10) for p in pads))
+        w = max(10, max(len(f"+{p}") + 1 for p in pads))
+        out.append("n".rjust(7) + "  " + "revision".ljust(14) + "".join(f"+{p}".rjust(w) for p in pads))
         for n in sorted({r["n"] for r in rows if (r["prec"], r["xform"]) == (prec, xform)}):
             for rev in bases:
                 cells = ""
                 for p in pads:
                     v = [r[field] for r in rows if (r["prec"], r["xform"], r["n"], r["engine"]) ==
                          (prec, xform, n, f"pffft@{rev}+{p}") and r[field] is not None]
-                    cells += (f"{statistics.median(v):.1f}" if v else "-").rjust(10)
+                    cells += (f"{statistics.median(v):.1f}" if v else "-").rjust(w)
                 out.append(str(n).rjust(7) + "  " + rev[:14].ljust(14) + cells)
     return "\n".join(out)
 

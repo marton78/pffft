@@ -155,7 +155,8 @@ is left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out.
   pad. Code the change did not touch that loses at every pad (`layout.py
   diff`), with the same instructions, lost by where it now lies relative to
   other code, which the pads do not vary (on the Raspberry Pi 2, more
-  instruction-cache refills: `--events l1i_cache_refill`). See
+  instruction-cache refills: `--events l1i_cache_refill`): `--orders
+  spread` varies it (GCC and Clang), with the same verdicts. See
   docs/code-layout.md.
 
 ## Runtime SIMD dispatch (x86-64, 32-bit Arm, 64-bit RISC-V, PowerPC)
