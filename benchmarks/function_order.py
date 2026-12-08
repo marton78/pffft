@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Build pffft with its functions in another order, the code of each function
+unchanged: a sample of the code layout that the pads (layout_pad.cmake) do
+not vary, where the functions lie relative to each other.
+
+As a compiler launcher (CMAKE_C_COMPILER_LAUNCHER), for GCC and Clang:
+
+    function_order.py cc ORDER -- COMPILER ARGS...
+
+compiles to assembly (-S), reorders the functions of the assembly file and
+assembles it into the object that ARGS ask for. Each function moves as one
+unit, with its constants, its cold part (GCC) and its section switches, and
+the section it starts in is restored explicitly, so that the instructions of
+each function stay the same; only the alignment padding inside a function can
+change where its position modulo the alignment changes (GCC aligns loops and
+labels by skipping up to a few bytes). After assembling, the order of the
+functions in the object is read back (nm) and compared with the one asked
+for: a mismatch fails the build. ORDER:
+
+    identity       the compiler's order, through the same assembly step
+    reverse        the compiler's order reversed
+    seed:N         sorted by a hash of N and each function's name: functions
+                   that two revisions share keep the same relative order
+    file:PATH      the names in PATH (one per line, # comments) in that order,
+                   the others after them in the compiler's order, or where a
+                   line "*" alone stands; a name may be a pattern
+                   (*transform_internal: the function of every copy)
+
+    function_order.py permute IN.s OUT.s ORDER     the same, on one file
+    function_order.py names OBJ                    the functions of an object, in order
+
+Python 3.7 (the Raspberry Pi's) and later.
+"""
+import fnmatch
+import hashlib
+import os
+import re
+import subprocess
+import sys
+
+SECT = re.compile(r"^\s*(\.text|\.data|\.bss|\.section\s+.*|\.previous)\s*(?:[#;@].*)?$")
+SECT_FULL = re.compile(r"^\s*\.section\s+([^,\s]+)\s*,")
+SECT_SHORT = re.compile(r"^(\s*)\.section\s+([^,\s]+)\s*$")
+CLANG_END = re.compile(r"^\s*[#;@/]+\s*-- End function")
+FUNC_TYPE = re.compile(r"^\s*\.type\s+([^,\s]+)\s*,\s*[@%]function")
+SIZE_SELF = re.compile(r"^\s*\.size\s+([^,\s]+)\s*,\s*\.-([^\s]+)\s*$")
+# what follows GCC's ".size f, .-f" and still belongs to f: section switches,
+# the size of its cold part and the labels that close its hot and cold parts
+END_GROUP = re.compile(r"^\s*(\.text|\.section\s+.*|\.previous|\.size\s+\S+\.cold\S*\s*,.*|\.L(COLD|HOT)E\d+:)\s*$")
+FILE_LEVEL = re.compile(r"^\s*(\.file|\.build_version|\.macosx_version_min|\.ios_version_min|\.intel_syntax|"
+                        r"\.att_syntax|\.machine|\.arch|\.cpu|\.fpu|\.option|\.attribute|\.eabi_attribute|"
+                        r"\.abiversion|\.syntax|\.ident)\b")
+LABEL = re.compile(r"^([A-Za-z_.$][\w.$]*):")
+# GCC's clones and parts: rfftf1_ps.isra.0, radf4_ps.cold, split_top_ps.part.0
+SUFFIX = re.compile(r"(\.(isra|constprop|part|cold|lto_priv|localalias)(\.\d+)?)+$")
+
+
+class Error(Exception):
+    pass
+
+
+def base_name(name: str) -> str:
+    """The function's name without Mach-O's underscore and GCC's clone suffixes."""
+    if name.startswith("_") and sys.platform == "darwin":
+        name = name[1:]
+    return SUFFIX.sub("", name)
+
+
+class Section:
+    """The assembler's section state: current and previous (for .previous)."""
+
+    def __init__(self, cur=None, prev=None):
+        self.cur, self.prev = cur, prev
+
+    def see(self, line: str) -> None:
+        m = SECT.match(line)
+        if m:
+            d = m.group(1).strip()
+            if d == ".previous":
+                self.cur, self.prev = self.prev, self.cur
+            else:
+                self.cur, self.prev = d, self.cur
+
+    def copy(self):
+        return Section(self.cur, self.prev)
+
+    def directives(self) -> list:
+        return ["\t" + d for d in (self.prev, self.cur) if d]
+
+
+def split(lines):
+    """(header, units, suffix, states, end): the file's header (kept first),
+    one unit per function, what follows the last function, the section state
+    at the start of each unit, and at the start of the suffix."""
+    clang = any(CLANG_END.match(l) for l in lines)
+    funcs = {m.group(1) for m in map(FUNC_TYPE.match, lines) if m}
+    # the header: up to its last file-level directive before the first function
+    # (with -g, Clang names more files with .file further down)
+    first = next((i for i, l in enumerate(lines) if FUNC_TYPE.match(l)), None)
+    if first is None:
+        first = next((i for i, l in enumerate(lines)
+                      if LABEL.match(l) and not LABEL.match(l).group(1).startswith(("L", "l", "."))), len(lines))
+    hdr_end = max((i for i, l in enumerate(lines[:first]) if FILE_LEVEL.match(l) and not l.lstrip().startswith(".ident")),
+                  default=-1) + 1
+    sec = Section()
+    for l in lines[:hdr_end]:
+        sec.see(l)
+    starts, states = [hdr_end], [sec.copy()]
+    i, n = hdr_end, len(lines)
+    while i < n:
+        sec.see(lines[i])
+        end = False
+        if clang:
+            end = bool(CLANG_END.match(lines[i]))
+        else:
+            m = SIZE_SELF.match(lines[i])
+            if m and m.group(1) == m.group(2) and m.group(1) in funcs:
+                end = True
+                while i + 1 < n and END_GROUP.match(lines[i + 1]):
+                    i += 1
+                    sec.see(lines[i])
+        if end:
+            starts.append(i + 1)
+            states.append(sec.copy())
+        i += 1
+    bounds = starts[1:]
+    units = [lines[s:e] for s, e in zip(starts, bounds)]
+    return lines[:hdr_end], units, lines[starts[-1]:], states[:-1], states[-1]
+
+
+def unit_name(unit) -> str:
+    """The function a unit defines: its .type (ELF), else its first label that
+    is not local (Mach-O: L..., l...; ELF: .L...)."""
+    for l in unit:
+        m = FUNC_TYPE.match(l)
+        if m:
+            return m.group(1)
+    for l in unit:
+        m = LABEL.match(l)
+        if m and not m.group(1).startswith(("L", "l", ".L")):
+            return m.group(1)
+    raise Error("a function without a name:\n" + "\n".join(unit[:12]))
+
+
+def order_keys(names, spec: str):
+    """The index of each unit in the new order."""
+    kind, _, arg = spec.partition(":")
+    idx = list(range(len(names)))
+    if kind == "identity":
+        return idx
+    if kind == "reverse":
+        return idx[::-1]
+    if kind == "seed":
+        def h(i):
+            return hashlib.sha256(f"{arg}:{base_name(names[i])}".encode()).hexdigest()
+        return sorted(idx, key=lambda i: (h(i), i))
+    if kind == "file":
+        want = []
+        with open(arg) as f:
+            for line in f:
+                line = line.split("#")[0].strip()
+                if line:
+                    want.append(line)
+        # a name as it is first (GCC's clones: rfftf1_ps.isra.0), else by its
+        # base, else by a pattern (*transform_internal: every copy's); a line
+        # "*" alone is where the functions not named go (default: the end)
+        exact, base, globs = {}, {}, []
+        rest = len(want)
+        for k, w in enumerate(want):
+            if w == "*":
+                rest = k
+            elif any(c in w for c in "*?["):
+                globs.append((w, k))
+            else:
+                exact.setdefault(w, k)
+                base.setdefault(base_name(w), k)
+
+        def pos(i):
+            n = names[i]
+            for key in (n, n.lstrip("_")):
+                if key in exact:
+                    return exact[key]
+            if base_name(n) in base:
+                return base[base_name(n)]
+            return next((k for w, k in globs if fnmatch.fnmatchcase(base_name(n), w)), rest)
+        return sorted(idx, key=lambda i: (pos(i), i))
+    raise Error(f"unknown order '{spec}': identity, reverse, seed:N or file:PATH")
+
+
+def permute(text: str, spec: str):
+    """(new text, [function names in the new order])."""
+    lines = text.split("\n")
+    header, units, suffix, states, end = split(lines)
+    if not units:
+        return text, []
+    names = [unit_name(u) for u in units]
+    order = order_keys(names, spec)
+    if order == list(range(len(units))):
+        return text, names
+    out = list(header)
+    for k in order:
+        out += states[k].directives() + units[k]
+    out += end.directives() + suffix
+    # a section's first mention may now be a short form (".section .rodata.str1.1")
+    # whose flags came with a unit that moved later: give every short form the full one
+    full = {}
+    for l in lines:
+        m = SECT_FULL.match(l)
+        if m:
+            full.setdefault(m.group(1), l.strip())
+
+    def fix(l):
+        m = SECT_SHORT.match(l)
+        return m.group(1) + full[m.group(2)] if m and m.group(2) in full else l
+    return "\n".join(fix(l) for l in out), [names[k] for k in order]
+
+
+def run(*cmd) -> str:
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    if p.returncode:
+        raise Error(f"{' '.join(cmd)}: {p.stderr.strip()}")
+    return p.stdout
+
+
+def object_names(obj: str) -> list:
+    """The functions of an object file in the order the linker takes them:
+    by address in their main code section (GCC's .cold parts left out), or,
+    where each function has a section of its own (-ffunction-sections: the
+    Android NDK), by the order of the sections."""
+    out = []
+    for line in run("nm", "-n", obj).splitlines():
+        f = line.split()
+        if len(f) == 3 and f[1] in "tT" and not f[2].startswith(("ltmp", ".L", "L")) and ".cold" not in f[2]:
+            out.append((int(f[0], 16), f[2]))
+    if len({a for a, _ in out}) == len(out):
+        return [n for _, n in out]
+    # sections per function: their index (objdump -h), then the address in them (objdump -t)
+    index = {}
+    for line in run("objdump", "-h", obj).splitlines():
+        f = line.split()
+        if len(f) >= 2 and f[0].isdigit():
+            index.setdefault(f[1], int(f[0]))
+    funcs = []
+    for line in run("objdump", "-t", obj).splitlines():
+        m = re.match(r"^([0-9a-fA-F]+)\s.{7}F\s+(\S+)\s+[0-9a-fA-F]+\s+(?:\.hidden\s+)?(\S+)$", line)
+        if m and m.group(2) in index and ".cold" not in m.group(3) and not m.group(2).startswith(".text.unlikely"):
+            funcs.append((index[m.group(2)], int(m.group(1), 16), m.group(3)))
+    return [n for _, _, n in sorted(funcs)]
+
+
+# flags that only the compiler takes: left out when assembling (Clang warns of them)
+COMPILE_ONLY = re.compile(r"^(-D|-U|-I|-isystem|-include|-O|-std=|-W(?!a,)|-g|-M|-pedantic|-fvisibility)")
+COMPILE_ONLY_ARG = {"-D", "-U", "-I", "-isystem", "-include", "-MT", "-MF", "-MQ"}
+
+
+def launch(spec: str, cmd: list) -> int:
+    if "-c" not in cmd or "-o" not in cmd:
+        return subprocess.call(cmd)
+    o, c = cmd.index("-o"), cmd.index("-c")
+    obj = cmd[o + 1]
+    s1, s2 = obj + ".s", obj + ".order.s"
+    comp = list(cmd)
+    comp[c], comp[o + 1] = "-S", s1
+    r = subprocess.call(comp)
+    if r:
+        return r
+    with open(s1, encoding="latin-1") as f:
+        text, names = permute(f.read(), spec)
+    with open(s2, "w", encoding="latin-1") as f:
+        f.write(text)
+    asm, skip = [], 0
+    for k, a in enumerate(cmd):
+        if skip:
+            skip -= 1
+        elif k in (c, o):
+            skip = 1
+        elif a in COMPILE_ONLY_ARG:
+            skip = 1
+        elif not COMPILE_ONLY.match(a):
+            asm.append(a)
+    r = subprocess.call(asm + ["-c", s2, "-o", obj])
+    if r:
+        return r
+    got = [base_name(n) for n in object_names(obj)]
+    want = [base_name(n) for n in names]
+    # functions the assembler or compiler did not keep (none so far) are ignored
+    common = set(got) & set(want)
+    if [n for n in got if n in common] != [n for n in want if n in common]:
+        os.remove(obj)
+        raise Error(f"{obj}: the functions are not in the order asked for ({spec})")
+    with open(obj + ".order", "w") as f:
+        f.write(f"# {spec}\n" + "".join(n + "\n" for n in names))
+    return 0
+
+
+def main(argv) -> int:
+    try:
+        if len(argv) >= 4 and argv[0] == "cc" and argv[2] == "--":
+            return launch(argv[1], argv[3:])
+        if len(argv) == 4 and argv[0] == "permute":
+            with open(argv[1], encoding="latin-1") as f:
+                text, _ = permute(f.read(), argv[3])
+            with open(argv[2], "w", encoding="latin-1") as f:
+                f.write(text)
+            return 0
+        if len(argv) == 2 and argv[0] == "names":
+            print("\n".join(object_names(argv[1])))
+            return 0
+    except Error as e:
+        print(f"function_order.py: {e}", file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
