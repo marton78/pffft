@@ -121,9 +121,9 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   addresses, `loops LIB`: where the loops start (modulo 64 and 32), and
   `diff A B`: which functions two libraries have different code in, with
   the addresses taken out.
-- **tune.py** sweeps each threshold of pffft's tuning (split, prefetch and
-  whole-line stores, for real and complex transforms each, the prefetch on
-  x86 only; radix-6)
+- **tune.py** sweeps each threshold of pffft's tuning (split, prefetch,
+  whole-line stores and level sweeps, for real and complex transforms each,
+  the prefetch on x86 only; radix-6)
   over its range in one build, every value a `--tune` of the
   same library, and prints per kind and precision the speed of each value
   against the CPU's default, the best one, and the row for
