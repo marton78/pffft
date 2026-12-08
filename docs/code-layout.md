@@ -194,7 +194,8 @@ driver alone moved f64 complex 96 by -6% and f64 real 128 by +4%, both in
 code it did not change. Tell it by `layout.py diff` (the code that lost is
 the same) and by the counters (the same instructions, more cache refills).
 Moving code around only draws again: on the Pi, putting the setup code
-elsewhere won with GCC 8 and lost with GCC 14 (below).
+elsewhere won with GCC 8 and lost with GCC 14 (below). `--orders` varies it
+(below, "Function order").
 
 **Noise beyond the address.** On an EPYC 9V45, a virtual machine, the
 library file that the build wrote ran 14% slower than its byte-identical copy
@@ -285,12 +286,86 @@ front-end stalls that the PMU counts. On the Xeon 6975P-C, Intel's events
 (IDQ.DSB_UOPS against IDQ.MITE_UOPS) show the short transforms delivered from
 the decoded-uop cache at every pad, which is why its band is 1%.
 
+## Function order
+
+```sh
+python3 benchmarks/compare_many.py base=master head=. aa=master --orders spread --sizes 64,96,128,160,256 -o cmp.csv
+```
+
+`--orders LIST` builds every revision once per order of its functions and
+compares the revisions order by order, with the report of `--pads` (orders
+for pads; `aa` is the A/A, the same libraries loaded as copies). The orders
+are `plain` (the ordinary build), `identity`, `reverse`, `seed:N` and
+`file:PATH`; `spread` is plain and four seeds. A seed sorts the functions by
+a hash of the seed and each function's name, so that the functions two
+revisions share keep the same order relative to each other in both.
+
+`benchmarks/function_order.py` does it as the compiler launcher, for GCC and
+Clang: each source is compiled to assembly, its functions are put in the
+order asked for, each with its constants, its cold part and the section it
+starts in, and the file is assembled. The instructions of every function
+stay the same. Only the alignment no-ops inside a function can change where
+GCC aligns its loops by skipping a few bytes (arm64), and the address words
+in the code (armv7). It then reads the order back from the object. Checked
+with gcc 15.2 (x86-64, arm64, armv7), clang 21 (x86-64, arm64), Apple clang
+(arm64, x86-64; macOS and iOS) and the Android NDK: the outputs of every
+order are bit-identical to the plain build's. `identity` is the plain build
+byte for byte, except with clang on x86-64, which writes the alignment
+no-ops of assembly text with other encodings, so `plain` stays a label of
+its own. MSVC is out: its linker cannot order static functions (`/ORDER`),
+and assembling its assembly listings again was not tried. Ordering at link
+time instead (`-ffunction-sections` with an ordering file) is no alternative
+with GCC: the sections alone move 16 to 33 of 95 functions per copy to other
+offsets modulo 64 than the plain build has.
+
+Moving functions in the source can change the code as well: with six
+functions moved to the end of the file, gcc 15.2 compiled one of the real
+split's functions (`rfftb1_but_last_ps`) to 379 instead of 520 instructions.
+That function runs only in split transforms, so that probe still compared
+the same code at short lengths, but only `layout.py diff` tells.
+
+**What it found** (December 2026, gcc 15.2 on Linux, real transforms, two
+rounds per machine with the labels in another order,
+`build_bench_cache/function-order/ci/round1` and `round2`): function order
+alone moves the same code by up to 8% on an EPYC 9V45 (f32 real 320: 7.8 and
+7.4% in the two rounds; f32 real 160 and 768: 5%) and up to 17% on an EPYC
+7763 (f32 real 96: 16 and 17%; f64 real 96: 14%; f32 real 160 and f64 real
+128: 9 to 10%), with two copies of one library mostly within 1.6% of each
+other (4% once, at 9V45 f32 real 320). Each order is a fixed layout: the
+same order gave the same speed in both rounds, within half a percent on the
+7763. On the 7763 the orders move the code more than the pads did with GCC
+(12%).
+
+What a loss is over the orders: the real split's commit lost 5.0% at f32
+real 256 on the 9V45, `slower*` at every pad. Over the orders it is 4.1 and
+5.2% slower in the plain build, 2.7 and 2.9% at one seed and within 0.3% at
+the other three (`layout`): 1.3 and 1.7% on average over the five orders,
+where its parent moves by 0.3% from order to order. The change made that
+length sensitive to where the code lies, rather than slower everywhere. On
+the 7763, f32 real 384 is slower at every order in both rounds (by 0.2 to
+5.5%, within the bands); the other short lengths are `layout` in both rounds
+or in one of them. Five orders are a small sample: moving six functions to
+the end of the file by hand made f64 real 128 and 160 8% slower on the 9V45,
+where the orders moved them by at most 5.5 and 2.2%.
+
+No order is the fast one. With the short real transforms' code first, in the
+order it is called (`--orders file:benchmarks/orders/hot-real.order`), the
+real split's commit lost nothing at f32 real 128, 192 and 256 on both
+machines (it had lost 2 to 8%), but its parent lost up to 5% at other
+lengths (EPYC 7763 f32 real 160), and the commit itself lost 6 to 7.5% at
+f64 real 160 (both machines) and 480 (EPYC 9V45). Placing the setup code
+last (`setup-last.order`) did not help either.
+
 ## What to do with it
 
 - **Losses lists** (pr-policy): on the machines with a wide band (EPYC 7763,
   N2, i7, 9V45), give each loss of a short transform the matched-layout
   verdict, measured with MSVC or Clang where possible; on the others a single
   comparison does.
+- **A loss in code the change did not touch**, or one that is `slower*` at
+  every pad on a Zen: run `--orders spread` next to the pads. `layout` over
+  the orders is placement; `slower*` over them is the code (GCC and Clang
+  only).
 - **Pinning the alignment does not help.** On the EPYC 7763 with MSVC (at
   the master of the measurements above), one of the four offsets modulo 64
   was the fastest or within 2% of it at every length, and the idea was to

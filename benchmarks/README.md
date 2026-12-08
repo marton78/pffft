@@ -113,8 +113,8 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   report starts with the variant each revision ran. `--cmake LABEL="ARGS"`
   builds a label's library with more CMake arguments (`*` for every
   label), e.g. a generic x86 build or `-DPFFFT_DISABLE_PREFETCH=ON`.
-  `--pads LIST` compares revisions at matched code layouts (see "Code
-  layout" below). `--in-place` times every revision in place too
+  `--pads LIST` compares revisions at matched code layouts, `--orders LIST`
+  at other orders of their functions (see "Code layout" below). `--in-place` times every revision in place too
   (`pffft-ip@LABEL`), which keeps two arrays live instead of four: where a
   result depends on how much data stays in cache, it moves between them.
 - **layout.py** shows where the code of a library lies: its functions'
@@ -246,6 +246,10 @@ tells it from what a change does: it builds every revision with its code moved
 by each pad (`layout_pad.cmake`, for any revision) and compares the revisions
 pad by pad, with a verdict per case (`slower*`: at every layout, beyond the
 spread that layout causes; `layout`: the sign depends on the layout).
+`--orders LIST` (e.g. `--orders spread`) varies what the pads cannot, where
+the functions lie relative to each other: it builds every revision with its
+functions in other orders, the code of each unchanged (`function_order.py`,
+GCC and Clang).
 `layout.py` shows where a library's functions and loops lie and which
 functions two builds differ in, and `bench_fft --events` counts hardware
 events (Linux). [docs/code-layout.md](../docs/code-layout.md) explains why,
