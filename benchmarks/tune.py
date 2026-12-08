@@ -18,7 +18,14 @@ the same code side by side in one process:
             factor 3 from 1536 to 98304;
   whole_lines
             whole_lines_min_real and whole_lines_min_complex: 32 KiB to 16 MiB
-            and never, at 8192 to 4194304.
+            and never, at 8192 to 4194304;
+  level_sweeps
+            split_level_sweeps_min_real and split_level_sweeps_min_complex:
+            0 (a sweep per split level always) to 256 leaf blocks and never
+            (one sweep over all the levels always), at those of the lengths
+            from 262144 to 4194304 that this CPU's split threshold splits
+            (complex: about twice, as one level has nothing to compose); a
+            kind with none keeps its default.
 
 Per threshold, kind (real, complex) and precision it prints the speed of each
 value against the default this CPU gets now (geometric mean over the lengths,
@@ -64,6 +71,7 @@ SPLIT_VALUES = [128 * KIB, 256 * KIB, 512 * KIB, MIB, 2 * MIB, 4 * MIB, 8 * MIB,
 PREFETCH_VALUES = [8 * KIB, 12 * KIB, 16 * KIB, 24 * KIB, 32 * KIB, 48 * KIB, 64 * KIB, NEVER]
 RADIX6_VALUES = [0, 8 * KIB, 16 * KIB, 32 * KIB, 64 * KIB]
 WHOLE_LINES_VALUES = [32 * KIB, 64 * KIB, 128 * KIB, 256 * KIB, 512 * KIB, MIB, 4 * MIB, 16 * MIB, NEVER]
+LEVEL_SWEEPS_VALUES = [0, 8, 16, 32, 64, 128, 256, NEVER]  # leaf blocks, not bytes
 
 
 def lengths(lo: int, hi: int, odd=(1, 3, 5, 9, 15)) -> list:
@@ -88,10 +96,12 @@ def spec_value(v: int) -> str:
     return str(v)
 
 
-def c_value(v: int) -> str:
-    """a threshold as src/pffft_tuning.h writes it: NEVER, BYTES(8 * MIB), BYTES(24 * KIB)"""
+def c_value(v: int, blocks=False) -> str:
+    """a threshold as src/pffft_tuning.h writes it: NEVER, BYTES(8 * MIB), BYTES(24 * KIB); BLOCKS(64)"""
     if v == NEVER:
         return "NEVER"
+    if blocks:
+        return f"BLOCKS({v})"
     for unit, shift in (("MIB", 20), ("KIB", 10)):
         if v >= 1 << shift and v % (1 << shift) == 0:
             return f"BYTES({v >> shift} * {unit})"
@@ -101,7 +111,7 @@ def c_value(v: int) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("rev", nargs="?", default=".", help="git revision, or . for the working tree (default)")
-    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines", help="thresholds to sweep (default: all)")
+    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines,level_sweeps", help="thresholds to sweep (default: all)")
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
     ap.add_argument("--launches", type=int, default=2)
     ap.add_argument("--trials", type=int, default=2)
@@ -116,7 +126,7 @@ def main() -> None:
         args.launches = args.trials = 1
     knobs = [k.strip() for k in args.only.split(",") if k.strip()]
     for k in knobs:
-        if k not in ("split", "prefetch", "radix6", "whole_lines"):
+        if k not in ("split", "prefetch", "radix6", "whole_lines", "level_sweeps"):
             ap.error(f"--only: unknown threshold '{k}'")
 
     target = targets.make_target(args.target)
@@ -148,6 +158,9 @@ def main() -> None:
         elif knob == "whole_lines":
             sweep = dict(keys=("whole_lines_real", "whole_lines_complex"), values=WHOLE_LINES_VALUES,
                          sizes=lengths(8192, 4194304), xforms="real,cplx")
+        elif knob == "level_sweeps":
+            sweep = dict(keys=("level_sweeps_real", "level_sweeps_complex"), values=LEVEL_SWEEPS_VALUES,
+                         sizes=lengths(262144, 4194304), xforms="real,cplx")
         else:
             sweep = dict(keys=("radix6",), values=RADIX6_VALUES, sizes=lengths(1536, 98304, odd=(3, 9, 15)),
                          xforms="real")
@@ -216,7 +229,7 @@ def default_value(meta, knob, xform) -> int | None:
     text = meta.get("tuning default", "")
     kind = "real" if xform == "real" else "complex"
     key = {"split": f"split_{kind}", "prefetch": f"prefetch_{kind}", "radix6": "radix6",
-           "whole_lines": f"whole_lines_{kind}"}[knob]
+           "whole_lines": f"whole_lines_{kind}", "level_sweeps": f"level_sweeps_{kind}"}[knob]
     m = re.search(rf"\b{key}=(\w+)", text)
     if not m:
         return None
@@ -242,10 +255,26 @@ def geomean_pct(ratios: list) -> float:
     return (math.exp(sum(map(math.log, ratios)) / len(ratios)) - 1) * 100 if ratios else float("nan")
 
 
+def splits(meta, xform, prec, n) -> bool:
+    """Whether this CPU's split threshold splits length n of a kind and precision: once (real), or about twice
+    (complex, n/4 points still over it), so that split_level_sweeps_min_* can tell its values apart."""
+    thr = default_value(meta, "split", xform)
+    if thr is None:
+        return True
+    elem = (4 if prec == "f32" else 8) * (1 if xform == "real" else 2)
+    return thr != NEVER and n * elem // (1 if xform == "real" else 4) > thr
+
+
 def report(knob, sweep, meta, rows) -> dict:
     """Prints the table of a sweep; returns xform -> best value (pooled over the precisions)."""
     base = "pffft@default"
     best = {}
+    if knob == "level_sweeps":
+        kept = [r for r in rows if splits(meta, r["xform"], r["prec"], r["n"])]
+        for xform in sorted({r["xform"] for r in rows} - {r["xform"] for r in kept}):
+            print(f"\n{knob}, {xform}: no length splits at this CPU's threshold: the default stays")
+            best[xform] = default_value(meta, knob, xform)
+        rows = kept
     for xform in sorted({r["xform"] for r in rows}):
         precs = sorted({r["prec"] for r in rows if r["xform"] == xform})
         default = default_value(meta, knob, xform)
@@ -290,11 +319,12 @@ def print_row(meta, best) -> None:
     dflt = {}
     keys = (("split_real", "split", "real"), ("split_complex", "split", "cplx"),
             ("prefetch_real", "prefetch", "real"), ("prefetch_complex", "prefetch", "cplx"),
-            ("radix6", "radix6", "real"), ("whole_lines_real", "whole_lines", "real"), ("whole_lines_complex", "whole_lines", "cplx"))
+            ("radix6", "radix6", "real"), ("whole_lines_real", "whole_lines", "real"), ("whole_lines_complex", "whole_lines", "cplx"),
+            ("level_sweeps_real", "level_sweeps", "real"), ("level_sweeps_complex", "level_sweeps", "cplx"))
     for key, knob, xform in keys:
         v = best.get(knob, {}).get(xform)
         dflt[key] = v if v is not None else default_value(meta, knob, xform)
-    vals = ", ".join(c_value(dflt[k]) if dflt[k] is not None else "?" for k, _, _ in keys)
+    vals = ", ".join(c_value(dflt[k], knob == "level_sweeps") if dflt[k] is not None else "?" for k, knob, _ in keys)
     print(f"machine: {meta.get('cpu')}, {meta.get('os')}, {meta.get('compiler')}")
     print("row for src/pffft_tuning.h (above the row that matches now; ids as found, widen them\n"
           "to the family or the core type if you know it):\n")

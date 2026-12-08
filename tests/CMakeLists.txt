@@ -165,11 +165,14 @@ endif()
 # --prefetch=all runs the kernels with them at every size, --prefetch=none
 # those without, and both options together the split transforms with them.
 # The whole-line stores start at hundreds of KiB, or never: --whole-lines=all
-# and --whole-lines=none likewise.
+# and --whole-lines=none likewise. Split transforms with many blocks move
+# their data level by level on some CPUs, in one sweep elsewhere:
+# --level-sweeps=all and =none run each way at every size.
 foreach( prec float double )
   if (TARGET test_pffft_${prec})
     foreach( option split prefetch=all prefetch=none "split;--prefetch=all"
-             whole-lines=all whole-lines=none "split;--whole-lines=all" "prefetch=all;--whole-lines=all" )
+             whole-lines=all whole-lines=none "split;--whole-lines=all" "prefetch=all;--whole-lines=all"
+             "split;--level-sweeps=all" "split;--level-sweeps=none" )
       string( REPLACE "=" "_" name "${option}" )
       string( REPLACE ";--" "_" name "${name}" )
       add_test(NAME test_pffft_${prec}_${name}

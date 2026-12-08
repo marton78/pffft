@@ -384,6 +384,8 @@ void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   t->radix6_max = rule_value(&r->radix6_max, &c);
   t->whole_lines_min_real = rule_value(&r->whole_lines_min_real, &c);
   t->whole_lines_min_complex = rule_value(&r->whole_lines_min_complex, &c);
+  t->split_level_sweeps_min_real = rule_value(&r->split_level_sweeps_min_real, &c);
+  t->split_level_sweeps_min_complex = rule_value(&r->split_level_sweeps_min_complex, &c);
   t->variant = 0; /* the best variant this CPU runs: a tuning saved here works on any CPU */
   t->reserved = 0;
 }

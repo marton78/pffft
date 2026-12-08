@@ -38,9 +38,9 @@ Per library and case it measures, against an exact transform,
   their errors largely cancel in it;
 
 and it checks bit for bit, within each build, the ordered transform in place
-against out of place (both directions; also the unordered forward), and the
-ordered transform against `pffft_transform` + `pffft_zreorder` (both
-directions). It fails if
+against out of place (both directions; also the unordered transform, both
+directions), and the ordered transform against `pffft_transform` +
+`pffft_zreorder` (both directions). It fails if
 
 - one of those checks fails, or an error of one input exceeds 2e-6 (f32) or
   5e-15 (f64), about ten times what pffft gives;
