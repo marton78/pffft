@@ -43,9 +43,10 @@
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__wasm_simd128__)
 
 #include <wasm_simd128.h>
+#include "pf_may_alias.h"
 
 /* v4sf holds 4 doubles as two WASM SIMD 128-bit registers */
-typedef struct {
+typedef struct PF_MAY_ALIAS {
   v128_t lo;
   v128_t hi;
 } v4sf;
@@ -53,7 +54,7 @@ typedef struct {
 /* 4 doubles per simd vector */
 #  define SIMD_SZ 4
 
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   double f[SIMD_SZ];
 } v4sf_union;

@@ -42,25 +42,12 @@
 
 #include <math.h>
 
-/* pffft reads and writes its callers' float buffers through pointers to
-   v4sf and v4sf_union. Without may_alias, C's aliasing rules let GCC assume
-   that such an access touches no object of another struct type, such as a
-   caller's struct holding the buffer: where it compiled pffft together with
-   the caller (a unity build, LTO), it removed the caller's writes to an
-   input as dead stores and read an output's old values after the call.
-   may_alias makes these types alias every type, like a char. The one-lane
-   v4sf is the scalar type itself, which may access the floats of any
-   object already. */
-#ifndef PF_SCALAR_MAY_ALIAS
-#  if defined(__GNUC__) || defined(__clang__)
-#    define PF_SCALAR_MAY_ALIAS __attribute__((__may_alias__))
-#  else
-#    define PF_SCALAR_MAY_ALIAS
-#  endif
-#endif
+/* PF_MAY_ALIAS on the structs and unions below. The one-lane v4sf is the
+   scalar type itself, which may access the floats of any object already. */
+#include "pf_may_alias.h"
 
 #if !defined(SIMD_SZ) && defined(PFFFT_SCALVEC_ENABLED)
-typedef struct PF_SCALAR_MAY_ALIAS {
+typedef struct PF_MAY_ALIAS {
   vsfscalar a;
   vsfscalar b;
   vsfscalar c;
@@ -69,7 +56,7 @@ typedef struct PF_SCALAR_MAY_ALIAS {
 
 #  define SIMD_SZ 4
 
-typedef union PF_SCALAR_MAY_ALIAS v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   vsfscalar f[SIMD_SZ];
 } v4sf_union;
@@ -202,7 +189,7 @@ typedef vsfscalar v4sf;
 
 #  define SIMD_SZ 1
 
-typedef union PF_SCALAR_MAY_ALIAS v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   vsfscalar f[SIMD_SZ];
 } v4sf_union;

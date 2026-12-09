@@ -43,9 +43,10 @@
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && ((defined(__ARM_NEON) && (defined(__aarch64__) || defined(__arm64__))) || defined(_M_ARM64))
 
 #include <arm_neon.h>
+#include "pf_may_alias.h"
 
 /* v4sf holds 4 doubles as two NEON 128-bit registers */
-typedef struct {
+typedef struct PF_MAY_ALIAS {
   float64x2_t lo;
   float64x2_t hi;
 } v4sf;
@@ -53,7 +54,7 @@ typedef struct {
 /* 4 doubles by simd vector */
 #  define SIMD_SZ 4
 
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   double f[SIMD_SZ];
 } v4sf_union;

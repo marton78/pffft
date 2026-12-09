@@ -129,42 +129,52 @@ if (PFFFT_USE_TYPE_FLOAT)
   target_link_libraries(test_alloc_fail ${ASANLIB} ${MATHLIB})
 endif()
 
-# pffft without SIMD, compiled together with callers whose buffers are
-# members of their own structs (test_struct_buffers.c): as a unity build,
-# and as sources of their own with link-time optimisation where the
-# compiler has it. Both compile the library's sources themselves, the
-# four-lane scalar code in both precisions, whatever the options of the
-# library say.
-set(_struct_buffers_defs _USE_MATH_DEFINES PFFFT_STATIC_DEFINE PFFFT_SIMD_DISABLE=1 PFFFT_SCALVEC_ENABLED=1)
-add_executable(test_struct_buffers_unity test_struct_buffers.c test_struct_buffers_double.c)
-target_compile_definitions(test_struct_buffers_unity PRIVATE ${_struct_buffers_defs} TEST_STRUCT_BUFFERS_UNITY)
-target_include_directories(test_struct_buffers_unity PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
-target_link_libraries(test_struct_buffers_unity ${ASANLIB} ${MATHLIB})
-if (EMSCRIPTEN)
-  # the split transform's work array (128 KiB for double) is on the stack,
-  # which is 64 KB by default
-  target_link_options(test_struct_buffers_unity PRIVATE "-sSTACK_SIZE=1MB")
-endif()
-add_test(NAME test_struct_buffers_unity
-  COMMAND test_struct_buffers_unity
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
+# pffft compiled together with callers whose buffers are members of their
+# own structs (test_struct_buffers.c): as a unity build (_unity), and as
+# sources of their own with link-time optimisation where the compiler has
+# it (_lto). The tests compile the library's sources themselves:
+# test_struct_buffers_* the four-lane scalar code, whatever the options of
+# the library say; test_struct_buffers_simd_* the backend of the build's own
+# options and target flags (in a build that dispatches at run time, the
+# baseline's), where that is not the scalar code already.
 include(CheckIPOSupported)
 check_ipo_supported(RESULT _struct_buffers_ipo LANGUAGES C)
-if (_struct_buffers_ipo)
-  add_executable(test_struct_buffers_lto test_struct_buffers.c test_struct_buffers_double.c
-    ${PFFFT_SOURCE_DIR}/src/pffft.c ${PFFFT_SOURCE_DIR}/src/pffft_double.c ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
-  target_compile_definitions(test_struct_buffers_lto PRIVATE ${_struct_buffers_defs})
-  target_include_directories(test_struct_buffers_lto PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
-  target_link_libraries(test_struct_buffers_lto ${ASANLIB} ${MATHLIB})
-  set_target_properties(test_struct_buffers_lto PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
-  if (EMSCRIPTEN)
-    target_link_options(test_struct_buffers_lto PRIVATE "-sSTACK_SIZE=1MB")
+function(pffft_struct_buffers_test name arch_flags)
+  set(_srcs test_struct_buffers.c test_struct_buffers_double.c)
+  set(_lto_srcs ${PFFFT_SOURCE_DIR}/src/pffft.c ${PFFFT_SOURCE_DIR}/src/pffft_double.c ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
+  foreach (_kind unity lto)
+    if (_kind STREQUAL "lto" AND NOT _struct_buffers_ipo)
+      continue()
+    endif()
+    set(_t ${name}_${_kind})
+    if (_kind STREQUAL "unity")
+      add_executable(${_t} ${_srcs})
+      target_compile_definitions(${_t} PRIVATE TEST_STRUCT_BUFFERS_UNITY)
+    else()
+      add_executable(${_t} ${_srcs} ${_lto_srcs})
+      set_target_properties(${_t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
+    endif()
+    target_compile_definitions(${_t} PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE ${ARGN})
+    target_include_directories(${_t} PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
+    if (arch_flags)
+      target_set_c_arch_flags(${_t})
+    endif()
+    target_link_libraries(${_t} ${ASANLIB} ${MATHLIB})
+    if (EMSCRIPTEN)
+      # the split transform's work array (128 KiB for double) is on the
+      # stack, which is 64 KB by default
+      target_link_options(${_t} PRIVATE "-sSTACK_SIZE=1MB")
+    endif()
+    add_test(NAME ${_t} COMMAND ${_t} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  endforeach()
+endfunction()
+pffft_struct_buffers_test(test_struct_buffers OFF PFFFT_SIMD_DISABLE=1 PFFFT_SCALVEC_ENABLED=1)
+if (PFFFT_USE_SIMD)
+  set(_struct_buffers_simd_defs "")
+  if (PFFFT_USE_SCALAR_VECT)
+    list(APPEND _struct_buffers_simd_defs PFFFT_SCALVEC_ENABLED=1)
   endif()
-  add_test(NAME test_struct_buffers_lto
-    COMMAND test_struct_buffers_lto
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  pffft_struct_buffers_test(test_struct_buffers_simd ON ${_struct_buffers_simd_defs})
 endif()
 
 ######################################################

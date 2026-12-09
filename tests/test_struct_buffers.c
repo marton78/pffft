@@ -1,15 +1,16 @@
-/* pffft's build without SIMD, compiled together with callers whose buffers
-   are members of their own structs or arrays of them. There the four-lane
-   scalar code reads and writes the buffers through pointers to its vector
-   struct, and before its types got GCC's may_alias attribute, GCC 12 to 16
-   concluded that pffft touched none of the callers' objects: it removed a
-   caller's copy into an input as a dead store, and read an output's old
-   values after the call.
+/* pffft compiled together with callers whose buffers are members of their
+   own structs or arrays of them. The backends whose vector is a struct (the
+   four-lane scalar code; double precision with SSE2, NEON and WebAssembly
+   SIMD) read and write the buffers through pointers to it, and before their
+   types got GCC's may_alias attribute, GCC 12 to 16 concluded that pffft
+   touched none of the callers' objects: it removed a caller's copy into an
+   input as a dead store, and read an output's old values after the call.
 
-   The library's sources are compiled into the test, without SIMD, whatever
-   the build's options: with TEST_STRUCT_BUFFERS_UNITY included in this file
-   and in test_struct_buffers_double.c (a unity build), otherwise as sources
-   of their own, which CMake builds with link-time optimisation where the
+   The library's sources are compiled into the test, without SIMD or with
+   the build's backend (tests/CMakeLists.txt): with
+   TEST_STRUCT_BUFFERS_UNITY included in this file and in
+   test_struct_buffers_double.c (a unity build), otherwise as sources of
+   their own, which CMake builds with link-time optimisation where the
    compiler has it. Both are wrong only in an optimised build. */
 
 #ifdef TEST_STRUCT_BUFFERS_UNITY
