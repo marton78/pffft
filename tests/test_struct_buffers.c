@@ -10,8 +10,8 @@
    the build's backend (tests/CMakeLists.txt): with
    TEST_STRUCT_BUFFERS_UNITY included in this file and in
    test_struct_buffers_double.c (a unity build), otherwise as sources of
-   their own, which CMake builds with link-time optimisation where the
-   compiler has it. Both are wrong only in an optimised build. */
+   their own, which CMake builds with GCC's link-time optimisation. Both
+   are wrong only in an optimised build. */
 
 #ifdef TEST_STRUCT_BUFFERS_UNITY
 #  include "pffft_common.c" /* both precisions: pffft_double.c is in test_struct_buffers_double.c */

@@ -6,9 +6,9 @@
    Each case hands pffft a buffer that is a member of the caller's struct,
    or an array of the caller's structs, and compares what comes out, bit by
    bit, with the same call on plain buffers of SB_R. The callers cast
-   nothing. They are kept out of line, as callers
-   in a program are, and read the outputs at fixed indices, as the
-   reproductions of the bug do: that is where GCC forwarded old values. */
+   nothing. They are kept out of line, as callers in a program are, and
+   read the outputs at fixed indices, as the reproductions of the bug do:
+   that is where GCC forwarded old values. */
 
 #define SB_N 64      /* a short transform */
 #define SB_NS 16384  /* a transform split into blocks, with the tuning below */

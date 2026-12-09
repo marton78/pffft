@@ -130,15 +130,19 @@ if (PFFFT_USE_TYPE_FLOAT)
 endif()
 
 # pffft compiled together with callers whose buffers are members of their
-# own structs (test_struct_buffers.c): as a unity build (_unity), and as
-# sources of their own with link-time optimisation where the compiler has
-# it (_lto). The tests compile the library's sources themselves:
+# own structs (test_struct_buffers.c): as a unity build (_unity), and, with
+# GCC, as sources of their own with link-time optimisation (_lto). GCC is
+# the compiler that got these cases wrong; Clang's LTO crashed the armhf
+# cross linker of CI. The tests compile the library's sources themselves:
 # test_struct_buffers_* the four-lane scalar code, whatever the options of
 # the library say; test_struct_buffers_simd_* the backend of the build's own
 # options and target flags (in a build that dispatches at run time, the
-# baseline's), where that is not the scalar code already.
-include(CheckIPOSupported)
-check_ipo_supported(RESULT _struct_buffers_ipo LANGUAGES C)
+# baseline's), which may be the four-lane scalar code again.
+set(_struct_buffers_ipo OFF)
+if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT _struct_buffers_ipo LANGUAGES C)
+endif()
 function(pffft_struct_buffers_test name arch_flags)
   set(_srcs test_struct_buffers.c test_struct_buffers_double.c)
   set(_lto_srcs ${PFFFT_SOURCE_DIR}/src/pffft.c ${PFFFT_SOURCE_DIR}/src/pffft_double.c ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
