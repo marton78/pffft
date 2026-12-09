@@ -1,0 +1,40 @@
+/* pffft's build without SIMD, compiled together with callers whose buffers
+   are members of their own structs or arrays of them. There the four-lane
+   scalar code reads and writes the buffers through pointers to its vector
+   struct, and before its types got GCC's may_alias attribute, GCC 12 to 16
+   concluded that pffft touched none of the callers' objects: it removed a
+   caller's copy into an input as a dead store, and read an output's old
+   values after the call.
+
+   The library's sources are compiled into the test, without SIMD, whatever
+   the build's options: with TEST_STRUCT_BUFFERS_UNITY included in this file
+   and in test_struct_buffers_double.c (a unity build), otherwise as sources
+   of their own, which CMake builds with link-time optimisation where the
+   compiler has it. Both are wrong only in an optimised build. */
+
+#ifdef TEST_STRUCT_BUFFERS_UNITY
+#  include "pffft_common.c" /* both precisions: pffft_double.c is in test_struct_buffers_double.c */
+#  include "pffft.c"
+#else
+#  include "pffft.h"
+#endif
+
+#include <stdio.h>
+#include <string.h>
+
+#include "test_struct_buffers_prelude.h"
+
+#define SB_R float
+#define SB_API(name) pffft_##name
+#define SB_SETUP PFFFT_Setup
+#define SB_NAME(name) name##_f32
+#define SB_PREC_NAME "float"
+#include "test_struct_buffers_impl.h"
+
+int test_struct_buffers_double(void); /* test_struct_buffers_double.c */
+
+int main(void) {
+  int errors = sb_run_f32() + test_struct_buffers_double();
+  printf("%s\n", errors ? "FAILED" : "passed");
+  return errors != 0;
+}
