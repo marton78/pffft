@@ -15,10 +15,14 @@
 #ifndef PF_MAY_ALIAS_H
 #define PF_MAY_ALIAS_H
 
-#if defined(__GNUC__) || defined(__clang__)
-#  define PF_MAY_ALIAS __attribute__((__may_alias__))
-#else
-#  define PF_MAY_ALIAS
+/* a compiler that defines __GNUC__ but lacks the attribute can be given
+   -DPF_MAY_ALIAS= */
+#ifndef PF_MAY_ALIAS
+#  if defined(__GNUC__) || defined(__clang__)
+#    define PF_MAY_ALIAS __attribute__((__may_alias__))
+#  else
+#    define PF_MAY_ALIAS
+#  endif
 #endif
 
 #endif
