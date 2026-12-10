@@ -42,8 +42,9 @@
 #include "pf_fma_x86.h" /* PFFFT_X86_HAVE_SSE2 */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE2)
 #include <emmintrin.h>
+#include "pf_may_alias.h"
 
-typedef struct {
+typedef struct PF_MAY_ALIAS {
     __m128d d128[2];
 } m256d;
 
@@ -51,7 +52,7 @@ typedef m256d v4sf;
 
 #  define SIMD_SZ 4
 
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   double f[SIMD_SZ];
 } v4sf_union;

@@ -129,6 +129,58 @@ if (PFFFT_USE_TYPE_FLOAT)
   target_link_libraries(test_alloc_fail ${ASANLIB} ${MATHLIB})
 endif()
 
+# pffft compiled together with callers whose buffers are members of their
+# own structs (test_struct_buffers.c): as a unity build (_unity), and, with
+# GCC, as sources of their own with link-time optimisation (_lto). GCC is
+# the compiler that got these cases wrong; Clang's LTO crashed the armhf
+# cross linker of CI. The tests compile the library's sources themselves:
+# test_struct_buffers_* the four-lane scalar code, whatever the options of
+# the library say; test_struct_buffers_simd_* the backend of the build's own
+# options and target flags (in a build that dispatches at run time, the
+# baseline's), which may be the four-lane scalar code again.
+set(_struct_buffers_ipo OFF)
+if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT _struct_buffers_ipo LANGUAGES C)
+endif()
+function(pffft_struct_buffers_test name arch_flags)
+  set(_srcs test_struct_buffers.c test_struct_buffers_double.c)
+  set(_lto_srcs ${PFFFT_SOURCE_DIR}/src/pffft.c ${PFFFT_SOURCE_DIR}/src/pffft_double.c ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
+  foreach (_kind unity lto)
+    if (_kind STREQUAL "lto" AND NOT _struct_buffers_ipo)
+      continue()
+    endif()
+    set(_t ${name}_${_kind})
+    if (_kind STREQUAL "unity")
+      add_executable(${_t} ${_srcs})
+      target_compile_definitions(${_t} PRIVATE TEST_STRUCT_BUFFERS_UNITY)
+    else()
+      add_executable(${_t} ${_srcs} ${_lto_srcs})
+      set_target_properties(${_t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
+    endif()
+    target_compile_definitions(${_t} PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE ${ARGN})
+    target_include_directories(${_t} PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
+    if (arch_flags)
+      target_set_c_arch_flags(${_t})
+    endif()
+    target_link_libraries(${_t} ${ASANLIB} ${MATHLIB})
+    if (EMSCRIPTEN)
+      # the split transform's work array (128 KiB for double) is on the
+      # stack, which is 64 KB by default
+      target_link_options(${_t} PRIVATE "-sSTACK_SIZE=1MB")
+    endif()
+    add_test(NAME ${_t} COMMAND ${_t} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  endforeach()
+endfunction()
+pffft_struct_buffers_test(test_struct_buffers OFF PFFFT_SIMD_DISABLE=1 PFFFT_SCALVEC_ENABLED=1)
+if (PFFFT_USE_SIMD)
+  set(_struct_buffers_simd_defs "")
+  if (PFFFT_USE_SCALAR_VECT)
+    list(APPEND _struct_buffers_simd_defs PFFFT_SCALVEC_ENABLED=1)
+  endif()
+  pffft_struct_buffers_test(test_struct_buffers_simd ON ${_struct_buffers_simd_defs})
+endif()
+
 ######################################################
 
 if (PFFFT_USE_TYPE_FLOAT)

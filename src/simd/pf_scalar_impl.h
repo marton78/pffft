@@ -42,8 +42,12 @@
 
 #include <math.h>
 
+/* PF_MAY_ALIAS on the structs and unions below. The one-lane v4sf is the
+   scalar type itself, which may access the floats of any object already. */
+#include "pf_may_alias.h"
+
 #if !defined(SIMD_SZ) && defined(PFFFT_SCALVEC_ENABLED)
-typedef struct {
+typedef struct PF_MAY_ALIAS {
   vsfscalar a;
   vsfscalar b;
   vsfscalar c;
@@ -52,7 +56,7 @@ typedef struct {
 
 #  define SIMD_SZ 4
 
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   vsfscalar f[SIMD_SZ];
 } v4sf_union;
@@ -98,8 +102,8 @@ typedef union v4sf_union {
 #  define VLOAD_UNALIGNED(ptr)  (*((v4sf*)(ptr)))
 
 #  define VLOAD_ALIGNED(ptr)    (*((v4sf*)(ptr)))
-  /* one value at a time: not through a pointer to the struct, which may
-     not access the caller's floats (C's aliasing rules) */
+  /* one value at a time, the floats as themselves: through the struct
+     would be correct only with may_alias, which not every compiler has */
   static ALWAYS_INLINE(void) pf_scalar_vstoreu(vsfscalar *p, v4sf v) {
     p[0] = v.a; p[1] = v.b; p[2] = v.c; p[3] = v.d;
   }
@@ -185,7 +189,7 @@ typedef vsfscalar v4sf;
 
 #  define SIMD_SZ 1
 
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   vsfscalar f[SIMD_SZ];
 } v4sf_union;

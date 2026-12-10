@@ -167,7 +167,10 @@ static float next_phase(float p, int n, float w)
    same translation unit that keeps a state on its stack, GCC 12 to 15
    gave wrong results (GCC 15 removed the caller's initialisation of the
    state as a dead store). The lanes are loaded and stored one float at a
-   time. */
+   time. With GCC and Clang the vector is now may_alias
+   (simd/pf_may_alias.h), which makes access through it correct too, but
+   GCC for x86-64 then spills one more value in the loops of the
+   _sse_ mixers A and C. */
 #if defined(PFFFT_SIMD_DISABLE)
 static ALWAYS_INLINE(v4sf) pf_mixer_vload(const float *p) {
   v4sf v = { p[0], p[1], p[2], p[3] };
