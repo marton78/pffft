@@ -142,11 +142,12 @@ extern "C" {
      Typically you will want to scale the backward transform by 1/N.
      
      The 'work' pointer should point to an area of N (2*N for complex
-     fft) doubles, properly aligned. If 'work' is NULL, then stack will
-     be used instead (this is probably the best strategy for small
-     FFTs, say for N < 16384). Threads usually have a small stack, that
-     there's no sufficient amount of memory, usually leading to a crash!
-     Use the heap with pffft_aligned_malloc() in this case.
+     fft) doubles, properly aligned. If 'work' is NULL, the transform
+     allocates that area on the stack, on every call. Passing a work
+     array is faster, most of all for short transforms. Threads usually
+     have a small stack, which a large transform without a work array
+     can overflow, usually leading to a crash! Allocate the work array
+     with pffft_aligned_malloc() in that case.
 
      input and output may alias.
   */

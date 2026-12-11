@@ -100,6 +100,10 @@ static const char *g_variant = NULL;
 
 
 
+/* the largest array for which test() also runs the transforms without a
+   work array, which then put one of that size on the stack */
+#define NULL_WORK_MAX_BYTES 16384
+
 int test(int N, int cplx, int useOrdered) {
   int Nfloat = (cplx ? N*2 : N);
   pffft_scalar *X = PF(aligned_malloc)((unsigned)Nfloat * sizeof(pffft_scalar));
@@ -188,6 +192,23 @@ int test(int N, int cplx, int useOrdered) {
         PF(zreorder)(s, R, Y, PFFFT_FORWARD ); /* reorder into Y[] for power calculations */
       }
 
+      /* without a work array the transform puts one on the stack: it
+         must match the one with W bit-exactly (short lengths only, to
+         keep within small stacks) */
+      if ( (size_t)Nfloat * sizeof(pffft_scalar) <= NULL_WORK_MAX_BYTES ) {
+#ifdef PFFFT_ENABLE_FLOAT
+        if ( useOrdered ) pffft_transform_ordered(s, X, I, NULL, PFFFT_FORWARD );
+        else              pffft_transform(s, X, I, NULL, PFFFT_FORWARD );
+#else
+        if ( useOrdered ) pffftd_transform_ordered(s, X, I, NULL, PFFFT_FORWARD );
+        else              pffftd_transform(s, X, I, NULL, PFFFT_FORWARD );
+#endif
+        if ( memcmp(I, useOrdered ? Y : R, (size_t)Nfloat * sizeof(pffft_scalar)) != 0 ) {
+          retError = 1;
+          printf("%s fft %d  bin %d : forward transform without work array differs!\n", (cplx ? "cplx":"real"), N, k);
+        }
+      }
+
       /* "input and output may alias": the in-place forward transform
          must match the out-of-place one bit-exactly */
       memcpy(I, X, (size_t)Nfloat * sizeof(pffft_scalar));
@@ -196,6 +217,22 @@ int test(int N, int cplx, int useOrdered) {
       if ( memcmp(I, useOrdered ? Y : R, (size_t)Nfloat * sizeof(pffft_scalar)) != 0 ) {
         retError = 1;
         printf("%s fft %d  bin %d : in-place forward transform differs from out-of-place!\n", (cplx ? "cplx":"real"), N, k);
+      }
+
+      /* in place and without a work array */
+      if ( (size_t)Nfloat * sizeof(pffft_scalar) <= NULL_WORK_MAX_BYTES ) {
+        memcpy(I, X, (size_t)Nfloat * sizeof(pffft_scalar));
+#ifdef PFFFT_ENABLE_FLOAT
+        if ( useOrdered ) pffft_transform_ordered(s, I, I, NULL, PFFFT_FORWARD );
+        else              pffft_transform(s, I, I, NULL, PFFFT_FORWARD );
+#else
+        if ( useOrdered ) pffftd_transform_ordered(s, I, I, NULL, PFFFT_FORWARD );
+        else              pffftd_transform(s, I, I, NULL, PFFFT_FORWARD );
+#endif
+        if ( memcmp(I, useOrdered ? Y : R, (size_t)Nfloat * sizeof(pffft_scalar)) != 0 ) {
+          retError = 1;
+          printf("%s fft %d  bin %d : in-place forward transform without work array differs!\n", (cplx ? "cplx":"real"), N, k);
+        }
       }
 
       pwrOther = -1.0;
@@ -265,6 +302,20 @@ int test(int N, int cplx, int useOrdered) {
       if ( memcmp(I, Z, (size_t)Nfloat * sizeof(pffft_scalar)) != 0 ) {
         retError = 1;
         printf("%s fft %d  bin %d : in-place backward transform differs from out-of-place!\n", (cplx ? "cplx":"real"), N, k);
+      }
+
+      if ( (size_t)Nfloat * sizeof(pffft_scalar) <= NULL_WORK_MAX_BYTES ) {
+#ifdef PFFFT_ENABLE_FLOAT
+        if ( useOrdered ) pffft_transform_ordered(s, Y, I, NULL, PFFFT_BACKWARD);
+        else              pffft_transform(s, R, I, NULL, PFFFT_BACKWARD);
+#else
+        if ( useOrdered ) pffftd_transform_ordered(s, Y, I, NULL, PFFFT_BACKWARD);
+        else              pffftd_transform(s, R, I, NULL, PFFFT_BACKWARD);
+#endif
+        if ( memcmp(I, Z, (size_t)Nfloat * sizeof(pffft_scalar)) != 0 ) {
+          retError = 1;
+          printf("%s fft %d  bin %d : backward transform without work array differs!\n", (cplx ? "cplx":"real"), N, k);
+        }
       }
 
       errSum = 0.0;

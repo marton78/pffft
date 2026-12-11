@@ -117,6 +117,8 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   at other orders of their functions (see "Code layout" below). `--in-place` times every revision in place too
   (`pffft-ip@LABEL`), which keeps two arrays live instead of four: where a
   result depends on how much data stays in cache, it moves between them.
+  `--no-work` times every revision without a work array too
+  (`pffft-nw@LABEL`): the transform then makes its own, on the stack.
 - **layout.py** shows where the code of a library lies: its functions'
   addresses, `loops LIB`: where the loops start (modulo 64 and 32), and
   `diff A B`: which functions two libraries have different code in, with

@@ -2672,29 +2672,10 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
   }
 }
 
-/* the passes of cfftf1_ps of the factors ifac[K1] to ifac[KL] (2 to nf+1:
-   all of them), with the caller's n, in, out, work1, work2, wa, ifac, k1,
-   l1, iw, isign and pf by name; l1 and iw (the twiddle offset) are those of
-   the first. A macro, so that cfftf1_ps keeps its code: with an
-   always-inline function that cfftf1_ps and cfftf_il_ps called, gcc for
-   AVX-512 made the loop of cfftf1_ps (f64) one instruction longer. */
-#define CFFT_PASSES(K1, KL)                                                    \
-  for (k1=K1; k1<=KL; k1++) {                                                  \
-    int ip = ifac[k1];                                                         \
-    int l2 = ip*l1;                                                            \
-    int ido = n / l2;                                                          \
-    cfft_pass_ps(ip, ido, l1, in, out, &wa[iw], isign, pf);                    \
-    l1 = l2;                                                                   \
-    iw += (ip - 1)*2*ido;                                                      \
-    if (out == work2) {                                                        \
-      out = work1; in = work2;                                                 \
-    } else {                                                                   \
-      out = work2; in = work1;                                                 \
-    }                                                                          \
-  }
-
-/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
-static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2, const float *wa,
+/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here.
+   Not inlined: the split transforms call it for their blocks, out of line
+   as when the transforms that are not split called it too. */
+static NEVER_INLINE(v4sf *) cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2, const float *wa,
                        const int *ifac, int isign, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
   v4sf *out = (in == work2 ? work1 : work2);
@@ -2704,7 +2685,19 @@ static v4sf *cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *wor
   const int pf = pf_mask & PF_PASS; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
-  CFFT_PASSES(2, nf+1);
+  for (k1=2; k1<=nf+1; k1++) {
+    int ip = ifac[k1];
+    int l2 = ip*l1;
+    int ido = n / l2;
+    cfft_pass_ps(ip, ido, l1, in, out, &wa[iw], isign, pf);
+    l1 = l2;
+    iw += (ip - 1)*2*ido;
+    if (out == work2) {
+      out = work1; in = work2;
+    } else {
+      out = work2; in = work1;
+    }
+  }
 
   return in; /* this is in fact the output .. */
 }
@@ -3514,49 +3507,163 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
   split_top_ps(p, mode, M, y, x, wa, e, stk, SPLIT_TOP_STACK_BYTES / 5, pf);
 }
 
+/*
+  The pass plan of a setup that is not split: for each pass, its radix, l1,
+  ido and twiddles, stored by new_setup (pass_plan) in the order of the
+  factors, ifac[2] first. The drivers below read them instead of dividing
+  per pass, as rfftf1_ps, rfftb1_ps and cfftf1_ps do (l1 = l2/ip and
+  ido = n/l2, a division of some 10 to 26 cycles on the way to the
+  addresses of each pass). The real forward transform runs the factors last
+  to first, the backward one and the complex ones first to last; both real
+  directions take the same twiddles per factor (the forward offsets count
+  down from n-1, and the passes' twiddles add up to n-1).
+*/
+typedef struct {
+  const float *wa; /* the pass's twiddles */
+  int ip, l1, ido;
+} pass_geom;
+
+/* the passes of the transform of length n (in vectors: n complex ones if
+   cplx, else n real ones) with factors ifac and twiddles wa */
+static void pass_plan(int n, const int *ifac, const float *wa, int cplx, pass_geom *pass) {
+  int k, nf = ifac[1], l1 = 1, iw = 0;
+  for (k = 0; k < nf; ++k) {
+    int ip = ifac[k + 2], ido = n / (ip*l1);
+    pass[k].wa = wa + iw;
+    pass[k].ip = ip;
+    pass[k].l1 = l1;
+    pass[k].ido = ido;
+    iw += (ip - 1)*ido*(cplx ? 2 : 1);
+    l1 *= ip;
+  }
+}
+
+/* rfftf1_ps with the nf passes of pass */
+static NEVER_INLINE(v4sf *) rfftf1_plan_ps(int nf, const pass_geom *pass, const v4sf *input_readonly,
+                                           v4sf *work1, v4sf *work2, int pf_mask) {
+  v4sf *in  = (v4sf*)input_readonly;
+  v4sf *out = (in == work2 ? work1 : work2);
+  int k;
+  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  (void)pf;
+  assert(in != out && work1 != work2);
+  for (k = nf - 1; k >= 0; --k) {
+    rfftf_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa, pf);
+    if (out == work2) {
+      out = work1; in = work2;
+    } else {
+      out = work2; in = work1;
+    }
+  }
+  return in;
+}
+
+/* the passes first .. last (0 to nf-1) of rfftb1_plan_ps, all with the
+   prefetching pf */
+static ALWAYS_INLINE(void) rfftb1_plan_passes(int first, int last, const pass_geom *pass, int pf,
+                                              v4sf **in, v4sf **out, v4sf *work1, v4sf *work2) {
+  int k;
+  for (k = first; k <= last; k++) {
+    rfftb_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, *in, *out, pass[k].wa, pf);
+    if (*out == work2) {
+      *out = work1; *in = work2;
+    } else {
+      *out = work2; *in = work1;
+    }
+  }
+}
+
+/* rfftb1_ps with the nf passes of pass */
+static NEVER_INLINE(v4sf *) rfftb1_plan_ps(int nf, const pass_geom *pass, const v4sf *input_readonly,
+                                           v4sf *work1, v4sf *work2, int pf_mask) {
+  v4sf *in  = (v4sf*)input_readonly;
+  v4sf *out = (in == work2 ? work1 : work2);
+  const int pf = pf_mask & PF_PASS;
+  /* as in rfftb1_ps */
+  const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
+  (void)pf; (void)pf_first;
+  assert(in != out);
+#if PF_ON
+  /* the first pass on its own, as in rfftb1_ps */
+  rfftb1_plan_passes(0, 0, pass, pf_first, &in, &out, work1, work2);
+  rfftb1_plan_passes(1, nf - 1, pass, pf, &in, &out, work1, work2);
+#else
+  rfftb1_plan_passes(0, nf - 1, pass, pf, &in, &out, work1, work2);
+#endif
+  return in;
+}
+
+/* the complex passes K1 to KL of pass (0 to nf-1: all of them), with the
+   caller's in, out, work1, work2, k, isign and pf by name. A macro, as the
+   loop that cfftf1_ps and cfftf_il_ps shared before the plan was: with an
+   always-inline function that both called, gcc for AVX-512 had made the
+   loop of cfftf1_ps (f64) one instruction longer. */
+#define CFFT_PLAN_PASSES(K1, KL)                                               \
+  for (k = K1; k <= KL; k++) {                                                 \
+    cfft_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa,     \
+                 isign, pf);                                                   \
+    if (out == work2) {                                                        \
+      out = work1; in = work2;                                                 \
+    } else {                                                                   \
+      out = work2; in = work1;                                                 \
+    }                                                                          \
+  }
+
+/* cfftf1_ps with the nf passes of pass */
+static NEVER_INLINE(v4sf *) cfftf1_plan_ps(int nf, const pass_geom *pass, const v4sf *input_readonly,
+                                           v4sf *work1, v4sf *work2, int isign, int pf_mask) {
+  v4sf *in  = (v4sf*)input_readonly;
+  v4sf *out = (in == work2 ? work1 : work2);
+  int k;
+  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  (void)pf;
+  assert(in != out && work1 != work2);
+  CFFT_PLAN_PASSES(0, nf - 1);
+  return in;
+}
+
 /* The forward complex transform of a setup that is not split, from the
    interleaved input in: the first pass (radix p = ifac[2], l1 == 1) reads in
    as split_top_ps does, into x, so there is no sweep of its own that
-   uninterleaves in first. The other passes then run as in cfftf1_ps, from
-   x, with y as the other array. Returns x or y, the one with the result:
-   y if the number of passes, ifac[1], is even. pf_mask as for cfftf1_ps.
+   uninterleaves in first. The other passes then run as in cfftf1_plan_ps,
+   from x, with y as the other array. Returns x or y, the one with the
+   result: y if the number of passes, nf, is even. pf_mask as for cfftf1_ps.
    in is not x; it may be y (in place, with an odd number of passes), which
    the second pass writes only after the first one has read all of in. */
-static NEVER_INLINE(v4sf *) cfftf_il_ps(int n, const v4sf *in, v4sf *x, v4sf *y, const float *wa,
-                                        const int *ifac, int pf_mask) {
-  int p = ifac[2], M = n / p;
+static NEVER_INLINE(v4sf *) cfftf_il_ps(int nf, const pass_geom *pass, const v4sf *in, v4sf *x, v4sf *y,
+                                        int pf_mask) {
+  int p = pass[0].ip, M = pass[0].ido, k;
   const int isign = -1, pf = pf_mask & PF_PASS;
-  int nf = ifac[1], k1, l1 = p, iw = (p - 1)*2*M;
   v4sf *work1 = x, *work2 = y, *out = y;
-  assert(in != x && x != y && split_top_fused(p, M));
+  assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
   /* the functions of split_top_ps, called directly: a call of split_top_ps
      here changed the code that compilers made of its other modes */
-  if (p == 3) split_top3_il_ps(M, in, x, wa, 0, 0, 0, pf);
-  else if (p == 4) split_top4_il_ps(M, in, x, wa, 0, 0, 0, pf);
-  else split_top5_il_ps(M, in, x, wa, 0, 0, 0, pf);
+  if (p == 3) split_top3_il_ps(M, in, x, pass[0].wa, 0, 0, 0, pf);
+  else if (p == 4) split_top4_il_ps(M, in, x, pass[0].wa, 0, 0, 0, pf);
+  else split_top5_il_ps(M, in, x, pass[0].wa, 0, 0, 0, pf);
   in = x;
-  CFFT_PASSES(3, nf+1);
+  CFFT_PLAN_PASSES(1, nf - 1);
   return (v4sf*)in;
 }
 
 /* The backward complex transform of a setup that is not split: as
-   cfftf1_ps(n, input, work1, work2, wa, ifac, +1, pf_mask) followed by the
-   INTERLEAVE2 sweep over its result, but the last pass writes its output
-   interleaved. Returns work1 or work2, the one with the result. */
-static NEVER_INLINE(v4sf *) cfftb_il_ps(int n, const v4sf *input, v4sf *work1, v4sf *work2, const float *wa,
-                                        const int *ifac, int pf_mask) {
+   cfftf1_plan_ps(nf, pass, input, work1, work2, +1, pf_mask) followed by
+   the INTERLEAVE2 sweep over its result, but the last pass writes its
+   output interleaved. Returns work1 or work2, the one with the result. */
+static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4sf *input, v4sf *work1,
+                                        v4sf *work2, int pf_mask) {
   const v4sf *in = input;
   v4sf *out = (in == work2 ? work1 : work2);
-  int nf = ifac[1], k1, l1 = 1, iw = 0, last;
+  int k, last;
   const int isign = +1, pf = pf_mask & PF_PASS;
   assert(in != out && work1 != work2);
-  CFFT_PASSES(2, nf);
-  last = ifac[nf+1];
-  if (last == 8) passb8_il_ps(l1, in, out, pf);
-  else if (last == 6) passb6_il_ps(l1, in, out, pf);
+  CFFT_PLAN_PASSES(0, nf - 2);
+  last = pass[nf - 1].ip;
+  if (last == 8) passb8_il_ps(pass[nf - 1].l1, in, out, pf);
+  else if (last == 6) passb6_il_ps(pass[nf - 1].l1, in, out, pf);
   else {
     assert(last == 4); /* cffti1_ps puts 8, 6 or 4 last */
-    passb4_il_ps(l1, in, out, pf);
+    passb4_il_ps(pass[nf - 1].l1, in, out, pf);
   }
   return out;
 }
@@ -3574,7 +3681,7 @@ static NEVER_INLINE(v4sf *) cfftb_il_ps(int n, const v4sf *input, v4sf *work1, v
 
 #endif /* SIMD_SZ == 4 */
 
-#undef CFFT_PASSES
+#undef CFFT_PLAN_PASSES
 #undef PASSF3_BFLY
 #undef PASSF5_BFLY
 #undef RADF3_BFLY
@@ -3600,7 +3707,8 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
   float *e;       /* points into 'data', N/4*3 elements */
   float *twiddle; /* points into 'data', N/4 elements */
   int split;      /* split levels (split_levels()); if not 0, cfft_split_ps /
-                     rfft?_split_ps instead of cfftf1_ps / rfft?1_ps */
+                     rfft?_split_ps instead of the drivers of the pass plan
+                     (cfftf1_plan_ps / rfft?1_plan_ps) */
   int top_il;     /* a complex transform that is not split: TOP_IL_FWD if
                      the first pass of the forward one reads the interleaved
                      input (cfftf_il_ps), TOP_IL_BWD if the last pass of the
@@ -3620,6 +3728,9 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
   int pf;         /* pf_flags() of the arrays of the transform */
   pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
   pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
+#if SIMD_SZ == 4
+  pass_geom pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
+#endif
 };
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
@@ -3746,6 +3857,7 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     s->split = split_levels(n, s->ifac, vec_per_elem,
                             transform == PFFFT_REAL ? t->split_max_real : t->split_max_complex);
     s->nf_odd = split_leaf_odd(s->ifac, s->split);
+    pass_plan(n, s->ifac, s->twiddle, transform == PFFFT_COMPLEX, s->pass);
   }
 #endif
   setup_long_path(s, transform == PFFFT_REAL ? t->split_level_sweeps_min_real : t->split_level_sweeps_min_complex);
@@ -4533,7 +4645,7 @@ static NEVER_INLINE(int) transform_top_il(const SETUP_STRUCT *setup, const v4sf 
     /* the result of the passes must end in buff[1], for the finalize to
        write buff[0]: the first pass writes buff[nf_odd]. In place with an
        even number of passes, that is the input; then, and where the first
-       pass cannot read the interleaved input, the sweep and cfftf1_ps. In
+       pass cannot read the interleaved input, the sweep and cfftf1_plan_ps. In
        place, cfftf_il_ps would need a copy at the end, which made short
        transforms (N = 48 to 2048) 2 to 8% slower than the sweep on
        Neoverse N2 and EPYC 7763 and 9V45. The two give the same bits in
@@ -4541,14 +4653,14 @@ static NEVER_INLINE(int) transform_top_il(const SETUP_STRUCT *setup, const v4sf 
        -ffp-contract=fast they may round differently, as the split
        transforms already may. */
     if ((setup->top_il & TOP_IL_FWD) && vinput != buff[nf_odd]) {
-      ib = (cfftf_il_ps(Ncvec, vinput, buff[nf_odd], buff[!nf_odd], setup->twiddle, setup->ifac,
+      ib = (cfftf_il_ps(setup->ifac[1], setup->pass, vinput, buff[nf_odd], buff[!nf_odd],
                         setup->pf) == buff[0] ? 0 : 1);
     } else {
       v4sf *tmp = buff[!nf_odd];
       for (k=0; k < Ncvec; ++k) {
         UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
       }
-      ib = (cfftf1_ps(Ncvec, tmp, buff[0], buff[1], setup->twiddle, setup->ifac, -1, setup->pf)
+      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, tmp, buff[0], buff[1], -1, setup->pf)
             == buff[0] ? 0 : 1);
     }
     if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
@@ -4560,7 +4672,7 @@ static NEVER_INLINE(int) transform_top_il(const SETUP_STRUCT *setup, const v4sf 
   }
   if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
   else FUNC_CPLX_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
-  return cfftb_il_ps(Ncvec, buff[ib], buff[0], buff[1], setup->twiddle, setup->ifac, setup->pf) == buff[0] ? 0 : 1;
+  return cfftb_il_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1], setup->pf) == buff[0] ? 0 : 1;
 }
 
 /* The transforms of setup->long_path of FUNC_TRANSFORM_INTERNAL: the split
@@ -4660,23 +4772,21 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
   return ib;
 }
 
-void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, float *foutput, v4sf *scratch,
-                             pffft_direction_t direction, int ordered) {
+/* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL) */
+static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float *finput, float *foutput,
+                                          v4sf *scratch, pffft_direction_t direction, int ordered) {
   int k, Ncvec   = setup->Ncvec;
   int nf_odd = setup->nf_odd;
-
-  /* temporary buffer is allocated on the stack if the scratch pointer is NULL */
-  int stack_allocate = (scratch == 0 ? Ncvec*2 : 1);
-  VLA_ARRAY_ON_STACK(v4sf, scratch_on_stack, stack_allocate);
-
   const v4sf *vinput = (const v4sf*)finput;
   v4sf *voutput      = (v4sf*)foutput;
-  v4sf *buff[2]      = { voutput, scratch ? scratch : scratch_on_stack };
+  v4sf *buff[2];
   /* the reordering of the ordered transforms is fused with the step next to
      it, so it takes no step of its own */
   int ib = (nf_odd ? 1 : 0);
 
-  assert(VALIGNED(finput) && VALIGNED(foutput) && (!scratch || VALIGNED(scratch)));
+  buff[0] = voutput;
+  buff[1] = scratch;
+  assert(VALIGNED(finput) && VALIGNED(foutput));
 
   /* assert(finput != foutput); */
   if (setup->long_path) {
@@ -4684,8 +4794,8 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
   } else if (direction == PFFFT_FORWARD) {
     ib = !ib;
     if (setup->transform == PFFFT_REAL) {
-      ib = (rfftf1_ps(Ncvec*2, vinput, buff[ib], buff[!ib],
-                      setup->twiddle, &setup->ifac[0], setup->pf) == buff[0] ? 0 : 1);
+      ib = (rfftf1_plan_ps(setup->ifac[1], setup->pass, vinput, buff[ib], buff[!ib],
+                           setup->pf) == buff[0] ? 0 : 1);
       if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
@@ -4694,8 +4804,8 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
       for (k=0; k < Ncvec; ++k) {
         UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
       }
-      ib = (cfftf1_ps(Ncvec, buff[ib], buff[!ib], buff[ib],
-                      setup->twiddle, &setup->ifac[0], -1, setup->pf) == buff[0] ? 0 : 1);
+      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[!ib], buff[ib],
+                           -1, setup->pf) == buff[0] ? 0 : 1);
       if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_CPLX_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
@@ -4707,13 +4817,13 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
     if (setup->transform == PFFFT_REAL) {
       if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       else FUNC_REAL_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
-      ib = (rfftb1_ps(Ncvec*2, buff[ib], buff[0], buff[1],
-                      setup->twiddle, &setup->ifac[0], setup->pf) == buff[0] ? 0 : 1);
+      ib = (rfftb1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
+                           setup->pf) == buff[0] ? 0 : 1);
     } else {
       if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       else FUNC_CPLX_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
-      ib = (cfftf1_ps(Ncvec, buff[ib], buff[0], buff[1],
-                      setup->twiddle, &setup->ifac[0], +1, setup->pf) == buff[0] ? 0 : 1);
+      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
+                           +1, setup->pf) == buff[0] ? 0 : 1);
       for (k=0; k < Ncvec; ++k) {
         INTERLEAVE2(buff[ib][k*2], buff[ib][k*2+1], buff[ib][k*2], buff[ib][k*2+1]);
       }
@@ -4730,6 +4840,27 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
     ib = !ib;
   }
   assert(buff[ib] == voutput);
+}
+
+/* FUNC_TRANSFORM_INTERNAL without a work array (scratch NULL): with one on
+   the stack, and a copy of transform_body of its own. Out of line, so that
+   the transform with the caller's work array allocates nothing on the
+   stack at run time: the array in its frame, even of one vector, cost a
+   call of ___chkstk_darwin on Apple's platforms, stack-clash probes with
+   Ubuntu's gcc, __chkstk with MSVC, and a frame pointer on every call. With
+   a call of FUNC_TRANSFORM_INTERNAL here instead of the copy, the
+   transforms without a work array lost up to 11% on an M2 (f32 real
+   32). */
+static NEVER_INLINE(void) transform_on_stack(const SETUP_STRUCT *setup, const float *finput, float *foutput,
+                                             pffft_direction_t direction, int ordered) {
+  VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
+  transform_body(setup, finput, foutput, scratch, direction, ordered);
+}
+
+void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, float *foutput, v4sf *scratch,
+                             pffft_direction_t direction, int ordered) {
+  if (!scratch) transform_on_stack(setup, finput, foutput, direction, ordered);
+  else transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
 
 /* one step of the loop of the three convolutions below: two complex
@@ -4940,16 +5071,25 @@ void pffft_zreorder_nosimd(const SETUP_STRUCT *setup, const float *in, float *ou
 
 #define pffft_transform_internal_nosimd FUNC_TRANSFORM_INTERNAL
 void pffft_transform_internal_nosimd(const SETUP_STRUCT *setup, const float *input, float *output, float *scratch,
+                                    pffft_direction_t direction, int ordered);
+
+/* as the transform_on_stack of the SIMD build */
+static NEVER_INLINE(void) transform_on_stack(const SETUP_STRUCT *setup, const float *input, float *output,
+                                             pffft_direction_t direction, int ordered) {
+  VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
+  pffft_transform_internal_nosimd(setup, input, output, scratch, direction, ordered);
+}
+
+void pffft_transform_internal_nosimd(const SETUP_STRUCT *setup, const float *input, float *output, float *scratch,
                                     pffft_direction_t direction, int ordered) {
   int Ncvec   = setup->Ncvec;
   int nf_odd = (setup->ifac[1] & 1);
-
-  /* temporary buffer is allocated on the stack if the scratch pointer is NULL */
-  int stack_allocate = (scratch == 0 ? Ncvec*2 : 1);
-  VLA_ARRAY_ON_STACK(v4sf, scratch_on_stack, stack_allocate);
   float *buff[2];
   int ib;
-  if (scratch == 0) scratch = scratch_on_stack;
+  if (scratch == 0) {
+    transform_on_stack(setup, input, output, direction, ordered);
+    return;
+  }
   buff[0] = output; buff[1] = scratch;
 
   if (setup->transform == PFFFT_COMPLEX) ordered = 0; /* it is always ordered. */
@@ -5094,11 +5234,17 @@ int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *s, const float *x, const float
 #endif /* #if ( SIMD_SZ == 4 )    * !defined(PFFFT_SIMD_DISABLE) */
 
 
+/* the caller's work array must be aligned as VALIGNED asks; the one on the
+   stack (transform_on_stack) is aligned as stack arrays of vectors are
+   (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
+   build of double precision is less */
 void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
+  assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(setup, input, output, (v4sf*)work, direction, 0);
 }
 
 void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
+  assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(setup, input, output, (v4sf*)work, direction, 1);
 }
 
