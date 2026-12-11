@@ -88,6 +88,53 @@ typedef union v4sf_union {
 
 #  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0xF) == 0)
 
+/*
+  Two four-lane vectors in one register (PF_V8SF; see PF_WIDE in
+  pffft_priv_impl.h, which holds the kernels): single precision on x86-64
+  where the compiler targets AVX2 and FMA, a 256-bit register of two v4sf.
+  32-bit x86 does not get them: with 8 vector registers, the kernels' 16
+  streams would spill. PFFFT_DISABLE_WIDE leaves them out. A backend that
+  defines PF_V8SF provides:
+  - v8sf, the register [lo | hi] of two v4sf; v8si, a vector of 8 int32
+    indices for YIL;
+  - YADD, YSUB, YMUL; YFMADD(a, b, c) = a*b + c, YFMSUB(a, b, c) = a*b - c
+    and YFNMADD(a, b, c) = c - a*b, each rounded once;
+  - YSET1(p), *p in every lane, loaded from memory; YSPLAT(f), f in every
+    lane;
+  - YLOAD(p) and YSTORE(p, v), both vectors at p (unaligned); YCOMBINE(lo,
+    hi) of two v4sf values, YLO(v) and YHI(v), the halves as v4sf;
+  - YLOHI(a, b) = [a.lo | b.hi], YSWAP(a) = [a.hi | a.lo], YHILO(a, b) =
+    [a.hi | b.lo];
+  - YIL_IDX, the indices for YIL(v, idx), which takes [re | im] of four
+    complex numbers to the order INTERLEAVE2(re, im) gives [lo | hi].
+*/
+#if defined(PFFFT_X86_HAVE_FMA) && defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && \
+    (defined(__x86_64__) || defined(_M_X64))
+#  define PF_V8SF 1
+typedef __m256 v8sf;
+typedef __m256i v8si;
+#  define YMUL(a, b) _mm256_mul_ps(a, b)
+#  define YADD(a, b) _mm256_add_ps(a, b)
+#  define YSUB(a, b) _mm256_sub_ps(a, b)
+#  define YFMADD(a, b, c) _mm256_fmadd_ps(a, b, c)
+#  define YFMSUB(a, b, c) _mm256_fmsub_ps(a, b, c)
+#  define YFNMADD(a, b, c) _mm256_fnmadd_ps(a, b, c)
+#  define YSET1(p) _mm256_broadcast_ss(p) /* from memory: a load, no shuffle */
+#  define YSPLAT(f) _mm256_set1_ps(f)
+#  define YLOAD(p) _mm256_loadu_ps((const float *)(p))
+#  define YSTORE(p, v) _mm256_storeu_ps((float *)(p), v)
+/* from memory, YCOMBINE(*lo, *hi) is a load and a vinsertf128, and YLO, YHI
+   to memory a store and a vextractf128: no shuffles between registers */
+#  define YCOMBINE(lo, hi) _mm256_insertf128_ps(_mm256_castps128_ps256(lo), hi, 1)
+#  define YLO(v) _mm256_castps256_ps128(v)
+#  define YHI(v) _mm256_extractf128_ps(v, 1)
+#  define YLOHI(a, b) _mm256_blend_ps(a, b, 0xF0)
+#  define YSWAP(a) _mm256_permute2f128_ps(a, a, 0x01)
+#  define YHILO(a, b) _mm256_permute2f128_ps(a, b, 0x21)
+#  define YIL_IDX _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7)
+#  define YIL(v, idx) _mm256_permutevar8x32_ps(v, idx)
+#endif
+
 #endif
 
 #endif /* PF_SSE1_FLT_H */
