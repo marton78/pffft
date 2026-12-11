@@ -31,7 +31,6 @@ more than 1 MiB on?):
 from __future__ import annotations
 
 import argparse
-import math
 import re
 import statistics
 import subprocess
@@ -40,27 +39,16 @@ from pathlib import Path
 
 import results
 import targets
-
-NEVER = (1 << 64) - 1
-
-
-def size_value(text: str) -> int:
-    if text == "never":
-        return NEVER
-    m = re.fullmatch(r"(\d+)([kKmM]?)", text)
-    if not m:
-        raise ValueError(f"not a size: {text!r}")
-    return int(m.group(1)) << {"": 0, "k": 10, "K": 10, "m": 20, "M": 20}[m.group(2)]
-
+from results import NEVER, geomean_pct, parse_size
 
 def apply_spec(spec: str, real: int, cplx: int):
     """(split_max_real, split_max_complex) after the split keys of a --tune SPEC."""
     for item in filter(None, spec.split(",")):
         key, _, value = item.partition("=")
         if key in ("split", "split_real"):
-            real = size_value(value)
+            real = parse_size(value)
         if key in ("split", "split_complex"):
-            cplx = size_value(value)
+            cplx = parse_size(value)
     return real, cplx
 
 
@@ -72,7 +60,7 @@ def label_thresholds(meta: dict, label: str):
     cplx = re.search(r"\bsplit_complex=(\w+)", default)
     if not real or not cplx:
         return None
-    return apply_spec(meta.get(f"tune {label}", ""), size_value(real.group(1)), size_value(cplx.group(1)))
+    return apply_spec(meta.get(f"tune {label}", ""), parse_size(real.group(1)), parse_size(cplx.group(1)))
 
 
 def build_split_depth() -> Path:
@@ -108,10 +96,6 @@ def case_ratios(rows, base: str) -> dict:
             if d:
                 out.setdefault(label, {})[key] = statistics.median(d)
     return out
-
-
-def gm(v) -> float:
-    return (math.exp(sum(map(math.log, v)) / len(v)) - 1) * 100 if v else float("nan")
 
 
 def main() -> None:
@@ -172,9 +156,9 @@ def main() -> None:
                             miss += 1 if not is_label else 0
                             continue
                         per.setdefault((p, x), []).append(v)
-            cells = "".join(f"{gm(per.get((p, x), [])):+10.1f}" for p in ("f32", "f64") for x in ("real", "cplx"))
+            cells = "".join(f"{geomean_pct(per.get((p, x), [])):+10.1f}" for p in ("f32", "f64") for x in ("real", "cplx"))
             mark = "" if is_label else " *"
-            print(f"  {(name + mark).ljust(24)}{cells}{gm([v for vs in per.values() for v in vs]):+10.1f}"
+            print(f"  {(name + mark).ljust(24)}{cells}{geomean_pct([v for vs in per.values() for v in vs]):+10.1f}"
                   + (f"  ({miss})" if not is_label else ""))
             if args.cases and not is_label:
                 ref = args.cases

@@ -1,9 +1,14 @@
 """Read the CSV that bench_fft writes, aggregate over trials, format tables."""
 from __future__ import annotations
 
+import math
 import re
 import statistics
 from pathlib import Path
+
+# The sizes of bench_fft --tune: bytes, with k or m for KiB or MiB, or never.
+KIB, MIB = 1 << 10, 1 << 20
+NEVER = (1 << 64) - 1  # a threshold that no array reaches
 
 INTS = ("n", "trial", "pairs", "batches", "clean")
 FLOATS = ("ns", "ns_median", "cycles", "cycles_median", "instructions", "mflops", "ghz", "clock")
@@ -189,6 +194,38 @@ def simd_summary(meta, rows, tunes=None, engines=(), revisions=None):
             if len(members) > 1:
                 warnings.append(f"{key}: the layouts (pads or orders) ran different SIMD variants")
     return lines, warnings
+
+
+def parse_size(text: str) -> int:
+    """A size as bench_fft --tune takes it (4096, 24k, 8m, never), in bytes."""
+    if text == "never":
+        return NEVER
+    m = re.fullmatch(r"(\d+)([kKmM]?)", text)
+    if not m:
+        raise ValueError(f"not a size: {text!r}")
+    return int(m.group(1)) << {"": 0, "k": 10, "K": 10, "m": 20, "M": 20}[m.group(2)]
+
+
+def format_size(v: int) -> str:
+    """The shortest spelling of v bytes for bench_fft --tune: never, 8m, 24k, 4096."""
+    if v == NEVER:
+        return "never"
+    if v and v % MIB == 0:
+        return f"{v // MIB}m"
+    if v and v % KIB == 0:
+        return f"{v // KIB}k"
+    return str(v)
+
+
+def simd_report(meta, rows, tunes=None, engines=(), revisions=None) -> list:
+    """The lines of simd_summary, then its warnings, each as "WARNING: ..."."""
+    lines, warnings = simd_summary(meta, rows, tunes, engines, revisions)
+    return lines + [f"WARNING: {w}" for w in warnings]
+
+
+def geomean_pct(ratios) -> float:
+    """The geometric mean of ratios as a gain in percent (1.02: +2.0); nan for none."""
+    return (math.exp(sum(map(math.log, ratios)) / len(ratios)) - 1) * 100 if ratios else float("nan")
 
 
 def by_case(rows, field):

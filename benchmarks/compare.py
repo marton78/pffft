@@ -158,7 +158,7 @@ def main() -> None:
     if commit_a == commit_b and cmake["A"] == cmake["B"] and tune["A"] == tune["B"]:
         print("A and B are the same code: the differences show the noise floor")
     print(f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}")
-    print(simd_lines(meta, rows, engines[:2]), end="")
+    print("".join(f"{line}\n" for line in results.simd_report(meta, rows, engines=engines[:2])), end="")
     print(f"{'pfdsp' if mixers else 'pffft_transform_ordered'}, B vs A: median and range over {args.launches} "
           f"launches x {args.trials} trials; positive: B is faster\n")
     print(compare_tables(rows, engines, args.loss, per="call" if mixers else "transform"), end="")
@@ -181,18 +181,10 @@ def saved_report(path: Path, loss: float) -> str:
     tune = {label: f", tune {meta[f'tune {label}']}" if meta.get(f"tune {label}") else "" for label in "AB"}
     head = [f"A = {meta.get('A', '?')}{tune['A']}", f"B = {meta.get('B', '?')}{tune['B']}{cmake}",
             f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}",
-            simd_lines(meta, rows, pair) + f"{'pfdsp' if mixers else 'pffft_transform_ordered'}, B vs A: median "
+            *results.simd_report(meta, rows, engines=pair),
+            f"{'pfdsp' if mixers else 'pffft_transform_ordered'}, B vs A: median "
             f"and range over {trials} trials ({launches} launches); positive: B is faster", ""]
     return "\n".join(head) + "\n" + compare_tables(rows, engines, loss, per="call" if mixers else "transform")
-
-
-def simd_lines(meta, rows, engines=FFT_ENGINES) -> str:
-    """What SIMD variant A and B (engines) ran, then the warnings
-    (results.simd_summary), a line each; '' for files from before the simd
-    column, and for libraries that do not say (pfdsp before its runtime
-    dispatch)."""
-    lines, warnings = results.simd_summary(meta, rows, engines=engines)
-    return "".join(f"{line}\n" for line in lines + [f"WARNING: {w}" for w in warnings])
 
 
 def signed(x) -> str:

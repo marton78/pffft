@@ -51,7 +51,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import math
 import os
 import platform
 import re
@@ -62,9 +61,7 @@ from pathlib import Path
 
 import results
 import targets
-
-NEVER = (1 << 64) - 1
-KIB, MIB = 1 << 10, 1 << 20
+from results import KIB, MIB, NEVER, format_size, geomean_pct, parse_size
 
 # knob -> (tuning keys, values, kinds, sizes); 0 for radix6 is "no radix-6 pass"
 SPLIT_VALUES = [128 * KIB, 256 * KIB, 512 * KIB, MIB, 2 * MIB, 4 * MIB, 8 * MIB, 16 * MIB, NEVER]
@@ -84,16 +81,6 @@ def lengths(lo: int, hi: int, odd=(1, 3, 5, 9, 15)) -> list:
                 out.add(n)
             n *= 2
     return sorted(out)
-
-
-def spec_value(v: int) -> str:
-    if v == NEVER:
-        return "never"
-    if v and v % MIB == 0:
-        return f"{v // MIB}m"
-    if v and v % KIB == 0:
-        return f"{v // KIB}k"
-    return str(v)
 
 
 def c_value(v: int, blocks=False) -> str:
@@ -210,9 +197,9 @@ def run_sweep(target, harness, lib, knob, sweep, sizes, args):
     if args.prec:
         bench_args += ["--prec", args.prec]
     for v in sweep["values"]:
-        label = f"{knob}-{spec_value(v)}"
+        label = f"{knob}-{format_size(v)}"
         libs[label] = lib
-        bench_args += ["--tune", f"{label}=" + ",".join(f"{k}={spec_value(v)}" for k in sweep["keys"])]
+        bench_args += ["--tune", f"{label}=" + ",".join(f"{k}={format_size(v)}" for k in sweep["keys"])]
     rows, meta = [], {}
     for launch in range(args.launches):
         print(f"{knob}: launch {launch + 1} of {args.launches}", file=sys.stderr)
@@ -233,7 +220,7 @@ def default_value(meta, knob, xform) -> int | None:
     m = re.search(rf"\b{key}=(\w+)", text)
     if not m:
         return None
-    return NEVER if m.group(1) == "never" else int(m.group(1))
+    return parse_size(m.group(1))
 
 
 def gains(rows, base: str, engine: str, prec: str, xform: str) -> list:
@@ -249,10 +236,6 @@ def gains(rows, base: str, engine: str, prec: str, xform: str) -> list:
         if d:
             out.append(statistics.median(d))
     return out
-
-
-def geomean_pct(ratios: list) -> float:
-    return (math.exp(sum(map(math.log, ratios)) / len(ratios)) - 1) * 100 if ratios else float("nan")
 
 
 def splits(meta, xform, prec, n) -> bool:
@@ -278,17 +261,17 @@ def report(knob, sweep, meta, rows) -> dict:
     for xform in sorted({r["xform"] for r in rows}):
         precs = sorted({r["prec"] for r in rows if r["xform"] == xform})
         default = default_value(meta, knob, xform)
-        print(f"\n{knob}, {xform}: speed against the default ({spec_value(default) if default is not None else '?'})"
+        print(f"\n{knob}, {xform}: speed against the default ({format_size(default) if default is not None else '?'})"
               f", geometric mean over the lengths, %; >0: faster")
         print("value".rjust(10) + "".join(p.rjust(10) for p in precs) + "all".rjust(10))
         scores = {}
         for v in sweep["values"]:
-            engine = f"pffft@{knob}-{spec_value(v)}"
+            engine = f"pffft@{knob}-{format_size(v)}"
             per = [gains(rows, base, engine, p, xform) for p in precs]
             pooled = geomean_pct([g for gs in per for g in gs])
             scores[v] = pooled
             mark = "  (default)" if v == default else ""
-            print(spec_value(v).rjust(10) + "".join(f"{geomean_pct(g):+10.2f}" for g in per) + f"{pooled:+10.2f}{mark}")
+            print(format_size(v).rjust(10) + "".join(f"{geomean_pct(g):+10.2f}" for g in per) + f"{pooled:+10.2f}{mark}")
         best[xform] = choose(scores, default)
     return best
 
@@ -297,7 +280,7 @@ def choose(scores: dict, default) -> int:
     """The best value; the default unless another is better by more than half a point."""
     top = max(scores, key=lambda v: scores[v])
     pick = top if default is None or scores[top] > scores.get(default, 0.0) + 0.5 else default
-    print(f"best: {spec_value(top)} ({scores[top]:+.2f}%); for the table: {spec_value(pick)}")
+    print(f"best: {format_size(top)} ({scores[top]:+.2f}%); for the table: {format_size(pick)}")
     return pick
 
 
