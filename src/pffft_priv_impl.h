@@ -4660,23 +4660,21 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
   return ib;
 }
 
-void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, float *foutput, v4sf *scratch,
-                             pffft_direction_t direction, int ordered) {
+/* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL) */
+static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float *finput, float *foutput,
+                                          v4sf *scratch, pffft_direction_t direction, int ordered) {
   int k, Ncvec   = setup->Ncvec;
   int nf_odd = setup->nf_odd;
-
-  /* temporary buffer is allocated on the stack if the scratch pointer is NULL */
-  int stack_allocate = (scratch == 0 ? Ncvec*2 : 1);
-  VLA_ARRAY_ON_STACK(v4sf, scratch_on_stack, stack_allocate);
-
   const v4sf *vinput = (const v4sf*)finput;
   v4sf *voutput      = (v4sf*)foutput;
-  v4sf *buff[2]      = { voutput, scratch ? scratch : scratch_on_stack };
+  v4sf *buff[2];
   /* the reordering of the ordered transforms is fused with the step next to
      it, so it takes no step of its own */
   int ib = (nf_odd ? 1 : 0);
 
-  assert(VALIGNED(finput) && VALIGNED(foutput) && (!scratch || VALIGNED(scratch)));
+  buff[0] = voutput;
+  buff[1] = scratch;
+  assert(VALIGNED(finput) && VALIGNED(foutput));
 
   /* assert(finput != foutput); */
   if (setup->long_path) {
@@ -4730,6 +4728,27 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
     ib = !ib;
   }
   assert(buff[ib] == voutput);
+}
+
+/* FUNC_TRANSFORM_INTERNAL without a work array (scratch NULL): with one on
+   the stack, and a copy of transform_body of its own. Out of line, so that
+   the transform with the caller's work array allocates nothing on the
+   stack at run time: the array in its frame, even of one vector, cost a
+   call of ___chkstk_darwin on Apple's platforms, stack-clash probes with
+   Ubuntu's gcc, __chkstk with MSVC, and a frame pointer on every call. With
+   a call of FUNC_TRANSFORM_INTERNAL here instead of the copy, the
+   transforms without a work array lost up to 11% on an M2 (f32 real
+   32). */
+static NEVER_INLINE(void) transform_on_stack(const SETUP_STRUCT *setup, const float *finput, float *foutput,
+                                             pffft_direction_t direction, int ordered) {
+  VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
+  transform_body(setup, finput, foutput, scratch, direction, ordered);
+}
+
+void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, float *foutput, v4sf *scratch,
+                             pffft_direction_t direction, int ordered) {
+  if (!scratch) transform_on_stack(setup, finput, foutput, direction, ordered);
+  else transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
 
 /* one step of the loop of the three convolutions below: two complex
@@ -4940,16 +4959,25 @@ void pffft_zreorder_nosimd(const SETUP_STRUCT *setup, const float *in, float *ou
 
 #define pffft_transform_internal_nosimd FUNC_TRANSFORM_INTERNAL
 void pffft_transform_internal_nosimd(const SETUP_STRUCT *setup, const float *input, float *output, float *scratch,
+                                    pffft_direction_t direction, int ordered);
+
+/* as the transform_on_stack of the SIMD build */
+static NEVER_INLINE(void) transform_on_stack(const SETUP_STRUCT *setup, const float *input, float *output,
+                                             pffft_direction_t direction, int ordered) {
+  VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
+  pffft_transform_internal_nosimd(setup, input, output, scratch, direction, ordered);
+}
+
+void pffft_transform_internal_nosimd(const SETUP_STRUCT *setup, const float *input, float *output, float *scratch,
                                     pffft_direction_t direction, int ordered) {
   int Ncvec   = setup->Ncvec;
   int nf_odd = (setup->ifac[1] & 1);
-
-  /* temporary buffer is allocated on the stack if the scratch pointer is NULL */
-  int stack_allocate = (scratch == 0 ? Ncvec*2 : 1);
-  VLA_ARRAY_ON_STACK(v4sf, scratch_on_stack, stack_allocate);
   float *buff[2];
   int ib;
-  if (scratch == 0) scratch = scratch_on_stack;
+  if (scratch == 0) {
+    transform_on_stack(setup, input, output, direction, ordered);
+    return;
+  }
   buff[0] = output; buff[1] = scratch;
 
   if (setup->transform == PFFFT_COMPLEX) ordered = 0; /* it is always ordered. */
@@ -5094,11 +5122,17 @@ int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *s, const float *x, const float
 #endif /* #if ( SIMD_SZ == 4 )    * !defined(PFFFT_SIMD_DISABLE) */
 
 
+/* the caller's work array must be aligned as VALIGNED asks; the one on the
+   stack (transform_on_stack) is aligned as stack arrays of vectors are
+   (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
+   build of double precision is less */
 void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
+  assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(setup, input, output, (v4sf*)work, direction, 0);
 }
 
 void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
+  assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(setup, input, output, (v4sf*)work, direction, 1);
 }
 
