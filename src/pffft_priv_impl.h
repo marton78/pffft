@@ -311,9 +311,15 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
 /* The row kernels take passes whose arrays (each 4*l1*ido vectors for radix
-   4) have at most PFFFT_WIDE_ROWS_MAX_BYTES; beyond, the four-lane loops. */
+   4) have at most PFFFT_WIDE_ROWS_MAX_BYTES; beyond, the four-lane loops.
+   They keep 16 streams going (8 in, 8 out) where the four-lane loop keeps 8,
+   which beyond L1 fills the store buffer. Without a limit they lost up to
+   16% on a Core i7-8700B and 11 to 18% with clang-cl on a Xeon 8573C at
+   complex lengths from 8192 on (not at every one); with 32 KiB (complex N up
+   to 4096, real up to 8192) they won up to 13% there. MSVC (cl) gained
+   beyond 32 KiB too, by up to 13%. */
 #  ifndef PFFFT_WIDE_ROWS_MAX_BYTES
-#    define PFFFT_WIDE_ROWS_MAX_BYTES ((size_t)-1)
+#    define PFFFT_WIDE_ROWS_MAX_BYTES 32768
 #  endif
 #  define Y_ROWS(ido, l1) ((size_t)4*(l1)*(ido)*sizeof(v4sf) <= (size_t)(PFFFT_WIDE_ROWS_MAX_BYTES))
 #  define YLOHI(a, b) _mm256_blend_ps(a, b, 0xF0)
