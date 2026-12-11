@@ -5,8 +5,7 @@
  * way bench_fft times pffft (benchmarks/README.md): the cost of a call is
  * the fastest of many short batches of calls on the same block, in CPU
  * cycles where the system counts them, while the libraries take turns in
- * random order. The measuring code is bench_fft's, copied rather than
- * shared, as bench_fft.c keeps it static; a change to one belongs in both.
+ * random order. The measuring code is bench_fft's (bench_measure_impl.h).
  * The CSV is bench_fft's, so that results.py and compare.py read it as it
  * is: the xform column names the function, prec its element type, n the
  * block length in samples, pairs the calls per batch, and the costs are per
@@ -25,18 +24,6 @@
 #include <string.h>
 #include <time.h>
 
-#define BENCH_STR_(x) #x
-#define BENCH_STR(x) BENCH_STR_(x)
-#if defined(__clang__)
-#  define BENCH_COMPILER "clang " __clang_version__
-#elif defined(__GNUC__)
-#  define BENCH_COMPILER "gcc " __VERSION__
-#elif defined(_MSC_VER)
-#  define BENCH_COMPILER "msvc " BENCH_STR(_MSC_VER)
-#else
-#  define BENCH_COMPILER "unknown"
-#endif
-
 /* small blocks in L1 and L2, and 1048576 (2 to 16 MB) for the outer caches:
  * it still fits a large L2 or L3, so a test of memory bandwidth needs a
  * larger --sizes */
@@ -44,14 +31,7 @@
 #define MAX_SIZES 64
 #define MAX_LIBS 16
 #define MAX_CASES 64
-#define MAX_CALLS (1 << 24)
 #define MAX_N (1 << 26)
-/* as in bench_fft.c */
-#define MIN_ROUNDS 10
-#define MIN_CLEAN 3
-#define CLEAN_PATIENCE 5
-#define PLACE_RANGE 16384
-#define CLOCK_SLACK 0.02
 /* Calls of an in-place loop on one block before its input is copied in
  * again: the recursive oscillators do not keep the magnitude exactly, so
  * that the block grows or shrinks with every call, by up to a factor of
@@ -95,11 +75,13 @@ typedef struct library {
 /* One library during one trial of one case. */
 typedef struct slot {
   int lib;
+  const pfdsp_case *c;
   pfdsp_inst inst;
   int calls, batches, clean;
   double *ns, *cycles, *ghz, *ratios;
   int nratios;
   double best_cycles, best_instructions;
+  double best_events[BENCH_MAX_EVENTS]; /* none: bench_pfdsp has no --events */
   double clock;
 } slot;
 
@@ -115,22 +97,10 @@ static const pfdsp_case *g_cases[MAX_CASES];
 static int g_ncases;
 static result *g_results;
 static int g_nresults, g_maxresults;
-static int g_counted, g_failed;
-static uint64_t g_rng;
-static struct {
-  uint64_t ns, cycles, instructions;
-  int known;
-} g_overhead;
 
-static void die(const char *fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  fprintf(stderr, "bench_pfdsp: ");
-  vfprintf(stderr, fmt, ap);
-  fprintf(stderr, "\n");
-  va_end(ap);
-  exit(2);
-}
+#define BENCH_PROGRAM "bench_pfdsp"
+#define BENCH_RUN(s, calls) (s)->c->run(&(s)->inst, calls)
+#include "bench_measure_impl.h"
 
 int bench_pfdsp_sym(void *lib, const char *symbol, void *fn) {
   /* the bits are copied, as ISO C does not convert the object pointer of a
@@ -144,46 +114,6 @@ void *bench_pfdsp_alloc(size_t bytes) {
   void *p = bench_aligned_alloc(bytes);
   if (p) memset(p, 0, bytes);
   return p;
-}
-
-static uint64_t rnd(void) { /* splitmix64, as bench_fft.c */
-  uint64_t z = (g_rng += 0x9E3779B97F4A7C15u);
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9u;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBu;
-  return z ^ (z >> 31);
-}
-
-static void shuffle(int *a, int count) {
-  for (int i = count - 1; i > 0; i--) {
-    int j = (int)(rnd() % (uint64_t)(i + 1)), t = a[i];
-    a[i] = a[j];
-    a[j] = t;
-  }
-}
-
-static int compare_doubles(const void *a, const void *b) {
-  double x = *(const double *)a, y = *(const double *)b;
-  return (x > y) - (x < y);
-}
-
-/* Sorts v, so that v[0] is the minimum afterwards. */
-static double median(double *v, int n) {
-  qsort(v, (size_t)n, sizeof *v, compare_doubles);
-  return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
-}
-
-/* Copies the next item of a comma-separated list; returns 0 at its end. */
-static int next_item(const char **list, char *item, size_t size) {
-  const char *s = *list, *comma;
-  size_t len;
-  if (!*s) return 0;
-  comma = strchr(s, ',');
-  len = comma ? (size_t)(comma - s) : strlen(s);
-  if (len >= size) die("list item is too long: %s", s);
-  memcpy(item, s, len);
-  item[len] = 0;
-  *list = comma ? comma + 1 : s + len;
-  return 1;
 }
 
 /* ------------------------------------------------------------------------
@@ -250,89 +180,7 @@ static void select_cases(const options *o) {
  * Measuring: bench_fft.c's method, per call instead of per pair
  * ---------------------------------------------------------------------- */
 
-static double net(double gross, uint64_t overhead) {
-  if (gross > (double)overhead) return gross - (double)overhead;
-  return gross > 0 ? 0.5 * gross : 0.5;
-}
-
-static void sample_overhead(void) {
-  bench_snap a, b;
-  bench_snap_begin(&a);
-  bench_snap_end(&b);
-  if (g_counted && (b.stray_cycles != a.stray_cycles || b.cycles == a.cycles)) return;
-  if (!g_overhead.known || b.ns - a.ns < g_overhead.ns) g_overhead.ns = b.ns - a.ns;
-  if (!g_overhead.known || b.cycles - a.cycles < g_overhead.cycles) g_overhead.cycles = b.cycles - a.cycles;
-  if (!g_overhead.known || b.instructions - a.instructions < g_overhead.instructions)
-    g_overhead.instructions = b.instructions - a.instructions;
-  g_overhead.known = 1;
-}
-
-/* The number of calls that fill a batch of target_ns. */
-static int calibrate(const pfdsp_case *c, slot *s, double target_ns) {
-  int calls = 1;
-  double best, want;
-  for (;;) {
-    double fastest = 0;
-    int good = 0;
-    best = 0;
-    for (int tries = 0; tries < 6 && good < 3; tries++) {
-      bench_snap a, b;
-      double ns;
-      bench_snap_begin(&a);
-      c->run(&s->inst, calls);
-      bench_snap_end(&b);
-      ns = net((double)(b.ns - a.ns), g_overhead.ns);
-      if (tries == 0 || ns < fastest) fastest = ns;
-      if (b.stray_cycles != a.stray_cycles) continue;
-      if (good++ == 0 || ns < best) best = ns;
-    }
-    if (!good) best = fastest;
-    if (8 * best >= target_ns || calls >= MAX_CALLS) break;
-    calls *= 4;
-  }
-  want = floor(calls * target_ns / best + 0.5);
-  return want < 1 ? 1 : want > MAX_CALLS ? MAX_CALLS : (int)want;
-}
-
-/* Returns the clock of the batch in cycles per nanosecond, 0 if it is not
- * clean. */
-static double record(slot *s, const bench_snap *a, const bench_snap *b) {
-  s->ns[s->batches++] = (double)(b->ns - a->ns);
-  if (g_counted && b->stray_cycles == a->stray_cycles && b->cycles != a->cycles && b->ns > a->ns) {
-    double cycles = (double)(b->cycles - a->cycles);
-    if (s->clean == 0 || cycles < s->best_cycles) {
-      s->best_cycles = cycles;
-      s->best_instructions = (double)(b->instructions - a->instructions);
-    }
-    s->ghz[s->clean] = cycles / (double)(b->ns - a->ns);
-    s->cycles[s->clean] = cycles;
-    return s->ghz[s->clean++];
-  }
-  return 0;
-}
-
-static void clock_ratios(slot *slots, int count, const int *who, const double *ghz, int nseq) {
-  for (int i = 0; i < nseq; i++) {
-    double ref = 0;
-    if (ghz[i] <= 0) continue;
-    for (int j = i - 1; j >= 0 && ref == 0; j--)
-      if (who[j] != who[i] && ghz[j] > 0) ref = ghz[j];
-    for (int j = i + 1; j < nseq; j++) {
-      if (who[j] == who[i] || ghz[j] <= 0) continue;
-      if (ghz[j] > ref) ref = ghz[j];
-      break;
-    }
-    if (ref > 0) {
-      slot *s = &slots[who[i]];
-      s->ratios[s->nratios++] = ghz[i] / ref;
-    }
-  }
-  for (int i = 0; i < count; i++) slots[i].clock = slots[i].nratios ? median(slots[i].ratios, slots[i].nratios) : 0;
-}
-
-/* Turns the batches of a slot into the cost of one call; a library that ran
- * at a lower clock than the others is charged its cycles at theirs, as in
- * bench_fft. */
+/* Turns the batches of a slot into the cost of one call (set_costs). */
 static void add_result(slot *s, int c, int n, int trial) {
   const double per_call = 1.0 / s->calls;
   result *r;
@@ -349,20 +197,7 @@ static void add_result(slot *s, int c, int n, int trial) {
   r->calls = s->calls;
   r->batches = s->batches;
   r->clean = s->clean;
-  r->ns_median = net(median(s->ns, s->batches), g_overhead.ns) * per_call;
-  r->ns = net(s->ns[0], g_overhead.ns) * per_call;
-  r->cycles = r->cycles_median = r->instructions = r->ghz = r->clock = -1;
-  if (s->clean > 0) {
-    double charge = 1;
-    r->ghz = median(s->ghz, s->clean);
-    if (s->clock > 0) {
-      r->clock = s->clock;
-      if (s->clock < 1 - CLOCK_SLACK) charge = 1 / s->clock;
-    }
-    r->cycles_median = net(median(s->cycles, s->clean), g_overhead.cycles) * per_call * charge;
-    r->cycles = net(s->best_cycles, g_overhead.cycles) * per_call * charge;
-    if (s->best_instructions > 0) r->instructions = net(s->best_instructions, g_overhead.instructions) * per_call;
-  }
+  set_costs(r, s, per_call);
 }
 
 static size_t in_elem_bytes(const pfdsp_case *c) {
@@ -504,6 +339,7 @@ static void run_trial(const options *o, int ci, int n, int trial, const void *in
     }
     memset(s, 0, sizeof *s);
     s->lib = order[k];
+    s->c = c;
     s->inst.n = n;
     s->inst.in = buf[0];
     s->inst.out = c->in_place ? buf[0] : buf[1];
@@ -517,11 +353,7 @@ static void run_trial(const options *o, int ci, int n, int trial, const void *in
     count++;
   }
   for (int i = 0; i < count; i++) {
-    slots[i].ns = (double *)calloc((size_t)o->rounds, sizeof(double));
-    slots[i].cycles = (double *)calloc((size_t)o->rounds, sizeof(double));
-    slots[i].ghz = (double *)calloc((size_t)o->rounds, sizeof(double));
-    slots[i].ratios = (double *)calloc((size_t)o->rounds, sizeof(double));
-    if (!slots[i].ns || !slots[i].cycles || !slots[i].ghz || !slots[i].ratios) die("out of memory");
+    alloc_batches(&slots[i], o->rounds);
     order[i] = i;
   }
 
@@ -534,7 +366,7 @@ static void run_trial(const options *o, int ci, int n, int trial, const void *in
       else check_outputs(c, slots, count, input, in_bytes, buf[1], out_bytes);
     }
     if (in_bytes) memcpy(buf[0], input, in_bytes);
-    for (int i = 0; i < count; i++) slots[i].calls = calibrate(c, &slots[i], o->batch_us * 1000.0);
+    for (int i = 0; i < count; i++) slots[i].calls = calibrate(&slots[i], o->batch_us * 1000.0);
     /* calibrating ran the in-place loops on the input */
     if (in_bytes) memcpy(buf[0], input, in_bytes);
 
@@ -579,10 +411,7 @@ static void run_trial(const options *o, int ci, int n, int trial, const void *in
     for (int i = 0; i < count; i++) {
       add_result(&slots[i], ci, n, trial);
       c->destroy(&slots[i].inst);
-      free(slots[i].ns);
-      free(slots[i].cycles);
-      free(slots[i].ghz);
-      free(slots[i].ratios);
+      free_batches(&slots[i]);
     }
   }
   for (int i = 0; i < 2; i++) bench_aligned_free(block[i]);
@@ -724,25 +553,6 @@ static void usage(FILE *f) {
           "  --list              print the functions and their length rules, and what\n"
           "                      each library given lacks, and exit\n"
           "  --help\n");
-}
-
-static int int_arg(const char *option, const char *text, int lowest, int highest) {
-  char *end;
-  long long v = strtoll(text, &end, 10);
-  if (end == text || *end || v < lowest || v > highest) die("%s: bad value '%s'", option, text);
-  return (int)v;
-}
-
-static double real_arg(const char *option, const char *text) {
-  char *end;
-  double v = strtod(text, &end);
-  if (end == text || *end || !(v >= 0 && v < HUGE_VAL)) die("%s: bad value '%s'", option, text);
-  return v;
-}
-
-static int compare_ints(const void *a, const void *b) {
-  int x = *(const int *)a, y = *(const int *)b;
-  return (x > y) - (x < y);
 }
 
 /* --sizes as a sorted list without duplicates */

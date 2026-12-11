@@ -365,8 +365,7 @@ def simd_lines(meta, rows, engines) -> list:
     In a run with --pads the engines pffft@LABEL+PAD are the pads of the
     revision pffft@LABEL; without, each engine is a revision."""
     revisions = {e: e.rpartition("+")[0] for e in engines} if meta.get("pads") or meta.get("orders") else None
-    lines, warnings = results.simd_summary(meta, rows, engines=engines, revisions=revisions)
-    return lines + [f"WARNING: {w}" for w in warnings]
+    return results.simd_report(meta, rows, engines=engines, revisions=revisions)
 
 
 def fresh_copies(order, launch):

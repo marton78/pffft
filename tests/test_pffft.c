@@ -24,10 +24,17 @@
 
  */
 
+/* One source for both precisions: PF(name) is the function pffft_name in
+   float and pffftd_name in double. */
 #ifdef PFFFT_ENABLE_FLOAT
 #include "pffft/pffft.h"
 
 typedef float pffft_scalar;
+typedef PFFFT_Setup setup_t;
+#  define PF(name) pffft_##name
+#  define PREC_NAME "float"
+#  define VALIDATE_SIMD validate_pffft_simd_ex
+#  define VALIDATE_SIMD_VARIANT validate_pffft_simd_variant_ex
 #else
 /*
 Note: adapted for double precision dynamic range version.
@@ -35,6 +42,11 @@ Note: adapted for double precision dynamic range version.
 #include "pffft/pffft_double.h"
 
 typedef double pffft_scalar;
+typedef PFFFTD_Setup setup_t;
+#  define PF(name) pffftd_##name
+#  define PREC_NAME "double"
+#  define VALIDATE_SIMD validate_pffftd_simd_ex
+#  define VALIDATE_SIMD_VARIANT validate_pffftd_simd_variant_ex
 #endif
 
 #include <math.h>
@@ -49,21 +61,8 @@ typedef double pffft_scalar;
 static const pffft_tuning_t *g_tuning = NULL;
 /* the SIMD variant that --variant= forces (its name), which every setup must run */
 static const char *g_variant = NULL;
-#ifdef PFFFT_ENABLE_FLOAT
-#  define TEST_NEW_SETUP(N, kind) \
-     (g_tuning ? pffft_new_setup_tuned(N, kind, g_tuning) : pffft_new_setup(N, kind))
-#  define TEST_DEFAULT_TUNING pffft_default_tuning
-#  define TEST_IN_USE pffft_variant_in_use
-#  define TEST_VARIANT_NAME pffft_variant_name
-#  define TEST_DESTROY pffft_destroy_setup
-#else
-#  define TEST_NEW_SETUP(N, kind) \
-     (g_tuning ? pffftd_new_setup_tuned(N, kind, g_tuning) : pffftd_new_setup(N, kind))
-#  define TEST_DEFAULT_TUNING pffftd_default_tuning
-#  define TEST_IN_USE pffftd_variant_in_use
-#  define TEST_VARIANT_NAME pffftd_variant_name
-#  define TEST_DESTROY pffftd_destroy_setup
-#endif
+#define TEST_NEW_SETUP(N, kind) \
+  (g_tuning ? PF(new_setup_tuned)(N, kind, g_tuning) : PF(new_setup)(N, kind))
 
 /* define own constants required to turn off g++ extensions .. */
 #ifndef M_PI
@@ -103,21 +102,12 @@ static const char *g_variant = NULL;
 
 int test(int N, int cplx, int useOrdered) {
   int Nfloat = (cplx ? N*2 : N);
-#ifdef PFFFT_ENABLE_FLOAT
-  pffft_scalar *X = pffft_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *Y = pffft_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *R = pffft_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *Z = pffft_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *I = pffft_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *W = pffft_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-#else
-  pffft_scalar *X = pffftd_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *Y = pffftd_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *R = pffftd_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *Z = pffftd_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *I = pffftd_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-  pffft_scalar *W = pffftd_aligned_malloc((unsigned)Nfloat * sizeof(pffft_scalar));
-#endif
+  pffft_scalar *X = PF(aligned_malloc)((unsigned)Nfloat * sizeof(pffft_scalar));
+  pffft_scalar *Y = PF(aligned_malloc)((unsigned)Nfloat * sizeof(pffft_scalar));
+  pffft_scalar *R = PF(aligned_malloc)((unsigned)Nfloat * sizeof(pffft_scalar));
+  pffft_scalar *Z = PF(aligned_malloc)((unsigned)Nfloat * sizeof(pffft_scalar));
+  pffft_scalar *I = PF(aligned_malloc)((unsigned)Nfloat * sizeof(pffft_scalar));
+  pffft_scalar *W = PF(aligned_malloc)((unsigned)Nfloat * sizeof(pffft_scalar));
   pffft_scalar amp = (pffft_scalar)1.0;
   double freq, dPhi, phi, phi0;
   double pwr, pwrCar, pwrOther, err, errSum, mag, expextedMag;
@@ -125,20 +115,15 @@ int test(int N, int cplx, int useOrdered) {
   int step = N/16;
   const double expectedDynRange = ( N & (N-1) ) ? EXPECTED_DYN_RANGE_NON_POW2 : EXPECTED_DYN_RANGE;
 
-#ifdef PFFFT_ENABLE_FLOAT
-  assert( pffft_is_valid_size(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL) );
-  PFFFT_Setup *s = TEST_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
-#else
-  assert( pffftd_is_valid_size(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL) );
-  PFFFTD_Setup *s = TEST_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
-#endif
+  assert( PF(is_valid_size)(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL) );
+  setup_t *s = TEST_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
   assert(s);
   if (!s) {
     printf("Error setting up PFFFT!\n");
     return 1;
   }
-  if (g_variant && strcmp(TEST_IN_USE(s), g_variant) != 0) {
-    printf("the setup of N=%d runs %s, not the forced %s\n", N, TEST_IN_USE(s), g_variant);
+  if (g_variant && strcmp(PF(variant_in_use)(s), g_variant) != 0) {
+    printf("the setup of N=%d runs %s, not the forced %s\n", N, PF(variant_in_use)(s), g_variant);
     return 1;
   }
 
@@ -195,34 +180,19 @@ int test(int N, int cplx, int useOrdered) {
       }
 
       /* forward transform from X --> Y  .. using work buffer W */
-#ifdef PFFFT_ENABLE_FLOAT
       if ( useOrdered )
-        pffft_transform_ordered(s, X, Y, W, PFFFT_FORWARD );
+        PF(transform_ordered)(s, X, Y, W, PFFFT_FORWARD );
       else
       {
-        pffft_transform(s, X, R, W, PFFFT_FORWARD );  /* use R for reordering */
-        pffft_zreorder(s, R, Y, PFFFT_FORWARD ); /* reorder into Y[] for power calculations */
+        PF(transform)(s, X, R, W, PFFFT_FORWARD );  /* use R for reordering */
+        PF(zreorder)(s, R, Y, PFFFT_FORWARD ); /* reorder into Y[] for power calculations */
       }
-#else
-      if ( useOrdered )
-        pffftd_transform_ordered(s, X, Y, W, PFFFT_FORWARD );
-      else
-      {
-        pffftd_transform(s, X, R, W, PFFFT_FORWARD );  /* use R for reordering */
-        pffftd_zreorder(s, R, Y, PFFFT_FORWARD ); /* reorder into Y[] for power calculations */
-      }
-#endif
 
       /* "input and output may alias": the in-place forward transform
          must match the out-of-place one bit-exactly */
       memcpy(I, X, (size_t)Nfloat * sizeof(pffft_scalar));
-#ifdef PFFFT_ENABLE_FLOAT
-      if ( useOrdered ) pffft_transform_ordered(s, I, I, W, PFFFT_FORWARD );
-      else              pffft_transform(s, I, I, W, PFFFT_FORWARD );
-#else
-      if ( useOrdered ) pffftd_transform_ordered(s, I, I, W, PFFFT_FORWARD );
-      else              pffftd_transform(s, I, I, W, PFFFT_FORWARD );
-#endif
+      if ( useOrdered ) PF(transform_ordered)(s, I, I, W, PFFFT_FORWARD );
+      else              PF(transform)(s, I, I, W, PFFFT_FORWARD );
       if ( memcmp(I, useOrdered ? Y : R, (size_t)Nfloat * sizeof(pffft_scalar)) != 0 ) {
         retError = 1;
         printf("%s fft %d  bin %d : in-place forward transform differs from out-of-place!\n", (cplx ? "cplx":"real"), N, k);
@@ -284,26 +254,14 @@ int test(int N, int cplx, int useOrdered) {
 
 
       /* now convert spectrum back */
-#ifdef PFFFT_ENABLE_FLOAT
       if (useOrdered)
-        pffft_transform_ordered(s, Y, Z, W, PFFFT_BACKWARD);
+        PF(transform_ordered)(s, Y, Z, W, PFFFT_BACKWARD);
       else
-        pffft_transform(s, R, Z, W, PFFFT_BACKWARD);
-#else
-      if (useOrdered)
-        pffftd_transform_ordered(s, Y, Z, W, PFFFT_BACKWARD);
-      else
-        pffftd_transform(s, R, Z, W, PFFFT_BACKWARD);
-#endif
+        PF(transform)(s, R, Z, W, PFFFT_BACKWARD);
 
       /* in-place backward transform (I holds the forward result) */
-#ifdef PFFFT_ENABLE_FLOAT
-      if ( useOrdered ) pffft_transform_ordered(s, I, I, W, PFFFT_BACKWARD);
-      else              pffft_transform(s, I, I, W, PFFFT_BACKWARD);
-#else
-      if ( useOrdered ) pffftd_transform_ordered(s, I, I, W, PFFFT_BACKWARD);
-      else              pffftd_transform(s, I, I, W, PFFFT_BACKWARD);
-#endif
+      if ( useOrdered ) PF(transform_ordered)(s, I, I, W, PFFFT_BACKWARD);
+      else              PF(transform)(s, I, I, W, PFFFT_BACKWARD);
       if ( memcmp(I, Z, (size_t)Nfloat * sizeof(pffft_scalar)) != 0 ) {
         retError = 1;
         printf("%s fft %d  bin %d : in-place backward transform differs from out-of-place!\n", (cplx ? "cplx":"real"), N, k);
@@ -329,23 +287,13 @@ int test(int N, int cplx, int useOrdered) {
     }
 
   }
-#ifdef PFFFT_ENABLE_FLOAT
-  pffft_destroy_setup(s);
-  pffft_aligned_free(X);
-  pffft_aligned_free(Y);
-  pffft_aligned_free(Z);
-  pffft_aligned_free(I);
-  pffft_aligned_free(R);
-  pffft_aligned_free(W);
-#else
-  pffftd_destroy_setup(s);
-  pffftd_aligned_free(X);
-  pffftd_aligned_free(Y);
-  pffftd_aligned_free(Z);
-  pffftd_aligned_free(I);
-  pffftd_aligned_free(R);
-  pffftd_aligned_free(W);
-#endif
+  PF(destroy_setup)(s);
+  PF(aligned_free)(X);
+  PF(aligned_free)(Y);
+  PF(aligned_free)(Z);
+  PF(aligned_free)(I);
+  PF(aligned_free)(R);
+  PF(aligned_free)(W);
 
   return retError;
 }
@@ -356,49 +304,30 @@ int test(int N, int cplx, int useOrdered) {
 static int test_zconvolve_unscaled(int N)
 {
   int j, retError = 0;
-#ifdef PFFFT_ENABLE_FLOAT
-  typedef PFFFT_Setup setup_t;
-#define ZT_NEW_SETUP     TEST_NEW_SETUP
-#define ZT_DESTROY_SETUP pffft_destroy_setup
-#define ZT_TRANSFORM     pffft_transform
-#define ZT_ZCONV_SCALE   pffft_zconvolve_scale
-#define ZT_ZCONVOLVE     pffft_zconvolve
-#define ZT_MALLOC        pffft_aligned_malloc
-#define ZT_FREE          pffft_aligned_free
-#else
-  typedef PFFFTD_Setup setup_t;
-#define ZT_NEW_SETUP     TEST_NEW_SETUP
-#define ZT_DESTROY_SETUP pffftd_destroy_setup
-#define ZT_TRANSFORM     pffftd_transform
-#define ZT_ZCONV_SCALE   pffftd_zconvolve_scale
-#define ZT_ZCONVOLVE     pffftd_zconvolve
-#define ZT_MALLOC        pffftd_aligned_malloc
-#define ZT_FREE          pffftd_aligned_free
-#endif
   setup_t *s;
   pffft_scalar *X, *H, *SX, *SH, *CNew, *CRef, *Y, *W;
 
-  s = ZT_NEW_SETUP(N, PFFFT_REAL);
+  s = TEST_NEW_SETUP(N, PFFFT_REAL);
   assert(s);
-  X    = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  H    = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  SX   = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  SH   = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  CNew = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  CRef = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  Y    = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  W    = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
+  X    = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  H    = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  SX   = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  SH   = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  CNew = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  CRef = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  Y    = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  W    = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
 
   for ( j = 0; j < N; ++j ) {
     X[j] = (pffft_scalar)(sin(0.1*j) + 0.3*cos(0.9*j));
     H[j] = (j == 4 ? (pffft_scalar)1.0 : (pffft_scalar)0.0); /* impulse delayed by 4 samples */
   }
 
-  ZT_TRANSFORM(s, X, SX, W, PFFFT_FORWARD);
-  ZT_TRANSFORM(s, H, SH, W, PFFFT_FORWARD);
+  PF(transform)(s, X, SX, W, PFFFT_FORWARD);
+  PF(transform)(s, H, SH, W, PFFFT_FORWARD);
 
-  ZT_ZCONVOLVE(s, SX, SH, CNew);
-  ZT_ZCONV_SCALE(s, SX, SH, CRef, 1.0);
+  PF(zconvolve)(s, SX, SH, CNew);
+  PF(zconvolve_scale)(s, SX, SH, CRef, 1.0);
 
   if ( memcmp(CNew, CRef, N * sizeof(pffft_scalar)) != 0 ) {
     printf("real fft %d: zconvolve() differs from zconvolve_scale(.., 1.0)\n", N);
@@ -411,32 +340,32 @@ static int test_zconvolve_unscaled(int N)
      write them back after it, which only works if the compiler is not
      told (via restrict) that the destination cannot alias the inputs. */
   memcpy(CNew, SX, N * sizeof(pffft_scalar));
-  ZT_ZCONVOLVE(s, CNew, SH, CNew);
+  PF(zconvolve)(s, CNew, SH, CNew);
   if ( memcmp(CNew, CRef, N * sizeof(pffft_scalar)) != 0 ) {
     printf("real fft %d: in-place zconvolve(a, b, a) differs from out-of-place\n", N);
     retError = 1;
   }
   memcpy(CNew, SH, N * sizeof(pffft_scalar));
-  ZT_ZCONVOLVE(s, SX, CNew, CNew);
+  PF(zconvolve)(s, SX, CNew, CNew);
   if ( memcmp(CNew, CRef, N * sizeof(pffft_scalar)) != 0 ) {
     printf("real fft %d: in-place zconvolve(a, b, b) differs from out-of-place\n", N);
     retError = 1;
   }
   memcpy(CNew, SX, N * sizeof(pffft_scalar));
-  ZT_ZCONV_SCALE(s, CNew, SH, CNew, 1.0);
+  PF(zconvolve_scale)(s, CNew, SH, CNew, 1.0);
   if ( memcmp(CNew, CRef, N * sizeof(pffft_scalar)) != 0 ) {
     printf("real fft %d: in-place zconvolve_scale(a, b, a) differs from out-of-place\n", N);
     retError = 1;
   }
   memcpy(CNew, SH, N * sizeof(pffft_scalar));
-  ZT_ZCONV_SCALE(s, SX, CNew, CNew, 1.0);
+  PF(zconvolve_scale)(s, SX, CNew, CNew, 1.0);
   if ( memcmp(CNew, CRef, N * sizeof(pffft_scalar)) != 0 ) {
     printf("real fft %d: in-place zconvolve_scale(a, b, b) differs from out-of-place\n", N);
     retError = 1;
   }
-  ZT_ZCONVOLVE(s, SX, SH, CNew);   /* recompute out-of-place for the round trip below */
+  PF(zconvolve)(s, SX, SH, CNew);   /* recompute out-of-place for the round trip below */
 
-  ZT_TRANSFORM(s, CNew, Y, W, PFFFT_BACKWARD);
+  PF(transform)(s, CNew, Y, W, PFFFT_BACKWARD);
   for ( j = 0; j < N-4; ++j ) {
     pffft_scalar expected = (pffft_scalar)(X[j]);
     pffft_scalar got      = (pffft_scalar)(Y[j+4] / N);
@@ -448,9 +377,9 @@ static int test_zconvolve_unscaled(int N)
     }
   }
 
-  ZT_FREE(X); ZT_FREE(H); ZT_FREE(SX); ZT_FREE(SH);
-  ZT_FREE(CNew); ZT_FREE(CRef); ZT_FREE(Y); ZT_FREE(W);
-  ZT_DESTROY_SETUP(s);
+  PF(aligned_free)(X); PF(aligned_free)(H); PF(aligned_free)(SX); PF(aligned_free)(SH);
+  PF(aligned_free)(CNew); PF(aligned_free)(CRef); PF(aligned_free)(Y); PF(aligned_free)(W);
+  PF(destroy_setup)(s);
   return retError;
 }
 
@@ -470,51 +399,32 @@ static int test_zconvolve_accumulate(int N, int cplx)
   int j, retError = 0;
   const int nf = ( cplx ? 2 : 1 ) * N;
   const pffft_scalar scaling = (pffft_scalar)0.375;
-#ifdef PFFFT_ENABLE_FLOAT
-  typedef PFFFT_Setup setup_t;
-#define ZT_NEW_SETUP     TEST_NEW_SETUP
-#define ZT_DESTROY_SETUP pffft_destroy_setup
-#define ZT_TRANSFORM     pffft_transform
-#define ZT_ZCONV_SCALE   pffft_zconvolve_scale
-#define ZT_ZCONV_ACC     pffft_zconvolve_accumulate
-#define ZT_MALLOC        pffft_aligned_malloc
-#define ZT_FREE          pffft_aligned_free
-#else
-  typedef PFFFTD_Setup setup_t;
-#define ZT_NEW_SETUP     TEST_NEW_SETUP
-#define ZT_DESTROY_SETUP pffftd_destroy_setup
-#define ZT_TRANSFORM     pffftd_transform
-#define ZT_ZCONV_SCALE   pffftd_zconvolve_scale
-#define ZT_ZCONV_ACC     pffftd_zconvolve_accumulate
-#define ZT_MALLOC        pffftd_aligned_malloc
-#define ZT_FREE          pffftd_aligned_free
-#endif
   setup_t *s;
   pffft_scalar *X, *H, *A, *B, *C, *C0, *D, *W;
 
-  s = ZT_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
+  s = TEST_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
   assert(s);
-  X  = (pffft_scalar*)ZT_MALLOC(nf * sizeof(pffft_scalar));
-  H  = (pffft_scalar*)ZT_MALLOC(nf * sizeof(pffft_scalar));
-  A  = (pffft_scalar*)ZT_MALLOC(nf * sizeof(pffft_scalar));
-  B  = (pffft_scalar*)ZT_MALLOC(nf * sizeof(pffft_scalar));
-  C  = (pffft_scalar*)ZT_MALLOC(nf * sizeof(pffft_scalar));
-  C0 = (pffft_scalar*)ZT_MALLOC(nf * sizeof(pffft_scalar));
-  D  = (pffft_scalar*)ZT_MALLOC(nf * sizeof(pffft_scalar));
-  W  = (pffft_scalar*)ZT_MALLOC(nf * sizeof(pffft_scalar));
+  X  = (pffft_scalar*)PF(aligned_malloc)(nf * sizeof(pffft_scalar));
+  H  = (pffft_scalar*)PF(aligned_malloc)(nf * sizeof(pffft_scalar));
+  A  = (pffft_scalar*)PF(aligned_malloc)(nf * sizeof(pffft_scalar));
+  B  = (pffft_scalar*)PF(aligned_malloc)(nf * sizeof(pffft_scalar));
+  C  = (pffft_scalar*)PF(aligned_malloc)(nf * sizeof(pffft_scalar));
+  C0 = (pffft_scalar*)PF(aligned_malloc)(nf * sizeof(pffft_scalar));
+  D  = (pffft_scalar*)PF(aligned_malloc)(nf * sizeof(pffft_scalar));
+  W  = (pffft_scalar*)PF(aligned_malloc)(nf * sizeof(pffft_scalar));
 
   for ( j = 0; j < nf; ++j ) {
     X[j] = (pffft_scalar)(sin(0.37*j) + 0.5*cos(1.71*j + 0.3));
     H[j] = (pffft_scalar)(cos(0.11*j) - 0.25*sin(0.53*j));
   }
-  ZT_TRANSFORM(s, X, A, W, PFFFT_FORWARD);
-  ZT_TRANSFORM(s, H, B, W, PFFFT_FORWARD);
+  PF(transform)(s, X, A, W, PFFFT_FORWARD);
+  PF(transform)(s, H, B, W, PFFFT_FORWARD);
 
   for ( j = 0; j < nf; ++j )
     C0[j] = C[j] = (pffft_scalar)(1000.0 + j);
 
-  ZT_ZCONV_ACC(s, A, B, C, scaling);
-  ZT_ZCONV_SCALE(s, A, B, D, scaling);
+  PF(zconvolve_accumulate)(s, A, B, C, scaling);
+  PF(zconvolve_scale)(s, A, B, D, scaling);
 
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
@@ -530,7 +440,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
   /* documented aliasing: dft_ab == dft_a (accumulate the product into
      the first operand) and dft_ab == dft_b must both work */
   memcpy(C, A, nf * sizeof(pffft_scalar));
-  ZT_ZCONV_ACC(s, C, B, C, scaling);
+  PF(zconvolve_accumulate)(s, C, B, C, scaling);
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)A[j] + (double)D[j];
@@ -542,7 +452,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
     }
   }
   memcpy(C, B, nf * sizeof(pffft_scalar));
-  ZT_ZCONV_ACC(s, A, C, C, scaling);
+  PF(zconvolve_accumulate)(s, A, C, C, scaling);
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)B[j] + (double)D[j];
@@ -554,9 +464,9 @@ static int test_zconvolve_accumulate(int N, int cplx)
     }
   }
 
-  ZT_FREE(X); ZT_FREE(H); ZT_FREE(A); ZT_FREE(B);
-  ZT_FREE(C); ZT_FREE(C0); ZT_FREE(D); ZT_FREE(W);
-  ZT_DESTROY_SETUP(s);
+  PF(aligned_free)(X); PF(aligned_free)(H); PF(aligned_free)(A); PF(aligned_free)(B);
+  PF(aligned_free)(C); PF(aligned_free)(C0); PF(aligned_free)(D); PF(aligned_free)(W);
+  PF(destroy_setup)(s);
   return retError;
 }
 
@@ -569,49 +479,28 @@ static int test_zconvolve_accumulate(int N, int cplx)
 static int test_zerophase(int N)
 {
   int j, k, retError = 0;
-#ifdef PFFFT_ENABLE_FLOAT
-  typedef PFFFT_Setup setup_t;
-#define ZT_NEW_SETUP     TEST_NEW_SETUP
-#define ZT_DESTROY_SETUP pffft_destroy_setup
-#define ZT_TRANSFORM     pffft_transform
-#define ZT_ZCONVERT_ZP   pffft_zconvert_zp
-#define ZT_ZCONV_SCALE   pffft_zconvolve_scale
-#define ZT_ZCONVOLVE_ZP  pffft_zconvolve_zp
-#define ZT_MALLOC        pffft_aligned_malloc
-#define ZT_FREE          pffft_aligned_free
-#else
-  typedef PFFFTD_Setup setup_t;
-#define ZT_NEW_SETUP     TEST_NEW_SETUP
-#define ZT_DESTROY_SETUP pffftd_destroy_setup
-#define ZT_TRANSFORM     pffftd_transform
-#define ZT_ZCONVERT_ZP   pffftd_zconvert_zp
-#define ZT_ZCONV_SCALE   pffftd_zconvolve_scale
-#define ZT_ZCONVOLVE_ZP  pffftd_zconvolve_zp
-#define ZT_MALLOC        pffftd_aligned_malloc
-#define ZT_FREE          pffftd_aligned_free
-#endif
   setup_t *s;
   setup_t *scplx;
   /* symmetric FIR, centered at t = 0 : taps h[-4 .. 4] */
   pffft_scalar ht[9] = { 0.03, -0.10, 0.25, 0.75, 1.0, 0.75, 0.25, -0.10, 0.03 };
   pffft_scalar *X, *W, *H, *HZP, *HZPN, *C, *CRef, *Y;
-  s = ZT_NEW_SETUP(N, PFFFT_REAL);
-  scplx = ZT_NEW_SETUP(N, PFFFT_COMPLEX);
+  s = TEST_NEW_SETUP(N, PFFFT_REAL);
+  scplx = TEST_NEW_SETUP(N, PFFFT_COMPLEX);
   assert(s && scplx);
-  X    = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  W    = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  H    = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  HZP  = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  HZPN = (pffft_scalar*)ZT_MALLOC(N * sizeof(pffft_scalar));
-  C    = (pffft_scalar*)ZT_MALLOC(2 * N * sizeof(pffft_scalar));
-  CRef = (pffft_scalar*)ZT_MALLOC(2 * N * sizeof(pffft_scalar));
-  Y    = (pffft_scalar*)ZT_MALLOC(2 * N * sizeof(pffft_scalar));
+  X    = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  W    = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  H    = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  HZP  = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  HZPN = (pffft_scalar*)PF(aligned_malloc)(N * sizeof(pffft_scalar));
+  C    = (pffft_scalar*)PF(aligned_malloc)(2 * N * sizeof(pffft_scalar));
+  CRef = (pffft_scalar*)PF(aligned_malloc)(2 * N * sizeof(pffft_scalar));
+  Y    = (pffft_scalar*)PF(aligned_malloc)(2 * N * sizeof(pffft_scalar));
 
-  if ( ZT_ZCONVERT_ZP(scplx, W, HZP, 1.0) == 0 ) {
+  if ( PF(zconvert_zp)(scplx, W, HZP, 1.0) == 0 ) {
     printf("zero-phase fft %d: zconvert_zp accepted a PFFFT_COMPLEX setup!\n", N);
     retError = 1;
   }
-  if ( ZT_ZCONVOLVE_ZP(scplx, C, HZP, CRef) == 0 ) {
+  if ( PF(zconvolve_zp)(scplx, C, HZP, CRef) == 0 ) {
     printf("zero-phase fft %d: zconvolve_zp accepted a PFFFT_COMPLEX setup!\n", N);
     retError = 1;
   }
@@ -623,10 +512,10 @@ static int test_zerophase(int N)
   for ( j = 0; j <= 4; ++j )      W[j] = (pffft_scalar)ht[4+j];   /* h[0..4] */
   for ( j = 1; j <= 4; ++j )      W[N-j] = (pffft_scalar)ht[4-j]; /* h[-4..-1] wrapped */
 
-  ZT_TRANSFORM(s, X, C, NULL, PFFFT_FORWARD);
-  ZT_TRANSFORM(s, W, H, NULL, PFFFT_FORWARD);
+  PF(transform)(s, X, C, NULL, PFFFT_FORWARD);
+  PF(transform)(s, W, H, NULL, PFFFT_FORWARD);
 
-  if ( ZT_ZCONVERT_ZP(s, H, HZP, 1.0) != 0 ) {
+  if ( PF(zconvert_zp)(s, H, HZP, 1.0) != 0 ) {
     printf("zero-phase fft %d: zconvert_zp failed on a PFFFT_REAL setup!\n", N);
     retError = 1;
   }
@@ -641,7 +530,7 @@ static int test_zerophase(int N)
      lane-position assumptions. */
   for ( j = 0; j < N; ++j )
     CRef[j] = (pffft_scalar)123456789.0;
-  if ( ZT_ZCONVERT_ZP(s, H, CRef, 2.0) != 0 ) {
+  if ( PF(zconvert_zp)(s, H, CRef, 2.0) != 0 ) {
     printf("zero-phase fft %d: zconvert_zp(scaling=2) failed!\n", N);
     retError = 1;
   }
@@ -674,7 +563,7 @@ static int test_zerophase(int N)
   {
     for ( j = 0; j < N; ++j )
       CRef[j] = H[j];
-    if ( ZT_ZCONVERT_ZP(s, CRef, CRef, 1.0) != 0 ) {
+    if ( PF(zconvert_zp)(s, CRef, CRef, 1.0) != 0 ) {
       printf("zero-phase fft %d: in-place zconvert_zp failed\n", N);
       retError = 1;
     }
@@ -696,8 +585,8 @@ static int test_zerophase(int N)
   {
     for ( j = 0; j < N; ++j )
       CRef[j] = C[j];
-    ZT_ZCONVOLVE_ZP(s, CRef, HZP, CRef);        /* in-place is documented legal */
-    ZT_TRANSFORM(s, CRef, Y, NULL, PFFFT_BACKWARD);
+    PF(zconvolve_zp)(s, CRef, HZP, CRef);        /* in-place is documented legal */
+    PF(transform)(s, CRef, Y, NULL, PFFFT_BACKWARD);
     for ( j = 0; j < N; ++j ) {
       pffft_scalar ref = 0;
       for ( k = -4; k <= 4; ++k )
@@ -713,12 +602,12 @@ static int test_zerophase(int N)
   /* bit-exact cross-check against the plain complex multiply:
      converting with scaling == N cancels the internal 1/N, restoring
      the raw zero-phase spectrum */
-  if ( ZT_ZCONVERT_ZP(s, H, HZPN, (pffft_scalar)N) != 0 ) {
+  if ( PF(zconvert_zp)(s, H, HZPN, (pffft_scalar)N) != 0 ) {
     printf("zero-phase fft %d: zconvert_zp(scaling=N) failed!\n", N);
     retError = 1;
   }
-  ZT_ZCONV_SCALE(s, C, HZPN, CRef, 1.0);      /* reference from pristine C */
-  ZT_ZCONVOLVE_ZP(s, C, HZPN, C);             /* in-place is documented legal */
+  PF(zconvolve_scale)(s, C, HZPN, CRef, 1.0);      /* reference from pristine C */
+  PF(zconvolve_zp)(s, C, HZPN, C);             /* in-place is documented legal */
   /* unordered layout is not interleaved re/im pairs: compare flat.
      with a correctly converted zero-phase filter (H_im == 0) the plain
      complex multiply collapses to exactly what the zp path computes, and
@@ -732,9 +621,9 @@ static int test_zerophase(int N)
     }
   }
 
-  ZT_FREE(X); ZT_FREE(W); ZT_FREE(H); ZT_FREE(HZP); ZT_FREE(HZPN); ZT_FREE(C); ZT_FREE(CRef); ZT_FREE(Y);
-  ZT_DESTROY_SETUP(s);
-  ZT_DESTROY_SETUP(scplx);
+  PF(aligned_free)(X); PF(aligned_free)(W); PF(aligned_free)(H); PF(aligned_free)(HZP); PF(aligned_free)(HZPN); PF(aligned_free)(C); PF(aligned_free)(CRef); PF(aligned_free)(Y);
+  PF(destroy_setup)(s);
+  PF(destroy_setup)(scplx);
   return retError;
 }
 
@@ -757,100 +646,81 @@ static int test_tuning(void)
 {
   pffft_tuning_t t;
   int ret = 0;
-#ifdef PFFFT_ENABLE_FLOAT
-  PFFFT_Setup *s;
-#  define TT_NEW pffft_new_setup_tuned
-#  define TT_DESTROY pffft_destroy_setup
-#  define TT_IN_USE pffft_variant_in_use
-#  define TT_NAME pffft_variant_name
-#  define TT_DEFAULT pffft_default_variant
-#else
-  PFFFTD_Setup *s;
-#  define TT_NEW pffftd_new_setup_tuned
-#  define TT_DESTROY pffftd_destroy_setup
-#  define TT_IN_USE pffftd_variant_in_use
-#  define TT_NAME pffftd_variant_name
-#  define TT_DEFAULT pffftd_default_variant
-#endif
+  setup_t *s;
   int k, nvariants;
   memset(&t, 0, sizeof t);
-  TEST_DEFAULT_TUNING(&t, sizeof t);
+  PF(default_tuning)(&t, sizeof t);
   if (t.size != sizeof t) { printf("default_tuning: size %d, not %d\n", (int)t.size, (int)sizeof t); ret = 1; }
   {
     /* a caller with a larger struct (a newer header): the library fills
        its own fields and says how far it got */
     struct { pffft_tuning_t t; size_t more; } big;
     big.more = 12345;
-    TEST_DEFAULT_TUNING(&big.t, sizeof big);
+    PF(default_tuning)(&big.t, sizeof big);
     if (big.t.size != sizeof big.t || big.more != 12345) { printf("default_tuning wrote past its fields\n"); ret = 1; }
     /* a caller with a smaller one (an older header): only its fields */
     memset(&big, 0xAB, sizeof big);
-    TEST_DEFAULT_TUNING(&big.t, sizeof big.t.size + sizeof big.t.split_max_real);
+    PF(default_tuning)(&big.t, sizeof big.t.size + sizeof big.t.split_max_real);
     if (big.t.size != sizeof big.t.size + sizeof big.t.split_max_real || big.t.split_max_real == (size_t)0xABABABABABABABABull ||
         big.t.split_max_complex != (size_t)0xABABABABABABABABull) { printf("default_tuning ignored the size\n"); ret = 1; }
   }
   /* NULL: the default */
-  s = TT_NEW(64, PFFFT_REAL, NULL);
+  s = PF(new_setup_tuned)(64, PFFFT_REAL, NULL);
   if (!s) { printf("new_setup_tuned(NULL) failed\n"); ret = 1; }
-  TT_DESTROY(s);
+  PF(destroy_setup)(s);
   /* a size of 0 is a tuning that was not set */
   t.size = 0;
-  s = TT_NEW(64, PFFFT_REAL, &t);
+  s = PF(new_setup_tuned)(64, PFFFT_REAL, &t);
   if (s) { printf("new_setup_tuned with size 0 did not fail\n"); ret = 1; }
-  TT_DESTROY(s);
+  PF(destroy_setup)(s);
   /* a caller that knows only the first field */
   t.size = sizeof t.size + sizeof t.split_max_real;
-  s = TT_NEW(64, PFFFT_COMPLEX, &t);
+  s = PF(new_setup_tuned)(64, PFFFT_COMPLEX, &t);
   if (!s) { printf("new_setup_tuned with an old size failed\n"); ret = 1; }
-  TT_DESTROY(s);
+  PF(destroy_setup)(s);
   /* the SIMD variants: the default is 0, the best this CPU runs; one past
      the last, and a negative one, give NULL */
-  TEST_DEFAULT_TUNING(&t, sizeof t);
-  for (nvariants = 0; TT_NAME(nvariants + 1); nvariants++) {}
-  if (nvariants < 1 || TT_NAME(0) || TT_NAME(-1)) { printf("variant_name: %d variants, or a name for k < 1\n", nvariants); ret = 1; }
+  PF(default_tuning)(&t, sizeof t);
+  for (nvariants = 0; PF(variant_name)(nvariants + 1); nvariants++) {}
+  if (nvariants < 1 || PF(variant_name)(0) || PF(variant_name)(-1)) { printf("variant_name: %d variants, or a name for k < 1\n", nvariants); ret = 1; }
   if (t.variant != 0) {
     printf("default_tuning: variant %d, not 0 (the best this CPU runs)\n", t.variant);
     ret = 1;
   }
-  s = TT_NEW(64, PFFFT_REAL, NULL);
-  if (!s || strcmp(TT_IN_USE(s), TT_DEFAULT()) != 0) { printf("new_setup does not run default_variant()\n"); ret = 1; }
-  TT_DESTROY(s);
-  if (TT_IN_USE(NULL)) { printf("variant_in_use(NULL) is not NULL\n"); ret = 1; }
+  s = PF(new_setup_tuned)(64, PFFFT_REAL, NULL);
+  if (!s || strcmp(PF(variant_in_use)(s), PF(default_variant)()) != 0) { printf("new_setup does not run default_variant()\n"); ret = 1; }
+  PF(destroy_setup)(s);
+  if (PF(variant_in_use)(NULL)) { printf("variant_in_use(NULL) is not NULL\n"); ret = 1; }
   for (k = 1; k <= nvariants; k++) { /* a variant this CPU cannot run gives NULL too */
     t.variant = k;
-    s = TT_NEW(64, PFFFT_REAL, &t);
-    if (s && strcmp(TT_IN_USE(s), TT_NAME(k)) != 0) { printf("variant=%d runs %s, not %s\n", k, TT_IN_USE(s), TT_NAME(k)); ret = 1; }
+    s = PF(new_setup_tuned)(64, PFFFT_REAL, &t);
+    if (s && strcmp(PF(variant_in_use)(s), PF(variant_name)(k)) != 0) { printf("variant=%d runs %s, not %s\n", k, PF(variant_in_use)(s), PF(variant_name)(k)); ret = 1; }
     if (k == 1 && !s) { printf("variant=1, the baseline, gave no setup\n"); ret = 1; }
-    TT_DESTROY(s);
+    PF(destroy_setup)(s);
   }
   /* variant = 0: the best variant this CPU runs, the one new_setup() takes;
      also from a struct that is all zero but its size */
   t.variant = 0;
-  s = TT_NEW(64, PFFFT_REAL, &t);
-  if (!s || strcmp(TT_IN_USE(s), TT_DEFAULT()) != 0) { printf("variant=0 does not run default_variant()\n"); ret = 1; }
-  TT_DESTROY(s);
+  s = PF(new_setup_tuned)(64, PFFFT_REAL, &t);
+  if (!s || strcmp(PF(variant_in_use)(s), PF(default_variant)()) != 0) { printf("variant=0 does not run default_variant()\n"); ret = 1; }
+  PF(destroy_setup)(s);
   {
     pffft_tuning_t z;
     memset(&z, 0, sizeof z);
     z.size = sizeof z;
-    s = TT_NEW(64, PFFFT_REAL, &z);
-    if (!s || strcmp(TT_IN_USE(s), TT_DEFAULT()) != 0) { printf("a zeroed tuning does not run default_variant()\n"); ret = 1; }
-    TT_DESTROY(s);
+    s = PF(new_setup_tuned)(64, PFFFT_REAL, &z);
+    if (!s || strcmp(PF(variant_in_use)(s), PF(default_variant)()) != 0) { printf("a zeroed tuning does not run default_variant()\n"); ret = 1; }
+    PF(destroy_setup)(s);
   }
-  TEST_DEFAULT_TUNING(&t, sizeof t);
+  PF(default_tuning)(&t, sizeof t);
   t.variant = nvariants + 1;
-  s = TT_NEW(64, PFFFT_REAL, &t);
+  s = PF(new_setup_tuned)(64, PFFFT_REAL, &t);
   if (s) { printf("variant=%d, past the last variant, did not fail\n", nvariants + 1); ret = 1; }
-  TT_DESTROY(s);
+  PF(destroy_setup)(s);
   t.variant = -1;
-  s = TT_NEW(64, PFFFT_REAL, &t);
+  s = PF(new_setup_tuned)(64, PFFFT_REAL, &t);
   if (s) { printf("variant=-1 did not fail\n"); ret = 1; }
-  TT_DESTROY(s);
-#undef TT_NEW
-#undef TT_DESTROY
-#undef TT_IN_USE
-#undef TT_NAME
-#undef TT_DEFAULT
+  PF(destroy_setup)(s);
   if (!ret) printf("tests for pffft_new_setup_tuned() succeeded successfully.\n");
   return ret;
 }
@@ -894,7 +764,7 @@ int main(int argc, char **argv)
       continue;
     }
     if (!g_tuning) {
-      TEST_DEFAULT_TUNING(&tuning, sizeof tuning);
+      PF(default_tuning)(&tuning, sizeof tuning);
     }
     if (!strcmp(argv[i], "--split")) {
       tuning.split_max_real = tuning.split_max_complex = 1024;
@@ -921,12 +791,8 @@ int main(int argc, char **argv)
 
   if (variant) {
     /* the forced variant: built in, runnable here, and run by its setups */
-    const char *name = TEST_VARIANT_NAME(variant);
-#ifdef PFFFT_ENABLE_FLOAT
-    PFFFT_Setup *probe;
-#else
-    PFFFTD_Setup *probe;
-#endif
+    const char *name = PF(variant_name)(variant);
+    setup_t *probe;
     if (!name) {
       printf("--variant=%d: the build has no variant %d\n", variant, variant);
       return 1;
@@ -936,22 +802,18 @@ int main(int argc, char **argv)
       printf("--variant=%d: this CPU cannot run variant %d (%s): skipped\n", variant, variant, name);
       return 77;
     }
-    if (strcmp(TEST_IN_USE(probe), name) != 0) {
-      printf("--variant=%d asks for %s, but the setup runs %s\n", variant, name, TEST_IN_USE(probe));
-      TEST_DESTROY(probe);
+    if (strcmp(PF(variant_in_use)(probe), name) != 0) {
+      printf("--variant=%d asks for %s, but the setup runs %s\n", variant, name, PF(variant_in_use)(probe));
+      PF(destroy_setup)(probe);
       return 1;
     }
-    TEST_DESTROY(probe);
+    PF(destroy_setup)(probe);
     g_variant = name;
     printf("SIMD variant %d: %s\n", variant, name);
   }
 
   if (testSimd) {
-#ifdef PFFFT_ENABLE_FLOAT
-    int numErrs = variant ? validate_pffft_simd_variant_ex(variant, stdout) : validate_pffft_simd_ex(stdout);
-#else
-    int numErrs = variant ? validate_pffftd_simd_variant_ex(variant, stdout) : validate_pffftd_simd_ex(stdout);
-#endif
+    int numErrs = variant ? VALIDATE_SIMD_VARIANT(variant, stdout) : VALIDATE_SIMD(stdout);
     if (numErrs == -2) {
       printf("--variant=%d: this CPU cannot run it: skipped\n", variant);
       return 77;
@@ -965,22 +827,14 @@ int main(int argc, char **argv)
   resNextPw2 = 0;
   resIsPw2 = 0;
   for ( k = 0; k < (sizeof(inp_power_of_two)/sizeof(inp_power_of_two[0])); ++k) {
-#ifdef PFFFT_ENABLE_FLOAT
-    N = pffft_next_power_of_two(inp_power_of_two[k]);
-#else
-    N = pffftd_next_power_of_two(inp_power_of_two[k]);
-#endif
+    N = PF(next_power_of_two)(inp_power_of_two[k]);
     if (N != ref_power_of_two[k]) {
       resNextPw2 = 1;
       printf("pffft_next_power_of_two(%d) does deliver %d, which is not reference result %d!\n",
         inp_power_of_two[k], N, ref_power_of_two[k] );
     }
 
-#ifdef PFFFT_ENABLE_FLOAT
-    result = pffft_is_power_of_two(inp_power_of_two[k]);
-#else
-    result = pffftd_is_power_of_two(inp_power_of_two[k]);
-#endif
+    result = PF(is_power_of_two)(inp_power_of_two[k]);
     if (inp_power_of_two[k] == ref_power_of_two[k]) {
       if (!result) {
         resIsPw2 = 1;
@@ -1050,11 +904,7 @@ int main(int argc, char **argv)
     for ( i = 0; i < (int)(sizeof(sizes)/sizeof(sizes[0])); ++i )
     {
       N = sizes[i];
-#ifdef PFFFT_ENABLE_FLOAT
-      if (!pffft_is_valid_size(N, PFFFT_REAL))
-#else
-      if (!pffftd_is_valid_size(N, PFFFT_REAL))
-#endif
+      if (!PF(is_valid_size)(N, PFFFT_REAL))
         continue;
       result = test(N, 0 /* cplx fft */, 1 /* useOrdered */);
       resN = result;
@@ -1080,11 +930,7 @@ int main(int argc, char **argv)
     for ( i = 0; i < (int)(sizeof(sizes)/sizeof(sizes[0])); ++i )
     {
       N = sizes[i];
-#ifdef PFFFT_ENABLE_FLOAT
-      if (!pffft_is_valid_size(N, PFFFT_COMPLEX))
-#else
-      if (!pffftd_is_valid_size(N, PFFFT_COMPLEX))
-#endif
+      if (!PF(is_valid_size)(N, PFFFT_COMPLEX))
         continue;
       result = test(N, 1 /* cplx fft */, 1 /* useOrdered */);
       resN = result;
@@ -1098,11 +944,7 @@ int main(int argc, char **argv)
   }
 
   if (!resFFT) {
-#ifdef PFFFT_ENABLE_FLOAT
-    printf("all pffft transform tests (FORWARD/BACKWARD, REAL/COMPLEX, float) succeeded successfully.\n");
-#else
-    printf("all pffft transform tests (FORWARD/BACKWARD, REAL/COMPLEX, double) succeeded successfully.\n");
-#endif
+    printf("all pffft transform tests (FORWARD/BACKWARD, REAL/COMPLEX, " PREC_NAME ") succeeded successfully.\n");
   }
 
   resZconv = test_zconvolve_unscaled(64);

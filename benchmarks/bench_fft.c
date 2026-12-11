@@ -30,37 +30,12 @@ const char *pffft_simd_arch(void);
 const char *pffftd_simd_arch(void);
 #endif
 
-#define BENCH_STR_(x) #x
-#define BENCH_STR(x) BENCH_STR_(x)
-#if defined(__clang__)
-#  define BENCH_COMPILER "clang " __clang_version__
-#elif defined(__GNUC__)
-#  define BENCH_COMPILER "gcc " __VERSION__
-#elif defined(_MSC_VER)
-#  define BENCH_COMPILER "msvc " BENCH_STR(_MSC_VER)
-#else
-#  define BENCH_COMPILER "unknown"
-#endif
-
 #ifndef BENCH_TARGET_ARCH
 #  define BENCH_TARGET_ARCH "" /* TARGET_C_ARCH of the build: -march or /arch */
 #endif
 
 #define MAX_SIZES 512
 #define MAX_LIBS 16
-#define MAX_PAIRS (1 << 24)
-#define MIN_ROUNDS 10     /* --case-seconds never ends a trial before this */
-/* nor before every engine has this many clean batches, unless the trial has
- * taken CLEAN_PATIENCE times --case-seconds: a batch of a large n takes tens
- * of ms, and on Apple systems, which cannot pin, all 10 of them could touch
- * an efficiency core, leaving no cycle count */
-#define MIN_CLEAN 3
-#define CLEAN_PATIENCE 5
-#define PLACE_RANGE 16384 /* later trials shift each array by less than this */
-/* An engine whose batches ran at a clock this much below that of the batches
- * around them slowed the clock itself, and its cycles are charged for it (see
- * add_result). Other engines stay within 0.5%. */
-#define CLOCK_SLACK 0.02
 
 enum { F32, F64, NPREC };
 enum { SHOW_CYCLES, SHOW_NS, SHOW_MFLOPS };
@@ -134,51 +109,10 @@ typedef struct result {
 static registry g_reg[NPREC];
 static result *g_results;
 static int g_nresults, g_maxresults;
-static int g_counted; /* is there a cycle counter? */
-static int g_failed;  /* a self-check or a zero check failed */
-static uint64_t g_rng;
-static struct {
-  uint64_t ns, cycles, instructions, events[BENCH_MAX_EVENTS];
-  int known;
-} g_overhead; /* cost of an empty bench_snap_begin/end pair: the smallest seen */
 
-static void die(const char *fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  fprintf(stderr, "bench_fft: ");
-  vfprintf(stderr, fmt, ap);
-  fprintf(stderr, "\n");
-  va_end(ap);
-  exit(2);
-}
-
-/* splitmix64: the C library's rand() differs between systems, and a --seed
- * should give the same order and placement everywhere. */
-static uint64_t rnd(void) {
-  uint64_t z = (g_rng += 0x9E3779B97F4A7C15u);
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9u;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBu;
-  return z ^ (z >> 31);
-}
-
-static void shuffle(int *a, int count) {
-  for (int i = count - 1; i > 0; i--) {
-    int j = (int)(rnd() % (uint64_t)(i + 1)), t = a[i];
-    a[i] = a[j];
-    a[j] = t;
-  }
-}
-
-static int compare_doubles(const void *a, const void *b) {
-  double x = *(const double *)a, y = *(const double *)b;
-  return (x > y) - (x < y);
-}
-
-/* Sorts v, so that v[0] is the minimum afterwards. */
-static double median(double *v, int n) {
-  qsort(v, (size_t)n, sizeof *v, compare_doubles);
-  return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
-}
+#define BENCH_PROGRAM "bench_fft"
+#define BENCH_RUN(s, pairs) (s)->e->run(&(s)->inst, pairs)
+#include "bench_measure_impl.h"
 
 static double scalar_at(const void *array, size_t i, int prec) {
   return prec == F32 ? (double)((const float *)array)[i] : ((const double *)array)[i];
@@ -225,20 +159,6 @@ static const char *simd_name(void) {
   if (!strcmp(f32, f64)) return f32;
   snprintf(both, sizeof both, "%s (f32), %s (f64)", f32, f64);
   return both;
-}
-
-/* Copies the next item of a comma-separated list; returns 0 at its end. */
-static int next_item(const char **list, char *item, size_t size) {
-  const char *s = *list, *comma;
-  size_t len;
-  if (!*s) return 0;
-  comma = strchr(s, ',');
-  len = comma ? (size_t)(comma - s) : strlen(s);
-  if (len >= size) die("list item is too long: %s", s);
-  memcpy(item, s, len);
-  item[len] = 0;
-  *list = comma ? comma + 1 : s + len;
-  return 1;
 }
 
 /* the --tune of a label, or NULL */
@@ -310,34 +230,6 @@ static void load_engines(const options *o) {
  * Measuring
  * ---------------------------------------------------------------------- */
 
-/* A reading with the cost of taking it removed. The overhead is the smallest
- * one seen, so a real batch costs more than that; where one does not (a
- * coarse clock) the result still has to stay above zero, or the minimum over
- * the batches would be meaningless. */
-static double net(double gross, uint64_t overhead) {
-  if (gross > (double)overhead) return gross - (double)overhead;
-  return gross > 0 ? 0.5 * gross : 0.5;
-}
-
-/* One empty begin/end pair. With a counter only pairs on the fast cores
- * count: a program starts out on a slow core, where the pair takes longer and
- * its cycles are not in the count. That is also why sampling goes on during
- * the rounds instead of ending at start-up. */
-static void sample_overhead(void) {
-  bench_snap a, b;
-  bench_snap_begin(&a);
-  bench_snap_end(&b);
-  if (g_counted && (b.stray_cycles != a.stray_cycles || b.cycles == a.cycles)) return;
-  if (!g_overhead.known || b.ns - a.ns < g_overhead.ns) g_overhead.ns = b.ns - a.ns;
-  if (!g_overhead.known || b.cycles - a.cycles < g_overhead.cycles) g_overhead.cycles = b.cycles - a.cycles;
-  if (!g_overhead.known || b.instructions - a.instructions < g_overhead.instructions)
-    g_overhead.instructions = b.instructions - a.instructions;
-  for (int i = 0; i < bench_event_count(); i++) {
-    if (!g_overhead.known || b.events[i] - a.events[i] < g_overhead.events[i]) g_overhead.events[i] = b.events[i] - a.events[i];
-  }
-  g_overhead.known = 1;
-}
-
 /* One pair on random input must give back the input times the engine's gain.
  * Returns the largest error relative to the largest expected value. */
 static double self_check(const slot *s, int prec) {
@@ -374,91 +266,8 @@ static int all_zero(const bench_bufs *bufs, int prec) {
   return 1;
 }
 
-/* The number of pairs that fill a batch of target_ns. Every step is judged by
- * the fastest of three attempts, so that a slow first call (cold caches, lazy
- * binding) cannot settle for a batch that is far too short. For the same
- * reason attempts that strayed to a slow core are repeated, within limits. */
-static int calibrate(const slot *s, double target_ns) {
-  int pairs = 1;
-  double best, want;
-  for (;;) {
-    double fastest = 0;
-    int good = 0;
-    best = 0;
-    for (int tries = 0; tries < 6 && good < 3; tries++) {
-      bench_snap a, b;
-      double ns;
-      bench_snap_begin(&a);
-      s->e->run(&s->inst, pairs);
-      bench_snap_end(&b);
-      ns = net((double)(b.ns - a.ns), g_overhead.ns);
-      if (tries == 0 || ns < fastest) fastest = ns;
-      if (b.stray_cycles != a.stray_cycles) continue;
-      if (good++ == 0 || ns < best) best = ns;
-    }
-    if (!good) best = fastest;
-    /* long enough to be measured well: the rest is proportion */
-    if (8 * best >= target_ns || pairs >= MAX_PAIRS) break;
-    pairs *= 4;
-  }
-  want = floor(pairs * target_ns / best + 0.5);
-  return want < 1 ? 1 : want > MAX_PAIRS ? MAX_PAIRS : (int)want;
-}
-
-/* Returns the clock of the batch in cycles per nanosecond, 0 if it is not
- * clean. */
-static double record(slot *s, const bench_snap *a, const bench_snap *b) {
-  s->ns[s->batches++] = (double)(b->ns - a->ns);
-  /* Clean: no cycles on another kind of core, which would be missing from the
-   * count. A counter that stood still did not count this batch at all. */
-  if (g_counted && b->stray_cycles == a->stray_cycles && b->cycles != a->cycles && b->ns > a->ns) {
-    double cycles = (double)(b->cycles - a->cycles);
-    if (s->clean == 0 || cycles < s->best_cycles) {
-      s->best_cycles = cycles;
-      s->best_instructions = (double)(b->instructions - a->instructions);
-      for (int i = 0; i < bench_event_count(); i++) s->best_events[i] = (double)(b->events[i] - a->events[i]);
-    }
-    s->ghz[s->clean] = cycles / (double)(b->ns - a->ns);
-    s->cycles[s->clean] = cycles;
-    return s->ghz[s->clean++];
-  }
-  return 0;
-}
-
-/* The clock of each engine relative to the others': the median over its clean
- * batches of the batch's clock over the faster of the nearest clean batches
- * of other engines before and after it. Neighbours, so that the system
- * changing the clock during a trial does not count; the faster one, because
- * the clock recovers only some 40 us after AMX work, slowing the batch that
- * follows. who[] and ghz[] are the slot and record() of each batch in turn. */
-static void clock_ratios(slot *slots, int count, const int *who, const double *ghz, int nseq) {
-  for (int i = 0; i < nseq; i++) {
-    double ref = 0;
-    if (ghz[i] <= 0) continue;
-    for (int j = i - 1; j >= 0 && ref == 0; j--)
-      if (who[j] != who[i] && ghz[j] > 0) ref = ghz[j];
-    for (int j = i + 1; j < nseq; j++) {
-      if (who[j] == who[i] || ghz[j] <= 0) continue;
-      if (ghz[j] > ref) ref = ghz[j];
-      break;
-    }
-    if (ref > 0) {
-      slot *s = &slots[who[i]];
-      s->ratios[s->nratios++] = ghz[i] / ref;
-    }
-  }
-  for (int i = 0; i < count; i++) slots[i].clock = slots[i].nratios ? median(slots[i].ratios, slots[i].nratios) : 0;
-}
-
-/* Turns the batches of a slot into the cost of one transform.
- *
- * Cycles do not count a clock that the engine itself slows: on Apple chips
- * the clock drops by 10-25% while the AMX matrix unit works (vDSP uses it for
- * f32 FFTs from n=256 or 512 on an M2), much as AVX-512 slows Intel cores.
- * The engines take turns batch by batch, so a clock that differs between
- * them is their own doing, not the system's. An engine that runs at a lower
- * clock than the others is charged its cycles at theirs, which makes it
- * compare by time. */
+/* Turns the batches of a slot into the cost of one transform (set_costs),
+ * and of the --events. */
 static void add_result(slot *s, int prec, int cplx, int n, int trial) {
   const double per_transform = 0.5 / s->pairs;
   result *r;
@@ -477,26 +286,12 @@ static void add_result(slot *s, int prec, int cplx, int n, int trial) {
   r->pairs = s->pairs;
   r->batches = s->batches;
   r->clean = s->clean;
-  r->ns_median = net(median(s->ns, s->batches), g_overhead.ns) * per_transform;
-  r->ns = net(s->ns[0], g_overhead.ns) * per_transform;
-  r->cycles = r->cycles_median = r->instructions = r->ghz = r->clock = -1;
+  set_costs(r, s, per_transform);
   for (int i = 0; i < BENCH_MAX_EVENTS; i++) r->events[i] = -1;
-  if (s->clean > 0) {
-    double charge = 1;
-    r->ghz = median(s->ghz, s->clean);
-    if (s->clock > 0) {
-      r->clock = s->clock;
-      if (s->clock < 1 - CLOCK_SLACK) charge = 1 / s->clock;
-    }
-    r->cycles_median = net(median(s->cycles, s->clean), g_overhead.cycles) * per_transform * charge;
-    r->cycles = net(s->best_cycles, g_overhead.cycles) * per_transform * charge;
-    if (s->best_instructions > 0) /* 0: the system counts cycles only */
-      r->instructions = net(s->best_instructions, g_overhead.instructions) * per_transform;
-    /* an event may well not happen at all: 0 is a count, not "not counted" */
-    for (int i = 0; i < bench_event_count(); i++) {
-      double v = s->best_events[i] - (double)g_overhead.events[i];
-      if (bench_event_counted(i)) r->events[i] = (v > 0 ? v : 0) * per_transform;
-    }
+  /* an event may well not happen at all: 0 is a count, not "not counted" */
+  for (int i = 0; i < bench_event_count() && s->clean > 0; i++) {
+    double v = s->best_events[i] - (double)g_overhead.events[i];
+    if (bench_event_counted(i)) r->events[i] = (v > 0 ? v : 0) * per_transform;
   }
 }
 
@@ -569,11 +364,7 @@ static void run_trial(const options *o, const registry *reg, int prec, int cplx,
     count = kept;
   }
   for (int i = 0; i < count; i++) {
-    slots[i].ns = (double *)calloc((size_t)o->rounds, sizeof(double)); /* checks the product */
-    slots[i].cycles = (double *)calloc((size_t)o->rounds, sizeof(double));
-    slots[i].ghz = (double *)calloc((size_t)o->rounds, sizeof(double));
-    slots[i].ratios = (double *)calloc((size_t)o->rounds, sizeof(double));
-    if (!slots[i].ns || !slots[i].cycles || !slots[i].ghz || !slots[i].ratios) die("out of memory");
+    alloc_batches(&slots[i], o->rounds);
     order[i] = i;
   }
 
@@ -618,10 +409,7 @@ static void run_trial(const options *o, const registry *reg, int prec, int cplx,
     for (int i = 0; i < count; i++) {
       add_result(&slots[i], prec, cplx, n, trial);
       slots[i].e->destroy(&slots[i].inst);
-      free(slots[i].ns);
-      free(slots[i].cycles);
-      free(slots[i].ghz);
-      free(slots[i].ratios);
+      free_batches(&slots[i]);
     }
   }
   for (int i = 0; i < 4; i++) bench_aligned_free(block[i]);
@@ -825,20 +613,6 @@ static void usage(FILE *f) {
           "  --help\n");
 }
 
-static int int_arg(const char *option, const char *text, int lowest) {
-  char *end;
-  long long v = strtoll(text, &end, 10);
-  if (end == text || *end || v < lowest || v > INT_MAX) die("%s: bad value '%s'", option, text);
-  return (int)v;
-}
-
-static double real_arg(const char *option, const char *text) {
-  char *end;
-  double v = strtod(text, &end);
-  if (end == text || *end || !(v >= 0 && v < HUGE_VAL)) die("%s: bad value '%s'", option, text);
-  return v;
-}
-
 static void parse_flags(const char *option, const char *list, const char *const *names, int count, int *flags) {
   char item[16];
   memset(flags, 0, (size_t)count * sizeof *flags);
@@ -857,11 +631,6 @@ static int add_series(int *sizes, int count, int odd, int lowest, int highest) {
     sizes[count++] = (int)n;
   }
   return count;
-}
-
-static int compare_ints(const void *a, const void *b) {
-  int x = *(const int *)a, y = *(const int *)b;
-  return (x > y) - (x < y);
 }
 
 /* Expands --sizes into a sorted list without duplicates. */
@@ -892,7 +661,7 @@ static int expand_sizes(const options *o, int *sizes) {
       }
     } else {
       if (count == MAX_SIZES) die("too many sizes");
-      sizes[count++] = int_arg("--sizes", item, 1);
+      sizes[count++] = int_arg("--sizes", item, 1, INT_MAX);
     }
     for (int i = first; i <= last; i++) count = add_series(sizes, count, odd[i], o->min_n, o->max_n);
   }
@@ -941,8 +710,8 @@ static void parse_options(int argc, char **argv, options *o) {
     if (i + 1 >= argc) die("%s: unknown option, or its value is missing (see --help)", a);
     v = argv[++i];
     if (!strcmp(a, "--sizes")) o->sizes = v;
-    else if (!strcmp(a, "--min")) o->min_n = int_arg(a, v, 1);
-    else if (!strcmp(a, "--max")) o->max_n = int_arg(a, v, 1);
+    else if (!strcmp(a, "--min")) o->min_n = int_arg(a, v, 1, INT_MAX);
+    else if (!strcmp(a, "--max")) o->max_n = int_arg(a, v, 1, INT_MAX);
     else if (!strcmp(a, "--prec")) {
       int built[NPREC];
       memcpy(built, o->prec, sizeof built);
@@ -974,9 +743,9 @@ static void parse_options(int argc, char **argv, options *o) {
       if (tune_of(o, o->tune[o->ntunes].label)) die("--tune: the label '%s' is given twice", o->tune[o->ntunes].label);
       if (bench_tune_parse(eq + 1, &o->tune[o->ntunes].tune, err, sizeof err)) die("--tune %s: %s", v, err);
       o->tune[o->ntunes++].spec = eq + 1;
-    } else if (!strcmp(a, "--trials")) o->trials = int_arg(a, v, 1);
-    else if (!strcmp(a, "--seeds")) o->seeds = int_arg(a, v, 1);
-    else if (!strcmp(a, "--rounds")) o->rounds = int_arg(a, v, 1);
+    } else if (!strcmp(a, "--trials")) o->trials = int_arg(a, v, 1, INT_MAX);
+    else if (!strcmp(a, "--seeds")) o->seeds = int_arg(a, v, 1, INT_MAX);
+    else if (!strcmp(a, "--rounds")) o->rounds = int_arg(a, v, 1, INT_MAX);
     else if (!strcmp(a, "--batch-us")) o->batch_us = real_arg(a, v);
     else if (!strcmp(a, "--case-seconds")) o->case_seconds = real_arg(a, v);
     else if (!strcmp(a, "--csv")) o->csv = v;
@@ -989,13 +758,13 @@ static void parse_options(int argc, char **argv, options *o) {
       o->seed = strtoul(v, &end, 10);
       if (end == v || *end) die("--seed: bad value '%s'", v);
       o->have_seed = 1;
-    } else if (!strcmp(a, "--cpu")) o->pin = int_arg(a, v, 0);
+    } else if (!strcmp(a, "--cpu")) o->pin = int_arg(a, v, 0, INT_MAX);
     else if (!strcmp(a, "--events")) {
       char err[256];
       if (bench_platform_events(v, err, sizeof err)) die("--events: %s", err);
       o->events = v;
     }
-    else if (!strcmp(a, "--fftw-measure-max")) bench_fftw_measure_max = int_arg(a, v, 0);
+    else if (!strcmp(a, "--fftw-measure-max")) bench_fftw_measure_max = int_arg(a, v, 0, INT_MAX);
     else die("%s: unknown option (see --help)", a);
   }
   for (int i = 0; i < o->ntunes; i++) {
