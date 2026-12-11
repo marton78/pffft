@@ -1,8 +1,8 @@
-# check_avx_moves.cmake: an AVX variant of double precision of a build that
-# dispatches at run time must not load or store vectors with aligned moves
+# check_avx_moves.cmake: an AVX variant of a build that dispatches at run
+# time must not load or store vectors with aligned moves
 # of 32 or 64 bytes (vmovapd, vmovaps, vmovdqa, the non-temporal moves, on
 # ymm or zmm), which fault on the buffers aligned to 16
-# bytes that the SSE2 baseline takes. Disassembles the object MEMBER (<id>_f64) of the
+# bytes that the SSE baseline takes. Disassembles the object MEMBER (<id>_f64 or <id>_f32) of the
 # static library LIB with OBJDUMP; moves on the stack frame (rsp, rbp) and on
 # constants (rip) are fine. Fails also if the object has no unaligned ymm
 # moves at all: then the check would pass for nothing.
