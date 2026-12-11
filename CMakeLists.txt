@@ -176,6 +176,49 @@ endif()
 
 ######################################################
 
+# The settings the libraries PFFFT, PFDSP and PFFASTCONV share, in two calls
+# around each library's own, which keeps the order of their definitions and
+# options. pffft_library_begin(<target> <C|CXX>): the output name (the
+# target's name in lower case), _USE_MATH_DEFINES, the compiler's warnings
+# and the address sanitizer.
+function(pffft_library_begin target lang)
+  string(TOLOWER "${target}" _name)
+  set_target_properties(${target} PROPERTIES OUTPUT_NAME "${_name}")
+  target_compile_definitions(${target} PRIVATE _USE_MATH_DEFINES)
+  if (lang STREQUAL "CXX")
+    target_activate_cxx_compiler_warnings(${target})
+  else()
+    target_activate_c_compiler_warnings(${target})
+  endif()
+  if (PFFFT_USE_DEBUG_ASAN)
+    target_compile_options(${target} PRIVATE "-fsanitize=address")
+  endif()
+endfunction()
+
+# pffft_library_end(<target> <C|CXX> <static define> [LINK <libraries>...]
+#                   [PRIVATE_INCLUDES <dirs>...]): the libraries it links
+# (LINK, then ASan's and the math library), the include directories (the
+# public include/, then PRIVATE_INCLUDES), hidden symbols, and the
+# definition that tells the headers of a static library.
+function(pffft_library_end target lang static_define)
+  cmake_parse_arguments(_lib "" "" "LINK;PRIVATE_INCLUDES" ${ARGN})
+  target_link_libraries( ${target} ${_lib_LINK} ${ASANLIB} ${MATHLIB} )
+  target_include_directories(${target}
+    PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+      ${_lib_PRIVATE_INCLUDES}
+  )
+  set_target_properties(${target} PROPERTIES
+    ${lang}_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+  )
+  if(NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(${target} PUBLIC ${static_define})
+  endif()
+endfunction()
+
 # a build that dispatches at run time (cmake/simd_dispatch.cmake) compiles
 # pffft.c and pffft_double.c each followed by its precision's SIMD variants
 # (src/variants/), and pffft_dispatch.c last
@@ -193,8 +236,7 @@ set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu
     src/cpu_features/rv64.h src/cpu_features/ppc.h)
 add_library(PFFFT ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pffft_priv_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
-set_target_properties(PFFFT PROPERTIES OUTPUT_NAME "pffft")
-target_compile_definitions(PFFFT PRIVATE _USE_MATH_DEFINES)
+pffft_library_begin(PFFFT C)
 # pffft_common.c holds functions of both precisions (pffft_new_setup_tuned and
 # the SIMD variants): leave out the one not built
 if (NOT PFFFT_USE_TYPE_FLOAT)
@@ -203,12 +245,8 @@ endif()
 if (NOT PFFFT_USE_TYPE_DOUBLE)
   target_compile_definitions(PFFFT PRIVATE PFFFT_COMMON_NO_DOUBLE)
 endif()
-target_activate_c_compiler_warnings(PFFFT)
 if (PFFFT_USE_SCALAR_VECT)
   target_compile_definitions(PFFFT PRIVATE PFFFT_SCALVEC_ENABLED=1)
-endif()
-if (PFFFT_USE_DEBUG_ASAN)
-  target_compile_options(PFFFT PRIVATE "-fsanitize=address")
 endif()
 target_set_c_arch_flags(PFFFT)
 # GCC's RISC-V vector code fuses multiplies and adds into FMAs even without
@@ -228,22 +266,8 @@ endif()
 pffft_simd_dispatch_apply(PFFFT)
 pffft_report_simd_backend(PFFFT)
 pffft_simd_dispatch_report()
-target_link_libraries( PFFFT ${ASANLIB} ${MATHLIB} )
-target_include_directories(PFFFT
-  PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-  PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft
-)
-set_target_properties(PFFFT PROPERTIES
-  C_VISIBILITY_PRESET hidden
-  VISIBILITY_INLINES_HIDDEN ON
-)
-if(NOT BUILD_SHARED_LIBS)
-  target_compile_definitions(PFFFT PUBLIC PFFFT_STATIC_DEFINE)
-endif()
+pffft_library_end(PFFFT C PFFFT_STATIC_DEFINE
+  PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
 if (INSTALL_PFFFT)
   set(INSTALL_TARGETS ${INSTALL_TARGETS} PFFFT)
   set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.hpp)
@@ -262,12 +286,7 @@ if (PFFFT_USE_TYPE_FLOAT)
               src/pfdsp_dispatch.h src/pfdsp_dispatch_mixer.h src/pfdsp_dispatch_carrier.h src/pfdsp_dispatch_names.h ${PF_CPU_FEATURES_HEADERS} include/pffft/pfdsp.h )
   set_property(TARGET PFDSP PROPERTY CXX_STANDARD 11)
   set_property(TARGET PFDSP PROPERTY CXX_STANDARD_REQUIRED ON)
-  set_target_properties(PFDSP PROPERTIES OUTPUT_NAME "pfdsp")
-  target_compile_definitions(PFDSP PRIVATE _USE_MATH_DEFINES)
-  target_activate_cxx_compiler_warnings(PFDSP)
-  if (PFFFT_USE_DEBUG_ASAN)
-      target_compile_options(PFDSP PRIVATE "-fsanitize=address")
-  endif()
+  pffft_library_begin(PFDSP CXX)
   if (PFFFT_USE_SIMD)
       target_set_cxx_arch_flags(PFDSP)
   else()
@@ -275,22 +294,8 @@ if (PFFFT_USE_TYPE_FLOAT)
   endif()
   pfdsp_simd_dispatch_apply(PFDSP)
   pfdsp_simd_dispatch_report()
-  target_link_libraries( PFDSP ${ASANLIB} ${MATHLIB} )
-  target_include_directories(PFDSP
-    PUBLIC
-      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/src
-      ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft
-  )
-  set_target_properties(PFDSP PROPERTIES
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON
-  )
-  if(NOT BUILD_SHARED_LIBS)
-    target_compile_definitions(PFDSP PUBLIC PFDSP_STATIC_DEFINE)
-  endif()
+  pffft_library_end(PFDSP CXX PFDSP_STATIC_DEFINE
+    PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
   if (INSTALL_PFDSP)
       set(INSTALL_TARGETS ${INSTALL_TARGETS} PFDSP)
       set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pf_mixer.h include/pffft/pf_cplx.h include/pffft/pf_carrier.h include/pffft/pf_cic.h include/pffft/pfdsp.h)
@@ -302,27 +307,9 @@ endif()
 if (PFFFT_USE_TYPE_FLOAT)
   # only 'float' supported in PFFASTCONV
   add_library(PFFASTCONV src/pffastconv.c include/pffft/pffastconv.h include/pffft/pffft.h )
-  set_target_properties(PFFASTCONV PROPERTIES OUTPUT_NAME "pffastconv")
-  target_compile_definitions(PFFASTCONV PRIVATE _USE_MATH_DEFINES)
-  target_activate_c_compiler_warnings(PFFASTCONV)
-  if (PFFFT_USE_DEBUG_ASAN)
-    target_compile_options(PFFASTCONV PRIVATE "-fsanitize=address")
-  endif()
-  target_link_libraries( PFFASTCONV PFFFT ${ASANLIB} ${MATHLIB} )
-  target_include_directories(PFFASTCONV
-    PUBLIC
-      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft
-  )
-  set_target_properties(PFFASTCONV PROPERTIES
-    C_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON
-  )
-  if(NOT BUILD_SHARED_LIBS)
-    target_compile_definitions(PFFASTCONV PUBLIC PFFASTCONV_STATIC_DEFINE)
-  endif()
+  pffft_library_begin(PFFASTCONV C)
+  pffft_library_end(PFFASTCONV C PFFASTCONV_STATIC_DEFINE
+    LINK PFFFT PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
   if (INSTALL_PFFASTCONV)
     set(INSTALL_TARGETS ${INSTALL_TARGETS} PFFASTCONV)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffastconv.h)
