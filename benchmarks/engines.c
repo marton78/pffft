@@ -203,8 +203,10 @@ static void destroy_pffft(bench_instance *inst)
 
 /* ------------------------------------------------------------------------
  * pffft from a shared library given with --lib: "pffft@label", which calls
- * its pffft_transform_ordered(), and "pffft-ip@label", the same in place (as
- * pffft-ip, only when --engines names it). The library may be of any revision, so no header describes
+ * its pffft_transform_ordered(), "pffft-ip@label", the same in place (as
+ * pffft-ip, only when --engines names it), and "pffft-nw@label", the same as
+ * pffft@label without a work array (NULL, so that the transform makes its
+ * own; only when --engines names it, and only up to arrays of 256 KiB). The library may be of any revision, so no header describes
  * it: its functions are called through pointers that spell setups and arrays
  * as void * and enums as int.
  * ---------------------------------------------------------------------- */
@@ -227,6 +229,9 @@ typedef struct state_lib {
 /* Sets *fn, a function pointer of any type, to a function of the library, or
  * to NULL if the library lacks it. The bits are copied because ISO C does not
  * convert the object pointer of a symbol lookup to a function pointer. */
+/* pffft-nw@label: the largest work array the transform may put on the stack */
+#define NW_MAX_BYTES (256 * 1024)
+
 static void lib_function(void *lib, const char *symbol, void *fn)
 {
   void *address = bench_dl_sym(lib, symbol);
@@ -251,6 +256,9 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
   }
   /* revisions without is_valid_size refuse a size in new_setup */
   if (is_valid_size && !is_valid_size(n, kind)) return 1;
+  /* pffft-nw@: the transform puts its work array on the stack, which is
+     1 MiB in the main thread of Windows and iOS */
+  if (e->variant == 2 && (size_t)n * (cplx ? 2 : 1) * sizeof(scalar) > NW_MAX_BYTES) return 1;
   s = malloc(sizeof *s);
   if (!s) return 1;
   if (new_setup_tuned && default_tuning) {
@@ -295,6 +303,18 @@ static void run_lib_ip(const bench_instance *inst, int pairs)
   for (i = 0; i < pairs; i++) {
     s->transform(s->setup, x, x, work, 0); /* PFFFT_FORWARD */
     s->transform(s->setup, x, x, work, 1); /* PFFFT_BACKWARD */
+  }
+}
+
+/* pffft-nw@label: as pffft@label, without a work array */
+static void run_lib_nw(const bench_instance *inst, int pairs)
+{
+  const state_lib *s = inst->state;
+  void *x = s->bufs.buf[0], *y = s->bufs.buf[1], *z = s->bufs.buf[2];
+  int i;
+  for (i = 0; i < pairs; i++) {
+    s->transform(s->setup, x, y, NULL, 0); /* PFFFT_FORWARD */
+    s->transform(s->setup, y, z, NULL, 1); /* PFFFT_BACKWARD */
   }
 }
 
@@ -873,7 +893,7 @@ int BENCH_LIB_ENGINES(const char *label, const char *path, bench_engine *list, i
                                         PF_SYMBOL("transform_ordered")};
   void *lib;
   int i;
-  if (max < 2) {
+  if (max < 3) {
     snprintf(err, errlen, "no room for the engines of %s", path);
     return -1;
   }
@@ -894,5 +914,10 @@ int BENCH_LIB_ENGINES(const char *label, const char *path, bench_engine *list, i
   list[1].run = run_lib_ip;
   list[1].variant = 1;
   list[1].on_request = 1;
-  return 2;
+  list[2] = list[0];
+  snprintf(list[2].name, sizeof list[2].name, "pffft-nw@%s", label);
+  list[2].run = run_lib_nw;
+  list[2].variant = 2;
+  list[2].on_request = 1;
+  return 3;
 }

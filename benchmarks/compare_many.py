@@ -6,7 +6,7 @@
                                   [--prec LIST] [--xform LIST] [--launches 3] [--trials 2]
                                   [--pads LIST] [--pad-offset LABEL=BYTES] [--orders LIST]
                                   [--events LIST]
-                                  [--in-place] [--target T] [-o FILE]
+                                  [--in-place] [--no-work] [--target T] [-o FILE]
 
 A REV is a git revision, optionally LABEL=REV. Each distinct commit is built once
 as a shared library; a revision given twice is loaded twice (as a copy), which
@@ -29,6 +29,12 @@ was forced to, or more than one.
 pffft@LABEL (one array of n and the work array, instead of three and the
 work array): where a speed depends on how much data the transforms keep in
 cache, it moves between the two.
+
+--no-work times each revision without a work array too, as pffft-nw@LABEL
+next to pffft@LABEL (NULL for the work array, so that the transform makes
+one of its own, on the stack): what a caller pays who passes none. Up to
+arrays of 256 KiB (n = 32768 f64 complex), for the stacks of Windows and
+iOS.
 
 --cmake LABEL="ARGS" builds the library of LABEL with these CMake arguments
 added, e.g. --cmake out="-DPFFFT_DISABLE_PREFETCH=ON"; --cmake "*=ARGS" adds
@@ -172,6 +178,8 @@ def main() -> None:
     ap.add_argument("--events", metavar="LIST", help="bench_fft --events: hardware events to count too (Linux)")
     ap.add_argument("--in-place", action="store_true",
                     help="time each revision in place too (pffft-ip@LABEL), not with --pads")
+    ap.add_argument("--no-work", action="store_true",
+                    help="time each revision without a work array too (pffft-nw@LABEL), not with --pads")
     ap.add_argument("--shuffle", action="store_true",
                     help="load the libraries in another order, each from a new copy, in each launch "
                     "(always with --pads and --orders)")
@@ -244,6 +252,8 @@ def main() -> None:
     layouts = bool(args.pads or args.orders)
     if args.in_place and layouts:
         ap.error("--in-place cannot be combined with --pads or --orders")
+    if args.no_work and layouts:
+        ap.error("--no-work cannot be combined with --pads or --orders")
     if len(args.revs) * len(pads) > MAX_LIBS:
         ap.error(f"{len(args.revs)} revisions x {len(pads)} {NOUN}s: bench_fft loads at most {MAX_LIBS} libraries")
     target = targets.make_target(args.target)
@@ -276,6 +286,8 @@ def main() -> None:
     engines = [f"pffft@{label}" for label in libs]
     if args.in_place:
         engines += [f"pffft-ip@{label}" for label in libs]
+    if args.no_work:
+        engines += [f"pffft-nw@{label}" for label in libs]
     bench_args = ["--sizes", args.sizes, "--trials", str(args.trials), "--engines", ",".join(engines)]
     for t in tunes:
         bench_args += ["--tune", t]
@@ -304,6 +316,8 @@ def main() -> None:
         meta.update(orders=" ".join(f"{t}={s}" for t, s in specs.items()))
     if args.in_place:
         meta.update(in_place="pffft-ip@LABEL: each revision in place too")
+    if args.no_work:
+        meta.update(no_work="pffft-nw@LABEL: each revision without a work array too")
     if offsets:
         meta.update(pad_offsets=" ".join(f"{l}={b}" for l, b in offsets.items()))
     if layouts or args.shuffle:
@@ -339,7 +353,7 @@ def saved_report(path: Path) -> str:
     global NOUN
     if not meta.get("pads") and not meta.get("orders"):
         present = list(dict.fromkeys(r["engine"] for r in rows))
-        engines = [e for e in (f"{k}@{l}" for k in ("pffft", "pffft-ip") for l in labels) if e in present]
+        engines = [e for e in (f"{k}@{l}" for k in ("pffft", "pffft-ip", "pffft-nw") for l in labels) if e in present]
         engines += [e for e in present if e not in engines]
         return "\n".join(out) + "\n" + report(rows, engines)
     bases = list(dict.fromkeys(l.rpartition("+")[0] for l in labels))
