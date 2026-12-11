@@ -37,9 +37,16 @@ It supports these platforms and SIMD instruction sets:
 
 - **x86 and x86-64** (PCs, Intel Macs, servers): SSE for float; SSE2, or AVX
   with `-mavx`, for double. Fused multiply-add with FMA3, e.g. via
-  `-march=haswell` or `/arch:AVX2`. On x86-64 a build that chooses no target
-  compiles both the compiler's baseline and x86-64-v3 (FMA, and AVX for
-  double) and runs the best one the CPU has: see
+  `-march=haswell` or `/arch:AVX2`. On x86-64 with AVX2 and FMA, float runs
+  some passes at 256 bits, two four-lane vectors per register: radix-4
+  passes of arrays up to 32 KiB (a
+  [threshold chosen for the CPU](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows);
+  the real ones not with GCC) and the last complex passes, with the same
+  results as without them where the build does not contract floating-point
+  operations (CMake's builds do not; `PFFFT_DISABLE_WIDE` leaves them out). On x86-64
+  a build that chooses no target compiles both the compiler's baseline and
+  x86-64-v3 (FMA, the 256-bit passes of float, and AVX for double) and runs
+  the best one the CPU has: see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch).
 - **64-bit ARM** (Apple Silicon Macs, iPhone and iPad, Android arm64-v8a,
   Raspberry Pi 3 and later with a 64-bit OS, ARM servers): NEON for float and
@@ -316,10 +323,11 @@ x86-64-v3, the level of
 Intel Haswell (2013) and AMD Excavator (2015) and later, with FMA and AVX2
 (`-march=x86-64-v3`, with MSVC and clang-cl `/arch:AVX2`). `pffft_new_setup()`
 picks the best variant the CPU runs: float runs the same SSE code with VEX
-encoding and fused multiply-adds (`SSE1/x86_64_v3`), double AVX with fused
-multiply-adds (`AVX/x86_64_v3`). Packages built once for many machines, by
-distributions, conda-forge, pip wheels and the like, so get FMA and 256-bit
-double precision where the CPU has them. `cmake` prints the variants of each
+encoding and fused multiply-adds, and some of its passes at 256 bits
+(`SSE1/x86_64_v3`), double AVX with fused multiply-adds (`AVX/x86_64_v3`).
+Packages built once for many machines, by distributions, conda-forge, pip
+wheels and the like, so get FMA, the 256-bit passes of single precision and
+256-bit double precision where the CPU has them. `cmake` prints the variants of each
 library, or why it does not dispatch:
 
 ```
@@ -411,7 +419,7 @@ the AVX registers; pffft checks once per process.
   Clang and x86_64_v3:
 
   ```
-  CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
+  CF="-O2 -std=c99 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
   cc $CF -c src/pffft.c src/pffft_double.c src/pffft_common.c src/pffft_dispatch.c
   cc $CF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.c src/variants/x86_64_v3_f64.c
   ar rcs libpffft.a *.o
@@ -919,12 +927,12 @@ The `bench_*` tests are excluded because they allocate about 1 GiB.
 pffft is faster than most FFT libraries: on nine machines, from phones to
 servers, arm64 and x86, it beat PocketFFT, KISS FFT, FFTPACK, Green FFT and
 Ooura's FFT at nearly every length. Only FFTW and Apple's vDSP are often
-faster; Ooura's FFT is at one double-precision length on an Intel Core i7,
-and PocketFFT at one single-precision length on an AMD EPYC 9V45.
+faster; Ooura's FFT is at two double-precision lengths (2^18 and 2^20) on
+an Intel Core i7.
 Thanks to performance fixes, pffft is now on average 39 to 42% faster than
 Julien Pommier's original below n = 4096 on Apple's arm64 chips, and 34 to
-38% faster at larger n (up to 2^22); on x86 with Intel CPUs, 53 to 54% and
-50 to 69%.
+38% faster at larger n (up to 2^22); on x86 with Intel CPUs, 55 to 56% and
+53 to 70%.
 [docs/benchmarks.md](docs/benchmarks.md) has the details.
 
 `bench_fft` measures pffft against other FFT libraries (FFTPACK, FFTW,
