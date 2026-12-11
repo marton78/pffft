@@ -301,6 +301,12 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #  else
 #    define Y_KEEP(p) ((void)0)
 #  endif
+/* The row kernels take passes whose arrays (each 4*l1*ido vectors for radix
+   4) have at most PFFFT_WIDE_ROWS_MAX_BYTES; beyond, the four-lane loops. */
+#  ifndef PFFFT_WIDE_ROWS_MAX_BYTES
+#    define PFFFT_WIDE_ROWS_MAX_BYTES ((size_t)-1)
+#  endif
+#  define Y_ROWS(ido, l1) ((size_t)4*(l1)*(ido)*sizeof(v4sf) <= (size_t)(PFFFT_WIDE_ROWS_MAX_BYTES))
 /* [re | im] kernels: the leg (x1 - x3) times i of a radix-4 butterfly as
    passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
@@ -659,7 +665,7 @@ static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT
     else passf4_ri2_ps(l1, cc, ch, fsign, pf, 1);
     return;
   }
-  if (l1 % 2 == 0 && !(pf & PF_LINES)) {
+  if (l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
     passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
     return;
   }
@@ -2116,7 +2122,7 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
   int i, k, l1ido = l1*ido;
 #if PF_WIDE
-  if (ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES)) {
+  if (ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
     radf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
     return;
   }
@@ -2210,7 +2216,7 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   int i, k, l1ido = l1*ido;
   v4sf ti1, ti2, tr1, tr2, tr3, tr4;
 #if PF_WIDE
-  if (ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES)) {
+  if (ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
     radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
     return;
   }
