@@ -74,6 +74,11 @@
 #  define FUNC_NEW_SETUP_TUNED     pffft_priv_new_setup_tuned
 #endif
 
+/* prototype of an 8-lane layout (pf_avx_float.h), in builds without runtime
+   dispatch only */
+#if defined(PFFFT_WIDE_LAYOUT) && !defined(PFFFT_DISPATCH)
+#  define PF_AVX_FLOAT_8 1
+#endif
 #include "pffft_precision_impl.h"
 
 #ifndef PFFFT_DISPATCH

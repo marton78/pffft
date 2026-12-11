@@ -258,7 +258,7 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
   the bits.
   PFFFT_DISABLE_WIDE builds without these kernels.
 */
-#if !defined(PFFFT_PRECISION_DOUBLE) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE) && \
+#if SIMD_SZ == 4 && !defined(PFFFT_PRECISION_DOUBLE) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE) && \
     defined(PFFFT_X86_HAVE_FMA) && defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE)
 #  define PF_WIDE 1
 typedef __m256 v8sf;
@@ -4362,6 +4362,9 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
      handle other cases (or maybe just switch to a scalar fft, I don't know..) */
   if (transform == PFFFT_REAL)    { if ((N%(2*SIMD_SZ*SIMD_SZ)) || N<=0) return s; }
   if (transform == PFFFT_COMPLEX) { if ((N%(  SIMD_SZ*SIMD_SZ)) || N<=0) return s; }
+#if SIMD_SZ == 8 /* the 8-lane prototype has complex transforms only */
+  if (transform == PFFFT_REAL) return s;
+#endif
   s = (SETUP_STRUCT*)malloc(sizeof(SETUP_STRUCT));
   if (!s) return 0;
   /* assert((N % 32) == 0); */
@@ -4379,7 +4382,7 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     int j = k%SIMD_SZ;
     for (m=0; m < SIMD_SZ-1; ++m) {
       /* cos and sin of -2*pi*(m+1)*k/N */
-      float *c = &s->e[(2*(i*3 + m) + 0) * SIMD_SZ + j], *sn = &s->e[(2*(i*3 + m) + 1) * SIMD_SZ + j];
+      float *c = &s->e[(2*(i*(SIMD_SZ-1) + m) + 0) * SIMD_SZ + j], *sn = &s->e[(2*(i*(SIMD_SZ-1) + m) + 1) * SIMD_SZ + j];
       cos_sin_2pi_ps((m+1)*k, N, c, sn);
       *sn = -*sn;
     }
@@ -5588,6 +5591,227 @@ int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const float *x, const float *hzp, f
     vab[2*j+1] = VMUL(vx[2*j+1], hr);
   }
   return 0;
+}
+
+#elif SIMD_SZ == 8 /* prototype of the 8-lane layout (pf_avx_float.h): complex transforms only */
+
+/* The forward DFT of length 8 of z[l] = r[l] + i i[l], in place, in natural
+   order. The backward one is the forward one with r and i swapped. */
+static ALWAYS_INLINE(void) dft8_fwd(v4sf *r, v4sf *i) {
+  const v4sf h = LD_PS1(0.70710678118654752440f);
+  v4sf er[4], ei[4], or_[4], oi[4], t0r, t0i, t1r, t1i, t2r, t2i, t3r, t3i, a, b;
+  int s;
+  /* the even and the odd inputs, each through a DFT of length 4 */
+#define DFT4_FWD(a0, a1, a2, a3, yr, yi)                                       \
+  t0r = VADD(r[a0], r[a2]); t0i = VADD(i[a0], i[a2]);                          \
+  t1r = VSUB(r[a0], r[a2]); t1i = VSUB(i[a0], i[a2]);                          \
+  t2r = VADD(r[a1], r[a3]); t2i = VADD(i[a1], i[a3]);                          \
+  t3r = VSUB(r[a1], r[a3]); t3i = VSUB(i[a1], i[a3]);                          \
+  yr[0] = VADD(t0r, t2r); yi[0] = VADD(t0i, t2i);                              \
+  yr[2] = VSUB(t0r, t2r); yi[2] = VSUB(t0i, t2i);                              \
+  yr[1] = VADD(t1r, t3i); yi[1] = VSUB(t1i, t3r);                              \
+  yr[3] = VSUB(t1r, t3i); yi[3] = VADD(t1i, t3r)
+  DFT4_FWD(0, 2, 4, 6, er, ei);
+  DFT4_FWD(1, 3, 5, 7, or_, oi);
+#undef DFT4_FWD
+  /* the odd ones times w^s, w = exp(-i pi/4) */
+  a = or_[1]; b = oi[1];
+  or_[1] = VMUL(VADD(a, b), h); oi[1] = VMUL(VSUB(b, a), h);
+  a = or_[2]; or_[2] = oi[2]; oi[2] = VSUB(VZERO(), a);
+  a = or_[3]; b = oi[3];
+  or_[3] = VMUL(VSUB(b, a), h); oi[3] = VMUL(VSUB(VZERO(), VADD(a, b)), h);
+  for (s = 0; s < 4; ++s) {
+    r[s] = VADD(er[s], or_[s]); i[s] = VADD(ei[s], oi[s]);
+    r[s+4] = VSUB(er[s], or_[s]); i[s+4] = VSUB(ei[s], oi[s]);
+  }
+}
+
+/* the 8x8 block k of the complex finalize: v[2l], v[2l+1] the re and im
+   vectors 8k+l of the passes' output; afterwards v[2s], v[2s+1] hold
+   element 8k+q + s*Ncvec in lane q */
+static ALWAYS_INLINE(void) cplx_finalize_8x8(v4sf *v, const v4sf *e, int k) {
+  v4sf r[8], i[8];
+  int l;
+  for (l = 0; l < 8; ++l) { r[l] = v[2*l]; i[l] = v[2*l+1]; }
+  VTRANSPOSE8(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+  VTRANSPOSE8(i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7]);
+  for (l = 1; l < 8; ++l) VCPLXMUL(r[l], i[l], e[k*14 + 2*(l-1)], e[k*14 + 2*(l-1) + 1]);
+  dft8_fwd(r, i);
+  for (l = 0; l < 8; ++l) { v[2*l] = r[l]; v[2*l+1] = i[l]; }
+}
+
+/* the inverse of cplx_finalize_8x8, up to the factor 8 */
+static ALWAYS_INLINE(void) cplx_preprocess_8x8(v4sf *v, const v4sf *e, int k) {
+  v4sf r[8], i[8];
+  int l;
+  for (l = 0; l < 8; ++l) { r[l] = v[2*l]; i[l] = v[2*l+1]; }
+  dft8_fwd(i, r);
+  for (l = 1; l < 8; ++l) VCPLXMULCONJ(r[l], i[l], e[k*14 + 2*(l-1)], e[k*14 + 2*(l-1) + 1]);
+  VTRANSPOSE8(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+  VTRANSPOSE8(i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7]);
+  for (l = 0; l < 8; ++l) { v[2*l] = r[l]; v[2*l+1] = i[l]; }
+}
+
+void FUNC_ZREORDER(const SETUP_STRUCT *setup, const float *in, float *out, pffft_direction_t direction) {
+  int k, Ncvec = setup->Ncvec, dk = Ncvec/SIMD_SZ;
+  const v4sf *vin = (const v4sf*)in;
+  v4sf *vout = (v4sf*)out;
+  assert(in != out && VALIGNED(in) && VALIGNED(out));
+  assert(setup->transform == PFFFT_COMPLEX);
+  for (k=0; k < Ncvec; ++k) {
+    int kk = (k/SIMD_SZ) + (k%SIMD_SZ)*dk;
+    if (direction == PFFFT_FORWARD) {
+      INTERLEAVE2(vin[k*2], vin[k*2+1], vout[kk*2], vout[kk*2+1]);
+    } else {
+      UNINTERLEAVE2(vin[kk*2], vin[kk*2+1], vout[k*2], vout[k*2+1]);
+    }
+  }
+}
+
+void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+  int k, l, dk = Ncvec/SIMD_SZ;
+  assert(in != out);
+  for (k=0; k < dk; ++k) {
+    v4sf v[16];
+    for (l = 0; l < 16; ++l) v[l] = in[16*k + l];
+    cplx_finalize_8x8(v, e, k);
+    for (l = 0; l < 16; ++l) out[16*k + l] = v[l];
+  }
+}
+
+void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+  int k, l, dk = Ncvec/SIMD_SZ;
+  assert(in != out);
+  for (k=0; k < dk; ++k) {
+    v4sf v[16];
+    for (l = 0; l < 16; ++l) v[l] = in[16*k + l];
+    cplx_preprocess_8x8(v, e, k);
+    for (l = 0; l < 16; ++l) out[16*k + l] = v[l];
+  }
+}
+
+/* FUNC_CPLX_FINALIZE, then FUNC_ZREORDER forward */
+static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+  int k, s, dk = Ncvec/SIMD_SZ;
+  assert(in != out);
+  for (k=0; k < dk; ++k) {
+    v4sf v[16];
+    for (s = 0; s < 16; ++s) v[s] = in[16*k + s];
+    cplx_finalize_8x8(v, e, k);
+    for (s = 0; s < 8; ++s) INTERLEAVE2(v[2*s], v[2*s+1], out[2*(k + s*dk)], out[2*(k + s*dk) + 1]);
+  }
+}
+
+/* FUNC_ZREORDER backward, then FUNC_CPLX_PREPROCESS */
+static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+  int k, s, dk = Ncvec/SIMD_SZ;
+  assert(in != out);
+  for (k=0; k < dk; ++k) {
+    v4sf v[16];
+    for (s = 0; s < 8; ++s) UNINTERLEAVE2(in[2*(k + s*dk)], in[2*(k + s*dk) + 1], v[2*s], v[2*s+1]);
+    cplx_preprocess_8x8(v, e, k);
+    for (s = 0; s < 16; ++s) out[16*k + s] = v[s];
+  }
+}
+
+static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float *finput, float *foutput,
+                                          v4sf *scratch, pffft_direction_t direction, int ordered) {
+  int k, Ncvec = setup->Ncvec;
+  const v4sf *vinput = (const v4sf*)finput;
+  v4sf *voutput = (v4sf*)foutput;
+  v4sf *buff[2];
+  int ib = (setup->nf_odd ? 1 : 0);
+  buff[0] = voutput;
+  buff[1] = scratch;
+  assert(VALIGNED(finput) && VALIGNED(foutput));
+  assert(setup->transform == PFFFT_COMPLEX);
+  if (direction == PFFFT_FORWARD) {
+    v4sf *tmp;
+    ib = !ib;
+    tmp = buff[ib];
+    for (k=0; k < Ncvec; ++k) UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
+    ib = (cfftf1_ps(Ncvec, buff[ib], buff[!ib], buff[ib], setup->twiddle, &setup->ifac[0], -1,
+                    setup->pf) == buff[0] ? 0 : 1);
+    if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+    else FUNC_CPLX_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+    ib = !ib;
+  } else {
+    if (vinput == buff[ib]) ib = !ib; /* may happen when finput == foutput */
+    if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
+    else FUNC_CPLX_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
+    ib = (cfftf1_ps(Ncvec, buff[ib], buff[0], buff[1], setup->twiddle, &setup->ifac[0], +1,
+                    setup->pf) == buff[0] ? 0 : 1);
+    for (k=0; k < Ncvec; ++k) INTERLEAVE2(buff[ib][k*2], buff[ib][k*2+1], buff[ib][k*2], buff[ib][k*2+1]);
+  }
+  if (buff[ib] != voutput) {
+    /* extra copy required -- this situation should only happen when finput == foutput */
+    assert(finput==foutput);
+    for (k=0; k < Ncvec; ++k) {
+      v4sf a = buff[ib][2*k], b = buff[ib][2*k+1];
+      voutput[2*k] = a; voutput[2*k+1] = b;
+    }
+    ib = !ib;
+  }
+  assert(buff[ib] == voutput);
+}
+
+static NEVER_INLINE(void) transform_on_stack(const SETUP_STRUCT *setup, const float *finput, float *foutput,
+                                             pffft_direction_t direction, int ordered) {
+  VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
+  transform_body(setup, finput, foutput, scratch, direction, ordered);
+}
+
+void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, float *foutput, v4sf *scratch,
+                             pffft_direction_t direction, int ordered) {
+  if (!scratch) transform_on_stack(setup, finput, foutput, direction, ordered);
+  else transform_body(setup, finput, foutput, scratch, direction, ordered);
+}
+
+void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const float *a, const float *b, float *ab, float scaling) {
+  const v4sf *va = (const v4sf*)a, *vb = (const v4sf*)b;
+  v4sf *vab = (v4sf*)ab, vscal = LD_PS1(scaling);
+  int k;
+  assert(s->transform == PFFFT_COMPLEX);
+  for (k = 0; k < 2*s->Ncvec; k += 2) {
+    v4sf ar = va[k], ai = va[k+1], br = vb[k], bi = vb[k+1];
+    VCPLXMUL(ar, ai, br, bi);
+    vab[k] = VMADD(ar, vscal, vab[k]); vab[k+1] = VMADD(ai, vscal, vab[k+1]);
+  }
+}
+
+void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const float *a, const float *b, float *ab, float scaling) {
+  const v4sf *va = (const v4sf*)a, *vb = (const v4sf*)b;
+  v4sf *vab = (v4sf*)ab, vscal = LD_PS1(scaling);
+  int k;
+  assert(s->transform == PFFFT_COMPLEX);
+  for (k = 0; k < 2*s->Ncvec; k += 2) {
+    v4sf ar = va[k], ai = va[k+1], br = vb[k], bi = vb[k+1];
+    VCPLXMUL(ar, ai, br, bi);
+    vab[k] = VMUL(ar, vscal); vab[k+1] = VMUL(ai, vscal);
+  }
+}
+
+void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const float *a, const float *b, float *ab) {
+  const v4sf *va = (const v4sf*)a, *vb = (const v4sf*)b;
+  v4sf *vab = (v4sf*)ab;
+  int k;
+  assert(s->transform == PFFFT_COMPLEX);
+  for (k = 0; k < 2*s->Ncvec; k += 2) {
+    v4sf ar = va[k], ai = va[k+1], br = vb[k], bi = vb[k+1];
+    VCPLXMUL(ar, ai, br, bi);
+    vab[k] = ar; vab[k+1] = ai;
+  }
+}
+
+/* real transforms only, which the prototype does not have */
+int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *s, const float *in, float *out, float scaling) {
+  (void)s; (void)in; (void)out; (void)scaling;
+  return -1;
+}
+
+int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const float *x, const float *hzp, float *ab) {
+  (void)s; (void)x; (void)hzp; (void)ab;
+  return -1;
 }
 
 #else  /* #if ( SIMD_SZ == 4 )   * !defined(PFFFT_SIMD_DISABLE) */
