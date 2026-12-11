@@ -1940,6 +1940,91 @@ static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
   }
 }
 
+#if PF_WIDE
+/* radb4_loop_ps for an even ido > 2 and an even l1: rows k and k+1 at a time,
+   the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
+   the last element of each row four-lane, with RADB4_FIRST and RADB4_LAST as
+   radb4_rows_ps does them. Row k+1 lies 4*ido vectors after row k in cc and
+   ido after it in ch. */
+static ALWAYS_INLINE(void) radb4_rows2_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                          const float * RESTRICT wa3, const int pf)
+{
+  static const float minus_sqrt2 = (float)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
+  static const float two = 2.f;
+  const float fsign = +1; /* YCPLXMUL_FSIGN as VCPLXMUL with the twiddles as they are */
+  int i, k, r, l1ido = l1*ido;
+  for (k = 0; k < l1ido; k += 2*ido) {
+    /* radb4_bfly_ps reads pc[i], pc[2*ido + i] (from the front) and
+       pc[4*ido - i], pc[2*ido - i] (from the back), pc = cc - 1 + 4*k */
+    const v4sf *pc = cc - 1 + 4*k;
+    const v4sf *fa = pc + 2, *fb = pc + 2*ido + 2, *rc = pc + 4*ido - 2, *rd = pc + 2*ido - 2;
+    /* output block j of row k at ch + k + j*l1ido, of row k+1 at + ido; i - 1 = 1 */
+    v4sf *o0 = ch + k + 1, *o1 = o0 + l1ido, *o2 = o0 + 2*l1ido, *o3 = o0 + 3*l1ido;
+    for (r = 0; r < 2; ++r) {
+      const v4sf *p = cc + 4*(k + r*ido);
+      v4sf *o = ch + k + r*ido;
+      v4sf tr1, tr2, tr3, tr4;
+      RADB4_FIRST(p[0], p[4*ido-1], p[2*ido], p[2*ido-1], o[0], o[l1ido], o[2*l1ido], o[3*l1ido]);
+    }
+    for (i = 2; i < ido; i += 2, fa += 2, fb += 2, rc -= 2, rd -= 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2) {
+      v8sf a0, a1, b0, b1, c0, c1, d0, d1, wr, wi;
+      v8sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+      PF_PREFETCH(pf, o0, 1);
+      PF_PREFETCH(pf, o0 + ido, 1);
+      PF_PREFETCH(pf, o1, 1);
+      PF_PREFETCH(pf, o1 + ido, 1);
+      PF_PREFETCH(pf, o2, 1);
+      PF_PREFETCH(pf, o2 + ido, 1);
+      PF_PREFETCH(pf, o3, 1);
+      PF_PREFETCH(pf, o3 + ido, 1);
+      a0 = yload2(fa, fa + 4*ido); a1 = yload2(fa + 1, fa + 4*ido + 1);
+      b0 = yload2(fb, fb + 4*ido); b1 = yload2(fb + 1, fb + 4*ido + 1);
+      c0 = yload2(rc, rc + 4*ido); c1 = yload2(rc + 1, rc + 4*ido + 1);
+      d0 = yload2(rd, rd + 4*ido); d1 = yload2(rd + 1, rd + 4*ido + 1);
+      /* radb4_bfly_ps */
+      tr1 = YSUB(a0, c0);
+      tr2 = YADD(a0, c0);
+      ti4 = YSUB(b0, d0);
+      tr3 = YADD(b0, d0);
+      ystore2(o0, o0 + ido, YADD(tr2, tr3));
+      cr3 = YSUB(tr2, tr3);
+      ti3 = YSUB(b1, d1);
+      tr4 = YADD(b1, d1);
+      cr2 = YSUB(tr1, tr4);
+      cr4 = YADD(tr1, tr4);
+      ti1 = YADD(a1, c1);
+      ti2 = YSUB(a1, c1);
+      ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
+      ci3 = YSUB(ti2, ti3);
+      ci2 = YADD(ti1, ti4);
+      ci4 = YSUB(ti1, ti4);
+      wr = YSET1(wa1 + i - 2); wi = YSET1(wa1 + i - 1);
+      YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
+      ystore2(o1, o1 + ido, cr2);
+      ystore2(o1 + 1, o1 + ido + 1, ci2);
+      wr = YSET1(wa2 + i - 2); wi = YSET1(wa2 + i - 1);
+      YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
+      ystore2(o2, o2 + ido, cr3);
+      ystore2(o2 + 1, o2 + ido + 1, ci3);
+      wr = YSET1(wa3 + i - 2); wi = YSET1(wa3 + i - 1);
+      YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
+      ystore2(o3, o3 + ido, cr4);
+      ystore2(o3 + 1, o3 + ido + 1, ci4);
+      Y_KEEP(fa); Y_KEEP(fb); Y_KEEP(rc); Y_KEEP(rd);
+      Y_KEEP(o0); Y_KEEP(o1); Y_KEEP(o2); Y_KEEP(o3);
+    }
+    for (r = 0; r < 2; ++r) {
+      int i0 = 4*(k + r*ido) + ido;
+      v4sf *o = ch + k + r*ido;
+      v4sf tr1, tr2, ti1, ti2;
+      RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1],
+                 o[ido-1], o[ido-1 + l1ido], o[ido-1 + 2*l1ido], o[ido-1 + 3*l1ido]);
+    }
+  }
+}
+#endif
+
 /* The butterflies of radf4_loop_ps read from pc = cc + 1 + k + i - 2. MSVC
    computes that address afresh from i at every step (on arm64 three integer
    adds a load, 3% of a small real transform on the Cobalt 100), so for it pc
@@ -2129,6 +2214,12 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   static const float two = 2.f;
   int i, k, l1ido = l1*ido;
   v4sf ti1, ti2, tr1, tr2, tr3, tr4;
+#if PF_WIDE
+  if (ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES)) {
+    radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+    return;
+  }
+#endif
   if (ido % 2 == 0 && (pf & PF_LINES)) {
     if (sizeof(v4sf) == 16 && ido % 4 == 0) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
     else if (sizeof(v4sf) == 32) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
