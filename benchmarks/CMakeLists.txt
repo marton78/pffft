@@ -168,7 +168,7 @@ foreach (prec ${bench_precisions})
   list(APPEND bench_objects $<TARGET_OBJECTS:bench_engines_${prec}>)
 endforeach()
 
-add_executable(bench_fft bench_fft.c platform.c accuracy.c bench.h ${bench_objects})
+add_executable(bench_fft bench_fft.c platform.c accuracy.c bench.h bench_measure_impl.h ${bench_objects})
 bench_target_setup(bench_fft)
 foreach (prec ${bench_precisions})
   target_compile_definitions(bench_fft PRIVATE BENCH_HAVE_${prec})
@@ -186,7 +186,7 @@ endif()
 # pffft. It links no pfdsp: the headers give it the types only.
 if (PFFFT_USE_TYPE_FLOAT)
   add_executable(bench_pfdsp bench_pfdsp.c bench_pfdsp_mixer.c bench_pfdsp_carrier.c bench_pfdsp_cic.c
-                 platform.c bench.h bench_pfdsp.h)
+                 platform.c bench.h bench_measure_impl.h bench_pfdsp.h)
   bench_target_setup(bench_pfdsp)
   target_include_directories(bench_pfdsp PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
   target_link_libraries(bench_pfdsp ${ASANLIB} ${MATHLIB})
