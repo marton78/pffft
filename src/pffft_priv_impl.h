@@ -231,7 +231,11 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
   four-lane vectors in each 256-bit register. The data layout stays the
   four-lane one (SIMD_SZ 4), and each kernel does the operations of the loop
   it replaces, element by element, so the results are the same bits as
-  there. Two ways to pair the vectors:
+  there. That holds without floating-point contraction (the default of
+  this project's build, -std=c99): with gcc's -ffp-contract=fast, gcc fuses
+  other products into FMAs in the four-lane loops of radix 6 than in their
+  [re | im] kernel, and the bits differ where that pass runs. Two ways to
+  pair the vectors:
 
   - Rows k and k+1 of a pass with twiddles: the same element of two rows,
     which share the twiddles. They lie ido or 4*ido vectors apart, so each
@@ -299,6 +303,21 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #  else
 #    define Y_KEEP(p) ((void)0)
 #  endif
+/* [re | im] kernels: the low half of a with the high half of b; the halves
+   swapped; and the leg (x1 - x3) times i of a radix-4 butterfly as
+   passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
+   differences (negating one would give -0 where the other gives +0) */
+#  define YLOHI(a, b) _mm256_blend_ps(a, b, 0xF0)
+#  define YSWAP(a) _mm256_permute2f128_ps(a, a, 0x01)
+#  define YMULI4(x1, x3) _mm256_permute2f128_ps(YSUB(x3, x1), YSUB(x1, x3), 0x21)
+#  define YLOAD(p) _mm256_loadu_ps((const float *)(p))
+/* store [re | im] as the two vectors re, im (YST_PLAIN), or interleaved as
+   INTERLEAVE2(re, im) makes them (YST_IL, with il_ = YIL_IDX); output j of
+   a pass with l1ido = 2*l1 */
+#  define YIL_IDX _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7)
+#  define YST_PLAIN(j, X) _mm256_storeu_ps((float *)(ch + (j)*l1ido), X)
+#  define YST_IL_AT(p, X) _mm256_storeu_ps((float *)(p), _mm256_permutevar8x32_ps(X, il_))
+#  define YST_IL(j, X) YST_IL_AT(ch + (j)*l1ido, X)
 #else
 #  define PF_WIDE 0
 #endif
@@ -614,10 +633,7 @@ static ALWAYS_INLINE(void) passf4_rows2_ps(int ido, int l1, const v4sf * RESTRIC
 
 /* passf4_loop_ps for ido == 2 (no twiddles): each element as [re | im] in one
    register (see PF_WIDE), e of them per step: 2 with PF_LINES, so that each
-   output stream gets a whole 64-byte line. The leg times fsign*i, [tr4 | ti4]
-   = [c3i - c1i | c1r - c3r], takes its halves from c3 - c1 and c1 - c3, as
-   passf4_bfly2_ps computes them: negating one difference would give -0
-   where the other gives +0. */
+   output stream gets a whole 64-byte line. */
 static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                          const float fsign, const int pf, const int e) {
   int k, s, l1ido = 2*l1;
@@ -629,10 +645,8 @@ static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf * RESTRICT cc, v4sf 
     for (s = 0; s < e; ++s) {
       const float *c = (const float *)(cc + 8*s);
       float *d = (float *)(ch + 2*s);
-      v8sf c0 = _mm256_loadu_ps(c), c1 = _mm256_loadu_ps(c + 8);
-      v8sf c2 = _mm256_loadu_ps(c + 16), c3 = _mm256_loadu_ps(c + 24);
-      v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3);
-      v8sf t4 = _mm256_permute2f128_ps(YSUB(c3, c1), YSUB(c1, c3), 0x21);
+      v8sf c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
+      v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
       _mm256_storeu_ps(d, YADD(t2, t3));
       _mm256_storeu_ps(d + 4*l1ido, YADD_FSIGN(t1, t4));
       _mm256_storeu_ps(d + 8*l1ido, YSUB(t2, t3));
@@ -904,9 +918,64 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
     }                                                                                 \
   }
 
+#if PF_WIDE
+/* PASSF8_LOOP on [re | im] (see PF_WIDE): each element in one register, the
+   same operations per element. A pair of results with opposite signs, such
+   as K8*(a + b) and K8*(b - a), takes one half of the sum and one of the
+   difference of the element and its halves swapped (YLOHI). */
+#define YPASSF8_LOOP(ST)                                                       \
+  static const float K8 = (float)M_SQRT1_2;                                    \
+  const v8sf yK8 = _mm256_set1_ps(K8), ynK8 = _mm256_set1_ps(-K8);             \
+  const int l1ido = 2*l1;                                                      \
+  int k;                                                                       \
+  for (k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {                          \
+    v8sf x0, x1, x2, x3, x4, x5, x6, x7, s0, s1, s2, s3, d0, d1, d2, d3;       \
+    PF_PREFETCH(pf, ch, 1);                                                    \
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 6*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 7*l1ido, 1);                                          \
+    x0 = YLOAD(cc); x1 = YLOAD(cc + 2); x2 = YLOAD(cc + 4); x3 = YLOAD(cc + 6); \
+    x4 = YLOAD(cc + 8); x5 = YLOAD(cc + 10); x6 = YLOAD(cc + 12); x7 = YLOAD(cc + 14); \
+    s0 = YADD(x0, x4); s1 = YADD(x1, x5); s2 = YADD(x2, x6); s3 = YADD(x3, x7); \
+    d0 = YSUB(x0, x4); d1 = YSUB(x1, x5); d2 = YSUB(x2, x6); d3 = YSUB(x3, x7); \
+    { /* d1 = [a | b] times W8^1: K8*[a + b | b - a] (fsign -1), K8*[a - b | b + a] */ \
+      v8sf w = YSWAP(d1), p = YADD(d1, w), q = YSUB(d1, w);                    \
+      d1 = YMUL(yK8, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p)); }                 \
+    { /* d3 times W8^3: -K8*[a - b | b + a] (fsign -1), -K8*[a + b | b - a] */ \
+      v8sf w = YSWAP(d3), p = YADD(d3, w), q = YSUB(d3, w);                    \
+      d3 = YMUL(ynK8, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q)); }                \
+    { /* DFT-4 of the sums -> outputs 0, 2, 4, 6 */                            \
+      v8sf t1 = YSUB(s0, s2), t2 = YADD(s0, s2), t3 = YADD(s1, s3), t4 = YMULI4(s1, s3); \
+      ST(0, YADD(t2, t3));                                                     \
+      ST(2, YADD_FSIGN(t1, t4));                                               \
+      ST(4, YSUB(t2, t3));                                                     \
+      ST(6, YSUB_FSIGN(t1, t4));                                               \
+    }                                                                          \
+    { /* DFT-4 of the differences -> 1, 3, 5, 7; d2 times fsign*i:             \
+         d0 + w = [d0r + d2i | d0i + d2r], d0 - w = [d0r - d2i | d0i - d2r] */ \
+      v8sf w = YSWAP(d2), p = YADD(d0, w), q = YSUB(d0, w);                    \
+      v8sf t1 = fsign < 0 ? YLOHI(q, p) : YLOHI(p, q);                         \
+      v8sf t2 = fsign < 0 ? YLOHI(p, q) : YLOHI(q, p);                         \
+      v8sf t3 = YADD(d1, d3), t4 = YMULI4(d1, d3);                             \
+      ST(1, YADD(t2, t3));                                                     \
+      ST(3, YADD_FSIGN(t1, t4));                                               \
+      ST(5, YSUB(t2, t3));                                                     \
+      ST(7, YSUB_FSIGN(t1, t4));                                               \
+    }                                                                          \
+  }
+#endif
+
 static ALWAYS_INLINE(void) passf8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
+#if PF_WIDE
+  YPASSF8_LOOP(YST_PLAIN)
+#else
   PASSF8_LOOP(PASS_ST_PLAIN)
+#endif
 }
 
 /*
@@ -1001,9 +1070,52 @@ static NEVER_INLINE(void) passf8_pf_ps(int ido, int l1, const v4sf * RESTRICT cc
     }                                                                                     \
   }
 
+#if PF_WIDE
+/* PASSF6_LOOP on [re | im], as YPASSF8_LOOP: of a DFT-3, with c and u as
+   there and w = u with its halves swapped, c + w = [cr + ui | ci + ur] and
+   c - w = [cr - ui | ci - ur] give Y1 and Y2 */
+#define YPASSF6_LOOP(ST)                                                       \
+  static const float taur = (float)-0.5;                                       \
+  static const float taui = (float)0.86602540378443864676;                     \
+  const v8sf ytaur = _mm256_set1_ps(taur), ytaui = _mm256_set1_ps(taui);       \
+  const int l1ido = 2*l1;                                                      \
+  int k;                                                                       \
+  for (k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {                          \
+    v8sf x0, x1, x2, x3, x4, x5, s0, s1, s2, d0, d1, d2;                       \
+    PF_PREFETCH(pf, ch, 1);                                                    \
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                          \
+    x0 = YLOAD(cc); x1 = YLOAD(cc + 2); x2 = YLOAD(cc + 4);                    \
+    x3 = YLOAD(cc + 6); x4 = YLOAD(cc + 8); x5 = YLOAD(cc + 10);               \
+    s0 = YADD(x0, x3); s1 = YADD(x2, x5); s2 = YADD(x4, x1);                   \
+    d0 = YSUB(x0, x3); d1 = YSUB(x2, x5); d2 = YSUB(x4, x1);                   \
+    { /* DFT-3 of the sums -> 0, 4, 2 */                                       \
+      v8sf t = YADD(s1, s2), c = _mm256_fmadd_ps(ytaur, t, s0), u = YMUL(ytaui, YSUB(s1, s2)); \
+      v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);                       \
+      ST(0, YADD(s0, t));                                                      \
+      ST(4, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));                            \
+      ST(2, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));                            \
+    }                                                                          \
+    { /* DFT-3 of the differences -> 3, 1, 5 */                                \
+      v8sf t = YADD(d1, d2), c = _mm256_fmadd_ps(ytaur, t, d0), u = YMUL(ytaui, YSUB(d1, d2)); \
+      v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);                       \
+      ST(3, YADD(d0, t));                                                      \
+      ST(1, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));                            \
+      ST(5, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));                            \
+    }                                                                          \
+  }
+#endif
+
 static ALWAYS_INLINE(void) passf6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
+#if PF_WIDE
+  YPASSF6_LOOP(YST_PLAIN)
+#else
   PASSF6_LOOP(PASS_ST_PLAIN)
+#endif
 }
 
 /* fsign as a constant, as in passf8_ps */
@@ -1043,6 +1155,26 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
                                              const int e) {
   const float fsign = +1;
   const int l1ido = 2*l1;
+#if PF_WIDE
+  /* passf4_ri2_ps with the outputs interleaved */
+  const __m256i il_ = YIL_IDX;
+  int k, s;
+  for (k = 0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
+    PF_PREFETCH(pf, ch, 1);
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);
+    for (s = 0; s < e; ++s) {
+      const v4sf *c = cc + 8*s;
+      v8sf c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
+      v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+      YST_IL_AT(ch + 2*s, YADD(t2, t3));
+      YST_IL_AT(ch + 2*s + l1ido, YADD_FSIGN(t1, t4));
+      YST_IL_AT(ch + 2*s + 2*l1ido, YSUB(t2, t3));
+      YST_IL_AT(ch + 2*s + 3*l1ido, YSUB_FSIGN(t1, t4));
+    }
+  }
+#else
   v4sf o[8], q[8];
   int k, j;
   for (k=0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
@@ -1063,17 +1195,28 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
       ch[j*l1ido] = a0; ch[j*l1ido + 1] = a1; ch[j*l1ido + 2] = a2; ch[j*l1ido + 3] = a3;
     }
   }
+#endif
 }
 
 /* the loops of passf8_ps and passf6_ps (PASSF8_LOOP, PASSF6_LOOP, above),
    storing with PASS_ST_IL */
 static ALWAYS_INLINE(void) passb8_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
   const float fsign = +1;
+#if PF_WIDE
+  const __m256i il_ = YIL_IDX;
+  YPASSF8_LOOP(YST_IL)
+#else
   PASSF8_LOOP(PASS_ST_IL)
+#endif
 }
 static ALWAYS_INLINE(void) passb6_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
   const float fsign = +1;
+#if PF_WIDE
+  const __m256i il_ = YIL_IDX;
+  YPASSF6_LOOP(YST_IL)
+#else
   PASSF6_LOOP(PASS_ST_IL)
+#endif
 }
 
 static NEVER_INLINE(void) passb8_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, int pf) {
