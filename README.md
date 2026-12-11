@@ -884,12 +884,12 @@ The `bench_*` tests are excluded because they allocate about 1 GiB.
 pffft is faster than most FFT libraries: on nine machines, from phones to
 servers, arm64 and x86, it beat PocketFFT, KISS FFT, FFTPACK, Green FFT and
 Ooura's FFT at nearly every length. Only FFTW and Apple's vDSP are often
-faster; Ooura's FFT is at three double-precision lengths on an Intel Core
-i7.
-Thanks to performance fixes, pffft is now on average 37 to 39% faster than
-Julien Pommier's original below n = 4096 on Apple's arm64 chips, and 33 to
-38% faster at larger n (up to 2^22); on x86 with Intel CPUs, 40 to 48% and
-47 to 69%.
+faster; Ooura's FFT is at one double-precision length on an Intel Core i7,
+and PocketFFT at one single-precision length on an AMD EPYC 9V45.
+Thanks to performance fixes, pffft is now on average 39 to 42% faster than
+Julien Pommier's original below n = 4096 on Apple's arm64 chips, and 34 to
+38% faster at larger n (up to 2^22); on x86 with Intel CPUs, 53 to 54% and
+50 to 69%.
 [docs/benchmarks.md](docs/benchmarks.md) has the details.
 
 `bench_fft` measures pffft against other FFT libraries (FFTPACK, FFTW,
