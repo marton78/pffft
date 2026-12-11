@@ -319,6 +319,16 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #    define PFFFT_WIDE_ROWS_MAX_BYTES 32768
 #  endif
 #  define Y_ROWS(ido, l1) ((size_t)4*(l1)*(ido)*sizeof(v4sf) <= (size_t)(PFFFT_WIDE_ROWS_MAX_BYTES))
+/* The [re | im] kernels (the last complex pass, ip*l1 complex vectors) take
+   arrays of more than PFFFT_WIDE_RI_MIN_BYTES. In shorter ones their 256-bit
+   loads read what the sweep or pass before wrote with 128-bit stores, still
+   in the store buffer, and cannot be forwarded: 8 to 11 blocked loads per
+   transform at complex N = 32 to 64 on a Xeon 6975P-C, which made N = 32 16%
+   slower. At N = 96 (768 bytes) they won despite a few. */
+#  ifndef PFFFT_WIDE_RI_MIN_BYTES
+#    define PFFFT_WIDE_RI_MIN_BYTES 512
+#  endif
+#  define Y_RI(ip, l1) ((size_t)2*(ip)*(l1)*sizeof(v4sf) > (size_t)(PFFFT_WIDE_RI_MIN_BYTES))
 #  define YLOHI(a, b) _mm256_blend_ps(a, b, 0xF0)
 #  define YSWAP(a) _mm256_permute2f128_ps(a, a, 0x01)
 #  define YMULI4(x1, x3) _mm256_permute2f128_ps(YSUB(x3, x1), YSUB(x1, x3), 0x21)
@@ -673,12 +683,12 @@ static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT
                                           const int pf) {
   /* isign == -1 for forward transform and +1 for backward transform */
 #if PF_WIDE
-  if (ido == 2) {
+  if (ido == 2 && Y_RI(4, l1)) {
     if ((pf & PF_LINES) && l1 % 2 == 0) passf4_ri2_ps(l1, cc, ch, fsign, pf, 2);
     else passf4_ri2_ps(l1, cc, ch, fsign, pf, 1);
     return;
   }
-  if (l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
+  if (ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
     passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
     return;
   }
@@ -984,10 +994,12 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
 static ALWAYS_INLINE(void) passf8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
 #if PF_WIDE
-  YPASSF8_LOOP(YST_PLAIN)
-#else
-  PASSF8_LOOP(PASS_ST_PLAIN)
+  if (Y_RI(8, l1)) {
+    YPASSF8_LOOP(YST_PLAIN)
+    return;
+  }
 #endif
+  PASSF8_LOOP(PASS_ST_PLAIN)
 }
 
 /*
@@ -1124,10 +1136,12 @@ static NEVER_INLINE(void) passf8_pf_ps(int ido, int l1, const v4sf * RESTRICT cc
 static ALWAYS_INLINE(void) passf6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
 #if PF_WIDE
-  YPASSF6_LOOP(YST_PLAIN)
-#else
-  PASSF6_LOOP(PASS_ST_PLAIN)
+  if (Y_RI(6, l1)) {
+    YPASSF6_LOOP(YST_PLAIN)
+    return;
+  }
 #endif
+  PASSF6_LOOP(PASS_ST_PLAIN)
 }
 
 /* fsign as a constant, as in passf8_ps */
@@ -1168,25 +1182,28 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
   const float fsign = +1;
   const int l1ido = 2*l1;
 #if PF_WIDE
-  /* passf4_ri2_ps with the outputs interleaved */
-  const __m256i il_ = YIL_IDX;
-  int k, s;
-  for (k = 0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
-    PF_PREFETCH(pf, ch, 1);
-    PF_PREFETCH(pf, ch + 1*l1ido, 1);
-    PF_PREFETCH(pf, ch + 2*l1ido, 1);
-    PF_PREFETCH(pf, ch + 3*l1ido, 1);
-    for (s = 0; s < e; ++s) {
-      const v4sf *c = cc + 8*s;
-      v8sf c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
-      v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
-      YST_IL_AT(ch + 2*s, YADD(t2, t3));
-      YST_IL_AT(ch + 2*s + l1ido, YADD_FSIGN(t1, t4));
-      YST_IL_AT(ch + 2*s + 2*l1ido, YSUB(t2, t3));
-      YST_IL_AT(ch + 2*s + 3*l1ido, YSUB_FSIGN(t1, t4));
+  if (Y_RI(4, l1)) {
+    /* passf4_ri2_ps with the outputs interleaved */
+    const __m256i il_ = YIL_IDX;
+    int k, s;
+    for (k = 0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1*l1ido, 1);
+      PF_PREFETCH(pf, ch + 2*l1ido, 1);
+      PF_PREFETCH(pf, ch + 3*l1ido, 1);
+      for (s = 0; s < e; ++s) {
+        const v4sf *c = cc + 8*s;
+        v8sf c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
+        v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+        YST_IL_AT(ch + 2*s, YADD(t2, t3));
+        YST_IL_AT(ch + 2*s + l1ido, YADD_FSIGN(t1, t4));
+        YST_IL_AT(ch + 2*s + 2*l1ido, YSUB(t2, t3));
+        YST_IL_AT(ch + 2*s + 3*l1ido, YSUB_FSIGN(t1, t4));
+      }
     }
+    return;
   }
-#else
+#endif
   v4sf o[8], q[8];
   int k, j;
   for (k=0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
@@ -1207,7 +1224,6 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
       ch[j*l1ido] = a0; ch[j*l1ido + 1] = a1; ch[j*l1ido + 2] = a2; ch[j*l1ido + 3] = a3;
     }
   }
-#endif
 }
 
 /* the loops of passf8_ps and passf6_ps (PASSF8_LOOP, PASSF6_LOOP, above),
@@ -1215,20 +1231,24 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
 static ALWAYS_INLINE(void) passb8_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
   const float fsign = +1;
 #if PF_WIDE
-  const __m256i il_ = YIL_IDX;
-  YPASSF8_LOOP(YST_IL)
-#else
-  PASSF8_LOOP(PASS_ST_IL)
+  if (Y_RI(8, l1)) {
+    const __m256i il_ = YIL_IDX;
+    YPASSF8_LOOP(YST_IL)
+    return;
+  }
 #endif
+  PASSF8_LOOP(PASS_ST_IL)
 }
 static ALWAYS_INLINE(void) passb6_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
   const float fsign = +1;
 #if PF_WIDE
-  const __m256i il_ = YIL_IDX;
-  YPASSF6_LOOP(YST_IL)
-#else
-  PASSF6_LOOP(PASS_ST_IL)
+  if (Y_RI(6, l1)) {
+    const __m256i il_ = YIL_IDX;
+    YPASSF6_LOOP(YST_IL)
+    return;
+  }
 #endif
+  PASSF6_LOOP(PASS_ST_IL)
 }
 
 static NEVER_INLINE(void) passb8_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, int pf) {
