@@ -3,32 +3,12 @@
   Copyright (c) 2020  Dario Mambro ( dario.mambro@gmail.com )
   Copyright (c) 2020  Hayati Ayguen ( h_ayguen@web.de )
 
-  Small test & bench for PFFFT, comparing its performance with the scalar
-  FFTPACK, FFTW, and Apple vDSP
-
-  How to build:
-
-  on linux, with fftw3:
-  gcc -o test_pffft -DHAVE_FFTW -msse -mfpmath=sse -O3 -Wall -W pffft.c
-  test_pffft.c fftpack.c -L/usr/local/lib -I/usr/local/include/ -lfftw3f -lm
-
-  on macos, without fftw3:
-  clang -o test_pffft -DHAVE_VECLIB -O3 -Wall -W pffft.c test_pffft.c fftpack.c
-  -L/usr/local/lib -I/usr/local/include/ -framework Accelerate
-
-  on macos, with fftw3:
-  clang -o test_pffft -DHAVE_FFTW -DHAVE_VECLIB -O3 -Wall -W pffft.c
-  test_pffft.c fftpack.c -L/usr/local/lib -I/usr/local/include/ -lfftw3f
-  -framework Accelerate
-
-  as alternative: replace clang by gcc.
-
-  on windows, with visual c++:
-  cl /Ox -D_USE_MATH_DEFINES /arch:SSE test_pffft.c pffft.c fftpack.c
-
-  build without SIMD instructions:
-  gcc -o test_pffft -DPFFFT_SIMD_DISABLE -O3 -Wall -W pffft.c test_pffft.c
-  fftpack.c -lm
+  Tests of pffft's C++ wrapper (pffft.hpp): test_pffft_cpp and
+  test_pffft_cpp_11 (C++11), built by tests/CMakeLists.txt and run by
+  ctest. Transforms of sine signals through pffft::Fft<T>, checked against
+  the spectrum they should give, the wrapper's convolutions, and its
+  tuning. benchmarks/accuracy.py measures the errors against an exact DFT
+  (docs/accuracy.md).
 
  */
 

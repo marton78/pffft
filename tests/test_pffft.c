@@ -1,27 +1,25 @@
 /*
   Copyright (c) 2013 Julien Pommier.
 
-  Small test for PFFFT
+  Tests of pffft's C API in one precision: test_pffft_float and
+  test_pffft_double, built by tests/CMakeLists.txt and run by ctest.
 
-  How to build: 
+  - Transforms of sine signals, at powers of two and at lengths with
+    factors 3 and 5, real and complex, ordered and unordered: the spectrum
+    must have the expected dynamic range, phase and magnitude, and the
+    backward transform must give the input back. The in-place transforms,
+    and up to 16 KiB the transforms without a work array, must give the
+    same bits as the out-of-place ones with one.
+  - The convolutions (pffft_zconvolve_accumulate, the unscaled and the
+    zero-phase ones), pffft_new_setup_tuned() and the size helpers.
 
-  on linux, with fftw3:
-  gcc -o test_pffft -DHAVE_FFTW -msse -mfpmath=sse -O3 -Wall -W pffft.c test_pffft.c fftpack.c -L/usr/local/lib -I/usr/local/include/ -lfftw3f -lm
+  Options: --test-simd runs the SIMD self-test; --variant=N forces a SIMD
+  variant; --split, --prefetch=, --whole-lines= and --level-sweeps= force
+  the thresholds of the tuning.
 
-  on macos, without fftw3:
-  clang -o test_pffft -DHAVE_VECLIB -O3 -Wall -W pffft.c test_pffft.c fftpack.c -L/usr/local/lib -I/usr/local/include/ -framework Accelerate
-
-  on macos, with fftw3:
-  clang -o test_pffft -DHAVE_FFTW -DHAVE_VECLIB -O3 -Wall -W pffft.c test_pffft.c fftpack.c -L/usr/local/lib -I/usr/local/include/ -lfftw3f -framework Accelerate
-
-  as alternative: replace clang by gcc.
-
-  on windows, with visual c++:
-  cl /Ox -D_USE_MATH_DEFINES /arch:SSE test_pffft.c pffft.c fftpack.c
-  
-  build without SIMD instructions:
-  gcc -o test_pffft -DPFFFT_SIMD_DISABLE -O3 -Wall -W pffft.c test_pffft.c fftpack.c -lm
-
+  These checks are against the signal's own spectrum, not another FFT.
+  benchmarks/accuracy.py measures the errors against an exact DFT
+  (docs/accuracy.md).
  */
 
 /* One source for both precisions: PF(name) is the function pffft_name in
