@@ -1178,7 +1178,7 @@ static NEVER_INLINE(void) passf6_pf_ps(int ido, int l1, const v4sf * RESTRICT cc
 }
 #endif
 
-#if SIMD_SZ == 4 /* for cfftb_il_ps */
+#if SIMD_SZ == 4 || SIMD_SZ == 8 /* for cfftb_il_ps */
 /*
   The last pass of the backward complex transform (ido == 1, radix 8, 6 or
   4, as cffti1_ps puts them last) with its output interleaved
@@ -3284,7 +3284,7 @@ static NEVER_INLINE(v4sf *) cfftf1_ps(int n, const v4sf *input_readonly, v4sf *w
   behind them.
 */
 
-#if SIMD_SZ == 4 /* the split transforms need split_cplx_last */
+#if SIMD_SZ == 4 || SIMD_SZ == 8 /* the split transforms need split_cplx_last; 8: their top passes only */
 /* the factors of the DFTs of the blocks: ifac without its first factor */
 static void split_sub_ifac(const int *ifac, int *sub) {
   int k, nf = ifac[1];
@@ -3867,7 +3867,12 @@ static ALWAYS_INLINE(void) split_top_pre_group(int mode, const v4sf *in, size_t 
     UNINTERLEAVE2(g[6*dk], g[6*dk+1], r3, i3);
   }
   e += 6*G;
+#if SIMD_SZ == 4
   CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e[0], e[1], e[2], e[3], e[4], e[5]);
+#else
+  (void)sr0; (void)dr0; (void)sr1; (void)dr1; (void)si0; (void)di0; (void)si1; (void)di1;
+  assert(0); /* the 8-lane prototype has no split transforms */
+#endif
   x[0] = r0; x[1] = i0; x[2] = r1; x[3] = i1;
   x[4] = r2; x[5] = i2; x[6] = r3; x[7] = i3;
 }
@@ -4224,7 +4229,7 @@ static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4s
 #  define PFFFT_TOP_IL_MIN_N 48
 #endif
 
-#endif /* SIMD_SZ == 4 */
+#endif /* SIMD_SZ == 4 || SIMD_SZ == 8 */
 
 #undef CFFT_PLAN_PASSES
 #undef PASSF3_BFLY
@@ -4273,7 +4278,7 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
   int pf;         /* pf_flags() of the arrays of the transform */
   pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
   pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
-#if SIMD_SZ == 4
+#if SIMD_SZ == 4 || SIMD_SZ == 8
   pass_geom pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
 #endif
 };
@@ -4335,6 +4340,10 @@ static NEVER_INLINE(void) setup_long_path(SETUP_STRUCT *s, size_t level_sweeps_m
     s->ip_compose = (s->split & 1) && s->nf_odd ? 0 : IP_COMPOSE_FWD | IP_COMPOSE_BWD;
   if (s->transform == PFFFT_REAL) s->bwd_flip = split_real_bwd_flip(s->thr.compose, s->split);
   if (s->transform == PFFFT_COMPLEX && !s->split && s->Ncvec*SIMD_SZ >= PFFFT_TOP_IL_MIN_N)
+    s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
+#elif SIMD_SZ == 8
+  (void)level_sweeps_min; (void)leaves; (void)l;
+  if (s->transform == PFFFT_COMPLEX && s->Ncvec*SIMD_SZ >= PFFFT_TOP_IL_MIN_N)
     s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
 #else
   (void)level_sweeps_min; (void)leaves; (void)l;
@@ -4407,6 +4416,8 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     s->nf_odd = split_leaf_odd(s->ifac, s->split);
     pass_plan(n, s->ifac, s->twiddle, transform == PFFFT_COMPLEX, s->pass);
   }
+#elif SIMD_SZ == 8 /* not split */
+  pass_plan(s->Ncvec, s->ifac, s->twiddle, 1, s->pass);
 #endif
   setup_long_path(s, transform == PFFFT_REAL ? t->split_level_sweeps_min_real : t->split_level_sweeps_min_complex);
 
@@ -5726,12 +5737,17 @@ static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float
   assert(VALIGNED(finput) && VALIGNED(foutput));
   assert(setup->transform == PFFFT_COMPLEX);
   if (direction == PFFFT_FORWARD) {
-    v4sf *tmp;
-    ib = !ib;
-    tmp = buff[ib];
-    for (k=0; k < Ncvec; ++k) UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
-    ib = (cfftf1_ps(Ncvec, buff[ib], buff[!ib], buff[ib], setup->twiddle, &setup->ifac[0], -1,
-                    setup->pf) == buff[0] ? 0 : 1);
+    /* as transform_top_il of the four-lane layout */
+    int nf_odd = setup->nf_odd;
+    if ((setup->top_il & TOP_IL_FWD) && vinput != buff[nf_odd]) {
+      ib = (cfftf_il_ps(setup->ifac[1], setup->pass, vinput, buff[nf_odd], buff[!nf_odd],
+                        setup->pf) == buff[0] ? 0 : 1);
+    } else {
+      v4sf *tmp = buff[!nf_odd];
+      for (k=0; k < Ncvec; ++k) UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
+      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, tmp, buff[0], buff[1], -1, setup->pf)
+            == buff[0] ? 0 : 1);
+    }
     if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
     else FUNC_CPLX_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
     ib = !ib;
@@ -5739,9 +5755,13 @@ static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float
     if (vinput == buff[ib]) ib = !ib; /* may happen when finput == foutput */
     if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
     else FUNC_CPLX_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
-    ib = (cfftf1_ps(Ncvec, buff[ib], buff[0], buff[1], setup->twiddle, &setup->ifac[0], +1,
-                    setup->pf) == buff[0] ? 0 : 1);
-    for (k=0; k < Ncvec; ++k) INTERLEAVE2(buff[ib][k*2], buff[ib][k*2+1], buff[ib][k*2], buff[ib][k*2+1]);
+    if (setup->top_il & TOP_IL_BWD) {
+      ib = cfftb_il_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1], setup->pf) == buff[0] ? 0 : 1;
+    } else {
+      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1], +1, setup->pf)
+            == buff[0] ? 0 : 1);
+      for (k=0; k < Ncvec; ++k) INTERLEAVE2(buff[ib][k*2], buff[ib][k*2+1], buff[ib][k*2], buff[ib][k*2+1]);
+    }
   }
   if (buff[ib] != voutput) {
     /* extra copy required -- this situation should only happen when finput == foutput */
