@@ -1,3 +1,20 @@
+# The precisions of the build, as definitions of the target: by default
+# PFFFT_ENABLE_FLOAT and PFFFT_ENABLE_DOUBLE, else the two names given
+function(pffft_test_precisions target)
+  set(_float PFFFT_ENABLE_FLOAT)
+  set(_double PFFFT_ENABLE_DOUBLE)
+  if (ARGC EQUAL 3)
+    set(_float ${ARGV1})
+    set(_double ${ARGV2})
+  endif()
+  if (PFFFT_USE_TYPE_FLOAT)
+    target_compile_definitions(${target} PRIVATE ${_float})
+  endif()
+  if (PFFFT_USE_TYPE_DOUBLE)
+    target_compile_definitions(${target} PRIVATE ${_double})
+  endif()
+endfunction()
+
 if (PFFFT_USE_FFTPACK)
   add_executable(test_fftpack_float ${PFFFT_SOURCE_DIR}/src/fftpack.c ${PFFFT_SOURCE_DIR}/src/fftpack.h)
   target_compile_definitions(test_fftpack_float PRIVATE _USE_MATH_DEFINES TESTING_FFTPACK)
@@ -35,12 +52,7 @@ endif()
 # transforms: a program of its own, so that it runs without the benchmarks
 add_executable( test_accuracy test_accuracy.c ${PFFFT_SOURCE_DIR}/benchmarks/accuracy.c )
 target_include_directories( test_accuracy PRIVATE ${PFFFT_SOURCE_DIR}/benchmarks )
-if (PFFFT_USE_TYPE_FLOAT)
-  target_compile_definitions( test_accuracy PRIVATE BENCH_HAVE_F32 )
-endif()
-if (PFFFT_USE_TYPE_DOUBLE)
-  target_compile_definitions( test_accuracy PRIVATE BENCH_HAVE_F64 )
-endif()
+pffft_test_precisions(test_accuracy BENCH_HAVE_F32 BENCH_HAVE_F64)
 if (EMSCRIPTEN)
   target_link_options( test_accuracy PRIVATE "-sALLOW_MEMORY_GROWTH=1" )
 endif()
@@ -52,46 +64,22 @@ add_executable( test_cpu_features  test_cpu_features.c )
 target_include_directories( test_cpu_features PRIVATE ${PFFFT_SOURCE_DIR}/src )
 
 add_executable( test_fft_factors  test_fft_factors.c )
-if (PFFFT_USE_TYPE_FLOAT)
-  target_compile_definitions(test_fft_factors PRIVATE PFFFT_ENABLE_FLOAT)
-endif()
-if (PFFFT_USE_TYPE_DOUBLE)
-  target_compile_definitions(test_fft_factors PRIVATE PFFFT_ENABLE_DOUBLE)
-endif()
+pffft_test_precisions(test_fft_factors)
 target_link_libraries(test_fft_factors PFFFT ${ASANLIB} ${MATHLIB})
 
 ######################################################
 
-add_executable( test_pffft_cpp test_pffft.cpp )
-target_compile_definitions(test_pffft_cpp PRIVATE _USE_MATH_DEFINES)
-if (PFFFT_USE_TYPE_FLOAT)
-  target_compile_definitions(test_pffft_cpp PRIVATE PFFFT_ENABLE_FLOAT)
-endif()
-if (PFFFT_USE_TYPE_DOUBLE)
-  target_compile_definitions(test_pffft_cpp PRIVATE PFFFT_ENABLE_DOUBLE)
-endif()
-target_link_libraries( test_pffft_cpp  PFFFT ${STDCXXLIB} ${ASANLIB} )
-if (EMSCRIPTEN)
-  # the large-size tests overflow Emscripten's default 64 KB stack
-  target_link_options(test_pffft_cpp PRIVATE "-sSTACK_SIZE=1MB")
-endif()
-
-######################################################
-
-add_executable( test_pffft_cpp_11 test_pffft.cpp )
-target_compile_definitions(test_pffft_cpp_11 PRIVATE _USE_MATH_DEFINES)
-if (PFFFT_USE_TYPE_FLOAT)
-  target_compile_definitions(test_pffft_cpp_11 PRIVATE PFFFT_ENABLE_FLOAT)
-endif()
-if (PFFFT_USE_TYPE_DOUBLE)
-  target_compile_definitions(test_pffft_cpp_11 PRIVATE PFFFT_ENABLE_DOUBLE)
-endif()
-target_link_libraries( test_pffft_cpp_11  PFFFT ${STDCXXLIB} ${ASANLIB} )
-if (EMSCRIPTEN)
-  # the large-size tests overflow Emscripten's default 64 KB stack
-  target_link_options(test_pffft_cpp_11 PRIVATE "-sSTACK_SIZE=1MB")
-endif()
-
+# the C++ interface, in the build's C++ standard and in C++11
+foreach( _t test_pffft_cpp test_pffft_cpp_11 )
+  add_executable( ${_t} test_pffft.cpp )
+  target_compile_definitions(${_t} PRIVATE _USE_MATH_DEFINES)
+  pffft_test_precisions(${_t})
+  target_link_libraries( ${_t}  PFFFT ${STDCXXLIB} ${ASANLIB} )
+  if (EMSCRIPTEN)
+    # the large-size tests overflow Emscripten's default 64 KB stack
+    target_link_options(${_t} PRIVATE "-sSTACK_SIZE=1MB")
+  endif()
+endforeach()
 set_property(TARGET test_pffft_cpp_11 PROPERTY CXX_STANDARD 11)
 set_property(TARGET test_pffft_cpp_11 PROPERTY CXX_STANDARD_REQUIRED ON)
 
@@ -169,7 +157,7 @@ function(pffft_struct_buffers_test name arch_flags)
       # stack, which is 64 KB by default
       target_link_options(${_t} PRIVATE "-sSTACK_SIZE=1MB")
     endif()
-    add_test(NAME ${_t} COMMAND ${_t} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME ${_t} COMMAND ${_t})
   endforeach()
 endfunction()
 pffft_struct_buffers_test(test_struct_buffers OFF PFFFT_SIMD_DISABLE=1 PFFFT_SCALVEC_ENABLED=1)
@@ -184,30 +172,15 @@ endif()
 ######################################################
 
 if (PFFFT_USE_TYPE_FLOAT)
-  add_test(NAME test_pffft_float
-    COMMAND test_pffft_float
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_pffft_float COMMAND test_pffft_float)
   # self-test of the SIMD macros; passes trivially when SIMD is compiled out
-  add_test(NAME test_simd_float
-    COMMAND test_pffft_float --test-simd
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
-  add_test(NAME test_alloc_fail
-    COMMAND test_alloc_fail
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_simd_float COMMAND test_pffft_float --test-simd)
+  add_test(NAME test_alloc_fail COMMAND test_alloc_fail)
 endif()
 
 if (PFFFT_USE_TYPE_DOUBLE)
-  add_test(NAME test_pffft_double
-    COMMAND test_pffft_double
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
-  add_test(NAME test_simd_double
-    COMMAND test_pffft_double --test-simd
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_pffft_double COMMAND test_pffft_double)
+  add_test(NAME test_simd_double COMMAND test_pffft_double --test-simd)
 endif()
 
 # The split transforms (pffft_priv_impl.h) take over only for arrays of
@@ -227,69 +200,26 @@ foreach( prec float double )
              "split;--level-sweeps=all" "split;--level-sweeps=none" )
       string( REPLACE "=" "_" name "${option}" )
       string( REPLACE ";--" "_" name "${name}" )
-      add_test(NAME test_pffft_${prec}_${name}
-        COMMAND test_pffft_${prec} --${option}
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-      )
+      add_test(NAME test_pffft_${prec}_${name} COMMAND test_pffft_${prec} --${option})
     endforeach()
   endif()
 endforeach()
 
-add_test(NAME test_pffft_cpp
-  COMMAND test_pffft_cpp
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-
-add_test(NAME test_pffft_cpp_11
-  COMMAND test_pffft_cpp_11
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-
-add_test(NAME test_fft_factors
-  COMMAND test_fft_factors
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-
-add_test(NAME test_cpu_features
-  COMMAND test_cpu_features
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-
-add_test(NAME test_accuracy
-  COMMAND test_accuracy
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-add_test(NAME test_accuracy_split
-  COMMAND test_accuracy --split
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
+foreach( _t test_pffft_cpp test_pffft_cpp_11 test_fft_factors test_cpu_features test_accuracy )
+  add_test(NAME ${_t} COMMAND ${_t})
+endforeach()
+add_test(NAME test_accuracy_split COMMAND test_accuracy --split)
 
 add_executable( test_simd_variants test_simd_variants.c test_simd_variants_impl.h )
-if (PFFFT_USE_TYPE_FLOAT)
-  target_compile_definitions(test_simd_variants PRIVATE PFFFT_ENABLE_FLOAT)
-endif()
-if (PFFFT_USE_TYPE_DOUBLE)
-  target_compile_definitions(test_simd_variants PRIVATE PFFFT_ENABLE_DOUBLE)
-endif()
+pffft_test_precisions(test_simd_variants)
 target_link_libraries(test_simd_variants PFFFT ${ASANLIB} ${MATHLIB})
-add_test(NAME test_simd_variants
-  COMMAND test_simd_variants
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
+add_test(NAME test_simd_variants COMMAND test_simd_variants)
 
 # buffers aligned to 16 bytes, not 32, in every variant that takes them
 add_executable( test_pffft_align16 test_pffft_align16.c test_pffft_align16_impl.h )
-if (PFFFT_USE_TYPE_FLOAT)
-  target_compile_definitions(test_pffft_align16 PRIVATE PFFFT_ENABLE_FLOAT)
-endif()
-if (PFFFT_USE_TYPE_DOUBLE)
-  target_compile_definitions(test_pffft_align16 PRIVATE PFFFT_ENABLE_DOUBLE)
-endif()
+pffft_test_precisions(test_pffft_align16)
 target_link_libraries(test_pffft_align16 PFFFT ${ASANLIB} ${MATHLIB})
-add_test(NAME test_pffft_align16
-  COMMAND test_pffft_align16
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
+add_test(NAME test_pffft_align16 COMMAND test_pffft_align16)
 set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 
 # the variants of double precision of an x86-64 build that dispatches at
@@ -339,10 +269,7 @@ foreach (_v PFFFT_SIMD_VARIANT_COUNT PFFFT_SIMD_VARIANT_COUNT_F32 PFFFT_SIMD_VAR
   endif()
 endforeach()
 function(pffft_add_variant_test name k)
-  add_test(NAME ${name}_variant${k}
-    COMMAND ${ARGN} --variant=${k}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME ${name}_variant${k} COMMAND ${ARGN} --variant=${k})
   set_tests_properties(${name}_variant${k} PROPERTIES SKIP_RETURN_CODE 77)
 endfunction()
 if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
@@ -367,44 +294,23 @@ if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
 endif()
 
 if (PFFFT_USE_FFTPACK)
-  add_test(NAME test_fftpack_float
-    COMMAND test_fftpack_float
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_fftpack_float COMMAND test_fftpack_float)
 
-  add_test(NAME test_fftpack_double
-    COMMAND test_fftpack_double
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_fftpack_double COMMAND test_fftpack_double)
 endif()
 
 
 if (PFFFT_USE_TYPE_FLOAT)
 
-  add_test(NAME test_pfconv_lens_symetric
-    COMMAND test_pffastconv "--no-bench" "--quick" "--sym"
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_pfconv_lens_symetric COMMAND test_pffastconv "--no-bench" "--quick" "--sym")
 
-  add_test(NAME test_pfconv_lens_non_sym
-    COMMAND test_pffastconv "--no-bench" "--quick"
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_pfconv_lens_non_sym COMMAND test_pffastconv "--no-bench" "--quick")
 
-  add_test(NAME test_pffastconv_direct
-    COMMAND test_pffastconv_direct
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_pffastconv_direct COMMAND test_pffastconv_direct)
 
-  add_test(NAME bench_pfconv_symetric
-    COMMAND test_pffastconv "--no-len" "--quick" "--sym"
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME bench_pfconv_symetric COMMAND test_pffastconv "--no-len" "--quick" "--sym")
 
-  add_test(NAME bench_pfconv_non_sym
-    COMMAND test_pffastconv "--no-len" "--quick"
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME bench_pfconv_non_sym COMMAND test_pffastconv "--no-len" "--quick")
 
 endif()
 
@@ -447,10 +353,7 @@ if (PFFFT_USE_TYPE_FLOAT)
   endif()
   target_link_libraries(test_pf_conv pf_conv_dispatcher PFFFT ${STDCXXLIB} ${ASANLIB} ${MATHLIB})
 
-  add_test(NAME test_pf_conv
-    COMMAND test_pf_conv
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_pf_conv COMMAND test_pf_conv)
 endif()
 
 if (TARGET PFDSP)
@@ -465,10 +368,7 @@ if (TARGET PFDSP)
   endif()
   target_link_libraries(test_pfdsp PFDSP ${ASANLIB} ${MATHLIB})
 
-  add_test(NAME test_pfdsp
-    COMMAND test_pfdsp
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME test_pfdsp COMMAND test_pfdsp)
 
   # the objects of pfdsp's variant (x86-64-v3, NEON) in a build that
   # dispatches at run time:
@@ -522,22 +422,14 @@ if (PFFFT_BUILD_BENCHMARKS)
   # test prints the table, the other the CSV. FFTW_MEASURE is limited to one
   # size: an FFTW without a cycle counter (as Debian's on arm64) takes seconds
   # for every plan.
-  add_test(NAME bench_fft_smoke
-    COMMAND bench_fft --sizes 64,96,128 --rounds 10 --fftw-measure-max 64
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME bench_fft_smoke COMMAND bench_fft --sizes 64,96,128 --rounds 10 --fftw-measure-max 64)
 
-  add_test(NAME bench_fft_csv
-    COMMAND bench_fft --sizes 64,96 --rounds 10 --fftw-measure-max 0 --csv -
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
+  add_test(NAME bench_fft_csv COMMAND bench_fft --sizes 64,96 --rounds 10 --fftw-measure-max 0 --csv -)
 
   # bench_pfdsp needs pfdsp as a shared library, and a system where
   # platform.c loads one: every function once, briefly
   if (PFFFT_USE_TYPE_FLOAT AND BUILD_SHARED_LIBS AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux|Android"))
     add_test(NAME bench_pfdsp_smoke
-      COMMAND bench_pfdsp --lib this=$<TARGET_FILE:PFDSP> --sizes 128 --rounds 10 --case-seconds 0 --csv -
-      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    )
+      COMMAND bench_pfdsp --lib this=$<TARGET_FILE:PFDSP> --sizes 128 --rounds 10 --case-seconds 0 --csv -)
   endif()
 endif()
