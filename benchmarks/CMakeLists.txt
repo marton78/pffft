@@ -35,6 +35,11 @@ endif()
 if (NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
   set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 endif()
+# CMake 3 leaves them CMP0048 unset, and then warns that their project()
+# would clear the version of this one: take the new behaviour there as well
+if (NOT DEFINED CMAKE_POLICY_DEFAULT_CMP0048)
+  set(CMAKE_POLICY_DEFAULT_CMP0048 NEW)
+endif()
 
 # bench_submodule(<directory> <library target> <definition>)
 macro(bench_submodule dir lib definition)

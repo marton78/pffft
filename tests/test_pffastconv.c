@@ -18,11 +18,6 @@
 #include <assert.h>
 #include <string.h>
 
-#ifdef HAVE_SYS_TIMES
-#  include <sys/times.h>
-#  include <unistd.h>
-#endif
-
 /* benchmark duration: 250 ms */
 #define BENCH_TEST_DURATION_IN_SEC      0.5
 
@@ -62,20 +57,8 @@
 #endif
 
 
-#if defined(HAVE_SYS_TIMES)
-  inline double uclock_sec(void) {
-    static double ttclk = 0.;
-    struct tms t;
-    if (ttclk == 0.)
-      ttclk = sysconf(_SC_CLK_TCK);
-    times(&t);
-    /* use only the user time of this process - not realtime, which depends on OS-scheduler .. */
-    return ((double)t.tms_utime)) / ttclk;
-  }
-# else
-  double uclock_sec(void)
+double uclock_sec(void)
 { return (double)clock()/(double)CLOCKS_PER_SEC; }
-#endif
 
 
 

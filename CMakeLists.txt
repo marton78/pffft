@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(PRETTY_FAST_FFT)
+project(PRETTY_FAST_FFT VERSION 1.4.0)
 
 # prefix this project's messages with [pffft] under cmake --log-context
 list(APPEND CMAKE_MESSAGE_CONTEXT pffft)
@@ -348,7 +348,7 @@ if (INSTALL_TARGETS)
 
   write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/pffft-config-version.cmake"
-    VERSION 1.3.1
+    VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
   )
 
