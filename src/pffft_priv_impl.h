@@ -322,6 +322,18 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #    define PFFFT_WIDE_ROWS_MAX_BYTES 32768
 #  endif
 #  define Y_ROWS(ido, l1) ((size_t)4*(l1)*(ido)*sizeof(v4sf) <= (size_t)(PFFFT_WIDE_ROWS_MAX_BYTES))
+/* The real row kernels (radf4, radb4) are left out with gcc: its code for
+   them lost on Intel and AMD alike, where clang's and MSVC's won up to 13%.
+   At real N = 256, gcc's radf4 kernel alone was 2.5% slower at every
+   function order on a Xeon 6975P-C, and both kernels 4% there and 12% on
+   an EPYC 7763. gcc's complex row kernels win, and stay. */
+#  ifndef PFFFT_WIDE_REAL_ROWS
+#    if defined(__GNUC__) && !defined(__clang__)
+#      define PFFFT_WIDE_REAL_ROWS 0
+#    else
+#      define PFFFT_WIDE_REAL_ROWS 1
+#    endif
+#  endif
 /* The [re | im] kernels (the last complex pass, ip*l1 complex vectors) take
    arrays of more than PFFFT_WIDE_RI_MIN_BYTES. In shorter ones their 256-bit
    loads read what the sweep or pass before wrote with 128-bit stores, still
@@ -2158,7 +2170,7 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
   int i, k, l1ido = l1*ido;
 #if PF_WIDE
-  if (ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
+  if (PFFFT_WIDE_REAL_ROWS && ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
     radf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
     return;
   }
@@ -2252,7 +2264,7 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   int i, k, l1ido = l1*ido;
   v4sf ti1, ti2, tr1, tr2, tr3, tr4;
 #if PF_WIDE
-  if (ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
+  if (PFFFT_WIDE_REAL_ROWS && ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
     radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
     return;
   }
