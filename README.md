@@ -767,11 +767,18 @@ the same results, in arrays from `wide_rows_min_real` or
 bytes, unless whole-line stores apply there too (they take precedence); in
 the others, on 128-bit vectors. They keep twice the streams of the
 128-bit loops going, which beyond the L1 data cache fills the store buffer:
-without a limit they lost up to 16% on a Core i7-8700B and 11 to 18% with
-clang-cl on a Xeon Platinum 8573C at complex lengths from 8192 on, with
-32 KiB they won up to 13% there. So every CPU takes them up to 32 KiB. Built
-with gcc, real transforms never take them: gcc's code for them lost on Intel
-and AMD alike (up to 12% on an EPYC 7763).
+without a limit, complex transforms from 6144 to 65536 points lost up to 18%
+against 32 KiB on a Xeon 6975P-C, a Xeon Platinum 8573C and a Core i7-8700B
+with gcc, clang and clang-cl. MSVC's own 128-bit loops are slower, and its
+row kernels gained 3 to 20% there too; as that was not measured further,
+every CPU and compiler takes them up to 32 KiB. Built with gcc, real
+transforms never take them: gcc's code for them lost on Intel and AMD alike
+(up to 12% on an EPYC 7763). AMD Zen 3, and every Zen with MSVC, takes them
+for real transforms only from 4 KiB (1024 points): on an EPYC 7763 they lost
+up to 15.4% (MSVC), 6.8% (clang-cl) and 5.6% (clang) below that and won up
+to 8.7 (clang-cl) to 10.4% (MSVC) from it; with MSVC the EPYCs 9V74 (Zen 4)
+and 9V45 (Zen 5) lost 6.6 and 17.3% at real 256, where with clang and
+clang-cl they gained up to 7%.
 
 ### ARMv7 (32-bit ARM): prefer clang over gcc
 
