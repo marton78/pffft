@@ -174,15 +174,30 @@ typedef struct tuning_row {
 #  define ZEN_WIDE_ROWS WIDE_ROWS
 #endif
 
+/* No row kernels, on CPUs whose cores execute 256-bit vector operations as
+   two 128-bit halves: AMD Zen 1 and Zen+ (family 0x17, models 0x00-0x2F),
+   Hygon (Zen 1) and Intel's E-core-only chips (the Xeons Sierra Forest
+   0xaf, Grand Ridge 0xb6 and Clearwater Forest 0xdd, and Alder Lake-N
+   0xbe, e.g. N100). None of them was measured. There,
+   two rows per register execute no faster than two four-lane loops and
+   keep twice the streams going: llvm-mca's Zen 1 model puts the radix-4
+   row loops at 16.1 to 17.6 cycles per butterfly against 13.6 to 15.9 for
+   the four-lane loops (gcc and clang; its Zen 2 model 11.9 to 12.6
+   against 13.3 to 14.6). llvm-mca has no model of Intel's E-cores; their
+   row rests on the same reasoning. The [re | im] passes are built in and
+   run there too: the Zen 1 model puts them at 7% fewer to 14% more cycles
+   than the four-lane loops. */
+#define NO_WIDE_ROWS NEVER, NEVER, BYTES(32 * KIB), BYTES(32 * KIB)
+
 /* the thresholds of the AMD Zen rows (see there) up to the row kernels */
 #define ZEN_THRESHOLDS \
   BYTES(10 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, BLOCKS(25)
 
 static const tuning_row tuning_rows[] = {
   /* ---- x86 ----
-     AMD Zen 1 to 5 (families 0x17 to 0x1A) and Hygon (Zen 1), Zen 3 in rows
-     of its own (the row kernels, ZEN3_WIDE_ROWS and ZEN_WIDE_ROWS, are the
-     only difference): splitting from
+     AMD Zen 1 to 5 (families 0x17 to 0x1A) and Hygon (Zen 1), Zen 1/Zen+
+     and Zen 3 in rows of their own (the row kernels, NO_WIDE_ROWS,
+     ZEN3_WIDE_ROWS and ZEN_WIDE_ROWS, are the only difference): splitting from
      8 MiB, as their L3 is fast. At n = 65536 to 4194304 against never splitting,
      the best of 256 KiB to 16 MiB (EPYC 7763 Zen 3 with MSVC, 9V74 Zen 4, 9V45
      Zen 5: +7.0, +10.3, +7.9%; 1 MiB +2.8, +8.4, +3.0%). Real transforms from
@@ -207,8 +222,9 @@ static const tuning_row tuning_rows[] = {
      (f32 real); the 9V74 (Zen 4) gained 0.3% that way. */
   {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1900, 0x190F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS},
   {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1920, 0x195F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS},
+  {"AMD Zen 1", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x172F, ZEN_THRESHOLDS, NO_WIDE_ROWS},
   {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, ZEN_WIDE_ROWS},
-  {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, ZEN_WIDE_ROWS},
+  {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, NO_WIDE_ROWS},
   /* Intel Ice Lake server cores (Xeon 8370C, model 0x6a; and 0x6c): complex
      transforms prefetch only from 1 MiB on. Prefetching them from 24 KiB on cost
      f32 complex 2.4% (MSVC; up to 6% at 4K-64K), and never prefetching them cost
@@ -267,6 +283,16 @@ static const tuning_row tuning_rows[] = {
    BYTES(1 * MIB), BYTES(1 * MIB - 1), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER), NEVER, NEVER, WIDE_ROWS},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06cf, 0x06cf,
    BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), NEVER), NEVER, NEVER, WIDE_ROWS},
+  /* Intel's E-core-only chips: the last row's thresholds, no row kernels
+     (NO_WIDE_ROWS) */
+  {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06af, 0x06af,
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, NO_WIDE_ROWS},
+  {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06b6, 0x06b6,
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, NO_WIDE_ROWS},
+  {"Intel E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06be, 0x06be,
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, NO_WIDE_ROWS},
+  {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06dd, 0x06dd,
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, NO_WIDE_ROWS},
   {"x86", PFFFT_CPU_X86, 0, 0, 0xFFFFFFFF,
    BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS},
 
