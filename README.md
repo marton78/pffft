@@ -780,6 +780,15 @@ to 8.7 (clang-cl) to 10.4% (MSVC) from it; with MSVC the EPYCs 9V74 (Zen 4)
 and 9V45 (Zen 5) lost 6.6 and 17.3% at real 256, where with clang and
 clang-cl they gained up to 7%.
 
+```
+cmake -DPFFFT_DISABLE_WIDE=ON ..
+```
+
+(`-DPFFFT_DISABLE_WIDE` or `/DPFFFT_DISABLE_WIDE` without CMake) builds single
+precision without any 256-bit kernels, the row kernels and the [re | im] ones
+of the last complex passes alike: its passes stay at 128 bits, as on other
+targets.
+
 ### ARMv7 (32-bit ARM): prefer clang over gcc
 
 On 32-bit ARM, **gcc emits very inefficient assembly**, with a lot more

@@ -23,6 +23,7 @@ option(PFFFT_USE_SCALAR_VECT "use 4-element vector scalar operations (if no othe
 option(PFFFT_USE_HELIUM "use the experimental, unbenchmarked Arm Helium (MVE) backend on Armv8.1-M?" OFF)
 option(PFFFT_USE_WASM_RELAXED_SIMD "use WebAssembly Relaxed SIMD for higher performance? requires a browser/runtime with Relaxed SIMD support" OFF)
 option(PFFFT_DISABLE_PREFETCH "x86: leave the prefetching code out of the build (pffft turns the prefetches off at run time where they do not pay, see README)" OFF)
+option(PFFFT_DISABLE_WIDE "x86-64: single precision keeps its passes at 128 bits where the compiler targets AVX2 and FMA (no 256-bit kernels, see README)" OFF)
 
 # what to install?
 option(INSTALL_PFFFT      "install pffft to CMAKE_INSTALL_PREFIX?" ON)
@@ -262,6 +263,9 @@ if (NOT PFFFT_USE_SIMD)
 endif()
 if (PFFFT_DISABLE_PREFETCH)
   target_compile_definitions(PFFFT PRIVATE PFFFT_DISABLE_PREFETCH=1)
+endif()
+if (PFFFT_DISABLE_WIDE)
+  target_compile_definitions(PFFFT PRIVATE PFFFT_DISABLE_WIDE=1)
 endif()
 pffft_simd_dispatch_apply(PFFFT)
 pffft_report_simd_backend(PFFFT)
