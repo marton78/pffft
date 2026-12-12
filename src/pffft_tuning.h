@@ -220,9 +220,17 @@ static const tuning_row tuning_rows[] = {
      to 4194304 points +4.2 to +20.6% against never, except -0.2% at 131072;
      1024 and 2048 points -0.7 and +0.7%). With MSVC the plain
      passes are faster and the stores do not pay: f32 complex lost 1.2 to 1.6%
-     at 4096 to 8192 points and was within -1.0 and +3.5% above. */
+     at 4096 to 8192 points and was within -1.0 and +3.5% above.
+     The row kernels as on Zen 3 (ZEN3_WIDE_ROWS): real transforms only from
+     4 KiB. On the 8370C with them against without them at real 256, 384,
+     512 and 768: -6.1, -4.5, -0.3 and -0.8% (MSVC), -6.1, -3.2, -2.0 and
+     -1.6% (clang-cl); from 1024 to 4096 +1.6 to +14.2% and +0.8 to +14.1%.
+     Complex transforms gained from 256 points on wherever the row kernels
+     run (+5.5 to +25% and +2.2 to +13%; they do not at 320, 480 and 640
+     points, and at 4096 whole-line stores run instead) and changed by -0.9
+     to +0.4% below. Measured on Windows only. */
   {"Intel Ice Lake server", PFFFT_CPU_X86, X86_INTEL, 0x066a, 0x066c,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, WIDE_ROWS},
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, ZEN3_WIDE_ROWS},
   /* Intel, and every other x86: splitting from 1 MiB (against never splitting,
      n = 65536 to 4194304: Xeon 6975P-C +31.1%, Platinum 8573C +19.5%, 8370C
      +17.3%, Core i7-8700B +14.0%). 512 KiB did as well on average at those

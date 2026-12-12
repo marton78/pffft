@@ -773,12 +773,13 @@ with gcc, clang and clang-cl. MSVC's own 128-bit loops are slower, and its
 row kernels gained 3 to 20% there too; as that was not measured further,
 every CPU and compiler takes them up to 32 KiB. Built with gcc, real
 transforms never take them: gcc's code for them lost on Intel and AMD alike
-(up to 12% on an EPYC 7763). AMD Zen 3, and every Zen with MSVC, takes them
-for real transforms only from 4 KiB (1024 points): on an EPYC 7763 they lost
-up to 15.4% (MSVC), 6.8% (clang-cl) and 5.6% (clang) below that and won up
-to 8.7 (clang-cl) to 10.4% (MSVC) from it; with MSVC the EPYCs 9V74 (Zen 4)
-and 9V45 (Zen 5) lost 6.6 and 17.3% at real 256, where with clang and
-clang-cl they gained up to 7%.
+(up to 12% on an EPYC 7763). AMD Zen 3, Intel's Ice Lake server cores, and
+every Zen with MSVC, take them for real transforms only from 4 KiB (1024
+points): on an EPYC 7763 they lost up to 15.4% (MSVC), 6.8% (clang-cl) and
+5.6% (clang) below that and won up to 8.7 (clang-cl) to 10.4% (MSVC) from
+it, on a Xeon Platinum 8370C 6.1% below and up to 14% from it (MSVC and
+clang-cl); with MSVC the EPYCs 9V74 (Zen 4) and 9V45 (Zen 5) lost 6.6 and
+17.3% at real 256, where with clang and clang-cl they gained up to 7%.
 
 ```
 cmake -DPFFFT_DISABLE_WIDE=ON ..
