@@ -674,6 +674,26 @@ jobs:
         fi
         build/tests/test_simd_variants --expect-count=$COUNT --expect-default-f32=$DEF32 --expect-default-f64=$DEF64
         build/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3
+    - name: the 256-bit kernels give the bits of the 128-bit loops
+      if: matrix.v4 == false && !contains(matrix.opts, 'BUILD_SHARED_LIBS=ON')
+      run: |
+        # single precision built for Haswell (AVX2 and FMA) with its 256-bit
+        # kernels and without them (PFFFT_DISABLE_WIDE): the same operations
+        # per element, so the same hashes of the outputs (test_pffft --hash);
+        # the first library must hold the row kernels and the second not
+        for w in OFF ON; do
+          # NO_BENCH_FFTS is split into words on purpose
+          # shellcheck disable=SC2086
+          cmake -S . -B build_wide_$w -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS \
+            -DTARGET_C_ARCH=haswell -DTARGET_CXX_ARCH=haswell -DPFFFT_DISABLE_WIDE=$w > configure_wide_$w.log \
+            || { cat configure_wide_$w.log; exit 1; }
+          cmake --build build_wide_$w --parallel --target test_pffft_float
+          build_wide_$w/tests/test_pffft_float --hash | tee hash_$w.txt
+          grep -a -c "passf4_rw_ps" "$(find build_wide_$w -name libpffft.a)" > rows_$w.txt || true
+        done
+        test "$(cat rows_OFF.txt)" -gt 0 || { echo "::error::the build with the 256-bit kernels has none"; exit 1; }
+        test "$(cat rows_ON.txt)" -eq 0 || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
+        diff hash_OFF.txt hash_ON.txt || { echo "::error::the 256-bit kernels changed the bits"; exit 1; }
     - name: the shared library exports no variant
       if: contains(matrix.opts, 'BUILD_SHARED_LIBS=ON')
       run: |
@@ -723,6 +743,24 @@ jobs:
         grep -qE "check_pfdsp_variant_comdat \.+ +Passed" ctest.log || { echo "::error::the COMDAT check did not pass"; exit 1; }
         build/tests/$BUILD_TYPE/test_simd_variants.exe --expect-count=2 --expect-default-f32=SSE1/x86_64_v3 --expect-default-f64=AVX/x86_64_v3
         build/tests/$BUILD_TYPE/test_pfdsp.exe --expect-count=2 --expect-default=x86-64-v3
+    - name: the 256-bit kernels give the bits of the 128-bit loops
+      run: |
+        # as on Linux: single precision with /arch:AVX2, with and without its
+        # 256-bit kernels (PFFFT_DISABLE_WIDE), must hash the same, and only
+        # the first library holds the row kernels
+        for w in OFF ON; do
+          # TOOLSET and NO_BENCH_FFTS are split into words on purpose
+          # shellcheck disable=SC2086
+          cmake -S . -B build_wide_$w -G "Visual Studio 18 2026" -A x64 $TOOLSET $NO_BENCH_FFTS \
+            -DTARGET_C_ARCH=AVX2 -DTARGET_CXX_ARCH=AVX2 -DPFFFT_DISABLE_WIDE=$w > configure_wide_$w.log \
+            || { cat configure_wide_$w.log; exit 1; }
+          cmake --build build_wide_$w --config $BUILD_TYPE --target test_pffft_float
+          build_wide_$w/tests/$BUILD_TYPE/test_pffft_float.exe --hash | tee hash_$w.txt
+          grep -a -c "passf4_rw_ps" "$(find build_wide_$w -iname pffft.lib)" > rows_$w.txt || true
+        done
+        test "$(cat rows_OFF.txt)" -gt 0 || { echo "::error::the build with the 256-bit kernels has none"; exit 1; }
+        test "$(cat rows_ON.txt)" -eq 0 || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
+        diff hash_OFF.txt hash_ON.txt || { echo "::error::the 256-bit kernels changed the bits"; exit 1; }
     - name: x86_64_v4 built (its flags with this compiler; the runner has no AVX-512), x86_64_v3's requirements spelled with |
       run: |
         # the table with x86_64_v4 too, and x86_64_v3's requirements as single
