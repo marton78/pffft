@@ -780,6 +780,10 @@ points): on an EPYC 7763 they lost up to 15.4% (MSVC), 6.8% (clang-cl) and
 it, on a Xeon Platinum 8370C 6.1% below and up to 14% from it (MSVC and
 clang-cl); with MSVC the EPYCs 9V74 (Zen 4) and 9V45 (Zen 5) lost 6.6 and
 17.3% at real 256, where with clang and clang-cl they gained up to 7%.
+CPUs that execute 256-bit operations as two 128-bit halves (AMD Zen 1 and
+Zen+, Hygon, Intel's E-core-only Xeons and Alder Lake-N) do not take them at
+all: none of them was measured, and llvm-mca's Zen 1 model puts the row
+loops at more cycles than the 128-bit ones.
 
 ```
 cmake -DPFFFT_DISABLE_WIDE=ON ..
