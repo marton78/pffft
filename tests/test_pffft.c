@@ -837,6 +837,80 @@ static int test_rows_bits(void)
   return ret;
 }
 
+/* --hash: one line per tuning and transform kind, a hash (FNV-1a, 64 bits) of
+   the outputs of every length from 16 to 65536 points with no factors but 2,
+   3 and 5: both directions, ordered and not, and zconvolve_accumulate. Two
+   builds whose kernels do the same operations per element print the same
+   lines: CI compares a build with the 256-bit kernels (x86-64, AVX2 and FMA,
+   float) with one built with PFFFT_DISABLE_WIDE. Always the default tuning
+   and variant (the other options do not apply). */
+static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t n)
+{
+  const unsigned char *b = (const unsigned char *)p;
+  while (n--) h = (h ^ *b++) * 1099511628211ULL;
+  return h;
+}
+
+static int print_hashes(void)
+{
+  static const char *names[] = { "default", "rows=all", "split", "whole-lines=all", "prefetch=all" };
+  int t, kind, n, a3, a5, k;
+  for (t = 0; t < 5; ++t)
+  for (kind = 0; kind < 2; ++kind) {
+    unsigned long long h = 14695981039346656037ULL;
+    int lengths = 0;
+    for (n = 16; n <= 65536; n *= 2)
+    for (a3 = 1; n * a3 <= 65536; a3 *= 3)
+    for (a5 = 1; n * a3 * a5 <= 65536; a5 *= 5) {
+      int N = n * a3 * a5, len = kind ? 2 * N : N;
+      pffft_tuning_t tu;
+      setup_t *s;
+      pffft_scalar *x, *y, *z, *w;
+      PF(default_tuning)(&tu, sizeof tu);
+      if (t == 1) {
+        tu.wide_rows_min_real = tu.wide_rows_min_complex = 0;
+        tu.wide_rows_max_real = tu.wide_rows_max_complex = (size_t)-1;
+      } else if (t == 2) {
+        tu.split_max_real = tu.split_max_complex = 1024;
+      } else if (t == 3) {
+        tu.whole_lines_min_real = tu.whole_lines_min_complex = 0;
+      } else if (t == 4) {
+        tu.prefetch_min_real = tu.prefetch_min_complex = 0;
+      }
+      s = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &tu);
+      if (!s) continue;
+      x = PF(aligned_malloc)((size_t)len * sizeof *x);
+      y = PF(aligned_malloc)((size_t)len * sizeof *x);
+      z = PF(aligned_malloc)((size_t)len * sizeof *x);
+      w = PF(aligned_malloc)((size_t)len * sizeof *x);
+      if (!x || !y || !z || !w) {
+        printf("out of memory at %d points\n", N);
+        return 1;
+      }
+      for (k = 0; k < len; ++k) x[k] = (pffft_scalar)(k * 7919 % 2003 - 1001) / 1001;
+      for (k = 0; k < 4; ++k) {
+        pffft_direction_t dir = k & 1 ? PFFFT_BACKWARD : PFFFT_FORWARD;
+        if (k < 2) PF(transform_ordered)(s, x, y, w, dir);
+        else PF(transform)(s, x, y, w, dir);
+        h = hash_bytes(h, y, (size_t)len * sizeof *y);
+      }
+      /* y holds the unordered backward transform of x: convolve it with x */
+      memcpy(z, x, (size_t)len * sizeof *z);
+      PF(zconvolve_accumulate)(s, x, y, z, (pffft_scalar)0.5);
+      h = hash_bytes(h, z, (size_t)len * sizeof *z);
+      lengths++;
+      PF(aligned_free)(x);
+      PF(aligned_free)(y);
+      PF(aligned_free)(z);
+      PF(aligned_free)(w);
+      PF(destroy_setup)(s);
+    }
+    printf("%s %s %d lengths: %016llx\n", names[t], kind ? "complex" : "real", lengths, h);
+    if (!lengths) return 1; /* no setup at all: nothing was compared */
+  }
+  return 0;
+}
+
 /* Options:
      --test-simd         only the tests of the SIMD macros
      --split             every setup splits arrays of more than 1 KiB, so that
@@ -857,7 +931,8 @@ static int test_rows_bits(void)
      --rows=none         they never run
      --variant=K         every setup runs the K-th SIMD variant built in, and
                          --test-simd tests its macros; exits 77 (skipped) if
-                         this CPU cannot run it */
+                         this CPU cannot run it
+     --hash              only print the hashes of the outputs (print_hashes) */
 int main(int argc, char **argv)
 {
   static pffft_tuning_t tuning;
@@ -870,12 +945,16 @@ int main(int argc, char **argv)
   int inp_power_of_two[] = { 1, 2, 3, 4, 5, 6, 7, 8,  9, 511, 512,  513 };
   int ref_power_of_two[] = { 1, 2, 4, 4, 8, 8, 8, 8, 16, 512, 512, 1024 };
 
-  int testSimd = 0, variant = 0;
+  int testSimd = 0, variant = 0, hash = 0;
 
   for ( i = 1; i < argc; ++i ) {
 
     if (!strcmp(argv[i], "--test-simd")) {
       testSimd = 1;
+      continue;
+    }
+    if (!strcmp(argv[i], "--hash")) {
+      hash = 1;
       continue;
     }
     if (!g_tuning) {
@@ -941,6 +1020,8 @@ int main(int argc, char **argv)
     fprintf( ( numErrs != 0 ? stderr : stdout ), "validate_pffft_simd_ex() returned %d errors!\n", numErrs);
     return ( numErrs > 0 ? 1 : 0 );
   }
+
+  if (hash) return print_hashes();
 
   resTuning = test_tuning() | test_rows_bits();
 
