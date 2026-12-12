@@ -774,6 +774,69 @@ static int test_tuning(void)
   return ret;
 }
 
+/* The row kernels of single precision at 256 bits (wide_rows_min_* and
+   wide_rows_max_* of the tuning; x86-64 builds with AVX2 and FMA) give the
+   same bits as the four-lane loops: every length from 32 to 16384 points
+   with a factor 2^5 or more, transformed with them at every size and
+   without them, both directions, ordered and not, also split. Elsewhere the
+   fields do nothing and the two agree trivially. Returns 1 on failure. */
+static int test_rows_bits(void)
+{
+  int n, a3, a5, k, split, kind, ret = 0, cases = 0;
+  for (split = 0; split < 2; ++split)
+  for (kind = 0; kind < 2; ++kind)
+  for (n = 32; n <= 16384; n *= 2)
+  for (a3 = 1; n * a3 <= 16384; a3 *= 3)
+  for (a5 = 1; n * a3 * a5 <= 16384; a5 *= 5) {
+    int N = n * a3 * a5, len = kind ? 2 * N : N;
+    pffft_tuning_t on, off;
+    setup_t *s_on, *s_off;
+    pffft_scalar *x, *y_on, *y_off, *w;
+    PF(default_tuning)(&on, sizeof on);
+    if (split) on.split_max_real = on.split_max_complex = 1024;
+    off = on;
+    on.wide_rows_min_real = on.wide_rows_min_complex = 0;
+    on.wide_rows_max_real = on.wide_rows_max_complex = (size_t)-1;
+    off.wide_rows_min_real = off.wide_rows_min_complex = (size_t)-1;
+    s_on = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &on);
+    s_off = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &off);
+    if (!s_on || !s_off) {
+      PF(destroy_setup)(s_on);
+      PF(destroy_setup)(s_off);
+      continue;
+    }
+    x = PF(aligned_malloc)((size_t)len * sizeof *x);
+    y_on = PF(aligned_malloc)((size_t)len * sizeof *x);
+    y_off = PF(aligned_malloc)((size_t)len * sizeof *x);
+    w = PF(aligned_malloc)((size_t)len * sizeof *x);
+    for (k = 0; k < len; ++k) x[k] = (pffft_scalar)(k * 7919 % 2003 - 1001) / 1001;
+    for (k = 0; k < 4; ++k) {
+      pffft_direction_t dir = k & 1 ? PFFFT_BACKWARD : PFFFT_FORWARD;
+      if (k < 2) {
+        PF(transform_ordered)(s_on, x, y_on, w, dir);
+        PF(transform_ordered)(s_off, x, y_off, w, dir);
+      } else {
+        PF(transform)(s_on, x, y_on, w, dir);
+        PF(transform)(s_off, x, y_off, w, dir);
+      }
+      if (memcmp(y_on, y_off, (size_t)len * sizeof *x)) {
+        printf("%s %d%s, %s %s: the row kernels changed the bits\n", kind ? "complex" : "real", N,
+               split ? " (split)" : "", k & 1 ? "backward" : "forward", k < 2 ? "ordered" : "unordered");
+        ret = 1;
+      }
+    }
+    cases++;
+    PF(aligned_free)(x);
+    PF(aligned_free)(y_on);
+    PF(aligned_free)(y_off);
+    PF(aligned_free)(w);
+    PF(destroy_setup)(s_on);
+    PF(destroy_setup)(s_off);
+  }
+  if (!ret) printf("the row kernels gave the same bits as the four-lane loops (%d setups)\n", cases);
+  return ret;
+}
+
 /* Options:
      --test-simd         only the tests of the SIMD macros
      --split             every setup splits arrays of more than 1 KiB, so that
@@ -789,6 +852,9 @@ static int test_tuning(void)
                          its blocks one split level at a time
      --level-sweeps=none every split transform does it in one sweep over all
                          levels where it can (with --split: at every size)
+     --rows=all          the 256-bit row kernels (x86-64, AVX2 and FMA, float)
+                         run at every size
+     --rows=none         they never run
      --variant=K         every setup runs the K-th SIMD variant built in, and
                          --test-simd tests its macros; exits 77 (skipped) if
                          this CPU cannot run it */
@@ -829,6 +895,11 @@ int main(int argc, char **argv)
       tuning.split_level_sweeps_min_real = tuning.split_level_sweeps_min_complex = 0;
     } else if (!strcmp(argv[i], "--level-sweeps=none")) {
       tuning.split_level_sweeps_min_real = tuning.split_level_sweeps_min_complex = (size_t)-1;
+    } else if (!strcmp(argv[i], "--rows=all")) {
+      tuning.wide_rows_min_real = tuning.wide_rows_min_complex = 0;
+      tuning.wide_rows_max_real = tuning.wide_rows_max_complex = (size_t)-1;
+    } else if (!strcmp(argv[i], "--rows=none")) {
+      tuning.wide_rows_min_real = tuning.wide_rows_min_complex = (size_t)-1;
     } else if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {
       tuning.variant = variant = atoi(argv[i] + 10);
     } else {
@@ -871,7 +942,7 @@ int main(int argc, char **argv)
     return ( numErrs > 0 ? 1 : 0 );
   }
 
-  resTuning = test_tuning();
+  resTuning = test_tuning() | test_rows_bits();
 
   resNextPw2 = 0;
   resIsPw2 = 0;

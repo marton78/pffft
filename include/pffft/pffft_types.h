@@ -108,6 +108,22 @@ extern "C" {
     /* the same for complex transforms split over 2 levels or more (whose
        one sweep is fused with the last step of the transform) */
     size_t split_level_sweeps_min_complex;
+    /* x86-64, single precision, builds that target AVX2 and FMA: the
+       radix-4 passes with twiddles of real transforms over arrays of this
+       size or more, and up to wide_rows_max_real, hold two rows of four
+       lanes in each 256-bit register (same results). Where whole-line
+       stores apply too (whole_lines_min_real), those run instead. Without
+       effect in double precision, in builds without that code (other targets, other
+       CPUs, PFFFT_DISABLE_WIDE) and, for real transforms, with gcc, which
+       leaves out those kernels of real transforms */
+    size_t wide_rows_min_real;
+    /* the same for complex transforms */
+    size_t wide_rows_min_complex;
+    /* the largest arrays that wide_rows_min_real takes; (size_t)-1: no
+       limit */
+    size_t wide_rows_max_real;
+    /* the same for complex transforms */
+    size_t wide_rows_max_complex;
   } pffft_tuning_t;
 
   /* simple helper to determine next power of 2

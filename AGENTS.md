@@ -113,8 +113,11 @@ being accurate.
 
 Some choices pay on one CPU and cost on another: from which array size a
 transform is split into blocks that fit the cache, from which size the
-passes prefetch what they write (x86), and up to which size a real
-transform ends with a radix-6 pass. They are not compile-time constants:
+passes prefetch what they write (x86), up to which size a real
+transform ends with a radix-6 pass, from which size passes store whole
+cache lines, when a split transform sweeps level by level, and in which
+sizes single precision on x86-64 (AVX2 and FMA) runs its radix-4 passes on
+two rows per 256-bit register. They are not compile-time constants:
 `pffft_new_setup()` takes them from `pffft_default_tuning()`, which
 identifies the CPU (x86: `cpuid`; Arm: the MIDR of the fastest core; Apple:
 `sysctl`) and takes the first matching row of `src/pffft_tuning.h`
