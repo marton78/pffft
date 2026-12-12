@@ -184,6 +184,14 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 #  define PF_CALL(pf, f, args) f##_ps args
 #  define PF_ON 0
 #endif
+/* single precision at 256 bits on x86-64: see PF_WIDE below */
+#if !defined(PFFFT_PRECISION_DOUBLE) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE) && \
+    defined(PFFFT_X86_HAVE_FMA) && defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && \
+    (defined(__x86_64__) || defined(_M_X64))
+#  define PF_WIDE 1
+#else
+#  define PF_WIDE 0
+#endif
 /* whole-line stores (PF_LINES, see pf_flags()): built where the vectors are
    16 or 32 bytes, so that 4 or 2 of them make a 64-byte line */
 #if SIMD_SZ == 4
@@ -196,14 +204,26 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
    whole array): PF_ALL in every pass from pf_min on, PF_FIRST in the first
    pass of rfftb1_ps from pf_min/2 on (see there). From its threshold ln_min
    on, PF_LINES: the passes that can store whole 64-byte lines at a time
-   do. The flags of a pass are its pf_flags() & PF_PASS. */
+   do. With PF_WIDE, from rows_min up to rows_max, PF_ROWS: the radix-4
+   passes with twiddles hold two rows per 256-bit register where they can
+   and do not store whole lines. The flags of a pass are its pf_flags() &
+   PF_PASS. */
 #define PF_ALL   1
 #define PF_FIRST 2
 #define PF_LINES 4
 #define PF_PASS  (PF_ALL | PF_LINES)
-/* the thresholds of a setup (prefetch_min_* and whole_lines_min_* of its tuning) */
+#if PF_WIDE
+#  define PF_ROWS 8
+#  undef PF_PASS
+#  define PF_PASS (PF_ALL | PF_LINES | PF_ROWS)
+#endif
+/* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
+   PF_WIDE, wide_rows_min_* and wide_rows_max_* of its tuning) */
 typedef struct pf_thresholds {
   size_t pf_min, ln_min;
+#if PF_WIDE
+  size_t rows_min, rows_max;
+#endif
   int compose; /* the split transform moves its data in one sweep over all
                   levels (split_level_sweeps_min_*; setup_long_path) */
 } pf_thresholds;
@@ -221,6 +241,9 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
   int f = 0;
   if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
   if (LN_ON && bytes >= t.ln_min) f |= PF_LINES;
+#if PF_WIDE
+  if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
+#endif
   return f;
 }
 
@@ -260,10 +283,7 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
   PFFFT_DISABLE_WIDE builds without these kernels. 32-bit x86 does not get
   them: with 8 vector registers, the row kernels' 16 streams would spill.
 */
-#if !defined(PFFFT_PRECISION_DOUBLE) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE) && \
-    defined(PFFFT_X86_HAVE_FMA) && defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && \
-    (defined(__x86_64__) || defined(_M_X64))
-#  define PF_WIDE 1
+#if PF_WIDE
 typedef __m256 v8sf;
 #  define YMUL(a, b) _mm256_mul_ps(a, b)
 #  define YADD(a, b) _mm256_add_ps(a, b)
@@ -310,23 +330,27 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    swapped; and the leg (x1 - x3) times i of a radix-4 butterfly as
    passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
-/* The row kernels take passes whose arrays (each 4*l1*ido vectors for radix
-   4) have at most PFFFT_WIDE_ROWS_MAX_BYTES; beyond, the four-lane loops.
-   They keep 16 streams going (8 in, 8 out) where the four-lane loop keeps 8,
-   which beyond L1 fills the store buffer. Without a limit they lost up to
-   16% on a Core i7-8700B and 11 to 18% with clang-cl on a Xeon 8573C at
-   complex lengths from 8192 on (not at every one); with 32 KiB (complex N up
-   to 4096, real up to 8192) they won up to 13% there. MSVC (cl) gained
-   beyond 32 KiB too, by up to 13%. */
-#  ifndef PFFFT_WIDE_ROWS_MAX_BYTES
-#    define PFFFT_WIDE_ROWS_MAX_BYTES 32768
+/* The row kernels run in the transforms whose arrays the setup's
+   wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
+   the defaults and why): f##_rw_ps and f##_pfrw_ps (with the prefetches)
+   of passf4, radf4 and radb4 hold the rows two per register, f##_ps and
+   the others are the four-lane loops. ROWS_CALL(ok, pf, f, args) calls the
+   row kernel where the passes pair rows (PF_ROWS without PF_LINES) and ok,
+   the pass has two rows to pair; else as LN_CALL. */
+#  if PF_ON
+#    define ROWS_CALL(ok, pf, f, args) do { if (((pf) & (PF_ROWS | PF_LINES)) == PF_ROWS && (ok)) { \
+       if ((pf) & PF_ALL) f##_pfrw_ps args; else f##_rw_ps args; } else LN_CALL(pf, f, args); } while (0)
+#  else
+#    define ROWS_CALL(ok, pf, f, args) do { if (((pf) & (PF_ROWS | PF_LINES)) == PF_ROWS && (ok)) \
+       f##_rw_ps args; else LN_CALL(pf, f, args); } while (0)
 #  endif
-#  define Y_ROWS(ido, l1) ((size_t)4*(l1)*(ido)*sizeof(v4sf) <= (size_t)(PFFFT_WIDE_ROWS_MAX_BYTES))
 /* The real row kernels (radf4, radb4) are left out with gcc: its code for
    them lost on Intel and AMD alike, where clang's and MSVC's won up to 13%.
    At real N = 256, gcc's radf4 kernel alone was 2.5% slower at every
    function order on a Xeon 6975P-C, and both kernels 4% there and 12% on
-   an EPYC 7763. gcc's complex row kernels win, and stay. */
+   an EPYC 7763. gcc's complex row kernels win, and stay. Without them
+   (PFFFT_WIDE_REAL_ROWS 0) radf4 and radb4 have no row variants, and
+   wide_rows_min_real and wide_rows_max_real do nothing. */
 #  ifndef PFFFT_WIDE_REAL_ROWS
 #    if defined(__GNUC__) && !defined(__clang__)
 #      define PFFFT_WIDE_REAL_ROWS 0
@@ -355,8 +379,20 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #  define YST_PLAIN(j, X) _mm256_storeu_ps((float *)(ch + (j)*l1ido), X)
 #  define YST_IL_AT(p, X) _mm256_storeu_ps((float *)(p), _mm256_permutevar8x32_ps(X, il_))
 #  define YST_IL(j, X) YST_IL_AT(ch + (j)*l1ido, X)
+#endif
+/* the calls of the radix-4 passes with twiddles: with PF_WIDE, their row
+   kernels where the pass has two rows to pair (ROWS_CALL); else LN_CALL */
+#if PF_WIDE
+#  define PASSF4_CALL(pf, ido, l1, args) ROWS_CALL((ido) > 2 && (l1) % 2 == 0, pf, passf4, args)
 #else
-#  define PF_WIDE 0
+#  define PASSF4_CALL(pf, ido, l1, args) LN_CALL(pf, passf4, args)
+#endif
+#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
+#  define RADF4_CALL(pf, ido, l1, args) ROWS_CALL((ido) % 2 == 0 && (ido) > 2 && (l1) % 2 == 0, pf, radf4, args)
+#  define RADB4_CALL(pf, ido, l1, args) ROWS_CALL((ido) % 2 == 0 && (ido) > 2 && (l1) % 2 == 0, pf, radb4, args)
+#else
+#  define RADF4_CALL(pf, ido, l1, args) LN_CALL(pf, radf4, args)
+#  define RADB4_CALL(pf, ido, l1, args) LN_CALL(pf, radb4, args)
 #endif
 
 /*
@@ -741,7 +777,7 @@ static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT
     else PASSF4_RI2(l1, cc, ch, fsign, pf, 1);
     return;
   }
-  if (ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
+  if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
     PASSF4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
     return;
   }
@@ -794,6 +830,27 @@ static NEVER_INLINE(void) passf4_pfln_ps(int ido, int l1, const v4sf * RESTRICT 
     passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_LINES);
   }
 }
+#endif
+#if PF_WIDE
+/* the row kernels (PF_ROWS), with and without the prefetches */
+static NEVER_INLINE(void) passf4_rw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                       const float *wa1, const float *wa2, const float *wa3, float fsign) {
+  if (fsign < 0) {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ROWS);
+  } else {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ROWS);
+  }
+}
+#  if PF_ON
+static NEVER_INLINE(void) passf4_pfrw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                         const float *wa1, const float *wa2, const float *wa3, float fsign) {
+  if (fsign < 0) {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL | PF_ROWS);
+  } else {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_ROWS);
+  }
+}
+#  endif
 #endif
 
 /* the radix-5 butterfly of passf5_loop_ps and split_top_bfly5 for one
@@ -2229,7 +2286,7 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
   int i, k, l1ido = l1*ido;
 #if PF_WIDE
-  if (PFFFT_WIDE_REAL_ROWS && ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
+  if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
     RADF4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, pf);
     return;
   }
@@ -2312,6 +2369,19 @@ static NEVER_INLINE(void) radf4_pfln_ps(int ido, int l1, const v4sf *RESTRICT cc
   radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
 }
 #endif
+#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
+/* the row kernels (PF_ROWS), with and without the prefetches */
+static NEVER_INLINE(void) radf4_rw_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
+                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ROWS);
+}
+#  if PF_ON
+static NEVER_INLINE(void) radf4_pfrw_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
+                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_ROWS);
+}
+#  endif
+#endif
 
 
 static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
@@ -2323,7 +2393,7 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   int i, k, l1ido = l1*ido;
   v4sf ti1, ti2, tr1, tr2, tr3, tr4;
 #if PF_WIDE
-  if (PFFFT_WIDE_REAL_ROWS && ido % 2 == 0 && ido > 2 && l1 % 2 == 0 && !(pf & PF_LINES) && Y_ROWS(ido, l1)) {
+  if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
     RADB4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, pf);
     return;
   }
@@ -2399,6 +2469,19 @@ static NEVER_INLINE(void) radb4_pfln_ps(int ido, int l1, const v4sf * RESTRICT c
                                         const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
   radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
 }
+#endif
+#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
+/* the row kernels (PF_ROWS), with and without the prefetches */
+static NEVER_INLINE(void) radb4_rw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ROWS);
+}
+#  if PF_ON
+static NEVER_INLINE(void) radb4_pfrw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_ROWS);
+}
+#  endif
 #endif
 
 /* the i-loop of radf5_loop_ps over all k; with even (ido even), each k
@@ -2917,7 +3000,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      LN_CALL(pf, radf4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      RADF4_CALL(pf, ido, l1, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
     } break;
     case 3: {
       int ix2 = ido;
@@ -2954,7 +3037,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      LN_CALL(pf, radb4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      RADB4_CALL(pf, ido, l1, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
     } break;
     case 3: {
       int ix2 = ido;
@@ -3267,7 +3350,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
     case 4: {
       int ix2 = idot;
       int ix3 = ix2 + idot;
-      LN_CALL(pf, passf4, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
+      PASSF4_CALL(pf, idot, l1, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
     } break;
     case 2: {
       passf2_ps(idot, l1, in, out, &wa[0], isign);
@@ -4457,6 +4540,10 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
   array_bytes = 2*(size_t)s->Ncvec*sizeof(v4sf);
   s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
   s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
+#if PF_WIDE
+  s->thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
+  s->thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
+#endif
   s->pf = pf_flags(array_bytes, s->thr);
   s->split = 0;
   s->nf_odd = s->ifac[1] & 1;
@@ -4503,6 +4590,10 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
     TUNING_FIELD(whole_lines_min_complex);
     TUNING_FIELD(split_level_sweeps_min_real);
     TUNING_FIELD(split_level_sweeps_min_complex);
+    TUNING_FIELD(wide_rows_min_real);
+    TUNING_FIELD(wide_rows_min_complex);
+    TUNING_FIELD(wide_rows_max_real);
+    TUNING_FIELD(wide_rows_max_complex);
 #undef TUNING_FIELD
   }
   return new_setup(N, transform, &t);

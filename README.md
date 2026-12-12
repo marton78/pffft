@@ -608,14 +608,15 @@ a build without dispatch has no FMA.
 Note that FMA changes results by up to one ULP, since it rounds once where the
 separate multiply and add round twice.
 
-### Thresholds chosen for the CPU: prefetching, splitting, radix 6, whole-line stores, level sweeps
+### Thresholds chosen for the CPU: prefetching, splitting, radix 6, whole-line stores, level sweeps, 256-bit rows
 
 Some of pffft's choices pay on one CPU and cost on another: whether the
 passes prefetch what they write, from which size long transforms are split
 into blocks that fit the cache, up to which size real transforms end
 with a radix-6 pass, from which size the passes store whole cache lines,
-and up to how many blocks a split transform moves its data between the
-levels of the split in one sweep.
+up to how many blocks a split transform moves its data between the
+levels of the split in one sweep, and in which sizes single precision on
+x86-64 runs its radix-4 passes two rows per 256-bit register.
 `pffft_new_setup()` takes them for the CPU it runs on, from a table of kinds
 of CPU,
 [src/pffft_tuning.h](src/pffft_tuning.h): on x86 by vendor,
@@ -758,6 +759,19 @@ A78 and a Raspberry Pi 2's Cortex-A7 lost up to 32% in real transforms with
 them. So 32-bit ARM builds never take them for real transforms, and take them
 for complex ones from 1 MiB with gcc (up to 10% faster) and never with clang
 or MSVC (clang lost up to 27%); 32-bit x86 builds never take them.
+
+**256-bit row kernels.** On x86-64, single precision built for AVX2 and FMA
+runs its radix-4 passes with twiddles on two rows per 256-bit register, with
+the same results, in arrays from `wide_rows_min_real` or
+`wide_rows_min_complex` up to `wide_rows_max_real` or `wide_rows_max_complex`
+bytes, unless whole-line stores apply there too (they take precedence); in
+the others, on 128-bit vectors. They keep twice the streams of the
+128-bit loops going, which beyond the L1 data cache fills the store buffer:
+without a limit they lost up to 16% on a Core i7-8700B and 11 to 18% with
+clang-cl on a Xeon Platinum 8573C at complex lengths from 8192 on, with
+32 KiB they won up to 13% there. So every CPU takes them up to 32 KiB. Built
+with gcc, real transforms never take them: gcc's code for them lost on Intel
+and AMD alike (up to 12% on an EPYC 7763).
 
 ### ARMv7 (32-bit ARM): prefer clang over gcc
 
