@@ -113,14 +113,23 @@ being accurate.
 
 Some choices pay on one CPU and cost on another: from which array size a
 transform is split into blocks that fit the cache, from which size the
-passes prefetch what they write (x86), and up to which size a real
-transform ends with a radix-6 pass. They are not compile-time constants:
+passes prefetch what they write (x86), up to which size a real
+transform ends with a radix-6 pass, from which size passes store whole
+cache lines, when a split transform sweeps level by level, and in which
+sizes single precision on x86-64 (AVX2 and FMA) runs its radix-4 passes on
+two rows per 256-bit register. They are not compile-time constants:
 `pffft_new_setup()` takes them from `pffft_default_tuning()`, which
 identifies the CPU (x86: `cpuid`; Arm: the MIDR of the fastest core; Apple:
 `sysctl`) and takes the first matching row of `src/pffft_tuning.h`
 (`pffft_tuning_t` in `pffft_types.h`; `pffft_cpu_describe()` says which row). A
-program can pass its own to `pffft_new_setup_tuned()`. Only one build option
-is left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out.
+program can pass its own to `pffft_new_setup_tuned()`. Two build options are
+left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out, and
+`PFFFT_DISABLE_WIDE`, which leaves out the 256-bit kernels of single precision
+on x86-64 (AVX2 and FMA). Two more macros of `src/pffft_priv_impl.h` are for
+experiments, not options: `PFFFT_WIDE_RI_MIN_BYTES` (only arrays of more
+than this many bytes run their last complex passes as [re | im]; 512) and
+`PFFFT_WIDE_REAL_ROWS` (0: no row kernels for real transforms; the default
+with gcc).
 
 - **Measure thresholds in one build.** Every value of a threshold is a
   `--tune` of the same library (`bench_fft --tune LABEL=SPEC`,

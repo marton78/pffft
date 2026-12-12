@@ -192,12 +192,14 @@ endif()
 # The whole-line stores start at hundreds of KiB, or never: --whole-lines=all
 # and --whole-lines=none likewise. Split transforms with many blocks move
 # their data level by level on some CPUs, in one sweep elsewhere:
-# --level-sweeps=all and =none run each way at every size.
+# --level-sweeps=all and =none run each way at every size. The 256-bit row
+# kernels (x86-64, AVX2 and FMA, float) run up to 32 KiB: --rows=all and
+# --rows=none at every size and at none.
 foreach( prec float double )
   if (TARGET test_pffft_${prec})
     foreach( option split prefetch=all prefetch=none "split;--prefetch=all"
              whole-lines=all whole-lines=none "split;--whole-lines=all" "prefetch=all;--whole-lines=all"
-             "split;--level-sweeps=all" "split;--level-sweeps=none" )
+             "split;--level-sweeps=all" "split;--level-sweeps=none" rows=all rows=none "split;--rows=all" )
       string( REPLACE "=" "_" name "${option}" )
       string( REPLACE ";--" "_" name "${name}" )
       add_test(NAME test_pffft_${prec}_${name} COMMAND test_pffft_${prec} --${option})
@@ -222,14 +224,32 @@ target_link_libraries(test_pffft_align16 PFFFT ${ASANLIB} ${MATHLIB})
 add_test(NAME test_pffft_align16 COMMAND test_pffft_align16)
 set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 
-# the variants of double precision of an x86-64 build that dispatches at
-# run time (all AVX: x86-64-v3 and up): no aligned 32-byte moves on memory
+# the variants of an x86-64 build that dispatches at run time (all AVX:
+# x86-64-v3 and up; single precision runs passes at 256 bits there unless
+# PFFFT_DISABLE_WIDE is defined): no aligned 32-byte moves on memory
 # (check_avx_moves.cmake), in the static library; optimised builds only
 # (unoptimised code keeps locals where it likes), not with link-time
 # optimisation (the objects hold no machine code then), and not with the
 # address sanitizer (it moves locals to a stack of its own)
 get_target_property(_pffft_ipo PFFFT INTERPROCEDURAL_OPTIMIZATION)
-if (PFFFT_DISPATCH_IDS_F64 AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND NOT BUILD_SHARED_LIBS
+set(_avx_moves_members "")
+foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F64)
+  list(APPEND _avx_moves_members ${_id}_f64)
+endforeach()
+# PFFFT_DISABLE_WIDE: the option, or the macro in the flags or definitions
+get_target_property(_pffft_defs PFFFT COMPILE_DEFINITIONS)
+get_directory_property(_pffft_dir_defs COMPILE_DEFINITIONS)
+set(_pffft_c_flags "${CMAKE_C_FLAGS}")
+foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
+  string(TOUPPER "${_cfg}" _cfg)
+  string(APPEND _pffft_c_flags " ${CMAKE_C_FLAGS_${_cfg}}")
+endforeach()
+if (NOT PFFFT_DISABLE_WIDE AND NOT "${_pffft_c_flags};${_pffft_defs};${_pffft_dir_defs}" MATCHES "PFFFT_DISABLE_WIDE")
+  foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F32)
+    list(APPEND _avx_moves_members ${_id}_f32)
+  endforeach()
+endif()
+if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND NOT BUILD_SHARED_LIBS
     AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pffft_ipo
     AND NOT "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_RELEASE}" MATCHES "-flto|/GL"
     AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_C_FLAGS}" MATCHES "sanitize=address"
@@ -248,12 +268,12 @@ if (PFFFT_DISPATCH_IDS_F64 AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd6
   if (CMAKE_CONFIGURATION_TYPES)
     set(_avx_moves_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
   endif()
-  foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F64)
-    add_test(NAME check_avx_moves_${_id} ${_avx_moves_configs}
-      COMMAND ${CMAKE_COMMAND} "-DOBJDUMP=${_objdump}" "-DLIB=$<TARGET_FILE:PFFFT>" -DMEMBER=${_id}_f64
+  foreach (_member IN LISTS _avx_moves_members)
+    add_test(NAME check_avx_moves_${_member} ${_avx_moves_configs}
+      COMMAND ${CMAKE_COMMAND} "-DOBJDUMP=${_objdump}" "-DLIB=$<TARGET_FILE:PFFFT>" -DMEMBER=${_member}
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_avx_moves.cmake"
     )
-    set_tests_properties(check_avx_moves_${_id} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
+    set_tests_properties(check_avx_moves_${_member} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
   endforeach()
 endif()
 

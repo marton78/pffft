@@ -25,7 +25,12 @@ the same code side by side in one process:
             (one sweep over all the levels always), at those of the lengths
             from 262144 to 4194304 that this CPU's split threshold splits
             (complex: about twice, as one level has nothing to compose); a
-            kind with none keeps its default.
+            kind with none keeps its default;
+  rows_min, rows_max
+            wide_rows_min_real/_complex (0 to 16 KiB and never, at 64 to
+            16384 points) and wide_rows_max_real/_complex (8 KiB to 128 KiB
+            and no limit, at 2048 to 262144), single precision only: the
+            256-bit row kernels of x86-64 builds with AVX2 and FMA.
 
 Per threshold, kind (real, complex) and precision it prints the speed of each
 value against the default this CPU gets now (geometric mean over the lengths,
@@ -69,6 +74,8 @@ PREFETCH_VALUES = [8 * KIB, 12 * KIB, 16 * KIB, 24 * KIB, 32 * KIB, 48 * KIB, 64
 RADIX6_VALUES = [0, 8 * KIB, 16 * KIB, 32 * KIB, 64 * KIB]
 WHOLE_LINES_VALUES = [32 * KIB, 64 * KIB, 128 * KIB, 256 * KIB, 512 * KIB, MIB, 4 * MIB, 16 * MIB, NEVER]
 LEVEL_SWEEPS_VALUES = [0, 8, 16, 32, 64, 128, 256, NEVER]  # leaf blocks, not bytes
+ROWS_MIN_VALUES = [0, 1 * KIB, 2 * KIB, 4 * KIB, 8 * KIB, 16 * KIB, NEVER]
+ROWS_MAX_VALUES = [8 * KIB, 16 * KIB, 32 * KIB, 64 * KIB, 128 * KIB, NEVER]
 
 
 def lengths(lo: int, hi: int, odd=(1, 3, 5, 9, 15)) -> list:
@@ -98,7 +105,7 @@ def c_value(v: int, blocks=False) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("rev", nargs="?", default=".", help="git revision, or . for the working tree (default)")
-    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines,level_sweeps", help="thresholds to sweep (default: all)")
+    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines,level_sweeps,rows_min,rows_max", help="thresholds to sweep (default: all)")
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
     ap.add_argument("--launches", type=int, default=2)
     ap.add_argument("--trials", type=int, default=2)
@@ -113,7 +120,7 @@ def main() -> None:
         args.launches = args.trials = 1
     knobs = [k.strip() for k in args.only.split(",") if k.strip()]
     for k in knobs:
-        if k not in ("split", "prefetch", "radix6", "whole_lines", "level_sweeps"):
+        if k not in ("split", "prefetch", "radix6", "whole_lines", "level_sweeps", "rows_min", "rows_max"):
             ap.error(f"--only: unknown threshold '{k}'")
 
     target = targets.make_target(args.target)
@@ -145,6 +152,10 @@ def main() -> None:
         elif knob == "whole_lines":
             sweep = dict(keys=("whole_lines_real", "whole_lines_complex"), values=WHOLE_LINES_VALUES,
                          sizes=lengths(8192, 4194304), xforms="real,cplx")
+        elif knob in ("rows_min", "rows_max"):
+            lo, hi, values = (64, 16384, ROWS_MIN_VALUES) if knob == "rows_min" else (2048, 262144, ROWS_MAX_VALUES)
+            sweep = dict(keys=(f"{knob}_real", f"{knob}_complex"), values=values, sizes=lengths(lo, hi),
+                         xforms="real,cplx", prec="f32")
         elif knob == "level_sweeps":
             sweep = dict(keys=("level_sweeps_real", "level_sweeps_complex"), values=LEVEL_SWEEPS_VALUES,
                          sizes=lengths(262144, 4194304), xforms="real,cplx")
@@ -194,7 +205,9 @@ def run_sweep(target, harness, lib, knob, sweep, sizes, args):
     """One library under a label per value, plus the default; returns (meta, rows)."""
     libs = {"default": lib}
     bench_args = ["--sizes", ",".join(map(str, sizes)), "--xform", sweep["xforms"], "--trials", str(args.trials)]
-    if args.prec:
+    if sweep.get("prec"):  # a knob of one precision (rows_*: f32) measures that one, whatever --prec says
+        bench_args += ["--prec", sweep["prec"]]
+    elif args.prec:
         bench_args += ["--prec", args.prec]
     for v in sweep["values"]:
         label = f"{knob}-{format_size(v)}"
@@ -216,7 +229,8 @@ def default_value(meta, knob, xform) -> int | None:
     text = meta.get("tuning default", "")
     kind = "real" if xform == "real" else "complex"
     key = {"split": f"split_{kind}", "prefetch": f"prefetch_{kind}", "radix6": "radix6",
-           "whole_lines": f"whole_lines_{kind}", "level_sweeps": f"level_sweeps_{kind}"}[knob]
+           "whole_lines": f"whole_lines_{kind}", "level_sweeps": f"level_sweeps_{kind}",
+           "rows_min": f"rows_min_{kind}", "rows_max": f"rows_max_{kind}"}[knob]
     m = re.search(rf"\b{key}=(\w+)", text)
     if not m:
         return None
@@ -303,7 +317,9 @@ def print_row(meta, best) -> None:
     keys = (("split_real", "split", "real"), ("split_complex", "split", "cplx"),
             ("prefetch_real", "prefetch", "real"), ("prefetch_complex", "prefetch", "cplx"),
             ("radix6", "radix6", "real"), ("whole_lines_real", "whole_lines", "real"), ("whole_lines_complex", "whole_lines", "cplx"),
-            ("level_sweeps_real", "level_sweeps", "real"), ("level_sweeps_complex", "level_sweeps", "cplx"))
+            ("level_sweeps_real", "level_sweeps", "real"), ("level_sweeps_complex", "level_sweeps", "cplx"),
+            ("rows_min_real", "rows_min", "real"), ("rows_min_complex", "rows_min", "cplx"),
+            ("rows_max_real", "rows_max", "real"), ("rows_max_complex", "rows_max", "cplx"))
     for key, knob, xform in keys:
         v = best.get(knob, {}).get(xform)
         dflt[key] = v if v is not None else default_value(meta, knob, xform)

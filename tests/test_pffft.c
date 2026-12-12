@@ -774,6 +774,143 @@ static int test_tuning(void)
   return ret;
 }
 
+/* The row kernels of single precision at 256 bits (wide_rows_min_* and
+   wide_rows_max_* of the tuning; x86-64 builds with AVX2 and FMA) give the
+   same bits as the four-lane loops: every length from 32 to 16384 points
+   with a factor 2^5 or more, transformed with them at every size and
+   without them, both directions, ordered and not, also split. Elsewhere the
+   fields do nothing and the two agree trivially. Returns 1 on failure. */
+static int test_rows_bits(void)
+{
+  int n, a3, a5, k, split, kind, ret = 0, cases = 0;
+  for (split = 0; split < 2; ++split)
+  for (kind = 0; kind < 2; ++kind)
+  for (n = 32; n <= 16384; n *= 2)
+  for (a3 = 1; n * a3 <= 16384; a3 *= 3)
+  for (a5 = 1; n * a3 * a5 <= 16384; a5 *= 5) {
+    int N = n * a3 * a5, len = kind ? 2 * N : N;
+    pffft_tuning_t on, off;
+    setup_t *s_on, *s_off;
+    pffft_scalar *x, *y_on, *y_off, *w;
+    PF(default_tuning)(&on, sizeof on);
+    if (split) on.split_max_real = on.split_max_complex = 1024;
+    off = on;
+    on.wide_rows_min_real = on.wide_rows_min_complex = 0;
+    on.wide_rows_max_real = on.wide_rows_max_complex = (size_t)-1;
+    off.wide_rows_min_real = off.wide_rows_min_complex = (size_t)-1;
+    s_on = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &on);
+    s_off = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &off);
+    if (!s_on || !s_off) {
+      PF(destroy_setup)(s_on);
+      PF(destroy_setup)(s_off);
+      continue;
+    }
+    x = PF(aligned_malloc)((size_t)len * sizeof *x);
+    y_on = PF(aligned_malloc)((size_t)len * sizeof *x);
+    y_off = PF(aligned_malloc)((size_t)len * sizeof *x);
+    w = PF(aligned_malloc)((size_t)len * sizeof *x);
+    for (k = 0; k < len; ++k) x[k] = (pffft_scalar)(k * 7919 % 2003 - 1001) / 1001;
+    for (k = 0; k < 4; ++k) {
+      pffft_direction_t dir = k & 1 ? PFFFT_BACKWARD : PFFFT_FORWARD;
+      if (k < 2) {
+        PF(transform_ordered)(s_on, x, y_on, w, dir);
+        PF(transform_ordered)(s_off, x, y_off, w, dir);
+      } else {
+        PF(transform)(s_on, x, y_on, w, dir);
+        PF(transform)(s_off, x, y_off, w, dir);
+      }
+      if (memcmp(y_on, y_off, (size_t)len * sizeof *x)) {
+        printf("%s %d%s, %s %s: the row kernels changed the bits\n", kind ? "complex" : "real", N,
+               split ? " (split)" : "", k & 1 ? "backward" : "forward", k < 2 ? "ordered" : "unordered");
+        ret = 1;
+      }
+    }
+    cases++;
+    PF(aligned_free)(x);
+    PF(aligned_free)(y_on);
+    PF(aligned_free)(y_off);
+    PF(aligned_free)(w);
+    PF(destroy_setup)(s_on);
+    PF(destroy_setup)(s_off);
+  }
+  if (!ret) printf("the row kernels gave the same bits as the four-lane loops (%d setups)\n", cases);
+  return ret;
+}
+
+/* --hash: one line per tuning and transform kind, a hash (FNV-1a, 64 bits) of
+   the outputs of every length from 16 to 65536 points with no factors but 2,
+   3 and 5: both directions, ordered and not, and zconvolve_accumulate. Two
+   builds whose kernels do the same operations per element print the same
+   lines: CI compares a build with the 256-bit kernels (x86-64, AVX2 and FMA,
+   float) with one built with PFFFT_DISABLE_WIDE. Always the default tuning
+   and variant (the other options do not apply). */
+static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t n)
+{
+  const unsigned char *b = (const unsigned char *)p;
+  while (n--) h = (h ^ *b++) * 1099511628211ULL;
+  return h;
+}
+
+static int print_hashes(void)
+{
+  static const char *names[] = { "default", "rows=all", "split", "whole-lines=all", "prefetch=all" };
+  int t, kind, n, a3, a5, k;
+  for (t = 0; t < 5; ++t)
+  for (kind = 0; kind < 2; ++kind) {
+    unsigned long long h = 14695981039346656037ULL;
+    int lengths = 0;
+    for (n = 16; n <= 65536; n *= 2)
+    for (a3 = 1; n * a3 <= 65536; a3 *= 3)
+    for (a5 = 1; n * a3 * a5 <= 65536; a5 *= 5) {
+      int N = n * a3 * a5, len = kind ? 2 * N : N;
+      pffft_tuning_t tu;
+      setup_t *s;
+      pffft_scalar *x, *y, *z, *w;
+      PF(default_tuning)(&tu, sizeof tu);
+      if (t == 1) {
+        tu.wide_rows_min_real = tu.wide_rows_min_complex = 0;
+        tu.wide_rows_max_real = tu.wide_rows_max_complex = (size_t)-1;
+      } else if (t == 2) {
+        tu.split_max_real = tu.split_max_complex = 1024;
+      } else if (t == 3) {
+        tu.whole_lines_min_real = tu.whole_lines_min_complex = 0;
+      } else if (t == 4) {
+        tu.prefetch_min_real = tu.prefetch_min_complex = 0;
+      }
+      s = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &tu);
+      if (!s) continue;
+      x = PF(aligned_malloc)((size_t)len * sizeof *x);
+      y = PF(aligned_malloc)((size_t)len * sizeof *x);
+      z = PF(aligned_malloc)((size_t)len * sizeof *x);
+      w = PF(aligned_malloc)((size_t)len * sizeof *x);
+      if (!x || !y || !z || !w) {
+        printf("out of memory at %d points\n", N);
+        return 1;
+      }
+      for (k = 0; k < len; ++k) x[k] = (pffft_scalar)(k * 7919 % 2003 - 1001) / 1001;
+      for (k = 0; k < 4; ++k) {
+        pffft_direction_t dir = k & 1 ? PFFFT_BACKWARD : PFFFT_FORWARD;
+        if (k < 2) PF(transform_ordered)(s, x, y, w, dir);
+        else PF(transform)(s, x, y, w, dir);
+        h = hash_bytes(h, y, (size_t)len * sizeof *y);
+      }
+      /* y holds the unordered backward transform of x: convolve it with x */
+      memcpy(z, x, (size_t)len * sizeof *z);
+      PF(zconvolve_accumulate)(s, x, y, z, (pffft_scalar)0.5);
+      h = hash_bytes(h, z, (size_t)len * sizeof *z);
+      lengths++;
+      PF(aligned_free)(x);
+      PF(aligned_free)(y);
+      PF(aligned_free)(z);
+      PF(aligned_free)(w);
+      PF(destroy_setup)(s);
+    }
+    printf("%s %s %d lengths: %016llx\n", names[t], kind ? "complex" : "real", lengths, h);
+    if (!lengths) return 1; /* no setup at all: nothing was compared */
+  }
+  return 0;
+}
+
 /* Options:
      --test-simd         only the tests of the SIMD macros
      --split             every setup splits arrays of more than 1 KiB, so that
@@ -789,9 +926,13 @@ static int test_tuning(void)
                          its blocks one split level at a time
      --level-sweeps=none every split transform does it in one sweep over all
                          levels where it can (with --split: at every size)
+     --rows=all          the 256-bit row kernels (x86-64, AVX2 and FMA, float)
+                         run at every size
+     --rows=none         they never run
      --variant=K         every setup runs the K-th SIMD variant built in, and
                          --test-simd tests its macros; exits 77 (skipped) if
-                         this CPU cannot run it */
+                         this CPU cannot run it
+     --hash              only print the hashes of the outputs (print_hashes) */
 int main(int argc, char **argv)
 {
   static pffft_tuning_t tuning;
@@ -804,12 +945,16 @@ int main(int argc, char **argv)
   int inp_power_of_two[] = { 1, 2, 3, 4, 5, 6, 7, 8,  9, 511, 512,  513 };
   int ref_power_of_two[] = { 1, 2, 4, 4, 8, 8, 8, 8, 16, 512, 512, 1024 };
 
-  int testSimd = 0, variant = 0;
+  int testSimd = 0, variant = 0, hash = 0;
 
   for ( i = 1; i < argc; ++i ) {
 
     if (!strcmp(argv[i], "--test-simd")) {
       testSimd = 1;
+      continue;
+    }
+    if (!strcmp(argv[i], "--hash")) {
+      hash = 1;
       continue;
     }
     if (!g_tuning) {
@@ -829,6 +974,11 @@ int main(int argc, char **argv)
       tuning.split_level_sweeps_min_real = tuning.split_level_sweeps_min_complex = 0;
     } else if (!strcmp(argv[i], "--level-sweeps=none")) {
       tuning.split_level_sweeps_min_real = tuning.split_level_sweeps_min_complex = (size_t)-1;
+    } else if (!strcmp(argv[i], "--rows=all")) {
+      tuning.wide_rows_min_real = tuning.wide_rows_min_complex = 0;
+      tuning.wide_rows_max_real = tuning.wide_rows_max_complex = (size_t)-1;
+    } else if (!strcmp(argv[i], "--rows=none")) {
+      tuning.wide_rows_min_real = tuning.wide_rows_min_complex = (size_t)-1;
     } else if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {
       tuning.variant = variant = atoi(argv[i] + 10);
     } else {
@@ -871,7 +1021,9 @@ int main(int argc, char **argv)
     return ( numErrs > 0 ? 1 : 0 );
   }
 
-  resTuning = test_tuning();
+  if (hash) return print_hashes();
+
+  resTuning = test_tuning() | test_rows_bits();
 
   resNextPw2 = 0;
   resIsPw2 = 0;

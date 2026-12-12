@@ -184,6 +184,14 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 #  define PF_CALL(pf, f, args) f##_ps args
 #  define PF_ON 0
 #endif
+/* single precision at 256 bits on x86-64: see PF_WIDE below */
+#if !defined(PFFFT_PRECISION_DOUBLE) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE) && \
+    defined(PFFFT_X86_HAVE_FMA) && defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && \
+    (defined(__x86_64__) || defined(_M_X64))
+#  define PF_WIDE 1
+#else
+#  define PF_WIDE 0
+#endif
 /* whole-line stores (PF_LINES, see pf_flags()): built where the vectors are
    16 or 32 bytes, so that 4 or 2 of them make a 64-byte line */
 #if SIMD_SZ == 4
@@ -196,14 +204,26 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
    whole array): PF_ALL in every pass from pf_min on, PF_FIRST in the first
    pass of rfftb1_ps from pf_min/2 on (see there). From its threshold ln_min
    on, PF_LINES: the passes that can store whole 64-byte lines at a time
-   do. The flags of a pass are its pf_flags() & PF_PASS. */
+   do. With PF_WIDE, from rows_min up to rows_max, PF_ROWS: the radix-4
+   passes with twiddles hold two rows per 256-bit register where they can
+   and do not store whole lines. The flags of a pass are its pf_flags() &
+   PF_PASS. */
 #define PF_ALL   1
 #define PF_FIRST 2
 #define PF_LINES 4
 #define PF_PASS  (PF_ALL | PF_LINES)
-/* the thresholds of a setup (prefetch_min_* and whole_lines_min_* of its tuning) */
+#if PF_WIDE
+#  define PF_ROWS 8
+#  undef PF_PASS
+#  define PF_PASS (PF_ALL | PF_LINES | PF_ROWS)
+#endif
+/* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
+   PF_WIDE, wide_rows_min_* and wide_rows_max_* of its tuning) */
 typedef struct pf_thresholds {
   size_t pf_min, ln_min;
+#if PF_WIDE
+  size_t rows_min, rows_max;
+#endif
   int compose; /* the split transform moves its data in one sweep over all
                   levels (split_level_sweeps_min_*; setup_long_path) */
 } pf_thresholds;
@@ -221,8 +241,167 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
   int f = 0;
   if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
   if (LN_ON && bytes >= t.ln_min) f |= PF_LINES;
+#if PF_WIDE
+  if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
+#endif
   return f;
 }
+
+/*
+  Single precision at 256 bits on x86-64 (PF_WIDE): where the compiler targets
+  AVX2 and FMA (the x86-64-v3 variant of a build that dispatches at run
+  time, or a build whose own flags enable them), some passes hold two
+  four-lane vectors in each 256-bit register. The data layout stays the
+  four-lane one (SIMD_SZ 4), and each kernel does the operations of the loop
+  it replaces, element by element, so the results are the same bits as
+  there. That holds without floating-point contraction (the default of
+  this project's build, -std=c99): with gcc's -ffp-contract=fast, gcc fuses
+  other products into FMAs in the four-lane loops of radix 6 than in their
+  [re | im] kernel, and the bits differ where that pass runs. Two ways to
+  pair the vectors:
+
+  - Rows k and k+1 of a pass with twiddles: the same element of two rows,
+    which share the twiddles. They lie ido or 4*ido vectors apart, so each
+    register is loaded as two 16-byte halves (a load and a vinsertf128 from
+    memory) and stored as two (a store and a vextractf128 to memory): no
+    shuffles between registers. A pass with l1 == 1 has no second row.
+  - [re | im], the two vectors of one complex element as they lie in
+    memory, in the passes without twiddles (the last complex pass, ido == 1):
+    256-bit loads and stores, and in radix 4 one shuffle per butterfly for
+    the leg that is multiplied by i (radix 8 and 6 swap halves and blend a
+    few more times).
+
+  llvm-mca (on Compiler Explorer) estimated 11 to 43% fewer cycles per
+  butterfly than the four-lane loops for prototypes of the radix-4 kernels
+  on Skylake and Granite Rapids (on Zen 3, clang's complex rows 10% more). Pairing
+  two elements of a row instead needs blended twiddles, and clang turns its
+  half-stores into 256-bit stores spliced with vinsertf128/vperm2f128, the
+  kind of store that cost f32 complex transforms 2 to 8% on a Xeon 6975P-C
+  in an earlier experiment with the stores of the four-lane loop. [re | im]
+  with twiddles needs a swap and two blends per complex multiply to keep
+  the bits.
+  PFFFT_DISABLE_WIDE builds without these kernels. 32-bit x86 does not get
+  them: with 8 vector registers, the row kernels' 16 streams would spill.
+*/
+#if PF_WIDE
+typedef __m256 v8sf;
+#  define YMUL(a, b) _mm256_mul_ps(a, b)
+#  define YADD(a, b) _mm256_add_ps(a, b)
+#  define YSUB(a, b) _mm256_sub_ps(a, b)
+#  define YADD_FSIGN(a, b) (fsign < 0 ? YSUB(a, b) : YADD(a, b))
+#  define YSUB_FSIGN(a, b) (fsign < 0 ? YADD(a, b) : YSUB(a, b))
+#  define YSET1(p) _mm256_broadcast_ss(p) /* from memory: a load, no shuffle */
+/* VCPLXMUL(ar, ai, LD_PS1(*wr), LD_PS1(fsign * *wi)), the sign in the FMA:
+   for fsign -1, ar' = ar*wr + ai*wi and ai' = ai*wr - ar*wi with ar*wr and
+   ar*wi rounded, as there */
+#  define YCPLXMUL_FSIGN(ar, ai, Wr, Wi) do {                                  \
+    v8sf t_ = YMUL(ar, Wi);                                                    \
+    if (fsign < 0) {                                                           \
+      ar = _mm256_fmadd_ps(ai, Wi, YMUL(ar, Wr)); ai = _mm256_fmsub_ps(ai, Wr, t_); \
+    } else {                                                                   \
+      ar = _mm256_fnmadd_ps(ai, Wi, YMUL(ar, Wr)); ai = _mm256_fmadd_ps(ai, Wr, t_); \
+    }                                                                          \
+  } while (0)
+/* VCPLXMULCONJ(ar, ai, Wr, Wi) */
+#  define YCPLXMULCONJ(ar, ai, Wr, Wi) do {                                    \
+    v8sf t_ = YMUL(ai, Wi);                                                    \
+    ai = _mm256_fnmadd_ps(ar, Wi, YMUL(ai, Wr)); ar = _mm256_fmadd_ps(ar, Wr, t_); \
+  } while (0)
+/* [*lo | *hi], and v to *lo and *hi */
+static ALWAYS_INLINE(v8sf) yload2(const v4sf *lo, const v4sf *hi) {
+  return _mm256_insertf128_ps(_mm256_castps128_ps256(*lo), *hi, 1);
+}
+static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
+  *lo = _mm256_castps256_ps128(v);
+  *hi = _mm256_extractf128_ps(v, 1);
+}
+/* The row kernels step a few pointers and address the rest of their streams
+   from them with a stride. Clang's loop strength reduction rewrites that into
+   one base register per stream and a shared index, more than x86-64 has:
+   it then reloads bases from the stack and rotates them through 20 moves per
+   step. An empty asm that takes the stepped pointers as inputs and outputs
+   keeps them (gcc and MSVC keep them anyway). */
+#  if defined(__clang__)
+#    define Y_KEEP(p) __asm__("" : "+r"(p))
+#  else
+#    define Y_KEEP(p) ((void)0)
+#  endif
+/* [re | im] kernels: the low half of a with the high half of b; the halves
+   swapped; and the leg (x1 - x3) times i of a radix-4 butterfly as
+   passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
+   differences (negating one would give -0 where the other gives +0) */
+/* The row kernels run in the transforms whose arrays the setup's
+   wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
+   the defaults and why): f##_rw_ps and f##_pfrw_ps (with the prefetches)
+   of passf4, radf4 and radb4 hold the rows two per register, f##_ps and
+   the others are the four-lane loops. ROWS_CALL(ok, pf, f, args) calls the
+   row kernel where the passes pair rows (PF_ROWS without PF_LINES) and ok,
+   the pass has two rows to pair; else as LN_CALL. */
+#  if PF_ON
+#    define ROWS_CALL(ok, pf, f, args) do { if (((pf) & (PF_ROWS | PF_LINES)) == PF_ROWS && (ok)) { \
+       if ((pf) & PF_ALL) f##_pfrw_ps args; else f##_rw_ps args; } else LN_CALL(pf, f, args); } while (0)
+#  else
+#    define ROWS_CALL(ok, pf, f, args) do { if (((pf) & (PF_ROWS | PF_LINES)) == PF_ROWS && (ok)) \
+       f##_rw_ps args; else LN_CALL(pf, f, args); } while (0)
+#  endif
+/* The real row kernels (radf4, radb4) are left out with gcc: its code for
+   them lost on Intel and AMD alike, where clang's and MSVC's won up to 13%.
+   At real N = 256, gcc's radf4 kernel alone was 2.5% slower at every
+   function order on a Xeon 6975P-C, and both kernels 4% there and 12% on
+   an EPYC 7763. gcc's complex row kernels win, and stay. Without them
+   (PFFFT_WIDE_REAL_ROWS 0) radf4 and radb4 have no row variants, and
+   wide_rows_min_real and wide_rows_max_real do nothing. */
+#  ifndef PFFFT_WIDE_REAL_ROWS
+#    if defined(__GNUC__) && !defined(__clang__)
+#      define PFFFT_WIDE_REAL_ROWS 0
+#    else
+#      define PFFFT_WIDE_REAL_ROWS 1
+#    endif
+#  endif
+/* The [re | im] kernels (the last complex pass, ip*l1 complex vectors) take
+   arrays of more than PFFFT_WIDE_RI_MIN_BYTES. In shorter ones their 256-bit
+   loads read what the sweep or pass before wrote with 128-bit stores, still
+   in the store buffer, and cannot be forwarded: 8 to 11 blocked loads per
+   transform at complex N = 32 to 64 on a Xeon 6975P-C, which made N = 32 16%
+   slower. At N = 96 (768 bytes) they won despite a few. */
+#  ifndef PFFFT_WIDE_RI_MIN_BYTES
+#    define PFFFT_WIDE_RI_MIN_BYTES 512
+#  endif
+#  define Y_RI(ip, l1) ((size_t)2*(ip)*(l1)*sizeof(v4sf) > (size_t)(PFFFT_WIDE_RI_MIN_BYTES))
+#  define YLOHI(a, b) _mm256_blend_ps(a, b, 0xF0)
+#  define YSWAP(a) _mm256_permute2f128_ps(a, a, 0x01)
+#  define YMULI4(x1, x3) _mm256_permute2f128_ps(YSUB(x3, x1), YSUB(x1, x3), 0x21)
+#  define YLOAD(p) _mm256_loadu_ps((const float *)(p))
+/* the radix-4 butterfly of passf4_ri2_ps and passb4_il_loop_ps with PF_LINES,
+   without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
+#  define YPASSF4_RI(c, y0, y1, y2, y3) do {                                  \
+    const float *c_ = (const float *)(c);                                      \
+    v8sf c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
+    v8sf t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
+    y0 = YADD(t2_, t3_); y1 = YADD_FSIGN(t1_, t4_); y2 = YSUB(t2_, t3_); y3 = YSUB_FSIGN(t1_, t4_); \
+  } while (0)
+/* store [re | im] as the two vectors re, im (YST_PLAIN), or interleaved as
+   INTERLEAVE2(re, im) makes them (YST_IL, with il_ = YIL_IDX); output j of
+   a pass with l1ido = 2*l1 */
+#  define YIL_IDX _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7)
+#  define YST_PLAIN(j, X) _mm256_storeu_ps((float *)(ch + (j)*l1ido), X)
+#  define YST_IL_AT(p, X) _mm256_storeu_ps((float *)(p), _mm256_permutevar8x32_ps(X, il_))
+#  define YST_IL(j, X) YST_IL_AT(ch + (j)*l1ido, X)
+#endif
+/* the calls of the radix-4 passes with twiddles: with PF_WIDE, their row
+   kernels where the pass has two rows to pair (ROWS_CALL); else LN_CALL */
+#if PF_WIDE
+#  define PASSF4_CALL(pf, ido, l1, args) ROWS_CALL((ido) > 2 && (l1) % 2 == 0, pf, passf4, args)
+#else
+#  define PASSF4_CALL(pf, ido, l1, args) LN_CALL(pf, passf4, args)
+#endif
+#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
+#  define RADF4_CALL(pf, ido, l1, args) ROWS_CALL((ido) % 2 == 0 && (ido) > 2 && (l1) % 2 == 0, pf, radf4, args)
+#  define RADB4_CALL(pf, ido, l1, args) ROWS_CALL((ido) % 2 == 0 && (ido) > 2 && (l1) % 2 == 0, pf, radb4, args)
+#else
+#  define RADF4_CALL(pf, ido, l1, args) LN_CALL(pf, radf4, args)
+#  define RADB4_CALL(pf, ido, l1, args) LN_CALL(pf, radb4, args)
+#endif
 
 /*
   passf2 and passb2 has been merged here, fsign = -1 for passf2, +1 for passb2
@@ -469,10 +648,169 @@ static ALWAYS_INLINE(void) passf4_steps_ps(int ido, int l1, const v4sf * RESTRIC
   }
 }
 
+#if PF_WIDE
+/* passf4_loop_ps for ido > 2 and an even l1: rows k and k+1 in each register
+   (see PF_WIDE). Input j of element i/2 of row k is cc[i + j*ido], of row
+   k+1 cc[i + (j+4)*ido]; output j goes to ch[i + j*l1ido], of row k+1 to
+   ch[i + j*l1ido + ido]. Three input and four output pointers, stepped
+   together, keep the sixteen streams in registers with gcc and MSVC. */
+static ALWAYS_INLINE(void) passf4_rows2_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                           const float *wa1, const float *wa2, const float *wa3,
+                                           const float fsign, const int pf) {
+  int i, k, l1ido = l1*ido;
+  for (k = 0; k < l1ido; k += 2*ido, ch += 2*ido, cc += 8*ido) {
+    /* block m = 0..7 (input j of row k, then of row k+1) at cc + m*ido */
+    const v4sf *b0 = cc, *b3 = cc + 3*ido, *b6 = cc + 6*ido;
+    v4sf *o0 = ch, *o1 = ch + l1ido, *o2 = ch + 2*l1ido, *o3 = ch + 3*l1ido;
+    for (i = 0; i < ido - 1; i += 2, b0 += 2, b3 += 2, b6 += 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2) {
+      v8sf x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, wr, wi;
+      v8sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+      PF_PREFETCH(pf, o0, 1);
+      PF_PREFETCH(pf, o0 + ido, 1);
+      PF_PREFETCH(pf, o1, 1);
+      PF_PREFETCH(pf, o1 + ido, 1);
+      PF_PREFETCH(pf, o2, 1);
+      PF_PREFETCH(pf, o2 + ido, 1);
+      PF_PREFETCH(pf, o3, 1);
+      PF_PREFETCH(pf, o3 + ido, 1);
+      x0r = yload2(b0, b0 + 4*ido);           x0i = yload2(b0 + 1, b0 + 4*ido + 1);
+      x1r = yload2(b0 + ido, b3 + 2*ido);     x1i = yload2(b0 + ido + 1, b3 + 2*ido + 1);
+      x2r = yload2(b0 + 2*ido, b6);           x2i = yload2(b0 + 2*ido + 1, b6 + 1);
+      x3r = yload2(b3, b3 + 4*ido);           x3i = yload2(b3 + 1, b3 + 4*ido + 1);
+      /* passf4_bfly_ps */
+      tr1 = YSUB(x0r, x2r);
+      tr2 = YADD(x0r, x2r);
+      ti1 = YSUB(x0i, x2i);
+      ti2 = YADD(x0i, x2i);
+      tr4 = YSUB(x3i, x1i);
+      ti4 = YSUB(x1r, x3r);
+      tr3 = YADD(x1r, x3r);
+      ti3 = YADD(x1i, x3i);
+      ystore2(o0, o0 + ido, YADD(tr2, tr3));
+      ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
+      cr3 = YSUB(tr2, tr3);
+      ci3 = YSUB(ti2, ti3);
+      cr2 = YADD_FSIGN(tr1, tr4);
+      cr4 = YSUB_FSIGN(tr1, tr4);
+      ci2 = YADD_FSIGN(ti1, ti4);
+      ci4 = YSUB_FSIGN(ti1, ti4);
+      wr = YSET1(wa1 + i); wi = YSET1(wa1 + i + 1);
+      YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
+      ystore2(o1, o1 + ido, cr2);
+      ystore2(o1 + 1, o1 + ido + 1, ci2);
+      wr = YSET1(wa2 + i); wi = YSET1(wa2 + i + 1);
+      YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
+      ystore2(o2, o2 + ido, cr3);
+      ystore2(o2 + 1, o2 + ido + 1, ci3);
+      wr = YSET1(wa3 + i); wi = YSET1(wa3 + i + 1);
+      YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
+      ystore2(o3, o3 + ido, cr4);
+      ystore2(o3 + 1, o3 + ido + 1, ci4);
+      Y_KEEP(b0); Y_KEEP(b3); Y_KEEP(b6);
+      Y_KEEP(o0); Y_KEEP(o1); Y_KEEP(o2); Y_KEEP(o3);
+    }
+  }
+}
+
+/* passf4_loop_ps for ido == 2 (no twiddles): each element as [re | im] in one
+   register (see PF_WIDE), e of them per step: 2 with PF_LINES, so that each
+   output stream gets a whole 64-byte line, its two halves stored one after
+   the other, as passf4_steps_ps stores its four vectors. */
+static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                         const float fsign, const int pf, const int e) {
+  int k, s, l1ido = 2*l1;
+  if (e == 2) {
+    for (k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
+      v8sf y0, y1, y2, y3, z0, z1, z2, z3;
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1*l1ido, 1);
+      PF_PREFETCH(pf, ch + 2*l1ido, 1);
+      PF_PREFETCH(pf, ch + 3*l1ido, 1);
+      YPASSF4_RI(cc, y0, y1, y2, y3);
+      YPASSF4_RI(cc + 8, z0, z1, z2, z3);
+      _mm256_storeu_ps((float *)ch, y0);
+      _mm256_storeu_ps((float *)(ch + 2), z0);
+      _mm256_storeu_ps((float *)(ch + l1ido), y1);
+      _mm256_storeu_ps((float *)(ch + l1ido + 2), z1);
+      _mm256_storeu_ps((float *)(ch + 2*l1ido), y2);
+      _mm256_storeu_ps((float *)(ch + 2*l1ido + 2), z2);
+      _mm256_storeu_ps((float *)(ch + 3*l1ido), y3);
+      _mm256_storeu_ps((float *)(ch + 3*l1ido + 2), z3);
+    }
+    return;
+  }
+  for (k = 0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
+    PF_PREFETCH(pf, ch, 1);
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);
+    for (s = 0; s < e; ++s) {
+      const float *c = (const float *)(cc + 8*s);
+      float *d = (float *)(ch + 2*s);
+      v8sf c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
+      v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+      _mm256_storeu_ps(d, YADD(t2, t3));
+      _mm256_storeu_ps(d + 4*l1ido, YADD_FSIGN(t1, t4));
+      _mm256_storeu_ps(d + 8*l1ido, YSUB(t2, t3));
+      _mm256_storeu_ps(d + 12*l1ido, YSUB_FSIGN(t1, t4));
+    }
+  }
+}
+#endif
+
+#if PF_WIDE && defined(_MSC_VER) && !defined(__clang__)
+/* MSVC: the radix-4 wide kernels (the row kernels of passf4, radf4 and
+   radb4, and passf4's [re | im] kernel) out of line, each called through a
+   function that gives it its constants (the direction, the prefetch flag,
+   e). The [re | im] loops of radix 8 and 6 and of passb4_il stay inline.
+   Inlined into passf4_ps and the other radix-4 pass functions, they made
+   MSVC's code for the four-lane loops there worse (passf4's loop with twiddles 6 instructions
+   longer, with 10 stack accesses instead of 6), and complex transforms
+   beyond the row kernels' limit 2 to 3% slower on an EPYC 7763. */
+static NEVER_INLINE(void) passf4_rows2_out(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                           const float *wa1, const float *wa2, const float *wa3, float fsign,
+                                           int pf) {
+  if (fsign < 0) {
+    if (pf & PF_ALL) passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1.f, PF_ALL);
+    else passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1.f, 0);
+  } else {
+    if (pf & PF_ALL) passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1.f, PF_ALL);
+    else passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1.f, 0);
+  }
+}
+static NEVER_INLINE(void) passf4_ri2_out(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, float fsign,
+                                         int pf, int e) {
+#  define RI2_E(sign, pfc)                                                     \
+  if (e == 2) passf4_ri2_ps(l1, cc, ch, sign, pfc, 2); else passf4_ri2_ps(l1, cc, ch, sign, pfc, 1)
+  if (fsign < 0) {
+    if (pf & PF_ALL) { RI2_E(-1.f, PF_ALL); } else { RI2_E(-1.f, 0); }
+  } else {
+    if (pf & PF_ALL) { RI2_E(+1.f, PF_ALL); } else { RI2_E(+1.f, 0); }
+  }
+#  undef RI2_E
+}
+#  define PASSF4_ROWS2 passf4_rows2_out
+#  define PASSF4_RI2 passf4_ri2_out
+#else
+#  define PASSF4_ROWS2 passf4_rows2_ps
+#  define PASSF4_RI2 passf4_ri2_ps
+#endif
+
 static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                           const float *wa1, const float *wa2, const float *wa3, const float fsign,
                                           const int pf) {
   /* isign == -1 for forward transform and +1 for backward transform */
+#if PF_WIDE
+  if (ido == 2 && Y_RI(4, l1)) {
+    if ((pf & PF_LINES) && l1 % 2 == 0) PASSF4_RI2(l1, cc, ch, fsign, pf, 2);
+    else PASSF4_RI2(l1, cc, ch, fsign, pf, 1);
+    return;
+  }
+  if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
+    PASSF4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
+    return;
+  }
+#endif
   if ((pf & PF_LINES) && sizeof(v4sf) == 16 && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0))
     passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 2);
   else
@@ -521,6 +859,27 @@ static NEVER_INLINE(void) passf4_pfln_ps(int ido, int l1, const v4sf * RESTRICT 
     passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_LINES);
   }
 }
+#endif
+#if PF_WIDE
+/* the row kernels (PF_ROWS), with and without the prefetches */
+static NEVER_INLINE(void) passf4_rw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                       const float *wa1, const float *wa2, const float *wa3, float fsign) {
+  if (fsign < 0) {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ROWS);
+  } else {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ROWS);
+  }
+}
+#  if PF_ON
+static NEVER_INLINE(void) passf4_pfrw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                         const float *wa1, const float *wa2, const float *wa3, float fsign) {
+  if (fsign < 0) {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL | PF_ROWS);
+  } else {
+    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_ROWS);
+  }
+}
+#  endif
 #endif
 
 /* the radix-5 butterfly of passf5_loop_ps and split_top_bfly5 for one
@@ -720,8 +1079,65 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
     }                                                                                 \
   }
 
+#if PF_WIDE
+/* PASSF8_LOOP on [re | im] (see PF_WIDE): each element in one register, the
+   same operations per element. A pair of results with opposite signs, such
+   as K8*(a + b) and K8*(b - a), takes one half of the sum and one of the
+   difference of the element and its halves swapped (YLOHI). */
+#define YPASSF8_LOOP(ST)                                                       \
+  static const float K8 = (float)M_SQRT1_2;                                    \
+  const v8sf yK8 = _mm256_set1_ps(K8), ynK8 = _mm256_set1_ps(-K8);             \
+  const int l1ido = 2*l1;                                                      \
+  int k;                                                                       \
+  for (k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {                          \
+    v8sf x0, x1, x2, x3, x4, x5, x6, x7, s0, s1, s2, s3, d0, d1, d2, d3;       \
+    PF_PREFETCH(pf, ch, 1);                                                    \
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 6*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 7*l1ido, 1);                                          \
+    x0 = YLOAD(cc); x1 = YLOAD(cc + 2); x2 = YLOAD(cc + 4); x3 = YLOAD(cc + 6); \
+    x4 = YLOAD(cc + 8); x5 = YLOAD(cc + 10); x6 = YLOAD(cc + 12); x7 = YLOAD(cc + 14); \
+    s0 = YADD(x0, x4); s1 = YADD(x1, x5); s2 = YADD(x2, x6); s3 = YADD(x3, x7); \
+    d0 = YSUB(x0, x4); d1 = YSUB(x1, x5); d2 = YSUB(x2, x6); d3 = YSUB(x3, x7); \
+    { /* d1 = [a | b] times W8^1: K8*[a + b | b - a] (fsign -1), K8*[a - b | b + a] */ \
+      v8sf w = YSWAP(d1), p = YADD(d1, w), q = YSUB(d1, w);                    \
+      d1 = YMUL(yK8, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p)); }                 \
+    { /* d3 times W8^3: -K8*[a - b | b + a] (fsign -1), -K8*[a + b | b - a] */ \
+      v8sf w = YSWAP(d3), p = YADD(d3, w), q = YSUB(d3, w);                    \
+      d3 = YMUL(ynK8, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q)); }                \
+    { /* DFT-4 of the sums -> outputs 0, 2, 4, 6 */                            \
+      v8sf t1 = YSUB(s0, s2), t2 = YADD(s0, s2), t3 = YADD(s1, s3), t4 = YMULI4(s1, s3); \
+      ST(0, YADD(t2, t3));                                                     \
+      ST(2, YADD_FSIGN(t1, t4));                                               \
+      ST(4, YSUB(t2, t3));                                                     \
+      ST(6, YSUB_FSIGN(t1, t4));                                               \
+    }                                                                          \
+    { /* DFT-4 of the differences -> 1, 3, 5, 7; d2 times fsign*i:             \
+         d0 + w = [d0r + d2i | d0i + d2r], d0 - w = [d0r - d2i | d0i - d2r] */ \
+      v8sf w = YSWAP(d2), p = YADD(d0, w), q = YSUB(d0, w);                    \
+      v8sf t1 = fsign < 0 ? YLOHI(q, p) : YLOHI(p, q);                         \
+      v8sf t2 = fsign < 0 ? YLOHI(p, q) : YLOHI(q, p);                         \
+      v8sf t3 = YADD(d1, d3), t4 = YMULI4(d1, d3);                             \
+      ST(1, YADD(t2, t3));                                                     \
+      ST(3, YADD_FSIGN(t1, t4));                                               \
+      ST(5, YSUB(t2, t3));                                                     \
+      ST(7, YSUB_FSIGN(t1, t4));                                               \
+    }                                                                          \
+  }
+#endif
+
 static ALWAYS_INLINE(void) passf8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
+#if PF_WIDE
+  if (Y_RI(8, l1)) {
+    YPASSF8_LOOP(YST_PLAIN)
+    return;
+  }
+#endif
   PASSF8_LOOP(PASS_ST_PLAIN)
 }
 
@@ -817,8 +1233,53 @@ static NEVER_INLINE(void) passf8_pf_ps(int ido, int l1, const v4sf * RESTRICT cc
     }                                                                                     \
   }
 
+#if PF_WIDE
+/* PASSF6_LOOP on [re | im], as YPASSF8_LOOP: of a DFT-3, with c and u as
+   there and w = u with its halves swapped, c + w = [cr + ui | ci + ur] and
+   c - w = [cr - ui | ci - ur] give Y1 and Y2 */
+#define YPASSF6_LOOP(ST)                                                       \
+  static const float taur = (float)-0.5;                                       \
+  static const float taui = (float)0.86602540378443864676;                     \
+  const v8sf ytaur = _mm256_set1_ps(taur), ytaui = _mm256_set1_ps(taui);       \
+  const int l1ido = 2*l1;                                                      \
+  int k;                                                                       \
+  for (k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {                          \
+    v8sf x0, x1, x2, x3, x4, x5, s0, s1, s2, d0, d1, d2;                       \
+    PF_PREFETCH(pf, ch, 1);                                                    \
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                          \
+    x0 = YLOAD(cc); x1 = YLOAD(cc + 2); x2 = YLOAD(cc + 4);                    \
+    x3 = YLOAD(cc + 6); x4 = YLOAD(cc + 8); x5 = YLOAD(cc + 10);               \
+    s0 = YADD(x0, x3); s1 = YADD(x2, x5); s2 = YADD(x4, x1);                   \
+    d0 = YSUB(x0, x3); d1 = YSUB(x2, x5); d2 = YSUB(x4, x1);                   \
+    { /* DFT-3 of the sums -> 0, 4, 2 */                                       \
+      v8sf t = YADD(s1, s2), c = _mm256_fmadd_ps(ytaur, t, s0), u = YMUL(ytaui, YSUB(s1, s2)); \
+      v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);                       \
+      ST(0, YADD(s0, t));                                                      \
+      ST(4, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));                            \
+      ST(2, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));                            \
+    }                                                                          \
+    { /* DFT-3 of the differences -> 3, 1, 5 */                                \
+      v8sf t = YADD(d1, d2), c = _mm256_fmadd_ps(ytaur, t, d0), u = YMUL(ytaui, YSUB(d1, d2)); \
+      v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);                       \
+      ST(3, YADD(d0, t));                                                      \
+      ST(1, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));                            \
+      ST(5, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));                            \
+    }                                                                          \
+  }
+#endif
+
 static ALWAYS_INLINE(void) passf6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
+#if PF_WIDE
+  if (Y_RI(6, l1)) {
+    YPASSF6_LOOP(YST_PLAIN)
+    return;
+  }
+#endif
   PASSF6_LOOP(PASS_ST_PLAIN)
 }
 
@@ -859,6 +1320,49 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
                                              const int e) {
   const float fsign = +1;
   const int l1ido = 2*l1;
+#if PF_WIDE
+  if (Y_RI(4, l1)) {
+    /* passf4_ri2_ps with the outputs interleaved */
+    const __m256i il_ = YIL_IDX;
+    int k, s;
+    if (e == 2) {
+      for (k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
+        v8sf y0, y1, y2, y3, z0, z1, z2, z3;
+        PF_PREFETCH(pf, ch, 1);
+        PF_PREFETCH(pf, ch + 1*l1ido, 1);
+        PF_PREFETCH(pf, ch + 2*l1ido, 1);
+        PF_PREFETCH(pf, ch + 3*l1ido, 1);
+        YPASSF4_RI(cc, y0, y1, y2, y3);
+        YPASSF4_RI(cc + 8, z0, z1, z2, z3);
+        YST_IL_AT(ch, y0);
+        YST_IL_AT(ch + 2, z0);
+        YST_IL_AT(ch + l1ido, y1);
+        YST_IL_AT(ch + l1ido + 2, z1);
+        YST_IL_AT(ch + 2*l1ido, y2);
+        YST_IL_AT(ch + 2*l1ido + 2, z2);
+        YST_IL_AT(ch + 3*l1ido, y3);
+        YST_IL_AT(ch + 3*l1ido + 2, z3);
+      }
+      return;
+    }
+    for (k = 0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1*l1ido, 1);
+      PF_PREFETCH(pf, ch + 2*l1ido, 1);
+      PF_PREFETCH(pf, ch + 3*l1ido, 1);
+      for (s = 0; s < e; ++s) {
+        const v4sf *c = cc + 8*s;
+        v8sf c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
+        v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+        YST_IL_AT(ch + 2*s, YADD(t2, t3));
+        YST_IL_AT(ch + 2*s + l1ido, YADD_FSIGN(t1, t4));
+        YST_IL_AT(ch + 2*s + 2*l1ido, YSUB(t2, t3));
+        YST_IL_AT(ch + 2*s + 3*l1ido, YSUB_FSIGN(t1, t4));
+      }
+    }
+    return;
+  }
+#endif
   v4sf o[8], q[8];
   int k, j;
   for (k=0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
@@ -885,10 +1389,24 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
    storing with PASS_ST_IL */
 static ALWAYS_INLINE(void) passb8_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
   const float fsign = +1;
+#if PF_WIDE
+  if (Y_RI(8, l1)) {
+    const __m256i il_ = YIL_IDX;
+    YPASSF8_LOOP(YST_IL)
+    return;
+  }
+#endif
   PASSF8_LOOP(PASS_ST_IL)
 }
 static ALWAYS_INLINE(void) passb6_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
   const float fsign = +1;
+#if PF_WIDE
+  if (Y_RI(6, l1)) {
+    const __m256i il_ = YIL_IDX;
+    YPASSF6_LOOP(YST_IL)
+    return;
+  }
+#endif
   PASSF6_LOOP(PASS_ST_IL)
 }
 
@@ -920,6 +1438,9 @@ static NEVER_INLINE(void) passb4_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * 
 #undef PASSF6_LOOP
 #undef VADD_FSIGN
 #undef VSUB_FSIGN
+#undef YPASSF8_LOOP
+#undef YPASSF4_RI
+#undef YPASSF6_LOOP
 
 
 static ALWAYS_INLINE(void) radf2_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float *wa1,
@@ -1613,6 +2134,91 @@ static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
   }
 }
 
+#if PF_WIDE
+/* radb4_loop_ps for an even ido > 2 and an even l1: rows k and k+1 at a time,
+   the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
+   the last element of each row four-lane, with RADB4_FIRST and RADB4_LAST as
+   radb4_rows_ps does them. Row k+1 lies 4*ido vectors after row k in cc and
+   ido after it in ch. */
+static ALWAYS_INLINE(void) radb4_rows2_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                          const float * RESTRICT wa3, const int pf)
+{
+  static const float minus_sqrt2 = (float)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
+  static const float two = 2.f;
+  const float fsign = +1; /* YCPLXMUL_FSIGN as VCPLXMUL with the twiddles as they are */
+  int i, k, r, l1ido = l1*ido;
+  for (k = 0; k < l1ido; k += 2*ido) {
+    /* radb4_bfly_ps reads pc[i], pc[2*ido + i] (from the front) and
+       pc[4*ido - i], pc[2*ido - i] (from the back), pc = cc - 1 + 4*k */
+    const v4sf *pc = cc - 1 + 4*k;
+    const v4sf *fa = pc + 2, *fb = pc + 2*ido + 2, *rc = pc + 4*ido - 2, *rd = pc + 2*ido - 2;
+    /* output block j of row k at ch + k + j*l1ido, of row k+1 at + ido; i - 1 = 1 */
+    v4sf *o0 = ch + k + 1, *o1 = o0 + l1ido, *o2 = o0 + 2*l1ido, *o3 = o0 + 3*l1ido;
+    for (r = 0; r < 2; ++r) {
+      const v4sf *p = cc + 4*(k + r*ido);
+      v4sf *o = ch + k + r*ido;
+      v4sf tr1, tr2, tr3, tr4;
+      RADB4_FIRST(p[0], p[4*ido-1], p[2*ido], p[2*ido-1], o[0], o[l1ido], o[2*l1ido], o[3*l1ido]);
+    }
+    for (i = 2; i < ido; i += 2, fa += 2, fb += 2, rc -= 2, rd -= 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2) {
+      v8sf a0, a1, b0, b1, c0, c1, d0, d1, wr, wi;
+      v8sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+      PF_PREFETCH(pf, o0, 1);
+      PF_PREFETCH(pf, o0 + ido, 1);
+      PF_PREFETCH(pf, o1, 1);
+      PF_PREFETCH(pf, o1 + ido, 1);
+      PF_PREFETCH(pf, o2, 1);
+      PF_PREFETCH(pf, o2 + ido, 1);
+      PF_PREFETCH(pf, o3, 1);
+      PF_PREFETCH(pf, o3 + ido, 1);
+      a0 = yload2(fa, fa + 4*ido); a1 = yload2(fa + 1, fa + 4*ido + 1);
+      b0 = yload2(fb, fb + 4*ido); b1 = yload2(fb + 1, fb + 4*ido + 1);
+      c0 = yload2(rc, rc + 4*ido); c1 = yload2(rc + 1, rc + 4*ido + 1);
+      d0 = yload2(rd, rd + 4*ido); d1 = yload2(rd + 1, rd + 4*ido + 1);
+      /* radb4_bfly_ps */
+      tr1 = YSUB(a0, c0);
+      tr2 = YADD(a0, c0);
+      ti4 = YSUB(b0, d0);
+      tr3 = YADD(b0, d0);
+      ystore2(o0, o0 + ido, YADD(tr2, tr3));
+      cr3 = YSUB(tr2, tr3);
+      ti3 = YSUB(b1, d1);
+      tr4 = YADD(b1, d1);
+      cr2 = YSUB(tr1, tr4);
+      cr4 = YADD(tr1, tr4);
+      ti1 = YADD(a1, c1);
+      ti2 = YSUB(a1, c1);
+      ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
+      ci3 = YSUB(ti2, ti3);
+      ci2 = YADD(ti1, ti4);
+      ci4 = YSUB(ti1, ti4);
+      wr = YSET1(wa1 + i - 2); wi = YSET1(wa1 + i - 1);
+      YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
+      ystore2(o1, o1 + ido, cr2);
+      ystore2(o1 + 1, o1 + ido + 1, ci2);
+      wr = YSET1(wa2 + i - 2); wi = YSET1(wa2 + i - 1);
+      YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
+      ystore2(o2, o2 + ido, cr3);
+      ystore2(o2 + 1, o2 + ido + 1, ci3);
+      wr = YSET1(wa3 + i - 2); wi = YSET1(wa3 + i - 1);
+      YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
+      ystore2(o3, o3 + ido, cr4);
+      ystore2(o3 + 1, o3 + ido + 1, ci4);
+      Y_KEEP(fa); Y_KEEP(fb); Y_KEEP(rc); Y_KEEP(rd);
+      Y_KEEP(o0); Y_KEEP(o1); Y_KEEP(o2); Y_KEEP(o3);
+    }
+    for (r = 0; r < 2; ++r) {
+      int i0 = 4*(k + r*ido) + ido;
+      v4sf *o = ch + k + r*ido;
+      v4sf tr1, tr2, ti1, ti2;
+      RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1],
+                 o[ido-1], o[ido-1 + l1ido], o[ido-1 + 2*l1ido], o[ido-1 + 3*l1ido]);
+    }
+  }
+}
+#endif
+
 /* The butterflies of radf4_loop_ps read from pc = cc + 1 + k + i - 2. MSVC
    computes that address afresh from i at every step (on arm64 three integer
    adds a load, 3% of a small real transform on the Cobalt 100), so for it pc
@@ -1625,12 +2231,116 @@ static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT 
 #  define RADF4_PC(k, i) (cc + 1 + (k) + (i) - 2)
 #endif
 
+#if PF_WIDE
+/* radf4_loop_ps for an even ido > 2 and an even l1: rows k and k+1 at a time,
+   the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
+   the last element of each row four-lane, with RADF4_FIRST and RADF4_LAST as
+   radf4_rows_ps does them. Row k+1 lies ido vectors after row k in cc and
+   4*ido after it in ch. */
+static ALWAYS_INLINE(void) radf4_rows2_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                          const float * RESTRICT wa3, const int pf)
+{
+  static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
+  int i, k, r, l1ido = l1*ido;
+  for (k = 0; k < l1ido; k += 2*ido) {
+    /* output block j of row k at s + j*ido, of row k+1 at s + (j+4)*ido */
+    v4sf * RESTRICT s = ch + 4*k;
+    const v4sf *b0 = cc + 1 + k, *b2 = b0 + 2*l1ido; /* input blocks 0, 1 at b0, b0 + l1ido; 2, 3 at b2, b2 + l1ido */
+    v4sf *f0 = s + 1, *f2 = s + 2*ido + 1;           /* blocks 0 and 2 at i-1 */
+    v4sf *r1 = s + 2*ido - 3, *r3 = s + 4*ido - 3;   /* blocks 1 and 3 at ic-1, ic = ido - i */
+    for (r = 0; r < 2; ++r) {
+      const v4sf *p = cc + k + r*ido; /* not c: RADF4_LAST declares one */
+      v4sf *o = s + 4*r*ido;
+      RADF4_FIRST(p[0], p[l1ido], p[2*l1ido], p[3*l1ido], o[0], o[2*ido-1], o[2*ido], o[4*ido-1]);
+    }
+    for (i = 2; i < ido; i += 2, b0 += 2, b2 += 2, f0 += 2, f2 += 2, r1 -= 2, r3 -= 2) {
+      v8sf wr, wi, xr0, xi0, cr2, ci2, cr3, ci3, cr4, ci4, tr1, ti1, tr2, ti2, tr3, ti3, tr4, ti4;
+      PF_PREFETCH(pf, f0, 1);
+      PF_PREFETCH(pf, f0 + 4*ido, 1);
+      PF_PREFETCH(pf, f2, 1);
+      PF_PREFETCH(pf, f2 + 4*ido, 1);
+      PF_PREFETCH(pf, r1, -1);
+      PF_PREFETCH(pf, r1 + 4*ido, -1);
+      PF_PREFETCH(pf, r3, -1);
+      PF_PREFETCH(pf, r3 + 4*ido, -1);
+      /* radf4_bfly_ps */
+      cr2 = yload2(b0 + l1ido, b0 + l1ido + ido);
+      ci2 = yload2(b0 + l1ido + 1, b0 + l1ido + ido + 1);
+      wr = YSET1(wa1 + i - 2); wi = YSET1(wa1 + i - 1);
+      YCPLXMULCONJ(cr2, ci2, wr, wi);
+      cr3 = yload2(b2, b2 + ido);
+      ci3 = yload2(b2 + 1, b2 + ido + 1);
+      wr = YSET1(wa2 + i - 2); wi = YSET1(wa2 + i - 1);
+      YCPLXMULCONJ(cr3, ci3, wr, wi);
+      cr4 = yload2(b2 + l1ido, b2 + l1ido + ido);
+      ci4 = yload2(b2 + l1ido + 1, b2 + l1ido + ido + 1);
+      wr = YSET1(wa3 + i - 2); wi = YSET1(wa3 + i - 1);
+      YCPLXMULCONJ(cr4, ci4, wr, wi);
+      xr0 = yload2(b0, b0 + ido);
+      xi0 = yload2(b0 + 1, b0 + ido + 1);
+      tr1 = YADD(cr2, cr4);
+      tr4 = YSUB(cr4, cr2);
+      tr2 = YADD(xr0, cr3);
+      tr3 = YSUB(xr0, cr3);
+      ystore2(f0, f0 + 4*ido, YADD(tr1, tr2));
+      ystore2(r3, r3 + 4*ido, YSUB(tr2, tr1));
+      ti1 = YADD(ci2, ci4);
+      ti4 = YSUB(ci2, ci4);
+      ystore2(f2, f2 + 4*ido, YADD(ti4, tr3));
+      ystore2(r1, r1 + 4*ido, YSUB(tr3, ti4));
+      ti2 = YADD(xi0, ci3);
+      ti3 = YSUB(xi0, ci3);
+      ystore2(f0 + 1, f0 + 4*ido + 1, YADD(ti1, ti2));
+      ystore2(r3 + 1, r3 + 4*ido + 1, YSUB(ti1, ti2));
+      ystore2(f2 + 1, f2 + 4*ido + 1, YADD(tr4, ti3));
+      ystore2(r1 + 1, r1 + 4*ido + 1, YSUB(tr4, ti3));
+      Y_KEEP(b0); Y_KEEP(b2);
+      Y_KEEP(f0); Y_KEEP(f2); Y_KEEP(r1); Y_KEEP(r3);
+    }
+    for (r = 0; r < 2; ++r) {
+      const v4sf *p = cc + k + r*ido;
+      v4sf *o = s + 4*r*ido;
+      RADF4_LAST(p[ido-1 + l1ido], p[ido-1 + 3*l1ido], p[ido-1], p[ido-1 + 2*l1ido],
+                 o[ido-1], o[ido], o[3*ido-1], o[3*ido]);
+    }
+  }
+}
+#endif
+
+#if PF_WIDE && defined(_MSC_VER) && !defined(__clang__)
+/* MSVC: out of line, as passf4_rows2_out */
+static NEVER_INLINE(void) radf4_rows2_out(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                          const float * RESTRICT wa3, int pf) {
+  if (pf & PF_ALL) radf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
+  else radf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, 0);
+}
+static NEVER_INLINE(void) radb4_rows2_out(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
+                                          const float * RESTRICT wa3, int pf) {
+  if (pf & PF_ALL) radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
+  else radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, 0);
+}
+#  define RADF4_ROWS2 radf4_rows2_out
+#  define RADB4_ROWS2 radb4_rows2_out
+#else
+#  define RADF4_ROWS2 radf4_rows2_ps
+#  define RADB4_ROWS2 radb4_rows2_ps
+#endif
+
 static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
                                    const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3,
                                    const int pf)
 {
   static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
   int i, k, l1ido = l1*ido;
+#if PF_WIDE
+  if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+    RADF4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+    return;
+  }
+#endif
   if (ido % 2 == 0 && (pf & PF_LINES)) {
     if (sizeof(v4sf) == 16 && ido % 4 == 0) radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
     else if (sizeof(v4sf) == 32) radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
@@ -1709,6 +2419,19 @@ static NEVER_INLINE(void) radf4_pfln_ps(int ido, int l1, const v4sf *RESTRICT cc
   radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
 }
 #endif
+#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
+/* the row kernels (PF_ROWS), with and without the prefetches */
+static NEVER_INLINE(void) radf4_rw_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
+                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ROWS);
+}
+#  if PF_ON
+static NEVER_INLINE(void) radf4_pfrw_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
+                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
+  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_ROWS);
+}
+#  endif
+#endif
 
 
 static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
@@ -1719,6 +2442,12 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   static const float two = 2.f;
   int i, k, l1ido = l1*ido;
   v4sf ti1, ti2, tr1, tr2, tr3, tr4;
+#if PF_WIDE
+  if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+    RADB4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+    return;
+  }
+#endif
   if (ido % 2 == 0 && (pf & PF_LINES)) {
     if (sizeof(v4sf) == 16 && ido % 4 == 0) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
     else if (sizeof(v4sf) == 32) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
@@ -1790,6 +2519,19 @@ static NEVER_INLINE(void) radb4_pfln_ps(int ido, int l1, const v4sf * RESTRICT c
                                         const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
   radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
 }
+#endif
+#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
+/* the row kernels (PF_ROWS), with and without the prefetches */
+static NEVER_INLINE(void) radb4_rw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ROWS);
+}
+#  if PF_ON
+static NEVER_INLINE(void) radb4_pfrw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
+                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
+  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_ROWS);
+}
+#  endif
 #endif
 
 /* the i-loop of radf5_loop_ps over all k; with even (ido even), each k
@@ -2308,7 +3050,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      LN_CALL(pf, radf4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      RADF4_CALL(pf, ido, l1, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
     } break;
     case 3: {
       int ix2 = ido;
@@ -2345,7 +3087,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      LN_CALL(pf, radb4, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      RADB4_CALL(pf, ido, l1, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
     } break;
     case 3: {
       int ix2 = ido;
@@ -2658,7 +3400,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
     case 4: {
       int ix2 = idot;
       int ix3 = ix2 + idot;
-      LN_CALL(pf, passf4, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
+      PASSF4_CALL(pf, idot, l1, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
     } break;
     case 2: {
       passf2_ps(idot, l1, in, out, &wa[0], isign);
@@ -3848,6 +4590,10 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
   array_bytes = 2*(size_t)s->Ncvec*sizeof(v4sf);
   s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
   s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
+#if PF_WIDE
+  s->thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
+  s->thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
+#endif
   s->pf = pf_flags(array_bytes, s->thr);
   s->split = 0;
   s->nf_odd = s->ifac[1] & 1;
@@ -3894,6 +4640,10 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
     TUNING_FIELD(whole_lines_min_complex);
     TUNING_FIELD(split_level_sweeps_min_real);
     TUNING_FIELD(split_level_sweeps_min_complex);
+    TUNING_FIELD(wide_rows_min_real);
+    TUNING_FIELD(wide_rows_min_complex);
+    TUNING_FIELD(wide_rows_max_real);
+    TUNING_FIELD(wide_rows_max_complex);
 #undef TUNING_FIELD
   }
   return new_setup(N, transform, &t);
