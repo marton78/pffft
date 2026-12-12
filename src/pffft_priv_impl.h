@@ -372,6 +372,14 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #  define YSWAP(a) _mm256_permute2f128_ps(a, a, 0x01)
 #  define YMULI4(x1, x3) _mm256_permute2f128_ps(YSUB(x3, x1), YSUB(x1, x3), 0x21)
 #  define YLOAD(p) _mm256_loadu_ps((const float *)(p))
+/* the radix-4 butterfly of passf4_ri2_ps and passb4_il_loop_ps with PF_LINES,
+   without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
+#  define YPASSF4_RI(c, y0, y1, y2, y3) do {                                  \
+    const float *c_ = (const float *)(c);                                      \
+    v8sf c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
+    v8sf t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
+    y0 = YADD(t2_, t3_); y1 = YADD_FSIGN(t1_, t4_); y2 = YSUB(t2_, t3_); y3 = YSUB_FSIGN(t1_, t4_); \
+  } while (0)
 /* store [re | im] as the two vectors re, im (YST_PLAIN), or interleaved as
    INTERLEAVE2(re, im) makes them (YST_IL, with il_ = YIL_IDX); output j of
    a pass with l1ido = 2*l1 */
@@ -706,10 +714,31 @@ static ALWAYS_INLINE(void) passf4_rows2_ps(int ido, int l1, const v4sf * RESTRIC
 
 /* passf4_loop_ps for ido == 2 (no twiddles): each element as [re | im] in one
    register (see PF_WIDE), e of them per step: 2 with PF_LINES, so that each
-   output stream gets a whole 64-byte line. */
+   output stream gets a whole 64-byte line, its two halves stored one after
+   the other, as passf4_steps_ps stores its four vectors. */
 static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                          const float fsign, const int pf, const int e) {
   int k, s, l1ido = 2*l1;
+  if (e == 2) {
+    for (k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
+      v8sf y0, y1, y2, y3, z0, z1, z2, z3;
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1*l1ido, 1);
+      PF_PREFETCH(pf, ch + 2*l1ido, 1);
+      PF_PREFETCH(pf, ch + 3*l1ido, 1);
+      YPASSF4_RI(cc, y0, y1, y2, y3);
+      YPASSF4_RI(cc + 8, z0, z1, z2, z3);
+      _mm256_storeu_ps((float *)ch, y0);
+      _mm256_storeu_ps((float *)(ch + 2), z0);
+      _mm256_storeu_ps((float *)(ch + l1ido), y1);
+      _mm256_storeu_ps((float *)(ch + l1ido + 2), z1);
+      _mm256_storeu_ps((float *)(ch + 2*l1ido), y2);
+      _mm256_storeu_ps((float *)(ch + 2*l1ido + 2), z2);
+      _mm256_storeu_ps((float *)(ch + 3*l1ido), y3);
+      _mm256_storeu_ps((float *)(ch + 3*l1ido + 2), z3);
+    }
+    return;
+  }
   for (k = 0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
     PF_PREFETCH(pf, ch, 1);
     PF_PREFETCH(pf, ch + 1*l1ido, 1);
@@ -1296,6 +1325,26 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
     /* passf4_ri2_ps with the outputs interleaved */
     const __m256i il_ = YIL_IDX;
     int k, s;
+    if (e == 2) {
+      for (k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
+        v8sf y0, y1, y2, y3, z0, z1, z2, z3;
+        PF_PREFETCH(pf, ch, 1);
+        PF_PREFETCH(pf, ch + 1*l1ido, 1);
+        PF_PREFETCH(pf, ch + 2*l1ido, 1);
+        PF_PREFETCH(pf, ch + 3*l1ido, 1);
+        YPASSF4_RI(cc, y0, y1, y2, y3);
+        YPASSF4_RI(cc + 8, z0, z1, z2, z3);
+        YST_IL_AT(ch, y0);
+        YST_IL_AT(ch + 2, z0);
+        YST_IL_AT(ch + l1ido, y1);
+        YST_IL_AT(ch + l1ido + 2, z1);
+        YST_IL_AT(ch + 2*l1ido, y2);
+        YST_IL_AT(ch + 2*l1ido + 2, z2);
+        YST_IL_AT(ch + 3*l1ido, y3);
+        YST_IL_AT(ch + 3*l1ido + 2, z3);
+      }
+      return;
+    }
     for (k = 0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
       PF_PREFETCH(pf, ch, 1);
       PF_PREFETCH(pf, ch + 1*l1ido, 1);
@@ -1390,6 +1439,7 @@ static NEVER_INLINE(void) passb4_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * 
 #undef VADD_FSIGN
 #undef VSUB_FSIGN
 #undef YPASSF8_LOOP
+#undef YPASSF4_RI
 #undef YPASSF6_LOOP
 
 
