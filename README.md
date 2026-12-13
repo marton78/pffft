@@ -37,9 +37,16 @@ It supports these platforms and SIMD instruction sets:
 
 - **x86 and x86-64** (PCs, Intel Macs, servers): SSE for float; SSE2, or AVX
   with `-mavx`, for double. Fused multiply-add with FMA3, e.g. via
-  `-march=haswell` or `/arch:AVX2`. On x86-64 a build that chooses no target
-  compiles both the compiler's baseline and x86-64-v3 (FMA, and AVX for
-  double) and runs the best one the CPU has: see
+  `-march=haswell` or `/arch:AVX2`. On x86-64 with AVX2 and FMA, float runs
+  some passes at 256 bits, two four-lane vectors per register: radix-4
+  passes of arrays up to 32 KiB (a
+  [threshold chosen for the CPU](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows);
+  the real ones not with GCC) and the last complex passes, with the same
+  results as without them where the build does not contract floating-point
+  operations (CMake's builds do not; `PFFFT_DISABLE_WIDE` leaves them out). On x86-64
+  a build that chooses no target compiles both the compiler's baseline and
+  x86-64-v3 (FMA, the 256-bit passes of float, and AVX for double) and runs
+  the best one the CPU has: see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch).
 - **64-bit ARM** (Apple Silicon Macs, iPhone and iPad, Android arm64-v8a,
   Raspberry Pi 3 and later with a 64-bit OS, ARM servers): NEON for float and
@@ -316,10 +323,11 @@ x86-64-v3, the level of
 Intel Haswell (2013) and AMD Excavator (2015) and later, with FMA and AVX2
 (`-march=x86-64-v3`, with MSVC and clang-cl `/arch:AVX2`). `pffft_new_setup()`
 picks the best variant the CPU runs: float runs the same SSE code with VEX
-encoding and fused multiply-adds (`SSE1/x86_64_v3`), double AVX with fused
-multiply-adds (`AVX/x86_64_v3`). Packages built once for many machines, by
-distributions, conda-forge, pip wheels and the like, so get FMA and 256-bit
-double precision where the CPU has them. `cmake` prints the variants of each
+encoding and fused multiply-adds, and some of its passes at 256 bits
+(`SSE1/x86_64_v3`), double AVX with fused multiply-adds (`AVX/x86_64_v3`).
+Packages built once for many machines, by distributions, conda-forge, pip
+wheels and the like, so get FMA, the 256-bit passes of single precision and
+256-bit double precision where the CPU has them. `cmake` prints the variants of each
 library, or why it does not dispatch:
 
 ```
@@ -411,7 +419,7 @@ the AVX registers; pffft checks once per process.
   Clang and x86_64_v3:
 
   ```
-  CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
+  CF="-O2 -std=c99 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
   cc $CF -c src/pffft.c src/pffft_double.c src/pffft_common.c src/pffft_dispatch.c
   cc $CF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.c src/variants/x86_64_v3_f64.c
   ar rcs libpffft.a *.o
@@ -608,14 +616,15 @@ a build without dispatch has no FMA.
 Note that FMA changes results by up to one ULP, since it rounds once where the
 separate multiply and add round twice.
 
-### Thresholds chosen for the CPU: prefetching, splitting, radix 6, whole-line stores, level sweeps
+### Thresholds chosen for the CPU: prefetching, splitting, radix 6, whole-line stores, level sweeps, 256-bit rows
 
 Some of pffft's choices pay on one CPU and cost on another: whether the
 passes prefetch what they write, from which size long transforms are split
 into blocks that fit the cache, up to which size real transforms end
 with a radix-6 pass, from which size the passes store whole cache lines,
-and up to how many blocks a split transform moves its data between the
-levels of the split in one sweep.
+up to how many blocks a split transform moves its data between the
+levels of the split in one sweep, and in which sizes single precision on
+x86-64 runs its radix-4 passes two rows per 256-bit register.
 `pffft_new_setup()` takes them for the CPU it runs on, from a table of kinds
 of CPU,
 [src/pffft_tuning.h](src/pffft_tuning.h): on x86 by vendor,
@@ -759,6 +768,40 @@ them. So 32-bit ARM builds never take them for real transforms, and take them
 for complex ones from 1 MiB with gcc (up to 10% faster) and never with clang
 or MSVC (clang lost up to 27%); 32-bit x86 builds never take them.
 
+**256-bit row kernels.** On x86-64, single precision built for AVX2 and FMA
+runs its radix-4 passes with twiddles on two rows per 256-bit register, with
+the same results, in arrays from `wide_rows_min_real` or
+`wide_rows_min_complex` up to `wide_rows_max_real` or `wide_rows_max_complex`
+bytes, unless whole-line stores apply there too (they take precedence); in
+the others, on 128-bit vectors. They keep twice the streams of the
+128-bit loops going, which beyond the L1 data cache fills the store buffer:
+without a limit, complex transforms from 6144 to 65536 points lost up to 18%
+against 32 KiB on a Xeon 6975P-C, a Xeon Platinum 8573C and a Core i7-8700B
+with gcc, clang and clang-cl. MSVC's own 128-bit loops are slower, and its
+row kernels gained 3 to 20% there too; as that was not measured further,
+every CPU and compiler takes them up to 32 KiB. Built with gcc, real
+transforms never take them: gcc's code for them lost on Intel and AMD alike
+(up to 12% on an EPYC 7763). AMD Zen 3, Intel's Ice Lake server cores, and
+every Zen with MSVC, take them for real transforms only from 4 KiB (1024
+points): on an EPYC 7763 they lost up to 15.4% (MSVC), 6.8% (clang-cl) and
+5.6% (clang) below that and won up to 8.7 (clang-cl) to 10.4% (MSVC) from
+it, on a Xeon Platinum 8370C 6.1% below and up to 14% from it (MSVC and
+clang-cl); with MSVC the EPYCs 9V74 (Zen 4) and 9V45 (Zen 5) lost 6.6 and
+17.3% at real 256, where with clang and clang-cl they gained up to 7%.
+CPUs that execute 256-bit operations as two 128-bit halves (AMD Zen 1 and
+Zen+, Hygon, Intel's E-core-only Xeons and Alder Lake-N) do not take them at
+all: none of them was measured, and llvm-mca's Zen 1 model puts the row
+loops at more cycles than the 128-bit ones.
+
+```
+cmake -DPFFFT_DISABLE_WIDE=ON ..
+```
+
+(`-DPFFFT_DISABLE_WIDE` or `/DPFFFT_DISABLE_WIDE` without CMake) builds single
+precision without any 256-bit kernels, the row kernels and the [re | im] ones
+of the last complex passes alike: its passes stay at 128 bits, as on other
+targets.
+
 ### ARMv7 (32-bit ARM): prefer clang over gcc
 
 On 32-bit ARM, **gcc emits very inefficient assembly**, with a lot more
@@ -884,12 +927,12 @@ The `bench_*` tests are excluded because they allocate about 1 GiB.
 pffft is faster than most FFT libraries: on nine machines, from phones to
 servers, arm64 and x86, it beat PocketFFT, KISS FFT, FFTPACK, Green FFT and
 Ooura's FFT at nearly every length. Only FFTW and Apple's vDSP are often
-faster; Ooura's FFT is at one double-precision length on an Intel Core i7,
-and PocketFFT at one single-precision length on an AMD EPYC 9V45.
+faster; Ooura's FFT is at two double-precision lengths (2^18 and 2^20) on
+an Intel Core i7.
 Thanks to performance fixes, pffft is now on average 39 to 42% faster than
 Julien Pommier's original below n = 4096 on Apple's arm64 chips, and 34 to
-38% faster at larger n (up to 2^22); on x86 with Intel CPUs, 53 to 54% and
-50 to 69%.
+38% faster at larger n (up to 2^22); on x86 with Intel CPUs, 55 to 56% and
+53 to 70%.
 [docs/benchmarks.md](docs/benchmarks.md) has the details.
 
 `bench_fft` measures pffft against other FFT libraries (FFTPACK, FFTW,
