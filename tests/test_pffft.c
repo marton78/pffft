@@ -774,15 +774,18 @@ static int test_tuning(void)
   return ret;
 }
 
-/* The row kernels of single precision at 256 bits (wide_rows_min_* and
-   wide_rows_max_* of the tuning; x86-64 builds with AVX2 and FMA) give the
-   same bits as the four-lane loops: every length from 32 to 16384 points
-   with a factor 2^5 or more, transformed with them at every size and
+/* The row kernels and the [re | im] kernels of single precision at 256 bits
+   (wide_rows_min_* and wide_rows_max_*, wide_ri_min_complex and
+   wide_ri*_max_complex of the tuning; x86-64 builds with AVX2 and FMA) give
+   the same bits as the four-lane loops: every length from 32 to 16384
+   points with a factor 2^5 or more, transformed with them at every size and
    without them, both directions, ordered and not, also split. Elsewhere the
    fields do nothing and the two agree trivially. Returns 1 on failure. */
 static int test_rows_bits(void)
 {
-  int n, a3, a5, k, split, kind, ret = 0, cases = 0;
+  static const char *what[] = { "the row kernels", "the [re | im] kernels" };
+  int n, a3, a5, k, split, kind, which, ret = 0, cases = 0;
+  for (which = 0; which < 2; ++which)
   for (split = 0; split < 2; ++split)
   for (kind = 0; kind < 2; ++kind)
   for (n = 32; n <= 16384; n *= 2)
@@ -795,9 +798,15 @@ static int test_rows_bits(void)
     PF(default_tuning)(&on, sizeof on);
     if (split) on.split_max_real = on.split_max_complex = 1024;
     off = on;
-    on.wide_rows_min_real = on.wide_rows_min_complex = 0;
-    on.wide_rows_max_real = on.wide_rows_max_complex = (size_t)-1;
-    off.wide_rows_min_real = off.wide_rows_min_complex = (size_t)-1;
+    if (which == 0) {
+      on.wide_rows_min_real = on.wide_rows_min_complex = 0;
+      on.wide_rows_max_real = on.wide_rows_max_complex = (size_t)-1;
+      off.wide_rows_min_real = off.wide_rows_min_complex = (size_t)-1;
+    } else {
+      on.wide_ri_min_complex = 0;
+      on.wide_ri4_max_complex = on.wide_ri6_max_complex = on.wide_ri8_max_complex = (size_t)-1;
+      off.wide_ri_min_complex = (size_t)-1;
+    }
     s_on = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &on);
     s_off = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &off);
     if (!s_on || !s_off) {
@@ -820,8 +829,9 @@ static int test_rows_bits(void)
         PF(transform)(s_off, x, y_off, w, dir);
       }
       if (memcmp(y_on, y_off, (size_t)len * sizeof *x)) {
-        printf("%s %d%s, %s %s: the row kernels changed the bits\n", kind ? "complex" : "real", N,
-               split ? " (split)" : "", k & 1 ? "backward" : "forward", k < 2 ? "ordered" : "unordered");
+        printf("%s %d%s, %s %s: %s changed the bits\n", kind ? "complex" : "real", N,
+               split ? " (split)" : "", k & 1 ? "backward" : "forward", k < 2 ? "ordered" : "unordered",
+               what[which]);
         ret = 1;
       }
     }
@@ -833,7 +843,7 @@ static int test_rows_bits(void)
     PF(destroy_setup)(s_on);
     PF(destroy_setup)(s_off);
   }
-  if (!ret) printf("the row kernels gave the same bits as the four-lane loops (%d setups)\n", cases);
+  if (!ret) printf("the row and [re | im] kernels gave the same bits as the four-lane loops (%d setups)\n", cases);
   return ret;
 }
 
@@ -853,9 +863,9 @@ static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t
 
 static int print_hashes(void)
 {
-  static const char *names[] = { "default", "rows=all", "split", "whole-lines=all", "prefetch=all" };
+  static const char *names[] = { "default", "rows=all", "split", "whole-lines=all", "prefetch=all", "ri=all" };
   int t, kind, n, a3, a5, k;
-  for (t = 0; t < 5; ++t)
+  for (t = 0; t < 6; ++t)
   for (kind = 0; kind < 2; ++kind) {
     unsigned long long h = 14695981039346656037ULL;
     int lengths = 0;
@@ -876,6 +886,9 @@ static int print_hashes(void)
         tu.whole_lines_min_real = tu.whole_lines_min_complex = 0;
       } else if (t == 4) {
         tu.prefetch_min_real = tu.prefetch_min_complex = 0;
+      } else if (t == 5) {
+        tu.wide_ri_min_complex = 0;
+        tu.wide_ri4_max_complex = tu.wide_ri6_max_complex = tu.wide_ri8_max_complex = (size_t)-1;
       }
       s = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &tu);
       if (!s) continue;
@@ -929,6 +942,9 @@ static int print_hashes(void)
      --rows=all          the 256-bit row kernels (x86-64, AVX2 and FMA, float)
                          run at every size
      --rows=none         they never run
+     --ri=all            the [re | im] kernels (x86-64, AVX2 and FMA, float)
+                         run at every size
+     --ri=none           they never run
      --variant=K         every setup runs the K-th SIMD variant built in, and
                          --test-simd tests its macros; exits 77 (skipped) if
                          this CPU cannot run it
@@ -979,6 +995,11 @@ int main(int argc, char **argv)
       tuning.wide_rows_max_real = tuning.wide_rows_max_complex = (size_t)-1;
     } else if (!strcmp(argv[i], "--rows=none")) {
       tuning.wide_rows_min_real = tuning.wide_rows_min_complex = (size_t)-1;
+    } else if (!strcmp(argv[i], "--ri=all")) {
+      tuning.wide_ri_min_complex = 0;
+      tuning.wide_ri4_max_complex = tuning.wide_ri6_max_complex = tuning.wide_ri8_max_complex = (size_t)-1;
+    } else if (!strcmp(argv[i], "--ri=none")) {
+      tuning.wide_ri_min_complex = (size_t)-1;
     } else if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {
       tuning.variant = variant = atoi(argv[i] + 10);
     } else {

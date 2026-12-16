@@ -124,6 +124,18 @@ extern "C" {
     size_t wide_rows_max_real;
     /* the same for complex transforms */
     size_t wide_rows_max_complex;
+    /* in the same builds as wide_rows_min_real: the last pass of a complex
+       transform over arrays of this size or more, and up to the limit of
+       its radix below, holds each element [re | im] in a 256-bit register
+       (same results). Without effect in real transforms */
+    size_t wide_ri_min_complex;
+    /* the largest arrays whose last pass of radix 4 does so; (size_t)-1:
+       no limit */
+    size_t wide_ri4_max_complex;
+    /* the same for a last pass of radix 6 */
+    size_t wide_ri6_max_complex;
+    /* the same for a last pass of radix 8 */
+    size_t wide_ri8_max_complex;
   } pffft_tuning_t;
 
   /* simple helper to determine next power of 2

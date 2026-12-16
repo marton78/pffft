@@ -30,7 +30,14 @@ the same code side by side in one process:
             wide_rows_min_real/_complex (0 to 16 KiB and never, at 64 to
             16384 points) and wide_rows_max_real/_complex (8 KiB to 128 KiB
             and no limit, at 2048 to 262144), single precision only: the
-            256-bit row kernels of x86-64 builds with AVX2 and FMA.
+            256-bit row kernels of x86-64 builds with AVX2 and FMA;
+  ri_min, ri4_max, ri6_max, ri8_max
+            wide_ri_min_complex (0 to 4 KiB and never, at complex 32 to
+            2048 points) and wide_ri4_max_complex, wide_ri6_max_complex,
+            wide_ri8_max_complex (16 KiB to 1 MiB and no limit, at the
+            complex lengths from 2048 to 4194304 whose last pass has that
+            radix), single precision only: the [re | im] kernels of those
+            builds.
 
 Per threshold, kind (real, complex) and precision it prints the speed of each
 value against the default this CPU gets now (geometric mean over the lengths,
@@ -76,6 +83,9 @@ WHOLE_LINES_VALUES = [32 * KIB, 64 * KIB, 128 * KIB, 256 * KIB, 512 * KIB, MIB, 
 LEVEL_SWEEPS_VALUES = [0, 8, 16, 32, 64, 128, 256, NEVER]  # leaf blocks, not bytes
 ROWS_MIN_VALUES = [0, 1 * KIB, 2 * KIB, 4 * KIB, 8 * KIB, 16 * KIB, NEVER]
 ROWS_MAX_VALUES = [8 * KIB, 16 * KIB, 32 * KIB, 64 * KIB, 128 * KIB, NEVER]
+RI_MIN_VALUES = [0, 384, 640, 1 * KIB, 2 * KIB, 4 * KIB, NEVER]
+RI_MAX_VALUES = [16 * KIB, 32 * KIB, 64 * KIB, 256 * KIB, MIB, NEVER]
+RI_KNOBS = ("ri_min", "ri4_max", "ri6_max", "ri8_max")
 
 
 def lengths(lo: int, hi: int, odd=(1, 3, 5, 9, 15)) -> list:
@@ -88,6 +98,21 @@ def lengths(lo: int, hi: int, odd=(1, 3, 5, 9, 15)) -> list:
                 out.add(n)
             n *= 2
     return sorted(out)
+
+
+def last_radix(n: int) -> int:
+    """The radix of the last pass of a complex transform of n points (cffti1_ps): the lone factor 2 of n/4, if
+    there is one, goes into a radix-6 pass where n/4 has a 3, else into the last radix-4 one (radix 8)."""
+    m, e = n // 4, 0
+    while m % 2 == 0:
+        m //= 2
+        e += 1
+    return (6 if m % 3 == 0 else 8) if e % 2 else 4
+
+
+def cplx_lengths(lo: int, hi: int, radix: int) -> list:
+    """The complex lengths of lengths(lo, hi) whose last pass has that radix (0: any)."""
+    return [n for n in lengths(lo, hi) if not radix or last_radix(n) == radix]
 
 
 def c_value(v: int, blocks=False) -> str:
@@ -105,7 +130,8 @@ def c_value(v: int, blocks=False) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("rev", nargs="?", default=".", help="git revision, or . for the working tree (default)")
-    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines,level_sweeps,rows_min,rows_max", help="thresholds to sweep (default: all)")
+    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines,level_sweeps,rows_min,rows_max,"
+                    + ",".join(RI_KNOBS), help="thresholds to sweep (default: all)")
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
     ap.add_argument("--launches", type=int, default=2)
     ap.add_argument("--trials", type=int, default=2)
@@ -120,7 +146,7 @@ def main() -> None:
         args.launches = args.trials = 1
     knobs = [k.strip() for k in args.only.split(",") if k.strip()]
     for k in knobs:
-        if k not in ("split", "prefetch", "radix6", "whole_lines", "level_sweeps", "rows_min", "rows_max"):
+        if k not in ("split", "prefetch", "radix6", "whole_lines", "level_sweeps", "rows_min", "rows_max") + RI_KNOBS:
             ap.error(f"--only: unknown threshold '{k}'")
 
     target = targets.make_target(args.target)
@@ -156,6 +182,10 @@ def main() -> None:
             lo, hi, values = (64, 16384, ROWS_MIN_VALUES) if knob == "rows_min" else (2048, 262144, ROWS_MAX_VALUES)
             sweep = dict(keys=(f"{knob}_real", f"{knob}_complex"), values=values, sizes=lengths(lo, hi),
                          xforms="real,cplx", prec="f32")
+        elif knob in RI_KNOBS:
+            values, sizes = ((RI_MIN_VALUES, cplx_lengths(32, 2048, 0)) if knob == "ri_min" else
+                             (RI_MAX_VALUES, cplx_lengths(2048, 4194304, int(knob[2]))))
+            sweep = dict(keys=(knob,), values=values, sizes=sizes, xforms="cplx", prec="f32")
         elif knob == "level_sweeps":
             sweep = dict(keys=("level_sweeps_real", "level_sweeps_complex"), values=LEVEL_SWEEPS_VALUES,
                          sizes=lengths(262144, 4194304), xforms="real,cplx")
@@ -230,7 +260,8 @@ def default_value(meta, knob, xform) -> int | None:
     kind = "real" if xform == "real" else "complex"
     key = {"split": f"split_{kind}", "prefetch": f"prefetch_{kind}", "radix6": "radix6",
            "whole_lines": f"whole_lines_{kind}", "level_sweeps": f"level_sweeps_{kind}",
-           "rows_min": f"rows_min_{kind}", "rows_max": f"rows_max_{kind}"}[knob]
+           "rows_min": f"rows_min_{kind}", "rows_max": f"rows_max_{kind}",
+           **{k: k for k in RI_KNOBS}}[knob]
     m = re.search(rf"\b{key}=(\w+)", text)
     if not m:
         return None
@@ -319,7 +350,8 @@ def print_row(meta, best) -> None:
             ("radix6", "radix6", "real"), ("whole_lines_real", "whole_lines", "real"), ("whole_lines_complex", "whole_lines", "cplx"),
             ("level_sweeps_real", "level_sweeps", "real"), ("level_sweeps_complex", "level_sweeps", "cplx"),
             ("rows_min_real", "rows_min", "real"), ("rows_min_complex", "rows_min", "cplx"),
-            ("rows_max_real", "rows_max", "real"), ("rows_max_complex", "rows_max", "cplx"))
+            ("rows_max_real", "rows_max", "real"), ("rows_max_complex", "rows_max", "cplx"),
+            *((k, k, "cplx") for k in RI_KNOBS))
     for key, knob, xform in keys:
         v = best.get(knob, {}).get(xform)
         dflt[key] = v if v is not None else default_value(meta, knob, xform)

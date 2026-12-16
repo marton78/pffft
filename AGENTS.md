@@ -128,11 +128,12 @@ left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out, and
 on x86-64 (AVX2 and FMA). Those kernels are generic code in
 `src/pffft_priv_impl.h` (`PF_WIDE`); the x86 intrinsics they use are
 primitives of the backend, `src/simd/pf_sse1_float.h` (`PF_V8SF`, `YADD`,
-`YLOAD`, ...), which another backend can provide too. Two more macros of
-`src/pffft_priv_impl.h` are for experiments, not options:
-`PFFFT_WIDE_RI_MIN_BYTES` (only arrays of more than this many bytes run
-their last complex passes as [re | im]; 512) and `PFFFT_WIDE_REAL_ROWS`
-(0: no row kernels for real transforms; the default with gcc).
+`YLOAD`, ...), which another backend can provide too. Which arrays run them
+is tuning too (`wide_rows_*` for the row kernels, `wide_ri_min_complex` and
+`wide_ri*_max_complex` for the [re | im] kernels of the last complex pass).
+One more macro of `src/pffft_priv_impl.h` is for experiments, not an option:
+`PFFFT_WIDE_REAL_ROWS` (0: no row kernels for real transforms; the default
+with gcc).
 
 - **Measure thresholds in one build.** Every value of a threshold is a
   `--tune` of the same library (`bench_fft --tune LABEL=SPEC`,

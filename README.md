@@ -793,6 +793,16 @@ Zen+, Hygon, Intel's E-core-only Xeons and Alder Lake-N) do not take them at
 all: none of them was measured, and llvm-mca's Zen 1 model puts the row
 loops at more cycles than the 128-bit ones.
 
+**256-bit [re | im] kernels.** In the same builds, the last pass of a complex
+transform (radix 4, 6 or 8, without twiddles) holds each element as
+[re | im] in a 256-bit register, with the same results, in arrays from
+`wide_ri_min_complex` bytes up to `wide_ri4_max_complex`,
+`wide_ri6_max_complex` or `wide_ri8_max_complex`, by the radix of that pass.
+They start at 640 bytes (complex N = 80): in arrays of 512 bytes and less,
+their 256-bit loads read what the pass before wrote with 128-bit stores, and
+store forwarding fails (complex N = 32 was 16% slower on a Xeon 6975P-C).
+They have no upper limit.
+
 ```
 cmake -DPFFFT_DISABLE_WIDE=ON ..
 ```

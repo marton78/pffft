@@ -161,6 +161,7 @@ typedef struct bench_tuning {
   size_t whole_lines_min_real, whole_lines_min_complex;
   size_t split_level_sweeps_min_real, split_level_sweeps_min_complex;
   size_t wide_rows_min_real, wide_rows_min_complex, wide_rows_max_real, wide_rows_max_complex;
+  size_t wide_ri_min_complex, wide_ri4_max_complex, wide_ri6_max_complex, wide_ri8_max_complex;
 } bench_tuning;
 
 /* whether a library's tuning, as its default_tuning() reported it, has variant */
@@ -187,6 +188,10 @@ typedef struct bench_tune {
 #define BENCH_TUNE_ROWS_MIN_COMPLEX 2048u
 #define BENCH_TUNE_ROWS_MAX_REAL    4096u
 #define BENCH_TUNE_ROWS_MAX_COMPLEX 8192u
+#define BENCH_TUNE_RI_MIN           16384u
+#define BENCH_TUNE_RI4_MAX          32768u
+#define BENCH_TUNE_RI6_MAX          65536u
+#define BENCH_TUNE_RI8_MAX          131072u
 
 /* the SIMD variant that tune forces: k >= 1, or 0 (none: the default) */
 #define BENCH_TUNE_FORCED_VARIANT(tune) ((tune) && ((tune)->set & BENCH_TUNE_VARIANT) ? (tune)->tuning.variant : 0)
@@ -198,8 +203,9 @@ void bench_tune_apply(const bench_tune *tune, bench_tuning *t);
  * split (both kinds), split_real, split_complex, prefetch (both kinds),
  * prefetch_real, prefetch_complex, whole_lines (both kinds), whole_lines_real,
  * whole_lines_complex, rows_min (both kinds), rows_min_real, rows_min_complex, rows_max (both
- * kinds), rows_max_real, rows_max_complex (wide_rows_min_*, wide_rows_max_*) and radix6
- * (radix6_max), VALUE bytes with an optional suffix k or m (KiB,
+ * kinds), rows_max_real, rows_max_complex (wide_rows_min_*, wide_rows_max_*), ri_min,
+ * ri_max (all three), ri4_max, ri6_max, ri8_max (wide_ri_min_complex, wide_ri*_max_complex)
+ * and radix6 (radix6_max), VALUE bytes with an optional suffix k or m (KiB,
  * MiB), or never; level_sweeps (both kinds), level_sweeps_real and level_sweeps_complex
  * (split_level_sweeps_min_*), VALUE a number of blocks, or never; or variant, VALUE a variant
  * number (decimal, 0 the default).
@@ -208,7 +214,8 @@ int bench_tune_parse(const char *spec, bench_tune *tune, char *err, size_t errle
 
 /* "split_real=...,split_complex=...,prefetch_real=...,prefetch_complex=...,radix6=...,
  * whole_lines_real=...,whole_lines_complex=...,level_sweeps_real=...,level_sweeps_complex=...,
- * rows_min_real=...,rows_min_complex=...,rows_max_real=...,rows_max_complex=..." of t, the
+ * rows_min_real=...,rows_min_complex=...,rows_max_real=...,rows_max_complex=...,ri_min=...,
+ * ri4_max=...,ri6_max=...,ri8_max=..." of t, the
  * fields within t->size; values in bytes (level_sweeps: blocks), or never */
 void bench_tuning_format(const bench_tuning *t, char *buf, size_t n);
 
