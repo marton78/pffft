@@ -697,7 +697,11 @@ cmake -DPFFFT_DISABLE_PREFETCH=ON ..
 ```
 
 (`-DPFFFT_DISABLE_PREFETCH` or `/DPFFFT_DISABLE_PREFETCH` without CMake), for
-a build that runs only on CPUs that do not prefetch. It is not faster by
+a build that runs only on CPUs that do not prefetch. One prefetch stays in the
+builds for Zen: the radix-8 [re | im] pass of single precision at 256 bits
+prefetches its output lines for writing where they alias in an 8-way L1 data
+cache, except when built with MSVC, where it cost more than it gained (see [256-bit [re | im] kernels](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows));
+`PFFFT_DISABLE_PREFETCH` leaves that out too. It is not faster by
 itself: the code moves around the code that is left, so single lengths
 change either way (on an AMD EPYC 7763 with MSVC from -9.5% to +14% at
 n = 64 and 96, elsewhere within a few percent).

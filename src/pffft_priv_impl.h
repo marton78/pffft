@@ -1126,7 +1126,7 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
    same operations per element. A pair of results with opposite signs, such
    as K8*(a + b) and K8*(b - a), takes one half of the sum and one of the
    difference of the element and its halves swapped (YLOHI). */
-#define YPASSF8_LOOP(ST)                                                       \
+#define YPASSF8_LOOP(ST, PFW)                                                  \
   static const float K8 = (float)M_SQRT1_2;                                    \
   const v8sf yK8 = YSPLAT(K8), ynK8 = YSPLAT(-K8);                             \
   const int l1ido = 2*l1;                                                      \
@@ -1141,6 +1141,7 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
     PF_PREFETCH(pf, ch + 5*l1ido, 1);                                          \
     PF_PREFETCH(pf, ch + 6*l1ido, 1);                                          \
     PF_PREFETCH(pf, ch + 7*l1ido, 1);                                          \
+    PFW(ch, l1ido)                                                             \
     x0 = YLOAD(cc); x1 = YLOAD(cc + 2); x2 = YLOAD(cc + 4); x3 = YLOAD(cc + 6); \
     x4 = YLOAD(cc + 8); x5 = YLOAD(cc + 10); x6 = YLOAD(cc + 12); x7 = YLOAD(cc + 14); \
     s0 = YADD(x0, x4); s1 = YADD(x1, x5); s2 = YADD(x2, x6); s3 = YADD(x3, x7); \
@@ -1172,11 +1173,52 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
   }
 #endif
 
+#if PF_WIDE
+/* The radix-8 [re | im] loop writes 8 output streams l1ido vectors apart.
+   Where that is a multiple of the size of one way of the L1 data cache
+   (Y_RI8_ALIASED), the 8 lines it writes in a step fall into one set, and
+   with the line it reads they are more than the 8 ways of the L1 of AMD
+   Zen 3 and Zen 4 hold. Against the four-lane loop there, the transforms
+   whose last pass this is (N = 8192, 32768, 40960, 131072, 163840, 524288,
+   655360, 2097152, 2621440) were 1.5 to 5% slower on an EPYC 9V74 (Zen 4)
+   with gcc, clang, MSVC and clang-cl, and an EPYC 7763 (Zen 3) gained
+   nothing, where both gained 4 to 7% at the other lengths (2048, 10240,
+   12800, 16000); CPUs whose L1 has 12 ways (EPYC 9V45, Xeon 6975P-C and
+   8573C) gained 1 to 8% at both. Storing each output as two 128-bit halves
+   won it back on the 9V74, but cost 2 to 3 points at the other lengths and
+   1 to 2 points on the 9V45 at these. So at these strides the loop
+   prefetches each output line for writing one line ahead (YPFW_LINES): against
+   the four-lane loop the 9V74 then -1.5 to +0.4% (gcc, clang, clang-cl),
+   the 7763 +0.5 to +1.6%, the 9V45 and 6975P-C as without, the 8573C up to
+   2 points more. PFFFT_DISABLE_PREFETCH leaves these prefetches out too; a
+   build that targets Zen keeps them (PF_NO_PREFETCH is about the output
+   prefetches of the other passes, and Zen 4 is where these pay). Backends
+   that do not define YPREFETCHW (MSVC, see pf_sse1_float.h) run the loop
+   without them, as one loop. */
+#  define YPFW_NONE(ch, l1ido)
+#  if defined(YPREFETCHW) && !defined(PFFFT_DISABLE_PREFETCH)
+#    define Y_RI8_ALIASED(l1ido) ((size_t)(l1ido)*sizeof(v4sf) % Y_L1_WAY_BYTES == 0)
+#    define YPFW_LINES(ch, l1ido)                                                \
+      YPREFETCHW(ch + 4); YPREFETCHW(ch + 1*l1ido + 4);                          \
+      YPREFETCHW(ch + 2*l1ido + 4); YPREFETCHW(ch + 3*l1ido + 4);                \
+      YPREFETCHW(ch + 4*l1ido + 4); YPREFETCHW(ch + 5*l1ido + 4);                \
+      YPREFETCHW(ch + 6*l1ido + 4); YPREFETCHW(ch + 7*l1ido + 4);
+#    define YPASSF8_RI(ST)                                                       \
+      if (Y_RI8_ALIASED(2*l1)) {                                                 \
+        YPASSF8_LOOP(ST, YPFW_LINES)                                             \
+      } else {                                                                   \
+        YPASSF8_LOOP(ST, YPFW_NONE)                                              \
+      }
+#  else
+#    define YPASSF8_RI(ST) YPASSF8_LOOP(ST, YPFW_NONE)
+#  endif
+#endif
+
 static ALWAYS_INLINE(void) passf8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
                                           const int pf) {
 #if PF_WIDE
   if (pf & PF_RI8) {
-    YPASSF8_LOOP(YST_PLAIN)
+    YPASSF8_RI(YST_PLAIN)
     return;
   }
 #endif
@@ -1482,7 +1524,7 @@ static ALWAYS_INLINE(void) passb8_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
 #if PF_WIDE
   if (pf & PF_RI8) {
     const v8si il_ = YIL_IDX;
-    YPASSF8_LOOP(YST_IL)
+    YPASSF8_RI(YST_IL)
     return;
   }
 #endif
@@ -1542,6 +1584,10 @@ static NEVER_INLINE(void) passb4_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * 
 #undef VADD_FSIGN
 #undef VSUB_FSIGN
 #undef YPASSF8_LOOP
+#undef YPASSF8_RI
+#undef YPFW_LINES
+#undef YPFW_NONE
+#undef Y_RI8_ALIASED
 #undef YPASSF4_RI
 #undef YPASSF6_LOOP
 
