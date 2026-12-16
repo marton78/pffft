@@ -39,7 +39,7 @@ It supports these platforms and SIMD instruction sets:
   with `-mavx`, for double. Fused multiply-add with FMA3, e.g. via
   `-march=haswell` or `/arch:AVX2`. On x86-64 with AVX2 and FMA, float runs
   some passes at 256 bits, two four-lane vectors per register: radix-4
-  passes of arrays up to 32 KiB (a
+  passes of arrays up to 32 KiB (256 KiB built with MSVC; a
   [threshold chosen for the CPU](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows);
   the real ones not with GCC) and the last complex passes, with the same
   results as without them where the build does not contract floating-point
@@ -781,9 +781,11 @@ the others, on 128-bit vectors. They keep twice the streams of the
 128-bit loops going, which beyond the L1 data cache fills the store buffer:
 without a limit, complex transforms from 6144 to 65536 points lost up to 18%
 against 32 KiB on a Xeon 6975P-C, a Xeon Platinum 8573C and a Core i7-8700B
-with gcc, clang and clang-cl. MSVC's own 128-bit loops are slower, and its
-row kernels gained 3 to 20% there too; as that was not measured further,
-every CPU and compiler takes them up to 32 KiB. Built with gcc, real
+with gcc, clang and clang-cl, so those compilers take them up to 32 KiB.
+MSVC's own 128-bit loops are slower, and its row kernels gain up to 256 KiB:
+against 32 KiB, complex transforms of 48 to 256 KiB 5 to 19% faster on a Xeon
+Platinum 8573C and the EPYCs 7763, 9V74 and 9V45, real ones 2 to 9% on the
+EPYCs; from 512 KiB on they lost up to 16%. Built with gcc, real
 transforms never take them: gcc's code for them lost on Intel and AMD alike
 (up to 12% on an EPYC 7763). AMD Zen 3, Intel's Ice Lake server cores, and
 every Zen with MSVC, take them for real transforms only from 4 KiB (1024

@@ -147,13 +147,23 @@ typedef struct tuning_row {
    to 16% on a Core i7-8700B, and changed by -18 to +7% on the EPYCs 7763,
    9V74 and 9V45. 16 KiB lost 1 to 15% at complex 3072 and 4 to 12% at real
    6144 everywhere (at complex 4096 it gained 1.5 to 4.2% on the two Xeons
-   with gcc, clang and clang-cl, and lost 1.2 to 19% elsewhere). Built with
-   MSVC, the row kernels won beyond 32 KiB too (complex 3 to 20% from 6144
-   to 65536 points on the 8573C, 7763, 9V74 and 9V45, real 1 to 10% on the
-   EPYCs), as its four-lane loops are slower; how far that holds was not
-   measured, so MSVC keeps 32 KiB as well. A row's macro of its own where
-   its CPU does otherwise. */
-#define WIDE_ROWS BYTES(0), BYTES(0), BYTES(32 * KIB), BYTES(32 * KIB)
+   with gcc, clang and clang-cl, and lost 1.2 to 19% elsewhere).
+   Built with MSVC (not clang-cl), whose four-lane loops are slower, they
+   take arrays up to 256 KiB (WIDE_ROWS_MAX). Against 32 KiB, on the Xeon
+   Platinum 8573C and the EPYCs 7763, 9V74 and 9V45: complex 6144 to 32768
+   points (48 to 256 KiB) +5 to +19%, real 12288 to 65536 points +2 to +9%
+   on the EPYCs (on the Xeon whole-line stores run there instead). Up to
+   1 MiB complex 49152 (384 KiB) gained 6 to 14% too, but from 512 KiB on
+   the 7763 and 9V74 lost up to 16% (complex 65536 to 131072, real 131072);
+   without a limit they lost 5 to 21% in complex and real transforms up to
+   the split threshold. A row's macro of its own where its CPU does
+   otherwise. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#  define WIDE_ROWS_MAX BYTES(256 * KIB), BYTES(256 * KIB)
+#else
+#  define WIDE_ROWS_MAX BYTES(32 * KIB), BYTES(32 * KIB)
+#endif
+#define WIDE_ROWS BYTES(0), BYTES(0), WIDE_ROWS_MAX
 
 /* The [re | im] kernels of single precision at 256 bits on x86-64 (the last
    pass of complex transforms, radix 4, 6 or 8; PF_WIDE in
@@ -183,7 +193,7 @@ typedef struct tuning_row {
      +3.5 to +7.1%, clang (Linux) +2.0 to +4.9%.
    Complex transforms keep 0: below 4 KiB the 7763 changed by -1.1 to +0.4%
    with clang and clang-cl and gained with MSVC and gcc. */
-#define ZEN3_WIDE_ROWS BYTES(4 * KIB), BYTES(0), BYTES(32 * KIB), BYTES(32 * KIB)
+#define ZEN3_WIDE_ROWS BYTES(4 * KIB), BYTES(0), WIDE_ROWS_MAX
 #if defined(_MSC_VER) && !defined(__clang__)
 #  define ZEN_WIDE_ROWS ZEN3_WIDE_ROWS
 #else
@@ -203,7 +213,7 @@ typedef struct tuning_row {
    row rests on the same reasoning. The [re | im] passes are built in and
    run there too: the Zen 1 model puts them at 7% fewer to 14% more cycles
    than the four-lane loops. */
-#define NO_WIDE_ROWS NEVER, NEVER, BYTES(32 * KIB), BYTES(32 * KIB)
+#define NO_WIDE_ROWS NEVER, NEVER, WIDE_ROWS_MAX
 
 /* the thresholds of the AMD Zen rows (see there) up to the row kernels */
 #define ZEN_THRESHOLDS \
