@@ -406,6 +406,70 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #  define RADB4_CALL(pf, ido, l1, args) LN_CALL(pf, radb4, args)
 #endif
 
+/* The wrappers those calls pick: one out-of-line function per kernel and
+   flag set, which calls the kernel's always-inline loop with the flags as
+   constants, e.g. REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL). The
+   complex ones also make fsign a constant. One macro per parameter list
+   (REALn and CPLXn: n - 1 twiddle arrays); the wrapper's name is written
+   out in full where the macro is used. */
+#define REAL2_WRAPPER(name, loop, flags)                                      \
+  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
+                                 const float *wa1) {                         \
+    loop(ido, l1, cc, ch, wa1, flags);                                        \
+  }
+#define REAL3_WRAPPER(name, loop, flags)                                      \
+  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
+                                 const float *wa1, const float *wa2) {       \
+    loop(ido, l1, cc, ch, wa1, wa2, flags);                                   \
+  }
+#define REAL4_WRAPPER(name, loop, flags)                                      \
+  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
+                                 const float * RESTRICT wa1, const float * RESTRICT wa2, \
+                                 const float * RESTRICT wa3) {               \
+    loop(ido, l1, cc, ch, wa1, wa2, wa3, flags);                              \
+  }
+#define REAL5_WRAPPER(name, loop, flags)                                      \
+  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
+                                 const float *wa1, const float *wa2,         \
+                                 const float *wa3, const float *wa4) {       \
+    loop(ido, l1, cc, ch, wa1, wa2, wa3, wa4, flags);                         \
+  }
+/* radix 8 and 6, real backward: only ido == 1, no twiddles */
+#define REAL_IDO1_WRAPPER(name, loop, flags)                                  \
+  static NEVER_INLINE(void) name(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) { \
+    loop(l1, cc, ch, flags);                                                  \
+  }
+#define CPLX3_WRAPPER(name, loop, flags)                                      \
+  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
+                                 const float *wa1, const float *wa2, float fsign) { \
+    if (fsign < 0) {                                                          \
+      loop(ido, l1, cc, ch, wa1, wa2, -1, flags);                             \
+    } else {                                                                  \
+      loop(ido, l1, cc, ch, wa1, wa2, +1, flags);                             \
+    }                                                                         \
+  }
+#define CPLX4_WRAPPER(name, loop, flags)                                      \
+  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
+                                 const float *wa1, const float *wa2, const float *wa3, float fsign) { \
+    if (fsign < 0) {                                                          \
+      loop(ido, l1, cc, ch, wa1, wa2, wa3, -1, flags);                        \
+    } else {                                                                  \
+      loop(ido, l1, cc, ch, wa1, wa2, wa3, +1, flags);                        \
+    }                                                                         \
+  }
+/* radix 8 and 6, complex: only ido == 2, the twiddles are constants */
+#define CPLX_IDO2_WRAPPER(name, loop, flags)                                  \
+  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
+                                 float fsign) {                               \
+    assert(ido == 2);                                                         \
+    (void)ido;                                                                \
+    if (fsign < 0) {                                                          \
+      loop(l1, cc, ch, -1, flags);                                            \
+    } else {                                                                  \
+      loop(l1, cc, ch, +1, flags);                                            \
+    }                                                                         \
+  }
+
 /*
   passf2 and passb2 has been merged here, fsign = -1 for passf2, +1 for passb2
 */
@@ -518,23 +582,9 @@ static ALWAYS_INLINE(void) passf3_loop_ps(int ido, int l1, const v4sf * RESTRICT
   fsign goes to passf3_loop_ps as a constant, as in passf4_ps and
   passf8_ps: fsign*wa[i+1] of the twiddles is then a negation or nothing.
 */
-static NEVER_INLINE(void) passf3_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                    const float *wa1, const float *wa2, float fsign) {
-  if (fsign < 0) {
-    passf3_loop_ps(ido, l1, cc, ch, wa1, wa2, -1, 0);
-  } else {
-    passf3_loop_ps(ido, l1, cc, ch, wa1, wa2, +1, 0);
-  }
-} /* passf3 */
+CPLX3_WRAPPER(passf3_ps, passf3_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) passf3_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                       const float *wa1, const float *wa2, float fsign) {
-  if (fsign < 0) {
-    passf3_loop_ps(ido, l1, cc, ch, wa1, wa2, -1, 1);
-  } else {
-    passf3_loop_ps(ido, l1, cc, ch, wa1, wa2, +1, 1);
-  }
-}
+CPLX3_WRAPPER(passf3_pf_ps, passf3_loop_ps, 1)
 #endif
 
 /* the radix-4 butterfly of passf4_loop_ps (and split_top_loop) for one element:
@@ -826,101 +876,31 @@ static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT
   are then one VADD or VSUB. gcc and clang also make the twiddles'
   fsign*wa a negation; MSVC does that only for fsign == +1.
 */
-static NEVER_INLINE(void) passf4_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                    const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, 0);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, 0);
-  }
-} /* passf4 */
+CPLX4_WRAPPER(passf4_ps, passf4_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) passf4_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                       const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL);
-  }
-}
+CPLX4_WRAPPER(passf4_pf_ps, passf4_loop_ps, PF_ALL)
 #endif
 #if LN_ON
-static NEVER_INLINE(void) passf4_ln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                       const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_LINES);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_LINES);
-  }
-}
+CPLX4_WRAPPER(passf4_ln_ps, passf4_loop_ps, PF_LINES)
 #endif
 #if PF_ON && LN_ON
-static NEVER_INLINE(void) passf4_pfln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                         const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL | PF_LINES);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_LINES);
-  }
-}
+CPLX4_WRAPPER(passf4_pfln_ps, passf4_loop_ps, PF_ALL | PF_LINES)
 #endif
 #if PF_WIDE
 /* the row kernels (PF_ROWS), with and without the prefetches */
-static NEVER_INLINE(void) passf4_rw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                       const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ROWS);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ROWS);
-  }
-}
+CPLX4_WRAPPER(passf4_rw_ps, passf4_loop_ps, PF_ROWS)
 #  if PF_ON
-static NEVER_INLINE(void) passf4_pfrw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                         const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL | PF_ROWS);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_ROWS);
-  }
-}
+CPLX4_WRAPPER(passf4_pfrw_ps, passf4_loop_ps, PF_ALL | PF_ROWS)
 #  endif
 /* the [re | im] kernel of the last pass (PF_RI4; ido == 2), with and
    without the prefetches and whole-line stores */
-static NEVER_INLINE(void) passf4_ri_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                      const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_RI4);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_RI4);
-  }
-}
+CPLX4_WRAPPER(passf4_ri_ps, passf4_loop_ps, PF_RI4)
 #  if PF_ON
-static NEVER_INLINE(void) passf4_ri_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                         const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL | PF_RI4);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_RI4);
-  }
-}
+CPLX4_WRAPPER(passf4_ri_pf_ps, passf4_loop_ps, PF_ALL | PF_RI4)
 #  endif
-static NEVER_INLINE(void) passf4_ri_ln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                         const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_LINES | PF_RI4);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_LINES | PF_RI4);
-  }
-}
+CPLX4_WRAPPER(passf4_ri_ln_ps, passf4_loop_ps, PF_LINES | PF_RI4)
 #  if PF_ON
-static NEVER_INLINE(void) passf4_ri_pfln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                           const float *wa1, const float *wa2, const float *wa3, float fsign) {
-  if (fsign < 0) {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1, PF_ALL | PF_LINES | PF_RI4);
-  } else {
-    passf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1, PF_ALL | PF_LINES | PF_RI4);
-  }
-}
+CPLX4_WRAPPER(passf4_ri_pfln_ps, passf4_loop_ps, PF_ALL | PF_LINES | PF_RI4)
 #  endif
 #endif
 
@@ -1230,48 +1210,15 @@ static ALWAYS_INLINE(void) passf8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf
   are then one VADD or VSUB, and each multiply by W8^1 or W8^3 takes 2
   vector multiplies instead of 4.
 */
-static NEVER_INLINE(void) passf8_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, float fsign) {
-  assert(ido == 2);
-  (void)ido;
-  if (fsign < 0) {
-    passf8_loop_ps(l1, cc, ch, -1, 0);
-  } else {
-    passf8_loop_ps(l1, cc, ch, +1, 0);
-  }
-} /* passf8 */
+CPLX_IDO2_WRAPPER(passf8_ps, passf8_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) passf8_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, float fsign) {
-  assert(ido == 2);
-  (void)ido;
-  if (fsign < 0) {
-    passf8_loop_ps(l1, cc, ch, -1, 1);
-  } else {
-    passf8_loop_ps(l1, cc, ch, +1, 1);
-  }
-}
+CPLX_IDO2_WRAPPER(passf8_pf_ps, passf8_loop_ps, 1)
 #endif
 #if PF_WIDE
 /* the [re | im] kernel (PF_RI8), with and without the prefetches */
-static NEVER_INLINE(void) passf8_ri_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, float fsign) {
-  assert(ido == 2);
-  (void)ido;
-  if (fsign < 0) {
-    passf8_loop_ps(l1, cc, ch, -1, PF_RI8);
-  } else {
-    passf8_loop_ps(l1, cc, ch, +1, PF_RI8);
-  }
-}
+CPLX_IDO2_WRAPPER(passf8_ri_ps, passf8_loop_ps, PF_RI8)
 #  if PF_ON
-static NEVER_INLINE(void) passf8_ri_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                          float fsign) {
-  assert(ido == 2);
-  (void)ido;
-  if (fsign < 0) {
-    passf8_loop_ps(l1, cc, ch, -1, PF_ALL | PF_RI8);
-  } else {
-    passf8_loop_ps(l1, cc, ch, +1, PF_ALL | PF_RI8);
-  }
-}
+CPLX_IDO2_WRAPPER(passf8_ri_pf_ps, passf8_loop_ps, PF_ALL | PF_RI8)
 #  endif
 #endif
 
@@ -1392,48 +1339,15 @@ static ALWAYS_INLINE(void) passf6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf
 }
 
 /* fsign as a constant, as in passf8_ps */
-static NEVER_INLINE(void) passf6_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, float fsign) {
-  assert(ido == 2);
-  (void)ido;
-  if (fsign < 0) {
-    passf6_loop_ps(l1, cc, ch, -1, 0);
-  } else {
-    passf6_loop_ps(l1, cc, ch, +1, 0);
-  }
-} /* passf6 */
+CPLX_IDO2_WRAPPER(passf6_ps, passf6_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) passf6_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, float fsign) {
-  assert(ido == 2);
-  (void)ido;
-  if (fsign < 0) {
-    passf6_loop_ps(l1, cc, ch, -1, 1);
-  } else {
-    passf6_loop_ps(l1, cc, ch, +1, 1);
-  }
-}
+CPLX_IDO2_WRAPPER(passf6_pf_ps, passf6_loop_ps, 1)
 #endif
 #if PF_WIDE
 /* the [re | im] kernel (PF_RI6), with and without the prefetches */
-static NEVER_INLINE(void) passf6_ri_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, float fsign) {
-  assert(ido == 2);
-  (void)ido;
-  if (fsign < 0) {
-    passf6_loop_ps(l1, cc, ch, -1, PF_RI6);
-  } else {
-    passf6_loop_ps(l1, cc, ch, +1, PF_RI6);
-  }
-}
+CPLX_IDO2_WRAPPER(passf6_ri_ps, passf6_loop_ps, PF_RI6)
 #  if PF_ON
-static NEVER_INLINE(void) passf6_ri_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                          float fsign) {
-  assert(ido == 2);
-  (void)ido;
-  if (fsign < 0) {
-    passf6_loop_ps(l1, cc, ch, -1, PF_ALL | PF_RI6);
-  } else {
-    passf6_loop_ps(l1, cc, ch, +1, PF_ALL | PF_RI6);
-  }
-}
+CPLX_IDO2_WRAPPER(passf6_ri_pf_ps, passf6_loop_ps, PF_ALL | PF_RI6)
 #  endif
 #endif
 
@@ -1625,13 +1539,9 @@ static ALWAYS_INLINE(void) radf2_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   }
 }
 
-static NEVER_INLINE(void) radf2_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float *wa1) {
-  radf2_loop_ps(ido, l1, cc, ch, wa1, 0);
-} /* radf2 */
+REAL2_WRAPPER(radf2_ps, radf2_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radf2_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float *wa1) {
-  radf2_loop_ps(ido, l1, cc, ch, wa1, 1);
-}
+REAL2_WRAPPER(radf2_pf_ps, radf2_loop_ps, 1)
 #endif
 
 
@@ -1671,13 +1581,9 @@ static ALWAYS_INLINE(void) radb2_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   }
 }
 
-static NEVER_INLINE(void) radb2_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float *wa1) {
-  radb2_loop_ps(ido, l1, cc, ch, wa1, 0);
-} /* radb2 */
+REAL2_WRAPPER(radb2_ps, radb2_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radb2_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float *wa1) {
-  radb2_loop_ps(ido, l1, cc, ch, wa1, 1);
-}
+REAL2_WRAPPER(radb2_pf_ps, radb2_loop_ps, 1)
 #endif
 
 /* the real radix-3 forward butterfly of radf3_rows_ps and of the ido == 3
@@ -1798,15 +1704,9 @@ static ALWAYS_INLINE(void) radf3_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   }
 }
 
-static NEVER_INLINE(void) radf3_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                     const float *wa1, const float *wa2) {
-  radf3_loop_ps(ido, l1, cc, ch, wa1, wa2, 0);
-} /* radf3 */
+REAL3_WRAPPER(radf3_ps, radf3_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radf3_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                     const float *wa1, const float *wa2) {
-  radf3_loop_ps(ido, l1, cc, ch, wa1, wa2, 1);
-}
+REAL3_WRAPPER(radf3_pf_ps, radf3_loop_ps, 1)
 #endif
 
 /* the real radix-3 backward butterfly of radb3_rows_ps and of the ido == 3
@@ -1913,15 +1813,9 @@ static ALWAYS_INLINE(void) radb3_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   }
 }
 
-static NEVER_INLINE(void) radb3_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf *RESTRICT ch,
-                     const float *wa1, const float *wa2) {
-  radb3_loop_ps(ido, l1, cc, ch, wa1, wa2, 0);
-} /* radb3 */
+REAL3_WRAPPER(radb3_ps, radb3_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radb3_pf_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf *RESTRICT ch,
-                     const float *wa1, const float *wa2) {
-  radb3_loop_ps(ido, l1, cc, ch, wa1, wa2, 1);
-}
+REAL3_WRAPPER(radb3_pf_ps, radb3_loop_ps, 1)
 #endif
 
 /*
@@ -2546,39 +2440,21 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   }
 }
 
-static NEVER_INLINE(void) radf4_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
-                                   const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
-  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, 0);
-} /* radf4 */
+REAL4_WRAPPER(radf4_ps, radf4_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radf4_pf_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
-                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
-  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
-}
+REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL)
 #endif
 #if LN_ON
-static NEVER_INLINE(void) radf4_ln_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
-                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
-  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_LINES);
-}
+REAL4_WRAPPER(radf4_ln_ps, radf4_loop_ps, PF_LINES)
 #endif
 #if PF_ON && LN_ON
-static NEVER_INLINE(void) radf4_pfln_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
-                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
-  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
-}
+REAL4_WRAPPER(radf4_pfln_ps, radf4_loop_ps, PF_ALL | PF_LINES)
 #endif
 #if PF_WIDE && PFFFT_WIDE_REAL_ROWS
 /* the row kernels (PF_ROWS), with and without the prefetches */
-static NEVER_INLINE(void) radf4_rw_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
-                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
-  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ROWS);
-}
+REAL4_WRAPPER(radf4_rw_ps, radf4_loop_ps, PF_ROWS)
 #  if PF_ON
-static NEVER_INLINE(void) radf4_pfrw_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
-                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3) {
-  radf4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_ROWS);
-}
+REAL4_WRAPPER(radf4_pfrw_ps, radf4_loop_ps, PF_ALL | PF_ROWS)
 #  endif
 #endif
 
@@ -2647,39 +2523,21 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   }
 }
 
-static NEVER_INLINE(void) radb4_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                   const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
-  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, 0);
-} /* radb4 */
+REAL4_WRAPPER(radb4_ps, radb4_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radb4_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
-  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
-}
+REAL4_WRAPPER(radb4_pf_ps, radb4_loop_ps, PF_ALL)
 #endif
 #if LN_ON
-static NEVER_INLINE(void) radb4_ln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
-  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_LINES);
-}
+REAL4_WRAPPER(radb4_ln_ps, radb4_loop_ps, PF_LINES)
 #endif
 #if PF_ON && LN_ON
-static NEVER_INLINE(void) radb4_pfln_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
-  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_LINES);
-}
+REAL4_WRAPPER(radb4_pfln_ps, radb4_loop_ps, PF_ALL | PF_LINES)
 #endif
 #if PF_WIDE && PFFFT_WIDE_REAL_ROWS
 /* the row kernels (PF_ROWS), with and without the prefetches */
-static NEVER_INLINE(void) radb4_rw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                      const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
-  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ROWS);
-}
+REAL4_WRAPPER(radb4_rw_ps, radb4_loop_ps, PF_ROWS)
 #  if PF_ON
-static NEVER_INLINE(void) radb4_pfrw_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                        const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3) {
-  radb4_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL | PF_ROWS);
-}
+REAL4_WRAPPER(radb4_pfrw_ps, radb4_loop_ps, PF_ALL | PF_ROWS)
 #  endif
 #endif
 
@@ -2836,15 +2694,9 @@ static ALWAYS_INLINE(void) radf5_loop_ps(int ido, int l1, const v4sf * RESTRICT 
 #undef ch_ref
 }
 
-static NEVER_INLINE(void) radf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                     const float *wa1, const float *wa2, const float *wa3, const float *wa4) {
-  radf5_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, wa4, 0);
-} /* radf5 */
+REAL5_WRAPPER(radf5_ps, radf5_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radf5_pf_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                     const float *wa1, const float *wa2, const float *wa3, const float *wa4) {
-  radf5_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, wa4, 1);
-}
+REAL5_WRAPPER(radf5_pf_ps, radf5_loop_ps, 1)
 #endif
 
 /* the i-loop of radb5_loop_ps over all k; with even (ido even), each k
@@ -3003,15 +2855,9 @@ static ALWAYS_INLINE(void) radb5_loop_ps(int ido, int l1, const v4sf *RESTRICT c
 #undef ch_ref
 }
 
-static NEVER_INLINE(void) radb5_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf *RESTRICT ch,
-                  const float *wa1, const float *wa2, const float *wa3, const float *wa4) {
-  radb5_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, wa4, 0);
-} /* radb5 */
+REAL5_WRAPPER(radb5_ps, radb5_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radb5_pf_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf *RESTRICT ch,
-                  const float *wa1, const float *wa2, const float *wa3, const float *wa4) {
-  radb5_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, wa4, 1);
-}
+REAL5_WRAPPER(radb5_pf_ps, radb5_loop_ps, 1)
 #endif
 
 /*
@@ -3092,13 +2938,9 @@ static ALWAYS_INLINE(void) radb8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf 
     cc += 8; ch += 1;
   }
 }
-static NEVER_INLINE(void) radb8_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) {
-  radb8_loop_ps(l1, cc, ch, 0);
-}
+REAL_IDO1_WRAPPER(radb8_ps, radb8_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radb8_pf_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) {
-  radb8_loop_ps(l1, cc, ch, 1);
-}
+REAL_IDO1_WRAPPER(radb8_pf_ps, radb8_loop_ps, 1)
 #endif
 
 /*
@@ -3168,13 +3010,9 @@ static ALWAYS_INLINE(void) radb6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf 
     cc += 6; ch += 1;
   }
 }
-static NEVER_INLINE(void) radb6_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) {
-  radb6_loop_ps(l1, cc, ch, 0);
-}
+REAL_IDO1_WRAPPER(radb6_ps, radb6_loop_ps, 0)
 #if PF_ON
-static NEVER_INLINE(void) radb6_pf_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) {
-  radb6_loop_ps(l1, cc, ch, 1);
-}
+REAL_IDO1_WRAPPER(radb6_pf_ps, radb6_loop_ps, 1)
 #endif
 
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
