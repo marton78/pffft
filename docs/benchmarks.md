@@ -1,7 +1,7 @@
 # pffft benchmark results
 
 Measured with [bench_fft](../benchmarks/README.md) in December 2026: pffft
-(commit 2c9eebc) against the FFT libraries it is usually compared with, on
+(commit 38ef728) against the FFT libraries it is usually compared with, on
 nine machines, and against pffft 1.1.0, which is as fast as Julien
 Pommier's original, on six. Every chart has a panel per precision (f32,
 f64) and transform kind (real, complex). The charts per machine cover 44
@@ -23,24 +23,24 @@ is not available there.
 | MediaTek MT6878, Android | 1.27 | 1.68 | - | 2.40 | 5.25 | 2.65 | 2.77 | 2.23 |
 | Arm Neoverse N2, Linux | 1.34 | 1.84 | - | 2.09 | 5.30 | 3.03 | 5.25 | 2.57 |
 | Microsoft Cobalt 100 (Neoverse N2), Windows, clang-cl | - | - | - | 2.67 | 5.05 | 2.83 | - | 2.49 |
-| Intel Xeon 6975P-C, Linux | 0.77 | 1.22 | - | 2.18 | 7.39 | 3.05 | 4.85 | 3.05 |
-| Intel Xeon Platinum 8573C, Windows, clang-cl | 0.94 | 1.73 | - | 3.64 | 6.08 | 2.90 | - | 2.48 |
-| AMD EPYC 9V45, Linux | 0.81 | 1.59 | - | 1.83 | 7.99 | 3.36 | 5.98 | 3.34 |
-| Intel Core i7-8700B, macOS (VM) | 1.08 | 1.72 | 0.93 | 2.68 | 5.84 | 2.91 | 3.69 | 1.93 |
+| Intel Xeon 6975P-C, Linux | 0.77 | 1.22 | - | 2.17 | 7.42 | 3.05 | 4.85 | 3.03 |
+| Intel Xeon Platinum 8573C, Windows, clang-cl | 0.94 | 1.73 | - | 3.64 | 6.07 | 2.93 | - | 2.47 |
+| AMD EPYC 9V45, Linux | 0.81 | 1.58 | - | 1.85 | 8.04 | 3.34 | 5.92 | 3.31 |
+| Intel Core i7-8700B, macOS (VM) | 1.03 | 1.73 | 0.94 | 2.68 | 5.77 | 2.92 | 3.65 | 1.97 |
 
 KISS FFT and Green FFT are measured in single precision only. vDSP, Green
 FFT and Ooura's FFT do only powers of two, and `FFTW_MEASURE` runs only up
 to n = 65536, so their means are over those cases.
 
 - **Portable libraries.** pffft was faster than PocketFFT, KISS FFT,
-  FFTPACK, Green FFT and Ooura's FFT in 4758 of 4760 cases. The exceptions
-  are Ooura's FFT in double precision on the Core i7 (complex n = 262144,
-  7.9%, and real n = 2^20, 1.1%). Ooura's FFT works in place, so out of
-  cache it moves less data than pffft's ordered transform out of place. On the M2, the
+  FFTPACK, Green FFT and Ooura's FFT in 4759 of 4760 cases. The exception
+  is PocketFFT in single precision on the EPYC 9V45 (complex n = 10^6,
+  0.6%). Ooura's FFT comes closest out of cache: it works in place, so it
+  moves less data than pffft's ordered transform out of place. On the M2, the
   iPhone, the Neoverse N2 and the Cobalt 100, pffft was 1.4 to 2.1 times as
   fast as Ooura's FFT in double precision from 2^18 to 2^20, on the
-  MediaTek phone 1.11 to 1.42 times, on the EPYC 9V45 1.24 to 2.32 times,
-  on the Xeons 1.09 to 1.48 times and on the Core i7 0.93 to 1.17 times.
+  MediaTek phone 1.11 to 1.42 times, on the EPYC 9V45 1.25 to 2.33 times,
+  on the Xeons 1.07 to 1.46 times and on the Core i7 1.01 to 1.22 times.
 - **FFTW** plans a transform in one of several modes; two are measured here.
   `FFTW_ESTIMATE` plans at once, as pffft and the other libraries do.
   `FFTW_MEASURE` times candidate algorithms on the machine and keeps the
@@ -51,7 +51,7 @@ to n = 65536, so their means are over those cases.
     machine (geometric means from 1.45 on the Xeon 6975P-C to 1.96 on the
     Neoverse N2), faster than `FFTW_MEASURE` on every arm64 machine (1.18
     on the M2, 1.27 on the iPhone, 1.45 on the MediaTek phone and 1.53 on
-    the Neoverse N2), on the Core i7 (1.24) and on the Xeon Platinum 8573C
+    the Neoverse N2), on the Core i7 (1.20) and on the Xeon Platinum 8573C
     (1.08), and as fast on the EPYC 9V45 (1.00).
   - *Complex transforms.* pffft was faster than `FFTW_ESTIMATE` everywhere
     but on the Xeon 6975P-C, where both were as fast (1.30 to 1.73; 1.02
@@ -59,10 +59,11 @@ to n = 65536, so their means are over those cases.
     faster on Apple's chips (pffft 0.93 and 0.97) and slower on the MediaTek
     phone (1.11) and the Neoverse N2 (1.17).
   - *x86.* `FFTW_MEASURE` was faster on the x86 servers (pffft 0.77 to
-    0.94 over all its cases; on the Core i7 1.08), above all in complex
+    0.94 over all its cases; on the Core i7 1.03), above all in complex
     transforms (0.63 to 0.81 on the servers). FFTW has AVX2 and AVX-512
     code. pffft keeps four lanes per vector in single precision: with AVX2
-    and FMA it runs radix-4 passes of arrays up to 32 KiB (the real ones
+    and FMA it runs radix-4 passes of arrays up to 32 KiB (256 KiB built
+    with MSVC; the real ones
     not with GCC, and on AMD Zen 3 and Intel's Ice Lake server cores, or
     with MSVC on any Zen, only from 4 KiB) and its last complex passes on
     two vectors per 256-bit register, the other passes on 128-bit vectors
@@ -71,7 +72,7 @@ to n = 65536, so their means are over those cases.
     to 4096 on the servers, more than the 256-bit passes gained there: the
     vector width is not the whole gap.
 - **vDSP**, Apple's FFT, was faster in single precision (pffft 0.65 to
-  0.88 per kind), but for real transforms on the iPhone, where both were
+  0.90 per kind), but for real transforms on the iPhone, where both were
   as fast (1.02). On Apple's chips it hands single-precision FFTs to the AMX matrix unit, a coprocessor that
   the cores of a cluster share: one thread at a time benefits, while
   pffft's NEON code runs on every core. While AMX works, the chip can lower
@@ -82,8 +83,8 @@ to n = 65536, so their means are over those cases.
   [How it was measured](#how-it-was-measured)). In double precision, where
   vDSP lowered the clock hardly more than the other libraries, pffft was faster
   on Apple's chips (geometric means 1.25 to 1.64 per kind); on the Intel
-  Mac it was faster in real transforms (1.14) and slower in complex ones
-  (0.91).
+  Mac it was faster in real transforms (1.15) and slower in complex ones
+  (0.90).
 
 ## Performance improvements since Pommier's pffft
 
@@ -112,7 +113,7 @@ setup is made, instead of at every transform, no stack allocation in a
 transform given a work array, and, on x86, prefetching of the output of the passes
 out of L1, double-precision AVX code with fewer shuffles and, where the build
 targets AVX2 with FMA on x86-64, single-precision radix-4 passes (of arrays up
-to 32 KiB) and last complex passes at 256 bits (two four-lane vectors per
+to 32 KiB, 256 KiB built with MSVC) and last complex passes at 256 bits (two four-lane vectors per
 register). From which size
 it splits, prefetches and stores whole lines is chosen for the CPU it runs on ("Thresholds
 chosen for the CPU" in the README).
@@ -132,7 +133,7 @@ from 4096 up went from 11.0% to 30.6% on the M2, from 12.8% to 31.2% on
 the iPhone and from 10.5% to 45.2% on the phone, below 4096 from 22.3% to
 41.9%, from 21.9% to 39.2% and from 21.2% to 32.4%.
 
-![pffft 2c9eebc vs 1.1.0 on Intel Xeon 6975P-C, Intel Core i7-8700B and AMD EPYC 7763](benchmarks/pffft-vs-1.1.0-x86.svg)
+![pffft 38ef728 vs 1.1.0 on Intel Xeon 6975P-C, Intel Core i7-8700B and AMD EPYC 7763](benchmarks/pffft-vs-1.1.0-x86.svg)
 
 On x86 the work above for NEON doesn't apply; what does is FMA (where the
 build targets AVX2 or newer), the radix-3 and radix-4 fast paths, the code
@@ -142,18 +143,18 @@ complex transforms, the output prefetching, the whole-line stores (on
 Intel), the pass geometry worked out at setup, no stack allocation with a
 work array, the double-precision AVX code with fewer shuffles and the
 single-precision passes at 256 bits. On the
-Intel machines pffft was faster than 1.1.0 at every length, by 13.2% at
+Intel machines pffft was faster than 1.1.0 at every length, by 14.8% at
 least (double-precision real n = 1024 on the Core i7): below n = 4096 by
-55.7% on the Xeon 6975P-C (Linux, gcc) and 55.4% on the Core i7-8700B
-(macOS, Clang), from 4096 up by 69.9% and 53.4%. The largest gains are out
+55.5% on the Xeon 6975P-C (Linux, gcc) and 55.3% on the Core i7-8700B
+(macOS, Clang), from 4096 up by 68.8% and 52.3%. The largest gains are out
 of cache, where the splitting works, and at the shortest lengths: out of
-cache up to 151% on the Xeon (single-precision real n = 524288) and 119%
+cache up to 148% on the Xeon (single-precision real n = 524288) and 115%
 on the Core i7 (single-precision real n = 2^21), at real n = 32 114% on
-the Xeon (double precision) and 206% on the Core i7 (single precision).
+the Xeon (double precision) and 196% on the Core i7 (single precision).
 
-On the AMD EPYC 7763 (Windows, MSVC) pffft was 44.0% faster than 1.1.0
-below n = 4096 and 31.4% from 4096 up, and faster at every length, by 9.3%
-at least (single-precision real n = 256). pffft identifies the CPU at run
+On the AMD EPYC 7763 (Windows, MSVC) pffft was 44.5% faster than 1.1.0
+below n = 4096 and 33.6% from 4096 up, and faster at every length, by 11.5%
+at least (double-precision real n = 10^6). pffft identifies the CPU at run
 time and gives AMD CPUs different presets than Intel CPUs.
 
 ## Machines
@@ -241,14 +242,16 @@ This runner exposes no cycle counter, so the chart is in measured time.
   built with its SIMD code (NEON, AVX, AVX2, AVX-512 where the CPU has it),
   except on Windows, where its CMake build has AVX2 at most and no NEON
   (hence no FFTW on the Cobalt 100). vDSP is the system's Accelerate.
-- **Versions.** pffft is commit 2c9eebc. The x86 machines measured
-  f332d39. It differs from 2c9eebc in the defaults of the CPU table,
-  which resolve the same on these machines and compilers, in the store
-  order of two loops that none of these machines runs by default, and in
-  where the 256-bit primitives are defined (the same machine code). The
-  other machines measured 1eb2ab9; its library code differs from
-  2c9eebc's only in the x86 single-precision code, the tuning fields of
-  the 256-bit passes and comments. The CSV headers give the default
+- **Versions.** pffft is commit 38ef728. The comparison with 1.1.0 on
+  the EPYC 7763 (MSVC) measured an earlier revision whose machine code
+  differs only in the order of two instructions at the end of two
+  functions; the other x86 machines measured one that builds to the same
+  machine code with their compilers (it differed with MSVC, which no
+  longer gets one prefetch, and with `PFFFT_DISABLE_PREFETCH`). The other
+  machines measured 1eb2ab9; its library code differs from 38ef728's only
+  in the x86 single-precision code, the tuning fields of the 256-bit
+  kernels, comments and the source of three functions that build to the
+  same machine code. The CSV headers give the default
   tuning each machine got (`tuning pffft:`) and what pffft identified the
   CPU as (`pffft_cpu:`).
   1.1.0 is commit c14802c. The phones and the M2 ran the benchmark

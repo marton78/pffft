@@ -428,7 +428,7 @@ static double mflops(const result *r) {
  * first precision that has one (the same in both today), and "tune LABEL:
  * SPEC" per --tune */
 static void write_tunings(FILE *f, const char *prefix, const options *o) {
-  char buf[200], err[256];
+  char buf[512], err[256];
   bench_tuning t;
   /* the CPU as pffft sees it, once: every pffft from this source tree finds
      the same, older revisions nothing */
@@ -582,8 +582,10 @@ static void usage(FILE *f) {
           "                      and VALUE a number of blocks, or never; rows_min,\n"
           "                      rows_min_real, rows_min_complex, rows_max,\n"
           "                      rows_max_real or rows_max_complex (wide_rows_min_*,\n"
-          "                      wide_rows_max_*; never: no limit for rows_max) and\n"
-          "                      VALUE bytes; a\n"
+          "                      wide_rows_max_*; never: no limit for rows_max), ri_min,\n"
+          "                      ri_max (all three), ri4_max, ri6_max or ri8_max\n"
+          "                      (wide_ri_min_complex, wide_ri*_max_complex; never: no\n"
+          "                      limit for the maxima) and VALUE bytes; a\n"
           "                      library without the tuning ignores it. variant=K forces\n"
           "                      the K-th SIMD variant built in (0: the default); the run\n"
           "                      stops before timing if the library cannot run it on\n"

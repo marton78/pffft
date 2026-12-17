@@ -39,7 +39,7 @@ It supports these platforms and SIMD instruction sets:
   with `-mavx`, for double. Fused multiply-add with FMA3, e.g. via
   `-march=haswell` or `/arch:AVX2`. On x86-64 with AVX2 and FMA, float runs
   some passes at 256 bits, two four-lane vectors per register: radix-4
-  passes of arrays up to 32 KiB (a
+  passes of arrays up to 32 KiB (256 KiB built with MSVC; a
   [threshold chosen for the CPU](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows);
   the real ones not with GCC) and the last complex passes, with the same
   results as without them where the build does not contract floating-point
@@ -697,7 +697,11 @@ cmake -DPFFFT_DISABLE_PREFETCH=ON ..
 ```
 
 (`-DPFFFT_DISABLE_PREFETCH` or `/DPFFFT_DISABLE_PREFETCH` without CMake), for
-a build that runs only on CPUs that do not prefetch. It is not faster by
+a build that runs only on CPUs that do not prefetch. One prefetch stays in the
+builds for Zen: the radix-8 [re | im] pass of single precision at 256 bits
+prefetches its output lines for writing where they alias in an 8-way L1 data
+cache, except when built with MSVC, where it cost more than it gained (see [256-bit [re | im] kernels](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows));
+`PFFFT_DISABLE_PREFETCH` leaves that out too. It is not faster by
 itself: the code moves around the code that is left, so single lengths
 change either way (on an AMD EPYC 7763 with MSVC from -9.5% to +14% at
 n = 64 and 96, elsewhere within a few percent).
@@ -777,9 +781,11 @@ the others, on 128-bit vectors. They keep twice the streams of the
 128-bit loops going, which beyond the L1 data cache fills the store buffer:
 without a limit, complex transforms from 6144 to 65536 points lost up to 18%
 against 32 KiB on a Xeon 6975P-C, a Xeon Platinum 8573C and a Core i7-8700B
-with gcc, clang and clang-cl. MSVC's own 128-bit loops are slower, and its
-row kernels gained 3 to 20% there too; as that was not measured further,
-every CPU and compiler takes them up to 32 KiB. Built with gcc, real
+with gcc, clang and clang-cl, so those compilers take them up to 32 KiB.
+MSVC's own 128-bit loops are slower, and its row kernels gain up to 256 KiB:
+against 32 KiB, complex transforms of 48 to 256 KiB 5 to 19% faster on a Xeon
+Platinum 8573C and the EPYCs 7763, 9V74 and 9V45, real ones 2 to 9% on the
+EPYCs; from 512 KiB on they lost up to 16%. Built with gcc, real
 transforms never take them: gcc's code for them lost on Intel and AMD alike
 (up to 12% on an EPYC 7763). AMD Zen 3, Intel's Ice Lake server cores, and
 every Zen with MSVC, take them for real transforms only from 4 KiB (1024
@@ -792,6 +798,16 @@ CPUs that execute 256-bit operations as two 128-bit halves (AMD Zen 1 and
 Zen+, Hygon, Intel's E-core-only Xeons and Alder Lake-N) do not take them at
 all: none of them was measured, and llvm-mca's Zen 1 model puts the row
 loops at more cycles than the 128-bit ones.
+
+**256-bit [re | im] kernels.** In the same builds, the last pass of a complex
+transform (radix 4, 6 or 8, without twiddles) holds each element as
+[re | im] in a 256-bit register, with the same results, in arrays from
+`wide_ri_min_complex` bytes up to `wide_ri4_max_complex`,
+`wide_ri6_max_complex` or `wide_ri8_max_complex`, by the radix of that pass.
+They start at 640 bytes (complex N = 80): in arrays of 512 bytes and less,
+their 256-bit loads read what the pass before wrote with 128-bit stores, and
+store forwarding fails (complex N = 32 was 16% slower on a Xeon 6975P-C).
+They have no upper limit.
 
 ```
 cmake -DPFFFT_DISABLE_WIDE=ON ..
@@ -927,12 +943,12 @@ The `bench_*` tests are excluded because they allocate about 1 GiB.
 pffft is faster than most FFT libraries: on nine machines, from phones to
 servers, arm64 and x86, it beat PocketFFT, KISS FFT, FFTPACK, Green FFT and
 Ooura's FFT at nearly every length. Only FFTW and Apple's vDSP are often
-faster; Ooura's FFT is at two double-precision lengths (2^18 and 2^20) on
-an Intel Core i7.
+faster; PocketFFT is at one single-precision length on an AMD EPYC 9V45,
+by 0.6%.
 Thanks to performance fixes, pffft is now on average 39 to 42% faster than
 Julien Pommier's original below n = 4096 on Apple's arm64 chips, and 34 to
 38% faster at larger n (up to 2^22); on x86 with Intel CPUs, 55 to 56% and
-53 to 70%.
+52 to 69%.
 [docs/benchmarks.md](docs/benchmarks.md) has the details.
 
 `bench_fft` measures pffft against other FFT libraries (FFTPACK, FFTW,
