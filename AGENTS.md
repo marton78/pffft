@@ -101,6 +101,10 @@ runners for most changes. Which check a change needs:
   The phones run the same NEON code with the same compiler: not needed.
 - **Twiddles or anything in the setup:** the full run in both precisions;
   they affect every length.
+- **The eight-lane code** (x86-64, complex): the full run with `--no-split`
+  and `--xform cplx`, as the split library runs four lanes, plus
+  `--bits --tune B=eight=0` for the four-lane code; under Rosetta for AVX2,
+  on an AVX-512 runner for double (docs/accuracy.md, "Eight lanes").
 
 Judge the forward and backward errors only. The round trip is shown, not
 judged: the backward pass uses the forward pass's twiddles conjugated, so
@@ -153,8 +157,9 @@ with gcc).
   2^k) once hid losses of 5 to 15% at mixed-radix lengths. Say in the table's
   comment which machines a row rests on, with the numbers.
 - **Bits:** the split and prefetch thresholds choose between ways that give
-  the same results (`accuracy.py master . --bits`); `radix6_max` changes the
-  arithmetic, so a change to it needs the full accuracy run.
+  the same results (`accuracy.py master . --bits`); `radix6_max` and
+  `eight_lanes_max_complex` change the arithmetic, so a change to them needs
+  the full accuracy run (eight lanes: `--no-split`, docs/accuracy.md).
 - **Code layout:** the same code at another address can move a short
   length by 5 to 16% on some machines (EPYC 7763 with either compiler,
   Neoverse N2, Core i7-8700B, EPYC 9V45; under 2% on the Xeons 6975P-C and

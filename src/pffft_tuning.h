@@ -218,9 +218,16 @@ typedef struct tuning_row {
 /* The eight-lane copy of x86-64 (eight_lanes_max_complex; PF_TWIN in
    pffft_priv_impl.h): complex transforms of multiples of 64 points with
    eight floats (AVX2) or doubles (AVX-512) per vector, wherever they are not
-   split. Not on the cores that execute 256-bit operations as two 128-bit
-   halves (the rows of NO_WIDE_ROWS), where its 8x8 transposes take twice
-   the shuffles of two 4x4 ones; none of them was measured. */
+   split. Against eight_lanes_max_complex = 0, at those lengths: single
+   precision +24 to +48% on average per machine (Core i7-8700B to EPYC 9V74),
+   double precision +10 to +37% (EPYC 9V74 to 9V45). In double precision the
+   Xeons 6975P-C and Platinum 8573C lost 2 to 10% at 7 lengths from 32 KiB
+   to 1 MiB, mostly where eight lanes need as many passes as four; one
+   limit serves both precisions, as a lower one for double would also drop
+   its gains there (up to +15% where eight lanes save a pass). Not on the
+   cores that execute 256-bit operations as two 128-bit halves (the rows
+   of NO_WIDE_ROWS), where its 8x8 transposes take twice the shuffles of
+   two 4x4 ones; none of them was measured. */
 #define EIGHT_LANES NEVER
 #define NO_EIGHT_LANES BYTES(0)
 
