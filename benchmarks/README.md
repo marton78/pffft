@@ -119,6 +119,9 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   result depends on how much data stays in cache, it moves between them.
   `--no-work` times every revision without a work array too
   (`pffft-nw@LABEL`): the transform then makes its own, on the stack.
+  `--workload unordered` times `pffft_transform()` instead
+  (`pffft-un@LABEL`), `--workload convolve` one block of a fast
+  convolution (`pffft-cv@LABEL`: forward, `pffft_zconvolve()`, backward).
 - **layout.py** shows where the code of a library lies: its functions'
   addresses, `loops LIB`: where the loops start (modulo 64 and 32), and
   `diff A B`: which functions two libraries have different code in, with

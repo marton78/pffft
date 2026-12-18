@@ -131,7 +131,7 @@ struct bench_engine {
   const struct bench_tune *tune;
 };
 
-#define BENCH_MAX_ENGINES 64
+#define BENCH_MAX_ENGINES 128
 
 /* The engines compiled into this program, for one precision. Appends at most
  * `max` entries to list and returns how many. Which of the two functions

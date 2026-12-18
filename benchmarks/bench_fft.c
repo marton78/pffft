@@ -52,7 +52,7 @@ typedef struct options {
   const char *events; /* --events, NULL: none */
   int show; /* SHOW_*, or -1: cycles if counted, else ns */
   struct {
-    char label[41]; /* "pffft-ip@" (or -nw@) and the label fit a bench_engine name */
+    char label[41]; /* "pffft-ip@" (or -nw@, -un@, -cv@) and the label fit a bench_engine name */
     const char *path;
   } lib[MAX_LIBS];
   int nlibs;
@@ -566,8 +566,10 @@ static void usage(FILE *f) {
           "  --engines LIST      engine names (default: all built-in engines but pffft-ip\n"
           "                      and pffft-un; if --lib is given, only the --lib engines)\n"
           "  --lib LABEL=PATH    add the engine pffft@LABEL from a pffft shared library,\n"
-          "                      and pffft-ip@LABEL, the same in place, and\n"
-          "                      pffft-nw@LABEL, without a work array (only if named)\n"
+          "                      and pffft-ip@LABEL, the same in place,\n"
+          "                      pffft-nw@LABEL, without a work array, pffft-un@LABEL,\n"
+          "                      unordered, and pffft-cv@LABEL, forward, zconvolve and\n"
+          "                      backward (these four only if named)\n"
           "                      (repeatable; the same PATH may be given under several\n"
           "                      labels, e.g. with a --tune each)\n"
           "  --tune LABEL=SPEC   setups of pffft@LABEL (LABEL pffft: the built-in pffft\n"
