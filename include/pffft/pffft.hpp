@@ -335,6 +335,12 @@ public:
    * either use forward(), or call reorderSpectrum() after calling
    * forwardToInternalLayout(), and before the backward fft
    *
+   * The internal layout depends on the build, the CPU and the tuning (x86-64
+   * runs some complex transforms with eight lanes, in another order than
+   * with four): give it only to this Fft, or to one of the same length and
+   * type made with the same tuning. Store, send or compare the canonical
+   * order.
+   *
    * return is just the given output parameter 'spectrum_internal_layout'.
    */
   AlignedVector<Scalar> & forwardToInternalLayout(

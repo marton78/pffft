@@ -82,8 +82,9 @@ static int SV_FN(const char *prec, int expect_count, const char *expect_default)
   }
   SV(destroy_setup)(s);
   SV(default_tuning)(&t, sizeof t);
-  /* every variant computes the same layout: a spectrum of one goes back
-     with another, and the spectra agree to rounding */
+  /* every variant computes the same ordered spectra: one of one variant goes
+     back with another, and they agree to rounding (unordered ones need not:
+     their layout is the setup's own) */
   for (i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); i++) {
     int cplx;
     for (cplx = 0; cplx < 2; cplx++) {
@@ -100,12 +101,12 @@ static int SV_FN(const char *prec, int expect_count, const char *expect_default)
         t.variant = run[a];
         st[a] = SV(new_setup_tuned)(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL, &t);
         y[a] = (SV_SCALAR *)SV(aligned_malloc)(len * sizeof(SV_SCALAR));
-        SV(transform)(st[a], x, y[a], w, PFFFT_FORWARD);
+        SV(transform_ordered)(st[a], x, y[a], w, PFFFT_FORWARD);
       }
       for (a = 0; a < nrun; a++) {
         for (b = 0; b < nrun; b++) {
           double err = 0, ref = 0;
-          SV(transform)(st[b], y[a], z, w, PFFFT_BACKWARD);
+          SV(transform_ordered)(st[b], y[a], z, w, PFFFT_BACKWARD);
           for (j = 0; j < len; j++) {
             double d = z[j] - (double)N * x[j];
             err += d * d;

@@ -670,6 +670,7 @@ jobs:
         if ! echo "$OPTS" | grep -q "BUILD_SHARED_LIBS=ON"; then
           grep -qE "check_avx_moves_x86_64_v3_f64 \.+ +Passed" ctest.log || { echo "::error::the move check (double) did not pass"; exit 1; }
           grep -qE "check_avx_moves_x86_64_v3_f32 \.+ +Passed" ctest.log || { echo "::error::the move check (float) did not pass"; exit 1; }
+          grep -qE "check_avx_moves_x86_64_v3_f32_eight \.+ +Passed" ctest.log || { echo "::error::the move check (float, eight lanes) did not pass"; exit 1; }
           grep -qE "check_pfdsp_variant_comdat \.+ +Passed" ctest.log || { echo "::error::the COMDAT check did not pass"; exit 1; }
         fi
         build/tests/test_simd_variants --expect-count=$COUNT --expect-default-f32=$DEF32 --expect-default-f64=$DEF64
@@ -740,6 +741,7 @@ jobs:
         grep -qE "test_pffft_align16 \.+ +Passed" ctest.log || { echo "::error::test_pffft_align16 did not pass"; exit 1; }
         grep -qE "check_avx_moves_x86_64_v3_f64 \.+ +Passed" ctest.log || { echo "::error::the move check (double) did not pass"; exit 1; }
         grep -qE "check_avx_moves_x86_64_v3_f32 \.+ +Passed" ctest.log || { echo "::error::the move check (float) did not pass"; exit 1; }
+        grep -qE "check_avx_moves_x86_64_v3_f32_eight \.+ +Passed" ctest.log || { echo "::error::the move check (float, eight lanes) did not pass"; exit 1; }
         grep -qE "check_pfdsp_variant_comdat \.+ +Passed" ctest.log || { echo "::error::the COMDAT check did not pass"; exit 1; }
         build/tests/$BUILD_TYPE/test_simd_variants.exe --expect-count=2 --expect-default-f32=SSE1/x86_64_v3 --expect-default-f64=AVX/x86_64_v3
         build/tests/$BUILD_TYPE/test_pfdsp.exe --expect-count=2 --expect-default=x86-64-v3

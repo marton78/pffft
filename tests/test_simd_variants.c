@@ -2,8 +2,10 @@
    default one (pffft_default_variant(), pffft_simd_arch() its backend,
    pffft_default_tuning(), new_setup()), the
    ones this CPU runs (each runs as forced), and that they compute the same
-   layout: a spectrum of one variant transforms back with any other, and the
-   spectra agree to rounding.
+   ordered spectra: an ordered spectrum of one variant transforms back with
+   any other, and the spectra agree to rounding. Unordered spectra may have
+   another layout in each variant (pffft_transform()); test_pffft checks
+   them within each.
 
      test_simd_variants [--expect-count=N] [--expect-count-f32=N] [--expect-count-f64=N]
                         [--expect-default-f32=NAME] [--expect-default-f64=NAME]

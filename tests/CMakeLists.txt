@@ -226,7 +226,7 @@ target_link_libraries(test_pffft_align16 PFFFT ${ASANLIB} ${MATHLIB})
 add_test(NAME test_pffft_align16 COMMAND test_pffft_align16)
 set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 
-# the variants of an x86-64 build that dispatches at run time (all AVX:
+# the variants of an x86-64 build that dispatches at run time, and their eight-lane copies (all AVX:
 # x86-64-v3 and up; single precision runs passes at 256 bits there unless
 # PFFFT_DISABLE_WIDE is defined): no aligned 32-byte moves on memory
 # (check_avx_moves.cmake), in the static library; optimised builds only
@@ -249,6 +249,16 @@ endforeach()
 if (NOT PFFFT_DISABLE_WIDE AND NOT "${_pffft_c_flags};${_pffft_defs};${_pffft_dir_defs}" MATCHES "PFFFT_DISABLE_WIDE")
   foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F32)
     list(APPEND _avx_moves_members ${_id}_f32)
+  endforeach()
+  # the eight-lane copies of the variants that have one (which
+  # PFFFT_DISABLE_WIDE leaves empty)
+  foreach (_p f32 f64)
+    string(TOUPPER "${_p}" _P)
+    foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
+      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.c")
+        list(APPEND _avx_moves_members ${_id}_${_p}_eight)
+      endif()
+    endforeach()
   endforeach()
 endif()
 if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND NOT BUILD_SHARED_LIBS
