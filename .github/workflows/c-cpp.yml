@@ -599,10 +599,10 @@ jobs:
 
   # Linux and macOS, natively
   # Runtime SIMD dispatch on x86-64 (cmake/simd_dispatch.cmake): one library
-  # with the compiler's baseline and x86-64-v3. Every runner has AVX2, so every
-  # variant runs and no test may be skipped, and x86-64-v3 must be the default.
-  # "gcc v4" adds a variant of its own, x86-64-v4: it runs where the runner
-  # has AVX-512 (and is then the default), and is skipped elsewhere.
+  # with the compiler's baseline, x86-64-v3, and for double x86-64-v4. Every
+  # runner has AVX2, so x86-64-v3 runs; x86-64-v4 runs where the runner has
+  # AVX-512 and VBMI2 (and is then the default of double), and its tests are
+  # skipped elsewhere. "gcc v4" gives x86-64-v4 float too.
   build_x86_dispatch:
     name: x86-64 dispatch (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -635,27 +635,28 @@ jobs:
           echo "::notice::$CC targets AVX2 by default: built with -march=x86-64"
           BASE="-march=x86-64 -mtune=generic"
         fi
-        if [ "$V4" = true ]; then  # the table with x86_64_v4 too
-          sed -E 's/^# (pffft_variant\(x86_64_v4)/\1/' src/variants/x86_64.cmake > v4.cmake
+        if [ "$V4" = true ]; then  # the table with x86_64_v4 for float too
+          sed -E 's/^(pffft_variant\(x86_64_v4 +)f64 /\1f32,f64/' src/variants/x86_64.cmake > v4.cmake
+          cmp -s v4.cmake src/variants/x86_64.cmake && { echo "::error::the table was not edited"; exit 1; }
           OPTS="$OPTS -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=v4.cmake"
         fi
         # OPTS is split into words on purpose
         # shellcheck disable=SC2086
         cmake -S . -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $OPTS \
           "-DCMAKE_C_FLAGS=$BASE" "-DCMAKE_CXX_FLAGS=$BASE" | tee configure.log
-        # the variants, and the ones this runner must skip (exit 77): a v4
-        # variant where the CPU lacks AVX-512
-        EXPECT="float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3"
-        COUNT=2 DEF32=SSE1/x86_64_v3 DEF64=AVX/x86_64_v3 SKIP="^$"
+        # the variants, and the ones this runner must skip (exit 77): those
+        # of x86_64_v4 where the CPU lacks AVX-512 or VBMI2
+        . .github/scripts/x86-v4.sh
+        x86_v4_expect AVX/x86_64_v3
+        EXPECT="float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3 + x86_64_v4"
+        COUNTS=(--expect-count-f32=2 --expect-count-f64=3) DEF32=(--expect-default-f32=SSE1/x86_64_v3)
         if [ "$V4" = true ]; then
           EXPECT="float: SSE1 + x86_64_v3 + x86_64_v4, double: SSE2 + x86_64_v3 + x86_64_v4"
-          COUNT=3
-          if grep -qw avx512vl /proc/cpuinfo && grep -qw avx512bw /proc/cpuinfo && grep -qw avx512dq /proc/cpuinfo; then
-            DEF32=SSE1/x86_64_v4 DEF64=AVX/x86_64_v4
-          else
-            echo "::notice::this runner has no AVX-512: the v4 variant's tests are skipped"
-            SKIP="_variant3 "
-          fi
+          COUNTS=(--expect-count=3)
+          case $V4RUNS in
+            yes) DEF32=(--expect-default-f32=SSE1/x86_64_v4) ;;
+            unknown) DEF32=() ;;
+          esac
         fi
         grep -qF "Runtime SIMD dispatch for PFFFT: $EXPECT" configure.log \
           || { echo "::error::the build does not dispatch as expected"; exit 1; }
@@ -671,9 +672,11 @@ jobs:
           grep -qE "check_avx_moves_x86_64_v3_f64 \.+ +Passed" ctest.log || { echo "::error::the move check (double) did not pass"; exit 1; }
           grep -qE "check_avx_moves_x86_64_v3_f32 \.+ +Passed" ctest.log || { echo "::error::the move check (float) did not pass"; exit 1; }
           grep -qE "check_avx_moves_x86_64_v3_f32_eight \.+ +Passed" ctest.log || { echo "::error::the move check (float, eight lanes) did not pass"; exit 1; }
+          grep -qE "check_avx_moves_x86_64_v4_f64 \.+ +Passed" ctest.log || { echo "::error::the move check (double, x86_64_v4) did not pass"; exit 1; }
+          grep -qE "check_avx_moves_x86_64_v4_f64_eight \.+ +Passed" ctest.log || { echo "::error::the move check (double, eight lanes) did not pass"; exit 1; }
           grep -qE "check_pfdsp_variant_comdat \.+ +Passed" ctest.log || { echo "::error::the COMDAT check did not pass"; exit 1; }
         fi
-        build/tests/test_simd_variants --expect-count=$COUNT --expect-default-f32=$DEF32 --expect-default-f64=$DEF64
+        build/tests/test_simd_variants "${COUNTS[@]}" "${DEF32[@]}" "${DEF64[@]}"
         build/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3
     - name: the 256-bit kernels give the bits of the 128-bit loops
       if: matrix.v4 == false && !contains(matrix.opts, 'BUILD_SHARED_LIBS=ON')
@@ -729,21 +732,27 @@ jobs:
         # shellcheck disable=SC2086
         cmake -S . -B build -G "Visual Studio 18 2026" -A x64 $TOOLSET -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
           $NO_BENCH_FFTS | tee configure.log
-        grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3" configure.log \
+        grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3 + x86_64_v4" configure.log \
           || { echo "::error::the build does not dispatch"; exit 1; }
         grep -qF "Runtime SIMD dispatch for PFDSP: x86-64 + x86-64-v3 (mixer, carrier" configure.log \
           || { echo "::error::pfdsp does not dispatch"; exit 1; }
         cmake --build build --config $BUILD_TYPE 2>&1 | tee build.log
         if grep -q "beyond its requirements" build.log; then echo "::error::a variant's flags enable more than it requires"; exit 1; fi
         ctest --test-dir build -C $BUILD_TYPE --output-on-failure | tee ctest.log
-        if grep -qE "\(Skipped\)|Not Run" ctest.log; then echo "::error::tests skipped on a CPU with AVX2"; exit 1; fi
+        # every test runs but those of x86_64_v4 where the CPU lacks AVX-512 or VBMI2
+        . .github/scripts/x86-v4.sh
+        x86_v4_expect AVX/x86_64_v3
+        if grep -E "\(Skipped\)|Not Run" ctest.log | grep -vE "$SKIP"; then echo "::error::tests skipped that this CPU runs"; exit 1; fi
         grep -q "100% tests passed" ctest.log || { echo "::error::tests failed"; exit 1; }
         grep -qE "test_pffft_align16 \.+ +Passed" ctest.log || { echo "::error::test_pffft_align16 did not pass"; exit 1; }
         grep -qE "check_avx_moves_x86_64_v3_f64 \.+ +Passed" ctest.log || { echo "::error::the move check (double) did not pass"; exit 1; }
         grep -qE "check_avx_moves_x86_64_v3_f32 \.+ +Passed" ctest.log || { echo "::error::the move check (float) did not pass"; exit 1; }
         grep -qE "check_avx_moves_x86_64_v3_f32_eight \.+ +Passed" ctest.log || { echo "::error::the move check (float, eight lanes) did not pass"; exit 1; }
+        grep -qE "check_avx_moves_x86_64_v4_f64 \.+ +Passed" ctest.log || { echo "::error::the move check (double, x86_64_v4) did not pass"; exit 1; }
+        grep -qE "check_avx_moves_x86_64_v4_f64_eight \.+ +Passed" ctest.log || { echo "::error::the move check (double, eight lanes) did not pass"; exit 1; }
         grep -qE "check_pfdsp_variant_comdat \.+ +Passed" ctest.log || { echo "::error::the COMDAT check did not pass"; exit 1; }
-        build/tests/$BUILD_TYPE/test_simd_variants.exe --expect-count=2 --expect-default-f32=SSE1/x86_64_v3 --expect-default-f64=AVX/x86_64_v3
+        build/tests/$BUILD_TYPE/test_simd_variants.exe --expect-count-f32=2 --expect-count-f64=3 \
+          --expect-default-f32=SSE1/x86_64_v3 "${DEF64[@]}"
         build/tests/$BUILD_TYPE/test_pfdsp.exe --expect-count=2 --expect-default=x86-64-v3
     - name: the 256-bit kernels give the bits of the 128-bit loops
       run: |
@@ -763,14 +772,14 @@ jobs:
         test "$(cat rows_OFF.txt)" -gt 0 || { echo "::error::the build with the 256-bit kernels has none"; exit 1; }
         test "$(cat rows_ON.txt)" -eq 0 || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
         diff hash_OFF.txt hash_ON.txt || { echo "::error::the 256-bit kernels changed the bits"; exit 1; }
-    - name: x86_64_v4 built (its flags with this compiler; the runner has no AVX-512), x86_64_v3's requirements spelled with |
+    - name: x86_64_v4 for float too, x86_64_v3's requirements spelled with |
       run: |
-        # the table with x86_64_v4 too, and x86_64_v3's requirements as single
-        # features joined with |: the definition must reach cl intact
-        sed -E -e 's/^# (pffft_variant\(x86_64_v4)/\1/' \
+        # the table with x86_64_v4 for float too, and x86_64_v3's requirements
+        # as single features joined with |: the definition must reach cl intact
+        sed -E -e 's/^(pffft_variant\(x86_64_v4 +)f64 /\1f32,f64/' \
           -e 's/^(pffft_variant\(x86_64_v3 +f32,f64 +)PF_X86_V3/\1"PF_X86_V2 | PF_X86_AVX | PF_X86_AVX2 | PF_X86_FMA | PF_X86_BMI1 | PF_X86_BMI2 | PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE"/' \
           src/variants/x86_64.cmake > v4.cmake
-        grep -q '"PF_X86_V2 |' v4.cmake || { echo "::error::the table was not edited"; exit 1; }
+        grep -q '"PF_X86_V2 |' v4.cmake && grep -qE "x86_64_v4 +f32,f64" v4.cmake || { echo "::error::the table was not edited"; exit 1; }
         # TOOLSET is split into words on purpose
         # shellcheck disable=SC2086
         cmake -S . -B build_v4 -G "Visual Studio 18 2026" -A x64 $TOOLSET -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
@@ -813,8 +822,8 @@ jobs:
         QEMU=qemu-x86_64
         check() {  # <qemu CPU model> <variant expected for float> <for double> <for pfdsp>
           echo "::group::-cpu $1"
-          on_cpu "$1" "-cpu $1: wrong variant" build/tests/test_simd_variants --expect-count=2 \
-            --expect-default-f32="$2" --expect-default-f64="$3"
+          on_cpu "$1" "-cpu $1: wrong variant" build/tests/test_simd_variants --expect-count-f32=2 \
+            --expect-count-f64=3 --expect-default-f32="$2" --expect-default-f64="$3"
           on_cpu_quiet "$1" pfdsp.log "test_pfdsp under -cpu $1" build/tests/test_pfdsp --expect-count=2 --expect-default="$4"
           for t in test_pffft_float test_pffft_double test_accuracy test_pffft_align16; do
             on_cpu_quiet "$1" $t.log "$t under -cpu $1" build/tests/$t
@@ -837,23 +846,31 @@ jobs:
           expect_dispatch "$1" PFDSP "$3"
         }
         BASE="-march=x86-64 -mtune=generic"
-        PFFFT_ON="float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3"
+        PFFFT_ON="float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3 + x86_64_v4"
         PFDSP_ON="x86-64 + x86-64-v3 (mixer, carrier"
         COVERED="off (x86_64_v3: the compiler's flags enable it already)"
+        # x86-64-v3 flags leave x86_64_v4 for double
+        V3_ON="float: SSE1, double: AVX + x86_64_v4"
         configure build_off "off (PFFFT_SIMD_VARIANTS_FILE has no variant)" "off (PFFFT_SIMD_VARIANTS_FILE has no variant)" \
           -DPFFFT_SIMD_VARIANTS_FILE=
         configure build_target "off (TARGET_C_ARCH=haswell" "off (TARGET_CXX_ARCH=haswell" \
           -DTARGET_C_ARCH=haswell -DTARGET_CXX_ARCH=haswell
-        configure build_v3flags "$COVERED" "$PFDSP_ON" "-DCMAKE_C_FLAGS=-march=x86-64-v3"
+        configure build_v3flags "$V3_ON" "$PFDSP_ON" "-DCMAKE_C_FLAGS=-march=x86-64-v3"
+        configure build_v4flags "off (x86_64_v3: the compiler's flags enable it already; x86_64_v4: the compiler's flags enable it already)" \
+          "$PFDSP_ON" "-DCMAKE_C_FLAGS=-march=x86-64-v4"
         configure build_cxx_v3flags "$PFFFT_ON" "$COVERED" "-DCMAKE_CXX_FLAGS=-march=x86-64-v3"
         configure build_cxx_native "$PFFFT_ON" "off (TARGET_CXX_ARCH=native" -DTARGET_CXX_ARCH=native
-        configure build_avx "float: SSE1 + x86_64_v3, double: AVX + x86_64_v3" "$PFDSP_ON" "-DCMAKE_C_FLAGS=$BASE -mavx"
+        configure build_avx "float: SSE1 + x86_64_v3, double: AVX + x86_64_v3 + x86_64_v4" "$PFDSP_ON" "-DCMAKE_C_FLAGS=$BASE -mavx"
         for d in build_v3flags build_avx; do cmake --build $d --parallel --target test_simd_variants test_pfdsp; done
         cmake --build build_cxx_v3flags --parallel --target test_pfdsp
-        build_v3flags/tests/test_simd_variants --expect-count=1
+        build_v3flags/tests/test_simd_variants --expect-count-f32=1 --expect-count-f64=2
         build_v3flags/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3
         build_cxx_v3flags/tests/test_pfdsp --expect-count=1 --expect-default=x86-64-v3
-        build_avx/tests/test_simd_variants --expect-count=2 --expect-default-f32=SSE1/x86_64_v3 --expect-default-f64=AVX/x86_64_v3
+        # natively: x86_64_v4 where this runner has AVX-512 and VBMI2
+        . .github/scripts/x86-v4.sh
+        x86_v4_expect AVX/x86_64_v3
+        build_avx/tests/test_simd_variants --expect-count-f32=2 --expect-count-f64=3 \
+          --expect-default-f32=SSE1/x86_64_v3 "${DEF64[@]}"
         build_avx/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3
     - name: a variant whose flags enable more than it requires never runs
       run: |
@@ -867,7 +884,7 @@ jobs:
             "-DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=$1.cmake" "-DCMAKE_C_FLAGS=$5" > "$1.log"
           cmake --build "$1" --parallel --target test_simd_variants 2>&1 | tee "$1.build.log"
           grep -q "beyond its requirements" "$1.build.log" || { echo "::error::$1: no warning"; exit 1; }
-          qemu-x86_64 -cpu Haswell-noTSX "$1/tests/test_simd_variants" --expect-count=2 \
+          qemu-x86_64 -cpu Haswell-noTSX "$1/tests/test_simd_variants" --expect-count-f32=2 --expect-count-f64=3 \
             --expect-default-f32="$2" --expect-default-f64="$3" || { echo "::error::$1: wrong variant"; exit 1; }
         }
         BASE="-march=x86-64 -mtune=generic"
@@ -880,14 +897,14 @@ jobs:
         gate gate_gfni_base SSE1/x86_64_v3 AVX/x86_64_v3 "$GFNI" "$BASE -mgfni"
     - name: a variant of one precision
       run: |
-        # x86_64_v3 for float only: double has its baseline alone
+        # x86_64_v3 for float only: double has its baseline and x86_64_v4
         sed -E 's/^(pffft_variant\(x86_64_v3 +)f32,f64/\1f32/' src/variants/x86_64.cmake > f32only.cmake
         cmp -s f32only.cmake src/variants/x86_64.cmake && { echo "::error::the table was not edited"; exit 1; }
         cmake -S . -B build_f32only -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
           -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=f32only.cmake "-DCMAKE_C_FLAGS=-march=x86-64 -mtune=generic" | tee f32only.log
-        grep -qF "float: SSE1 + x86_64_v3, double: SSE2 (" f32only.log || { echo "::error::wrong configure report"; exit 1; }
+        grep -qF "float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v4 (" f32only.log || { echo "::error::wrong configure report"; exit 1; }
         cmake --build build_f32only --parallel
-        qemu-x86_64 -cpu Haswell-noTSX build_f32only/tests/test_simd_variants --expect-count-f32=2 --expect-count-f64=1 \
+        qemu-x86_64 -cpu Haswell-noTSX build_f32only/tests/test_simd_variants --expect-count-f32=2 --expect-count-f64=2 \
           --expect-default-f32=SSE1/x86_64_v3 --expect-default-f64=SSE2
         (cd build_f32only && ctest --output-on-failure -R "variant|accuracy|cpp")
     - name: a variant without sources is refused
@@ -923,7 +940,7 @@ jobs:
         if echo | cc -dM -E - | grep -q "__AVX2__"; then BASE="-march=x86-64 -mtune=generic"; fi
         cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug $NO_BENCH_FFTS "-DCMAKE_C_FLAGS=$BASE" "-DCMAKE_CXX_FLAGS=$BASE" | tee configure.log
         if [ "$(uname -m)" = x86_64 ]; then
-          grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3" configure.log \
+          grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3 + x86_64_v4" configure.log \
             || { echo "::error::the build does not dispatch"; exit 1; }
           grep -qF "Runtime SIMD dispatch for PFDSP: x86-64 + x86-64-v3 (mixer, carrier" configure.log \
             || { echo "::error::pfdsp does not dispatch"; exit 1; }
@@ -931,7 +948,10 @@ jobs:
         cmake --build build --parallel
         ctest --test-dir build --output-on-failure | tee ctest.log
         grep -q "100% tests passed" ctest.log || { echo "::error::tests failed"; exit 1; }
-        if grep -E "\(Skipped\)|Not Run" ctest.log | grep -v "test_pffft_align16"; then echo "::error::tests skipped"; exit 1; fi
+        # skipped: test_pffft_align16 (Debug), and those of x86_64_v4 where the CPU lacks AVX-512 or VBMI2
+        . .github/scripts/x86-v4.sh
+        x86_v4_expect AVX/x86_64_v3
+        if grep -E "\(Skipped\)|Not Run" ctest.log | grep -v "test_pffft_align16" | grep -vE "$SKIP"; then echo "::error::tests skipped"; exit 1; fi
 
   build_unix:
     runs-on: ${{ matrix.os }}
@@ -1145,14 +1165,18 @@ jobs:
       run: |
         set -o pipefail
         CC=gcc cmake -S . -B build_disp -DMINGW=ON -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS | tee configure.log
-        grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3" configure.log \
+        grep -qF "Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3 + x86_64_v4" configure.log \
           || { echo "::error::the build does not dispatch"; exit 1; }
         grep -qF "Runtime SIMD dispatch for PFDSP: x86-64 + x86-64-v3 (mixer, carrier" configure.log \
           || { echo "::error::pfdsp does not dispatch"; exit 1; }
         cmake --build build_disp
         ctest --test-dir build_disp --output-on-failure | tee ctest.log
-        if grep -qE "\(Skipped\)|Not Run" ctest.log; then echo "::error::tests skipped on a CPU with AVX2"; exit 1; fi
+        # every test runs but those of x86_64_v4 where the CPU lacks AVX-512 or VBMI2
+        . .github/scripts/x86-v4.sh
+        x86_v4_expect AVX/x86_64_v3
+        if grep -E "\(Skipped\)|Not Run" ctest.log | grep -vE "$SKIP"; then echo "::error::tests skipped that this CPU runs"; exit 1; fi
         grep -q "100% tests passed" ctest.log || { echo "::error::tests failed"; exit 1; }
         grep -qE "check_pfdsp_variant_comdat \.+ +Passed" ctest.log || { echo "::error::the COMDAT check did not pass"; exit 1; }
-        build_disp/tests/test_simd_variants --expect-count=2 --expect-default-f32=SSE1/x86_64_v3 --expect-default-f64=AVX/x86_64_v3
+        build_disp/tests/test_simd_variants --expect-count-f32=2 --expect-count-f64=3 \
+          --expect-default-f32=SSE1/x86_64_v3 "${DEF64[@]}"
         build_disp/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3

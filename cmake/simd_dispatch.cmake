@@ -139,7 +139,8 @@ endfunction()
 # _pffft_variant_probe(<C|CXX> <requires> <flags> <out_var>): whether the
 # compiler of the language takes the flags (on top of CMAKE_<lang>_FLAGS,
 # as try_compile adds them, toolchain flags included) and they enable the
-# requirements (pf_cpu_features.h). Cached.
+# requirements (pf_cpu_features.h), but those the CPU is only asked for
+# (PF_CPU_RUNTIME_ONLY: AVX512-VBMI2 on x86). Cached.
 function(_pffft_variant_probe lang requires flags out_var)
     if (lang STREQUAL "C")
         set(_ext c)
@@ -158,7 +159,7 @@ function(_pffft_variant_probe lang requires flags out_var)
     if (NOT DEFINED PFFFT_VARIANT_PROBE_${_h})
         set(_dir "${CMAKE_BINARY_DIR}/CMakeFiles/pffft_variant_probe")
         file(WRITE "${_dir}/probe.${_ext}" "#define PF_CPU_FEATURES_NO_DETECT\n#include \"pf_cpu_features.h\"\n"
-            "#if (PF_CPU_COMPILED & (PFFFT_PROBE_REQUIRES)) != (PFFFT_PROBE_REQUIRES)\n#  error not enabled\n#endif\n"
+            "#if ((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & (PFFFT_PROBE_REQUIRES)) != (PFFFT_PROBE_REQUIRES)\n#  error not enabled\n#endif\n"
             "int pffft_probe;\n")
         separate_arguments(_args NATIVE_COMMAND "${flags}")
         set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
@@ -528,12 +529,9 @@ function(pfdsp_simd_dispatch_sources out_var)
         set(_prefix pfdsp_x86_64_v3_)
     endif()
     set(_ids "")
-    set(_others "")
     foreach (_id IN LISTS _pffft_table)
         if (_id STREQUAL _want)
             list(APPEND _ids ${_id})
-        else()
-            list(APPEND _others "${_id}: pfdsp has ${_want} only")
         endif()
     endforeach()
     _pffft_simd_dispatch_select(CXX PFDSP "${_ids}")
@@ -548,7 +546,7 @@ function(pfdsp_simd_dispatch_sources out_var)
     set(PFDSP_DISPATCH_MEMBERS pfdsp_variant_${_file}_mixer pfdsp_variant_${_file}_carrier PARENT_SCOPE)
     set(PFDSP_DISPATCH_FLAG "${PFDSP_DISPATCH_FLAGS_${_want}}" PARENT_SCOPE)
     set(PFDSP_DISPATCH_REQUIRES "${PFDSP_DISPATCH_REQUIRES_${_want}}" PARENT_SCOPE)
-    set(PFDSP_DISPATCH_NOTES ${PFDSP_DISPATCH_NOTES} ${_others} PARENT_SCOPE)
+    set(PFDSP_DISPATCH_NOTES ${PFDSP_DISPATCH_NOTES} PARENT_SCOPE)
 endfunction()
 function(pfdsp_simd_dispatch_apply target)
     set(PFDSP_SIMD_VARIANT_COUNT 1 PARENT_SCOPE)
