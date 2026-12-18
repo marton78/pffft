@@ -75,16 +75,17 @@ extern "C" {
     /* the same for complex transforms */
     size_t prefetch_min_complex;
     /* real transforms of arrays up to this size, whose length has a factor
-       3, end with a radix-6 pass instead of a radix-8 one. The only field
-       that changes the results (in the last bits): all others choose
-       between ways that give the same bits. */
+       3, end with a radix-6 pass instead of a radix-8 one. It changes the
+       results in the last bits, as eight_lanes_max_complex does (and so
+       split_max_complex, which bounds it); all others choose between ways
+       that give the same bits. */
     size_t radix6_max;
     /* the SIMD variant the setup runs: 0 the best this CPU runs (what
        pffft_default_tuning() gives), k >= 1 the k-th variant built in
        (pffft_variant_name()) */
     int variant;
-    /* unused, 0: makes the struct a multiple of 8 bytes on 32-bit targets
-       too, as it is on 64-bit ones */
+    /* unused, 0 (it made the struct a multiple of 8 bytes on 32-bit
+       targets, before the fields after it were added) */
     int reserved;
     /* the passes of a real transform over arrays of this size or more
        store each output stream in whole 64-byte cache lines at a time,
@@ -136,6 +137,14 @@ extern "C" {
     size_t wide_ri6_max_complex;
     /* the same for a last pass of radix 8 */
     size_t wide_ri8_max_complex;
+    /* x86-64 builds that target AVX2 and FMA (single precision) or AVX-512
+       (double precision): complex transforms over arrays up to this size
+       whose length is a multiple of 64 and that are not split
+       (split_max_complex) run with eight lanes per vector instead of four.
+       Their unordered output then has another layout (see
+       pffft_transform()), and their results differ in the last bits.
+       0: never. Without effect in other builds */
+    size_t eight_lanes_max_complex;
   } pffft_tuning_t;
 
   /* simple helper to determine next power of 2

@@ -43,9 +43,13 @@ It supports these platforms and SIMD instruction sets:
   [threshold chosen for the CPU](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows);
   the real ones not with GCC) and the last complex passes, with the same
   results as without them where the build does not contract floating-point
-  operations (CMake's builds do not; `PFFFT_DISABLE_WIDE` leaves them out). On x86-64
+  operations (CMake's builds do not; `PFFFT_DISABLE_WIDE` leaves them out).
+  Complex transforms whose length is a multiple of 64 run with
+  [eight lanes](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows) instead, in an order of
+  their own: float with AVX2 and FMA, double with AVX-512. On x86-64
   a build that chooses no target compiles both the compiler's baseline and
-  x86-64-v3 (FMA, the 256-bit passes of float, and AVX for double) and runs
+  x86-64-v3 (FMA, the 256-bit passes and eight lanes of float, and AVX for
+  double) and runs
   the best one the CPU has: see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch).
 - **64-bit ARM** (Apple Silicon Macs, iPhone and iPad, Android arm64-v8a,
@@ -385,7 +389,11 @@ the AVX registers; pffft checks once per process.
   the baseline's flags, such as `-mgfni`, bring the extra feature). Each variant runs the kernels of
   the backend its flags select (SSE for float; SSE2 or AVX for double): a
   higher level changes the code the compiler makes of them, not the vector
-  width. A variant's name is its backend's, then its id (`AVX/x86_64_v3`);
+  width. Besides, a variant with a source `src/variants/<id>_f32_eight.c` or
+  `<id>_f64_eight.c` (one line: `#include "../pffft_eight.c"`, or
+  `"../pffft_double_eight.c"`) has a second copy for complex transforms, with
+  eight lanes, where its flags enable AVX2 and FMA (float) or AVX-512
+  (double). A variant's name is its backend's, then its id (`AVX/x86_64_v3`);
   the baseline's is the backend's (`SSE2`).
 - **Which variant runs:** `pffft_default_variant()` names the one
   `pffft_new_setup()` takes on this CPU, and `pffft_simd_arch()` its SIMD
@@ -401,8 +409,8 @@ the AVX registers; pffft checks once per process.
 - **Results** can differ in the last bit between CPUs that run different
   variants, as fused multiply-adds round once where a multiply and an add
   round twice. Each variant is checked against an exact FFT, and within each
-  the usual equivalences hold bit for bit (split or not, in place or not,
-  ordered or reordered).
+  the usual equivalences hold bit for bit (in place or not, ordered or
+  reordered; split or not where both run the same number of lanes).
 - **Alignment:** the contract stays as the headers say: 16 bytes for float,
   32 bytes for double on x86. Buffers of doubles aligned to 16 bytes, which
   the SSE2 baseline has always taken (and `malloc` gives), work with the AVX
@@ -419,11 +427,19 @@ the AVX registers; pffft checks once per process.
   Clang and x86_64_v3:
 
   ```
-  CF="-O2 -std=c99 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
-  cc $CF -c src/pffft.c src/pffft_double.c src/pffft_common.c src/pffft_dispatch.c
-  cc $CF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.c src/variants/x86_64_v3_f64.c
+  CF="-O2 -std=c99 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3 -DPFFFT_EIGHT_TWIN"
+  cc $CF -c src/pffft.c src/pffft_double.c src/pffft_eight.c src/pffft_double_eight.c src/pffft_common.c src/pffft_dispatch.c
+  cc $CF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.c src/variants/x86_64_v3_f64.c src/variants/x86_64_v3_f32_eight.c
   ar rcs libpffft.a *.o
   ```
+
+  Eight lanes need `PFFFT_EIGHT_TWIN` and the eight-lane sources:
+  `src/pffft_eight.c` and `src/pffft_double_eight.c`, and the variants'
+  `_eight.c` sources with their flags; a source whose flags do not enable
+  eight lanes compiles to nothing. A build without `PFFFT_EIGHT_TWIN` runs
+  four lanes, as before. The same holds for a build that does not dispatch
+  (`cc -O3 -march=native -DPFFFT_EIGHT_TWIN -c src/pffft.c src/pffft_eight.c
+  ...`).
 
   With MSVC: `/D_USE_MATH_DEFINES` too, and `/arch:AVX2` for the sources of
   x86_64_v3. Where the compiler's own flags enable every variant's features
@@ -647,8 +663,9 @@ PFFFT_Setup *s = pffft_new_setup_tuned(N, PFFFT_REAL, &t);
 `pffft_cpu_describe()` tells which row matched and why, e.g. `x86
 AuthenticAMD family 0x19 model 0x1, L1d 32 KiB, L2 512 KiB, L3 32 MiB: AMD
 Zen`. The thresholds choose between ways that give the same results bit for
-bit, except `radix6_max`, which changes the results in the last bits: pass a
-fixed value if a program needs the same bits on every CPU. The C++ wrapper has
+bit, except `radix6_max` and `eight_lanes_max_complex`, which change the
+results in the last bits: pass fixed values if a program needs the same bits
+on every CPU. The C++ wrapper has
 `Fft::defaultTuning()` and takes a `pffft::Tuning` in its constructor and in
 `prepareLength()`.
 
@@ -816,7 +833,30 @@ cmake -DPFFFT_DISABLE_WIDE=ON ..
 (`-DPFFFT_DISABLE_WIDE` or `/DPFFFT_DISABLE_WIDE` without CMake) builds single
 precision without any 256-bit kernels, the row kernels and the [re | im] ones
 of the last complex passes alike: its passes stay at 128 bits, as on other
-targets.
+targets. It leaves out the eight lanes of both precisions too (below).
+
+**Eight lanes.** On x86-64, complex transforms whose length is a multiple of
+64 and whose arrays have at most `eight_lanes_max_complex` bytes, and are
+not split (`split_max_complex`), run with eight lanes: single precision
+built for AVX2 and FMA (x86-64-v3) in 256-bit registers, double precision
+built for AVX-512 in 512-bit ones. The passes are pffft's usual ones on
+vectors of eight; the step between the lanes and the order of the output is
+an 8 x 8 transpose and a radix-8 DFT where four lanes have a 4 x 4 one and a
+radix-4 one. Their unordered output (`pffft_transform()`) is in another
+order than four lanes' (the headers say what that means for a program), and
+their results differ in the last bits; `eight_lanes_max_complex` = 0 turns
+them off. Other lengths, real transforms and split ones run four lanes.
+Measured in one library with `eight_lanes_max_complex` at its default and
+at 0 (so code placement plays no part), at the lengths that run eight
+lanes: single precision was 24% (Core i7-8700B) to 48% (EPYC 9V74) faster
+on average per machine and compiler, and faster at every length, by 6.6%
+at least; double precision with AVX-512 10% (EPYC 9V74, clang-cl) to 37%
+(EPYC 9V45, MSVC) faster, up to 96%. Eight lanes gain most where they need
+one pass over the data fewer than four lanes. In double precision the
+Xeons (6975P-C, Platinum 8573C) were 2 to 10% slower at 7 lengths from 32
+KiB to 1 MiB (n = 2048 to 65536), at all but one of them where eight lanes
+need as many passes as four. The unordered transform and the fast
+convolution gained about as much as the ordered one.
 
 ### ARMv7 (32-bit ARM): prefer clang over gcc
 

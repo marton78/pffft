@@ -54,7 +54,7 @@ static int AL_FN(const char *prec, int any16, int *tested) {
      default too; elsewhere short ones (the split tuning below splits them) */
   static const int sizes[] = {32, 64, 96, 160, 480, 1024, 4000
 #if defined(__x86_64__) || defined(_M_X64)
-    , 65536, 100000, 1048576
+    , 960, 1920, 65536, 100000, 1048576
 #endif
   };
   int failed = 0, k, i, c, split, op, mode;

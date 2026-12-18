@@ -161,16 +161,66 @@
 #    define PFFFT_VARIANT_ID baseline
 #    define PFFFT_VARIANT_REQUIRES 0u
 #  endif
-#  define PFFFT_PREFIX PF_VCAT3(PFFFT_NAME_STEM, PFFFT_VARIANT_ID, _)
+#  define PFFFT_COPY_PREFIX PF_VCAT3(PFFFT_NAME_STEM, PFFFT_VARIANT_ID, _)
 #else
 #  ifdef PFFFT_VARIANT_ID
 #    error "src/variants/: a build that dispatches at run time defines PFFFT_DISPATCH"
 #  endif
-#  define PFFFT_PREFIX PFFFT_NAME_STEM
+#  define PFFFT_COPY_PREFIX PFFFT_NAME_STEM
+#endif
+/* The eight-lane copy (pffft_eight.c, pffft_double_eight.c and
+   src/variants/<id>_<prec>_eight.c, compiled with PFFFT_EIGHT_LANES and the
+   flags of the copy it belongs to): the same code with eight lanes per
+   vector (simd/pf_avx_float.h, simd/pf_avx512_double.h), for the complex
+   transforms that its four-lane copy hands it (new_setup). Its functions
+   take the prefix of that copy followed by eight_ (pffft_eight_,
+   pffft_x86_64_v3_eight_). Where the flags do not target its backend, the
+   file is empty. The four-lane copy hands it setups (PF_TWIN) where the
+   flags target that backend and the build compiles the eight-lane file next
+   to it, which PFFFT_EIGHT_TWIN says (the CMake build defines it). */
+#ifdef PFFFT_PRECISION_DOUBLE
+#  ifdef PF_EIGHT_LANES_F64
+#    define PF_EIGHT_LANES_HERE 1
+#  endif
+#elif defined(PF_EIGHT_LANES_F32)
+#  define PF_EIGHT_LANES_HERE 1
+#endif
+#ifdef PFFFT_EIGHT_LANES
+#  define PFFFT_PREFIX PF_VCAT(PFFFT_COPY_PREFIX, eight_)
+#  define PF_LANES_FIELD 1
+#else
+#  define PFFFT_PREFIX PFFFT_COPY_PREFIX
+#  if defined(PFFFT_EIGHT_TWIN) && defined(PF_EIGHT_LANES_HERE)
+#    define PF_TWIN(name) PF_VCAT3(PFFFT_COPY_PREFIX, eight_, name)
+#    define PF_LANES_FIELD 1
+#  endif
 #endif
 #include "pffft_names.h"
 
-#ifdef PFFFT_DISPATCH
+#ifdef PFFFT_EIGHT_LANES
+#  if SIMD_SZ == 8
+/* hidden, without a table: only its four-lane copy calls it */
+#    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#      pragma GCC visibility push(hidden)
+#    endif
+#    undef PFFFT_EXPORT
+#    define PFFFT_EXPORT
+#    ifdef PFFFT_DISPATCH
+#      define PFFFT_SETUP_EXTRA const void *variant; /* as its four-lane copy's setups */
+#    else
+#      define PFFFT_SETUP_EXTRA
+#    endif
+void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
+#    include "pffft_priv_impl.h"
+#    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#      pragma GCC visibility pop
+#    endif
+#  else
+/* the flags do not target the eight-lane backend: nothing (ISO C wants a
+   declaration in every file) */
+typedef int PF_VNAME(no_eight_lanes);
+#  endif
+#elif defined(PFFFT_DISPATCH)
 #  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
 #else
 #  define PFFFT_SETUP_EXTRA
