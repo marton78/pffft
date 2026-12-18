@@ -36,7 +36,13 @@
 #     PFFFT_REQUIRES_<id>=<requires> for every source of the library.
 # A build by hand does the same (README, "Building by hand").
 
-#             id         precisions requires   GCC/Clang          MSVC            clang-cl
-pffft_variant(x86_64_v3  f32,f64    PF_X86_V3  "-march=x86-64-v3" "/arch:AVX2")
-# AVX-512: no faster than x86_64_v3 where it was measured
-# pffft_variant(x86_64_v4 f32,f64 PF_X86_V4 "-march=x86-64-v4" "/arch:AVX512" "/arch:AVX512 -mno-prfchw")
+# x86_64_v4, double precision only: complex transforms with eight lanes of
+# 512 bits (x86_64_v4_f64_eight.c), the rest four-lane with AVX-512's 32
+# registers. It requires AVX512-VBMI2 too, which its flags need not enable
+# (PF_X86_RUNTIME_ONLY): Intel from Ice Lake on and AMD from Zen 4 on have
+# it, not Skylake-SP and Cascade Lake, whose clock drops under 512-bit load.
+# Single precision with AVX-512 was no faster than x86_64_v3 where it was
+# measured: a table with it has f32,f64 on that line.
+#             id         precisions requires                     GCC/Clang          MSVC            clang-cl
+pffft_variant(x86_64_v3  f32,f64    PF_X86_V3                    "-march=x86-64-v3" "/arch:AVX2")
+pffft_variant(x86_64_v4  f64        PF_X86_V4|PF_X86_AVX512VBMI2 "-march=x86-64-v4" "/arch:AVX512" "/arch:AVX512 -mno-prfchw")

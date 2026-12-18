@@ -69,6 +69,7 @@ static unsigned long long pf_xgetbv0(void) {
 #define PF_X86_AVX512CD (1u << 17) /* leaf 7.0 EBX 28, ditto */
 #define PF_X86_AVX512BW (1u << 18) /* leaf 7.0 EBX 30, ditto */
 #define PF_X86_AVX512VL (1u << 19) /* leaf 7.0 EBX 31, ditto */
+#define PF_X86_AVX512VBMI2 (1u << 20) /* leaf 7.0 ECX 6, ditto */
 
 /* the x86-64 psABI levels: what -march=x86-64-v2, -v3 and -v4 let the
    compiler use (x86-64-v1, SSE2, comes with x86-64 and is not checked) */
@@ -78,6 +79,12 @@ static unsigned long long pf_xgetbv0(void) {
                    PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE)
 #define PF_X86_V4 (PF_X86_V3 | PF_X86_AVX512F | PF_X86_AVX512DQ | PF_X86_AVX512CD | PF_X86_AVX512BW | \
                    PF_X86_AVX512VL)
+/* the features that a variant may require without its flags enabling
+   them (PF_CPU_RUNTIME_ONLY): they tell CPU generations apart. AVX512-VBMI2
+   comes with AVX-512 from Intel's Ice Lake and AMD's Zen 4 on, not with
+   Skylake-SP and Cascade Lake, whose clock drops under 512-bit load; and
+   cl's /arch:AVX512 does not announce it. */
+#define PF_X86_RUNTIME_ONLY PF_X86_AVX512VBMI2
 /* The x86 features that the compiler's flags let it use in this translation
    unit, from its predefined macros: PF_X86_COMPILED, as PF_X86_* bits, and
    PF_X86_COMPILED_OTHER, the features that compilers use on their own and
@@ -197,10 +204,15 @@ static unsigned long long pf_xgetbv0(void) {
 #else
 #  define PF_XC_AVX512VL 0u
 #endif
+#if defined(__AVX512VBMI2__)
+#  define PF_XC_AVX512VBMI2 PF_X86_AVX512VBMI2
+#else
+#  define PF_XC_AVX512VBMI2 0u
+#endif
 #define PF_X86_COMPILED (PF_XC_CL | PF_XC_SSE3 | PF_XC_SSSE3 | PF_XC_SSE41 | PF_XC_SSE42 | \
     PF_XC_POPCNT | PF_XC_CX16 | PF_XC_LAHF | PF_XC_AVX | PF_XC_FMA | PF_XC_F16C | PF_XC_MOVBE | \
     PF_XC_AVX2 | PF_XC_BMI1 | PF_XC_BMI2 | PF_XC_LZCNT | PF_XC_AVX512F | PF_XC_AVX512DQ | \
-    PF_XC_AVX512CD | PF_XC_AVX512BW | PF_XC_AVX512VL)
+    PF_XC_AVX512CD | PF_XC_AVX512BW | PF_XC_AVX512VL | PF_XC_AVX512VBMI2)
 #if defined(__AVX512FP16__)
 #  define PF_XO_AVX512FP16 (1u << 0)
 #else
@@ -220,11 +232,6 @@ static unsigned long long pf_xgetbv0(void) {
 #  define PF_XO_AVX512VBMI (1u << 3)
 #else
 #  define PF_XO_AVX512VBMI 0u
-#endif
-#if defined(__AVX512VBMI2__)
-#  define PF_XO_AVX512VBMI2 (1u << 4)
-#else
-#  define PF_XO_AVX512VBMI2 0u
 #endif
 #if defined(__AVX512BITALG__)
 #  define PF_XO_AVX512BITALG (1u << 5)
@@ -337,7 +344,7 @@ static unsigned long long pf_xgetbv0(void) {
 #  define PF_XO_APX_F 0u
 #endif
 #define PF_X86_COMPILED_OTHER (PF_XO_AVX512FP16 | PF_XO_AVX512BF16 | PF_XO_AVX512VNNI | \
-    PF_XO_AVX512VBMI | PF_XO_AVX512VBMI2 | PF_XO_AVX512BITALG | PF_XO_AVX512VPOPCNTDQ | \
+    PF_XO_AVX512VBMI | PF_XO_AVX512BITALG | PF_XO_AVX512VPOPCNTDQ | \
     PF_XO_AVX512IFMA | PF_XO_AVX512ER | PF_XO_AVX512PF | PF_XO_AVX512VP2INTERSECT | PF_XO_AVX10_1 | \
     PF_XO_AVX10_2 | PF_XO_AVXVNNI | PF_XO_AVXIFMA | PF_XO_AVXVNNIINT8 | PF_XO_AVXVNNIINT16 | \
     PF_XO_AVXNECONVERT | PF_XO_FMA4 | PF_XO_XOP | PF_XO_TBM | PF_XO_SSE4A | PF_XO_GFNI | \
@@ -385,6 +392,7 @@ static unsigned pf_x86_features(void) {
     if (zmm && PF_CPUID_BIT(r[1], 28)) f |= PF_X86_AVX512CD;
     if (zmm && PF_CPUID_BIT(r[1], 30)) f |= PF_X86_AVX512BW;
     if (zmm && PF_CPUID_BIT(r[1], 31)) f |= PF_X86_AVX512VL;
+    if (zmm && PF_CPUID_BIT(r[2], 6)) f |= PF_X86_AVX512VBMI2;
   }
   pf_cpuid(0x80000000u, 0, r);
   ext = r[0];

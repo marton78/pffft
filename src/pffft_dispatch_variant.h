@@ -15,11 +15,12 @@
 
 /* A variant's requirements (PFFFT_REQUIRES_<id>, from
    src/variants/<arch>.cmake): the compiler's flags must enable every one
-   of them, the variant's flags of that file. */
+   of them, the variant's flags of that file, but those the CPU is only
+   asked for (PF_CPU_RUNTIME_ONLY). */
 #if defined(PFFFT_VARIANT_NAMED) && (PFFFT_VARIANT_REQUIRES) + 0 == 0
 #  error "a SIMD variant (src/variants/) compiled without PFFFT_REQUIRES_<id>, its requirements"
 #endif
-#if (PF_CPU_COMPILED & (PFFFT_VARIANT_REQUIRES)) != (PFFFT_VARIANT_REQUIRES)
+#if ((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & (PFFFT_VARIANT_REQUIRES)) != (PFFFT_VARIANT_REQUIRES)
 #  error "a SIMD variant (src/variants/) compiled without its flags (src/variants/<arch>.cmake)"
 #endif
 /* ... and nothing beyond: the requirements must name every feature the

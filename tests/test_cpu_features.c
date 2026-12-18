@@ -27,7 +27,7 @@ static const struct { unsigned bit; const char *name; } names[] = {
   {PF_X86_FMA, "fma"}, {PF_X86_F16C, "f16c"}, {PF_X86_MOVBE, "movbe"}, {PF_X86_AVX2, "avx2"},
   {PF_X86_BMI1, "bmi1"}, {PF_X86_BMI2, "bmi2"}, {PF_X86_LZCNT, "lzcnt"}, {PF_X86_AVX512F, "avx512f"},
   {PF_X86_AVX512DQ, "avx512dq"}, {PF_X86_AVX512CD, "avx512cd"}, {PF_X86_AVX512BW, "avx512bw"},
-  {PF_X86_AVX512VL, "avx512vl"},
+  {PF_X86_AVX512VL, "avx512vl"}, {PF_X86_AVX512VBMI2, "avx512vbmi2"},
 };
 
 /* the compilers whose __builtin_cpu_supports() knows these feature names
@@ -42,6 +42,11 @@ static const struct { unsigned bit; const char *name; } names[] = {
 #  define HAVE_CPU_SUPPORTS 1
 #  if (defined(__clang__) || __GNUC__ >= 8) && !defined(__APPLE__)
 #    define HAVE_CPU_SUPPORTS_AVX512 1
+#  endif
+/* "avx512vbmi2" from GCC 9 (and clang 11, which on Linux reads libgcc's
+   model of the CPU: an older libgcc leaves VBMI2 out, so GCC only) */
+#  if !defined(__clang__) && __GNUC__ >= 9
+#    define HAVE_CPU_SUPPORTS_VBMI2 1
 #  endif
 #endif
 
@@ -58,7 +63,8 @@ int main(void) {
     printf("FAILED: FMA, F16C or AVX2 without AVX\n");
     failed = 1;
   }
-  if ((f & (PF_X86_AVX512F | PF_X86_AVX512DQ | PF_X86_AVX512CD | PF_X86_AVX512BW | PF_X86_AVX512VL)) &&
+  if ((f & (PF_X86_AVX512F | PF_X86_AVX512DQ | PF_X86_AVX512CD | PF_X86_AVX512BW | PF_X86_AVX512VL |
+            PF_X86_AVX512VBMI2)) &&
       !(f & PF_X86_AVX)) {
     printf("FAILED: AVX-512 without AVX\n");
     failed = 1;
@@ -97,12 +103,18 @@ int main(void) {
     struct { unsigned bit; int has; const char *name; } cmp[] = {
       {PF_X86_AVX512F, 0, "avx512f"}, {PF_X86_AVX512DQ, 0, "avx512dq"}, {PF_X86_AVX512CD, 0, "avx512cd"},
       {PF_X86_AVX512BW, 0, "avx512bw"}, {PF_X86_AVX512VL, 0, "avx512vl"},
+      {PF_X86_AVX512VBMI2, 0, "avx512vbmi2"},
     };
     cmp[0].has = __builtin_cpu_supports("avx512f") != 0;
     cmp[1].has = __builtin_cpu_supports("avx512dq") != 0;
     cmp[2].has = __builtin_cpu_supports("avx512cd") != 0;
     cmp[3].has = __builtin_cpu_supports("avx512bw") != 0;
     cmp[4].has = __builtin_cpu_supports("avx512vl") != 0;
+#  if defined(HAVE_CPU_SUPPORTS_VBMI2)
+    cmp[5].has = __builtin_cpu_supports("avx512vbmi2") != 0;
+#  else
+    cmp[5].has = (f & PF_X86_AVX512VBMI2) != 0; /* nothing to compare with */
+#  endif
     for (i = 0; i < sizeof cmp / sizeof cmp[0]; i++) {
       if (cmp[i].has != ((f & cmp[i].bit) != 0)) {
         printf("FAILED: %s: the compiler says %s, pffft %s\n", cmp[i].name, cmp[i].has ? "yes" : "no",

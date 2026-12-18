@@ -24,7 +24,7 @@ is not available there.
 | Arm Neoverse N2, Linux | 1.34 | 1.84 | - | 2.09 | 5.30 | 3.03 | 5.25 | 2.57 |
 | Microsoft Cobalt 100 (Neoverse N2), Windows, clang-cl | - | - | - | 2.67 | 5.05 | 2.83 | - | 2.49 |
 | Intel Xeon 6975P-C, Linux | 0.85 | 1.33 | - | 2.38 | 8.35 | 3.34 | 5.42 | 3.30 |
-| Intel Xeon Platinum 8573C, Windows, clang-cl | 1.01 | 1.93 | - | 4.12 | 6.87 | 3.23 | - | 2.80 |
+| Intel Xeon Platinum 8573C, Windows, clang-cl | 1.06 | 1.94 | - | 4.11 | 6.77 | 3.27 | - | 2.77 |
 | AMD EPYC 9V45, Linux | 0.94 | 1.81 | - | 2.08 | 9.31 | 3.81 | 6.83 | 3.79 |
 | Intel Core i7-8700B, macOS (VM) | 1.07 | 1.80 | 0.96 | 2.79 | 6.25 | 3.04 | 3.84 | 2.03 |
 
@@ -40,7 +40,7 @@ to n = 65536, so their means are over those cases.
   iPhone, the Neoverse N2 and the Cobalt 100, pffft was 1.4 to 2.1 times as
   fast as Ooura's FFT in double precision from 2^18 to 2^20, on the
   MediaTek phone 1.11 to 1.42 times, on the EPYC 9V45 1.30 to 2.57 times,
-  on the Xeons 1.16 to 1.60 times and on the Core i7 0.95 to 1.36 times.
+  on the Xeons 1.08 to 1.51 times and on the Core i7 0.95 to 1.36 times.
 - **FFTW** plans a transform in one of several modes; two are measured here.
   `FFTW_ESTIMATE` plans at once, as pffft and the other libraries do.
   `FFTW_MEASURE` times candidate algorithms on the machine and keeps the
@@ -52,16 +52,17 @@ to n = 65536, so their means are over those cases.
     Neoverse N2), faster than `FFTW_MEASURE` on every arm64 machine (1.18
     on the M2, 1.27 on the iPhone, 1.45 on the MediaTek phone and 1.53 on
     the Neoverse N2), on the Core i7 (1.16) and on the Xeon Platinum 8573C
-    (1.04), and as fast on the EPYC 9V45 (1.01).
+    (1.11), and as fast on the EPYC 9V45 (1.01).
   - *Complex transforms.* pffft was faster than `FFTW_ESTIMATE` everywhere
-    (1.22 on the Xeon 6975P-C to 2.04 on the Xeon Platinum 8573C).
+    (1.22 on the Xeon 6975P-C to 2.01 on the Xeon Platinum 8573C).
     `FFTW_MEASURE` was
     faster on Apple's chips (pffft 0.93 and 0.97) and slower on the MediaTek
     phone (1.11) and the Neoverse N2 (1.17).
   - *x86.* `FFTW_MEASURE` was faster on the Xeon 6975P-C and the EPYC
-    9V45 (pffft 0.85 and 0.94 over all its cases) and as fast on the Xeon
-    Platinum 8573C, whose FFTW has AVX2 at most (1.01; on the Core i7
-    1.07), above all in complex transforms (0.78 to 0.98 on the servers).
+    9V45 (pffft 0.85 and 0.94 over all its cases), above all in complex
+    transforms (0.78 and 0.88), and slower on the Xeon Platinum 8573C,
+    whose FFTW has AVX2 at most (1.06; complex 1.01), and on the Core i7
+    (1.07).
     FFTW has AVX2 and AVX-512 code. pffft runs complex transforms of a
     multiple of 64 points that it does not split with eight lanes: eight
     floats per register with AVX2 and FMA, eight doubles with AVX-512. Its
@@ -246,7 +247,9 @@ This runner exposes no cycle counter, so the chart is in measured time.
   built with its SIMD code (NEON, AVX, AVX2, AVX-512 where the CPU has it),
   except on Windows, where its CMake build has AVX2 at most and no NEON
   (hence no FFTW on the Cobalt 100). vDSP is the system's Accelerate.
-- **Versions.** pffft is commit 9654181. The x86 machines measured an
+- **Versions.** pffft is commit 9654181, except on the Xeon Platinum
+  8573C: its chart and row are of commit 756d82d, which changes the stores
+  of the reorder kernels in its build (clang-cl, /arch:AVX512). The other x86 machines measured an
   earlier revision that builds to the same machine code wherever pffft has
   SIMD: the two differ only in a preprocessor condition that builds without
   SIMD read. The other machines measured 1eb2ab9; its library code differs from

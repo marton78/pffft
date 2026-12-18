@@ -65,11 +65,17 @@ Every variant is checked on its own:
 # variant 1, the baseline: the bits of master's default build
 python3 benchmarks/accuracy.py master . --bits --cmake "*=-DTARGET_C_ARCH=none" --tune B=variant=1
 # variant 2 (x86-64-v3): the bits of master built for x86-64-v3
-python3 benchmarks/accuracy.py master . --bits --cmake A=-DTARGET_C_ARCH=x86-64-v3 \
+python3 benchmarks/accuracy.py master . --bits --no-split --cmake A=-DTARGET_C_ARCH=x86-64-v3 \
     --cmake B=-DTARGET_C_ARCH=none --tune B=variant=2
-# the whole gate, once per variant K, against master's default build
+# variant 3 (x86-64-v4, double only, on a CPU with AVX512-VBMI2)
+python3 benchmarks/accuracy.py master . --bits --no-split --prec f64 --cmake A=-DTARGET_C_ARCH=x86-64-v4 \
+    --cmake B=-DTARGET_C_ARCH=none --tune B=variant=3
+# the whole gate, once per variant K, against master's default build (for 2 and 3: --no-split; for 3: --prec f64)
 python3 benchmarks/accuracy.py master . --cmake "*=-DTARGET_C_ARCH=none" --tune B=variant=K
 ```
+
+Variants 2 and 3 run complex transforms with eight lanes (float and double),
+so their checks need `--no-split` ([Eight lanes](#eight-lanes)).
 
 A variant is compiled with the flags of a non-dispatch build (the baseline
 with the compiler's default ones), so against master built with the same
@@ -79,7 +85,8 @@ judges its accuracy. `TARGET_C_ARCH=none` is needed for B because a build
 for one architecture has no variants, and this computer's target builds for
 its own CPU (`native`; under Rosetta `haswell`): the `--cmake` arguments come
 last and win. With MSVC or clang-cl the x86-64-v3 build of master is
-`-DTARGET_C_ARCH=AVX2`; under Rosetta add `--target rosetta`.
+`-DTARGET_C_ARCH=AVX2`, the x86-64-v4 one `-DTARGET_C_ARCH=AVX512`; under
+Rosetta add `--target rosetta` (variant 2 only: Rosetta has no AVX-512).
 
 ## Eight lanes
 

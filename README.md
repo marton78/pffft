@@ -47,10 +47,10 @@ It supports these platforms and SIMD instruction sets:
   Complex transforms whose length is a multiple of 64 run with
   [eight lanes](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows) instead, in an order of
   their own: float with AVX2 and FMA, double with AVX-512. On x86-64
-  a build that chooses no target compiles both the compiler's baseline and
+  a build that chooses no target compiles the compiler's baseline,
   x86-64-v3 (FMA, the 256-bit passes and eight lanes of float, and AVX for
-  double) and runs
-  the best one the CPU has: see
+  double) and, for double, x86-64-v4 (AVX-512 and its eight lanes, on CPUs
+  from Ice Lake and Zen 4 on) and runs the best one the CPU has: see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch).
 - **64-bit ARM** (Apple Silicon Macs, iPhone and iPad, Android arm64-v8a,
   Raspberry Pi 3 and later with a 64-bit OS, ARM servers): NEON for float and
@@ -168,7 +168,7 @@ Some of the options:
   big-endian PowerPC without `TARGET_C_ARCH` (PFDSP: `TARGET_CXX_ARCH`): the
   table of the SIMD variants to compile besides the compiler's baseline, of
   which each CPU runs the best it has (default: the architecture's,
-  `src/variants/x86_64.cmake` with x86-64-v3, `src/variants/armv7.cmake` with
+  `src/variants/x86_64.cmake` with x86-64-v3 (and x86-64-v4 for double), `src/variants/armv7.cmake` with
   NEON for float, `src/variants/rv64.cmake` with RVV,
   `src/variants/ppc.cmake` with AltiVec for float; a relative path
   is from the source directory; empty: no dispatch; see
@@ -322,32 +322,51 @@ of pffft.
 
 A build for x86-64 that chooses no target (`TARGET_C_ARCH` and
 `TARGET_C_EXTRA` `none`, the default) compiles pffft once per SIMD variant: by
-default for the compiler's baseline (SSE for float, SSE2 for double) and for
+default for the compiler's baseline (SSE for float, SSE2 for double), for
 x86-64-v3, the level of
 Intel Haswell (2013) and AMD Excavator (2015) and later, with FMA and AVX2
-(`-march=x86-64-v3`, with MSVC and clang-cl `/arch:AVX2`). `pffft_new_setup()`
+(`-march=x86-64-v3`, with MSVC and clang-cl `/arch:AVX2`), and for double
+also for x86-64-v4, AVX-512 (`-march=x86-64-v4`, `/arch:AVX512`), on CPUs
+that have AVX512-VBMI2 too: Intel's from Ice Lake (2019) on and AMD's from
+Zen 4 (2022) on, not Skylake-SP, Cascade Lake and Cooper Lake, whose clock drops under
+512-bit load. `pffft_new_setup()`
 picks the best variant the CPU runs: float runs the same SSE code with VEX
 encoding and fused multiply-adds, and some of its passes at 256 bits
-(`SSE1/x86_64_v3`), double AVX with fused multiply-adds (`AVX/x86_64_v3`).
+(`SSE1/x86_64_v3`), double AVX with fused multiply-adds (`AVX/x86_64_v3`),
+and on CPUs with x86-64-v4 its complex transforms with
+[eight lanes](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows)
+of 512 bits and the rest with AVX-512's 32 registers (`AVX/x86_64_v4`).
+Against `AVX/x86_64_v3`, measured on five such CPUs with gcc, clang, MSVC
+and clang-cl, complex transforms with eight lanes got 10% (EPYC 9V74,
+clang-cl) to 28% (EPYC 9V45, clang) faster on average, the rest of double
+precision 0.1% to 2.7%; the Xeons lose 2 to 10% at some complex lengths
+from 8192 to 65536, as with eight lanes in builds for AVX-512.
 Packages built once for many machines, by distributions, conda-forge, pip
 wheels and the like, so get FMA, the 256-bit passes of single precision and
-256-bit double precision where the CPU has them. `cmake` prints the variants of each
+256-bit or 512-bit double precision where the CPU has them. `cmake` prints the variants of each
 library, or why it does not dispatch:
 
 ```
--- Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3 (x86_64_v3: -march=x86-64-v3)
+-- Runtime SIMD dispatch for PFFFT: float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v3 + x86_64_v4 (x86_64_v3: -march=x86-64-v3; x86_64_v4: -march=x86-64-v4)
 -- Runtime SIMD dispatch for PFDSP: x86-64 + x86-64-v3 (mixer, carrier; x86-64-v3: -march=x86-64-v3)
 ```
 
 The CPU must have the whole x86-64-v3 set (AVX, AVX2, FMA, F16C, BMI1, BMI2,
 LZCNT, MOVBE and x86-64-v2 below them), and the operating system must save
-the AVX registers; pffft checks once per process.
+the AVX registers (for x86-64-v4 also AVX-512 F, DQ, CD, BW, VL and VBMI2,
+and the AVX-512 registers); pffft checks once per process.
 
 - **Which builds dispatch:** x86-64 builds with SIMD and without
   `TARGET_C_ARCH`, whose compiler flags (`CMAKE_C_FLAGS` included, as
-  distributions pass them) do not enable x86-64-v3 already. A compiler whose
-  default target is x86-64-v3, or flags such as `-march=x86-64-v3` or
-  `-march=native` on a recent CPU, give one variant, which then has it all.
+  distributions pass them) leave a variant of the table to dispatch to: a
+  variant whose features the flags enable already is left out. A compiler
+  whose default target is x86-64-v3, or flags such as `-march=x86-64-v3`,
+  leave x86-64-v4 for double (`float: SSE1, double: AVX + x86_64_v4`), and
+  so does Clang's `-march=native` on a CPU without AVX-512; flags such as
+  `-march=x86-64-v4`, or `-march=native` on a CPU with AVX-512, give one
+  variant, which then has it all. GCC's `-march=native` turns off what the
+  CPU lacks (`-mno-avx512f`), which no variant's flags turn on again: on a
+  CPU without AVX-512 it gives one variant too.
   `TARGET_C_ARCH`, `-DPFFFT_SIMD_VARIANTS_FILE=` (empty), 32-bit x86, other
   architectures (but 32-bit ARM, below) and universal macOS builds build one
   variant as before.
@@ -355,12 +374,13 @@ the AVX registers; pffft checks once per process.
   order of preference, one line each: its id, its precisions, the CPU
   features it needs and its compiler flags. x86-64's,
   `src/variants/x86_64.cmake`, has `x86_64_v3`, and `x86_64_v4` (AVX-512)
-  commented out: it was no faster where we measured it. A build with other
-  variants copies the table, edits it and names the copy:
+  for double only: single precision with AVX-512 was no faster where we
+  measured it. A build with other variants copies the table, edits it and
+  names the copy, here with `x86_64_v4` for single precision too:
 
   ```
-  pffft_variant(x86_64_v3  f32,f64  PF_X86_V3  "-march=x86-64-v3" "/arch:AVX2")
-  pffft_variant(x86_64_v4  f32,f64  PF_X86_V4  "-march=x86-64-v4" "/arch:AVX512" "/arch:AVX512 -mno-prfchw")
+  pffft_variant(x86_64_v3  f32,f64  PF_X86_V3                     "-march=x86-64-v3" "/arch:AVX2")
+  pffft_variant(x86_64_v4  f32,f64  PF_X86_V4|PF_X86_AVX512VBMI2  "-march=x86-64-v4" "/arch:AVX512" "/arch:AVX512 -mno-prfchw")
   ```
   ```
   cmake -DPFFFT_SIMD_VARIANTS_FILE=/path/to/variants.cmake ...
@@ -375,7 +395,9 @@ the AVX registers; pffft checks once per process.
   alike (`PF_X86_V3|PF_X86_AVX512F`); the CPU must have all of them. They
   must name every feature the variant's flags enable, those they imply
   included (`-mavx -mfma` enables SSE3 to SSE4.2 and POPCNT too): the
-  compiler warns where they do not. A variant with a new id needs a source
+  compiler warns where they do not. The flags must enable every feature
+  named but AVX512-VBMI2 (`PF_X86_RUNTIME_ONLY`), which tells CPU
+  generations apart and which cl's `/arch:AVX512` does not announce. A variant with a new id needs a source
   per precision, `src/variants/<id>_f32.c` or `<id>_f64.c`, one line each
   (`#include "../pffft.c"`, `#include "../pffft_double.c"`).
 
@@ -442,8 +464,9 @@ the AVX registers; pffft checks once per process.
   ...`).
 
   With MSVC: `/D_USE_MATH_DEFINES` too, and `/arch:AVX2` for the sources of
-  x86_64_v3. Where the compiler's own flags enable every variant's features
-  already (`-march=native` on a recent CPU), CMake does not dispatch;
+  x86_64_v3 (and `/arch:AVX512` for those of x86_64_v4). Where the
+  compiler's own flags enable every variant's features already
+  (`-march=native` on a CPU with AVX-512), CMake does not dispatch;
   `pffft_dispatch.c` warns a build by hand, which still works but gains
   nothing.
   PFDSP by hand needs `src/pfdsp_dispatch*.cpp` too, for `pfdsp.h`; one
@@ -839,7 +862,8 @@ targets. It leaves out the eight lanes of both precisions too (below).
 64 and whose arrays have at most `eight_lanes_max_complex` bytes, and are
 not split (`split_max_complex`), run with eight lanes: single precision
 built for AVX2 and FMA (x86-64-v3) in 256-bit registers, double precision
-built for AVX-512 in 512-bit ones. The passes are pffft's usual ones on
+built for AVX-512 in 512-bit ones (in a build that dispatches, its
+`x86_64_v4` variant). The passes are pffft's usual ones on
 vectors of eight; the step between the lanes and the order of the output is
 an 8 x 8 transpose and a radix-8 DFT where four lanes have a 4 x 4 one and a
 radix-4 one. Their unordered output (`pffft_transform()`) is in another
@@ -1051,7 +1075,7 @@ The main changes on top of the original include:
 * improved benchmarking, see [https://github.com/hayguen/pffft_benchmarks](https://github.com/hayguen/pffft_benchmarks)
 * double support
 * AVX support for double
-* runtime SIMD dispatch on x86-64, 32-bit ARM, 64-bit RISC-V and big-endian PowerPC: the compiler's baseline and x86-64-v3, NEON, RVV or AltiVec in one library
+* runtime SIMD dispatch on x86-64, 32-bit ARM, 64-bit RISC-V and big-endian PowerPC: the compiler's baseline and x86-64-v3 (and x86-64-v4 for double), NEON, RVV or AltiVec in one library
 * NEON double, a dedicated WASM SIMD, RISC-V RVV, and ARM Helium backends
 * C++ headers (wrapper)
 * additional API helper functions

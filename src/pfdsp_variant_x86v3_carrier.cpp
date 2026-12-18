@@ -13,7 +13,7 @@
 #  include "pf_cpu_features.h"
 #  if !defined(PFDSP_REQUIRES_X86V3)
 #    error "src/pfdsp_variant_x86v3_carrier.cpp needs PFDSP_REQUIRES_X86V3, its requirements (src/variants/x86_64.cmake)"
-#  elif (PF_X86_COMPILED & (PFDSP_REQUIRES_X86V3)) != (PFDSP_REQUIRES_X86V3)
+#  elif ((PF_X86_COMPILED | PF_X86_RUNTIME_ONLY) & (PFDSP_REQUIRES_X86V3)) != (PFDSP_REQUIRES_X86V3)
 #    error "src/pfdsp_variant_x86v3_carrier.cpp needs the flags of x86_64_v3 (src/variants/x86_64.cmake)"
 #  endif
 #  if (PF_X86_COMPILED & ~(PFDSP_REQUIRES_X86V3)) != 0 || PF_X86_COMPILED_OTHER != 0
