@@ -46,14 +46,15 @@ static const PD_T *const PD(dispatch_tables)[] = {
 
 /* variant k (1, 2, ...; pffft_tuning_t.variant) of those the build has: NULL
    if it has fewer. A variant whose features the baseline's flags enable
-   already counts as left out, as cmake/simd_dispatch.cmake leaves it out:
+   already (but those of PF_CPU_RUNTIME_ONLY, which no flags need to)
+   counts as left out, as cmake/simd_dispatch.cmake leaves it out:
    it would be no better, and worse where the baseline's flags give more
    (-march=native followed by the variant's -march=x86-64-v3). */
 static const PD_T *PD(dispatch_variant)(int k) {
   int i;
   for (i = 0; i < PD_N_TABLES && k >= 1; i++) {
     const PD_T *v = PD(dispatch_tables)[i];
-    if (i > 0 && !(v->required & ~PD_BASELINE->compiled)) continue;
+    if (i > 0 && !(v->required & ~(PD_BASELINE->compiled | PF_CPU_RUNTIME_ONLY))) continue;
     if (--k == 0) return v;
   }
   return NULL;

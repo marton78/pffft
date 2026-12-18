@@ -15,7 +15,9 @@
    where there is one, as PF_CPU_DETECTS), PF_CPU_COMPILED and
    PF_CPU_COMPILED_OTHER its features that the compiler's flags enable, as
    its bits and as the features pffft does not detect (both 0 on other
-   architectures, which have no SIMD variants).
+   architectures, which have no SIMD variants), PF_CPU_RUNTIME_ONLY those
+   that a variant may require without its flags enabling them (x86:
+   PF_X86_RUNTIME_ONLY; 0 elsewhere).
 
    x86 detects unless the includer needs the bits only
    (PF_CPU_FEATURES_NO_DETECT); elsewhere detection imports a function of
@@ -30,6 +32,7 @@
 #  include "cpu_features/x86.h"
 #  define PF_CPU_COMPILED PF_X86_COMPILED
 #  define PF_CPU_COMPILED_OTHER PF_X86_COMPILED_OTHER
+#  define PF_CPU_RUNTIME_ONLY PF_X86_RUNTIME_ONLY
 #  if defined(PF_X86_CPUID)
 #    define PF_CPU_DETECTS 1
 #    define pf_cpu_features() pf_x86_features()
@@ -61,6 +64,10 @@
 #else
 #  define PF_CPU_COMPILED 0u
 #  define PF_CPU_COMPILED_OTHER 0u
+#endif
+
+#ifndef PF_CPU_RUNTIME_ONLY /* no feature of the architecture is detected only */
+#  define PF_CPU_RUNTIME_ONLY 0u
 #endif
 
 #endif /* PF_CPU_FEATURES_H */
