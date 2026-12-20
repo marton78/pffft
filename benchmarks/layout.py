@@ -62,6 +62,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+import symbols
+
 
 class Error(Exception):
     pass
@@ -110,15 +112,13 @@ FUNC_BASES = {
 
 # pffft_transform_internal, pffftd_x86_64_v3_transform_internal: one per copy
 COPY_ANCHOR = re.compile(r"^(pffftd?)(?:_(\w+?))?_transform_internal$")
-CLONE_SUFFIX = re.compile(r"(\.(isra|constprop|part|lto_priv)\.\d+|\.cold(\.\d+)?)+$")
-
-
 def kernel_base(name: str) -> str:
-    """The function of the source that name belongs to: name without the
-    suffixes of GCC's clones (.isra.0, .constprop.1, .part.0, .lto_priv.0,
-    and combinations) and of the part of a function that GCC moves out of
-    line (.cold)."""
-    return CLONE_SUFFIX.sub("", name)
+    """The function of the source that name belongs to: a C++ name
+    demangled and without its scope and parameters, without the suffixes of
+    compiler clones (GCC's .isra.0, .constprop.1, .part.0, .lto_priv.0,
+    Clang's .llvm.N, and combinations; symbols.source_name()), and without
+    that of the part of a function that GCC moves out of line (.cold)."""
+    return symbols.COLD.sub("", symbols.source_name(name))
 
 
 def is_cold(name: str) -> bool:
@@ -276,6 +276,7 @@ def nm_symbols(lib: Path, kinds: bool = False) -> list:
             if sys.platform == "darwin" or lib.suffix == ".dylib":
                 name = name.removeprefix("_")  # Mach-O C names
             out.append((int(f[0], 16), name, f[1]) if kinds else (int(f[0], 16), name))
+    symbols.prime(x[1] for x in out)
     return out
 
 

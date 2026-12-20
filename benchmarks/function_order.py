@@ -51,8 +51,8 @@ FILE_LEVEL = re.compile(r"^\s*(\.file|\.build_version|\.macosx_version_min|\.ios
                         r"\.att_syntax|\.machine|\.arch|\.cpu|\.fpu|\.option|\.attribute|\.eabi_attribute|"
                         r"\.abiversion|\.syntax|\.ident)\b")
 LABEL = re.compile(r"^([A-Za-z_.$][\w.$]*):")
-# GCC's clones and parts: rfftf1_ps.isra.0, radf4_ps.cold, split_top_ps.part.0
-SUFFIX = re.compile(r"(\.(isra|constprop|part|cold|lto_priv|localalias)(\.\d+)?)+$")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import symbols  # noqa: E402 (next to this file)
 
 
 class Error(Exception):
@@ -60,10 +60,15 @@ class Error(Exception):
 
 
 def base_name(name: str) -> str:
-    """The function's name without Mach-O's underscore and GCC's clone suffixes."""
+    """The function of the source: the name without Mach-O's underscore, a
+    C++ name demangled and without its scope and parameters, and without
+    the suffixes of clones and of GCC's cold parts (rfftf1_ps.isra.0,
+    radf4_ps.cold, split_top_ps.part.0: symbols.source_name()). So a
+    function has one name whether compiled as C or C++, and the seed:N and
+    file:PATH orders place it the same way."""
     if name.startswith("_") and sys.platform == "darwin":
         name = name[1:]
-    return SUFFIX.sub("", name)
+    return symbols.COLD.sub("", symbols.source_name(name))
 
 
 class Section:
@@ -194,6 +199,7 @@ def permute(text: str, spec: str):
     if not units:
         return text, []
     names = [unit_name(u) for u in units]
+    symbols.prime(n[1:] if n.startswith("_") and sys.platform == "darwin" else n for n in names)
     order = order_keys(names, spec)
     if order == list(range(len(units))):
         return text, names

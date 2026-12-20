@@ -1,0 +1,7 @@
+# The pinned reference of the codegen gate (.github/workflows/codegen-gate.yml):
+# the C tree before the port of the internals to C++, after the removal of
+# cl.exe. Every pull request's head is compared with it, as well as with its
+# merge base, so that small accepted differences cannot add up. Change it
+# only to re-pin (a new compiler on the runners, or the reference's own
+# commit replaced on merging), in a pull request of its own.
+52b61e6c2ccc7ebc4f00d731b9e7ffa6c5ecfd54

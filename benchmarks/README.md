@@ -262,6 +262,58 @@ functions two builds differ in, and `bench_fft --events` counts hardware
 events (Linux). [docs/code-layout.md](../docs/code-layout.md) explains why,
 how, and what was found.
 
+## Codegen gate
+
+Changes that should not change the generated code (moving code, turning
+macros into functions or templates, compiling the sources as C++) are
+checked by comparing the code itself, function by function, and the bits
+of the results. `.github/workflows/codegen-gate.yml` runs on every pull
+request, whatever its base branch, and builds three revisions: a pinned
+reference (`.github/codegen-reference`, the C tree before the port of the
+internals to C++), the merge base and the head. Each revision is checked
+out into the same directory and built for each target in the same build
+directory, so that no path differs.
+
+```sh
+python3 benchmarks/codegen.py diff A.a B.a          # two builds of a library, function by function
+python3 benchmarks/codegen.py selftest --cc "clang --target=aarch64-linux-gnu"
+python3 benchmarks/codegen_gate.py targets          # the targets, and which this machine builds
+python3 benchmarks/codegen_gate.py build gate --rev ref=master --rev head=. --accuracy \
+    --targets clang-x86_64,gcc-aarch64
+python3 benchmarks/codegen_gate.py report gate --pairs ref:head
+```
+
+`codegen.py` pairs the objects by name (`pffft.c.o` and `pffft.cpp.o` are
+one) and the functions by the function of the source they belong to
+(`symbols.py`: a C++ name demangled, without its scope and parameters,
+without the suffixes of compiler clones), so a C function pairs with itself
+compiled as C++ in an unnamed namespace. It compares the code (llvm-objdump,
+addresses taken out) and, apart from it, what every relocation resolves to:
+constants by their bytes and the alignment of their section, tables of
+pointers by what the pointers point to; an object, function or data object
+on one side only, or a comparison of no function, fails. The data
+comparison reads ELF; for clang-cl (COFF) and WebAssembly `--code-only`
+compares the code alone, which still sees a constant that the compiler
+names by value (clang-cl) or holds in the instruction (WebAssembly). Its
+self-test must report each bad fixture for its own reason: a changed
+constant, a changed pointer in a constant table (same bytes, another
+addend), a lost alignment attribute on a table, a vector type aligned to
+less than its size (x86-64: other moves), a function on one side only, and
+nothing to compare; and a C function and its C++ twin as identical.
+
+The report (`gate/report.md`, and the job's summary) has a line per target
+and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3
+and v4 variants, x86-64-v3 and v4 builds, arm64, WebAssembly, clang-cl)
+must be identical; level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
+ppc64, rv64gcv, arm-none-eabi) may differ where the loops and the stack
+accesses are the same. Both are for review: the job fails on them only with
+`--strict`. It fails if a revision does not build, if no function was
+compared, if the contraction changed (whether the compiler fuses a multiply
+and an add within one expression and across statements, probed with the
+flags of each copy: a silent change of the floating-point policy), or if
+the bits changed: `test_accuracy`'s hashes of every case, natively or under
+qemu, and `accuracy.py BASE HEAD --bits` on the x86-64 and arm64 runners.
+
 ## Engines
 
 | Engine | Library | Precisions | Lengths | Notes |
