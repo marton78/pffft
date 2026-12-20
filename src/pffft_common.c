@@ -394,6 +394,7 @@ void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   t->wide_ri4_max_complex = rule_value(&r->wide_ri4_max_complex, &c);
   t->wide_ri6_max_complex = rule_value(&r->wide_ri6_max_complex, &c);
   t->wide_ri8_max_complex = rule_value(&r->wide_ri8_max_complex, &c);
+  t->eight_lanes_max_complex = rule_value(&r->eight_lanes_max_complex, &c);
   t->variant = 0; /* the best variant this CPU runs: a tuning saved here works on any CPU */
   t->reserved = 0;
 }

@@ -149,6 +149,15 @@ extern "C" {
      can overflow, usually leading to a crash! Allocate the work array
      with pffft_aligned_malloc() in that case.
 
+     The order of this unordered output is internal to the setup: it
+     depends on the build, the CPU and the tuning (x86-64 runs some complex
+     transforms with eight lanes, in another order than with four). Give it
+     only to this setup, or to a setup of the same library, precision,
+     length and kind made with the same tuning: to the backward
+     transform, pffftd_zreorder() and the pffftd_zconvolve*() functions.
+     Store, send or compare ordered spectra (pffftd_transform_ordered() or
+     pffftd_zreorder()).
+
      input and output may alias.
   */
   PFFFT_EXPORT void pffftd_transform(const PFFFTD_Setup *setup, const double *input, double *output, double *work, pffft_direction_t direction);
@@ -264,7 +273,10 @@ extern "C" {
   */
   PFFFT_EXPORT void PFFFT_DEPRECATED pffftd_zconvolve_no_accu(const PFFFTD_Setup *setup, const double *dft_a, const double *dft_b, double *dft_ab, double scaling);
 
-  /* return 4 or 1 wether support AVX instructions was enabled when building pffft-double.c */
+  /* return 4 or 1 wether support AVX instructions was enabled when building pffft-double.c:
+     the lanes of the layout whose sizes pffftd_min_fft_size() and
+     pffftd_is_valid_size() give. On x86-64 with AVX-512 some complex
+     setups run eight lanes, which it does not tell. */
   PFFFT_EXPORT int pffftd_simd_size(void);
 
   /* the SIMD backend (SSE2, AVX, NEON, ...) of the variant that pffftd_new_setup()

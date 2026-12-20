@@ -81,6 +81,34 @@ its own CPU (`native`; under Rosetta `haswell`): the `--cmake` arguments come
 last and win. With MSVC or clang-cl the x86-64-v3 build of master is
 `-DTARGET_C_ARCH=AVX2`; under Rosetta add `--target rosetta`.
 
+## Eight lanes
+
+On x86-64, complex setups whose length is a multiple of 64 run with eight
+lanes, in single precision with AVX2 and FMA and in double precision with
+AVX-512, up to the tuning's `eight_lanes_max_complex` bytes and never in a
+split transform (README, "Thresholds chosen for the CPU"). They compute in
+another order (a radix-8 step across the lanes where four lanes have a
+radix-4 one, and another plan of the passes), so their bits differ from
+four lanes'. The split library's setups (`split=1k`) run eight lanes only up
+to 1 KiB, so for longer lengths its bits differ from the default build's;
+check a build with eight lanes with `--no-split`, and the four-lane code
+(`eight=0`) bit for bit, split included:
+
+```sh
+python3 benchmarks/accuracy.py master . --no-split --xform cplx   # eight lanes against master's four
+python3 benchmarks/accuracy.py master . --bits --tune B=eight=0   # four lanes: master's bits
+```
+
+Measured this way on 95 complex lengths up to 2^22, on a Xeon 6975P-C (gcc)
+and a Xeon Platinum 8573C (MSVC, AVX-512): the geometric mean of eight
+lanes' error over four lanes' was 0.996 in single precision and 0.997 and
+1.000 in double precision, the largest of a length 1.018 (single) and
+1.029 (double); with `eight=0` both gave master's bits.
+
+Within one lane count the bitwise checks hold as before: in place or not,
+ordered or reordered. A build for a CPU without them (any build for Arm,
+32-bit x86, an x86-64 baseline) computes as before.
+
 ## The reference
 
 The exact transform is a mixed-radix FFT in double-double arithmetic (about

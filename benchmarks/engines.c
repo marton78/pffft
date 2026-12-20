@@ -65,7 +65,8 @@ typedef char bench_tuning_layout_matches_pffft_tuning_t[
   offsetof(bench_tuning, whole_lines_min_complex) == offsetof(pffft_tuning_t, whole_lines_min_complex) &&
   offsetof(bench_tuning, split_level_sweeps_min_complex) == offsetof(pffft_tuning_t, split_level_sweeps_min_complex) &&
   offsetof(bench_tuning, wide_rows_max_complex) == offsetof(pffft_tuning_t, wide_rows_max_complex) &&
-  offsetof(bench_tuning, wide_ri8_max_complex) == offsetof(pffft_tuning_t, wide_ri8_max_complex)
+  offsetof(bench_tuning, wide_ri8_max_complex) == offsetof(pffft_tuning_t, wide_ri8_max_complex) &&
+  offsetof(bench_tuning, eight_lanes_max_complex) == offsetof(pffft_tuning_t, eight_lanes_max_complex)
   ? 1 : -1];
 
 /* the array in which a pair leaves its result */
@@ -130,6 +131,7 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   b.wide_ri4_max_complex = t.wide_ri4_max_complex;
   b.wide_ri6_max_complex = t.wide_ri6_max_complex;
   b.wide_ri8_max_complex = t.wide_ri8_max_complex;
+  b.eight_lanes_max_complex = t.eight_lanes_max_complex;
   bench_tune_apply(tune, &b);
   t.split_max_real = b.split_max_real;
   t.split_max_complex = b.split_max_complex;
@@ -149,6 +151,7 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   t.wide_ri4_max_complex = b.wide_ri4_max_complex;
   t.wide_ri6_max_complex = b.wide_ri6_max_complex;
   t.wide_ri8_max_complex = b.wide_ri8_max_complex;
+  t.eight_lanes_max_complex = b.eight_lanes_max_complex;
   return t;
 }
 
@@ -222,9 +225,14 @@ static void destroy_pffft(bench_instance *inst)
 /* ------------------------------------------------------------------------
  * pffft from a shared library given with --lib: "pffft@label", which calls
  * its pffft_transform_ordered(), "pffft-ip@label", the same in place (as
- * pffft-ip, only when --engines names it), and "pffft-nw@label", the same as
+ * pffft-ip, only when --engines names it), "pffft-nw@label", the same as
  * pffft@label without a work array (NULL, so that the transform makes its
- * own; only when --engines names it, and only up to arrays of 256 KiB). The library may be of any revision, so no header describes
+ * own; only when --engines names it, and only up to arrays of 256 KiB),
+ * "pffft-un@label", pffft_transform() without reordering (as pffft-un), and
+ * "pffft-cv@label", one block of a fast convolution: pffft_transform()
+ * forward, pffft_zconvolve() with a filter's spectrum and pffft_transform()
+ * backward (both only when --engines names them; pffft-cv@ only from a
+ * library with pffft_zconvolve()). The library may be of any revision, so no header describes
  * it: its functions are called through pointers that spell setups and arrays
  * as void * and enums as int.
  * ---------------------------------------------------------------------- */
@@ -236,10 +244,13 @@ typedef int (*lib_is_valid_size_fn)(int n, int transform);
 typedef void (*lib_destroy_setup_fn)(void *setup);
 typedef void (*lib_transform_fn)(const void *setup, const void *in, void *out, void *work,
                                  int direction);
+typedef void (*lib_zconvolve_fn)(const void *setup, const void *a, const void *b, void *ab);
 
 typedef struct state_lib {
   void *setup;
-  lib_transform_fn transform;
+  lib_transform_fn transform; /* ordered, or for pffft-un@ and pffft-cv@ unordered */
+  lib_zconvolve_fn zconvolve; /* pffft-cv@ */
+  void *filter; /* pffft-cv@: the spectrum of the filter, or NULL */
   lib_destroy_setup_fn destroy_setup;
   bench_bufs bufs;
 } state_lib;
@@ -277,6 +288,8 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
   /* pffft-nw@: the transform puts its work array on the stack, which is
      1 MiB in the main thread of Windows and iOS */
   if (e->variant == 2 && (size_t)n * (cplx ? 2 : 1) * sizeof(scalar) > NW_MAX_BYTES) return 1;
+  /* pffft-cv@: revisions without pffft_zconvolve() */
+  if (e->variant == 4 && !bench_dl_sym(e->lib, PF_SYMBOL("zconvolve"))) return 1;
   s = malloc(sizeof *s);
   if (!s) return 1;
   if (new_setup_tuned && default_tuning) {
@@ -294,9 +307,29 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
     free(s);
     return BENCH_TUNE_FORCED_VARIANT(e->tune) ? -1 : 1; /* a valid size: the variant failed */
   }
-  lib_function(e->lib, PF_SYMBOL("transform_ordered"), &s->transform);
+  lib_function(e->lib, e->variant >= 3 ? PF_SYMBOL("transform") : PF_SYMBOL("transform_ordered"),
+               &s->transform);
+  lib_function(e->lib, PF_SYMBOL("zconvolve"), &s->zconvolve);
   lib_function(e->lib, PF_SYMBOL("destroy_setup"), &s->destroy_setup);
   s->bufs = *bufs;
+  s->filter = NULL;
+  if (e->variant == 4) {
+    /* the filter: a unit impulse, so that the output is the input times n,
+       as of the other engines; its spectrum in the setup's own order. The
+       third array is the output's, free until the run. */
+    const size_t len = (size_t)n * (cplx ? 2 : 1);
+    scalar *impulse = bufs->buf[2];
+    size_t i;
+    s->filter = bench_aligned_alloc(len * sizeof(scalar));
+    if (!s->filter) {
+      s->destroy_setup(s->setup);
+      free(s);
+      return 1;
+    }
+    for (i = 0; i < len; i++) impulse[i] = 0;
+    impulse[0] = 1;
+    s->transform(s->setup, impulse, s->filter, bufs->buf[3], 0); /* PFFFT_FORWARD */
+  }
   inst->variant = bench_variant_in_use(e->lib, BENCH_IS_F64, s->setup);
   return instance_ready(inst, s, bufs, e->variant == 1 ? IN_PLACE : OUT_OF_PLACE, n, cplx, (double)n);
 }
@@ -336,10 +369,26 @@ static void run_lib_nw(const bench_instance *inst, int pairs)
   }
 }
 
+/* pffft-cv@label: one block of a fast convolution: x forward into z, z
+ * times the filter into y, y backward into z (the output, which the next
+ * forward transform overwrites) */
+static void run_lib_cv(const bench_instance *inst, int pairs)
+{
+  const state_lib *s = inst->state;
+  void *x = s->bufs.buf[0], *y = s->bufs.buf[1], *z = s->bufs.buf[2], *work = s->bufs.buf[3];
+  int i;
+  for (i = 0; i < pairs; i++) {
+    s->transform(s->setup, x, z, work, 0); /* PFFFT_FORWARD */
+    s->zconvolve(s->setup, z, s->filter, y);
+    s->transform(s->setup, y, z, work, 1); /* PFFFT_BACKWARD */
+  }
+}
+
 static void destroy_lib(bench_instance *inst)
 {
   state_lib *s = inst->state;
   s->destroy_setup(s->setup);
+  if (s->filter) bench_aligned_free(s->filter);
   free(s);
 }
 
@@ -911,7 +960,7 @@ int BENCH_LIB_ENGINES(const char *label, const char *path, bench_engine *list, i
                                         PF_SYMBOL("transform_ordered")};
   void *lib;
   int i;
-  if (max < 3) {
+  if (max < 5) {
     snprintf(err, errlen, "no room for the engines of %s", path);
     return -1;
   }
@@ -937,5 +986,13 @@ int BENCH_LIB_ENGINES(const char *label, const char *path, bench_engine *list, i
   list[2].run = run_lib_nw;
   list[2].variant = 2;
   list[2].on_request = 1;
-  return 3;
+  list[3] = list[1];
+  snprintf(list[3].name, sizeof list[3].name, "pffft-un@%s", label);
+  list[3].run = run_lib; /* with pffft_transform(), see create_lib() */
+  list[3].variant = 3;
+  list[4] = list[1];
+  snprintf(list[4].name, sizeof list[4].name, "pffft-cv@%s", label);
+  list[4].run = run_lib_cv;
+  list[4].variant = 4;
+  return 5;
 }

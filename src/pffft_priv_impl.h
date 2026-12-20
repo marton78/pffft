@@ -73,6 +73,9 @@
 #endif
 
 
+/* the eight-lane copy has none of the functions of the API that take no
+   setup (PFFFT_EIGHT_LANES): the four-lane copy's answer for the library */
+#ifndef PFFFT_EIGHT_LANES
 int FUNC_SIMD_SIZE(void) { return SIMD_SZ; }
 
 int FUNC_MIN_FFT_SIZE(pffft_transform_t transform) {
@@ -114,6 +117,7 @@ int FUNC_NEAREST_SIZE(int N, pffft_transform_t cplx, int higher) {
 }
 
 const char * FUNC_SIMD_ARCH(void) { return VARCH; }
+#endif /* PFFFT_EIGHT_LANES */
 
 
 /*
@@ -156,6 +160,13 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     moved single short lengths either way (EPYC 7763 with MSVC: -9.5% to
     +14% at n = 64 and 96).
   - Never on WebAssembly, where Emscripten's _mm_prefetch does nothing.
+  - Not in the eight-lane copy of double precision (AVX-512, a vector per
+    cache line): on a Xeon Platinum 8573C its complex transforms of 24 KiB
+    to 1 MiB ran 1 to 32% slower with the prefetches than without (and so
+    up to 24% slower than four lanes), at any distance from 128 to 512
+    bytes; without them they are 1 to 67% faster than four lanes. Single
+    precision with eight lanes (32-byte vectors) gains from them, as four
+    lanes do.
   The x86 SIMD headers have already included pf_fma_x86.h and _mm_prefetch.
 */
 /* the distance in bytes: a constant, which the compiler folds into the
@@ -164,6 +175,9 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 /* extend this list when compilers add later Zen targets */
 #if defined(__znver1__) || defined(__znver2__) || defined(__znver3__) || \
     defined(__znver4__) || defined(__znver5__) || defined(__znver6__)
+#  define PF_NO_PREFETCH
+#endif
+#if SIMD_SZ == 8 && defined(PFFFT_PRECISION_DOUBLE)
 #  define PF_NO_PREFETCH
 #endif
 #if !defined(PFFFT_DISABLE_PREFETCH) && !defined(PF_NO_PREFETCH) && defined(PFFFT_X86_HAVE_SSE) && \
@@ -1023,6 +1037,61 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
   and the twiddles are all 1, as in the ido == 2 branch of passf4_ps. So
   this pass takes no twiddles, and the strides are constants.
 */
+#if SIMD_SZ == 8
+/* Eight lanes (whose backends have FMA): Steps 2 and 4 with the K8 products
+   fused into the additions of Step 4, as in DFT8_FWD below: one rounding
+   fewer per odd output, which keeps double precision as accurate as four
+   lanes at the powers of 4, where eight lanes take a radix-8 pass and four
+   lanes none. u1 and u3 are d1 and d3 before their K8. */
+#define PASSF8_TWIDDLE_                                                        \
+    v4sf u1r = VSUB_FSIGN(d1r, d1i), u1i = VADD_FSIGN(d1i, d1r);               \
+    v4sf u3r = VADD_FSIGN(d3r, d3i), u3i = VSUB_FSIGN(d3i, d3r);
+#define PASSF8_ODD_(ST) {                                                      \
+      const v4sf k_ = LD_PS1(K8);                                              \
+      v4sf t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);             \
+      v4sf t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);             \
+      v4sf er = VSUB(u1r, u3r), ei = VSUB(u1i, u3i);  /* t3 = K8*e */           \
+      v4sf ar = VADD(u1r, u3r), ai = VADD(u1i, u3i);  /* t4 = K8*(-ai, ar) */   \
+      (void)nK8;                                                               \
+      ST(1, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));                           \
+      ST(5, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));                           \
+      if (fsign < 0) {                                                         \
+        ST(3, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));                         \
+        ST(7, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));                         \
+      } else {                                                                 \
+        ST(3, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));                         \
+        ST(7, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));                         \
+      }                                                                        \
+    }
+#else
+#define PASSF8_TWIDDLE_ \
+    /* Step 2: twiddle diffs by W8^k */                                               \
+    /* d0 *= W8^0 = 1 (no-op) */                                                      \
+    /* d1 *= W8^1 = K8*(1 + fsign*j) */                                               \
+    { v4sf a = d1r, b = d1i;                                                          \
+      d1r = VMUL(LD_PS1(K8), VSUB_FSIGN(a, b));                                       \
+      d1i = VMUL(LD_PS1(K8), VADD_FSIGN(b, a)); }                                     \
+    /* d2 *= W8^2 = fsign*j: in Step 4 */                                             \
+    /* d3 *= W8^3 = K8*(-1 + fsign*j) */                                              \
+    { v4sf a = d3r, b = d3i;                                                          \
+      d3r = VMUL(LD_PS1(nK8), VADD_FSIGN(a, b));                                      \
+      d3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(b, a)); }
+#define PASSF8_ODD_(ST) \
+    /* Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7) */                             \
+    {                                                                                 \
+      /* d2 times fsign*j: d2r' = -fsign*d2i, d2i' = fsign*d2r */                     \
+      v4sf t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);                    \
+      v4sf t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);                    \
+      v4sf t4i = VSUB(d1r, d3r);  /* times fsign below */                             \
+      v4sf t4r = VSUB(d3i, d1i);                                                      \
+      v4sf t3r = VADD(d1r, d3r), t3i = VADD(d1i, d3i);                                \
+                                                                                      \
+      ST(1, VADD(t2r, t3r), VADD(t2i, t3i));                                          \
+      ST(3, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));                              \
+      ST(5, VSUB(t2r, t3r), VSUB(t2i, t3i));                                          \
+      ST(7, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));                              \
+    }
+#endif
 #define PASSF8_LOOP(ST)                                                               \
   static const float K8 = (float)M_SQRT1_2;   /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */ \
   const float nK8 = -K8;                                                              \
@@ -1059,17 +1128,7 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
     v4sf d2r = VSUB(x2r, x6r), d2i = VSUB(x2i, x6i);                                  \
     v4sf d3r = VSUB(x3r, x7r), d3i = VSUB(x3i, x7i);                                  \
                                                                                       \
-    /* Step 2: twiddle diffs by W8^k */                                               \
-    /* d0 *= W8^0 = 1 (no-op) */                                                      \
-    /* d1 *= W8^1 = K8*(1 + fsign*j) */                                               \
-    { v4sf a = d1r, b = d1i;                                                          \
-      d1r = VMUL(LD_PS1(K8), VSUB_FSIGN(a, b));                                       \
-      d1i = VMUL(LD_PS1(K8), VADD_FSIGN(b, a)); }                                     \
-    /* d2 *= W8^2 = fsign*j: in Step 4 */                                             \
-    /* d3 *= W8^3 = K8*(-1 + fsign*j) */                                              \
-    { v4sf a = d3r, b = d3i;                                                          \
-      d3r = VMUL(LD_PS1(nK8), VADD_FSIGN(a, b));                                      \
-      d3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(b, a)); }                                    \
+    PASSF8_TWIDDLE_                                                                   \
                                                                                       \
     /* Step 3: DFT-4 on sums -> even outputs (0,2,4,6) */                             \
     {                                                                                 \
@@ -1085,20 +1144,7 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
       ST(6, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));                              \
     }                                                                                 \
                                                                                       \
-    /* Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7) */                             \
-    {                                                                                 \
-      /* d2 times fsign*j: d2r' = -fsign*d2i, d2i' = fsign*d2r */                     \
-      v4sf t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);                    \
-      v4sf t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);                    \
-      v4sf t4i = VSUB(d1r, d3r);  /* times fsign below */                             \
-      v4sf t4r = VSUB(d3i, d1i);                                                      \
-      v4sf t3r = VADD(d1r, d3r), t3i = VADD(d1i, d3i);                                \
-                                                                                      \
-      ST(1, VADD(t2r, t3r), VADD(t2i, t3i));                                          \
-      ST(3, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));                              \
-      ST(5, VSUB(t2r, t3r), VSUB(t2i, t3i));                                          \
-      ST(7, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));                              \
-    }                                                                                 \
+    PASSF8_ODD_(ST)                                                                   \
   }
 
 #if PF_WIDE
@@ -1351,7 +1397,7 @@ CPLX_IDO2_WRAPPER(passf6_ri_pf_ps, passf6_loop_ps, PF_ALL | PF_RI6)
 #  endif
 #endif
 
-#if SIMD_SZ == 4 /* for cfftb_il_ps */
+#if SIMD_SZ == 4 || SIMD_SZ == 8 /* for cfftb_il_ps */
 /*
   The last pass of the backward complex transform (ido == 1, radix 8, 6 or
   4, as cffti1_ps puts them last) with its output interleaved
@@ -3089,6 +3135,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
   }
 }
 
+#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
 static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
                                       const float *wa, const int *ifac, int pf_mask) {
@@ -3166,6 +3213,7 @@ static NEVER_INLINE(v4sf *) rfftb1_ps(int n, const v4sf *input_readonly, v4sf *w
 #endif
   return in; /* this is in fact the output .. */
 }
+#endif /* SIMD_SZ != 8 */
 
 #define IFAC_MAX_SIZE 25 /* max number of integer factors for the decomposition, +2 */
 static int decompose(int n, int *ifac, const int *ntryh) {
@@ -3320,6 +3368,26 @@ static void cffti1_ps(int n, float *wa, int *ifac)
      below writes the 6 (ido == 1) only trivial twiddles, which passf6_ps
      does not read, as for the 8; the twiddles of all passes still take
      2*n floats, as sum (ip-1)*ido = n-1 for any order of the factors. */
+#if SIMD_SZ == 8
+  /* Eight lanes, where n has a 3 but no lone 2 (an even power of 2: N/8 =
+     3*4^a*5^b...): one 4 becomes 2*2, a 2 to merge with the 3 below and a
+     radix-2 pass, [5.., 3.., 4.., 4] -> [2, 5.., 3.., 4.., 2] ->
+     [5.., 4.., 2, 6], as many passes. The radix-3 pass with twiddles that it
+     replaces made those lengths up to 6% less accurate than four lanes (f64
+     complex 1920). Four lanes keep their factors, and their bits. */
+  if (nf >= 2 && ifac[2] != 2 && ifac[nf+1] == 4) {
+    int k3 = 0;
+    for (k1 = 2; k1 <= nf+1; ++k1)
+      if (ifac[k1] == 3) k3 = k1;
+    if (k3) {
+      assert(nf + 3 <= IFAC_MAX_SIZE);
+      for (k1 = nf+1; k1 >= 2; --k1) ifac[k1+1] = ifac[k1];
+      ifac[2] = 2;
+      ifac[nf+2] = 2;
+      ifac[1] = ++nf;
+    }
+  }
+#endif
   if (nf >= 2 && ifac[2] == 2) {
     int k3 = 0;
     for (k1 = 3; k1 <= nf+1; ++k1)
@@ -3401,6 +3469,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
   }
 }
 
+#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here.
    Not inlined: the split transforms call it for their blocks, out of line
    as when the transforms that are not split called it too. */
@@ -3430,6 +3499,7 @@ static NEVER_INLINE(v4sf *) cfftf1_ps(int n, const v4sf *input_readonly, v4sf *w
 
   return in; /* this is in fact the output .. */
 }
+#endif /* SIMD_SZ != 8 */
 
 /*
   Long transforms (issue #130).
@@ -3468,6 +3538,7 @@ static NEVER_INLINE(v4sf *) cfftf1_ps(int n, const v4sf *input_readonly, v4sf *w
   behind them.
 */
 
+#if SIMD_SZ == 4 || SIMD_SZ == 8 /* 8: the eight-lane copy, whose transforms are not split */
 #if SIMD_SZ == 4 /* the split transforms need split_cplx_last */
 /* the factors of the DFTs of the blocks: ifac without its first factor */
 static void split_sub_ifac(const int *ifac, int *sub) {
@@ -3936,6 +4007,7 @@ static int split_leaf_odd(const int *ifac, int levels) {
   split_sub_ifac(ifac, sub);
   return split_leaf_odd(sub, levels - 1);
 }
+#endif /* SIMD_SZ == 4 */
 
 /*
   The 4x4 blocks of the complex finalize (after the forward passes) and
@@ -4032,6 +4104,7 @@ static int split_leaf_odd(const int *ifac, int levels) {
 #endif
 #define SPLIT_TOP_STACK_BYTES 16384 /* the chunks of all blocks, in place */
 
+#if SIMD_SZ == 4 /* the backward modes: split transforms only */
 /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
    FUNC_CPLX_PREPROCESS (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
    (SPLIT_TOP_RPRE) of in; dk = Ncvec/4 */
@@ -4055,6 +4128,7 @@ static ALWAYS_INLINE(void) split_top_pre_group(int mode, const v4sf *in, size_t 
   x[0] = r0; x[1] = i0; x[2] = r1; x[3] = i1;
   x[4] = r2; x[5] = i2; x[6] = r3; x[7] = i3;
 }
+#endif
 
 /* the butterflies of passf3_loop_ps, passf4_loop_ps and passf5_loop_ps for
    element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
@@ -4144,7 +4218,9 @@ static ALWAYS_INLINE(void) split_top_loop(const int p, const int mode, int M, co
       }
       split_top_bfly(p, x, ch, i, ido, wa, fsign, pf, ne);
     }
-  } else {
+  }
+#if SIMD_SZ == 4 /* the backward modes: split transforms only */
+  else {
     /* the preprocess of SPLIT_TOP_CHUNK_BYTES of each block into tmp, then
        the pass over them: reading the 4p streams of the reorder group by
        group, or in chunks of 2 KiB, took more time than the sweep it saves */
@@ -4169,6 +4245,9 @@ static ALWAYS_INLINE(void) split_top_loop(const int p, const int mode, int M, co
       }
     }
   }
+#else
+  (void)e; (void)tmp; (void)chunk;
+#endif
 }
 
 /* whether split_top_ps does the first pass of a split complex transform with
@@ -4194,16 +4273,23 @@ static int split_top_fused(int p, int M) {
     } \
   }
 SPLIT_TOP_FN(split_top3_il_ps, 3, SPLIT_TOP_IL, -1)
+#if SIMD_SZ == 4
 SPLIT_TOP_FN(split_top3_pre_ps, 3, SPLIT_TOP_PRE, +1)
 SPLIT_TOP_FN(split_top3_rpre_ps, 3, SPLIT_TOP_RPRE, +1)
+#endif
 SPLIT_TOP_FN(split_top4_il_ps, 4, SPLIT_TOP_IL, -1)
+#if SIMD_SZ == 4
 SPLIT_TOP_FN(split_top4_pre_ps, 4, SPLIT_TOP_PRE, +1)
 SPLIT_TOP_FN(split_top4_rpre_ps, 4, SPLIT_TOP_RPRE, +1)
+#endif
 SPLIT_TOP_FN(split_top5_il_ps, 5, SPLIT_TOP_IL, -1)
+#if SIMD_SZ == 4
 SPLIT_TOP_FN(split_top5_pre_ps, 5, SPLIT_TOP_PRE, +1)
 SPLIT_TOP_FN(split_top5_rpre_ps, 5, SPLIT_TOP_RPRE, +1)
+#endif
 #undef SPLIT_TOP_FN
 
+#if SIMD_SZ == 4 /* split transforms only */
 /* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
    backward: they preprocess chunk bytes of each block at a time into tmp
    (p*chunk bytes, or 2*p*M vectors), which is neither in nor ch */
@@ -4235,6 +4321,7 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk, SPLIT_TOP_STACK_BYTES / 5, pf);
 }
+#endif
 
 /*
   The pass plan of a setup that is not split: for each pass, its radix, l1,
@@ -4267,6 +4354,7 @@ static void pass_plan(int n, const int *ifac, const float *wa, int cplx, pass_ge
   }
 }
 
+#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* rfftf1_ps with the nf passes of pass */
 static NEVER_INLINE(v4sf *) rfftf1_plan_ps(int nf, const pass_geom *pass, const v4sf *input_readonly,
                                            v4sf *work1, v4sf *work2, int pf_mask) {
@@ -4321,6 +4409,7 @@ static NEVER_INLINE(v4sf *) rfftb1_plan_ps(int nf, const pass_geom *pass, const 
 #endif
   return in;
 }
+#endif /* SIMD_SZ != 8 */
 
 /* the complex passes K1 to KL of pass (0 to nf-1: all of them), with the
    caller's in, out, work1, work2, k, isign and pf by name. A macro, as the
@@ -4408,7 +4497,7 @@ static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4s
 #  define PFFFT_TOP_IL_MIN_N 48
 #endif
 
-#endif /* SIMD_SZ == 4 */
+#endif /* SIMD_SZ == 4 || SIMD_SZ == 8 */
 
 #undef CFFT_PLAN_PASSES
 #undef PASSF3_BFLY
@@ -4427,6 +4516,12 @@ static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4s
 
 
 struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of its variant, first */
+#ifdef PF_LANES_FIELD
+  int     lanes;  /* the SIMD_SZ of the copy that made it: 8 for a setup of the
+                     eight-lane copy, 4 for one of the four-lane copy that hands
+                     it setups (PF_TWIN); before the fields whose layout differs
+                     between the two */
+#endif
   int     N;
   int     Ncvec;  /* nb of complex simd vectors (N/4 if PFFFT_COMPLEX, N/8 if PFFFT_REAL) */
   /* hold the decomposition into small integers of N */
@@ -4457,10 +4552,41 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
   int pf;         /* pf_flags() of the arrays of the transform */
   pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
   pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
-#if SIMD_SZ == 4
+#if SIMD_SZ == 4 || SIMD_SZ == 8
   pass_geom pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
 #endif
 };
+
+#ifdef PF_TWIN
+/* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.c), with
+   eight lanes per vector, takes the complex transforms that new_setup hands
+   it; the functions of this copy then call its functions for its setups
+   (PF_TO_TWIN). Only pointers and scalars pass between the two, whose v4sf
+   differ. Hidden, as the copy's definitions are: a direct call, no PLT. */
+#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#    pragma GCC visibility push(hidden)
+#  endif
+SETUP_STRUCT *PF_TWIN(new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
+void PF_TWIN(destroy_setup)(SETUP_STRUCT *s);
+void PF_TWIN(transform)(const SETUP_STRUCT *setup, const float *input, float *output, float *work,
+                        pffft_direction_t direction);
+void PF_TWIN(transform_ordered)(const SETUP_STRUCT *setup, const float *input, float *output, float *work,
+                                pffft_direction_t direction);
+void PF_TWIN(zreorder)(const SETUP_STRUCT *setup, const float *in, float *out, pffft_direction_t direction);
+void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const float *a, const float *b, float *ab,
+                                   float scaling);
+void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const float *a, const float *b, float *ab, float scaling);
+void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const float *a, const float *b, float *ab);
+#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#    pragma GCC visibility pop
+#  endif
+/* the start of a function of this copy: a setup s of the eight-lane copy
+   runs that copy's function name, with args, instead. A statement of its
+   own, without a semicolon: in a copy without twin it is no code at all. */
+#  define PF_TO_TWIN(s, name, args) if ((s)->lanes != SIMD_SZ) { PF_TWIN(name) args; return; }
+#else
+#  define PF_TO_TWIN(s, name, args)
+#endif
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
    array): split_max_* for split_levels(), prefetch_min_* and whole_lines_min_*
@@ -4471,6 +4597,7 @@ static void default_tuning(pffft_tuning_t *t) {
   pffft_priv_cpu_tuning(t);
 }
 
+#ifndef PFFFT_EIGHT_LANES
 void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
   pffft_tuning_t t;
   if (size < sizeof t.size) return;
@@ -4480,6 +4607,7 @@ void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
   memcpy(tuning, &t, size);
   tuning->size = size;
 }
+#endif
 
 
 /* The fields of the setup for transform_long, from its split and nf_odd;
@@ -4520,6 +4648,10 @@ static NEVER_INLINE(void) setup_long_path(SETUP_STRUCT *s, size_t level_sweeps_m
   if (s->transform == PFFFT_REAL) s->bwd_flip = split_real_bwd_flip(s->thr.compose, s->split);
   if (s->transform == PFFFT_COMPLEX && !s->split && s->Ncvec*SIMD_SZ >= PFFFT_TOP_IL_MIN_N)
     s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
+#elif SIMD_SZ == 8
+  (void)level_sweeps_min; (void)leaves; (void)l;
+  if (s->transform == PFFFT_COMPLEX && s->Ncvec*SIMD_SZ >= PFFFT_TOP_IL_MIN_N)
+    s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
 #else
   (void)level_sweeps_min; (void)leaves; (void)l;
 #endif
@@ -4546,8 +4678,26 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
      handle other cases (or maybe just switch to a scalar fft, I don't know..) */
   if (transform == PFFFT_REAL)    { if ((N%(2*SIMD_SZ*SIMD_SZ)) || N<=0) return s; }
   if (transform == PFFFT_COMPLEX) { if ((N%(  SIMD_SZ*SIMD_SZ)) || N<=0) return s; }
+#if SIMD_SZ == 8 /* the eight-lane copy has complex transforms only */
+  if (transform == PFFFT_REAL) return s;
+#endif
+#ifdef PF_TWIN
+  /* complex transforms whose length is a multiple of 64 (8*8), of arrays up
+     to eight_lanes_max_complex bytes and not split: the eight-lane copy, if
+     its passes take the length */
+  if (transform == PFFFT_COMPLEX && N % 64 == 0) {
+    size_t bytes = 2*(size_t)N*sizeof(float);
+    if (bytes <= t->eight_lanes_max_complex && bytes <= t->split_max_complex) {
+      s = PF_TWIN(new_setup_tuned)(N, transform, t);
+      if (s) return s;
+    }
+  }
+#endif
   s = (SETUP_STRUCT*)malloc(sizeof(SETUP_STRUCT));
   if (!s) return 0;
+#ifdef PF_LANES_FIELD
+  s->lanes = SIMD_SZ;
+#endif
   /* assert((N % 32) == 0); */
   s->N = N;
   s->transform = transform;
@@ -4563,7 +4713,7 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     int j = k%SIMD_SZ;
     for (m=0; m < SIMD_SZ-1; ++m) {
       /* cos and sin of -2*pi*(m+1)*k/N */
-      float *c = &s->e[(2*(i*3 + m) + 0) * SIMD_SZ + j], *sn = &s->e[(2*(i*3 + m) + 1) * SIMD_SZ + j];
+      float *c = &s->e[(2*(i*(SIMD_SZ-1) + m) + 0) * SIMD_SZ + j], *sn = &s->e[(2*(i*(SIMD_SZ-1) + m) + 1) * SIMD_SZ + j];
       cos_sin_2pi_ps((m+1)*k, N, c, sn);
       *sn = -*sn;
     }
@@ -4597,6 +4747,8 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
     s->nf_odd = split_leaf_odd(s->ifac, s->split);
     pass_plan(n, s->ifac, s->twiddle, transform == PFFFT_COMPLEX, s->pass);
   }
+#elif SIMD_SZ == 8 /* not split */
+  pass_plan(s->Ncvec, s->ifac, s->twiddle, 1, s->pass);
 #endif
   setup_long_path(s, transform == PFFFT_REAL ? t->split_level_sweeps_min_real : t->split_level_sweeps_min_complex);
 
@@ -4609,11 +4761,13 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
   return s;
 }
 
+#ifndef PFFFT_EIGHT_LANES /* the four-lane copy hands it its setups, tuned */
 SETUP_STRUCT *FUNC_NEW_SETUP(int N, pffft_transform_t transform) {
   pffft_tuning_t t;
   default_tuning(&t);
   return new_setup(N, transform, &t);
 }
+#endif
 
 SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
   pffft_tuning_t t;
@@ -4640,6 +4794,9 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
     TUNING_FIELD(wide_ri4_max_complex);
     TUNING_FIELD(wide_ri6_max_complex);
     TUNING_FIELD(wide_ri8_max_complex);
+#ifdef PF_TWIN /* only the hand-off to the eight-lane copy reads it */
+    TUNING_FIELD(eight_lanes_max_complex);
+#endif
 #undef TUNING_FIELD
   }
   return new_setup(N, transform, &t);
@@ -4649,12 +4806,14 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
 void FUNC_DESTROY(SETUP_STRUCT *s) {
   if (!s)
     return;
+  PF_TO_TWIN(s, destroy_setup, (s))
   FUNC_ALIGNED_FREE(s->data);
   free(s);
 }
 
-#if ( SIMD_SZ == 4 )    /* !defined(PFFFT_SIMD_DISABLE) */
+#if SIMD_SZ == 4 || SIMD_SZ == 8 /* !defined(PFFFT_SIMD_DISABLE); 8: the eight-lane copy */
 
+#if SIMD_SZ == 4 /* real transforms */
 /* [0 0 1 2 3 4 5 6 7 8] -> [0 8 7 6 5 4 3 2 1] */
 static void reversed_copy(int N, const v4sf *in, int in_stride, v4sf *out) {
   v4sf g0, g1;
@@ -4688,12 +4847,15 @@ static void unreversed_copy(int N, const v4sf *in, v4sf *out, int out_stride) {
   h0 = VSWAPHL(h0, h1);
   UNINTERLEAVE2(h0, g1, out[0], out[1]);
 }
+#endif /* SIMD_SZ == 4 */
 
 void FUNC_ZREORDER(const SETUP_STRUCT *setup, const float *in, float *out, pffft_direction_t direction) {
   int k, N = setup->N, Ncvec = setup->Ncvec;
   const v4sf *vin = (const v4sf*)in;
   v4sf *vout = (v4sf*)out;
+  PF_TO_TWIN(setup, zreorder, (setup, in, out, direction))
   assert(in != out && VALIGNED(in) && VALIGNED(out));
+#if SIMD_SZ == 4 /* the eight-lane copy has complex transforms only */
   if (setup->transform == PFFFT_REAL) {
     int dk = N/32;
     if (direction == PFFFT_FORWARD) {
@@ -4711,21 +4873,26 @@ void FUNC_ZREORDER(const SETUP_STRUCT *setup, const float *in, float *out, pffft
       unreversed_copy(dk, (v4sf*)(in + N/4), (v4sf*)(out + N - 6*SIMD_SZ), -8);
       unreversed_copy(dk, (v4sf*)(in + 3*N/4), (v4sf*)(out + N - 2*SIMD_SZ), -8);
     }
-  } else {
+  } else
+#else
+  (void)N;
+#endif
+  {
     if (direction == PFFFT_FORWARD) {
       for (k=0; k < Ncvec; ++k) {
-        int kk = (k/4) + (k%4)*(Ncvec/4);
+        int kk = (k/SIMD_SZ) + (k%SIMD_SZ)*(Ncvec/SIMD_SZ);
         INTERLEAVE2(vin[k*2], vin[k*2+1], vout[kk*2], vout[kk*2+1]);
       }
     } else {
       for (k=0; k < Ncvec; ++k) {
-        int kk = (k/4) + (k%4)*(Ncvec/4);
+        int kk = (k/SIMD_SZ) + (k%SIMD_SZ)*(Ncvec/SIMD_SZ);
         UNINTERLEAVE2(vin[kk*2], vin[kk*2+1], vout[k*2], vout[k*2+1]);
       }
     }
   }
 }
 
+#if SIMD_SZ == 4
 void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
@@ -4981,6 +5148,117 @@ static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *
   REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
 
+#else /* SIMD_SZ == 8 */
+
+/*
+  The 8x8 blocks of the complex finalize and preprocess of the eight-lane
+  copy, each shared by its two loops (FUNC_CPLX_FINALIZE and
+  cplx_finalize_reorder, FUNC_CPLX_PREPROCESS and cplx_reorder_preprocess).
+  Macros on the caller's named vectors r0..r7 and i0..i7, as the 4x4 blocks
+  are: with arrays of vectors (and functions that took them), Clang kept
+  the block on the stack, 66 to 100 stack accesses per block.
+
+  DFT8_FWD: the forward DFT of length 8 of z_l = r_l + i i_l, in place, in
+  natural order; with r and i swapped, the backward one. Two DFTs of length
+  4 (even and odd inputs), then the odd ones times w^s, w = exp(-i pi/4), in
+  the last butterflies: the products by 1/sqrt(2) are fused into them, one
+  rounding fewer (on its own, the product made the eight-lane transforms
+  3 to 5% less accurate than the four-lane ones at some lengths).
+*/
+#define DFT4_FWD_(x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i) { \
+    v4sf t0r = VADD(x0r, x2r), t0i = VADD(x0i, x2i), t1r = VSUB(x0r, x2r), t1i = VSUB(x0i, x2i);      \
+    v4sf t2r = VADD(x1r, x3r), t2i = VADD(x1i, x3i), t3r = VSUB(x1r, x3r), t3i = VSUB(x1i, x3i);      \
+    y0r = VADD(t0r, t2r); y0i = VADD(t0i, t2i);                                                       \
+    y2r = VSUB(t0r, t2r); y2i = VSUB(t0i, t2i);                                                       \
+    y1r = VADD(t1r, t3i); y1i = VSUB(t1i, t3r);                                                       \
+    y3r = VSUB(t1r, t3i); y3i = VADD(t1i, t3r);                                                       \
+  }
+#define DFT8_FWD(r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7) {                     \
+    const v4sf h_ = LD_PS1((float)M_SQRT1_2);                                                         \
+    v4sf er0, ei0, er1, ei1, er2, ei2, er3, ei3, or0, oi0, or1, oi1, or2, oi2, or3, oi3, a_, b_;      \
+    DFT4_FWD_(r0, i0, r2, i2, r4, i4, r6, i6, er0, ei0, er1, ei1, er2, ei2, er3, ei3)                \
+    DFT4_FWD_(r1, i1, r3, i3, r5, i5, r7, i7, or0, oi0, or1, oi1, or2, oi2, or3, oi3)                \
+    r0 = VADD(er0, or0); i0 = VADD(ei0, oi0);                                                         \
+    r4 = VSUB(er0, or0); i4 = VSUB(ei0, oi0);                                                         \
+    /* s = 1: (a + ib)(1 - i)/sqrt(2) = h(a + b) + ih(b - a) */                                       \
+    a_ = VADD(or1, oi1); b_ = VSUB(oi1, or1);                                                         \
+    r1 = VMADD(a_, h_, er1); i1 = VMADD(b_, h_, ei1);                                                 \
+    r5 = VMSUB(a_, h_, er1); i5 = VMSUB(b_, h_, ei1);                                                 \
+    /* s = 2: (a + ib)(-i) = b - ia */                                                                \
+    r2 = VADD(er2, oi2); i2 = VSUB(ei2, or2);                                                         \
+    r6 = VSUB(er2, oi2); i6 = VADD(ei2, or2);                                                         \
+    /* s = 3: (a + ib)(-1 - i)/sqrt(2) = h(b - a) - ih(a + b) */                                      \
+    a_ = VSUB(oi3, or3); b_ = VADD(or3, oi3);                                                         \
+    r3 = VMADD(a_, h_, er3); i3 = VMSUB(b_, h_, ei3);                                                 \
+    r7 = VMSUB(a_, h_, er3); i7 = VMADD(b_, h_, ei3);                                                 \
+  }
+/* VTRANSPOSE8 of the 8 vectors at p, p + st, ..., p + 7*st, into r0..r7,
+   where the backend has no faster way */
+#ifndef VLOAD_TRANSPOSE8
+#  define VLOAD_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) {                                 \
+    r0 = (p)[0]; r1 = (p)[st]; r2 = (p)[2*(st)]; r3 = (p)[3*(st)];                                   \
+    r4 = (p)[4*(st)]; r5 = (p)[5*(st)]; r6 = (p)[6*(st)]; r7 = (p)[7*(st)];                          \
+    VTRANSPOSE8(r0, r1, r2, r3, r4, r5, r6, r7);                                                     \
+  }
+#endif
+#ifndef VSTORE_TRANSPOSE8
+#  define VSTORE_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) {                                \
+    VTRANSPOSE8(r0, r1, r2, r3, r4, r5, r6, r7);                                                     \
+    (p)[0] = r0; (p)[st] = r1; (p)[2*(st)] = r2; (p)[3*(st)] = r3;                                   \
+    (p)[4*(st)] = r4; (p)[5*(st)] = r5; (p)[6*(st)] = r6; (p)[7*(st)] = r7;                          \
+  }
+#endif
+/* the vectors of a block, for M(s), s = 0..7 */
+#define EACH8_(M) M(0) M(1) M(2) M(3) M(4) M(5) M(6) M(7)
+/* CPLX_FINALIZE_8X8: the 8x8 block of the 16 vectors at in (re and im of
+   elements 8k..8k+7 of the passes' output, lane m the m-th of the 8
+   transforms of length Ncvec) with its 14 twiddles at w; afterwards r_s, i_s
+   hold elements 8k+q + s*Ncvec in lane q */
+#define CPLX_FINALIZE_8X8(in, w)                                                                     \
+  VLOAD_TRANSPOSE8((in), 2, r0, r1, r2, r3, r4, r5, r6, r7);                                         \
+  VLOAD_TRANSPOSE8((in) + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);                                     \
+  VCPLXMUL(r1, i1, (w)[0], (w)[1]); VCPLXMUL(r2, i2, (w)[2], (w)[3]);                                \
+  VCPLXMUL(r3, i3, (w)[4], (w)[5]); VCPLXMUL(r4, i4, (w)[6], (w)[7]);                                \
+  VCPLXMUL(r5, i5, (w)[8], (w)[9]); VCPLXMUL(r6, i6, (w)[10], (w)[11]);                              \
+  VCPLXMUL(r7, i7, (w)[12], (w)[13]);                                                                \
+  DFT8_FWD(r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7)
+/* CPLX_PREPROCESS_8X8: its inverse up to the factor 8, from r0..i7, with the
+   block's 14 twiddles at w, into the 16 vectors at out */
+#define CPLX_PREPROCESS_8X8(w, out)                                                                       \
+  DFT8_FWD(i0, i1, i2, i3, i4, i5, i6, i7, r0, r1, r2, r3, r4, r5, r6, r7)                           \
+  VCPLXMULCONJ(r1, i1, (w)[0], (w)[1]); VCPLXMULCONJ(r2, i2, (w)[2], (w)[3]);                        \
+  VCPLXMULCONJ(r3, i3, (w)[4], (w)[5]); VCPLXMULCONJ(r4, i4, (w)[6], (w)[7]);                        \
+  VCPLXMULCONJ(r5, i5, (w)[8], (w)[9]); VCPLXMULCONJ(r6, i6, (w)[10], (w)[11]);                      \
+  VCPLXMULCONJ(r7, i7, (w)[12], (w)[13]);                                                            \
+  VSTORE_TRANSPOSE8((out), 2, r0, r1, r2, r3, r4, r5, r6, r7);                                       \
+  VSTORE_TRANSPOSE8((out) + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7)
+#define BLOCK8_VARS_ v4sf r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7
+/* r_s, i_s to out[2s], out[2s+1] */
+#define STORE8_(s) out[16*k + 2*s] = r##s; out[16*k + 2*s + 1] = i##s;
+#define LOAD8_(s) r##s = in[16*k + 2*s]; i##s = in[16*k + 2*s + 1];
+
+void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+  int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
+  BLOCK8_VARS_;
+  assert(in != out);
+  for (k=0; k < dk; ++k) {
+    CPLX_FINALIZE_8X8(in + 16*k, e + 14*k);
+    EACH8_(STORE8_)
+  }
+}
+
+void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+  int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
+  BLOCK8_VARS_;
+  assert(in != out);
+  for (k=0; k < dk; ++k) {
+    EACH8_(LOAD8_)
+    CPLX_PREPROCESS_8X8(e + 14*k, out + 16*k);
+  }
+}
+
+#endif /* SIMD_SZ */
+
 
 /*
   The ordered transforms: FUNC_ZREORDER fused with the step before it
@@ -5024,6 +5302,7 @@ static ALWAYS_INLINE(void) load_pairs(const float *p0, const float *p1, const fl
 #  define UNINTERLEAVE2_FROM(p, a, b) UNINTERLEAVE2((p)[0], (p)[1], a, b)
 #endif
 
+#if SIMD_SZ == 4
 /* the 4x4 block k of cplx_finalize_reorder, with the same arithmetic: element
    4k+q in x[2q], x[2q+1] */
 static ALWAYS_INLINE(void) cplx_finalize_block(const v4sf *in, const v4sf *e, int k, v4sf *x) {
@@ -5083,6 +5362,48 @@ static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4s
   }
 }
 
+#else /* SIMD_SZ == 8 */
+
+/* FUNC_CPLX_FINALIZE, then FUNC_ZREORDER forward: element 8k+q + s*Ncvec to
+   pair k + s*dk (stream s) */
+#define INTERLEAVE8_(s) INTERLEAVE2(r##s, i##s, out[2*(k + s*dk)], out[2*(k + s*dk) + 1]);
+static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e,
+                                                int lines) {
+  int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
+  BLOCK8_VARS_;
+  (void)lines; /* each stream gets a 32- or 64-byte vector pair per block */
+  assert(in != out);
+  for (k=0; k < dk; ++k) {
+    CPLX_FINALIZE_8X8(in + 16*k, e + 14*k);
+    EACH8_(INTERLEAVE8_)
+  }
+}
+
+/* FUNC_ZREORDER backward, then FUNC_CPLX_PREPROCESS */
+#define UNINTERLEAVE8_(s) UNINTERLEAVE2(in[2*(k + s*dk)], in[2*(k + s*dk) + 1], r##s, i##s);
+static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+  int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
+  BLOCK8_VARS_;
+  assert(in != out);
+  for (k=0; k < dk; ++k) {
+    EACH8_(UNINTERLEAVE8_)
+    CPLX_PREPROCESS_8X8(e + 14*k, out + 16*k);
+  }
+}
+#undef INTERLEAVE8_
+#undef UNINTERLEAVE8_
+#undef STORE8_
+#undef LOAD8_
+#undef BLOCK8_VARS_
+#undef EACH8_
+#undef CPLX_FINALIZE_8X8
+#undef CPLX_PREPROCESS_8X8
+#undef DFT8_FWD
+#undef DFT4_FWD_
+
+#endif /* SIMD_SZ */
+
+#if SIMD_SZ == 4 /* real and split transforms */
 #ifndef VPAIRS
 /* the loop of real_finalize_reorder, nb blocks per step (a constant); o:
    block 0, which the caller has computed. Each stream gets its vectors in
@@ -5369,6 +5690,7 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
   }
   REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
+#endif /* SIMD_SZ == 4 */
 
 #undef CPLX_FINALIZE_4X4
 #undef CPLX_PREPROCESS_4X4
@@ -5427,6 +5749,7 @@ static NEVER_INLINE(int) transform_top_il(const SETUP_STRUCT *setup, const v4sf 
    that path is a large part of the cost of short transforms. buff0 is the
    output, buff1 the work array; ib as in FUNC_TRANSFORM_INTERNAL. Returns
    the index of the array that holds the result. */
+#if SIMD_SZ == 4
 static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *vinput, v4sf *buff0, v4sf *buff1,
                                         int ib, pffft_direction_t direction, int ordered) {
   int k, Ncvec = setup->Ncvec, nf_odd = setup->nf_odd;
@@ -5517,6 +5840,10 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
   }
   return ib;
 }
+#else
+/* the eight-lane copy does not split: its long path is transform_top_il */
+#  define transform_long transform_top_il
+#endif
 
 /* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL) */
 static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float *finput, float *foutput,
@@ -5539,13 +5866,16 @@ static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float
     ib = transform_long(setup, vinput, buff[0], buff[1], ib, direction, ordered);
   } else if (direction == PFFFT_FORWARD) {
     ib = !ib;
+#if SIMD_SZ == 4 /* the eight-lane copy has complex transforms only */
     if (setup->transform == PFFFT_REAL) {
       ib = (rfftf1_plan_ps(setup->ifac[1], setup->pass, vinput, buff[ib], buff[!ib],
                            setup->pf) == buff[0] ? 0 : 1);
       if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
       else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
-    } else {
+    } else
+#endif
+    {
       v4sf *tmp = buff[ib];
       for (k=0; k < Ncvec; ++k) {
         UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
@@ -5560,12 +5890,15 @@ static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float
     if (vinput == buff[ib]) {
       ib = !ib; /* may happen when finput == foutput */
     }
+#if SIMD_SZ == 4
     if (setup->transform == PFFFT_REAL) {
       if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       else FUNC_REAL_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       ib = (rfftb1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
                            setup->pf) == buff[0] ? 0 : 1);
-    } else {
+    } else
+#endif
+    {
       if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       else FUNC_CPLX_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
@@ -5643,6 +5976,7 @@ void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const float *a, const floa
   v4sf vscal = LD_PS1(scaling);
   int i;
 
+  PF_TO_TWIN(s, zconvolve_accumulate, (s, a, b, ab, scaling))
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   ar0 = ((v4sf_union*)va)[0].f[0];
   ai0 = ((v4sf_union*)va)[1].f[0];
@@ -5670,6 +6004,7 @@ void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const float *a, const float *b,
   const int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
+  PF_TO_TWIN(s, zconvolve_scale, (s, a, b, ab, scaling))
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   sar = ((v4sf_union*)va)[0].f[0];
   sai = ((v4sf_union*)va)[1].f[0];
@@ -5696,6 +6031,7 @@ void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const float *a, const float *b, float
   const int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
+  PF_TO_TWIN(s, zconvolve, (s, a, b, ab))
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   sar = ((v4sf_union*)va)[0].f[0];
   sai = ((v4sf_union*)va)[1].f[0];
@@ -5719,6 +6055,9 @@ void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const float *a, const float *b, float
 #undef ZCONV_SCALE
 #undef ZCONV_PLAIN
 
+/* real transforms only: none in the eight-lane copy, and -1 for its setups
+   (complex) here */
+#ifndef PFFFT_EIGHT_LANES
 int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *s, const float *in, float *out, float scaling) {
   int j, nv = s->Ncvec * 2;  /* number of simd vectors: alternating real/imag vector pairs */
   /* no RESTRICT: in may alias out by contract */
@@ -5726,6 +6065,9 @@ int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *s, const float *in, float *out, float s
   v4sf *vout = (v4sf*)out;
   const float nscaling = scaling / (float)s->N;  /* unit-gain normalization */
   v4sf vs = LD_PS1(nscaling);
+#ifdef PF_LANES_FIELD
+  if (s->lanes != SIMD_SZ) return -1;
+#endif
   if (s->transform != PFFFT_REAL) return -1;
   assert(VALIGNED(in) && VALIGNED(out));
   /*
@@ -5763,6 +6105,9 @@ int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const float *x, const float *hzp, f
   const v4sf *vx = (const v4sf*)x;
   const v4sf *vh = (const v4sf*)hzp;
   v4sf *vab = (v4sf*)ab;
+#ifdef PF_LANES_FIELD
+  if (s->lanes != SIMD_SZ) return -1;
+#endif
   if (s->transform != PFFFT_REAL) return -1;
   assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
   /*
@@ -5790,8 +6135,9 @@ int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const float *x, const float *hzp, f
   }
   return 0;
 }
+#endif /* PFFFT_EIGHT_LANES */
 
-#else  /* #if ( SIMD_SZ == 4 )   * !defined(PFFFT_SIMD_DISABLE) */
+#else  /* #if SIMD_SZ == 4 || SIMD_SZ == 8   * !defined(PFFFT_SIMD_DISABLE) */
 
 /* standard routine using scalar floats, without SIMD stuff. */
 
@@ -5977,7 +6323,7 @@ int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *s, const float *x, const float
   return 0;
 }
 
-#endif /* #if ( SIMD_SZ == 4 )    * !defined(PFFFT_SIMD_DISABLE) */
+#endif /* #if SIMD_SZ == 4 || SIMD_SZ == 8    * !defined(PFFFT_SIMD_DISABLE) */
 
 
 /* the caller's work array must be aligned as VALIGNED asks; the one on the
@@ -5985,15 +6331,20 @@ int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *s, const float *x, const float
    (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
    build of double precision is less */
 void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
+  PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(setup, input, output, (v4sf*)work, direction, 0);
 }
 
 void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
+  PF_TO_TWIN(setup, transform_ordered, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(setup, input, output, (v4sf*)work, direction, 1);
 }
 
 
-/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex */
+/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex
+   (not in the eight-lane copy, which has its own SIMD_SZ) */
+#ifndef PFFFT_EIGHT_LANES
 #include "pffft_validate_simd_impl.h"
+#endif

@@ -774,13 +774,95 @@ static int test_tuning(void)
   return ret;
 }
 
+/* Complex setups with and without eight lanes (eight_lanes_max_complex;
+   x86-64 builds for AVX2 and FMA, or AVX-512 for double): the same ordered
+   transform up to rounding, both directions, for lengths that are multiples
+   of 64 (with the factors 3 and 5 of the radix-6 plan), and the setup with
+   eight lanes consistent with itself: transform + zreorder gives the bits of
+   the ordered transform, and the unordered round trip gives x times N.
+   Elsewhere both setups run four lanes and agree exactly. Returns 1 on
+   failure. */
+static int test_eight_lanes(void)
+{
+  static const int sizes[] = {64, 128, 192, 320, 960, 1536, 1920, 4096, 15360, 65536};
+  const double tol = sizeof(pffft_scalar) == 4 ? 1e-5 : 1e-13;
+  int i, k, d, ret = 0;
+  for (i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); ++i) {
+    const int N = sizes[i], len = 2 * N;
+    pffft_tuning_t eight, four;
+    setup_t *s8, *s4;
+    pffft_scalar *x, *y8, *y4, *u, *w;
+    PF(default_tuning)(&eight, sizeof eight);
+    eight.eight_lanes_max_complex = (size_t)-1;
+    eight.split_max_complex = (size_t)-1;
+    four = eight;
+    four.eight_lanes_max_complex = 0;
+    s8 = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &eight);
+    s4 = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &four);
+    x = PF(aligned_malloc)((size_t)len * sizeof *x);
+    y8 = PF(aligned_malloc)((size_t)len * sizeof *x);
+    y4 = PF(aligned_malloc)((size_t)len * sizeof *x);
+    u = PF(aligned_malloc)((size_t)len * sizeof *x);
+    w = PF(aligned_malloc)((size_t)len * sizeof *x);
+    if (!s8 || !s4 || !x || !y8 || !y4 || !u || !w) { printf("eight lanes: no setup for %d\n", N); ret = 1; }
+    else {
+      for (k = 0; k < len; ++k) x[k] = (pffft_scalar)(k * 7919 % 2003 - 1001) / 1001;
+      for (d = 0; d < 2; ++d) {
+        pffft_direction_t dir = d ? PFFFT_BACKWARD : PFFFT_FORWARD;
+        double err = 0, ref = 0;
+        PF(transform_ordered)(s8, x, y8, w, dir);
+        PF(transform_ordered)(s4, x, y4, w, dir);
+        for (k = 0; k < len; ++k) {
+          err += ((double)y8[k] - y4[k]) * ((double)y8[k] - y4[k]);
+          ref += (double)y4[k] * y4[k];
+        }
+        if (err > tol * tol * ref) {
+          printf("complex %d %s: eight lanes differ from four by %g (relative)\n", N, d ? "backward" : "forward", sqrt(err / ref));
+          ret = 1;
+        }
+        /* transform + zreorder: the bits of the ordered transform */
+        if (d == 0) {
+          PF(transform)(s8, x, u, w, PFFFT_FORWARD);
+          PF(zreorder)(s8, u, y4, PFFFT_FORWARD);
+        } else {
+          PF(zreorder)(s8, x, u, PFFFT_BACKWARD);
+          PF(transform)(s8, u, y4, w, PFFFT_BACKWARD);
+        }
+        if (memcmp(y8, y4, (size_t)len * sizeof *x)) {
+          printf("complex %d %s: transform + zreorder differ from the ordered transform\n", N, d ? "backward" : "forward");
+          ret = 1;
+        }
+      }
+      /* the unordered round trip */
+      {
+        double err = 0, ref = 0;
+        PF(transform)(s8, x, u, w, PFFFT_FORWARD);
+        PF(transform)(s8, u, y8, w, PFFFT_BACKWARD);
+        for (k = 0; k < len; ++k) {
+          double e = (double)y8[k] / N - x[k];
+          err += e * e;
+          ref += (double)x[k] * x[k];
+        }
+        if (err > tol * tol * ref) { printf("complex %d: the unordered round trip is off by %g\n", N, sqrt(err / ref)); ret = 1; }
+      }
+    }
+    PF(aligned_free)(x); PF(aligned_free)(y8); PF(aligned_free)(y4); PF(aligned_free)(u); PF(aligned_free)(w);
+    PF(destroy_setup)(s8);
+    PF(destroy_setup)(s4);
+  }
+  if (!ret) printf("complex setups with and without eight lanes agreed.\n");
+  return ret;
+}
+
 /* The row kernels and the [re | im] kernels of single precision at 256 bits
    (wide_rows_min_* and wide_rows_max_*, wide_ri_min_complex and
    wide_ri*_max_complex of the tuning; x86-64 builds with AVX2 and FMA) give
    the same bits as the four-lane loops: every length from 32 to 16384
    points with a factor 2^5 or more, transformed with them at every size and
-   without them, both directions, ordered and not, also split. Elsewhere the
-   fields do nothing and the two agree trivially. Returns 1 on failure. */
+   without them, both directions, ordered and not, also split; all with four
+   lanes (eight_lanes_max_complex 0), whose loops these kernels replace.
+   Elsewhere the fields do nothing and the two agree trivially. Returns 1 on
+   failure. */
 static int test_rows_bits(void)
 {
   static const char *what[] = { "the row kernels", "the [re | im] kernels" };
@@ -796,6 +878,7 @@ static int test_rows_bits(void)
     setup_t *s_on, *s_off;
     pffft_scalar *x, *y_on, *y_off, *w;
     PF(default_tuning)(&on, sizeof on);
+    on.eight_lanes_max_complex = 0;
     if (split) on.split_max_real = on.split_max_complex = 1024;
     off = on;
     if (which == 0) {
@@ -853,7 +936,8 @@ static int test_rows_bits(void)
    builds whose kernels do the same operations per element print the same
    lines: CI compares a build with the 256-bit kernels (x86-64, AVX2 and FMA,
    float) with one built with PFFFT_DISABLE_WIDE. Always the default tuning
-   and variant (the other options do not apply). */
+   and variant (the other options do not apply), with four lanes
+   (eight_lanes_max_complex 0): the two builds share the eight-lane copy. */
 static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t n)
 {
   const unsigned char *b = (const unsigned char *)p;
@@ -877,6 +961,7 @@ static int print_hashes(void)
       setup_t *s;
       pffft_scalar *x, *y, *z, *w;
       PF(default_tuning)(&tu, sizeof tu);
+      tu.eight_lanes_max_complex = 0;
       if (t == 1) {
         tu.wide_rows_min_real = tu.wide_rows_min_complex = 0;
         tu.wide_rows_max_real = tu.wide_rows_max_complex = (size_t)-1;
@@ -1044,7 +1129,7 @@ int main(int argc, char **argv)
 
   if (hash) return print_hashes();
 
-  resTuning = test_tuning() | test_rows_bits();
+  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes();
 
   resNextPw2 = 0;
   resIsPw2 = 0;

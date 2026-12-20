@@ -157,6 +157,15 @@ extern "C" {
      obvious, that the result for negative frequencies are not output,
      cause of symmetry.
 
+     The order of this unordered output is internal to the setup: it
+     depends on the build, the CPU and the tuning (x86-64 runs some complex
+     transforms with eight lanes, in another order than with four). Give it
+     only to this setup, or to a setup of the same library, precision,
+     length and kind made with the same tuning: to the backward
+     transform, pffft_zreorder() and the pffft_zconvolve*() functions. Store,
+     send or compare ordered spectra (pffft_transform_ordered() or
+     pffft_zreorder()).
+
      input and output may alias.
   */
   PFFFT_EXPORT void pffft_transform(const PFFFT_Setup *setup, const float *input, float *output, float *work, pffft_direction_t direction);
@@ -272,7 +281,10 @@ extern "C" {
   */
   PFFFT_EXPORT void PFFFT_DEPRECATED pffft_zconvolve_no_accu(const PFFFT_Setup *setup, const float *dft_a, const float *dft_b, float *dft_ab, float scaling);
 
-  /* return 4 or 1 wether support SSE/NEON/Altivec instructions was enabled when building pffft.c */
+  /* return 4 or 1 wether support SSE/NEON/Altivec instructions was enabled when building pffft.c:
+     the lanes of the layout whose sizes pffft_min_fft_size() and
+     pffft_is_valid_size() give. On x86-64 with AVX2 and FMA some complex
+     setups run eight lanes, which it does not tell. */
   PFFFT_EXPORT int pffft_simd_size(void);
 
   /* the SIMD backend (SSE1, NEON, ...) of the variant that pffft_new_setup()

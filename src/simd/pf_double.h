@@ -59,6 +59,7 @@
 
 typedef double vsfscalar;
 
+#include "pf_avx512_double.h"
 #include "pf_avx_double.h"
 #include "pf_sse2_double.h"
 #include "pf_wasm_double.h"
