@@ -201,10 +201,12 @@ endif()
 # length and threshold, from the library's sources (split_depth_prec.c
 # includes them, once per precision, to see the setup's fields)
 if (PFFFT_USE_TYPE_FLOAT AND PFFFT_USE_TYPE_DOUBLE)
+  set_source_files_properties(split_depth_prec.c PROPERTIES LANGUAGE CXX) # cmake/kernel_cxx.cmake
   add_library(split_depth_f32 OBJECT split_depth_prec.c)
   add_library(split_depth_f64 OBJECT split_depth_prec.c)
   target_compile_definitions(split_depth_f64 PRIVATE SPLIT_DEPTH_F64)
   foreach (obj split_depth_f32 split_depth_f64)
+    pffft_kernel_cxx_flags(${obj})
     target_include_directories(${obj} PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft ${PFFFT_SOURCE_DIR}/src)
     target_compile_definitions(${obj} PRIVATE PFFFT_STATIC_DEFINE)
     # the library's SIMD choice: else they compile the default one (SSE2 on

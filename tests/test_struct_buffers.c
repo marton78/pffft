@@ -11,11 +11,11 @@
    TEST_STRUCT_BUFFERS_UNITY included in this file and in
    test_struct_buffers_double.c (a unity build), otherwise as sources of
    their own, which CMake builds with GCC's link-time optimisation. Both
-   are wrong only in an optimised build. */
+   are wrong only in an optimised build. Both are C++ (the test as well,
+   in the unity build), with pffft_common.c, which is C, on its own. */
 
 #ifdef TEST_STRUCT_BUFFERS_UNITY
-#  include "pffft_common.c" /* both precisions: pffft_double.c is in test_struct_buffers_double.c */
-#  include "pffft.c"
+#  include "pffft.c" /* pffft_double.c is in test_struct_buffers_double.c */
 #else
 #  include "pffft.h"
 #endif

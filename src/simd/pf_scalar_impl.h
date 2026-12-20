@@ -47,6 +47,7 @@
 #include "pf_may_alias.h"
 
 #if !defined(SIMD_SZ) && defined(PFFFT_SCALVEC_ENABLED)
+PF_LOCAL_TYPES_BEGIN
 typedef struct PF_MAY_ALIAS {
   vsfscalar a;
   vsfscalar b;
@@ -60,6 +61,7 @@ typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   vsfscalar f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 #  define VARCH "4xScalar"
 #  define VREQUIRES_ALIGN 0
@@ -189,10 +191,12 @@ typedef vsfscalar v4sf;
 
 #  define SIMD_SZ 1
 
+PF_LOCAL_TYPES_BEGIN
 typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   vsfscalar f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 #  define VARCH "Scalar"
 #  define VREQUIRES_ALIGN 0

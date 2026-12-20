@@ -40,13 +40,17 @@
     && (defined(__VEC__) || defined(__ALTIVEC__))
 #include <altivec.h>
 typedef __vector float v4sf;
+/* the control of vec_perm, one name for PF_LITERAL */
+typedef __vector unsigned char pf_altivec_perm;
 
 #  define SIMD_SZ 4
 
+PF_LOCAL_TYPES_BEGIN
 typedef union v4sf_union {
   v4sf  v;
   float f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 #  define VREQUIRES_ALIGN 1  /* not sure, if really required */
 #  define VARCH "ALTIVEC"
@@ -114,15 +118,15 @@ static inline v4sf pf_altivec_sqrt(v4sf x) {
     x2 = vec_mergeh(y1, y3);                    \
     x3 = vec_mergel(y1, y3);                    \
   }
-#  define VSWAPHL(a,b) vec_perm(a,b, (__vector unsigned char){16,17,18,19,20,21,22,23,8,9,10,11,12,13,14,15})
+#  define VSWAPHL(a,b) vec_perm(a,b, PF_LITERAL(pf_altivec_perm){16,17,18,19,20,21,22,23,8,9,10,11,12,13,14,15})
 
 /* a with lane 0 replaced by the scalar f */
 #  define VSET_LANE0(a,f) vec_insert(f, a, 0)
 
 /* reverse/flip all floats */
-#  define VREV_S(a)    vec_perm(a,a, (__vector unsigned char){12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3})
+#  define VREV_S(a)    vec_perm(a,a, PF_LITERAL(pf_altivec_perm){12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3})
 /* reverse/flip complex floats */
-#  define VREV_C(a)    vec_perm(a,a, (__vector unsigned char){8,9,10,11,12,13,14,15,0,1,2,3,4,5,6,7})
+#  define VREV_C(a)    vec_perm(a,a, PF_LITERAL(pf_altivec_perm){8,9,10,11,12,13,14,15,0,1,2,3,4,5,6,7})
 
 #  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0xF) == 0)
 

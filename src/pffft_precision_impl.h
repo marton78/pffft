@@ -103,9 +103,24 @@
 #if defined(COMPILER_GCC)
 #  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
 #  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
-#  define RESTRICT __restrict
-/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size */
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
+/* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
+#  define RESTRICT __restrict__
+/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size.
+   An array of variable length, which C++ has as an extension of GCC and
+   Clang: their warning (-pedantic) left out here only */
+#  if !defined(__cplusplus)
+#    define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
+#  else
+#    if defined(__clang__)
+#      define PF_VLA_PUSH _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wvla-extension\"")
+#      define PF_VLA_POP _Pragma("clang diagnostic pop")
+#    else
+#      define PF_VLA_PUSH _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wvla\"")
+#      define PF_VLA_POP _Pragma("GCC diagnostic pop")
+#    endif
+#    define VLA_ARRAY_ON_STACK(type__, varname__, size__) \
+       PF_VLA_PUSH type__ varname__[size__] PF_STACK_ARRAY_ALIGN; PF_VLA_POP
+#  endif
 #elif defined(COMPILER_MSVC)
 #  define ALWAYS_INLINE(return_type) __forceinline return_type
 #  define NEVER_INLINE(return_type) __declspec(noinline) return_type
@@ -126,6 +141,12 @@
    SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
    vectors should be limited to these macros 
 */
+/* compiled as C++, the types of the backend and of pffft_priv_impl.h are
+   this copy's own (simd/pf_local_types.h) */
+#ifdef __cplusplus
+#  define PF_LOCAL_TYPES_BEGIN namespace {
+#  define PF_LOCAL_TYPES_END }
+#endif
 #ifdef PFFFT_PRECISION_DOUBLE
 #  if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
 /* a variant above the baseline of a build that dispatches at run time: its
@@ -143,8 +164,15 @@
 
 #ifdef PFFFT_PRECISION_DOUBLE
 /* have code comparable with this definition: pffft_priv_impl.h is
-   written for float */
+   written for float (in C++, Clang warns of a keyword's macro) */
+#  if defined(__cplusplus) && defined(__clang__)
+#    pragma clang diagnostic push
+#    pragma clang diagnostic ignored "-Wkeyword-macro"
+#  endif
 #  define float double
+#  if defined(__cplusplus) && defined(__clang__)
+#    pragma clang diagnostic pop
+#  endif
 #endif
 
 /* the names of this copy's functions (pffft_names.h) */
@@ -197,6 +225,19 @@
 #endif
 #include "pffft_names.h"
 
+#ifdef PFFFT_DISPATCH
+#  define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
+#  include "pf_cpu_features.h" /* for pffft_dispatch_variant.h, with its system headers */
+#endif
+
+/* Compiled as C++, the implementation has C linkage: the functions that
+   are not static keep their names (those of the API, the eight-lane copy's,
+   the variants' and their tables, which pffft_dispatch.c and
+   pffft_common.c call). The headers of the system and of the compiler are
+   included above. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 #ifdef PFFFT_EIGHT_LANES
 #  if SIMD_SZ == 8
 /* hidden, without a table: only its four-lane copy calls it */
@@ -205,11 +246,6 @@
 #    endif
 #    undef PFFFT_EXPORT
 #    define PFFFT_EXPORT
-#    ifdef PFFFT_DISPATCH
-#      define PFFFT_SETUP_EXTRA const void *variant; /* as its four-lane copy's setups */
-#    else
-#      define PFFFT_SETUP_EXTRA
-#    endif
 void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
 #    include "pffft_priv_impl.h"
 #    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
@@ -223,6 +259,8 @@ typedef int PF_VNAME(no_eight_lanes);
 #elif defined(PFFFT_DISPATCH)
 #  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
 #else
-#  define PFFFT_SETUP_EXTRA
 #  include "pffft_priv_impl.h"
+#endif
+#ifdef __cplusplus
+}
 #endif

@@ -67,8 +67,8 @@ option(PFFFT_BUILD_EXAMPLES   "Build pffft examples?" ${PFFFT_IS_TOPLEVEL})
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_EXTENSIONS OFF)
 
-set(CMAKE_CXX_STANDARD 98)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# C++: the standard of the caller or the compiler's default; the libraries
+# and programs that need one ask for it (cxx_std_17, CXX_STANDARD 11)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # root source directory (for subdirectory CMakeLists.txt to reference source files)
@@ -89,6 +89,7 @@ include(cmake/compiler_warnings.cmake)
 include(cmake/simd_backend_probe.cmake)
 include(cmake/simd_dispatch.cmake)
 include(cmake/staged_objects.cmake)
+include(cmake/kernel_cxx.cmake)
 find_package(PAPI)
 
 
@@ -205,12 +206,13 @@ function(pffft_library_begin target lang)
   endif()
 endfunction()
 
-# pffft_library_end(<target> <C|CXX> <static define> [LINK <libraries>...]
+# pffft_library_end(<target> <static define> [LINK <libraries>...]
 #                   [PRIVATE_INCLUDES <dirs>...]): the libraries it links
 # (LINK, then ASan's and the math library), the include directories (the
-# public include/, then PRIVATE_INCLUDES), hidden symbols, and the
-# definition that tells the headers of a static library.
-function(pffft_library_end target lang static_define)
+# public include/, then PRIVATE_INCLUDES), hidden symbols (in C and C++
+# sources alike: PFFFT's kernels are C++), and the definition that tells
+# the headers of a static library.
+function(pffft_library_end target static_define)
   cmake_parse_arguments(_lib "" "" "LINK;PRIVATE_INCLUDES" ${ARGN})
   target_link_libraries( ${target} ${_lib_LINK} ${ASANLIB} ${MATHLIB} )
   target_include_directories(${target}
@@ -221,7 +223,8 @@ function(pffft_library_end target lang static_define)
       ${_lib_PRIVATE_INCLUDES}
   )
   set_target_properties(${target} PROPERTIES
-    ${lang}_VISIBILITY_PRESET hidden
+    C_VISIBILITY_PRESET hidden
+    CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
   )
   if(NOT BUILD_SHARED_LIBS)
@@ -248,14 +251,15 @@ set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu
 # compiles, in the order of the sources, with PFFFT's own settings
 # (pffft_stage_objects() below): a library whose sources CMake knows to be
 # C++ would make every program that links it link the C++ runtime, though
-# the library needs none. Xcode compiles them in PFFFT itself (PFFFT_STAGE,
-# cmake/staged_objects.cmake).
+# the library needs none. Its kernels (every source but pffft_common.c and
+# pffft_dispatch.c) are C++ (cmake/kernel_cxx.cmake). Xcode compiles them in
+# PFFFT itself (PFFFT_STAGE, cmake/staged_objects.cmake).
 set(PFFFT_OBJECT_SOURCES ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK})
 set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
 list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.]c$")
 list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.]c$")
 pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
-add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pffft_priv_impl.h src/pffft_validate_simd_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
+add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pffft_priv_impl.h src/pffft_validate_simd_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)
   add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})
@@ -278,6 +282,9 @@ endif()
 if (PFFFT_USE_SCALAR_VECT)
   target_compile_definitions(PFFFT PRIVATE PFFFT_SCALVEC_ENABLED=1)
 endif()
+# TARGET_C_ARCH sets the -march of the kernels too, which are C++: auto
+# rejects one for C++ as much as one for C
+set_target_properties(PFFFT PROPERTIES PFFFT_ARCH_ALSO_CXX ON)
 target_set_c_arch_flags(PFFFT)
 # GCC's RISC-V vector code fuses multiplies and adds into FMAs even without
 # floating-point contraction (the default with -std=c99), and not alike in
@@ -299,10 +306,14 @@ endif()
 pffft_simd_dispatch_apply(PFFFT)
 pffft_report_simd_backend(PFFFT)
 pffft_simd_dispatch_report()
-pffft_library_end(PFFFT C PFFFT_STATIC_DEFINE
+pffft_library_end(PFFFT PFFFT_STATIC_DEFINE
   PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
 if (PFFFT_STAGE)
+  pffft_kernel_cxx(PFFFT_objects ${PFFFT_OBJECT_SOURCES})
   pffft_stage_objects(PFFFT PFFFT_objects)
+else()
+  pffft_kernel_cxx(PFFFT ${PFFFT_OBJECT_SOURCES})
+  set_target_properties(PFFFT PROPERTIES LINKER_LANGUAGE C)
 endif()
 if (INSTALL_PFFFT)
   set(INSTALL_TARGETS ${INSTALL_TARGETS} PFFFT)
@@ -330,7 +341,7 @@ if (PFFFT_USE_TYPE_FLOAT)
   endif()
   pfdsp_simd_dispatch_apply(PFDSP)
   pfdsp_simd_dispatch_report()
-  pffft_library_end(PFDSP CXX PFDSP_STATIC_DEFINE
+  pffft_library_end(PFDSP PFDSP_STATIC_DEFINE
     PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
   if (INSTALL_PFDSP)
       set(INSTALL_TARGETS ${INSTALL_TARGETS} PFDSP)
@@ -344,7 +355,7 @@ if (PFFFT_USE_TYPE_FLOAT)
   # only 'float' supported in PFFASTCONV
   add_library(PFFASTCONV src/pffastconv.c include/pffft/pffastconv.h include/pffft/pffft.h )
   pffft_library_begin(PFFASTCONV C)
-  pffft_library_end(PFFASTCONV C PFFASTCONV_STATIC_DEFINE
+  pffft_library_end(PFFASTCONV PFFASTCONV_STATIC_DEFINE
     LINK PFFFT PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
   if (INSTALL_PFFASTCONV)
     set(INSTALL_TARGETS ${INSTALL_TARGETS} PFFASTCONV)

@@ -20,15 +20,16 @@
 # variants of its precision with their flags, and src/pffft_dispatch.c, the
 # public functions, last. Universal macOS builds
 # do not dispatch: each slice builds as without.
-# These rules are those of the C code (pffft); _pffft_simd_dispatch_select()
-# applies them to C++ code too, with C++'s options (TARGET_CXX_ARCH,
-# TARGET_CXX_EXTRA), compiler and flags (CMAKE_CXX_FLAGS): pfdsp's mixers and
-# carrier generators, which PFDSP then compiles twice, pf_mixer.cpp and
-# pf_carrier.cpp for the baseline, src/pfdsp_variant_x86v3_mixer.cpp and
-# src/pfdsp_variant_x86v3_carrier.cpp for the table's x86_64_v3 (32-bit
-# Arm: src/pfdsp_variant_armv7neon_*.cpp for armv7_neon). The two
-# languages decide each on its own, as CC and CXX may be different
-# compilers. At run time pffft_common.c (pffft) and pfdsp_dispatch.cpp
+# pffft decides with its options (TARGET_C_ARCH, TARGET_C_EXTRA, which set
+# its C and its C++ code alike) and with the compiler and flags of its
+# kernels, which are C++ (CMAKE_CXX_FLAGS, those of each configuration, the
+# directory's compile options for C++). _pffft_simd_dispatch_select()
+# applies the same rules to pfdsp, with C++'s options (TARGET_CXX_ARCH,
+# TARGET_CXX_EXTRA): its mixers and carrier generators, which PFDSP then
+# compiles twice, pf_mixer.cpp and pf_carrier.cpp for the baseline,
+# src/pfdsp_variant_x86v3_mixer.cpp and src/pfdsp_variant_x86v3_carrier.cpp
+# for the table's x86_64_v3 (32-bit Arm: src/pfdsp_variant_armv7neon_*.cpp
+# for armv7_neon). At run time pffft_common.c (pffft) and pfdsp_dispatch.cpp
 # (pfdsp) detect the CPU's features (src/pf_cpu_features.h).
 #
 # provided:
@@ -187,11 +188,11 @@ endmacro()
 
 # _pffft_simd_dispatch_select(<C|CXX> <prefix> <ids> [<source>...]): which
 # of the variants <ids> (of the table, in its order) the <lang> code of the
-# build compiles, by the rules above with that language's options
-# (TARGET_<lang>_ARCH, TARGET_<lang>_EXTRA), compiler and flags
-# (CMAKE_<lang>_FLAGS, those of each configuration, the directory's compile
-# options): CC and CXX may be different compilers, and each language
-# decides on its own. Each variant must have the sources (<id> in a name
+# build compiles, by the rules above with that language's compiler and
+# flags (CMAKE_<lang>_FLAGS, those of each configuration, the directory's
+# compile options), and the options of <prefix>: TARGET_C_ARCH and
+# TARGET_C_EXTRA for PFFFT, TARGET_<lang>_ARCH and TARGET_<lang>_EXTRA
+# otherwise. Each variant must have the sources (<id> in a name
 # stands for its id, <prec> for each of its precisions). Call after
 # _pffft_simd_read_table(). Sets in the
 # caller's scope:
@@ -201,6 +202,11 @@ endmacro()
 #   <prefix>_DISPATCH_NOTES        the variants left out, and why
 #   <prefix>_DISPATCH_BASELINE_V3  whether the compiler's flags enable x86_64_v3 already
 function(_pffft_simd_dispatch_select lang prefix ids)
+    if (prefix STREQUAL "PFFFT")
+        set(_olang C)   # pffft's options set its C and its C++ code alike
+    else()
+        set(_olang ${lang})
+    endif()
     set(${prefix}_DISPATCH_IDS "" PARENT_SCOPE)
     set(${prefix}_DISPATCH_BASELINE_V3 FALSE PARENT_SCOPE)
     set(${prefix}_DISPATCH_NOTES "" PARENT_SCOPE)
@@ -213,12 +219,12 @@ function(_pffft_simd_dispatch_select lang prefix ids)
         set(_why "PFFFT_SIMD_VARIANTS='${PFFFT_SIMD_VARIANTS}'")
     elseif (NOT PFFFT_USE_SIMD)
         set(_why "PFFFT_USE_SIMD=OFF")
-    elseif (NOT ("${TARGET_${lang}_ARCH}" STREQUAL "none" OR "${TARGET_${lang}_ARCH}" STREQUAL "")
-            OR NOT ("${TARGET_${lang}_EXTRA}" STREQUAL "none" OR "${TARGET_${lang}_EXTRA}" STREQUAL ""))
-        set(_why "TARGET_${lang}_ARCH=${TARGET_${lang}_ARCH} TARGET_${lang}_EXTRA=${TARGET_${lang}_EXTRA}: the build has one target")
+    elseif (NOT ("${TARGET_${_olang}_ARCH}" STREQUAL "none" OR "${TARGET_${_olang}_ARCH}" STREQUAL "")
+            OR NOT ("${TARGET_${_olang}_EXTRA}" STREQUAL "none" OR "${TARGET_${_olang}_EXTRA}" STREQUAL ""))
+        set(_why "TARGET_${_olang}_ARCH=${TARGET_${_olang}_ARCH} TARGET_${_olang}_EXTRA=${TARGET_${_olang}_EXTRA}: the build has one target")
     elseif (PFFFT_TARGET_PROCESSOR STREQUAL "universal")
         set(_why "a universal macOS build: each slice builds as without dispatch")
-    elseif ((PFFFT_TARGET_IS_ARM32 OR PFFFT_TARGET_IS_RISCV64 OR PFFFT_TARGET_IS_PPC_BE) AND lang STREQUAL "C"
+    elseif ((PFFFT_TARGET_IS_ARM32 OR PFFFT_TARGET_IS_RISCV64 OR PFFFT_TARGET_IS_PPC_BE) AND prefix STREQUAL "PFFFT"
             AND NOT PFFFT_USE_SCALAR_VECT)
         # pffft: plain scalar code has another layout than NEON's, RVV's and AltiVec's
         set(_why "PFFFT_USE_SCALAR_VECT=OFF: the baseline is plain scalar code")
@@ -359,7 +365,7 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(${out_front} "" PARENT_SCOPE)
     set(${out_back} "" PARENT_SCOPE)
     _pffft_simd_read_table()
-    _pffft_simd_dispatch_select(C PFFFT "${_pffft_table}" src/variants/<id>_<prec>.c)
+    _pffft_simd_dispatch_select(CXX PFFFT "${_pffft_table}" src/variants/<id>_<prec>.c)
     # the variants of each precision built, in order
     set(_kept "")
     foreach (_p F32 F64)
