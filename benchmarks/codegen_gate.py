@@ -336,10 +336,11 @@ def policy(tree: Path, obj_dir: Path) -> str:
     if not db.exists():
         return "not probed (no compilation database)"
     entries = json.loads(db.read_text())
-    # the library's objects (CMakeFiles/PFFFT.dir), not the tests' own
-    # builds of the same sources
+    # the library's objects (CMakeFiles/PFFFT_objects.dir, which
+    # CMakeLists.txt stages for PFFFT; CMakeFiles/PFFFT.dir in older
+    # revisions), not the tests' own builds of the same sources
     chosen = [x for x in entries if re.search(r"[/\\]src[/\\](pffft\.c|variants[/\\]\w+\.c)$", x["file"])
-              and re.search(r"PFFFT\.dir[/\\]", x.get("output", "") or x.get("command", "")
+              and re.search(r"PFFFT(_objects)?\.dir[/\\]", x.get("output", "") or x.get("command", "")
                             + " ".join(x.get("arguments", [])))]
     if not chosen:
         return "not probed (src/pffft.c not compiled)"
