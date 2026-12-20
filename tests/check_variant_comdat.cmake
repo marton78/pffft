@@ -1,23 +1,32 @@
-# check_pfdsp_variant_comdat.cmake: the objects of pfdsp's variant (x86-64-v3,
-# or NEON on 32-bit Arm) in a build that dispatches at run time must define no symbol the linker may take from
-# them in place of another object's copy: no weak symbol (ELF, Mach-O) and no
-# code in a COMDAT that the linker picks among copies (COFF). An inline
-# function of C++, or of a header, that the compiler leaves out of line is
-# such a symbol: compiled with AVX2 (NEON) in the variant and kept for every
-# caller, it would put AVX2 (NEON) in the baseline's code, which then faults
-# on a CPU without it.
+# check_variant_comdat.cmake: the objects of a SIMD variant (pffft's
+# x86-64-v3, v4, NEON, RVV, AltiVec copies and their eight-lane companions;
+# pfdsp's x86-64-v3 or NEON objects) in a build that dispatches at run time
+# must define no symbol the linker may take from them in place of another
+# object's copy: no weak symbol (ELF, Mach-O) and no code in a COMDAT that
+# the linker picks among copies (COFF). An inline function of C++, or of a
+# header, that the compiler leaves out of line is such a symbol: compiled
+# with AVX2 (NEON) in the variant and kept for every caller, it would put
+# AVX2 (NEON) in the baseline's code, which then faults on a CPU without it
+# (or, with the baseline's object first, the variant keeps the baseline's
+# code; which copy wins depends on the link order).
+#
+# Nor may any external name be defined both in a variant's object and in
+# another object of the library (ELF, Mach-O): a weak copy elsewhere and a
+# strong one in the variant are just as interchangeable to the linker.
 #
 # Reads the symbol table of the static library LIB with TOOL: nm
 # --defined-only (ELF: symbol types W, w, V, v, u), nm -m (Mach-O: "weak"),
 # objdump -t (COFF: a .text section of COMDAT selection 2, 3, 4 or 6: any,
 # same size, exact match, largest). Selection 1 (no duplicates) is every
-# function that MSVC compiles with /Gy (implied by /O2), and 5 (associative)
-# follows its section; data COMDATs (MSVC's constants, __real@...) hold the
-# same bytes in every copy.
+# function that clang-cl compiles with /Gy (implied by /O2), and 5
+# (associative) follows its section; data COMDATs (constants, __real@...)
+# hold the same bytes in every copy.
 #   cmake -DTOOL=<nm|objdump> -DFORMAT=<ELF|MACHO|COFF> -DLIB=<libpfdsp.a>
 #         -DMEMBERS=pfdsp_variant_x86v3_mixer,pfdsp_variant_x86v3_carrier
-#         -DPREFIX=pfdsp_x86_64_v3_ -P check_pfdsp_variant_comdat.cmake
-# PREFIX: that of the variant's functions (pfdsp_dispatch_names.h)
+#         -DPREFIX=pfdsp_x86_64_v3_ -P check_variant_comdat.cmake
+# PREFIX: a regular expression that the variant's functions match
+# (pfdsp_dispatch_names.h; pffft: pffftd?_(x86_64_v3|x86_64_v4)_)
+cmake_minimum_required(VERSION 3.10)  # if (... IN_LIST ...) in a script (CMP0057)
 if (NOT PREFIX)
   set(PREFIX pfdsp_x86_64_v3_)
 endif()
@@ -76,7 +85,7 @@ foreach (member IN LISTS members)
     endif()
     if (is_header)
       set(in_member FALSE)
-      if (line MATCHES "${member}")
+      if (line MATCHES "(^|[ /(\\\\])${member}\\.")
         set(in_member TRUE)
         set(found TRUE)
       endif()
@@ -133,7 +142,53 @@ foreach (member IN LISTS members)
     list(APPEND failed "${member}:\n  ${bad}")
   endif()
 endforeach()
+# external names that a variant's object and another object both define
+if (NOT FORMAT STREQUAL "COFF")
+  set(member "")
+  set(all_members "")
+  foreach (line IN LISTS lines)
+    if (line MATCHES "^[^ \t].*:$")
+      string(REGEX REPLACE ":$" "" member "${line}")
+      string(REGEX REPLACE ".*[(/]" "" member "${member}")
+      string(REGEX REPLACE "\\)$" "" member "${member}")
+      list(APPEND all_members "${member}")
+      set(ext_${member} "")
+      continue()
+    endif()
+    if (NOT member OR line MATCHES "\\(undefined\\)| U ")
+      continue()
+    endif()
+    if (FORMAT STREQUAL "ELF" AND line MATCHES "^[0-9a-fA-F]* *[A-TV-Zuvw] +([^ ]+)$")
+      list(APPEND ext_${member} "${CMAKE_MATCH_1}")
+    elseif (FORMAT STREQUAL "MACHO" AND line MATCHES " external (.* )?([^ ]+)$")
+      # "... external [automatically hidden] name": the last word
+      list(APPEND ext_${member} "${CMAKE_MATCH_2}")
+    endif()
+  endforeach()
+  foreach (m IN LISTS all_members)
+    set(is_variant FALSE)
+    foreach (v IN LISTS members)
+      if (m MATCHES "^${v}\\.")
+        set(is_variant TRUE)
+      endif()
+    endforeach()
+    if (NOT is_variant)
+      continue()
+    endif()
+    foreach (o IN LISTS all_members)
+      if (o STREQUAL m)
+        continue()
+      endif()
+      foreach (name IN LISTS ext_${m})
+        if (name IN_LIST ext_${o})
+          list(APPEND failed "${name}: defined in ${m} and in ${o}")
+        endif()
+      endforeach()
+    endforeach()
+  endforeach()
+endif()
+
 if (failed)
   string(REPLACE ";" "\n" failed "${failed}")
-  message(FATAL_ERROR "weak or COMDAT definitions in the variant's objects:\n${failed}")
+  message(FATAL_ERROR "weak, COMDAT or duplicate definitions in the variant's objects:\n${failed}")
 endif()
