@@ -1,0 +1,30 @@
+# A consumer of pffft (check_consumers.cmake): a project of C alone, or of
+# C and C++ with -DCONSUMER_MIXED=ON; pffft found as an installed package
+# (find_package, CMAKE_PREFIX_PATH), or built in the tree with
+# -DCONSUMER_PFFFT_SOURCE=<pffft's source directory> (add_subdirectory).
+cmake_minimum_required(VERSION 3.10)
+set(_langs C)
+if (CONSUMER_MIXED)
+  list(APPEND _langs CXX)
+endif()
+project(pffft_consumer LANGUAGES ${_langs})
+
+if (CONSUMER_PFFFT_SOURCE)
+  set(PFFFT_BUILD_TESTS OFF CACHE BOOL "")
+  set(PFFFT_BUILD_BENCHMARKS OFF CACHE BOOL "")
+  set(PFFFT_BUILD_EXAMPLES OFF CACHE BOOL "")
+  add_subdirectory("${CONSUMER_PFFFT_SOURCE}" pffft)
+  set(_pffft PFFFT)
+  set(_pffastconv PFFASTCONV)
+else()
+  find_package(pffft CONFIG REQUIRED)
+  set(_pffft PFFFT::PFFFT)
+  set(_pffastconv PFFFT::PFFASTCONV)
+endif()
+
+add_executable(consumer consumer.c)
+set_target_properties(consumer PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_link_libraries(consumer ${_pffastconv} ${_pffft})
+if (NOT WIN32)
+  target_link_libraries(consumer m)
+endif()

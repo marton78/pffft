@@ -159,6 +159,78 @@ jobs:
           grep -qE "$t \.+ +Passed" ctest.log || { echo "::error::$t did not pass"; exit 1; }
         done
 
+  # programs in C use the libraries with C alone (tests/consumer/): the
+  # installed package and add_subdirectory, in projects of C and of C and
+  # C++, and the C compiler alone; static, shared, Debug, link-time
+  # optimisation; and the fixture with an object of C++ in the library fails
+  consumers:
+    name: C consumers (${{ matrix.name }})
+    needs: revisions
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux GCC, os: ubuntu-24.04, cc: gcc, cxx: g++, lto_static: true }
+          - { name: Linux Clang, os: ubuntu-24.04, cc: clang, cxx: clang++, lto_static: true }
+          - { name: macOS, os: macos-15, cc: cc, cxx: c++, lto_static: true }
+          - { name: Windows clang-cl, os: windows-2025, cc: clang-cl, cxx: clang-cl, lto_static: false }
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ needs.revisions.outputs.head }}
+    - if: runner.os == 'Windows'
+      uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+    - if: runner.os == 'Linux'
+      run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends ninja-build lld llvm
+    - if: runner.os == 'macOS'
+      run: brew install ninja
+    - name: consumers
+      env:
+        CC_: ${{ matrix.cc }}
+        CXX_: ${{ matrix.cxx }}
+      run: |
+        configs=("Release" "Release -DSHARED=ON" "Debug" "Release -DLTO=ON -DSHARED=ON")
+        if [ "${{ matrix.lto_static }}" = true ]; then configs+=("Release -DLTO=ON"); fi
+        fail=0
+        for c in "${configs[@]}"; do
+          read -r config opts <<< "$c"
+          dir="$RUNNER_TEMP/consumers/$config${opts//[^A-Z]/}"
+          echo "::group::$config $opts"
+          # opts is split into words on purpose
+          # shellcheck disable=SC2086
+          cmake -DSRC=. "-DWORK=$dir" "-DCC=$CC_" "-DCXX=$CXX_" -DCONFIG=$config $opts \
+            -P tests/consumer/check_consumers.cmake || { fail=1; echo "::error::consumers, $config $opts"; }
+          echo "::endgroup::"
+        done
+        # the fixture: an object of C++ in the library must fail, static and
+        # shared; but not a DLL of clang-cl: the fixture's operator new[] and
+        # delete[] come from the static part of the C runtime's import
+        # library, so the DLL imports no DLL that a DLL of C does not (and a
+        # C program that uses it needs no C++ at all)
+        sharedcases="OFF ON"
+        if [ "$RUNNER_OS" = Windows ]; then sharedcases=OFF; fi
+        for shared in $sharedcases; do
+          log="$RUNNER_TEMP/inject-$shared.log"
+          if cmake -DSRC=. "-DWORK=$RUNNER_TEMP/consumers/inject$shared" "-DCC=$CC_" "-DCXX=$CXX_" -DSHARED=$shared \
+               -DINJECT_CXX=ON -P tests/consumer/check_consumers.cmake > "$log" 2>&1; then
+            echo "::error::the fixture with C++ in the library passed (shared $shared)"; fail=1
+          elif ! grep -qE "C\+\+ runtime|loads a C\+\+ library|CXX among the link languages" "$log"; then
+            cat "$log"; echo "::error::the fixture failed for another reason (shared $shared)"; fail=1
+          fi
+        done
+        exit $fail
+    - uses: actions/upload-artifact@v7
+      if: failure()
+      with:
+        name: consumers-${{ matrix.os }}-${{ matrix.cc }}
+        path: ${{ runner.temp }}/consumers/**/*.log
+
   # level 3 natively: the bits of the merge base and the head, every case
   # of accuracy.py, and the tests of the head
   bits:
