@@ -74,7 +74,7 @@
    powerpc CPUs.
   
    You can allocate such buffers with the functions
-   pffft_aligned_malloc / pffft_aligned_free (or with stuff like
+   pffftd_aligned_malloc / pffftd_aligned_free (or with stuff like
    posix_memalign..)
 
 */
@@ -90,7 +90,7 @@ extern "C" {
 
   /* opaque struct holding internal stuff (precomputed twiddle factors)
      this struct can be shared by many threads as it contains only
-     read-only data.  
+     read-only data.
   */
   typedef struct PFFFTD_Setup PFFFTD_Setup;
 
@@ -135,19 +135,32 @@ extern "C" {
      most efficient order for transforming it back, or using it for
      convolution. If you need to have its content sorted in the
      "usual" way, that is as an array of interleaved complex numbers,
-     either use pffft_transform_ordered , or call pffft_zreorder after
+     either use pffftd_transform_ordered , or call pffftd_zreorder after
      the forward fft, and before the backward fft.
 
      Transforms are not scaled: PFFFT_BACKWARD(PFFFT_FORWARD(x)) = N*x.
      Typically you will want to scale the backward transform by 1/N.
-     
+
      The 'work' pointer should point to an area of N (2*N for complex
      fft) doubles, properly aligned. If 'work' is NULL, the transform
      allocates that area on the stack, on every call. Passing a work
      array is faster, most of all for short transforms. Threads usually
      have a small stack, which a large transform without a work array
      can overflow, usually leading to a crash! Allocate the work array
-     with pffft_aligned_malloc() in that case.
+     with pffftd_aligned_malloc() in that case.
+
+     For a real forward transform (PFFFT_REAL | PFFFT_FORWARD) with real
+     input with input(=transformation) length N, the ordered output
+     (pffftd_transform_ordered() or pffftd_zreorder()) is 'mostly' complex:
+       index k in 1 .. N/2 -1  corresponds to frequency k * Samplerate / N
+       index k == 0 is a special case:
+         the real() part contains the result for the DC frequency 0,
+         the imag() part contains the result for the Nyquist frequency Samplerate/2
+     both 0-frequency and half frequency components, which are real,
+     are assembled in the first entry as  F(0)+i*F(N/2).
+     With the output size N/2 complex values (=N real/imag values), it is
+     obvious, that the result for negative frequencies are not output,
+     cause of symmetry.
 
      The order of this unordered output is internal to the setup: it
      depends on the build, the CPU and the tuning (x86-64 runs some complex
@@ -163,16 +176,16 @@ extern "C" {
   PFFFT_EXPORT void pffftd_transform(const PFFFTD_Setup *setup, const double *input, double *output, double *work, pffft_direction_t direction);
 
   /* 
-     Similar to pffft_transform, but makes sure that the output is
+     Similar to pffftd_transform, but makes sure that the output is
      ordered as expected (interleaved complex numbers).  This is
-     similar to calling pffft_transform and then pffft_zreorder.
+     similar to calling pffftd_transform and then pffftd_zreorder.
      
      input and output may alias.
   */
   PFFFT_EXPORT void pffftd_transform_ordered(const PFFFTD_Setup *setup, const double *input, double *output, double *work, pffft_direction_t direction);
 
   /* 
-     call pffft_zreorder(.., PFFFT_FORWARD) after pffft_transform(...,
+     call pffftd_zreorder(.., PFFFT_FORWARD) after pffftd_transform(...,
      PFFFT_FORWARD) if you want to have the frequency components in
      the correct "canonical" order, as interleaved complex numbers.
      
@@ -188,8 +201,8 @@ extern "C" {
   /* 
      Perform a multiplication of the frequency components of dft_a and
      dft_b and accumulate them into dft_ab. The arrays should have
-     been obtained with pffft_transform(.., PFFFT_FORWARD) and should
-     *not* have been reordered with pffft_zreorder (otherwise just
+     been obtained with pffftd_transform(.., PFFFT_FORWARD) and should
+     *not* have been reordered with pffftd_zreorder (otherwise just
      perform the operation yourself as the dft coefs are stored as
      interleaved complex numbers).
      
@@ -202,8 +215,8 @@ extern "C" {
   /* 
      Perform a multiplication of the frequency components of dft_a and
      dft_b and put result in dft_ab. The arrays should have
-     been obtained with pffft_transform(.., PFFFT_FORWARD) and should
-     *not* have been reordered with pffft_zreorder (otherwise just
+     been obtained with pffftd_transform(.., PFFFT_FORWARD) and should
+     *not* have been reordered with pffftd_zreorder (otherwise just
      perform the operation yourself as the dft coefs are stored as
      interleaved complex numbers).
 
@@ -217,8 +230,8 @@ extern "C" {
      Perform a multiplication of the frequency components of dft_a and
      dft_b and put result in dft_ab, without accumulation and without
      scaling. The arrays should have been obtained with
-     pffft_transform(.., PFFFT_FORWARD) and should *not* have been
-     reordered with pffft_zreorder (otherwise just perform the operation
+     pffftd_transform(.., PFFFT_FORWARD) and should *not* have been
+     reordered with pffftd_zreorder (otherwise just perform the operation
      yourself as the dft coefs are stored as interleaved complex numbers).
 
      the operation performed is: dft_ab = dft_a * dft_b
@@ -273,19 +286,21 @@ extern "C" {
   */
   PFFFT_EXPORT void PFFFT_DEPRECATED pffftd_zconvolve_no_accu(const PFFFTD_Setup *setup, const double *dft_a, const double *dft_b, double *dft_ab, double scaling);
 
-  /* return 4 or 1 wether support AVX instructions was enabled when building pffft-double.c:
-     the lanes of the layout whose sizes pffftd_min_fft_size() and
-     pffftd_is_valid_size() give. On x86-64 with AVX-512 some complex
-     setups run eight lanes, which it does not tell. */
+  /* the number of lanes of the layout whose sizes pffftd_min_fft_size()
+     and pffftd_is_valid_size() give: 4 with a SIMD backend or the
+     four-lane scalar code (4xScalar), 1 with the one-lane scalar code.
+     Some complex setups run eight lanes, which it does not tell (on
+     x86-64: 32-bit floats with AVX2 and FMA, 64-bit ones with AVX-512). */
   PFFFT_EXPORT int pffftd_simd_size(void);
 
-  /* the SIMD backend (SSE2, AVX, NEON, ...) of the variant that pffftd_new_setup()
-     takes on this CPU */
+  /* the SIMD backend (SSE1, SSE2, AVX, NEON, 4xScalar, ...) of the variant
+     that pffftd_new_setup() takes on this CPU */
   PFFFT_EXPORT const char * pffftd_simd_arch(void);
 
   /* the SIMD variant that pffftd_new_setup() takes on this CPU: in a build
-     that dispatches at run time its backend, then its id (AVX/x86_64_v3),
-     or the backend alone for the baseline; in any other build the backend */
+     that dispatches at run time its backend, then its id (e.g.
+     AVX/x86_64_v3), or the backend alone for the baseline; in any other
+     build the backend */
   PFFFT_EXPORT const char * pffftd_default_variant(void);
 
   /* the SIMD variant that setup runs; NULL if setup is NULL */
@@ -293,28 +308,28 @@ extern "C" {
 
   /* the name of the k-th SIMD variant built in (k = 1, 2, ...: the value
      of pffft_tuning_t.variant that forces it), NULL past the last. A build
-     that dispatches at run time (x86-64 without TARGET_C_ARCH, see the
-     README) has the compiler's baseline and the variants of its table
-     (src/variants/x86_64.cmake: x86-64-v3 and x86-64-v4); others one, as has double on
-     32-bit ARM, which has no NEON backend. */
+     that dispatches at run time (TARGET_C_ARCH not set on a target with a
+     table in src/variants/, see the README) has the compiler's baseline
+     and the variants of the table for this precision; others one. */
   PFFFT_EXPORT const char * pffftd_variant_name(int k);
 
   /* simple helper to get minimum possible fft size */
   PFFFT_EXPORT int pffftd_min_fft_size(pffft_transform_t transform);
 
   /* simple helper to determine size N is valid
-     - factorizable to pffft_min_fft_size() with factors 2, 3, 5
+     - factorizable to pffftd_min_fft_size() with factors 2, 3, 5
+     returns bool
   */
   PFFFT_EXPORT int pffftd_is_valid_size(int N, pffft_transform_t cplx);
 
   /* determine nearest valid transform size  (by brute-force testing)
-     - factorizable to pffft_min_fft_size() with factors 2, 3, 5.
+     - factorizable to pffftd_min_fft_size() with factors 2, 3, 5.
      higher: bool-flag to find nearest higher value; else lower.
   */
   PFFFT_EXPORT int pffftd_nearest_transform_size(int N, pffft_transform_t cplx, int higher);
 
-
-  /* following functions are identical to the pffft_ functions of pffft_types.h */
+  /* the same as the pffft_ functions of pffft_types.h, which serve both
+     precisions */
 
   /* simple helper to determine next power of 2
      - without inexact/rounding floating point operations

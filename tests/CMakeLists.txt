@@ -27,6 +27,32 @@ endif()
 
 ######################################################
 
+# pffft.h and pffft_double.h: the same text with the names of the other
+# precision, but for the intended differences of
+# check_public_headers.cmake; a declaration added to one header only fails
+set(_pffft_headers "-DFLOAT_H=${PFFFT_SOURCE_DIR}/include/pffft/pffft.h"
+                   "-DDOUBLE_H=${PFFFT_SOURCE_DIR}/include/pffft/pffft_double.h")
+add_test(NAME check_public_headers
+  COMMAND ${CMAKE_COMMAND} ${_pffft_headers} -P "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.cmake")
+add_test(NAME check_public_headers_float_only
+  COMMAND ${CMAKE_COMMAND} ${_pffft_headers} "-DEXTRA_FLOAT=  PFFFT_EXPORT int pffft_float_only(int N)"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.cmake")
+add_test(NAME check_public_headers_double_only
+  COMMAND ${CMAKE_COMMAND} ${_pffft_headers} "-DEXTRA_DOUBLE=  PFFFT_EXPORT int pffftd_double_only(int N)"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.cmake")
+set_tests_properties(check_public_headers_float_only PROPERTIES
+  PASS_REGULAR_EXPRESSION "differ, from line [0-9]+ of.*pffft.h: +PFFFT_EXPORT int pffft_float_only")
+set_tests_properties(check_public_headers_double_only PROPERTIES
+  PASS_REGULAR_EXPRESSION "differ, from line [0-9]+ of.*pffft_double.h: +PFFFT_EXPORT int pffft_double_only")
+# a name of single precision in pffft_double.h, which the mapping would hide
+add_test(NAME check_public_headers_double_slip
+  COMMAND ${CMAKE_COMMAND} ${_pffft_headers} "-DEXTRA_DOUBLE=  /* see pffft_zreorder() */"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.cmake")
+set_tests_properties(check_public_headers_double_slip PROPERTIES
+  PASS_REGULAR_EXPRESSION "pffft_double.h uses names of single precision:.*pffft_zreorder \\(pffft_double.h has pffftd_zreorder\\)")
+
+######################################################
+
 if (PFFFT_USE_TYPE_FLOAT)
   add_executable( test_pffft_float  test_pffft.c )
   target_compile_definitions(test_pffft_float PRIVATE _USE_MATH_DEFINES)
@@ -269,7 +295,7 @@ if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$"
   set(_objdump "${CMAKE_OBJDUMP}")
   if (NOT _objdump OR MSVC)
     get_filename_component(_cc_dir "${CMAKE_C_COMPILER}" DIRECTORY)
-    # clang-cl: next to it; cl: VC/Tools/MSVC/<version>/bin/Hostx64/x64, the LLVM tools in VC/Tools/Llvm
+    # clang-cl's LLVM tools: next to it, or in Visual Studio's VC/Tools/Llvm
     find_program(PFFFT_LLVM_OBJDUMP NAMES llvm-objdump
                  HINTS "${_cc_dir}" "${_cc_dir}/../../../../../Llvm/x64/bin" "$ENV{VCINSTALLDIR}Tools/Llvm/x64/bin")
     set(_objdump "${PFFFT_LLVM_OBJDUMP}")
