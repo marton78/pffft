@@ -51,10 +51,12 @@ typedef PF_RVV_LANE_INT v4si __attribute__((vector_size(PF_RVV_BYTES), aligned(P
 
 #  define SIMD_SZ 4
 
+PF_LOCAL_TYPES_BEGIN
 typedef union v4sf_union {
   v4sf          v;
   PF_RVV_SCALAR f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 /* a vector from its lanes: a compound literal in C; C++ has none (only as
  * an extension, which -pedantic warns about), but initializes vector types
@@ -62,7 +64,7 @@ typedef union v4sf_union {
 #ifdef __cplusplus
 #  define PF_RVV_VEC4(type, a, b, c, d)  (type{(a), (b), (c), (d)})
 #else
-#  define PF_RVV_VEC4(type, a, b, c, d)  ((type){(a), (b), (c), (d)})
+#  define PF_RVV_VEC4(type, a, b, c, d)  (PF_LITERAL(type){(a), (b), (c), (d)})
 #endif
 
 /* Both clang and recent GCC accept __builtin_shufflevector; older GCC

@@ -44,6 +44,7 @@
 #include <emmintrin.h>
 #include "pf_may_alias.h"
 
+PF_LOCAL_TYPES_BEGIN
 typedef struct PF_MAY_ALIAS {
     __m128d d128[2];
 } m256d;
@@ -56,6 +57,7 @@ typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   double f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 
 #if defined(__GNUC__) || defined(__clang__)

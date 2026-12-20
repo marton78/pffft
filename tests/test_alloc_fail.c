@@ -1,16 +1,18 @@
 /* The setup functions return NULL, and free what they allocated, when an
    allocation fails. The library's sources are compiled into this program with
-   malloc and free replaced, so that any one allocation can be made to fail. */
+   malloc and free replaced, so that any one allocation can be made to fail:
+   the C ones here, pffft.c, which is C++, in test_alloc_fail_pffft.c. */
 
 /* before the #defines below, which must rename only the library's calls */
 #include <stdio.h>
 #include <stdlib.h>
+#include "test_alloc_fail.h"
 
 static int fail_at; /* the allocation that fails, counted from 1; 0: none */
 static int calls;   /* allocations so far */
 static int live;    /* blocks allocated and not freed */
 
-static void *test_malloc(size_t n) {
+void *test_malloc(size_t n) {
   void *p;
   if (++calls == fail_at) return NULL;
   p = malloc(n);
@@ -18,16 +20,15 @@ static void *test_malloc(size_t n) {
   return p;
 }
 
-static void test_free(void *p) {
+void test_free(void *p) {
   if (p) --live;
   free(p);
 }
 
 #define malloc test_malloc
 #define free test_free
-#define PFFFT_COMMON_NO_DOUBLE /* only pffft.c below */
+#define PFFFT_COMMON_NO_DOUBLE /* only pffft.c (test_alloc_fail_pffft.c) */
 #include "pffft_common.c"
-#include "pffft.c"
 #include "pffastconv.c"
 #undef malloc
 #undef free

@@ -57,6 +57,8 @@
  *
  */
 
+#include "pf_local_types.h"
+
 typedef double vsfscalar;
 
 #include "pf_avx512_double.h"

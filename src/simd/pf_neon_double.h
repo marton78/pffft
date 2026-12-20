@@ -46,6 +46,7 @@
 #include "pf_may_alias.h"
 
 /* v4sf holds 4 doubles as two NEON 128-bit registers */
+PF_LOCAL_TYPES_BEGIN
 typedef struct PF_MAY_ALIAS {
   float64x2_t lo;
   float64x2_t hi;
@@ -58,18 +59,19 @@ typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   double f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 #  define VARCH "NEON"
 #  define VREQUIRES_ALIGN 0
 
-#  define VZERO() ((v4sf){ vdupq_n_f64(0), vdupq_n_f64(0) })
-#  define VMUL(a,b) ((v4sf){ vmulq_f64((a).lo, (b).lo), vmulq_f64((a).hi, (b).hi) })
-#  define VADD(a,b) ((v4sf){ vaddq_f64((a).lo, (b).lo), vaddq_f64((a).hi, (b).hi) })
-#  define VMADD(a,b,c) ((v4sf){ vfmaq_f64((c).lo, (a).lo, (b).lo), vfmaq_f64((c).hi, (a).hi, (b).hi) })
-#  define VMSUB(a,b,c) ((v4sf){ vfmsq_f64((c).lo, (a).lo, (b).lo), vfmsq_f64((c).hi, (a).hi, (b).hi) })
-#  define VSUB(a,b) ((v4sf){ vsubq_f64((a).lo, (b).lo), vsubq_f64((a).hi, (b).hi) })
-#  define LD_PS1(p) ((v4sf){ vdupq_n_f64(p), vdupq_n_f64(p) })
-#  define VLOAD_UNALIGNED(ptr)  ((v4sf){ vld1q_f64((const double*)(ptr)), vld1q_f64((const double*)(ptr) + 2) })
+#  define VZERO() (PF_LITERAL(v4sf){ vdupq_n_f64(0), vdupq_n_f64(0) })
+#  define VMUL(a,b) (PF_LITERAL(v4sf){ vmulq_f64((a).lo, (b).lo), vmulq_f64((a).hi, (b).hi) })
+#  define VADD(a,b) (PF_LITERAL(v4sf){ vaddq_f64((a).lo, (b).lo), vaddq_f64((a).hi, (b).hi) })
+#  define VMADD(a,b,c) (PF_LITERAL(v4sf){ vfmaq_f64((c).lo, (a).lo, (b).lo), vfmaq_f64((c).hi, (a).hi, (b).hi) })
+#  define VMSUB(a,b,c) (PF_LITERAL(v4sf){ vfmsq_f64((c).lo, (a).lo, (b).lo), vfmsq_f64((c).hi, (a).hi, (b).hi) })
+#  define VSUB(a,b) (PF_LITERAL(v4sf){ vsubq_f64((a).lo, (b).lo), vsubq_f64((a).hi, (b).hi) })
+#  define LD_PS1(p) (PF_LITERAL(v4sf){ vdupq_n_f64(p), vdupq_n_f64(p) })
+#  define VLOAD_UNALIGNED(ptr)  (PF_LITERAL(v4sf){ vld1q_f64((const double*)(ptr)), vld1q_f64((const double*)(ptr) + 2) })
 #  define VLOAD_ALIGNED(ptr)    VLOAD_UNALIGNED(ptr)
 
 /* INTERLEAVE2 (in1, in2, out1, out2) pseudo code:
@@ -80,7 +82,7 @@ typedef union PF_MAY_ALIAS v4sf_union {
     v4sf tmp__;                                                                \
     tmp__.lo = vtrn1q_f64((in1).lo, (in2).lo);                                \
     tmp__.hi = vtrn2q_f64((in1).lo, (in2).lo);                                \
-    out2 = (v4sf){ vtrn1q_f64((in1).hi, (in2).hi),                            \
+    out2 = PF_LITERAL(v4sf){ vtrn1q_f64((in1).hi, (in2).hi),                            \
                    vtrn2q_f64((in1).hi, (in2).hi) };                          \
     out1 = tmp__;                                                              \
   }
@@ -93,7 +95,7 @@ typedef union PF_MAY_ALIAS v4sf_union {
     v4sf tmp__;                                                                \
     tmp__.lo = vtrn1q_f64((in1).lo, (in1).hi);                                \
     tmp__.hi = vtrn1q_f64((in2).lo, (in2).hi);                                \
-    out2 = (v4sf){ vtrn2q_f64((in1).lo, (in1).hi),                            \
+    out2 = PF_LITERAL(v4sf){ vtrn2q_f64((in1).lo, (in1).hi),                            \
                    vtrn2q_f64((in2).lo, (in2).hi) };                          \
     out1 = tmp__;                                                              \
   }
@@ -116,25 +118,25 @@ typedef union PF_MAY_ALIAS v4sf_union {
     float64x2_t t3lo__ = vtrn2q_f64(r2lo__, r3lo__);                          \
     float64x2_t t1hi__ = vtrn1q_f64(r2hi__, r3hi__);                          \
     float64x2_t t3hi__ = vtrn2q_f64(r2hi__, r3hi__);                          \
-    (row0) = (v4sf){ t0lo__, t1lo__ };                                         \
-    (row1) = (v4sf){ t2lo__, t3lo__ };                                         \
-    (row2) = (v4sf){ t0hi__, t1hi__ };                                         \
-    (row3) = (v4sf){ t2hi__, t3hi__ };                                         \
+    (row0) = PF_LITERAL(v4sf){ t0lo__, t1lo__ };                                         \
+    (row1) = PF_LITERAL(v4sf){ t2lo__, t3lo__ };                                         \
+    (row2) = PF_LITERAL(v4sf){ t0hi__, t1hi__ };                                         \
+    (row3) = PF_LITERAL(v4sf){ t2hi__, t3hi__ };                                         \
   }
 
 /* VSWAPHL(a, b) pseudo code:
    return [ b[0], b[1], a[2], a[3] ]
 */
-#  define VSWAPHL(a,b) ((v4sf){ (b).lo, (a).hi })
+#  define VSWAPHL(a,b) (PF_LITERAL(v4sf){ (b).lo, (a).hi })
 
 /* a with lane 0 replaced by the scalar f */
-#  define VSET_LANE0(a,f) ((v4sf){ vsetq_lane_f64(f, (a).lo, 0), (a).hi })
+#  define VSET_LANE0(a,f) (PF_LITERAL(v4sf){ vsetq_lane_f64(f, (a).lo, 0), (a).hi })
 
 /* reverse/flip all doubles: [0,1,2,3] -> [3,2,1,0] */
-#  define VREV_S(a) ((v4sf){ vextq_f64((a).hi, (a).hi, 1), vextq_f64((a).lo, (a).lo, 1) })
+#  define VREV_S(a) (PF_LITERAL(v4sf){ vextq_f64((a).hi, (a).hi, 1), vextq_f64((a).lo, (a).lo, 1) })
 
 /* reverse/flip complex doubles: [0,1,2,3] -> [2,3,0,1] */
-#  define VREV_C(a) ((v4sf){ (a).hi, (a).lo })
+#  define VREV_C(a) (PF_LITERAL(v4sf){ (a).hi, (a).lo })
 
 #  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0xF) == 0)
 

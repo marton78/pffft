@@ -238,6 +238,7 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 /* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
    PF_WIDE, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
    wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
+PF_LOCAL_TYPES_BEGIN
 typedef struct pf_thresholds {
   size_t pf_min, ln_min;
 #if PF_WIDE
@@ -247,6 +248,7 @@ typedef struct pf_thresholds {
   int compose; /* the split transform moves its data in one sweep over all
                   levels (split_level_sweeps_min_*; setup_long_path) */
 } pf_thresholds;
+PF_LOCAL_TYPES_END
 /* call the kernel of f for the flags pf: f##_ps, f##_pf_ps (PF_ALL),
    f##_ln_ps (PF_LINES) or f##_pfln_ps (both), of those built */
 #if PF_ON && LN_ON
@@ -3548,10 +3550,12 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
    blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
    j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
    the length of the blocks of level l. split_pos_next steps from K to K + 1. */
+PF_LOCAL_TYPES_BEGIN
 typedef struct split_pos {
   int L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
   size_t M[IFAC_MAX_SIZE], off;
 } split_pos;
+PF_LOCAL_TYPES_END
 
 static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
   int l;
@@ -4258,10 +4262,12 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
   directions take the same twiddles per factor (the forward offsets count
   down from n-1, and the passes' twiddles add up to n-1).
 */
+PF_LOCAL_TYPES_BEGIN
 typedef struct {
   const float *wa; /* the pass's twiddles */
   int ip, l1, ido;
 } pass_geom;
+PF_LOCAL_TYPES_END
 
 /* the passes of the transform of length n (in vectors: n complex ones if
    cplx, else n real ones) with factors ifac and twiddles wa */
@@ -4439,14 +4445,26 @@ static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4s
 #undef PF_NO_PREFETCH
 
 
-struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of its variant, first */
-#ifdef PF_LANES_FIELD
-  int     lanes;  /* the SIMD_SZ of the copy that made it: 8 for a setup of the
-                     eight-lane copy, 4 for one of the four-lane copy that hands
-                     it setups (PF_TWIN); before the fields whose layout differs
-                     between the two */
+/* The setups of this copy. The public type (SETUP_STRUCT) is never
+   defined: the functions of the API take and return pointers to it, and
+   convert them to this type (PF_SETUP_OF) once they have handed the setups
+   of the eight-lane copy to it (PF_TO_TWIN), which reads only their head.
+   The head (pffft_setup_head.h) comes first, before the fields whose
+   layout differs between the copies. */
+#include "pffft_setup_head.h"
+#if defined(PF_LANES_FIELD)
+#  define PF_SETUP_HEAD pffft_setup_head
+#elif defined(PFFFT_DISPATCH)
+#  define PF_SETUP_HEAD pffft_variant_head
 #endif
-  int     N;
+PF_LOCAL_TYPES_BEGIN
+typedef struct pf_setup {
+#ifdef PF_SETUP_HEAD
+  PF_SETUP_HEAD head;
+#endif
+#ifndef PF_LANES_FIELD
+  int     N;      /* in the head if it has lanes (PF_SETUP_N) */
+#endif
   int     Ncvec;  /* nb of complex simd vectors (N/4 if PFFFT_COMPLEX, N/8 if PFFFT_REAL) */
   /* hold the decomposition into small integers of N */
   int ifac[IFAC_MAX_SIZE]; /* N, number of factors, factors (admitted values: 2, 3, 4, 5, 6 or 8) */
@@ -4479,7 +4497,15 @@ struct SETUP_STRUCT { PFFFT_SETUP_EXTRA /* a build that dispatches: the table of
 #if SIMD_SZ == 4 || SIMD_SZ == 8
   pass_geom pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
 #endif
-};
+} pf_setup;
+PF_LOCAL_TYPES_END
+#ifdef PF_LANES_FIELD
+#  define PF_SETUP_N(s) ((s)->head.N)
+#else
+#  define PF_SETUP_N(s) ((s)->N)
+#endif
+#define PF_SETUP_OF(h) ((pf_setup *)(h))
+#define PF_CSETUP_OF(h) ((const pf_setup *)(h))
 
 #ifdef PF_TWIN
 /* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.c), with
@@ -4504,10 +4530,10 @@ void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const float *a, const float *b, f
 #  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #    pragma GCC visibility pop
 #  endif
-/* the start of a function of this copy: a setup s of the eight-lane copy
-   runs that copy's function name, with args, instead. A statement of its
+/* the start of a function of this copy: a setup s (SETUP_STRUCT *) of the
+   eight-lane copy runs that copy's function name, with args, instead. A statement of its
    own, without a semicolon: in a copy without twin it is no code at all. */
-#  define PF_TO_TWIN(s, name, args) if ((s)->lanes != SIMD_SZ) { PF_TWIN(name) args; return; }
+#  define PF_TO_TWIN(s, name, args) if (((const pffft_setup_head *)(s))->lanes != SIMD_SZ) { PF_TWIN(name) args; return; }
 #else
 #  define PF_TO_TWIN(s, name, args)
 #endif
@@ -4539,7 +4565,7 @@ void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
 #define IP_COMPOSE_FWD 1
 #define IP_COMPOSE_BWD 2
 
-static NEVER_INLINE(void) setup_long_path(SETUP_STRUCT *s, size_t level_sweeps_min) {
+static NEVER_INLINE(void) setup_long_path(pf_setup *s, size_t level_sweeps_min) {
   size_t leaves = 1;
   int l;
   s->top_il = 0;
@@ -4584,8 +4610,8 @@ static NEVER_INLINE(void) setup_long_path(SETUP_STRUCT *s, size_t level_sweeps_m
   s->long_path = s->split || s->top_il;
 }
 
-static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t) {
-  SETUP_STRUCT *s = 0;
+static pf_setup *new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t) {
+  pf_setup *s = 0;
   int k, m;
   size_t array_bytes;
   /* validate N for negative values or potential int overflow */
@@ -4612,18 +4638,18 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
   if (transform == PFFFT_COMPLEX && N % 64 == 0) {
     size_t bytes = 2*(size_t)N*sizeof(float);
     if (bytes <= t->eight_lanes_max_complex && bytes <= t->split_max_complex) {
-      s = PF_TWIN(new_setup_tuned)(N, transform, t);
+      s = (pf_setup *)PF_TWIN(new_setup_tuned)(N, transform, t);
       if (s) return s;
     }
   }
 #endif
-  s = (SETUP_STRUCT*)malloc(sizeof(SETUP_STRUCT));
+  s = (pf_setup*)malloc(sizeof(pf_setup));
   if (!s) return 0;
 #ifdef PF_LANES_FIELD
-  s->lanes = SIMD_SZ;
+  s->head.lanes = SIMD_SZ;
 #endif
   /* assert((N % 32) == 0); */
-  s->N = N;
+  PF_SETUP_N(s) = N;
   s->transform = transform;
   /* nb of complex simd vectors */
   s->Ncvec = (transform == PFFFT_REAL ? N/2 : N)/SIMD_SZ;
@@ -4679,7 +4705,7 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
   /* check that N is decomposable with allowed prime factors */
   for (k=0, m=1; k < s->ifac[1]; ++k) { m *= s->ifac[2+k]; }
   if (m != N/SIMD_SZ) {
-    FUNC_DESTROY(s); s = 0;
+    FUNC_DESTROY((SETUP_STRUCT *)s); s = 0;
   }
 
   return s;
@@ -4689,7 +4715,7 @@ static SETUP_STRUCT *new_setup(int N, pffft_transform_t transform, const pffft_t
 SETUP_STRUCT *FUNC_NEW_SETUP(int N, pffft_transform_t transform) {
   pffft_tuning_t t;
   default_tuning(&t);
-  return new_setup(N, transform, &t);
+  return (SETUP_STRUCT *)new_setup(N, transform, &t);
 }
 #endif
 
@@ -4723,7 +4749,7 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
 #endif
 #undef TUNING_FIELD
   }
-  return new_setup(N, transform, &t);
+  return (SETUP_STRUCT *)new_setup(N, transform, &t);
 }
 
 
@@ -4731,7 +4757,7 @@ void FUNC_DESTROY(SETUP_STRUCT *s) {
   if (!s)
     return;
   PF_TO_TWIN(s, destroy_setup, (s))
-  FUNC_ALIGNED_FREE(s->data);
+  FUNC_ALIGNED_FREE(PF_SETUP_OF(s)->data);
   free(s);
 }
 
@@ -4773,11 +4799,14 @@ static void unreversed_copy(int N, const v4sf *in, v4sf *out, int out_stride) {
 }
 #endif /* SIMD_SZ == 4 */
 
-void FUNC_ZREORDER(const SETUP_STRUCT *setup, const float *in, float *out, pffft_direction_t direction) {
-  int k, N = setup->N, Ncvec = setup->Ncvec;
+void FUNC_ZREORDER(const SETUP_STRUCT *h, const float *in, float *out, pffft_direction_t direction) {
+  const pf_setup *setup = PF_CSETUP_OF(h);
+  int k, N, Ncvec;
   const v4sf *vin = (const v4sf*)in;
   v4sf *vout = (v4sf*)out;
-  PF_TO_TWIN(setup, zreorder, (setup, in, out, direction))
+  PF_TO_TWIN(h, zreorder, (h, in, out, direction))
+  N = PF_SETUP_N(setup);
+  Ncvec = setup->Ncvec;
   assert(in != out && VALIGNED(in) && VALIGNED(out));
 #if SIMD_SZ == 4 /* the eight-lane copy has complex transforms only */
   if (setup->transform == PFFFT_REAL) {
@@ -5634,7 +5663,7 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
 /* The complex transforms of setup->top_il (not split) of transform_long:
    the forward one with cfftf_il_ps where it can, the backward one with
    cfftb_il_ps. Arguments and result as for transform_long. */
-static NEVER_INLINE(int) transform_top_il(const SETUP_STRUCT *setup, const v4sf *vinput, v4sf *buff0,
+static NEVER_INLINE(int) transform_top_il(const pf_setup *setup, const v4sf *vinput, v4sf *buff0,
                                           v4sf *buff1, int ib, pffft_direction_t direction, int ordered) {
   int k, Ncvec = setup->Ncvec, nf_odd = setup->nf_odd;
   v4sf *buff[2];
@@ -5681,7 +5710,7 @@ static NEVER_INLINE(int) transform_top_il(const SETUP_STRUCT *setup, const v4sf 
    output, buff1 the work array; ib as in FUNC_TRANSFORM_INTERNAL. Returns
    the index of the array that holds the result. */
 #if SIMD_SZ == 4
-static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *vinput, v4sf *buff0, v4sf *buff1,
+static NEVER_INLINE(int) transform_long(const pf_setup *setup, const v4sf *vinput, v4sf *buff0, v4sf *buff1,
                                         int ib, pffft_direction_t direction, int ordered) {
   int k, Ncvec = setup->Ncvec, nf_odd = setup->nf_odd;
   v4sf *buff[2];
@@ -5777,7 +5806,7 @@ static NEVER_INLINE(int) transform_long(const SETUP_STRUCT *setup, const v4sf *v
 #endif
 
 /* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL) */
-static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float *finput, float *foutput,
+static ALWAYS_INLINE(void) transform_body(const pf_setup *setup, const float *finput, float *foutput,
                                           v4sf *scratch, pffft_direction_t direction, int ordered) {
   int k, Ncvec   = setup->Ncvec;
   int nf_odd = setup->nf_odd;
@@ -5861,13 +5890,13 @@ static ALWAYS_INLINE(void) transform_body(const SETUP_STRUCT *setup, const float
    a call of FUNC_TRANSFORM_INTERNAL here instead of the copy, the
    transforms without a work array lost up to 11% on an M2 (f32 real
    32). */
-static NEVER_INLINE(void) transform_on_stack(const SETUP_STRUCT *setup, const float *finput, float *foutput,
+static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const float *finput, float *foutput,
                                              pffft_direction_t direction, int ordered) {
   VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
   transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
 
-void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, float *foutput, v4sf *scratch,
+void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const float *finput, float *foutput, v4sf *scratch,
                              pffft_direction_t direction, int ordered) {
   if (!scratch) transform_on_stack(setup, finput, foutput, direction, ordered);
   else transform_body(setup, finput, foutput, scratch, direction, ordered);
@@ -5897,8 +5926,9 @@ void FUNC_TRANSFORM_INTERNAL(const SETUP_STRUCT *setup, const float *finput, flo
 #define ZCONV_SCALE(j, x) vab[j] = VMUL(x, vscal)
 #define ZCONV_PLAIN(j, x) vab[j] = x
 
-void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const float *a, const float *b, float *ab, float scaling) {
-  int Ncvec = s->Ncvec;
+void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const float *a, const float *b, float *ab, float scaling) {
+  const pf_setup *s = PF_CSETUP_OF(h);
+  int Ncvec;
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
@@ -5907,7 +5937,8 @@ void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const float *a, const floa
   v4sf vscal = LD_PS1(scaling);
   int i;
 
-  PF_TO_TWIN(s, zconvolve_accumulate, (s, a, b, ab, scaling))
+  PF_TO_TWIN(h, zconvolve_accumulate, (h, a, b, ab, scaling))
+  Ncvec = s->Ncvec;
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   ar0 = ((v4sf_union*)va)[0].f[0];
   ai0 = ((v4sf_union*)va)[1].f[0];
@@ -5926,16 +5957,17 @@ void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const float *a, const floa
   }
 }
 
-void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const float *a, const float *b, float *ab, float scaling) {
+void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const float *a, const float *b, float *ab, float scaling) {
+  const pf_setup *s = PF_CSETUP_OF(h);
   v4sf vscal = LD_PS1(scaling);
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
   float sar, sai, sbr, sbi;
-  const int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
-  PF_TO_TWIN(s, zconvolve_scale, (s, a, b, ab, scaling))
+  PF_TO_TWIN(h, zconvolve_scale, (h, a, b, ab, scaling))
+  const int NcvecMulTwo = 2*s->Ncvec;
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   sar = ((v4sf_union*)va)[0].f[0];
   sai = ((v4sf_union*)va)[1].f[0];
@@ -5954,15 +5986,16 @@ void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const float *a, const float *b,
 }
 
 
-void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const float *a, const float *b, float *ab) {
+void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const float *a, const float *b, float *ab) {
+  const pf_setup *s = PF_CSETUP_OF(h);
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
   float sar, sai, sbr, sbi;
-  const int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
-  PF_TO_TWIN(s, zconvolve, (s, a, b, ab))
+  PF_TO_TWIN(h, zconvolve, (h, a, b, ab))
+  const int NcvecMulTwo = 2*s->Ncvec;
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   sar = ((v4sf_union*)va)[0].f[0];
   sai = ((v4sf_union*)va)[1].f[0];
@@ -5989,16 +6022,20 @@ void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const float *a, const float *b, float
 /* real transforms only: none in the eight-lane copy, and -1 for its setups
    (complex) here */
 #ifndef PFFFT_EIGHT_LANES
-int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *s, const float *in, float *out, float scaling) {
-  int j, nv = s->Ncvec * 2;  /* number of simd vectors: alternating real/imag vector pairs */
+int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const float *in, float *out, float scaling) {
+  const pf_setup *s = PF_CSETUP_OF(h);
+  int j, nv;  /* number of simd vectors: alternating real/imag vector pairs */
   /* no RESTRICT: in may alias out by contract */
   const v4sf *vin = (const v4sf*)in;
   v4sf *vout = (v4sf*)out;
-  const float nscaling = scaling / (float)s->N;  /* unit-gain normalization */
-  v4sf vs = LD_PS1(nscaling);
+  float nscaling;
+  v4sf vs;
 #ifdef PF_LANES_FIELD
-  if (s->lanes != SIMD_SZ) return -1;
+  if (((const pffft_setup_head *)h)->lanes != SIMD_SZ) return -1;
 #endif
+  nv = s->Ncvec * 2;
+  nscaling = scaling / (float)PF_SETUP_N(s);  /* unit-gain normalization */
+  vs = LD_PS1(nscaling);
   if (s->transform != PFFFT_REAL) return -1;
   assert(VALIGNED(in) && VALIGNED(out));
   /*
@@ -6030,15 +6067,17 @@ int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *s, const float *in, float *out, float s
   return 0;
 }
 
-int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const float *x, const float *hzp, float *ab) {
-  int j, np = s->Ncvec;  /* number of real/imag vector pairs */
+int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const float *x, const float *hzp, float *ab) {
+  const pf_setup *s = PF_CSETUP_OF(h);
+  int j, np;  /* number of real/imag vector pairs */
   /* no RESTRICT: any pair of pointers may alias by contract */
   const v4sf *vx = (const v4sf*)x;
   const v4sf *vh = (const v4sf*)hzp;
   v4sf *vab = (v4sf*)ab;
 #ifdef PF_LANES_FIELD
-  if (s->lanes != SIMD_SZ) return -1;
+  if (((const pffft_setup_head *)h)->lanes != SIMD_SZ) return -1;
 #endif
+  np = s->Ncvec;
   if (s->transform != PFFFT_REAL) return -1;
   assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
   /*
@@ -6073,8 +6112,9 @@ int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const float *x, const float *hzp, f
 /* standard routine using scalar floats, without SIMD stuff. */
 
 #define pffft_zreorder_nosimd FUNC_ZREORDER
-void pffft_zreorder_nosimd(const SETUP_STRUCT *setup, const float *in, float *out, pffft_direction_t direction) {
-  int k, N = setup->N;
+void pffft_zreorder_nosimd(const SETUP_STRUCT *h, const float *in, float *out, pffft_direction_t direction) {
+  const pf_setup *setup = PF_CSETUP_OF(h);
+  int k, N = PF_SETUP_N(setup);
   if (setup->transform == PFFFT_COMPLEX) {
     for (k=0; k < 2*N; ++k) out[k] = in[k];
     return;
@@ -6093,17 +6133,17 @@ void pffft_zreorder_nosimd(const SETUP_STRUCT *setup, const float *in, float *ou
 }
 
 #define pffft_transform_internal_nosimd FUNC_TRANSFORM_INTERNAL
-void pffft_transform_internal_nosimd(const SETUP_STRUCT *setup, const float *input, float *output, float *scratch,
+void pffft_transform_internal_nosimd(const pf_setup *setup, const float *input, float *output, float *scratch,
                                     pffft_direction_t direction, int ordered);
 
 /* as the transform_on_stack of the SIMD build */
-static NEVER_INLINE(void) transform_on_stack(const SETUP_STRUCT *setup, const float *input, float *output,
+static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const float *input, float *output,
                                              pffft_direction_t direction, int ordered) {
   VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
   pffft_transform_internal_nosimd(setup, input, output, scratch, direction, ordered);
 }
 
-void pffft_transform_internal_nosimd(const SETUP_STRUCT *setup, const float *input, float *output, float *scratch,
+void pffft_transform_internal_nosimd(const pf_setup *setup, const float *input, float *output, float *scratch,
                                     pffft_direction_t direction, int ordered) {
   int Ncvec   = setup->Ncvec;
   int nf_odd = (setup->ifac[1] & 1);
@@ -6127,14 +6167,14 @@ void pffft_transform_internal_nosimd(const SETUP_STRUCT *setup, const float *inp
                       setup->twiddle, &setup->ifac[0], -1, setup->pf) == buff[0] ? 0 : 1);
     }
     if (ordered) {
-      FUNC_ZREORDER(setup, buff[ib], buff[!ib], PFFFT_FORWARD); ib = !ib;
+      FUNC_ZREORDER((const SETUP_STRUCT *)setup, buff[ib], buff[!ib], PFFFT_FORWARD); ib = !ib;
     }
   } else {
     if (input == buff[ib]) {
       ib = !ib; /* may happen when finput == foutput */
     }
     if (ordered) {
-      FUNC_ZREORDER(setup, input, buff[!ib], PFFFT_BACKWARD);
+      FUNC_ZREORDER((const SETUP_STRUCT *)setup, input, buff[!ib], PFFFT_BACKWARD);
       input = buff[!ib];
     }
     if (setup->transform == PFFFT_REAL) {
@@ -6159,8 +6199,9 @@ void pffft_transform_internal_nosimd(const SETUP_STRUCT *setup, const float *inp
 }
 
 #define pffft_zconvolve_accumulate_nosimd FUNC_ZCONVOLVE_ACCUMULATE
-void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *s, const float *a, const float *b,
+void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *h, const float *a, const float *b,
                                        float *ab, float scaling) {
+  const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
@@ -6181,8 +6222,9 @@ void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *s, const float *a, co
 }
 
 #define pffft_zconvolve_scale_nosimd FUNC_ZCONVOLVE_SCALE
-void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *s, const float *a, const float *b,
+void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *h, const float *a, const float *b,
                                     float *ab, float scaling) {
+  const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
@@ -6204,8 +6246,9 @@ void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *s, const float *a, const f
 
 
 #define pffft_zconvolve_nosimd FUNC_ZCONVOLVE
-void pffft_zconvolve_nosimd(const SETUP_STRUCT *s, const float *a, const float *b,
+void pffft_zconvolve_nosimd(const SETUP_STRUCT *h, const float *a, const float *b,
                             float *ab) {
+  const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
@@ -6227,9 +6270,10 @@ void pffft_zconvolve_nosimd(const SETUP_STRUCT *s, const float *a, const float *
 
 
 #define pffft_zconvert_zp_nosimd FUNC_ZCONVERT_ZP
-int pffft_zconvert_zp_nosimd(const SETUP_STRUCT *s, const float *in, float *out, float scaling) {
+int pffft_zconvert_zp_nosimd(const SETUP_STRUCT *h, const float *in, float *out, float scaling) {
+  const pf_setup *s = PF_CSETUP_OF(h);
   int k, N2 = s->Ncvec * 2;
-  float nscaling = scaling / (float)s->N;  /* unit-gain normalization */
+  float nscaling = scaling / (float)PF_SETUP_N(s);  /* unit-gain normalization */
   if (s->transform != PFFFT_REAL) return -1;
   out[0] = in[0] * nscaling;
   out[N2-1] = in[N2-1] * nscaling;
@@ -6241,7 +6285,8 @@ int pffft_zconvert_zp_nosimd(const SETUP_STRUCT *s, const float *in, float *out,
 }
 
 #define pffft_zconvolve_zp_nosimd FUNC_ZCONVOLVE_ZP
-int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *s, const float *x, const float *hzp, float *ab) {
+int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *h, const float *x, const float *hzp, float *ab) {
+  const pf_setup *s = PF_CSETUP_OF(h);
   int k, N2 = s->Ncvec * 2;
   if (s->transform != PFFFT_REAL) return -1;
   ab[0] = x[0] * hzp[0];
@@ -6264,13 +6309,13 @@ int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *s, const float *x, const float
 void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
-  FUNC_TRANSFORM_INTERNAL(setup, input, output, (v4sf*)work, direction, 0);
+  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 0);
 }
 
 void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform_ordered, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
-  FUNC_TRANSFORM_INTERNAL(setup, input, output, (v4sf*)work, direction, 1);
+  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 1);
 }
 
 

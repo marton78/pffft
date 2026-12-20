@@ -57,6 +57,8 @@
  *
  */
 
+#include "pf_local_types.h"
+
 typedef float vsfscalar;
 
 #include "pf_avx_float.h"
