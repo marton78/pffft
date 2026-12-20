@@ -92,6 +92,8 @@ that diff reports each as it must:
   empty          two objects without functions: no function compared
   order          two functions in the other order: identical, or other
                  data near theirs (not other data)
+  toc            two functions that load an address from PowerPC's TOC, in
+                 the other order (64-bit PowerPC only): data near theirs
   loop           a loop that adds against one that xors, at level 2:
                  accepted, with the loop's length found on both sides
                  (but in WebAssembly)
@@ -349,12 +351,17 @@ class Resolver:
     def _size(self, shndx: int, start: int) -> tuple:
         """(the bytes compared at an address without a data object, and the
         bytes near it compared apart): an entry of a section of constants of
-        one size (.rodata.cst16); else up to the next symbol, at most a
-        vector of 16 bytes, and _WINDOW bytes apart (code may index a block
-        of constants from its start: Clang's tables of offsets on AArch64)."""
+        one size (.rodata.cst16), or of the TOC of 64-bit PowerPC (an
+        address, which the code loads: the entry after it is another
+        function's, and comes with the order of the functions); else up to
+        the next symbol, at most a vector of 16 bytes, and _WINDOW bytes
+        apart (code may index a block of constants from its start: Clang's
+        tables of offsets on AArch64)."""
         sec = self.elf.sections[shndx]
         if sec["entsize"] and sec["entsize"] > 1:
             return sec["entsize"], sec["entsize"]
+        if sec["name"] == ".toc" and self.elf.is64:
+            return 8, max(0, min(sec["size"], start + _WINDOW) - start)
         end = min(sec["size"], start + 16)
         nxt = [o["value"] for o in self.by_section.get(shndx, []) if start < o["value"] < end]
         if nxt:
@@ -1006,6 +1013,11 @@ VECTOR_ALIGN = ("typedef float v __attribute__((vector_size(32), aligned(16)));\
 # section, none changes: for review, not other data
 ORDER = ("double f(double x) { return x * 1.5; }\ndouble g(double x) { return x + 2.0; }\n",
          "double g(double x) { return x + 2.0; }\ndouble f(double x) { return x * 1.5; }\n", None)
+# two functions that load an address from the TOC of 64-bit PowerPC, in the
+# other order: their entries trade places, and the entry after each is
+# another (data near the functions' own, not other data)
+TOC = ("extern int x, y;\nint *f(void) { return &x; }\nint *g(void) { return &y; }\n",
+       "extern int x, y;\nint *g(void) { return &y; }\nint *f(void) { return &x; }\n", None)
 # the same loop with another operation: accepted at level 2, and its length
 # measured (a branch whose target a relocation gives, as on RISC-V, too;
 # not in WebAssembly, whose branches name blocks, not addresses)
@@ -1067,6 +1079,8 @@ def selftest(cc: str, objdump_args=()) -> int:
     cases["aliased"] = (ALIASED_A, ALIASED_B, None, "c", "c", [])
     cases["loop"] = LOOP + ("c", "c", ["-fno-tree-vectorize"])
     cases["order"] = ORDER + ("c", "c", [])
+    if "__powerpc64__" in probe.stdout:
+        cases["toc"] = TOC + ("c", "c", [])
     if "__arm__" in probe.stdout and "__aarch64__" not in probe.stdout:
         cases["literal-pool"] = LITERAL_POOL + ("c", "c", ["-mfpu=vfpv3-d16"] if "__ARM_FP" not in probe.stdout else [])
     with tempfile.TemporaryDirectory() as td:
@@ -1111,7 +1125,7 @@ def selftest(cc: str, objdump_args=()) -> int:
                 # without the renames, the two functions are on one side each
                 # (and the caller's calls differ): the pairing is the renames'
                 ok = rc == 1 and bool(mine)
-            if name == "order":
+            if name in ("order", "toc"):
                 # identical, or other data near the functions' own: no failure for a gate
                 n = SUMMARY.search(text)
                 ok = bool(n) and all(int(n.group(k)) == 0 for k in (3, 5, 6, 7, 8))

@@ -302,8 +302,8 @@ pointers by what the pointers point to, Arm's literal pools inside a
 function by their words; where the code differs, the data is compared as
 the set of what the relocations point to; what is only near the data a
 function loads (the bytes after a constant of unknown size, a digest of
-its section) is compared apart, as another order of the functions moves
-it. A loop's length is counted on
+its section; the entry after an address in PowerPC's TOC) is compared
+apart, as another order of the functions moves it. A loop's length is counted on
 the whole function, from the target of a backward branch to the branch
 (from the relocation where it gives the target, as on RISC-V). An
 instruction that llvm-objdump does not decode is an error (Cortex-M55's
@@ -320,7 +320,8 @@ nothing to compare, and (32-bit Arm, level 2) another double in a literal
 pool; and a C function and its C++ twin as identical, two C functions and the
 template instances that replace them as identical with the renames and as
 on one side each without, one function with two names defined under either
-as identical, and a loop with
+as identical, two functions that load addresses from PowerPC's TOC in
+either order as identical but for the data near theirs, and a loop with
 another operation as accepted at level 2 with its length found.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
