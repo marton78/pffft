@@ -193,7 +193,7 @@ endif()
 # and --whole-lines=none likewise. Split transforms with many blocks move
 # their data level by level on some CPUs, in one sweep elsewhere:
 # --level-sweeps=all and =none run each way at every size. The 256-bit row
-# kernels (x86-64, AVX2 and FMA, float) run up to 32 KiB (256 KiB with MSVC): --rows=all and
+# kernels (x86-64, AVX2 and FMA, float) run up to 32 KiB: --rows=all and
 # --rows=none at every size and at none; the [re | im] kernels from 640 bytes:
 # --ri=all and --ri=none likewise.
 foreach( prec float double )

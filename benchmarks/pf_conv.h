@@ -13,7 +13,7 @@
  *
  * requirement(s):
  * - compiler definitions for the different architecture types:
- *   see pf_conv.cmake CONV_ARCH_MSVC_AMD64, CONV_ARCH_GCC_ARM32NEON, ..
+ *   see pf_conv.cmake CONV_ARCH_GCC_AMD64, CONV_ARCH_GCC_ARM32NEON, ..
  * - one cmake library target pf_conv_arch_<opt> for each architecture option.
  *   each one gets it's specific  architecture/compiler  options
  *    utilizing the target_set_cxx_arch_option() macro in pf_conv.cmake

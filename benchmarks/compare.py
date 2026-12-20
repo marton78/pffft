@@ -22,8 +22,8 @@ cases where B is slower by --loss percent or more (default 2), as a PR's
 Losses section lists them. -o saves the measurements of all launches as one
 CSV, for plot.py; --report FILE prints the tables of such a CSV again.
 --cmake A="ARGS" builds A's library with these CMake arguments added (B, or
-* for both, likewise): e.g. two compilers, --cmake B="-T ClangCL" for
-clang-cl against MSVC on Windows.
+* for both, likewise): e.g. two compilers, --cmake B="-DCMAKE_C_COMPILER=clang"
+for clang against the default compiler.
 --tune A=SPEC makes A's setups with its library's default tuning changed by
 SPEC (bench_fft --help; B, or * for both, likewise; the SPECs of a side are
 joined, the last value of a key wins): e.g. --tune B=variant=2 times B's SIMD

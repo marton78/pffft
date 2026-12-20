@@ -5,7 +5,7 @@
 # PFFFT_SIMD_VARIANTS_FILE names (empty: no dispatch); a build by hand
 # follows it (README, "Building by hand"). One line per variant:
 #
-#   pffft_variant(<id> <precisions> <requires> <GCC/Clang flags> [<MSVC flags> [<clang-cl flags>]])
+#   pffft_variant(<id> <precisions> <requires> <GCC/Clang flags> [<clang-cl flags>])
 #
 #   id          letters, digits and _, not a predefined macro (linux, unix);
 #               its functions pffft_<id>_... and pffftd_<id>_..., its name
@@ -22,10 +22,10 @@
 #               and POPCNT too), and the flags must enable none that pffft
 #               does not detect: such a variant warns when compiled and runs
 #               only where the baseline's flags enable the same.
-#   flags       with GCC and Clang; with MSVC (and clang-cl, unless it has
-#               its own: clang-cl's /arch:AVX512 enables PREFETCHW too, which
-#               pffft does not detect). A compiler without flags leaves the
-#               variant out.
+#   flags       with GCC and Clang; with clang-cl (/arch:AVX512 enables
+#               PREFETCHW too, which pffft does not detect, hence its
+#               -mno-prfchw). A compiler without flags leaves the variant
+#               out.
 #
 # What a line makes CMake do (cmake/simd_dispatch.cmake), unless the compiler
 # does not take the flags or its own flags enable <requires> already:
@@ -43,6 +43,6 @@
 # it, not Skylake-SP and Cascade Lake, whose clock drops under 512-bit load.
 # Single precision with AVX-512 was no faster than x86_64_v3 where it was
 # measured: a table with it has f32,f64 on that line.
-#             id         precisions requires                     GCC/Clang          MSVC            clang-cl
+#             id         precisions requires                     GCC/Clang          clang-cl
 pffft_variant(x86_64_v3  f32,f64    PF_X86_V3                    "-march=x86-64-v3" "/arch:AVX2")
-pffft_variant(x86_64_v4  f64        PF_X86_V4|PF_X86_AVX512VBMI2 "-march=x86-64-v4" "/arch:AVX512" "/arch:AVX512 -mno-prfchw")
+pffft_variant(x86_64_v4  f64        PF_X86_V4|PF_X86_AVX512VBMI2 "-march=x86-64-v4" "/arch:AVX512 -mno-prfchw")

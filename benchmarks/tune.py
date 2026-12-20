@@ -215,7 +215,7 @@ def x86_host() -> bool:
 
 def generic_x86_args() -> list:
     """TARGET_C_ARCH for a build with the prefetching code on this x86 CPU: x86-64-v3 where it has AVX2,
-    else -v2; nothing with MSVC, which never targets a CPU model."""
+    else -v2; nothing on Windows, where clang-cl's TARGET_C_ARCH takes /arch values."""
     if os.name == "nt":
         return []
     flags = ""

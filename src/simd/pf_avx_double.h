@@ -53,7 +53,7 @@
    clang-cl then load and store the vectors with vmovupd, which takes the
    buffers aligned to 16 bytes that the SSE2 baseline takes (glibc's malloc
    gives them), at the speed of aligned ones; with 32 they emit vmovapd,
-   which faults there. MSVC (cl) emits unaligned moves anyway. */
+   which faults there. */
 #if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
 typedef __m256d v4sf __attribute__((aligned(16)));
 #  define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */
@@ -64,7 +64,7 @@ typedef __m256d v4sf;
 /* 4 doubles by simd vector */
 #  define SIMD_SZ 4
 
-/* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as MSVC does,
+/* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as Microsoft's ABI does,
    where the union would keep the 32 bytes of __m256d whatever v4sf says;
    packed and aligned to 16 it has 16 in both layouts */
 #if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))

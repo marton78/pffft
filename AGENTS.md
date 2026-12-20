@@ -95,9 +95,9 @@ runners for most changes. Which check a change needs:
   accuracy needs no timing). Add one gcc run (an x86 or Arm Linux runner),
   as gcc's code differs most from clang's (pffft builds with -std=c99, where
   gcc does not contract `a*b+c`, but for RISC-V, where CMake sets
-  -ffp-contract=fast; clang and clang-cl fuse within one expression, MSVC
-  does not). On Windows, `accuracy.py master . --cmake B="-T ClangCL"`
-  checks clang-cl against MSVC.
+  -ffp-contract=fast; clang and clang-cl fuse within one expression). On
+  Windows the tools build with clang-cl (`-T ClangCL`): pffft is not built
+  with MSVC (cl.exe).
   The phones run the same NEON code with the same compiler: not needed.
 - **Twiddles or anything in the setup:** the full run in both precisions;
   they affect every length.
@@ -168,8 +168,8 @@ with gcc).
   an A/A run (`master m2=master --pads spread`) for the noise. A loss is
   real if it is `slower*` (every pad, beyond both bands), beyond the A/A
   noise of its case, and the kernels were sampled (the run's "layout:"
-  lines); layout if the verdict is `layout`. On x86, judge with MSVC or
-  Clang: GCC's own alignment leaves most kernels where they are at every
+  lines); layout if the verdict is `layout`. On x86, judge with Clang or
+  clang-cl: GCC's own alignment leaves most kernels where they are at every
   pad. Code the change did not touch that loses at every pad (`layout.py
   diff`), with the same instructions, lost by where it now lies relative to
   other code, which the pads do not vary (on the Raspberry Pi 2, more
@@ -250,9 +250,9 @@ the X-macro lists still build the one variant's table
   AVX2 by default: give every label `-march=x86-64 -mtune=generic` there.
 - **Measuring pfdsp:** `compare.py --bench mixers` (benchmarks/README.md,
   "bench_pfdsp"). The local target pins `TARGET_CXX_ARCH` too, so a dispatch
-  or default build needs `A=-DTARGET_CXX_ARCH=none` (likewise B); with MSVC
-  `TARGET_CXX_ARCH` goes to `/arch:` unchanged, so x86-64-v3 is `AVX2` there,
-  not `x86-64-v3`. A pfdsp variant cannot be forced: `simd` says which one
+  or default build needs `A=-DTARGET_CXX_ARCH=none` (likewise B); with
+  clang-cl `TARGET_CXX_ARCH` takes `/arch:` values, so x86-64-v3 is `AVX2`
+  there (or `x86-64-v3`, which goes behind `/clang:`). A pfdsp variant cannot be forced: `simd` says which one
   ran. Cost: the dispatch build against master at x86-64-v3; gain: against
   master's default build. On the ubuntu-26.04 runners spell out
   `-DCMAKE_CXX_FLAGS=-march=x86-64 -mtune=generic` too.
@@ -322,10 +322,10 @@ lands on one of several CPUs:
 | Label | CPUs (how often) |
 |---|---|
 | ubuntu-26.04 | Xeon 6975P-C (about 1 run in 30), Xeon Platinum 8573C, EPYC 9V45, 9V74, 7763 |
-| windows-2025 | EPYC 7763, 9V74, 9V45, Xeon Platinum 8573C, 8370C, 6973P-C (MSVC; clang-cl with `--cmake 'LABEL=-T ClangCL'`) |
+| windows-2025 | EPYC 7763, 9V74, 9V45, Xeon Platinum 8573C, 8370C, 6973P-C (clang-cl) |
 | macos-26-intel | Core i7-8700B |
 | ubuntu-26.04-arm | Neoverse N2 |
-| windows-11-arm | Cobalt 100, now and then Cobalt 200 (MSVC; clang-cl likewise) |
+| windows-11-arm | Cobalt 100, now and then Cobalt 200 (clang-cl) |
 
 Only the Linux runners count cycles (perf), and not every Linux VM (the EPYC
 7763 came up without a counter); the others are timed in ns, and the VMs are
@@ -333,11 +333,11 @@ shared, so expect noise and repeat a loss before working on it. A runner can
 be noisy for a whole job (a Xeon 8573C once moved by 10% between rounds of
 one job): trust a narrow band only next to an A/A of the same job.
 
-- **clang-cl** (Visual Studio's `-T ClangCL`, clang 22 with lld-link)
-  generates faster code for pffft than MSVC, on average (README). Measure it as a label of
-  its own: `compare.py A B --cmake B="-T ClangCL"`, `compare_many.py
-  msvc=HEAD cl=HEAD --cmake 'cl=-T ClangCL'`, and `--pads` work with it.
-  clang-cl 22.1 for ARM64 crashes with `-falign-loops`.
+- **clang-cl** (Visual Studio's `-T ClangCL`, clang 22 with lld-link) is
+  the Windows compiler: MSVC (cl.exe) is not supported, and CMake refuses
+  it. The tools pass `-T ClangCL` on Windows unless `--cmake` names another
+  toolset; `--pads` works with it. clang-cl 22.1 for ARM64 crashes with
+  `-falign-loops`.
 
 - **Use every landing once.** `benchmarks/ci_dispatch.py TABLE.json OUT`
   dispatches the workflow until every CPU of the table has done its entry:
@@ -581,7 +581,8 @@ cmake -S . -B build -DPFFFT_USE_BENCH_FFTW=ON -DFFTW3_ROOT=$PWD/build_bench_cach
 
 ## Platform-Specific Notes
 
-- Windows MSVC: Use `/arch:SSE`, `/arch:AVX` etc. for SIMD
+- Windows: clang-cl (`-T ClangCL`; `/arch:AVX2` etc. for SIMD) or MinGW;
+  CMake refuses MSVC (cl.exe)
 - Windows MinGW: Cross-compilation scripts available
 - macOS: Works with native toolchain; Accelerate framework optional
 - Linux: Works with GCC or Clang; standard `libm` linked by default

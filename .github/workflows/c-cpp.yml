@@ -717,7 +717,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: MSVC, toolset: "" }
           - { name: clang-cl, toolset: "-T ClangCL" }
     defaults:
       run:
@@ -775,7 +774,7 @@ jobs:
     - name: x86_64_v4 for float too, x86_64_v3's requirements spelled with |
       run: |
         # the table with x86_64_v4 for float too, and x86_64_v3's requirements
-        # as single features joined with |: the definition must reach cl intact
+        # as single features joined with |: the definition must reach clang-cl intact
         sed -E -e 's/^(pffft_variant\(x86_64_v4 +)f64 /\1f32,f64/' \
           -e 's/^(pffft_variant\(x86_64_v3 +f32,f64 +)PF_X86_V3/\1"PF_X86_V2 | PF_X86_AVX | PF_X86_AVX2 | PF_X86_FMA | PF_X86_BMI1 | PF_X86_BMI2 | PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE"/' \
           src/variants/x86_64.cmake > v4.cmake
@@ -1018,53 +1017,36 @@ jobs:
         grep -q 'bin/libpffft\.dll' install_w64_shared/lib/cmake/pffft/pffft-targets-*.cmake \
           || { echo "::error::the exported targets do not locate libpffft.dll"; exit 1; }
 
-  build_win_msvc:
+  # cl.exe is refused at configure time; programs that use pffft may still
+  # be built with it
+  build_win_msvc_refused:
     runs-on: windows-2025-vs2026
     defaults:
       run:
         shell: bash
-    env:
-      BUILDS: build_no-simd build_sse2 build_avx build_avx2
-
     steps:
     - uses: actions/checkout@v7
-    - name: configure and build
+    - name: configuring with cl.exe fails
       run: |
-        build() {  # <build dir> <TARGET_C_ARCH and TARGET_CXX_ARCH> <cmake options>
-          echo "::group::$1"
-          cmake -S . -B "$1" -G "Visual Studio 18 2026" -A x64 -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
-            $NO_BENCH_FFTS -DTARGET_C_ARCH=$2 -DTARGET_CXX_ARCH=$2 "${@:3}"
-          cmake --build "$1" --config $BUILD_TYPE
-          echo "::endgroup::"
-        }
-        build build_no-simd none -DPFFFT_USE_SIMD=OFF
-        build build_sse2 SSE2
-        build build_avx AVX
-        build build_avx2 AVX2
-    - name: test
-      run: for d in $BUILDS; do ctest --test-dir $d -C $BUILD_TYPE --output-on-failure; done
+        if cmake -S . -B build -G "Visual Studio 18 2026" -A x64 $NO_BENCH_FFTS > configure.log 2>&1; then
+          cat configure.log; echo "::error::cl.exe was not refused"; exit 1
+        fi
+        grep -q "not built with Microsoft's compiler" configure.log || { cat configure.log; echo "::error::no message about cl.exe"; exit 1; }
 
-  # MSVC for ARM, natively, and from an x64 host, where CMAKE_SYSTEM_PROCESSOR
-  # is the host's "AMD64" and the target comes from the compiler
-  build_win_msvc_arm64:
-    name: MSVC ${{ matrix.platform }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  # clang-cl for ARM64 from an x64 host, where
+  # CMAKE_SYSTEM_PROCESSOR is the host's "AMD64" and the target comes from
+  # the compiler
+  build_win_clang_cl_cross:
+    name: clang-cl ${{ matrix.platform }} from x64
+    runs-on: windows-2025-vs2026
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-11-arm
-            platform: ARM64
+          - platform: ARM64
             backend: NEON
-            test: true
-          - os: windows-2025-vs2026
-            platform: ARM64
-            backend: NEON
-          # ARM64EC defines neither _M_ARM64 nor __ARM_NEON, and the SSE headers
-          # exclude _M_ARM64EC, so both backends are scalar
-          - os: windows-2025-vs2026
-            platform: ARM64EC
-            backend: 4xScalar
+          # not ARM64EC: clang defines __ARM_NEON and __x86_64__ there, and
+          # its arm_neon.h does not compile for it (clang 18)
     defaults:
       run:
         shell: bash
@@ -1077,18 +1059,16 @@ jobs:
     - uses: actions/checkout@v7
     - name: configure
       run: |
-        cmake -S . -B build -G "Visual Studio 18 2026" -A $VS_PLATFORM -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS | tee configure.log
+        cmake -S . -B build -G "Visual Studio 18 2026" -A $VS_PLATFORM -T ClangCL -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS | tee configure.log
         grep -qF "Detected SIMD backend for PFFFT: float: $BACKEND, double: $BACKEND" configure.log \
           || { echo "::error::expected the $BACKEND backend"; exit 1; }
         if grep -q "has no FMA" configure.log; then echo "::error::$VS_PLATFORM treated as x86"; exit 1; fi
     - name: build
       run: cmake --build build --config $BUILD_TYPE
-    - name: test
-      if: matrix.test
-      run: ctest --test-dir build -C $BUILD_TYPE --output-on-failure
 
-  # clang-cl (Clang with MSVC's command line, -T ClangCL), which the README
-  # recommends on Windows: it takes TARGET_C_ARCH as MSVC's /arch values
+  # clang-cl (Clang with MSVC's command line, -T ClangCL), which Windows
+  # builds need: it takes TARGET_C_ARCH as MSVC's /arch values; nosimd: a
+  # build with PFFFT_USE_SIMD=OFF
   build_win_clang_cl:
     name: clang-cl ${{ matrix.platform }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -1099,11 +1079,11 @@ jobs:
           - os: windows-2025-vs2026
             platform: x64
             # haswell: a gcc -march value, which clang-cl gets behind /clang:
-            archs: none AVX AVX2 AVX512 haswell
+            archs: nosimd none SSE2 AVX AVX2 AVX512 haswell
           - os: windows-11-arm
             platform: ARM64
             # armv8.2: MSVC's spelling, which clang-cl gets as -march=armv8.2-a
-            archs: none armv8.2
+            archs: nosimd none armv8.2
     defaults:
       run:
         shell: bash
@@ -1120,11 +1100,13 @@ jobs:
         if python -c "import ctypes, sys; sys.exit(0 if ctypes.windll.kernel32.IsProcessorFeaturePresent(41) else 1)"; then avx512=1; fi
         for arch in $ARCHS; do
           d="build_$arch"
+          opts=(-DTARGET_C_ARCH="$arch" -DTARGET_CXX_ARCH="$arch")
+          if [ "$arch" = nosimd ]; then opts=(-DPFFFT_USE_SIMD=OFF); fi
           echo "::group::$d"
           cmake -S . -B "$d" -G "Visual Studio 18 2026" -A $VS_PLATFORM -T ClangCL -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
-            $NO_BENCH_FFTS -DTARGET_C_ARCH=$arch -DTARGET_CXX_ARCH=$arch | tee "$d.configure.log"
+            $NO_BENCH_FFTS "${opts[@]}" | tee "$d.configure.log"
           grep -q "CMAKE_C_COMPILER_ID is Clang" "$d.configure.log" || { echo "::error::$d: not built with clang-cl"; exit 1; }
-          if [ $VS_PLATFORM = ARM64 ]; then
+          if [ $VS_PLATFORM = ARM64 ] && [ "$arch" != nosimd ]; then
             grep -qF "Detected SIMD backend for PFFFT: float: NEON, double: NEON" "$d.configure.log" \
               || { echo "::error::expected the NEON backend"; exit 1; }
           fi
@@ -1139,6 +1121,31 @@ jobs:
           else
             ctest --test-dir "$d" -C $BUILD_TYPE --output-on-failure
           fi
+        done
+    # cl.exe builds no pffft, but programs that use the installed library:
+    # a C and a C++ example against the static library and the DLL
+    - if: matrix.platform == 'x64'
+      uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+    - name: programs of cl.exe against the installed library
+      if: matrix.platform == 'x64'
+      run: |
+        for shared in OFF ON; do
+          d="build_install_$shared"
+          p="$(pwd -W)/prefix_$shared"
+          cmake -S . -B "$d" -G "Visual Studio 18 2026" -A x64 -T ClangCL -DBUILD_SHARED_LIBS=$shared \
+            -DPFFFT_BUILD_TESTS=OFF -DPFFFT_BUILD_BENCHMARKS=OFF -DPFFFT_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=$p"
+          cmake --build "$d" --config $BUILD_TYPE
+          cmake --install "$d" --config $BUILD_TYPE
+          defs=()
+          if [ $shared = OFF ]; then defs=(-DPFFFT_STATIC_DEFINE); fi
+          for ex in example_c_cplx_dbl_fwd.c example_cpp98_real_flt_fwd.cpp; do
+            exe="${ex%.*}_$shared.exe"
+            cl -nologo -MD -EHsc "${defs[@]}" "-I$p/include" "examples/$ex" "-Fe:$exe" "$p/lib/pffft.lib"
+            PATH="$(dirname "$(cygpath -u "$p/bin/x")"):$PATH" "./$exe" > /dev/null \
+              || { echo "::error::$exe (cl.exe, shared $shared) failed"; exit 1; }
+          done
         done
 
   build_win_mingw:

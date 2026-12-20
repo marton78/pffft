@@ -73,12 +73,8 @@ if (PFFFT_LAYOUT_PAD GREATER 0)
   if (MSVC)
     if (CMAKE_C_COMPILER_ARCHITECTURE_ID MATCHES "ARM" OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM|arm|aarch)")
       math(EXPR nops "${PFFFT_LAYOUT_PAD} / 4 - 1")  # 4 bytes each, and the return
-    elseif (CMAKE_C_COMPILER_ID STREQUAL "Clang")
-      math(EXPR nops "${PFFFT_LAYOUT_PAD} - 1")  # 1 byte each, and the return
     else()
-      # 1 byte each, and the return; MSVC begins an x64 function with an
-      # instruction of 2 bytes at least (here 66 90), so that it can be patched
-      math(EXPR nops "${PFFFT_LAYOUT_PAD} - 3")
+      math(EXPR nops "${PFFFT_LAYOUT_PAD} - 1")  # 1 byte each, and the return
     endif()
     if (nops LESS 0)
       set(nops 0)
@@ -150,13 +146,11 @@ function(pffft_layout_pad_apply)
     endif()
     set_property(SOURCE "${first}" APPEND PROPERTY COMPILE_OPTIONS -include "${PFFFT_LAYOUT_PAD_FILE}")
   endif()
-  if (MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+  if (MSVC)
     # clang-cl: Visual Studio links with lld-link (-T ClangCL) and gives it no
     # /MAP from the project's map settings, which is where CMake puts /MAP;
     # in lower case CMake passes it on as it is
     target_link_options(PFFFT PRIVATE "/map:${CMAKE_BINARY_DIR}/pffft.map")
-  elseif (MSVC)
-    target_link_options(PFFFT PRIVATE "/MAP:${CMAKE_BINARY_DIR}/pffft.map")
   elseif (APPLE)
     # ld64 and ld-prime take it; the library stays the same
     target_link_options(PFFFT PRIVATE "LINKER:-map,${CMAKE_BINARY_DIR}/pffft.map")

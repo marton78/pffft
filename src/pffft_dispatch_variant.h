@@ -31,11 +31,7 @@
    feature comes from the baseline's flags (CMAKE_C_FLAGS). */
 #if defined(PFFFT_VARIANT_NAMED) && \
     ((PF_CPU_COMPILED & ~(PFFFT_VARIANT_REQUIRES)) != 0 || PF_CPU_COMPILED_OTHER != 0)
-#  if defined(_MSC_VER) && !defined(__clang__) /* cl has no #warning */
-#    pragma message("warning: a SIMD variant (src/variants/): its flags enable CPU features beyond its requirements, or one that pffft does not detect; it runs only where the baseline's flags enable them too")
-#  else
-#    warning "a SIMD variant (src/variants/): its flags enable CPU features beyond its requirements, or one that pffft does not detect; it runs only where the baseline's flags enable them too"
-#  endif
+#  warning "a SIMD variant (src/variants/): its flags enable CPU features beyond its requirements, or one that pffft does not detect; it runs only where the baseline's flags enable them too"
 #endif
 
 /* its name: the backend's, then its id (AVX/x86_64_v3); the baseline's is

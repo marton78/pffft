@@ -67,10 +67,9 @@ to n = 65536, so their means are over those cases.
     multiple of 64 points that it does not split with eight lanes: eight
     floats per register with AVX2 and FMA, eight doubles with AVX-512. Its
     other transforms keep four lanes per vector; in single precision, with
-    AVX2 and FMA, it runs radix-4 passes of arrays up to 32 KiB (256 KiB
-    built with MSVC; the real ones not with GCC, and on AMD Zen 3 and
-    Intel's Ice Lake server cores, or with MSVC on any Zen, only from
-    4 KiB) and its last complex passes on two vectors per 256-bit register,
+    AVX2 and FMA, it runs radix-4 passes of arrays up to 32 KiB (the real
+    ones not with GCC, and on AMD Zen 3 and Intel's Ice Lake server cores
+    only from 4 KiB) and its last complex passes on two vectors per 256-bit register,
     the other passes on 128-bit vectors (its double precision uses AVX).
 - **vDSP**, Apple's FFT, was faster in single precision (pffft 0.65 to
   0.95 per kind), but for real transforms on the iPhone, where both were
@@ -114,7 +113,7 @@ setup is made, instead of at every transform, no stack allocation in a
 transform given a work array, and, on x86, prefetching of the output of the passes
 out of L1, double-precision AVX code with fewer shuffles and, where the build
 targets AVX2 with FMA on x86-64, single-precision radix-4 passes (of arrays up
-to 32 KiB, 256 KiB built with MSVC) and last complex passes at 256 bits (two four-lane vectors per
+to 32 KiB) and last complex passes at 256 bits (two four-lane vectors per
 register), and, on x86-64, complex transforms with eight lanes (eight floats per
 register with AVX2 and FMA, eight doubles with AVX-512). From which size
 it splits, prefetches and stores whole lines is chosen for the CPU it runs on ("Thresholds
@@ -194,7 +193,7 @@ converted to time.
 ![FFT speed on Arm Neoverse N2](benchmarks/neoverse-n2-linux.svg)
 
 ### Microsoft Cobalt 100, Windows (GitHub runner)
-Built with clang-cl, as the README recommends for Windows. FFTW is left out:
+Built with clang-cl, as Windows builds need (README). FFTW is left out:
 its CMake build, the one Windows can use, has no NEON. Green FFT crashes on
 Windows.
 
@@ -204,7 +203,7 @@ Windows.
 ![FFT speed on Intel Xeon 6975P-C](benchmarks/xeon-6975p-c-linux.svg)
 
 ### Intel Xeon Platinum 8573C, Windows (GitHub runner)
-Built with clang-cl, as the README recommends for Windows. FFTW is built
+Built with clang-cl, as Windows builds need (README). FFTW is built
 with its CMake build here, with AVX2: that build has no AVX-512 code, while
 pffft and the other libraries were built with /arch:AVX512.
 

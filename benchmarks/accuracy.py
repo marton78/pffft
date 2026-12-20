@@ -33,8 +33,9 @@ the twiddles largely cancel in it. docs/accuracy.md has the calibration
 of the tolerances.
 
 --cmake A="ARGS" builds A's libraries with these CMake arguments added (B,
-or * for both, likewise): e.g. --cmake B="-T ClangCL" checks clang-cl's
-build against MSVC's on Windows.
+or * for both, likewise): e.g. --cmake B="-DPFFFT_DISABLE_PREFETCH=ON" checks a
+build without the prefetches. On Windows both are built with clang-cl
+(-T ClangCL) unless the arguments name another toolset.
 
 --tune A=SPEC makes the setups of A's libraries with the default tuning
 changed by SPEC (bench_fft --help; B, or * for both, likewise; the SPECs
