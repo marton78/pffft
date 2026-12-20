@@ -319,6 +319,11 @@ the X-macro lists still build the one variant's table
   optimisation, `check_lto_odr_pffft` links the library's objects with
   `-Werror=odr -Werror=lto-type-mismatch` in both orders. Each of these
   checks has a fixture in `tests/link/` that it must fail on.
+  The codegen gate's `consumers` job builds C programs against the
+  installed and the in-tree libraries, and with the C compiler alone
+  (`tests/consumer/check_consumers.cmake`, `benchmarks/README.md`); a
+  function exported by the headers must be referenced in
+  `tests/consumer/consumer.c`.
 - **Code shared by the copies:** `pffft_common.c` calls only hidden functions
   (on ELF a call to an exported one adds a PLT entry, which moves all the
   code), and between copies only pointers and scalars pass.

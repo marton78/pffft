@@ -367,6 +367,25 @@ runners, with GCC's link-time optimisation, and with clang-cl (COFF):
 - `check_avx_moves_*`: no aligned 32-byte moves on memory in the AVX
   variants.
 
+Its `consumers` job builds and installs the libraries (Release and Debug,
+static and shared, with and without link-time optimisation; GCC and Clang
+on Linux, Apple's clang, clang-cl) and runs
+`tests/consumer/check_consumers.cmake` on each: the installed CMake targets
+ask for no C++, a static library uses nothing of the C++ runtime and a
+shared one loads no C++ library, and a program in C (`consumer.c`, which
+references every function that the headers export) builds and runs with
+`find_package` and with `add_subdirectory`, in a project of C alone and in
+one of C and C++, linked with the C compiler, and with the C compiler alone:
+
+```sh
+cc -std=c99 -c consumer.c -Iprefix/include -DPFFFT_STATIC_DEFINE -DPFFASTCONV_STATIC_DEFINE
+cc consumer.o prefix/lib/libpffastconv.a prefix/lib/libpffft.a -lm
+cmake -DSRC=. -DWORK=/tmp/consumers [-DCONFIG=Debug] [-DSHARED=ON] [-DLTO=ON] -P tests/consumer/check_consumers.cmake
+```
+
+With `-DINJECT_CXX=ON` (`tests/consumer/inject_cxx.cmake`) an object of
+C++ that calls `operator new` joins libpffft, and the script must fail.
+
 ## Engines
 
 | Engine | Library | Precisions | Lengths | Notes |
