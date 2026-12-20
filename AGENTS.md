@@ -185,7 +185,10 @@ A build for x86-64, 32-bit Arm, 64-bit RISC-V or big-endian PowerPC without
 line holds, `src/variants/armv7.cmake`, `src/variants/rv64.cmake` or
 `src/variants/ppc.cmake`) besides the
 compiler's baseline, and runs the best the CPU has: on x86-64 (SSE1, SSE2)
-x86-64-v3 (`SSE1/x86_64_v3`, `AVX/x86_64_v3`); on 32-bit Arm for Linux,
+x86-64-v3 (`SSE1/x86_64_v3`, `AVX/x86_64_v3`), and for double x86-64-v4 on
+CPUs with AVX512-VBMI2 too (`AVX/x86_64_v4`, eight lanes for complex
+transforms; VBMI2 is the one feature a variant may require without its
+flags enabling it, `PF_X86_RUNTIME_ONLY`); on 32-bit Arm for Linux,
 Android or FreeBSD, where the compiler targets no NEON (4xScalar), NEON for
 float only (`NEON/armv7_neon`, and `NEON/armv7_neon_vfpv4` on CPUs with
 VFPv4); on 64-bit RISC-V for Linux or Android, where the compiler targets no
@@ -203,7 +206,9 @@ what the compiler's flags enable are in `src/cpu_features/<arch>.h`, which
 `src/pf_cpu_features.h` includes for the architecture built) and a one-line source per
 precision, `src/variants/<id>_f32.c`, `<id>_f64.c`. The variants are
 numbered per precision (`PFFFT_F32_VARIANT_k`, `PFFFT_F64_VARIANT_k`): on
-32-bit Arm and PowerPC double has one.
+x86-64 float has two and double three, on 32-bit Arm and PowerPC double has
+one. Which x86 CI runners run `x86_64_v4` depends on where a job lands
+(`.github/scripts/x86-v4.sh`).
 `src/pffft_dispatch.h` explains the rest; README, "x86-64: runtime SIMD
 dispatch". Builds with `TARGET_C_ARCH` (the benchmark tools' local builds use
 `native`), with `-DPFFFT_SIMD_VARIANTS_FILE=` (empty) or for other

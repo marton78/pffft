@@ -5275,6 +5275,9 @@ void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   from) pair 4k + q of a forward stream and pair (4dk - 4k - q) mod 4dk of a
   backward one (dk blocks), which the vector code reaches with VSWAPHL and a
   carry from block to block. A pair is two floats (doubles) of the stream.
+  Where the header defines VPAIRS_LOADS_ONLY as well, the stores take whole
+  vectors (INTERLEAVE2, and VSWAPHL on the backward streams) and only the
+  loads go by pairs.
 */
 /* [a[j], b[j]] to pj, j = 0..3 */
 static ALWAYS_INLINE(void) store_pairs(v4sf a, v4sf b, float *p0, float *p1, float *p2, float *p3) {
@@ -5294,7 +5297,11 @@ static ALWAYS_INLINE(void) load_pairs(const float *p0, const float *p1, const fl
 }
 
 /* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b) */
-#  define INTERLEAVE2_TO(a, b, p) store_pairs(a, b, (float*)(p), (float*)(p) + 2, (float*)(p) + 4, (float*)(p) + 6)
+#  ifdef VPAIRS_LOADS_ONLY
+#    define INTERLEAVE2_TO(a, b, p) INTERLEAVE2(a, b, (p)[0], (p)[1])
+#  else
+#    define INTERLEAVE2_TO(a, b, p) store_pairs(a, b, (float*)(p), (float*)(p) + 2, (float*)(p) + 4, (float*)(p) + 6)
+#  endif
 #  define UNINTERLEAVE2_FROM(p, a, b) \
      load_pairs((const float*)(p), (const float*)(p) + 2, (const float*)(p) + 4, (const float*)(p) + 6, &(a), &(b))
 #else
@@ -5404,7 +5411,7 @@ static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4s
 #endif /* SIMD_SZ */
 
 #if SIMD_SZ == 4 /* real and split transforms */
-#ifndef VPAIRS
+#if !defined(VPAIRS) || defined(VPAIRS_LOADS_ONLY)
 /* the loop of real_finalize_reorder, nb blocks per step (a constant); o:
    block 0, which the caller has computed. Each stream gets its vectors in
    ascending order, 2*nb at a time: with nb = 2 (PF_LINES, 16-byte vectors,
@@ -5495,7 +5502,7 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
   FUNC_REAL_FINALIZE_4X4(&zero, &zero, in+1, e, o);
   REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_REG);
 
-#ifdef VPAIRS
+#if defined(VPAIRS) && !defined(VPAIRS_LOADS_ONLY)
   (void)lines; /* each stream gets a whole line per block */
   {
     /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m floats each */

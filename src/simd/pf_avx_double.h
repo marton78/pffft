@@ -149,6 +149,14 @@ A blend, which is not a shuffle: on Intel it runs on more ports than port 5.
    VSTORE_PAIR_LO(p, v)  [v0 v1] to p, a double pointer aligned to 16 bytes
    VSTORE_PAIR_HI(p, v)  [v2 v3] to p
    VLOAD_PAIRS(p, q)     [p[0] p[1] q[0] q[1]] */
+/* VPAIRS_LOADS_ONLY: the stores take whole vectors, the loads pairs. clang
+   with AVX-512 keeps the pairs of the stores apart (two 128-bit stores, the
+   upper half extracted by a shuffle) where with AVX2 it joins them into
+   whole vectors again, and its two-source permutes (vpermt2pd) make whole
+   vectors with fewer shuffles than the pairs take. */
+#  if defined(__clang__) && defined(__AVX512F__)
+#    define VPAIRS_LOADS_ONLY 1
+#  endif
 #  define VPAIRS(a, b, lo, hi) { lo = _mm256_unpacklo_pd(a, b); hi = _mm256_unpackhi_pd(a, b); }
 #  define VSTORE_PAIR_LO(p, v) _mm_store_pd(p, _mm256_castpd256_pd128(v))
 #  define VSTORE_PAIR_HI(p, v) _mm_store_pd(p, _mm256_extractf128_pd(v, 1))
