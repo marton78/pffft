@@ -11,7 +11,7 @@
    writes to an input as dead stores and read an output's old values after
    the call. may_alias makes the accesses alias every type, as a char does.
    The backends built on the compilers' own vector types need nothing: those
-   alias their element type. MSVC has no type-based alias analysis. */
+   alias their element type. */
 #ifndef PF_MAY_ALIAS_H
 #define PF_MAY_ALIAS_H
 

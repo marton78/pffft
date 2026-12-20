@@ -51,7 +51,7 @@
 # of a new cache entry would hide it)
 # the table of the target's architecture, if it has one
 # 32-bit Arm: arm, armhf, armv6l, armv7l, armv8l (a 32-bit system on a
-# 64-bit CPU), armv7 (MSVC), aarch64 with 4-byte pointers (a 32-bit build
+# 64-bit CPU), armv7 (clang-cl), aarch64 with 4-byte pointers (a 32-bit build
 # natively on a 64-bit kernel), ...
 set(PFFFT_TARGET_IS_ARM32 FALSE)
 if (PFFFT_TARGET_PROCESSOR MATCHES "^(arm|aarch64)" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -93,8 +93,9 @@ if (DEFINED PFFFT_SIMD_VARIANTS)
                     "runtime dispatch). Remove it: cmake -U PFFFT_SIMD_VARIANTS")
 endif()
 
-# pffft_variant(<id> <precisions> <requires> <flags> [<msvc_flags> [<clang_cl_flags>]]):
-# a line of the table (src/variants/x86_64.cmake)
+# pffft_variant(<id> <precisions> <requires> <flags> [<clang_cl_flags>]):
+# a line of the table (src/variants/x86_64.cmake); older tables have
+# <flags> <cl.exe flags> <clang-cl flags>, still read
 macro(pffft_variant id precisions requires flags)
     if (NOT "${id}" MATCHES "^[A-Za-z0-9_]+$" OR "${id}" STREQUAL "baseline" OR "${id}" IN_LIST _pffft_table)
         message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: the SIMD variant '${id}' (an id takes letters, "
@@ -113,24 +114,25 @@ macro(pffft_variant id precisions requires flags)
     if (_pffft_n GREATER 2)
         message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: the SIMD variant ${id}: more than three sets of flags")
     endif()
-    set(_pffft_msvc_flags_${id} "")
     set(_pffft_clang_cl_flags_${id} "")
     if (_pffft_n GREATER 0)
-        list(GET _pffft_rest 0 _pffft_msvc_flags_${id})
+        list(GET _pffft_rest 0 _pffft_clang_cl_flags_${id})
     endif()
+    # a table of older versions: <flags> <cl.exe flags> <clang-cl flags>,
+    # where clang-cl took cl.exe's flags unless it had its own
     if (_pffft_n GREATER 1)
-        list(GET _pffft_rest 1 _pffft_clang_cl_flags_${id})
+        list(GET _pffft_rest 1 _pffft_own)
+        if (NOT "${_pffft_own}" STREQUAL "")
+            set(_pffft_clang_cl_flags_${id} "${_pffft_own}")
+        endif()
     endif()
 endmacro()
 
 # _pffft_variant_flags(<C|CXX> <id> <out_var>): the flags of a variant for
 # the compiler of the language (CC and CXX may be different compilers)
 function(_pffft_variant_flags lang id out_var)
-    if (CMAKE_${lang}_COMPILER_ID STREQUAL "Clang" AND CMAKE_${lang}_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
-        AND NOT "${_pffft_clang_cl_flags_${id}}" STREQUAL "")
+    if (CMAKE_${lang}_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         set(${out_var} "${_pffft_clang_cl_flags_${id}}" PARENT_SCOPE)
-    elseif (CMAKE_${lang}_COMPILER_ID STREQUAL "MSVC" OR CMAKE_${lang}_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-        set(${out_var} "${_pffft_msvc_flags_${id}}" PARENT_SCOPE)
     else()
         set(${out_var} "${_pffft_gcc_flags_${id}}" PARENT_SCOPE)
     endif()

@@ -20,7 +20,7 @@
    emulated x86 CPU; nor where the includer needs only the bits below
    (PF_CPU_FEATURES_NO_DETECT) */
 #if !defined(_M_ARM64EC) && !defined(PF_CPU_FEATURES_NO_DETECT)
-#  if defined(_MSC_VER) /* cl and clang-cl */
+#  if defined(_MSC_VER) /* clang-cl */
 #    include <intrin.h>
 #    include <immintrin.h> /* _xgetbv */
 #    define PF_X86_CPUID 1
@@ -82,8 +82,7 @@ static unsigned long long pf_xgetbv0(void) {
 /* the features that a variant may require without its flags enabling
    them (PF_CPU_RUNTIME_ONLY): they tell CPU generations apart. AVX512-VBMI2
    comes with AVX-512 from Intel's Ice Lake and AMD's Zen 4 on, not with
-   Skylake-SP and Cascade Lake, whose clock drops under 512-bit load; and
-   cl's /arch:AVX512 does not announce it. */
+   Skylake-SP and Cascade Lake, whose clock drops under 512-bit load. */
 #define PF_X86_RUNTIME_ONLY PF_X86_AVX512VBMI2
 /* The x86 features that the compiler's flags let it use in this translation
    unit, from its predefined macros: PF_X86_COMPILED, as PF_X86_* bits, and
@@ -92,18 +91,7 @@ static unsigned long long pf_xgetbv0(void) {
    that #if takes too. A SIMD variant of a build that dispatches at run time
    checks its own against what it requires, and records them
    (pffft_dispatch_variant.h): it runs only where they exceed neither its
-   requirements nor the baseline's. cl (not clang-cl) announces AVX, AVX2 and
-   AVX-512 only: /arch:AVX lets it use SSE4.2 and POPCNT too, /arch:AVX2 the
-   rest of x86-64-v3, /arch:AVX512 x86-64-v4. */
-#if defined(_MSC_VER) && !defined(__clang__) && defined(__AVX512F__)
-#  define PF_XC_CL PF_X86_V4
-#elif defined(_MSC_VER) && !defined(__clang__) && defined(__AVX2__)
-#  define PF_XC_CL PF_X86_V3
-#elif defined(_MSC_VER) && !defined(__clang__) && defined(__AVX__)
-#  define PF_XC_CL (PF_X86_V2 | PF_X86_AVX)
-#else
-#  define PF_XC_CL 0u
-#endif
+   requirements nor the baseline's. */
 #if defined(__SSE3__)
 #  define PF_XC_SSE3 PF_X86_SSE3
 #else
@@ -209,7 +197,7 @@ static unsigned long long pf_xgetbv0(void) {
 #else
 #  define PF_XC_AVX512VBMI2 0u
 #endif
-#define PF_X86_COMPILED (PF_XC_CL | PF_XC_SSE3 | PF_XC_SSSE3 | PF_XC_SSE41 | PF_XC_SSE42 | \
+#define PF_X86_COMPILED (PF_XC_SSE3 | PF_XC_SSSE3 | PF_XC_SSE41 | PF_XC_SSE42 | \
     PF_XC_POPCNT | PF_XC_CX16 | PF_XC_LAHF | PF_XC_AVX | PF_XC_FMA | PF_XC_F16C | PF_XC_MOVBE | \
     PF_XC_AVX2 | PF_XC_BMI1 | PF_XC_BMI2 | PF_XC_LZCNT | PF_XC_AVX512F | PF_XC_AVX512DQ | \
     PF_XC_AVX512CD | PF_XC_AVX512BW | PF_XC_AVX512VL | PF_XC_AVX512VBMI2)

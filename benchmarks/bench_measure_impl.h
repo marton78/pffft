@@ -21,14 +21,10 @@
  * and includes bench.h, <limits.h>, <math.h>, <stdarg.h>, <stdlib.h> and
  * <string.h>. benchmarks/README.md describes the method. */
 
-#define BENCH_STR_(x) #x
-#define BENCH_STR(x) BENCH_STR_(x)
 #if defined(__clang__)
 #  define BENCH_COMPILER "clang " __clang_version__
 #elif defined(__GNUC__)
 #  define BENCH_COMPILER "gcc " __VERSION__
-#elif defined(_MSC_VER)
-#  define BENCH_COMPILER "msvc " BENCH_STR(_MSC_VER)
 #else
 #  define BENCH_COMPILER "unknown"
 #endif

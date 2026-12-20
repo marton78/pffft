@@ -825,44 +825,6 @@ static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf * RESTRICT cc, v4sf 
 }
 #endif
 
-#if PF_WIDE && defined(_MSC_VER) && !defined(__clang__)
-/* MSVC: the radix-4 wide kernels (the row kernels of passf4, radf4 and
-   radb4, and passf4's [re | im] kernel) out of line, each called through a
-   function that gives it its constants (the direction, the prefetch flag,
-   e). The [re | im] loops of radix 8 and 6 and of passb4_il stay inline.
-   Inlined into passf4_ps and the other radix-4 pass functions, they made
-   MSVC's code for the four-lane loops there worse (passf4's loop with twiddles 6 instructions
-   longer, with 10 stack accesses instead of 6), and complex transforms
-   beyond the row kernels' limit 2 to 3% slower on an EPYC 7763. */
-static NEVER_INLINE(void) passf4_rows2_out(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                           const float *wa1, const float *wa2, const float *wa3, float fsign,
-                                           int pf) {
-  if (fsign < 0) {
-    if (pf & PF_ALL) passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1.f, PF_ALL);
-    else passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, -1.f, 0);
-  } else {
-    if (pf & PF_ALL) passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1.f, PF_ALL);
-    else passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, +1.f, 0);
-  }
-}
-static NEVER_INLINE(void) passf4_ri2_out(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, float fsign,
-                                         int pf, int e) {
-#  define RI2_E(sign, pfc)                                                     \
-  if (e == 2) passf4_ri2_ps(l1, cc, ch, sign, pfc, 2); else passf4_ri2_ps(l1, cc, ch, sign, pfc, 1)
-  if (fsign < 0) {
-    if (pf & PF_ALL) { RI2_E(-1.f, PF_ALL); } else { RI2_E(-1.f, 0); }
-  } else {
-    if (pf & PF_ALL) { RI2_E(+1.f, PF_ALL); } else { RI2_E(+1.f, 0); }
-  }
-#  undef RI2_E
-}
-#  define PASSF4_ROWS2 passf4_rows2_out
-#  define PASSF4_RI2 passf4_ri2_out
-#else
-#  define PASSF4_ROWS2 passf4_rows2_ps
-#  define PASSF4_RI2 passf4_ri2_ps
-#endif
-
 static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                           const float *wa1, const float *wa2, const float *wa3, const float fsign,
                                           const int pf) {
@@ -870,12 +832,12 @@ static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf * RESTRICT
 #if PF_WIDE
   if (pf & PF_RI4) {
     assert(ido == 2);
-    if ((pf & PF_LINES) && l1 % 2 == 0) PASSF4_RI2(l1, cc, ch, fsign, pf, 2);
-    else PASSF4_RI2(l1, cc, ch, fsign, pf, 1);
+    if ((pf & PF_LINES) && l1 % 2 == 0) passf4_ri2_ps(l1, cc, ch, fsign, pf, 2);
+    else passf4_ri2_ps(l1, cc, ch, fsign, pf, 1);
     return;
   }
   if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
-    PASSF4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
+    passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
     return;
   }
 #endif
@@ -1218,9 +1180,9 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
    the 7763 +0.5 to +1.6%, the 9V45 and 6975P-C as without, the 8573C up to
    2 points more. PFFFT_DISABLE_PREFETCH leaves these prefetches out too; a
    build that targets Zen keeps them (PF_NO_PREFETCH is about the output
-   prefetches of the other passes, and Zen 4 is where these pay). Backends
-   that do not define YPREFETCHW (MSVC, see pf_sse1_float.h) run the loop
-   without them, as one loop. */
+   prefetches of the other passes, and Zen 4 is where these pay). A backend
+   that does not define YPREFETCHW runs the loop without them, as one
+   loop. */
 #  define YPFW_NONE(ch, l1ido)
 #  if defined(YPREFETCHW) && !defined(PFFFT_DISABLE_PREFETCH)
 #    define Y_RI8_ALIASED(l1ido) ((size_t)(l1ido)*sizeof(v4sf) % Y_L1_WAY_BYTES == 0)
@@ -2308,18 +2270,6 @@ static ALWAYS_INLINE(void) radb4_rows2_ps(int ido, int l1, const v4sf * RESTRICT
 }
 #endif
 
-/* The butterflies of radf4_loop_ps read from pc = cc + 1 + k + i - 2. MSVC
-   computes that address afresh from i at every step (on arm64 three integer
-   adds a load, 3% of a small real transform on the Cobalt 100), so for it pc
-   steps by 2; GCC and clang keep the code they were measured with (even an
-   unused pc changes their register allocation). */
-#if defined(_MSC_VER) && !defined(__clang__)
-#  define RADF4_PC_STEP
-#  define RADF4_PC(k, i) pc
-#else
-#  define RADF4_PC(k, i) (cc + 1 + (k) + (i) - 2)
-#endif
-
 #if PF_WIDE
 /* radf4_loop_ps for an even ido > 2 and an even l1: rows k and k+1 at a time,
    the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
@@ -2397,27 +2347,6 @@ static ALWAYS_INLINE(void) radf4_rows2_ps(int ido, int l1, const v4sf * RESTRICT
 }
 #endif
 
-#if PF_WIDE && defined(_MSC_VER) && !defined(__clang__)
-/* MSVC: out of line, as passf4_rows2_out */
-static NEVER_INLINE(void) radf4_rows2_out(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                          const float * RESTRICT wa3, int pf) {
-  if (pf & PF_ALL) radf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
-  else radf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, 0);
-}
-static NEVER_INLINE(void) radb4_rows2_out(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                          const float * RESTRICT wa3, int pf) {
-  if (pf & PF_ALL) radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, PF_ALL);
-  else radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, 0);
-}
-#  define RADF4_ROWS2 radf4_rows2_out
-#  define RADB4_ROWS2 radb4_rows2_out
-#else
-#  define RADF4_ROWS2 radf4_rows2_ps
-#  define RADB4_ROWS2 radb4_rows2_ps
-#endif
-
 static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
                                    const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3,
                                    const int pf)
@@ -2426,7 +2355,7 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   int i, k, l1ido = l1*ido;
 #if PF_WIDE
   if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
-    RADF4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+    radf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
     return;
   }
 #endif
@@ -2463,18 +2392,13 @@ static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT c
   }
   if (ido != 2) {
     for (k = 0; k < l1ido; k += ido) {
-#ifdef RADF4_PC_STEP
-      const v4sf * RESTRICT pc = cc + 1 + k;
-      for (i=2; i<ido; i += 2, pc += 2) {
-#else
       for (i=2; i<ido; i += 2) {
-#endif
         int ic = ido - i;
         PF_PREFETCH(pf, ch + i - 1 + 4*k, 1);
         PF_PREFETCH(pf, ch + i - 1 + 4*k + 2*ido, 1);
         PF_PREFETCH(pf, ch + ic - 1 + 4*k + 1*ido, -1);
         PF_PREFETCH(pf, ch + ic - 1 + 4*k + 3*ido, -1);
-        radf4_bfly_ps(RADF4_PC(k, i), l1ido, i, wa1, wa2, wa3, ch + i - 1 + 4*k,
+        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, ch + i - 1 + 4*k,
                       ch + ic - 1 + 4*k + 1*ido, ch + i - 1 + 4*k + 2*ido, ch + ic - 1 + 4*k + 3*ido);
       }
     }
@@ -2515,7 +2439,7 @@ static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT 
   v4sf ti1, ti2, tr1, tr2, tr3, tr4;
 #if PF_WIDE
   if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
-    RADB4_ROWS2(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+    radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
     return;
   }
 #endif

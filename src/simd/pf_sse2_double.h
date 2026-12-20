@@ -63,9 +63,6 @@ typedef union PF_MAY_ALIAS v4sf_union {
 #pragma push_macro("FORCE_INLINE")
 #define FORCE_INLINE static inline __attribute__((always_inline))
 
-#elif defined (_MSC_VER)
-#define FORCE_INLINE static __forceinline
-
 #else
 #error "Macro name collisions may happens with unknown compiler"
 #ifdef FORCE_INLINE

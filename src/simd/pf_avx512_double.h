@@ -52,7 +52,7 @@
 /* the vectors aligned to 16 bytes, so that the transforms take the buffers
    that the four-lane copies take (see pf_avx_double.h): GCC, Clang and
    clang-cl then load and store them with vmovupd, which costs nothing on
-   aligned data. MSVC (cl) emits unaligned moves anyway. */
+   aligned data. */
 #if defined(__GNUC__) || defined(__clang__)
 typedef __m512d v4sf __attribute__((aligned(16)));
 #  define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */

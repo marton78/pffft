@@ -57,7 +57,7 @@ python3 benchmarks/run.py --target ios --fftw -o ios.csv
 python3 benchmarks/run.py -- --sizes 1024,4096 --prec f32 --trials 3   # after --: bench_fft options
 python3 benchmarks/compare.py master .                   # the working tree against master
 python3 benchmarks/compare.py c14802c master --target android -o cmp.csv
-python3 benchmarks/compare.py master master --cmake B="-T ClangCL"  # Windows: clang-cl vs MSVC
+python3 benchmarks/compare.py master master --cmake B=-DPFFFT_DISABLE_PREFETCH=ON  # without the prefetches
 python3 benchmarks/compare.py master . --bench mixers     # pfdsp (bench_pfdsp) instead of pffft
 python3 benchmarks/compare_many.py master a=HEAD~2 b=HEAD~1 c=HEAD --sizes 32,64,1024 -o many.csv
 python3 benchmarks/compare_many.py base=HEAD s8m=HEAD --tune s8m=split=8m --sizes 1048576  # a tuning
@@ -70,10 +70,12 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
 
 - **run.py** prints the tables and saves the CSV with `-o`. `--cmake=ARGS`
   builds bench_fft (pffft and every other engine) and, on Windows, FFTW with
-  more CMake arguments: `--cmake="-T ClangCL"` for clang-cl. bench_fft options
-  after `--` take the form `--opt value`. run.py and compare.py build for
-  this computer's CPU: `TARGET_C_ARCH=native` (-march=native; with MSVC
-  /arch:AVX512 or AVX2 where the CPU has them), for pffft, the other engines
+  more CMake arguments. On Windows the tools build with clang-cl (`-T
+  ClangCL`) unless the arguments name another toolset: pffft is not built
+  with MSVC (cl.exe). bench_fft options after `--` take the form `--opt
+  value`. run.py and compare.py build for this computer's CPU:
+  `TARGET_C_ARCH=native` (-march=native; with clang-cl /arch:AVX512 or AVX2
+  where the CPU has them), for pffft, the other engines
   and FFTW alike; the CSV header says `target_arch`. Phones get the default
   of their toolchain.
 - **compare.py** builds both revisions as shared libraries with their own
@@ -88,8 +90,8 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   Under the tables, the losses: every case where B is 2% or more slower
   (`--loss`), with its range, as the Losses section of a PR lists them.
   `--cmake A="ARGS"` (B, or `*` for both) builds a side with more CMake
-  arguments: two compilers, e.g. `--cmake B="-T ClangCL"` for clang-cl
-  against MSVC; `accuracy.py` takes the same option. `--tune A=SPEC` (B,
+  arguments: two compilers, e.g. `--cmake B="-DCMAKE_C_COMPILER=clang"`;
+  `accuracy.py` takes the same option. `--tune A=SPEC` (B,
   or `*`) changes a side's tuning as `bench_fft --tune` does: e.g.
   `--tune B=variant=2` times B's SIMD variant 2, and bench_fft refuses to
   start if B's library cannot run it on this CPU. The report says which
@@ -332,7 +334,7 @@ system says about its CPU (`<runner>-system.txt`); the workflow draws no
 plots. Runners are virtual machines that others share, so expect more noise
 than at home; a Linux VM may expose no cycle counter, and Windows has none
 (the CSV header says `counter: none`; plots then take the measured time). On Windows
-build_fftw.py uses FFTW's CMake build with MSVC, which has SSE2, AVX and
+build_fftw.py uses FFTW's CMake build, which has SSE2, AVX and
 AVX2 but no AVX-512 and no NEON: FFTW is left out on Windows ARM64.
 
 `-f compare_args=...` passes options to compare.py, `-f many="a=master
@@ -446,7 +448,7 @@ under them. `--funcs` and `--sizes` go to bench_pfdsp, `--cmake`,
 `--launches`, `--trials`, `-o`, `--report` and `--loss` work as for the FFT;
 `--fftw`, `--tune`, `--prec` and `--xform` are refused. The local target
 builds C and C++ for this CPU (`TARGET_C_ARCH` and `TARGET_CXX_ARCH`
-native; with MSVC `AVX512` or `AVX2`, as the CPU has them), so a side that
+native; with clang-cl `AVX512` or `AVX2`, as the CPU has them), so a side that
 is to be the default build needs `TARGET_CXX_ARCH=none`; e.g. master's
 default build against master built for x86-64-v3:
 
@@ -482,11 +484,8 @@ python3 benchmarks/compare.py origin/master origin/master --bench mixers \
     --cmake B=-DTARGET_CXX_ARCH=x86-64-v3
 ```
 
-On the Windows runners the compiler is MSVC, which gets `TARGET_CXX_ARCH`
-as `/arch:` unchanged and has no `/arch:x86-64-v3`. There the x86-64-v3
-side needs `-DTARGET_CXX_ARCH=AVX2`, MSVC's nearest to x86-64-v3, or both
-sides clang-cl, `--cmake "*=-T ClangCL"`, which translates x86-64-v3 to its
-`-march`.
+On the Windows runners the compiler is clang-cl, which translates
+x86-64-v3 to its `-march` (behind `/clang:`); `AVX2` gives `/arch:AVX2`.
 
 ## CMake options and tests
 

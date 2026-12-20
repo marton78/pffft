@@ -242,8 +242,16 @@ def cmake_build(src: Path, build: Path, args, cmake_target: str) -> None:
     shown only if they fail."""
     first = not (build / "CMakeCache.txt").exists()
     # Ninja where there is one, but not on Windows: there it would take whatever
-    # compiler the PATH has; the default generator is Visual Studio, with MSVC
+    # compiler the PATH has; the default generator is Visual Studio, with
+    # clang-cl (-T ClangCL) unless args or the environment (CMAKE_GENERATOR)
+    # choose the toolset, the generator, the compiler or a toolchain file:
+    # pffft is not built with MSVC (cl.exe)
     gen = ["-G", "Ninja"] if first and shutil.which("ninja") and os.name != "nt" else []
+    chosen = ("-T", "-G", "-DCMAKE_C_COMPILER=", "-DCMAKE_CXX_COMPILER=", "-DCMAKE_TOOLCHAIN_FILE=", "--toolchain",
+              "-DCMAKE_GENERATOR", "-DCMAKE_TOOLCHAIN")
+    if (first and os.name == "nt" and not any(a.startswith(chosen) for a in args)
+            and not os.environ.get("CMAKE_GENERATOR") and not os.environ.get("CMAKE_GENERATOR_TOOLSET")):
+        gen = ["-T", "ClangCL"]
     log(f"building {cmake_target} in {build}")
     for cmd in (["cmake", "-S", str(src), "-B", str(build), *gen, *args],
                 ["cmake", "--build", str(build), "--target", cmake_target, "--config", "Release",
@@ -270,8 +278,8 @@ def lib_options(libs: dict) -> list:
 
 def local_arch() -> str:
     """TARGET_C_ARCH for the best code for this computer's CPU: native for
-    GCC and Clang. MSVC has no such flag: AVX512 or AVX2 where the CPU has
-    them (x64), else its default."""
+    GCC and Clang. On Windows (clang-cl, which takes the /arch values):
+    AVX512 or AVX2 where the CPU has them (x64), else its default."""
     if os.name != "nt":
         return "native"
     import ctypes

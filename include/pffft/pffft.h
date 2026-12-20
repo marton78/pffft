@@ -44,7 +44,6 @@
    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
    SOFTWARE.
 */
-   
 /*
    PFFFT : a Pretty Fast FFT.
 
@@ -145,8 +144,8 @@ extern "C" {
      with pffft_aligned_malloc() in that case.
 
      For a real forward transform (PFFFT_REAL | PFFFT_FORWARD) with real
-     input with input(=transformation) length N, the output array is
-     'mostly' complex:
+     input with input(=transformation) length N, the ordered output
+     (pffft_transform_ordered() or pffft_zreorder()) is 'mostly' complex:
        index k in 1 .. N/2 -1  corresponds to frequency k * Samplerate / N
        index k == 0 is a special case:
          the real() part contains the result for the DC frequency 0,
@@ -162,8 +161,8 @@ extern "C" {
      transforms with eight lanes, in another order than with four). Give it
      only to this setup, or to a setup of the same library, precision,
      length and kind made with the same tuning: to the backward
-     transform, pffft_zreorder() and the pffft_zconvolve*() functions. Store,
-     send or compare ordered spectra (pffft_transform_ordered() or
+     transform, pffft_zreorder() and the pffft_zconvolve*() functions.
+     Store, send or compare ordered spectra (pffft_transform_ordered() or
      pffft_zreorder()).
 
      input and output may alias.
@@ -234,7 +233,7 @@ extern "C" {
      The dft_a, dft_b and dft_ab pointers may alias.
   */
   PFFFT_EXPORT void pffft_zconvolve(const PFFFT_Setup *setup, const float *dft_a, const float *dft_b, float *dft_ab);
-  
+
   /*
      Convert an unordered PFFFT_REAL forward-transform result (as
      produced by pffft_transform(.., PFFFT_FORWARD)) into "zero-phase"
@@ -244,9 +243,9 @@ extern "C" {
      left-hand taps wrapped around to the end of the transform block:
      their spectrum has no imaginary components. 'in' may alias 'out'.
 
-     With scaling == 1 the pipeline transform(x, FORWARD) ->
-     pffft_zconvolve_zp() -> transform(.., BACKWARD) yields the
-     circular convolution of x with the filter at unit gain.
+     With scaling == 1 the pipeline pffft_transform(x, FORWARD) ->
+     pffft_zconvolve_zp() -> pffft_transform(.., BACKWARD) yields
+     the circular convolution of x with the filter at unit gain.
      'scaling' specifies an additional gain on top of that.
 
      Layout caveat: the unordered REAL layout packs the two real-valued
@@ -267,9 +266,9 @@ extern "C" {
      spectrum dft_x with a zero-phase filter spectrum dft_hzp produced
      by pffft_zconvert_zp(): dft_ab = dft_x * dft_hzp. No accumulation.
      With a filter converted using scaling == 1, the pipeline
-     transform(x, FORWARD) -> zconvolve_zp() -> transform(.., BACKWARD)
-     yields the circular convolution at unit gain. All pointers may
-     alias.
+     pffft_transform(x, FORWARD) -> zconvolve_zp() ->
+     pffft_transform(.., BACKWARD) yields the circular convolution at
+     unit gain. All pointers may alias.
 
      Returns 0 on success, nonzero if setup was not created for
      PFFFT_REAL.
@@ -281,19 +280,21 @@ extern "C" {
   */
   PFFFT_EXPORT void PFFFT_DEPRECATED pffft_zconvolve_no_accu(const PFFFT_Setup *setup, const float *dft_a, const float *dft_b, float *dft_ab, float scaling);
 
-  /* return 4 or 1 wether support SSE/NEON/Altivec instructions was enabled when building pffft.c:
-     the lanes of the layout whose sizes pffft_min_fft_size() and
-     pffft_is_valid_size() give. On x86-64 with AVX2 and FMA some complex
-     setups run eight lanes, which it does not tell. */
+  /* the number of lanes of the layout whose sizes pffft_min_fft_size()
+     and pffft_is_valid_size() give: 4 with a SIMD backend or the
+     four-lane scalar code (4xScalar), 1 with the one-lane scalar code.
+     Some complex setups run eight lanes, which it does not tell (on
+     x86-64: 32-bit floats with AVX2 and FMA, 64-bit ones with AVX-512). */
   PFFFT_EXPORT int pffft_simd_size(void);
 
-  /* the SIMD backend (SSE1, NEON, ...) of the variant that pffft_new_setup()
-     takes on this CPU */
+  /* the SIMD backend (SSE1, SSE2, AVX, NEON, 4xScalar, ...) of the variant
+     that pffft_new_setup() takes on this CPU */
   PFFFT_EXPORT const char * pffft_simd_arch(void);
 
   /* the SIMD variant that pffft_new_setup() takes on this CPU: in a build
-     that dispatches at run time its backend, then its id (SSE1/x86_64_v3),
-     or the backend alone for the baseline; in any other build the backend */
+     that dispatches at run time its backend, then its id (e.g.
+     AVX/x86_64_v3), or the backend alone for the baseline; in any other
+     build the backend */
   PFFFT_EXPORT const char * pffft_default_variant(void);
 
   /* the SIMD variant that setup runs; NULL if setup is NULL */
@@ -301,16 +302,10 @@ extern "C" {
 
   /* the name of the k-th SIMD variant built in (k = 1, 2, ...: the value
      of pffft_tuning_t.variant that forces it), NULL past the last. A build
-     that dispatches at run time (x86-64 and 32-bit ARM without
-     TARGET_C_ARCH, see the README) has the compiler's baseline and the
-     variants of its table (src/variants/x86_64.cmake: x86-64-v3;
-     src/variants/armv7.cmake: NEON); others one. */
+     that dispatches at run time (TARGET_C_ARCH not set on a target with a
+     table in src/variants/, see the README) has the compiler's baseline
+     and the variants of the table for this precision; others one. */
   PFFFT_EXPORT const char * pffft_variant_name(int k);
-
-
-  /* following functions are identical to the pffftd_ functions; see
-     pffft_types.h for pffft_next_power_of_two(), pffft_is_power_of_two(),
-     pffft_aligned_malloc() and pffft_aligned_free() */
 
   /* simple helper to get minimum possible fft size */
   PFFFT_EXPORT int pffft_min_fft_size(pffft_transform_t transform);
@@ -326,6 +321,10 @@ extern "C" {
      higher: bool-flag to find nearest higher value; else lower.
   */
   PFFFT_EXPORT int pffft_nearest_transform_size(int N, pffft_transform_t cplx, int higher);
+
+  /* pffft_next_power_of_two(), pffft_is_power_of_two(),
+     pffft_aligned_malloc() and pffft_aligned_free(), which serve both
+     precisions, are declared in pffft_types.h */
 
 #ifdef __cplusplus
 }

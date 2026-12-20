@@ -51,6 +51,29 @@ directions), and the ordered transform against `pffft_transform` +
 - with `--bits`, B differs from A in one bit (then no errors are measured);
 - a library measured no case, or A and B have no case in common.
 
+**Contraction.** The bitwise checks within a build (in place against out of
+place, ordered against reordered) hold where the compiler does not fuse a
+multiply and an add across statements. pffft's CMake builds C as C99
+(`-std=c99`), where GCC does not contract; Clang and clang-cl contract
+within one expression only, which inlining cannot change (Clang 18 for
+aarch64, scalar and NEON, kept every bit on the cases below). The exception is
+GCC for 64-bit RISC-V, where CMake adds `-ffp-contract=fast` (for the RVV
+code): there the checks held on every case measured (GCC 14 for rv64gc
+under qemu, without V, so the four-lane scalar code: the default lengths,
+and complex and real lengths 2048 to 1310720 split at every threshold from
+1 KiB to 64 KiB). A build that contracts across statements, such as
+`-ffp-contract=fast`, `-ffast-math`, or GCC in a GNU C mode (`-std=gnu99`,
+GCC's default) outside pffft's CMake, may compute the same transform with
+other bits in place than out of place, as the compiler may fuse a function
+inlined in one path differently from the other. Measured: GCC 14 for
+aarch64 with `-DPFFFT_USE_SIMD=OFF -ffp-contract=fast` differs in the
+complex forward transform in place (single precision at 4 of the 23
+lengths, double at 6 or 7 by GCC 14 release), and in the split complex backward transform in
+place in single precision at every length that splits, at every threshold; Apple clang with the same
+flags differs at most cases. The NEON code with `-ffp-contract=fast` kept
+every bit. The errors stay those of the build; only the two paths' bits
+part.
+
 ## SIMD variants
 
 A build with runtime dispatch carries several SIMD variants of the code and
@@ -84,7 +107,7 @@ variant with other instructions (FMA) can change the bits, and the full gate
 judges its accuracy. `TARGET_C_ARCH=none` is needed for B because a build
 for one architecture has no variants, and this computer's target builds for
 its own CPU (`native`; under Rosetta `haswell`): the `--cmake` arguments come
-last and win. With MSVC or clang-cl the x86-64-v3 build of master is
+last and win. With clang-cl the x86-64-v3 build of master is
 `-DTARGET_C_ARCH=AVX2`, the x86-64-v4 one `-DTARGET_C_ARCH=AVX512`; under
 Rosetta add `--target rosetta` (variant 2 only: Rosetta has no AVX-512).
 
