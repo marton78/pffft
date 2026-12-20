@@ -346,6 +346,8 @@ def policy(tree: Path, obj_dir: Path) -> str:
     groups = {}  # flags -> [source stems]
     for e in sorted(chosen, key=lambda x: (not x["file"].endswith("pffft.c"), x["file"])):
         cmd = e.get("arguments") or shlex.split(e["command"], posix=os.name != "nt")
+        # Windows' split keeps the quotes ("C:\Program Files\...\clang-cl.exe")
+        cmd = [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in cmd]
         flags = tuple(a for a in cmd if e["file"] not in a and not a.startswith(("/Fo", "-Fo", "/Fd", "-Fd"))
                       and not a.endswith((".o", ".obj", ".d")))
         groups.setdefault(flags, (e, cmd, []))[2].append(Path(e["file"]).stem)
@@ -376,7 +378,10 @@ def probe_one(e: dict, cmd: list, obj_dir: Path) -> str:
                 out.append(f"/Fo{probe_o}")
             continue
         out.append(str(probe_c) if a == e["file"] or Path(a).name == Path(e["file"]).name else a)
-    p = run(out, cwd=e.get("directory"))
+    try:
+        p = run(out, cwd=e.get("directory"))
+    except OSError as err:
+        return f"not probed ({out[0]}: {err})"
     if p.returncode:
         return f"not probed ({p.stdout.strip()[:120]})"
     code = codegen.disassemble(probe_o, codegen.objdump_tool(), True)
