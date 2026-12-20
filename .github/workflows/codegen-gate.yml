@@ -1,0 +1,176 @@
+name: Codegen gate
+
+# Compares the code that the compilers generate for a pinned reference
+# (.github/codegen-reference), the merge base and the head, function by
+# function, and the bits of the results (benchmarks/codegen_gate.py,
+# benchmarks/README.md "Codegen gate"). Every pull request runs it, whatever
+# its base branch, so that a pull request stacked on another one is checked
+# too; workflow_dispatch runs it for any branch against a base of choice.
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "the branch or commit to compare with (its merge base with the head)"
+        default: master
+
+concurrency:
+  group: codegen-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # the head: the pull request's own commit, not GitHub's merge of it
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  BASE_REF: ${{ github.event.pull_request.base.sha || inputs.base }}
+
+jobs:
+  # the revisions: the pinned reference, the merge base, the head
+  revisions:
+    runs-on: ubuntu-24.04
+    outputs:
+      ref: ${{ steps.revs.outputs.ref }}
+      base: ${{ steps.revs.outputs.base }}
+      head: ${{ steps.revs.outputs.head }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ env.HEAD_SHA }}
+    - id: revs
+      run: |
+        ref=$(grep -v '^#' .github/codegen-reference | head -1 | tr -d ' ')
+        base_ref=$BASE_REF
+        git rev-parse --verify -q "$base_ref^{commit}" >/dev/null || base_ref=origin/$BASE_REF
+        base=$(git merge-base HEAD "$base_ref")
+        git rev-parse --verify "$ref^{commit}"
+        echo "ref=$ref" >> $GITHUB_OUTPUT
+        echo "base=$base" >> $GITHUB_OUTPUT
+        echo "head=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
+        echo "reference $ref, merge base $base, head $(git rev-parse HEAD)"
+
+  linux:
+    name: Clang (level 1) and GCC (level 2), contraction, bits under qemu
+    needs: revisions
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - name: install the compilers and qemu
+      run: |
+        sudo apt-get -qq update
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ninja-build qemu-user \
+          clang lld llvm gcc-14 g++-14 \
+          gcc-14-aarch64-linux-gnu g++-14-aarch64-linux-gnu gcc-14-arm-linux-gnueabihf g++-14-arm-linux-gnueabihf \
+          gcc-14-powerpc64le-linux-gnu g++-14-powerpc64le-linux-gnu gcc-14-riscv64-linux-gnu g++-14-riscv64-linux-gnu \
+          gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+    - name: self-test of the comparison, with every compiler
+      run: |
+        set -e
+        for cc in "clang --target=x86_64-linux-gnu" "clang --target=aarch64-linux-gnu" x86_64-linux-gnu-gcc-14 \
+                  aarch64-linux-gnu-gcc-14 arm-linux-gnueabihf-gcc-14 powerpc64le-linux-gnu-gcc-14 \
+                  riscv64-linux-gnu-gcc-14 "arm-none-eabi-gcc -mcpu=cortex-m55 -mfloat-abi=hard"; do
+          echo "== $cc"
+          case "$cc" in
+            *cortex-m55*) python3 benchmarks/codegen.py selftest --cc "$cc" --objdump-arg=--mcpu=cortex-m55 ;;
+            *) python3 benchmarks/codegen.py selftest --cc "$cc" ;;
+          esac
+        done
+    - name: build the reference, the merge base and the head
+      run: |
+        python3 benchmarks/codegen_gate.py build gate --accuracy \
+          --rev ref=${{ needs.revisions.outputs.ref }} --rev base=${{ needs.revisions.outputs.base }} \
+          --rev head=${{ needs.revisions.outputs.head }} \
+          --targets clang-x86_64,clang-x86_64-v3,clang-x86_64-v4,clang-arm64,gcc-x86_64,gcc-x86_64-v3,gcc-aarch64,gcc-armhf,gcc-ppc64le,gcc-rv64gcv,gcc-arm-none-eabi
+    - name: report
+      if: ${{ !cancelled() }}
+      run: python3 benchmarks/codegen_gate.py report gate --pairs ref:head,base:head
+    - uses: actions/upload-artifact@v7
+      if: ${{ !cancelled() }}
+      with:
+        name: codegen-gate-linux
+        path: |
+          gate/report.md
+          gate/*/*/*.log
+          gate/*/*/accuracy.csv
+
+  wasm:
+    name: WebAssembly (level 1, code only)
+    needs: revisions
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - uses: emscripten-core/setup-emsdk@v16
+    - name: install ninja and llvm
+      run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends ninja-build llvm
+    - name: self-test
+      run: python3 benchmarks/codegen.py selftest --cc "emcc -msimd128"
+    - name: build and compare
+      run: |
+        python3 benchmarks/codegen_gate.py build gate --targets clang-wasm \
+          --rev ref=${{ needs.revisions.outputs.ref }} --rev base=${{ needs.revisions.outputs.base }} \
+          --rev head=${{ needs.revisions.outputs.head }}
+        python3 benchmarks/codegen_gate.py report gate --targets clang-wasm --pairs ref:head,base:head
+
+  clang-cl:
+    name: clang-cl x64 (level 1, code only)
+    needs: revisions
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+    - name: Visual Studio's LLVM on the path (clang-cl, llvm-objdump, llvm-ar, llvm-undname)
+      run: |
+        llvm="$(dirname "$(which clang-cl)")"
+        echo "$llvm" >> "$GITHUB_PATH"
+        "$llvm/llvm-objdump" --version | head -2
+    - name: self-test
+      run: python benchmarks/codegen.py selftest --cc "clang --target=x86_64-pc-windows-msvc"
+    - name: build and compare
+      env:
+        AR: llvm-ar
+      run: |
+        python benchmarks/codegen_gate.py build gate --targets clang-cl-x64 \
+          --src "$RUNNER_TEMP/pffft-gate-src" --work "$RUNNER_TEMP/pffft-gate-build" \
+          --rev ref=${{ needs.revisions.outputs.ref }} --rev base=${{ needs.revisions.outputs.base }} \
+          --rev head=${{ needs.revisions.outputs.head }}
+        python benchmarks/codegen_gate.py report gate --targets clang-cl-x64 --pairs ref:head,base:head
+
+  # level 3 natively: the bits of the merge base and the head, every case
+  # of accuracy.py, and the tests of the head
+  bits:
+    name: bits and tests on ${{ matrix.os }}
+    needs: revisions
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - name: install ninja
+      run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends ninja-build
+    - name: accuracy.py BASE HEAD --bits
+      run: python3 benchmarks/accuracy.py ${{ needs.revisions.outputs.base }} . --bits
+    - name: ctest
+      run: |
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF \
+          -DPFFFT_BUILD_EXAMPLES=OFF -DPFFFT_USE_BENCH_GREEN=OFF -DPFFFT_USE_BENCH_KISS=OFF \
+          -DPFFFT_USE_BENCH_POCKET=OFF -DPFFFT_USE_BENCH_OOURA=OFF
+        cmake --build build
+        ctest --test-dir build --output-on-failure -E "^bench_"

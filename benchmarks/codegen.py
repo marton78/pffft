@@ -1,0 +1,1085 @@
+#!/usr/bin/env python3
+"""Compare the code of two builds of a library, function by function.
+
+    python3 benchmarks/codegen.py diff A B [--level 1|2] [--code-only] [--only REGEX]
+                                           [--rename OLD=NEW ...] [-v FUNCTION ...]
+                                           [--objdump-arg ARG ...]
+    python3 benchmarks/codegen.py selftest [--cc CC] [--objdump-arg ARG ...]
+
+A and B are static libraries (.a, .lib) or directories of objects, built
+from two revisions with the same compiler, flags and configuration. The
+objects are paired by name (pffft.c.o and pffft.cpp.o are the same object,
+pffft), their functions and data objects by the function of the source they
+belong to (symbols.py): a C++ name demangled, without its scope and
+parameters, and without the suffixes of compiler clones, so that a function
+compiled as C pairs with the same function compiled as C++ in an unnamed
+namespace. --rename OLD=NEW renames A's functions whose name matches the
+regular expression OLD before pairing (a function that became a template
+instance: --rename 'passf4_ps=passf4<Sse>').
+
+Two things are compared, each on its own:
+
+  code   each function's instructions, disassembled by llvm-objdump (or
+         $OBJDUMP), with addresses taken out: branches inside a function
+         as FUNCTION+OFFSET, calls by name, and the operands that a
+         relocation fills in left out;
+  data   what each relocation in a function resolves to (ELF): a named
+         symbol by name, a local constant by its bytes and the alignment of
+         its section, and a table of pointers by the bytes that its own
+         relocations point to, in turn. Two functions can have the same
+         instructions and load other constants; a table can hold the same
+         bytes and relocations that differ only in their addends. Named
+         data objects are compared the same way. What is near a target but
+         need not belong to it (the bytes after a constant of unknown size,
+         a digest of its section) is compared apart: another order of the
+         functions moves the constants of a section, without changing
+         any.
+
+The data comparison reads ELF objects only. Other formats (COFF of
+clang-cl, WebAssembly, Mach-O) fail unless --code-only is given; then each
+relocation's target goes into the code comparison by its name, which
+catches a changed constant where the compiler names constants by value
+(clang-cl's __real@3f800000) or holds them in the instruction (WebAssembly),
+but not a changed pointer in a table or a lost alignment.
+
+A function that differs in its code gets a summary: instructions, loops
+(their lengths in instructions, from the target of each backward branch
+inside it to the branch, measured on the whole function) and stack
+accesses (operands based on the stack or frame pointer). --level 2 accepts
+a function whose loops have the same lengths and whose stack accesses are
+as many on both sides; --level 1 (the default) accepts identical code
+only. A constant that an instruction holds (an immediate: AArch64's fmov
+#2.0) is code: at level 2 another one is accepted where the loops and
+stack accesses are the same, and only the bits of the results tell it. Where the code differs, the data is compared as the set of what the
+relocations point to (other code may load the same constants in another
+order), and the data inside the function (Arm's literal pools, not a
+Thumb tbb/tbh table) as its words. Every difference is a FAIL line and
+makes the exit status 1; the summary line counts apart what a gate fails
+on (codegen_gate.py: other data, a global function or data object or an
+object on one side only, nothing compared) and what it leaves for review
+(other code, other data only near a function's own, a local function or
+data object on one side only, which comes and goes with the code: a static
+helper inlined, GCC's f.cold, a switch table).
+
+--objdump-arg passes an option to llvm-objdump (--mcpu=cortex-m55, where
+it does not decode Armv8.1-M's FP64 from the object alone); an
+instruction it does not decode is an error (but on PowerPC, where the
+traceback and jump tables inside the code read as such).
+
+Exit status: 0 if everything is accepted, 1 if not, 2 on an error.
+
+selftest compiles small fixtures with CC (default: $CC, else cc) and checks
+that diff reports each as it must:
+
+  same           one source twice: identical
+  constant       a changed value in a table of constants: same code, other data
+  table          a pointer in a constant table that points to another
+                 constant (the same bytes, another addend): same code, other data
+  alignment      the alignment attribute of a table dropped: same code,
+                 other data (the section's alignment)
+  vector-align   a vector type aligned to 16 bytes against its natural 32
+                 (x86-64 only; vmovups becomes vmovaps): code differs
+  c-and-c++      a static C function against the same function compiled as
+                 C++ in an unnamed namespace: identical (pairing)
+  callee         another callee of a tail call: same code, other data
+  missing        a function that B lacks: only in A
+  empty          two objects without functions: no function compared
+  order          two functions in the other order: identical, or other
+                 data near theirs (not other data)
+  loop           a loop that adds against one that xors, at level 2:
+                 accepted, with the loop's length found on both sides
+                 (but in WebAssembly)
+  literal-pool   another double in an Arm literal pool (32-bit Arm only),
+                 compared at level 2: data differs too
+
+and that symbols.py names a few C++ and cloned symbols as it should.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import symbols  # noqa: E402 (next to this file)
+
+
+class Error(Exception):
+    pass
+
+
+# ---- ELF: sections, symbols, relocations (32/64-bit, either endianness) ----
+
+class Elf:
+    def __init__(self, data: bytes):
+        if data[:4] != b"\x7fELF":
+            raise Error("not ELF")
+        self.data = data
+        self.is64 = data[4] == 2
+        self.end = "<" if data[5] == 1 else ">"
+        e = self.end
+        if self.is64:
+            (self.machine,) = struct.unpack_from(e + "H", data, 18)
+            shoff, = struct.unpack_from(e + "Q", data, 40)
+            shentsize, shnum, shstrndx = struct.unpack_from(e + "HHH", data, 58)
+        else:
+            (self.machine,) = struct.unpack_from(e + "H", data, 18)
+            shoff, = struct.unpack_from(e + "I", data, 32)
+            shentsize, shnum, shstrndx = struct.unpack_from(e + "HHH", data, 46)
+        self.sections = []
+        for i in range(shnum):
+            o = shoff + i * shentsize
+            if self.is64:
+                name, typ, flags, addr, off, size, link, info, align, entsize = struct.unpack_from(
+                    e + "IIQQQQIIQQ", data, o)
+            else:
+                name, typ, flags, addr, off, size, link, info, align, entsize = struct.unpack_from(
+                    e + "IIIIIIIIII", data, o)
+            self.sections.append(dict(name_off=name, type=typ, off=off, size=size, link=link, info=info,
+                                      entsize=entsize, align=align, flags=flags))
+        strtab = self.sections[shstrndx] if shstrndx < len(self.sections) else None
+        for s in self.sections:
+            s["name"] = self.cstr(strtab["off"] + s["name_off"]) if strtab else ""
+        self.symbols = []
+        self.relocs = {}  # section index -> [(offset, type, symbol index, addend or None)]
+        for idx, s in enumerate(self.sections):
+            if s["type"] == 2:  # SHT_SYMTAB
+                names = self.sections[s["link"]]
+                n = s["size"] // (24 if self.is64 else 16)
+                for k in range(n):
+                    o = s["off"] + k * (24 if self.is64 else 16)
+                    if self.is64:
+                        nm, info, other, shndx, value, size = struct.unpack_from(e + "IBBHQQ", data, o)
+                    else:
+                        nm, value, size, info, other, shndx = struct.unpack_from(e + "IIIBBH", data, o)
+                    if self.machine == 40 and info & 15 == 2:
+                        value &= ~1  # Arm: bit 0 of a function's address says Thumb
+                    self.symbols.append(dict(name=self.cstr(names["off"] + nm), value=value, size=size,
+                                             type=info & 15, bind=info >> 4, shndx=shndx))
+        for idx, s in enumerate(self.sections):
+            if s["type"] in (4, 9):  # SHT_RELA, SHT_REL
+                rela = s["type"] == 4
+                esz = (24 if rela else 16) if self.is64 else (12 if rela else 8)
+                out = []
+                for k in range(s["size"] // esz):
+                    o = s["off"] + k * esz
+                    if self.is64:
+                        off, info = struct.unpack_from(e + "QQ", data, o)
+                        sym, typ = info >> 32, info & 0xFFFFFFFF
+                        add = struct.unpack_from(e + "q", data, o + 16)[0] if rela else None
+                    else:
+                        off, info = struct.unpack_from(e + "II", data, o)
+                        sym, typ = info >> 8, info & 0xFF
+                        add = struct.unpack_from(e + "i", data, o + 8)[0] if rela else None
+                    out.append((off, typ, sym, add))
+                self.relocs.setdefault(s["info"], []).extend(out)
+        for v in self.relocs.values():
+            v.sort()
+
+    def cstr(self, o: int) -> str:
+        end = self.data.index(b"\0", o)
+        return self.data[o:end].decode("utf-8", "replace")
+
+    def section_bytes(self, idx: int) -> bytes:
+        s = self.sections[idx]
+        if s["type"] == 8:  # SHT_NOBITS
+            return b"\0" * s["size"]
+        return self.data[s["off"]:s["off"] + s["size"]]
+
+
+# x86 PC-relative relocations: the field is 4 bytes before the end of the
+# instruction (but for an immediate after it), so the addend is the
+# target's offset minus 4
+_PCREL_X86 = {(62, 2), (62, 4), (62, 9), (62, 41), (62, 42), (3, 2), (3, 4)}  # (machine, type)
+_REL_WORD = {(40, 2), (40, 3), (3, 1), (3, 2)}  # ARM ABS32, REL32; 386 32, PC32
+_WINDOW = 64  # bytes compared at a target whose size is unknown
+
+
+# GCC's number of a function's local static (twiddle.0), which counts the
+# statics of the file
+_LOCAL_STATIC = re.compile(r"\.\d+$")
+
+
+class Resolver:
+    """What the relocations of an ELF object point to, as text that does not
+    depend on where the linker or assembler put anything."""
+
+    def __init__(self, elf: Elf):
+        self.elf = elf
+        self._digests = {}
+        self.by_section = {}  # section index -> sorted symbol (value, size, name, type)
+        for s in elf.symbols:
+            if 0 < s["shndx"] < len(elf.sections) and s["type"] in (0, 1, 2) and s["name"] \
+                    and not s["name"].startswith("$"):
+                self.by_section.setdefault(s["shndx"], []).append(s)
+        for v in self.by_section.values():
+            v.sort(key=lambda s: s["value"])
+
+    def addend(self, sec: int, off: int, typ: int, add, symidx: int = 0):
+        if add is not None:
+            return add
+        # REL (32-bit Arm and x86): the addend is in the field; read for the
+        # relocations of a data word, else taken as 0 (an instruction holds it
+        # in its encoding, which the code comparison sees)
+        b = self.elf.section_bytes(sec)
+        if (self.elf.machine, typ) in _REL_WORD and off + 4 <= len(b):
+            a = struct.unpack_from(self.elf.end + "i", b, off)[0]
+            if self.elf.machine == 40 and typ == 3 and self.elf.sections[sec]["flags"] & 4:
+                sym = self.elf.symbols[symidx] if 0 < symidx < len(self.elf.symbols) else None
+                if sym is not None and 0 < sym["shndx"] < len(self.elf.sections):
+                    a = self._thumb_pic(b, off, a, sym["value"], self.elf.sections[sym["shndx"]]["size"])
+            return a
+        return 0
+
+    def _thumb_pic(self, b: bytes, place: int, a: int, base: int, size: int) -> int:
+        """The offset of the target of Arm's PC-relative REL32 in a Thumb
+        literal pool (code compiled as PIC or PIE: .word sym-(.LPIC0+4)),
+        whose addend holds the distance from the literal to the add rN, pc
+        that uses it: found from the ldr that loads the literal and the next
+        add of the same register to pc, if that puts the target inside its
+        section (base: the symbol's address, size: its section's). Else the
+        addend as it is (the target is then not located; describe compares
+        the whole section)."""
+        h = lambda o: struct.unpack_from(self.elf.end + "H", b, o)[0]  # noqa: E731
+        # ldr (16-bit) reaches 1 KiB forward, ldr.w 4 KiB either way
+        for at in [*range(place - 2, max(-2, place - 4096), -2), *range(place + 4, min(len(b) - 3, place + 4096), 2)]:
+            w = h(at)
+            rt = None
+            if at < place and w & 0xF800 == 0x4800 and ((at + 4) & ~3) + (w & 0xFF) * 4 == place:
+                rt = (w >> 8) & 7
+            elif w in (0xF8DF, 0xF85F) and at + 4 <= len(b):
+                w2 = h(at + 2)
+                if ((at + 4) & ~3) + (w2 & 0xFFF) * (1 if w == 0xF8DF else -1) == place:
+                    rt = w2 >> 12
+            if rt is None:
+                continue
+            for add in range(at + 2, min(len(b) - 1, at + 256), 2):
+                w = h(add)
+                if w & 0xFF78 == 0x4478 and (w & 7) | ((w >> 4) & 8) == rt:
+                    if 0 <= base + a + add + 4 - place < size:
+                        return a + add + 4 - place
+                    break
+            # not this one (halfwords that only look like the ldr): go on
+        return a
+
+    def describe(self, symidx: int, add: int, typ: int, depth: int, seen: set, soft=None) -> str:
+        """What a relocation points to. soft: a list, for a relocation in a
+        function, that gets what is near the target but may not be part of
+        it (the bytes after a target of unknown size), compared apart."""
+        e = self.elf
+        sym = e.symbols[symidx] if symidx < len(e.symbols) else None
+        if sym is None or symidx == 0:
+            return f"abs+{add}"
+        shndx = sym["shndx"]
+        if (e.machine, typ) in _PCREL_X86:
+            add += 4
+            # an immediate after the displacement (shufps $i, .LC0(%rip))
+            # moves the field's end: the target rounded up to 4 bytes, so
+            # that the forms load the same constant by the same description
+            if 0 < shndx < len(e.sections) and e.sections[shndx]["align"] >= 4 and sym["type"] != 2:
+                add += -(sym["value"] + add) % 4
+        named = sym["type"] in (1, 2) and sym["name"]  # object, function
+        name = symbols.source_name(sym["name"]) if sym["name"] else ""
+        if sym["shndx"] == 0:  # undefined: an external symbol
+            return f"{name}+{add}"
+        if not (0 < shndx < len(e.sections)):
+            return f"{name or '?'}+{add}"
+        if sym["type"] == 2 or (sym["bind"] != 0 and named):  # a function, a global object: by name
+            return f"{name}+{add}"
+        sec = e.sections[shndx]
+        if sec["flags"] & 4:  # SHF_EXECINSTR: a label in code (RISC-V keeps them for relaxation)
+            return "code"
+        name = _LOCAL_STATIC.sub("", name)
+        if sym["type"] == 1 and sym["size"]:
+            # a local data object: all of it, and the addend apart (it can
+            # hold a bias of the instruction, as Arm's PC-relative REL32 does)
+            data = self.data(shndx, sym["value"], sym["size"], depth, seen)
+            return f"{name}+{add}/align{sec['align']}:{data}" + self._reltable(sym, depth, seen)
+        start = sym["value"] + add
+        if not 0 <= start < max(1, sec["size"]):
+            # not located (an addend with a bias that _thumb_pic did not
+            # find): all of the section
+            return f"{name or '?'}?/align{sec['align']}:{self.data(shndx, 0, sec['size'], depth, seen)}"
+        # a data object that holds the target (a section anchor's offset)
+        obj = next((o for o in self.by_section.get(shndx, []) if o["type"] == 1 and o["size"]
+                    and o["value"] <= start < o["value"] + o["size"]), None)
+        if obj is not None:
+            oname = _LOCAL_STATIC.sub("", symbols.source_name(obj["name"]))
+            data = self.data(shndx, obj["value"], obj["size"], depth, seen)
+            return f"{oname}+{start - obj['value']}/align{sec['align']}:{data}" + self._reltable(obj, depth, seen)
+        # a section symbol by its section's kind (.rodata.cst16 and
+        # .rodata.cst16._ZN... are both .rodata.cst16)
+        label = re.sub(r"^(\.[a-z]+(?:\.[a-z]+\d*)?).*", r"\1", sec["name"]) \
+            if sym["type"] == 3 or not sym["name"] or sym["name"].startswith(".L") else name
+        size, near = self._size(shndx, start)
+        if soft is not None and near > size:
+            soft.append(self.data(shndx, start, near, depth, seen))
+        return f"{label}/align{sec['align']}:{self.data(shndx, start, size, depth, seen)}"
+
+    def _reltable(self, obj: dict, depth: int, seen: set) -> str:
+        """What the entries of LLVM's relative lookup table point to: 32-bit
+        offsets from the table's start, resolved by the assembler where the
+        targets are in the same section (no relocation tells them)."""
+        if not obj["name"].startswith("reltable.") or depth > 4:
+            return ""
+        b = self.elf.section_bytes(obj["shndx"])
+        relocated = {off for off, *_ in self.elf.relocs.get(obj["shndx"], [])}
+        out = []
+        for o in range(obj["value"], obj["value"] + obj["size"] - 3, 4):
+            if o in relocated:
+                continue  # its relocation says where it points
+            t = obj["value"] + struct.unpack_from(self.elf.end + "i", b, o)[0]
+            size, _ = self._size(obj["shndx"], t)
+            out.append(self.data(obj["shndx"], t, size, depth + 1, seen))
+        return "{" + ",".join(out) + "}"
+
+    def _size(self, shndx: int, start: int) -> tuple:
+        """(the bytes compared at an address without a data object, and the
+        bytes near it compared apart): an entry of a section of constants of
+        one size (.rodata.cst16); else up to the next symbol, at most a
+        vector of 16 bytes, and _WINDOW bytes apart (code may index a block
+        of constants from its start: Clang's tables of offsets on AArch64)."""
+        sec = self.elf.sections[shndx]
+        if sec["entsize"] and sec["entsize"] > 1:
+            return sec["entsize"], sec["entsize"]
+        end = min(sec["size"], start + 16)
+        nxt = [o["value"] for o in self.by_section.get(shndx, []) if start < o["value"] < end]
+        if nxt:
+            end = min(nxt)
+        return max(0, end - start), max(0, min(sec["size"], start + _WINDOW) - start)
+
+    def data(self, shndx: int, start: int, size: int, depth: int = 0, seen=None) -> str:
+        """The bytes [start, start + size) of a section, with what the
+        relocations among them point to."""
+        seen = set() if seen is None else seen
+        key = (shndx, start, size)
+        b = self.elf.section_bytes(shndx)[start:start + size]
+        if key in seen or depth > 4:
+            return b.hex()
+        seen.add(key)
+        parts = []
+        for off, typ, symidx, add in self.elf.relocs.get(shndx, []):
+            if start <= off < start + size:
+                a = self.addend(shndx, off, typ, add, symidx)
+                parts.append(f"@{off - start}=[{self.describe(symidx, a, typ, depth + 1, seen)}]")
+        seen.discard(key)
+        return b.hex() + ("{" + ",".join(parts) + "}" if parts else "")
+
+    def function_targets(self, shndx: int, value: int, size: int) -> list:
+        """What each relocation in a function points to, as
+        OFFSET:TYPE:TARGET~NEAR. TARGET is the constant, table or object
+        itself; NEAR what may be reached from it but need not be (the bytes
+        after a target of unknown size, a digest of the section of local
+        data: code can reach constants by offsets that are not relocations,
+        Clang's tables of offsets, or through an addend that holds an
+        instruction's bias, Arm's PC-relative REL32). Another TARGET is
+        other data; another NEAR alone may be another order of functions
+        or a constant changed elsewhere, for review (codegen_gate.py)."""
+        out = []
+        for off, typ, symidx, add in self.elf.relocs.get(shndx, []):
+            if value <= off < value + size:
+                a = self.addend(shndx, off, typ, add, symidx)
+                near = []
+                desc = self.describe(symidx, a, typ, 0, set(), near)
+                sym = self.elf.symbols[symidx] if 0 < symidx < len(self.elf.symbols) else None
+                if sym and 0 < sym["shndx"] < len(self.elf.sections) and sym["type"] != 2 \
+                        and not (sym["bind"] != 0 and sym["type"] == 1):
+                    near.append(self.digest(sym["shndx"]))
+                out.append(f"{off - value}:{typ}:{desc}" + ("~" + "|".join(near) if near else ""))
+        pool = self.pool(shndx, value, size)
+        if pool:
+            out.append("pool:" + pool)
+        return out
+
+    def pool(self, shndx: int, value: int, size: int) -> str:
+        """The data inside a function (Arm's literal pools, between a $d
+        mapping symbol and the next $a, $t or $x), as its sorted 4-byte
+        words, those that relocations fill masked (what they point to is in
+        function_targets): the code comparison sees them as .word lines,
+        but at level 2 the code may differ while a constant changes."""
+        maps = sorted((s["value"], s["name"][:2]) for s in self.elf.symbols
+                      if s["shndx"] == shndx and s["name"][:2] in ("$d", "$a", "$t", "$x")
+                      and value <= s["value"] < value + size)
+        if not any(m == "$d" for _, m in maps):
+            return ""
+        raw = self.elf.section_bytes(shndx)
+        b = bytearray(raw)
+        for off, _typ, _sym, _add in self.elf.relocs.get(shndx, []):
+            b[off:off + 4] = b"\xff\xff\xff\xfe"[:len(b[off:off + 4])]
+        words = []
+        for k, (at, m) in enumerate(maps):
+            if m != "$d":
+                continue
+            end = min(maps[k + 1][0] if k + 1 < len(maps) else value + size, len(b))
+            # the table of a Thumb tbb/tbh that precedes it holds offsets
+            # into the code, which move with it: code, not constants
+            if at >= 4 and self.elf.machine == 40:
+                h1, h2 = struct.unpack_from(self.elf.end + "HH", raw, at - 4)
+                if h1 & 0xFFF0 == 0xE8D0 and h2 & 0xFFE0 == 0xF000:
+                    continue
+            # whole aligned words: a region of padding bytes holds none
+            words += [b[o:o + 4].hex() for o in range(at + (-at % 4), end - 3, 4)]
+        return ",".join(sorted(words))
+
+    def digest(self, shndx: int) -> str:
+        """A digest of a section's bytes and of what its relocations point to."""
+        if shndx not in self._digests:
+            import hashlib
+            sec = self.elf.sections[shndx]
+            if sec["flags"] & 4:  # SHF_EXECINSTR: code (Arm's literal pools), compared as code
+                self._digests[shndx] = "code"
+            else:
+                self._digests[shndx] = "?"  # a cycle
+                text = self.data(shndx, 0, sec["size"], 1)
+                self._digests[shndx] = hashlib.sha1(text.encode()).hexdigest()[:12]
+        return self._digests[shndx]
+
+    def objects(self) -> dict:
+        """The named data objects: source name -> the alignment of their
+        section, their bytes and what they point to."""
+        out, local = {}, set()
+        for s in self.elf.symbols:
+            if s["type"] == 1 and s["name"] and 0 < s["shndx"] < len(self.elf.sections) and s["size"]:
+                align = self.elf.sections[s["shndx"]]["align"]
+                out[s["name"]] = f"align{align}:" + self.data(s["shndx"], s["value"], s["size"])
+                if s["bind"] == 0:
+                    local.add(s["name"])
+        k = keys(out, ((_LOCAL_STATIC.pattern, ""),))
+        self.local_objects = {key for key, sym in k.items() if sym in local}
+        return {key: out[sym] for key, sym in k.items()}
+
+    def local_functions(self) -> set:
+        return {s["name"] for s in self.elf.symbols if s["type"] == 2 and s["bind"] == 0}
+
+    def labels(self, name: str) -> dict:
+        """The symbols of the section of function name: name -> address."""
+        sec = next((s["shndx"] for s in self.elf.symbols if s["name"] == name and s["type"] == 2), None)
+        return {s["name"]: s["value"] for s in self.elf.symbols if s["shndx"] == sec and s["name"]}
+
+    def functions(self) -> dict:
+        """symbol -> what the relocations of the function point to."""
+        out = {}
+        for s in self.elf.symbols:
+            if s["type"] == 2 and s["name"] and 0 < s["shndx"] < len(self.elf.sections):
+                out[s["name"]] = self.function_targets(s["shndx"], s["value"], s["size"])
+        return out
+
+
+def keys(syms, rename=()) -> dict:
+    """{key: symbol} of the symbols syms: the key is the source name
+    (symbols.py), renamed by rename ([(regex, replacement)]); a name that
+    two symbols share (two clones of one function) gets #2, #3, ... in the
+    order of the symbols' names."""
+    symbols.prime(syms)
+    out = {}
+    for sym in sorted(syms):
+        name = _name(sym)
+        for old, new in rename:
+            name = re.sub(old, new, name)
+        k, key = 1, name
+        while key in out:
+            k += 1
+            key = f"{name}#{k}"
+        out[key] = sym
+    return out
+
+
+_MACHO_NAMES = False  # set while reading a Mach-O object: C names have a leading _
+
+
+# ---- disassembly ----
+
+def objdump_tool() -> str:
+    for c in (os.environ.get("OBJDUMP"), "llvm-objdump", *[f"llvm-objdump-{v}" for v in range(25, 13, -1)]):
+        if c and shutil.which(c):
+            return c
+    if sys.platform == "darwin":
+        p = subprocess.run(["xcrun", "-f", "llvm-objdump"], capture_output=True, text=True)
+        if p.returncode == 0:
+            return p.stdout.strip()
+    raise Error("llvm-objdump not found (set OBJDUMP)")
+
+
+_HEADER = re.compile(r"^([0-9a-f]+) <(.+)>:$")
+_INSN = re.compile(r"^\s*([0-9a-f]+):\s+(.*)$")
+_RELOC = re.compile(r"^\s*([0-9a-f]+):\s+(R_\S+|ARM64_RELOC_\S+|X86_64_RELOC_\S+|IMAGE_REL_\S+)\s*(.*)$")
+_TARGET = re.compile(r"(?:0x)?[0-9a-f]+ <([^>+]+)(\+0x[0-9a-f]+)?>")
+_SKIP_HEADER = re.compile(r"^(ltmp\d+|\$[a-z].*|\.L.*|L.*)$")
+
+
+def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None = None,
+                objdump_args=()) -> dict:
+    """symbol -> list of normalised instructions, from llvm-objdump -d -r.
+    code_only: a relocation's target goes into the code, by its name.
+    raw: filled with symbol -> [address, instruction, (relocation type,
+    target) or None] of the whole function, labels and data inside it included (the
+    loops are measured on it). objdump_args: e.g. --mcpu=cortex-m55, where
+    llvm-objdump does not tell the instructions from the object (FP64 of
+    Armv8.1-M). An instruction it does not decode fails."""
+    p = subprocess.run([tool, "-d", "-r", "--no-show-raw-insn", *objdump_args, str(obj)],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise Error(f"{tool} -d {obj}: {p.stderr.strip()}")
+    symbols.prime(re.findall(r"<([^>+]+)", p.stdout) + re.findall(r"(?m)^\s*[0-9a-f]+:\s+\S+\s+(\S+)", p.stdout))
+    funcs, cur, lines, at = {}, None, None, {}
+    raws, rlines = {}, None
+    for text in p.stdout.splitlines():
+        line = text.rstrip()
+        m = _HEADER.match(line)
+        if m:
+            name = m.group(2)
+            if _SKIP_HEADER.match(name) and cur is not None:
+                continue
+            cur, lines, rlines = name, [], []
+            funcs.setdefault(cur, lines)
+            raws.setdefault(cur, rlines)
+            at[cur] = int(m.group(1), 16)
+            continue
+        if cur is None or not line.strip():
+            continue
+        m = _RELOC.match(line)
+        if m:
+            # the target goes to the data comparison; here only the kind, and
+            # the instruction it fills is normalised
+            if lines:
+                lines[-1] = _with_reloc(lines[-1])
+            target = ""
+            if code_only:
+                t = re.match(r"(.*?)(?:([+-])(0x[0-9a-f]+|\d+))?$", m.group(3).strip())
+                add = int(t.group(3), 0) if t.group(3) else 0
+                target = " " + _name(t.group(1)) + (f"{t.group(2)}{add}" if add else "")
+            lines.append("  reloc " + m.group(2) + target)
+            if rlines and rlines[-1][2] is None and "RELAX" not in m.group(2):
+                rlines[-1][2] = (m.group(2), m.group(3).strip())
+            continue
+        m = _INSN.match(line)
+        if m:
+            text = m.group(2)
+            lines.append(f"<unknown>@{m.group(1)}" if text.startswith("<unknown>") else _normalise(text, cur))
+            rlines.append([int(m.group(1), 16), text, None])
+    # the padding after a function, up to the next one's alignment
+    # PowerPC has no mapping symbols: GCC's traceback table after a
+    # function's last instruction and its jump tables inside the code read
+    # as undecoded words there, and are not an error
+    ppc = re.search(r"file format \S*powerpc", p.stdout) is not None
+    for v in funcs.values():
+        while v and (_PAD.match(v[-1]) or (ppc and v[-1].startswith("<unknown>"))):
+            v.pop()
+    unknown = sum(1 for v in funcs.values() for l in v if l.startswith("<unknown>"))
+    if unknown and not ppc:
+        raise Error(f"{obj}: llvm-objdump does not decode {unknown} instructions (give it the CPU, "
+                    "e.g. --objdump-arg=--mcpu=cortex-m55)")
+    if unknown:
+        # their bytes, which the comparison then sees (a jump table's offsets)
+        q = subprocess.run([tool, "-d", *objdump_args, str(obj)], capture_output=True, text=True)
+        words = {}
+        for line in q.stdout.splitlines():
+            m = re.match(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*<unknown>", line)
+            if m:
+                words[m.group(1)] = m.group(2).replace(" ", "")
+        for v in funcs.values():
+            for i, l in enumerate(v):
+                if l.startswith("<unknown>@"):
+                    v[i] = "<unknown> " + words.get(l[len("<unknown>@"):], "?")
+    # Mach-O: llvm-objdump heads the first function of a section with the
+    # assembler's local label at its address (ltmp0); name it by the symbol
+    # there
+    local = [k for k in funcs if _SKIP_HEADER.match(k)]
+    if local:
+        nm = Path(tool).with_name(Path(tool).name.replace("objdump", "nm"))
+        q = subprocess.run([str(nm) if nm.exists() or shutil.which(str(nm)) else "nm", "--defined-only", str(obj)],
+                           capture_output=True, text=True)
+        named = {}
+        for row in q.stdout.splitlines():
+            f = row.split()
+            if len(f) == 3 and f[1] in "TtWw" and not _SKIP_HEADER.match(f[2]):
+                named.setdefault(int(f[0], 16), f[2])
+        for k in local:
+            if at.get(k) in named and named[at[k]] not in funcs:
+                funcs[named[at[k]]] = funcs.pop(k)
+                raws[named[at[k]]] = raws.pop(k)
+    if raw is not None:
+        raw.update(raws)
+    return funcs
+
+
+_PAD = re.compile(r"^((data16 |cs |rex64 )*nop\w*|int3|xchg %ax, ?%ax|\.(short|word|byte|long) 0x0+|"
+                  r"(udf|unimp|c\.unimp|trap|\.inst 0x0+)( .*)?|\.p2align.*)( .*)?$")
+
+
+def _name(sym: str) -> str:
+    return symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym)
+
+
+def _normalise(text: str, func: str) -> str:
+    text = re.sub(r"\s+", " ", text.split("//")[0].split(" # ")[0].strip())
+
+    def sub(m):
+        name, off = m.group(1), m.group(2) or ""
+        if name == func:
+            return f"<SELF{off}>"
+        if name.startswith(".L"):  # a local label (RISC-V keeps them), numbered per file
+            return "<label>"
+        return f"<{_name(name)}>" + (off if off else "")
+    return _TARGET.sub(sub, text)
+
+
+def _with_reloc(text: str) -> str:
+    # the fields that a relocation fills: no address, no symbolisation
+    text = re.sub(r"<[^>]*>", "", text)
+    return re.sub(r"0x[0-9a-f]+", "X", text)
+
+
+# ---- summaries of differing code ----
+
+_STACK = re.compile(r"\((%rsp|%esp|%rbp|%ebp)\)|\[(sp|x29|fp|r7|r11)\b|\b\d*\((sp|s0|r1|r31|1|31)\)|\bsp\b,? #")
+
+
+def summary(lines: list) -> dict:
+    """Instructions and stack accesses of a function's normalised code."""
+    insns = [l for l in lines if not l.startswith("  reloc")]
+    return dict(n=len(insns), stack=sum(1 for l in insns if _STACK.search(l)))
+
+
+_CALL = re.compile(r"^(call\w*|bl|blx|blr|blraa\w*|jal|jalr|c\.jal|c\.jalr|bctrl|bla|bcl|bl[a-z]*l)$")
+_NOT_BRANCH = re.compile(r"^(adrp?|ldr\w*|lea\w*|mov\w*|add\w*|auipc|la|lla|lui|vldr\w*|ld|lw|lwz|addis)$")
+_ADDR = re.compile(r"(?:0x)?([0-9a-f]+) <[^>]*>")
+_BRANCH_RELOC = re.compile(r"BRANCH|JAL$|JUMP|CONDBR|TSTBR|PLT32|PC32|REL14|REL24")
+
+
+def loop_lengths(raw: list, labels: dict) -> list:
+    """The lengths in instructions of the loops of a function: from the
+    target of each backward branch inside it to the branch. raw: its
+    [address, instruction, (relocation type, target)] (disassemble); labels: the
+    addresses of the symbols of its section, for a branch whose target a
+    relocation gives (RISC-V keeps one on each branch, for relaxation)."""
+    if not raw:
+        return []
+    addrs = [r[0] for r in raw]
+    start = addrs[0]
+    out = []
+    for a, text, rel in raw:
+        code = re.split(r"\s[#@;]\s|\s//", text)[0].split()
+        mn = code[0].lower() if code else ""
+        if not mn or _CALL.match(mn) or _NOT_BRANCH.match(mn):
+            continue
+        if rel is not None:
+            if not _BRANCH_RELOC.search(rel[0]):
+                continue  # the low part of an address (RISC-V's %pcrel_lo), a load
+            m = re.match(r"(.*?)(?:([+-])(0x[0-9a-f]+|\d+))?$", rel[1])
+            if m.group(1) not in labels:
+                continue
+            target = labels[m.group(1)] + ((-1 if m.group(2) == "-" else 1) * int(m.group(3), 0) if m.group(3) else 0)
+        else:
+            m = _ADDR.search(" ".join(code[1:]))
+            if not m:
+                continue
+            target = int(m.group(1), 16)
+        if start <= target < a:
+            out.append(sum(1 for x in addrs if target <= x <= a))
+    return sorted(out)
+
+
+# ---- objects and libraries ----
+
+def stem(name: str) -> str:
+    for suf in (".c.o", ".cpp.o", ".cc.o", ".c.obj", ".cpp.obj", ".cc.obj", ".o", ".obj"):
+        if name.endswith(suf):
+            return name[: -len(suf)]
+    return name
+
+
+def objects(path: Path, tmp: Path) -> dict:
+    """stem -> object file, from a directory of objects or a static library."""
+    if path.is_dir():
+        found = [p for p in path.rglob("*") if p.is_file() and p.suffix in (".o", ".obj")]
+    elif path.is_file():
+        out = tmp / path.name
+        out.mkdir(parents=True)
+        ar = os.environ.get("AR") or shutil.which("llvm-ar") or shutil.which("ar")
+        if ar is None:
+            raise Error("no ar (set AR)")
+        names = subprocess.run([ar, "t", str(path.resolve())], capture_output=True, text=True, check=True).stdout.split()
+        names = [n for n in names if not n.startswith("__.SYMDEF")]
+        dup = {n for n in names if names.count(n) > 1}
+        if dup:
+            raise Error(f"{path}: members of the same name: {', '.join(sorted(dup))}")
+        subprocess.run([ar, "x", str(path.resolve())], cwd=out, check=True)
+        found = [out / n for n in names]
+    else:
+        raise Error(f"{path}: no such library or directory")
+    res = {}
+    for p in found:
+        s = stem(p.name)
+        if s in res:
+            raise Error(f"{path}: two objects {s}")
+        res[s] = p
+    return res
+
+
+def object_format(data: bytes) -> str:
+    if data[:4] == b"\x7fELF":
+        return "ELF"
+    if data[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce"):
+        return "Mach-O"
+    if data[:4] == b"\0asm":
+        return "WebAssembly"
+    if data[:2] in (b"\x64\x86", b"\x64\xaa", b"\x4c\x01", b"\xc4\x01", b"\x41\xa6") or data[:4] == b"\0\0\xff\xff":
+        return "COFF"
+    return "unknown"
+
+
+class ObjInfo:
+    """An object's functions (code, and for ELF data) and named data objects,
+    keyed by source name (keys())."""
+
+    def __init__(self, path: Path, tool: str, code_only: bool, rename, objdump_args=()):
+        global _MACHO_NAMES
+        self.path = path
+        data = path.read_bytes()
+        self.format = object_format(data)
+        if self.format != "ELF" and not code_only:
+            raise Error(f"{path}: {self.format}, not ELF: constants and relocation targets are compared in ELF "
+                        "objects only (--code-only compares the code alone)")
+        _MACHO_NAMES = self.format == "Mach-O"
+        try:
+            self.raw = {}
+            code = disassemble(path, tool, code_only or self.format != "ELF", self.raw, objdump_args)
+            self.sym = keys(code, rename)  # key -> symbol
+            self.code = {k: code[sym] for k, sym in self.sym.items()}
+            self.targets, self.objects, self.resolver = None, None, None
+            self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
+            if self.format == "ELF":
+                r = self.resolver = Resolver(Elf(data))
+                t = r.functions()
+                self.targets = {k: t.get(sym, []) for k, sym in self.sym.items()}
+                self.objects = r.objects()
+                self.local_objects = r.local_objects
+                loc = r.local_functions()
+                self.local = {k for k, sym in self.sym.items() if sym in loc}
+        finally:
+            _MACHO_NAMES = False
+
+    def loops(self, key: str) -> list:
+        sym = self.sym[key]
+        return loop_lengths(self.raw.get(sym, []), self.resolver.labels(sym) if self.resolver else {})
+
+
+def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sys.stdout,
+            code_only: bool = False, rename=(), objdump_args=()) -> int:
+    """Print a FAIL line for each difference and a summary; 1 if any.
+    The summary counts what fails a gate (codegen_gate.py: other data,
+    functions and data objects that one side lacks) apart from other code,
+    which is for review."""
+    tool = objdump_tool()
+    with tempfile.TemporaryDirectory() as td:
+        oa, ob = objects(a, Path(td) / "a"), objects(b, Path(td) / "b")
+        failures = []
+        counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0)
+        formats = set()
+
+        def one_side(what, key, info, other, level):
+            failures.append(f"{s}: {what} {key}: only in {'B' if info is ib else 'A'}")
+            # a local function or data object comes and goes with the code
+            # (a static helper inlined on one side, GCC's f.cold or CSWTCH
+            # tables): for review; a global one is part of the library
+            local = (info.local_objects if what == "data object" else info.local)
+            if local is not None:
+                counts["local" if key in local else "missing"] += 1
+            else:  # not ELF: no binding read; GCC's split-off pieces at level 2
+                counts["local" if level >= 2 and _PIECE.search(key) else "missing"] += 1
+
+        for s in sorted(set(oa) | set(ob)):
+            if only and not re.search(only, s):
+                continue
+            if s not in oa or s not in ob:
+                failures.append(f"object {s}: only in {'B' if s in ob else 'A'}")
+                counts["missing"] += 1
+                continue
+            ia = ObjInfo(oa[s], tool, code_only, rename, objdump_args)
+            ib = ObjInfo(ob[s], tool, code_only, (), objdump_args)
+            formats |= {ia.format, ib.format}
+            for f in sorted(set(ia.code) | set(ib.code)):
+                if f not in ia.code or f not in ib.code:
+                    one_side("function", f, ia if f in ia.code else ib, None, level)
+                    continue
+                ca, cb = ia.code[f], ib.code[f]
+                ta = ia.targets.get(f, []) if ia.targets is not None else []
+                tb = ib.targets.get(f, []) if ib.targets is not None else []
+                if ca == cb and ta == tb:
+                    counts["identical"] += 1
+                    continue
+                if ca == cb:
+                    if _hard(ta) == _hard(tb):
+                        counts["near"] += 1
+                        failures.append(f"{s}: {f}: same code and data, other data near it: " + _first_diff(ta, tb))
+                    else:
+                        counts["data"] += 1
+                        failures.append(f"{s}: {f}: same code, other data: " + _first_diff(_hard(ta), _hard(tb)))
+                    continue
+                la, lb = ia.loops(f), ib.loops(f)
+                sa, sb = summary(ca), summary(cb)
+                desc = (f"{s}: {f}: code differs: {sa['n']} -> {sb['n']} instructions, "
+                        f"stack accesses {sa['stack']} -> {sb['stack']}, loops {la} -> {lb}")
+                # other code may load the same data in another order, by
+                # other relocations, or once rather than twice: what the
+                # relocations point to is compared as a set
+                da, db = _targets(ta), _targets(tb)
+                if da != db:
+                    desc += "; data differs too: " + _first_diff(sorted(da - db) or ["-"], sorted(db - da) or ["-"])
+                    counts["data"] += 1
+                    failures.append(desc)
+                    continue
+                if _targets(ta, True) != _targets(tb, True):
+                    desc += "; other data near it"
+                if level >= 2 and la == lb and sa["stack"] == sb["stack"]:
+                    counts["level2"] += 1
+                    print("accepted at level 2: " + desc, file=out)
+                else:
+                    counts["code"] += 1
+                    failures.append(desc)
+                if f in verbose:
+                    _print_diff(ca, cb, out)
+            if ia.objects is not None and ib.objects is not None:
+                for name in sorted(set(ia.objects) | set(ib.objects)):
+                    if name not in ia.objects or name not in ib.objects:
+                        one_side("data object", name, ia if name in ia.objects else ib, None, level)
+                    elif ia.objects[name] != ib.objects[name]:
+                        failures.append(f"{s}: data object {name}: differs: "
+                                        + _first_diff([ia.objects[name]], [ib.objects[name]]))
+                        counts["objects"] += 1
+        compared = sum(counts[k] for k in ("identical", "level2", "code", "near", "data"))
+        if compared == 0:
+            failures.append("no function compared" + (f" (objects matching '{only}')" if only else ""))
+        for f in failures:
+            print("FAIL " + f, file=out)
+        print(f"functions: {counts['identical']} identical, {counts['level2']} accepted at level 2, "
+              f"{counts['code']} with other code, {counts['near']} with other data near theirs, "
+              f"{counts['data']} with other data, {counts['missing']} on one side, "
+              f"{counts['local']} local on one side; {counts['objects']} data objects differ"
+              + (f"; {', '.join(sorted(formats - {'ELF'}))}: code only, constants and relocation targets "
+                 "not compared" if formats - {"ELF"} else ""), file=out)
+        return 1 if failures else 0
+
+
+SUMMARY = re.compile(r"functions: (\d+) identical, (\d+) accepted at level 2, (\d+) with other code, "
+                     r"(\d+) with other data near theirs, (\d+) with other data, (\d+) on one side, "
+                     r"(\d+) local on one side; (\d+) data objects differ")
+_PIECE = re.compile(r"(\.cold(\.\d+)?|#\d+)$")
+
+
+def _hard(t: list) -> list:
+    """The relocation targets of a function without what is near them."""
+    return [x.split("~", 1)[0] for x in t]
+
+
+def _targets(t: list, near: bool = False) -> set:
+    """What the relocations of a function point to, without their offsets
+    and types (other instructions take other relocation types), and
+    without what is near the targets unless near."""
+    return {x if x.startswith("pool:") else x.split(":", 2)[2] if near else x.split(":", 2)[2].split("~", 1)[0]
+            for x in t}
+
+
+def _first_diff(ta: list, tb: list) -> str:
+    for x, y in zip(ta, tb):
+        if x != y:
+            k = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+            k = max(0, k - 40)
+            return f"{'...' if k else ''}{x[k:k + 160]} | {'...' if k else ''}{y[k:k + 160]}"
+    return f"{len(ta)} -> {len(tb)} relocations"
+
+
+def _print_diff(ca, cb, out):
+    import difflib
+    for l in difflib.unified_diff(ca, cb, "A", "B", lineterm="", n=2):
+        print("    " + l, file=out)
+
+
+# ---- self-test ----
+
+# name: (source A, source B, what a FAIL line must say, or None: identical)
+FIXTURES = {
+    "same": ("static const double one = 1.0, two = 2.0;\n"
+             "static const double *const tab[] = {&one, &two};\n"
+             "double g(int i) { return *tab[i & 1]; }\n",) * 2 + (None,),
+    # a value in a table of constants (as of twiddles)
+    "constant": ("static const float k[4] = {0.1f, 0.2f, 0.3f, 0.4f};\n"
+                 "float f(int i) { return k[i & 3]; }\n",
+                 "static const float k[4] = {0.1f, 0.2f, 0.7f, 0.4f};\n"
+                 "float f(int i) { return k[i & 3]; }\n", "f: same code, other data"),
+    # the table's bytes are the same; only what its pointers point to differs
+    "table": ("static const double one = 1.0, two = 2.0;\n"
+              "static const double *const tab[] = {&one, &two};\n"
+              "double g(int i) { return *tab[i & 1]; }\n",
+              "static const double one = 1.0, two = 2.0;\n"
+              "static const double *const tab[] = {&two, &one};\n"
+              "double g(int i) { return *tab[i & 1]; }\n", "g: same code, other data"),
+    # an alignment attribute lost: the same loads, the table aligned to less
+    "alignment": ("static const float t[8] __attribute__((aligned(64))) = {1, 2, 3, 4, 5, 6, 7, 8};\n"
+                  "float h(int i) { return t[i & 7]; }\n",
+                  "static const float t[8] = {1, 2, 3, 4, 5, 6, 7, 8};\n"
+                  "float h(int i) { return t[i & 7]; }\n", "h: same code, other data"),
+    # another callee of a tail call, in the first function of the section
+    # (on 32-bit Arm, a Thumb function's odd address must not hide it)
+    "callee": ("extern int h1(int); extern int h2(int);\nint w(int x) { return h1(x); }\n",
+               "extern int h1(int); extern int h2(int);\nint w(int x) { return h2(x); }\n",
+               "w: same code, other data"),
+    # a function that only A has
+    "missing": ("int p(int x) { return x + 1; }\nint q(int x) { return x * 3; }\n",
+                "int p(int x) { return x + 1; }\n", "function q: only in A"),
+    # nothing to compare: the comparison must not pass for want of functions
+    "empty": ("extern int unused;\n", "extern int unused;\n", "no function compared"),
+}
+# a vector type aligned to 16 bytes, as pffft's AVX backends declare v4sf,
+# against the same type with its natural alignment of 32: vmovups becomes
+# vmovaps, which faults on the buffers aligned to 16 that pffft accepts
+VECTOR_ALIGN = ("typedef float v __attribute__((vector_size(32), aligned(16)));\n"
+                "void h(v *p, const v *q) { p[0] = q[0] + q[1]; }\n",
+                "typedef float v __attribute__((vector_size(32)));\n"
+                "void h(v *p, const v *q) { p[0] = q[0] + q[1]; }\n", "h: code differs")
+# two functions in the other order: their constants move within their
+# section, none changes: for review, not other data
+ORDER = ("double f(double x) { return x * 1.5; }\ndouble g(double x) { return x + 2.0; }\n",
+         "double g(double x) { return x + 2.0; }\ndouble f(double x) { return x * 1.5; }\n", None)
+# the same loop with another operation: accepted at level 2, and its length
+# measured (a branch whose target a relocation gives, as on RISC-V, too;
+# not in WebAssembly, whose branches name blocks, not addresses)
+LOOP = ("void f(int *p, const int *q, int n) { for (int i = 0; i < n; i++) p[i] += q[i]; }\n",
+        "void f(int *p, const int *q, int n) { for (int i = 0; i < n; i++) p[i] ^= q[i]; }\n", None)
+# a double in a literal pool of 32-bit Arm, which the code holds as .word
+# lines: at level 2, the code that differs (another operation) must not hide
+# the changed constant
+LITERAL_POOL = ("double f(double x) { return x * 1.2345678; }\n",
+                "double f(double x) { return x / 1.2345679; }\n", "f: code differs")
+# a static C function and its caller, against the same compiled as C++: the
+# helper in an unnamed namespace, the caller extern "C" (fix.c.o, fix.cpp.o)
+CXX_C = ("__attribute__((noinline)) static float k(float x) { return x * 3.0f + 1.0f; }\n"
+         "float f(float x) { return k(x) * k(x + 1.0f); }\n")
+CXX_CPP = ("namespace { __attribute__((noinline)) float k(float x) { return x * 3.0f + 1.0f; } }\n"
+           "extern \"C\" float f(float x) { return k(x) * k(x + 1.0f); }\n")
+NAMES = {
+    "passf4_ps.constprop.0": "passf4_ps",
+    "split_top_ps.part.0.isra.0": "split_top_ps",
+    "radf4_ps.cold": "radf4_ps.cold",
+    "_ZN12_GLOBAL__N_19passf4_psEiiPKfPfS2_f": "passf4_ps",
+    "_ZN5pffft6detail6passf4INS_3SseEEEviiPKfPf": "passf4<pffft::Sse>",
+    "_ZN1A1fEv.llvm.12345": "f",
+}
+
+
+def selftest(cc: str, objdump_args=()) -> int:
+    import io
+    failed = 0
+    probe = subprocess.run([*cc.split(), "-dM", "-E", "-x", "c", "-"], input="", capture_output=True, text=True)
+    if probe.returncode:
+        raise Error(f"{cc}: {probe.stderr.strip()}")
+    pic = [] if "__x86_64__" not in probe.stdout and "__i386__" not in probe.stdout else ["-fno-pic"]
+    cases = {k: (a, b, w, "c", "c", []) for k, (a, b, w) in FIXTURES.items()}
+    if "__x86_64__" in probe.stdout:
+        cases["vector-align"] = VECTOR_ALIGN + ("c", "c", ["-mavx2"])
+    cases["c-and-c++"] = (CXX_C, CXX_CPP, None, "c", "cpp", [])
+    cases["loop"] = LOOP + ("c", "c", ["-fno-tree-vectorize"])
+    cases["order"] = ORDER + ("c", "c", [])
+    if "__arm__" in probe.stdout and "__aarch64__" not in probe.stdout:
+        cases["literal-pool"] = LITERAL_POOL + ("c", "c", ["-mfpu=vfpv3-d16"] if "__ARM_FP" not in probe.stdout else [])
+    with tempfile.TemporaryDirectory() as td:
+        t = Path(td)
+        # the format of the target's objects: not ELF, the code alone is
+        # compared, and the fixtures of data do not apply but for a constant
+        # that the instructions hold
+        (t / "probe.c").write_text("int probe(void) { return 1; }\n")
+        subprocess.run([*cc.split(), "-x", "c", "-c", *pic, "probe.c", "-o", "probe.o"], cwd=t, check=True)
+        fmt = object_format((t / "probe.o").read_bytes())
+        code_only = fmt != "ELF"
+        if code_only:
+            print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
+            for k in ("constant", "table", "alignment", "callee"):
+                del cases[k]
+            cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
+                                  "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
+                                  "c", "c", [])
+        for name, (src_a, src_b, want, ext_a, ext_b, extra) in cases.items():
+            dirs = []
+            for side, src, ext in (("a", src_a, ext_a), ("b", src_b, ext_b)):
+                d = t / name / side
+                d.mkdir(parents=True)
+                (d / f"fix.{ext}").write_text(src)
+                lang = ["-x", "c++"] if ext == "cpp" else ["-x", "c"]
+                subprocess.run([*cc.split(), *lang, "-O2", "-c", *pic, *extra, f"fix.{ext}", "-o", f"fix.{ext}.o"],
+                               cwd=d, check=True)
+                dirs.append(d)
+            buf = io.StringIO()
+            rc = compare(dirs[0], dirs[1], out=buf, code_only=code_only,
+                         level=2 if name in ("literal-pool", "loop") else 1, objdump_args=objdump_args)
+            text = buf.getvalue()
+            fails = [l for l in text.splitlines() if l.startswith("FAIL ")]
+            # the fixture's own verdict, and no other failure but that of the
+            # fixture's named data object
+            mine = [l for l in fails if want and want in l
+                    and (name != "literal-pool" or "data differs too" in l)]
+            other = [l for l in fails if l not in mine and "data object" not in l]
+            ok = (rc == 0 and not fails) if want is None else (rc == 1 and bool(mine) and not other)
+            if name == "order":
+                # identical, or other data near the functions' own: no failure for a gate
+                n = SUMMARY.search(text)
+                ok = bool(n) and all(int(n.group(k)) == 0 for k in (3, 5, 6, 7, 8))
+            if name == "loop" and fmt != "WebAssembly":
+                m = re.search(r"accepted at level 2: .*loops \[(\d+)[^]]*\] -> \[(\d+)", text)
+                ok = ok and bool(m)
+                text += "" if m else "(the loop must be accepted at level 2, its length found)\n"
+            print(f"{'ok' if ok else 'FAILED'}: {name}: " + (fails[0] if fails else text.strip().splitlines()[-1]))
+            if not ok:
+                print(text)
+            failed |= not ok
+    symbols.prime(NAMES)
+    names_ok = symbols._demangler() is not None
+    for sym, want in NAMES.items():
+        got = symbols.source_name(sym)
+        if got != want:
+            print(f"FAILED: name {sym}: {got}, not {want}")
+            names_ok = False
+    print(f"{'ok' if names_ok else 'FAILED'}: names of {len(NAMES)} C++ and cloned symbols"
+          + ("" if symbols._demangler() else " (no demangler: llvm-cxxfilt or GNU c++filt)"))
+    failed |= not names_ok
+    return 1 if failed else 0
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("diff")
+    d.add_argument("a", type=Path)
+    d.add_argument("b", type=Path)
+    d.add_argument("--level", type=int, choices=(1, 2), default=1)
+    d.add_argument("--code-only", action="store_true", help="compare code alone where the objects are not ELF")
+    d.add_argument("--only", default="", help="objects whose name matches this regex")
+    d.add_argument("--rename", action="append", default=[], metavar="OLD=NEW",
+                   help="rename A's functions matching regex OLD to NEW before pairing")
+    d.add_argument("-v", nargs="*", default=[], metavar="FUNCTION", help="print the differences of these functions")
+    d.add_argument("--objdump-arg", action="append", default=[], help="an option for llvm-objdump")
+    s = sub.add_parser("selftest")
+    s.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    s.add_argument("--objdump-arg", action="append", default=[], help="an option for llvm-objdump")
+    args = ap.parse_args()
+    try:
+        if args.cmd == "diff":
+            rename = [tuple(r.split("=", 1)) for r in args.rename]
+            if any(len(r) != 2 for r in rename):
+                raise Error("--rename OLD=NEW")
+            sys.exit(compare(args.a, args.b, args.level, args.only, args.v, code_only=args.code_only,
+                             rename=rename, objdump_args=args.objdump_arg))
+        sys.exit(selftest(args.cc, args.objdump_arg))
+    except (Error, subprocess.CalledProcessError, OSError) as e:
+        print(f"codegen.py: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

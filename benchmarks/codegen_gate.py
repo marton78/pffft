@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+"""The codegen gate: build revisions of pffft for a list of targets and
+compare their code function by function (codegen.py), their floating-point
+contraction, and the bits of their results.
+
+    python3 benchmarks/codegen_gate.py targets
+    python3 benchmarks/codegen_gate.py build OUT --rev NAME=REV [--rev ...] --targets T,T,...
+                                             [--accuracy] [--src DIR] [--work DIR]
+    python3 benchmarks/codegen_gate.py report OUT --pairs ref:head,base:head [--targets T,...]
+    python3 benchmarks/codegen_gate.py hashes A.csv B.csv
+
+build checks out each revision (a commit, or . for the working tree with its
+changes) into the same source directory (--src) and builds it for each
+target in the same build directory, so that no path differs between two
+revisions; it keeps in OUT/NAME/TARGET the static libraries, the
+compilation database, the configure log and the build time. Revisions that
+are the same commit are built once. With --accuracy it also builds
+test_accuracy and runs it, natively or under qemu-user, for the targets
+that have a command for it (not Clang's cross targets, which would need a
+linker for them, nor bare metal), into OUT/NAME/TARGET/accuracy.csv.
+
+report compares, for each pair A:B and each target:
+
+  code     codegen.py diff of each library; level 1 targets must be
+           identical, level 2 targets may differ where the loops and the
+           stack accesses are the same (codegen.py --level 2); clang-cl and
+           WebAssembly compare code only (codegen.py --code-only). Other
+           data (a constant, a pointer in a table, an alignment), a global
+           function or data object or an object that one side lacks fail;
+           other code, other data only near a function's own, and a local
+           function or data object on one side are for review;
+  policy   whether the compiler, with the flags of each of pffft's copies
+           (src/pffft.c, each SIMD variant), fuses a multiply and an add
+           within one expression and across statements (probed by build, in
+           OUT/NAME/TARGET/contraction): a change fails;
+  bits     with accuracy.csv on both sides, the hashes of every case of
+           test_accuracy (hashes below): a difference fails.
+
+It writes OUT/report.md (also to $GITHUB_STEP_SUMMARY in a workflow) and
+exits 1 if the data, the policy or the bits changed, a global function or
+data object was removed or added, a build, test_accuracy or a comparison
+failed, or nothing was compared; other code, other data only near a
+function's own and a local function or data object on one side are
+reported, for review, and fail only with --strict.
+
+build exits 1 if a target that --targets names cannot be built here (its
+compiler missing), a build failed, or test_accuracy failed (the libraries
+are kept and report compares them); with --targets all, a target whose
+compiler is missing is skipped.
+
+hashes compares two CSVs of test_accuracy: the same cases (engine,
+precision, transform, length), each with the same SIMD variant, the same
+checks and the same three hashes of its results.
+
+The targets (targets lists them): level 1 on Clang (identical code),
+level 2 on GCC (the same loops and stack accesses); each with the cmake
+options of its toolchain.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import codegen  # noqa: E402
+
+COMMON = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+          "-DPFFFT_BUILD_BENCHMARKS=OFF", "-DPFFFT_BUILD_EXAMPLES=OFF",
+          "-DPFFFT_USE_BENCH_GREEN=OFF", "-DPFFFT_USE_BENCH_KISS=OFF", "-DPFFFT_USE_BENCH_POCKET=OFF",
+          "-DPFFFT_USE_BENCH_OOURA=OFF"]
+
+
+def clang_cross(triple: str, proc: str) -> list:
+    return [f"-DCMAKE_SYSTEM_NAME=Linux", f"-DCMAKE_SYSTEM_PROCESSOR={proc}",
+            "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
+            f"-DCMAKE_C_COMPILER_TARGET={triple}", f"-DCMAKE_CXX_COMPILER_TARGET={triple}",
+            f"-DCMAKE_FIND_ROOT_PATH=/usr/{triple}", "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY"]
+
+
+def gcc_cross(triple: str, proc: str, version: str = "-14") -> list:
+    return [f"-DCMAKE_SYSTEM_NAME=Linux", f"-DCMAKE_SYSTEM_PROCESSOR={proc}",
+            f"-DCMAKE_C_COMPILER={triple}-gcc{version}", f"-DCMAKE_CXX_COMPILER={triple}-g++{version}",
+            f"-DCMAKE_FIND_ROOT_PATH=/usr/{triple}"]
+
+
+def arch(a: str) -> list:
+    return [f"-DTARGET_C_ARCH={a}", f"-DTARGET_CXX_ARCH={a}"]
+
+
+# name: dict(level; cc: the C compiler, for the self-test and to tell whether
+# the target can be built here; cmake: its options; arch: where its code runs
+# natively (uname -m); qemu: qemu-user's command for it elsewhere, None: the
+# target's test_accuracy is not run (Clang's cross targets, which would need
+# a linker for them; bare metal); code_only: objects that are not ELF;
+# objdump_args: options of llvm-objdump)
+TARGETS = {
+    # level 1: Clang. x86-64's default build dispatches: its library holds
+    # the baseline (SSE/SSE2) and the x86-64-v3 and v4 variants; the v3 and
+    # v4 builds have one target each, as a build for the CPU has
+    "clang-x86_64": dict(level=1, cc="clang", cmake=clang_cross("x86_64-linux-gnu", "x86_64"), arch="x86_64",
+                         qemu="qemu-x86_64 -L /usr/x86_64-linux-gnu"),
+    "clang-x86_64-v3": dict(level=1, cc="clang", cmake=clang_cross("x86_64-linux-gnu", "x86_64") + arch("x86-64-v3")),
+    "clang-x86_64-v4": dict(level=1, cc="clang", cmake=clang_cross("x86_64-linux-gnu", "x86_64") + arch("x86-64-v4")),
+    "clang-arm64": dict(level=1, cc="clang", cmake=clang_cross("aarch64-linux-gnu", "aarch64")),
+    "clang-wasm": dict(level=1, cc="emcc", cmake=[], emcmake=True, code_only=True),
+    "clang-cl-x64": dict(level=1, cc="clang-cl", cmake=["-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl"],
+                         code_only=True, windows=True),
+    # level 2: GCC
+    "gcc-x86_64": dict(level=2, cc="x86_64-linux-gnu-gcc-14", cmake=gcc_cross("x86_64-linux-gnu", "x86_64"),
+                       arch="x86_64", qemu="qemu-x86_64 -L /usr/x86_64-linux-gnu"),
+    "gcc-x86_64-v3": dict(level=2, cc="x86_64-linux-gnu-gcc-14",
+                          cmake=gcc_cross("x86_64-linux-gnu", "x86_64") + arch("x86-64-v3")),
+    "gcc-aarch64": dict(level=2, cc="aarch64-linux-gnu-gcc-14", cmake=gcc_cross("aarch64-linux-gnu", "aarch64"),
+                        arch="aarch64", qemu="qemu-aarch64 -L /usr/aarch64-linux-gnu"),
+    "gcc-armhf": dict(level=2, cc="arm-linux-gnueabihf-gcc-14", cmake=gcc_cross("arm-linux-gnueabihf", "arm"),
+                      arch="armv7l", qemu="qemu-arm -L /usr/arm-linux-gnueabihf -cpu cortex-a7"),
+    # little-endian: big-endian ELFv1 calls through function descriptors
+    # (.opd), which this comparison does not follow; c-cpp.yml runs the
+    # big-endian builds' tests under qemu. Ubuntu's compiler and C library
+    # for ppc64le are built for POWER9
+    "gcc-ppc64le": dict(level=2, cc="powerpc64le-linux-gnu-gcc-14",
+                        cmake=gcc_cross("powerpc64le-linux-gnu", "ppc64le"),
+                        arch="ppc64le", qemu="qemu-ppc64le -L /usr/powerpc64le-linux-gnu -cpu power9",
+                        objdump_args=["--mcpu=pwr9"]),
+    "gcc-rv64gcv": dict(level=2, cc="riscv64-linux-gnu-gcc-14",
+                        cmake=gcc_cross("riscv64-linux-gnu", "riscv64") + arch("rv64gcv"),
+                        arch="riscv64", qemu="qemu-riscv64 -L /usr/riscv64-linux-gnu -cpu rv64,v=true,vlen=128"),
+    # llvm-objdump decodes Armv8.1-M's FP64 only when told the CPU
+    "gcc-arm-none-eabi": dict(level=2, cc="arm-none-eabi-gcc",
+                              cmake=["-DCMAKE_TOOLCHAIN_FILE={src}/tests/cortex-m55/toolchain.cmake",
+                                     "-DPFFFT_USE_HELIUM=ON"], objdump_args=["--mcpu=cortex-m55"]),
+}
+
+
+class Error(Exception):
+    pass
+
+
+def run(cmd, **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
+
+
+def available(t: dict) -> str:
+    """'' if the target can be built here, else why not."""
+    if bool(t.get("windows")) != (os.name == "nt"):
+        return "Windows only" if t.get("windows") else "not on Windows"
+    if not shutil.which(t["cc"].split()[0]):
+        return f"no {t['cc'].split()[0]}"
+    return ""
+
+
+def runner(t: dict):
+    """The command prefix that runs the target's programs here ([] natively),
+    or None if they are not run."""
+    if t.get("arch") and t["arch"] == platform.machine().lower().replace("amd64", "x86_64"):
+        return []
+    if t.get("qemu") and shutil.which(t["qemu"].split()[0]):
+        return shlex.split(t["qemu"])
+    return None
+
+
+# ---- build ----
+
+def checkout(rev: str, src: Path, repo: Path) -> str:
+    """Put revision rev (a commit, or . for the working tree) into src; its
+    commit id (or 'worktree')."""
+    if src.exists():
+        shutil.rmtree(src)
+    src.mkdir(parents=True)
+    if rev == ".":
+        files = run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=repo).stdout.split("\0")
+        for f in files:
+            if f and (repo / f).is_file():
+                (src / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(repo / f, src / f)
+        return "worktree"
+    sha = run(["git", "rev-parse", "--verify", f"{rev}^{{commit}}"], cwd=repo).stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Error(f"{rev}: not a commit ({sha})")
+    p = subprocess.run(["git", "archive", "--format=tar", sha], cwd=repo, stdout=subprocess.PIPE, check=True)
+    with tarfile.open(fileobj=io.BytesIO(p.stdout)) as tf:
+        tf.extractall(src)
+    return sha
+
+
+def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy: bool) -> str:
+    """Build target name of the tree in src; '' or the reason it failed."""
+    bdir = work / name
+    if bdir.exists():
+        shutil.rmtree(bdir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "accuracy_failed").unlink(missing_ok=True)
+    emu = runner(t) if accuracy else None
+    tests = emu is not None
+    opts = [o.replace("{src}", str(src)) for o in t["cmake"]]
+    cfg = ["cmake", "-S", str(src), "-B", str(bdir), *COMMON, *opts,
+           f"-DPFFFT_BUILD_TESTS={'ON' if tests else 'OFF'}"]
+    if t.get("emcmake"):
+        cfg = ["emcmake", *cfg]
+    p = run(cfg)
+    (out / "configure.log").write_text(p.stdout)
+    if p.returncode:
+        return "configure failed (configure.log)"
+    t0 = time.monotonic()
+    p = run(["cmake", "--build", str(bdir), "--target", "PFFFT", "PFDSP", "PFFASTCONV"]
+            + (["--target", "test_accuracy"] if tests else []))
+    elapsed = time.monotonic() - t0
+    (out / "build.log").write_text(p.stdout)
+    if p.returncode:
+        return "build failed (build.log)"
+    (out / "build_seconds").write_text(f"{elapsed:.1f}\n")
+    for lib in list(bdir.glob("*.a")) + list(bdir.glob("*.lib")):
+        shutil.copy2(lib, out / lib.name)
+    cc = bdir / "compile_commands.json"
+    if cc.exists():
+        shutil.copy2(cc, out / "compile_commands.json")
+    # the contraction of the compiler with the flags of each copy, probed
+    # while the build directory is there (the compilation database runs
+    # its commands in it)
+    try:
+        (out / "contraction").write_text(policy(bdir, work / "probe") + "\n")
+    except (codegen.Error, OSError) as e:
+        (out / "contraction").write_text(f"not probed ({e})\n")
+    if tests:
+        exe = next((p for p in (bdir / "tests").glob("test_accuracy*") if p.suffix in ("", ".exe", ".js")), None)
+        if exe is None:
+            return "no test_accuracy"
+        p = run([*emu, str(exe)])
+        (out / "accuracy.csv").write_text(p.stdout)
+        if p.returncode:
+            # the libraries are there: report still compares their code
+            (out / "accuracy_failed").write_text(f"test_accuracy failed (exit {p.returncode}, accuracy.csv)\n")
+    return ""
+
+
+def cmd_build(args) -> int:
+    out = Path(args.out).resolve()
+    repo = Path(args.repo).resolve()
+    src, work = Path(args.src).resolve(), Path(args.work).resolve()
+    names = targets_arg(args.targets)
+    explicit = args.targets not in ("", "all")  # a target asked for by name must be built
+    revs = dict(r.split("=", 1) for r in args.rev)
+    failed = 0
+    built = {}  # commit -> the name its trees were built under
+    for rname, rev in revs.items():
+        sha = None if rev == "." else run(["git", "rev-parse", "--verify", f"{rev}^{{commit}}"], cwd=repo).stdout.strip()
+        if sha and sha in built:
+            print(f"{rname}: {rev} is {built[sha]}'s commit: its trees are shared")
+            dst = out / rname
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(out / built[sha], dst)
+            continue
+        got = checkout(rev, src, repo)
+        (out / rname).mkdir(parents=True, exist_ok=True)
+        (out / rname / "commit").write_text(got + "\n")
+        if sha:
+            built[sha] = rname
+        for name in names:
+            t = TARGETS[name]
+            why = available(t)
+            if why:
+                print(f"{rname} {name}: {'not built' if explicit else 'skipped'} ({why})")
+                failed |= explicit
+                continue
+            res = build_target(name, t, src, work, out / rname / name, args.accuracy)
+            acc = out / rname / name / "accuracy_failed"
+            print(f"{rname} {name}: {res or 'built'}" + (f"; {acc.read_text().strip()}" if acc.exists() else ""),
+                  flush=True)
+            if res:
+                (out / rname / name / "failed").write_text(res + "\n")
+            failed |= bool(res) or acc.exists()
+    return failed
+
+
+def targets_arg(text: str) -> list:
+    names = [n for n in text.split(",") if n] if text and text != "all" else list(TARGETS)
+    bad = [n for n in names if n not in TARGETS]
+    if bad:
+        raise Error(f"unknown targets {', '.join(bad)}: {', '.join(TARGETS)}")
+    return names
+
+
+# ---- floating-point policy ----
+
+PROBE = """\
+float pf_probe_expression(float a, float b, float c) { return a * b + c; }
+float pf_probe_statements(float a, float b, float c) { float t = a * b; return t + c; }
+"""
+FUSED = re.compile(r"\b(v?fn?m(add|sub|la|ls|acc|sac)[\w.]*|xsn?m(add|sub)\w*|xvn?m(add|sub)\w*|v?fma[\w.]*|"
+                   r"f32x4\.relaxed_madd|vfnma\w*|vfms\w*)\b", re.I)
+
+
+def policy(tree: Path, obj_dir: Path) -> str:
+    """Whether the compiler fuses a multiply and an add within an expression
+    and across statements (e: and s:, fused or separate), with the flags of
+    each of pffft's copies in tree's compilation database: src/pffft.c (the
+    baseline, or the one copy) and each SIMD variant's sources
+    (src/variants/), those with the same flags together."""
+    db = tree / "compile_commands.json"
+    if not db.exists():
+        return "not probed (no compilation database)"
+    entries = json.loads(db.read_text())
+    # the library's objects (CMakeFiles/PFFFT.dir), not the tests' own
+    # builds of the same sources
+    chosen = [x for x in entries if re.search(r"[/\\]src[/\\](pffft\.c|variants[/\\]\w+\.c)$", x["file"])
+              and re.search(r"PFFFT\.dir[/\\]", x.get("output", "") or x.get("command", "")
+                            + " ".join(x.get("arguments", [])))]
+    if not chosen:
+        return "not probed (src/pffft.c not compiled)"
+    groups = {}  # flags -> [source stems]
+    for e in sorted(chosen, key=lambda x: (not x["file"].endswith("pffft.c"), x["file"])):
+        cmd = e.get("arguments") or shlex.split(e["command"], posix=os.name != "nt")
+        flags = tuple(a for a in cmd if e["file"] not in a and not a.startswith(("/Fo", "-Fo", "/Fd", "-Fd"))
+                      and not a.endswith((".o", ".obj", ".d")))
+        groups.setdefault(flags, (e, cmd, []))[2].append(Path(e["file"]).stem)
+    out = []
+    for k, (e, cmd, stems) in enumerate(groups.values()):
+        res = probe_one(e, cmd, obj_dir / str(k))
+        label = stems[0] if len(stems) == 1 else f"{stems[0]} (+{len(stems) - 1})"
+        out.append(f"{label}: {res}")
+    return "; ".join(out)
+
+
+def probe_one(e: dict, cmd: list, obj_dir: Path) -> str:
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    probe_c, probe_o = obj_dir / "probe.c", obj_dir / "probe.o"
+    probe_c.write_text(PROBE)
+    out, skip = [], 0
+    for a in cmd:
+        if skip:
+            skip -= 1
+            continue
+        if a in ("-o", "-MF", "-MT", "-MQ"):
+            skip = 1
+            if a == "-o":
+                out += ["-o", str(probe_o)]
+            continue
+        if a in ("-MD", "-MMD", "/showIncludes") or a.startswith(("/Fo", "-Fo", "/Fd", "-Fd")):
+            if a.startswith(("/Fo", "-Fo")):
+                out.append(f"/Fo{probe_o}")
+            continue
+        out.append(str(probe_c) if a == e["file"] or Path(a).name == Path(e["file"]).name else a)
+    p = run(out, cwd=e.get("directory"))
+    if p.returncode:
+        return f"not probed ({p.stdout.strip()[:120]})"
+    code = codegen.disassemble(probe_o, codegen.objdump_tool(), True)
+    res = []
+    for kind in ("expression", "statements"):
+        fn = next((v for k, v in code.items() if k.lstrip("_").startswith(f"pf_probe_{kind}")), None)
+        if fn is None:
+            return f"not probed (no pf_probe_{kind})"
+        res.append(f"{kind[0]}:{'fused' if any(FUSED.search(l) for l in fn) else 'separate'}")
+    return " ".join(res)
+
+
+# ---- bits ----
+
+KEY = ("engine", "prec", "xform", "n")
+SAME = ("simd", "checks", "hash_fwd", "hash_bwd", "hash_un")
+
+
+def read_cases(path: Path) -> dict:
+    """{(engine, prec, xform, n): row} of a CSV of test_accuracy (the rows
+    after its header line; the lines around them are its report)."""
+    lines = path.read_text().splitlines()
+    k = next((i for i, l in enumerate(lines) if l.startswith("engine,prec,xform,n,")), None)
+    if k is None:
+        raise Error(f"{path}: no CSV of test_accuracy")
+    rows = []
+    for l in lines[k + 1:]:
+        if l.count(",") != lines[k].count(","):
+            break
+        rows.append(l)
+    return {tuple(r[c] for c in KEY): r for r in csv.DictReader([lines[k]] + rows)}
+
+
+def compare_hashes(a: Path, b: Path) -> list:
+    """The differences of two CSVs of test_accuracy (empty: the same bits)."""
+    ca, cb = read_cases(a), read_cases(b)
+    out = []
+    if not ca or not cb:
+        out.append(f"no cases ({len(ca)} and {len(cb)})")
+    for k in sorted(set(ca) | set(cb)):
+        if k not in ca or k not in cb:
+            out.append(f"{' '.join(k)}: only in {'B' if k in cb else 'A'}")
+            continue
+        diff = [c for c in SAME if ca[k].get(c) != cb[k].get(c)]
+        if diff:
+            out.append(f"{' '.join(k)}: " + ", ".join(f"{c} {ca[k].get(c)} -> {cb[k].get(c)}" for c in diff))
+    return out
+
+
+def cmd_hashes(args) -> int:
+    d = compare_hashes(Path(args.a), Path(args.b))
+    for line in d:
+        print("FAIL " + line)
+    print(f"{len(read_cases(Path(args.a)))} cases: " + ("the same bits" if not d else f"{len(d)} differ"))
+    return 1 if d else 0
+
+
+# ---- report ----
+
+def cmd_report(args) -> int:
+    out = Path(args.out).resolve()
+    pairs = [p.split(":") for p in args.pairs.split(",")]
+    names = targets_arg(args.targets)
+    lines = ["# Codegen gate", ""]
+    for rname in sorted({r for p in pairs for r in p}):
+        c = out / rname / "commit"
+        lines.append(f"- {rname}: {c.read_text().strip() if c.exists() else 'not built'}")
+    lines += ["", "| target | level | pair | code | contraction | bits |", "|---|---|---|---|---|---|"]
+    hard, review, details = 0, 0, []
+    compared = 0  # libraries compared
+    commit = {r: ((out / r / "commit").read_text().strip() if (out / r / "commit").exists() else r)
+              for p in pairs for r in p}
+    seen, todo = {}, []
+    for a, b in pairs:
+        key = (commit[a], commit[b])
+        if key in seen:
+            lines.insert(2 + len(commit), f"- {a}→{b} is {seen[key]}: the same commits")
+        else:
+            seen[key] = f"{a}→{b}"
+            todo.append((a, b))
+    pairs = todo
+    for name in names:
+        t = TARGETS[name]
+        for a, b in pairs:
+            da, db = out / a / name, out / b / name
+            if not da.exists() or not db.exists():
+                continue
+            if (da / "failed").exists() or (db / "failed").exists():
+                why = ((da / "failed").read_text().strip() if (da / "failed").exists() else "") + " " + \
+                      ((db / "failed").read_text().strip() if (db / "failed").exists() else "")
+                lines.append(f"| {name} | {t['level']} | {a}→{b} | ❌ not built: {why.strip()} | | |")
+                hard = 1
+                continue
+            # code: every library both sides have
+            code_cells, text = [], []
+            libs = sorted({p.name for p in da.glob("*.a")} | {p.name for p in da.glob("*.lib")}
+                          | {p.name for p in db.glob("*.a")} | {p.name for p in db.glob("*.lib")})
+            if not libs:
+                code_cells.append("❌ no library")
+                hard = 1
+            for lib in libs:
+                if not (da / lib).exists() or not (db / lib).exists():
+                    code_cells.append(f"❌ {lib} only in {'B' if (db / lib).exists() else 'A'}")
+                    hard = 1
+                    continue
+                buf = io.StringIO()
+                try:
+                    rc = codegen.compare(da / lib, db / lib, level=t["level"], out=buf,
+                                         code_only=bool(t.get("code_only")),
+                                         objdump_args=t.get("objdump_args", ()))
+                except (codegen.Error, subprocess.CalledProcessError, OSError) as e:
+                    code_cells.append(f"❌ {lib}: {e}")
+                    hard = 1
+                    continue
+                res = buf.getvalue()
+                summary = res.strip().splitlines()[-1] if res.strip() else ""
+                compared += 1
+                n = codegen.SUMMARY.search(summary)
+                if n is None:
+                    code_cells.append(f"❌ {lib}: {summary}")
+                    hard = 1
+                    details.append(f"### {name} {a}→{b} {lib}\n\n```\n{res}```\n")
+                    continue
+                ident, lvl2, code, near, data, missing, local, objs = (int(x) for x in n.groups())
+                # other data, a global function or data object that one side
+                # lacks, nothing compared: fail; other code, other data only
+                # near a function's own, a local function or data object on
+                # one side: for review
+                bad = data or missing or objs or "FAIL no function compared" in res \
+                    or re.search(r"^FAIL object ", res, re.M)
+                if bad:
+                    hard = 1
+                elif rc:
+                    review = 1
+                if rc:
+                    details.append(f"### {name} {a}→{b} {lib}\n\n```\n{res}```\n")
+                cell = (f"{lib}: {ident} identical" + (f", {lvl2} level 2" if lvl2 else "")
+                        + (f", **{code} code**" if code else "")
+                        + (f", **{near} data nearby**" if near else "")
+                        + (f", **{local} local on one side**" if local else "")
+                        + (f", **{data} data**" if data else "")
+                        + (f", **{missing} on one side**" if missing else "")
+                        + (f", **{objs} data objects**" if objs else ""))
+                if "no function compared" in res:
+                    cell += ", **nothing compared**"
+                code_cells.append(("❌ " if bad else "⚠️ " if rc else "✅ ") + cell
+                                  + (" (code only)" if t.get("code_only") else ""))
+            # contraction
+            pa, pb = [(d / "contraction").read_text().strip() if (d / "contraction").exists() else "not probed"
+                      for d in (da, db)]
+            if pa == pb:
+                pol = pa
+            else:
+                pol = f"❌ {pa} → {pb}"
+                if not pa.startswith("not probed") and not pb.startswith("not probed"):
+                    hard = 1
+            # bits
+            ba, bb = da / "accuracy.csv", db / "accuracy.csv"
+            accfail = [f"{r}: {(d / 'accuracy_failed').read_text().strip()}" for r, d in ((a, da), (b, db))
+                       if (d / "accuracy_failed").exists()]
+            if accfail:
+                bits = "❌ " + "; ".join(accfail)
+                hard = 1
+            elif ba.exists() and bb.exists():
+                try:
+                    d = compare_hashes(ba, bb)
+                except Error as e:
+                    d = [str(e)]
+                bits = "✅ the same" if not d else f"❌ {len(d)} cases differ"
+                if d:
+                    hard = 1
+                    details.append(f"### {name} {a}→{b} bits\n\n```\n" + "\n".join(d[:50]) + "\n```\n")
+            else:
+                bits = "not run"
+            lines.append(f"| {name} | {t['level']} | {a}→{b} | {'<br>'.join(code_cells)} | {pol} | {bits} |")
+    if compared == 0:
+        lines.append("| | | | ❌ no library compared | | |")
+        hard = 1
+    lines += ["", "Level 1: identical code (Clang); level 2: the same loops and stack accesses (GCC). "
+              "Contraction: whether the compiler fuses a multiply and an add within one expression (e) and "
+              "across statements (s) with the flags of each copy. Other code, other data only near the "
+              "data a function loads (another order of functions, a constant changed elsewhere in its section) "
+              "and a local function or data object on one side are for review; other data (constants, tables, "
+              "alignment), a global function or data object on one side, a change of contraction or of result "
+              "bits fails.", ""]
+    report = "\n".join(lines + details)
+    (out / "report.md").write_text(report)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(report + "\n")
+    print(report)
+    return 1 if hard or (args.strict and review) else 0
+
+
+def cmd_targets(args) -> int:
+    for name, t in TARGETS.items():
+        why = available(t)
+        print(f"{name:20} level {t['level']}  {'code only  ' if t.get('code_only') else ''}"
+              f"{'(' + why + ')' if why else ''}")
+    return 0
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("targets")
+    b = sub.add_parser("build")
+    b.add_argument("out")
+    b.add_argument("--rev", action="append", required=True, metavar="NAME=REV")
+    b.add_argument("--targets", default="all")
+    b.add_argument("--accuracy", action="store_true")
+    b.add_argument("--repo", default=str(HERE.parent))
+    b.add_argument("--src", default=str(Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "pffft-gate-src"))
+    b.add_argument("--work", default=str(Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "pffft-gate-build"))
+    r = sub.add_parser("report")
+    r.add_argument("out")
+    r.add_argument("--pairs", default="ref:head,base:head")
+    r.add_argument("--targets", default="all")
+    r.add_argument("--strict", action="store_true", help="fail on level 1 and 2 differences too")
+    h = sub.add_parser("hashes")
+    h.add_argument("a")
+    h.add_argument("b")
+    args = ap.parse_args()
+    try:
+        sys.exit(dict(targets=cmd_targets, build=cmd_build, report=cmd_report, hashes=cmd_hashes)[args.cmd](args))
+    except (Error, codegen.Error, OSError, subprocess.CalledProcessError) as e:
+        print(f"codegen_gate.py: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()
