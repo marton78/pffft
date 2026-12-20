@@ -853,7 +853,7 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   return retErr;
 }
 
-/* small functions inside pffft.c that will detect (compiler) bugs with respect to simd instructions */
+/* small functions inside pffft.cpp that will detect (compiler) bugs with respect to simd instructions */
 void validate_pffft_simd();
 int  validate_pffft_simd_ex(FILE * DbgOut);
 

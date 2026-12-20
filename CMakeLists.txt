@@ -163,7 +163,7 @@ set( SIMD_FLOAT_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_float.h ${PFFFT_SOURCE_DIR}
 set( SIMD_DOUBLE_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx512_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_wasm_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_may_alias.h ${PFFFT_SOURCE_DIR}/src/simd/pf_fma_x86.h )
 
 if (PFFFT_USE_TYPE_FLOAT)
-  set( FLOAT_SOURCES src/pffft.c src/pffft_eight.c include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
+  set( FLOAT_SOURCES src/pffft.cpp src/pffft_eight.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.h)
   endif()
@@ -173,7 +173,7 @@ endif()
 
 
 if (PFFFT_USE_TYPE_DOUBLE)
-  set( DOUBLE_SOURCES src/pffft_double.c src/pffft_double_eight.c include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
+  set( DOUBLE_SOURCES src/pffft_double.cpp src/pffft_double_eight.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft_double.h)
   endif()
@@ -233,15 +233,15 @@ function(pffft_library_end target static_define)
 endfunction()
 
 # a build that dispatches at run time (cmake/simd_dispatch.cmake) compiles
-# pffft.c and pffft_double.c each followed by its precision's SIMD variants
+# pffft.cpp and pffft_double.cpp each followed by its precision's SIMD variants
 # (src/variants/), and pffft_dispatch.c last
 pffft_simd_dispatch_sources(PFFFT_DISPATCH_FRONT PFFFT_DISPATCH_BACK)
 # (CMake before 3.14 refuses REMOVE_ITEM on an empty list)
 if (PFFFT_DISPATCH_FRONT AND FLOAT_SOURCES)
-  list(REMOVE_ITEM FLOAT_SOURCES src/pffft.c)
+  list(REMOVE_ITEM FLOAT_SOURCES src/pffft.cpp)
 endif()
 if (PFFFT_DISPATCH_FRONT AND DOUBLE_SOURCES)
-  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.c)
+  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.cpp)
 endif()
 # the CPU feature detection: pf_cpu_features.h and the file per architecture
 # that it includes (listed for IDEs)
@@ -251,25 +251,25 @@ set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu
 # compiles, in the order of the sources, with PFFFT's own settings
 # (pffft_stage_objects() below): a library whose sources CMake knows to be
 # C++ would make every program that links it link the C++ runtime, though
-# the library needs none. Its kernels (every source but pffft_common.c and
-# pffft_dispatch.c) are C++ (cmake/kernel_cxx.cmake). Xcode compiles them in
-# PFFFT itself (PFFFT_STAGE, cmake/staged_objects.cmake).
+# the library needs none. Its kernels (the .cpp sources; pffft_common.c and
+# pffft_dispatch.c are C) are C++17 (cmake/kernel_cxx.cmake). Xcode compiles
+# them in PFFFT itself (PFFFT_STAGE, cmake/staged_objects.cmake).
 set(PFFFT_OBJECT_SOURCES ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK})
 set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
-list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.]c$")
-list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.]c$")
+list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.](c|cpp)$")
+list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.](c|cpp)$")
 pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
 add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pffft_priv_impl.h src/pffft_validate_simd_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)
   add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})
 endif()
-# the eight-lane copies (src/pffft_eight.c): pffft.c and pffft_double.c hand
+# the eight-lane copies (src/pffft_eight.cpp): pffft.cpp and pffft_double.cpp hand
 # them setups where the flags target their backend (PFFFT_EIGHT_TWIN); the
 # variants of a build that dispatches likewise (cmake/simd_dispatch.cmake).
-# They include pffft.c or pffft_double.c, which unity builds must not merge.
-set_property(SOURCE src/pffft.c src/pffft_double.c APPEND PROPERTY COMPILE_DEFINITIONS PFFFT_EIGHT_TWIN=1)
-set_source_files_properties(src/pffft_eight.c src/pffft_double_eight.c PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+# They include pffft.cpp or pffft_double.cpp, which unity builds must not merge.
+set_property(SOURCE src/pffft.cpp src/pffft_double.cpp APPEND PROPERTY COMPILE_DEFINITIONS PFFFT_EIGHT_TWIN=1)
+set_source_files_properties(src/pffft_eight.cpp src/pffft_double_eight.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 pffft_library_begin(PFFFT C)
 # pffft_common.c holds functions of both precisions (pffft_new_setup_tuned and
 # the SIMD variants): leave out the one not built
@@ -309,10 +309,10 @@ pffft_simd_dispatch_report()
 pffft_library_end(PFFFT PFFFT_STATIC_DEFINE
   PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
 if (PFFFT_STAGE)
-  pffft_kernel_cxx(PFFFT_objects ${PFFFT_OBJECT_SOURCES})
+  pffft_kernel_cxx(PFFFT_objects)
   pffft_stage_objects(PFFFT PFFFT_objects)
 else()
-  pffft_kernel_cxx(PFFFT ${PFFFT_OBJECT_SOURCES})
+  pffft_kernel_cxx(PFFFT)
   set_target_properties(PFFFT PROPERTIES LINKER_LANGUAGE C)
 endif()
 if (INSTALL_PFFFT)

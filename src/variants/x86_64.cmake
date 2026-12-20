@@ -11,8 +11,8 @@
 #               its functions pffft_<id>_... and pffftd_<id>_..., its name
 #               the backend's, then the id (AVX/x86_64_v3)
 #   precisions  f32, f64 or f32,f64: the precisions it has, each with its
-#               source src/variants/<id>_f32.c or <id>_f64.c (one line:
-#               #include "../pffft.c", or "../pffft_double.c"). A precision
+#               source src/variants/<id>_f32.cpp or <id>_f64.cpp (one line:
+#               #include "../pffft.cpp", or "../pffft_double.cpp"). A precision
 #               it lacks runs its other variants only.
 #   requires    the CPU features it needs, as the PF_X86_* bits of
 #               src/cpu_features/x86.h joined with |, psABI levels and single
@@ -30,14 +30,14 @@
 # What a line makes CMake do (cmake/simd_dispatch.cmake), unless the compiler
 # does not take the flags or its own flags enable <requires> already:
 #   compile its sources with the flags and -DPFFFT_VARIANT_ID=<id>, right
-#     after pffft.c or pffft_double.c;
+#     after pffft.cpp or pffft_double.cpp;
 #   define PFFFT_F32_VARIANT_<k>=<id> (PFFFT_F64_VARIANT_<k>; k: its place
 #     among the variants of the precision built) and
 #     PFFFT_REQUIRES_<id>=<requires> for every source of the library.
 # A build by hand does the same (README, "Building by hand").
 
 # x86_64_v4, double precision only: complex transforms with eight lanes of
-# 512 bits (x86_64_v4_f64_eight.c), the rest four-lane with AVX-512's 32
+# 512 bits (x86_64_v4_f64_eight.cpp), the rest four-lane with AVX-512's 32
 # registers. It requires AVX512-VBMI2 too, which its flags need not enable
 # (PF_X86_RUNTIME_ONLY): Intel from Ice Lake on and AMD from Zen 4 on have
 # it, not Skylake-SP and Cascade Lake, whose clock drops under 512-bit load.

@@ -1,7 +1,7 @@
 /* The setup functions return NULL, and free what they allocated, when an
    allocation fails. The library's sources are compiled into this program with
    malloc and free replaced, so that any one allocation can be made to fail:
-   the C ones here, pffft.c, which is C++, in test_alloc_fail_pffft.c. */
+   the C ones here, pffft.cpp, which is C++, in test_alloc_fail_pffft.cpp. */
 
 /* before the #defines below, which must rename only the library's calls */
 #include <stdio.h>
@@ -27,7 +27,7 @@ void test_free(void *p) {
 
 #define malloc test_malloc
 #define free test_free
-#define PFFFT_COMMON_NO_DOUBLE /* only pffft.c (test_alloc_fail_pffft.c) */
+#define PFFFT_COMMON_NO_DOUBLE /* only pffft.cpp (test_alloc_fail_pffft.cpp) */
 #include "pffft_common.c"
 #include "pffastconv.c"
 #undef malloc

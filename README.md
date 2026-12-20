@@ -212,7 +212,7 @@ they differ. Programs that use it need neither C++ nor its runtime:
 the headers are C, and the library links with a C compiler, also as a
 shared library or an installed CMake package:
 ```
-c++ -std=c++17 -fno-exceptions -fno-rtti -x c++ -c ...   # building pffft: the kernels
+c++ -std=c++17 -fno-exceptions -fno-rtti -c ...         # building pffft: the kernels
 cc  -std=c99 -c consumer.c                               # a program that uses it
 cc  consumer.o libpffft.a -lm -o consumer
 ```
@@ -418,8 +418,8 @@ and the AVX-512 registers); pffft checks once per process.
   compiler warns where they do not. The flags must enable every feature
   named but AVX512-VBMI2 (`PF_X86_RUNTIME_ONLY`), which tells CPU
   generations apart. A variant with a new id needs a source
-  per precision, `src/variants/<id>_f32.c` or `<id>_f64.c`, one line each
-  (`#include "../pffft.c"`, `#include "../pffft_double.c"`).
+  per precision, `src/variants/<id>_f32.cpp` or `<id>_f64.cpp`, one line each
+  (`#include "../pffft.cpp"`, `#include "../pffft_double.cpp"`).
 
   The baseline is variant 1, the others of its precision follow in the order of the table:
   the last one the CPU runs is the default, and its number is k below. `cmake`
@@ -431,9 +431,9 @@ and the AVX-512 registers); pffft checks once per process.
   the baseline's flags, such as `-mgfni`, bring the extra feature). Each variant runs the kernels of
   the backend its flags select (SSE for float; SSE2 or AVX for double): a
   higher level changes the code the compiler makes of them, not the vector
-  width. Besides, a variant with a source `src/variants/<id>_f32_eight.c` or
-  `<id>_f64_eight.c` (one line: `#include "../pffft_eight.c"`, or
-  `"../pffft_double_eight.c"`) has a second copy for complex transforms, with
+  width. Besides, a variant with a source `src/variants/<id>_f32_eight.cpp` or
+  `<id>_f64_eight.cpp` (one line: `#include "../pffft_eight.cpp"`, or
+  `"../pffft_double_eight.cpp"`) has a second copy for complex transforms, with
   eight lanes, where its flags enable AVX2 and FMA (float) or AVX-512
   (double). A variant's name is its backend's, then its id (`AVX/x86_64_v3`);
   the baseline's is the backend's (`SSE2`).
@@ -474,20 +474,20 @@ and the AVX-512 registers); pffft checks once per process.
 
   ```
   CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3 -DPFFFT_EIGHT_TWIN"
-  CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops -x c++"  # Clang; GCC: -ffp-contract=off
+  CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops"  # Clang; GCC: -ffp-contract=off
   cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c
-  c++ $CXXF -c src/pffft.c src/pffft_double.c src/pffft_eight.c src/pffft_double_eight.c
-  c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.c src/variants/x86_64_v3_f64.c src/variants/x86_64_v3_f32_eight.c
+  c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp src/pffft_eight.cpp src/pffft_double_eight.cpp
+  c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp src/variants/x86_64_v3_f32_eight.cpp
   ar rcs libpffft.a *.o
   ```
 
   Eight lanes need `PFFFT_EIGHT_TWIN` and the eight-lane sources:
-  `src/pffft_eight.c` and `src/pffft_double_eight.c`, and the variants'
-  `_eight.c` sources with their flags; a source whose flags do not enable
+  `src/pffft_eight.cpp` and `src/pffft_double_eight.cpp`, and the variants'
+  `_eight.cpp` sources with their flags; a source whose flags do not enable
   eight lanes compiles to nothing. A build without `PFFFT_EIGHT_TWIN` runs
   four lanes, as before. The same holds for a build that does not dispatch
-  (`c++ -O3 -march=native -DPFFFT_EIGHT_TWIN ... -c src/pffft.c
-  src/pffft_eight.c ...`, with the C++ flags above).
+  (`c++ -O3 -march=native -DPFFFT_EIGHT_TWIN ... -c src/pffft.cpp
+  src/pffft_eight.cpp ...`, with the C++ flags above).
 
   With clang-cl: `/std:c++17 /GR- /EHs-c- /TP` for the kernels (not
   `-fno-finite-loops`), `/D_USE_MATH_DEFINES` too, and `/arch:AVX2` for the sources of

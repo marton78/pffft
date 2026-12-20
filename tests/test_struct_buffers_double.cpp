@@ -1,7 +1,7 @@
-/* test_struct_buffers.c for double precision */
+/* test_struct_buffers.cpp for double precision */
 
 #ifdef TEST_STRUCT_BUFFERS_UNITY
-#  include "pffft_double.c"
+#  include "pffft_double.cpp"
 #else
 #  include "pffft_double.h"
 #endif

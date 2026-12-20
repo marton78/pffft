@@ -30,7 +30,7 @@ report compares, for each pair A:B and each target:
            other code, other data only near a function's own, and a local
            function or data object on one side are for review;
   policy   whether the compiler, with the flags of each of pffft's copies
-           (src/pffft.c, each SIMD variant), fuses a multiply and an add
+           (src/pffft.cpp, each SIMD variant), fuses a multiply and an add
            within one expression and across statements (probed by build, in
            OUT/NAME/TARGET/contraction): a change fails;
   bits     with accuracy.csv on both sides, the hashes of every case of
@@ -350,7 +350,7 @@ def policy(tree: Path, obj_dir: Path) -> str:
               and re.search(r"PFFFT(_objects)?\.dir[/\\]", x.get("output", "") or x.get("command", "")
                             + " ".join(x.get("arguments", [])))]
     if not chosen:
-        return "not probed (src/pffft.c not compiled)"
+        return "not probed (src/pffft.cpp not compiled)"
     groups = {}  # flags -> [source stems]
     for e in sorted(chosen, key=lambda x: (not re.search(r"[/\\]pffft\.(c|cpp)$", x["file"]), x["file"])):
         cmd = e.get("arguments") or shlex.split(e["command"], posix=os.name != "nt")

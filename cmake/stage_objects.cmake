@@ -1,10 +1,10 @@
 # cmake -DOBJECTS=<objects> -DSTAGED=<staged objects> -P stage_objects.cmake
 #
 # Copies each object of an object library (OBJECTS, as CMake names them:
-# pffft.c.o, pffft.obj, ...) to its staged object (STAGED, named after its
-# source: .../pffft.c.o), for staged_objects.cmake. An object goes to the
-# staged object of its source's name without extension: pffft.c.o and
-# pffft.obj both to pffft.c.o. Every staged object is written, so that the
+# pffft.cpp.o, pffft.obj, ...) to its staged object (STAGED, named after its
+# source: .../pffft.cpp.o), for staged_objects.cmake. An object goes to the
+# staged object of its source's name without extension: pffft.cpp.o and
+# pffft.obj both to pffft.cpp.o. Every staged object is written, so that the
 # library's archive is newer than each.
 
 # Objects named after their sources (FULL, the default intermediate-directory
@@ -15,7 +15,7 @@ list(LENGTH OBJECTS _n_objects)
 set(_by_name ON)
 set(_pairs "")
 foreach (_out IN LISTS STAGED)
-    get_filename_component(_name "${_out}" NAME)   # pffft.c.o
+    get_filename_component(_name "${_out}" NAME)   # pffft.cpp.o
     string(REGEX REPLACE "[.][^.]*[.][^.]*$" "" _stem "${_name}")   # pffft
     set(_found "")
     foreach (_obj IN LISTS OBJECTS)

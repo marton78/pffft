@@ -176,7 +176,7 @@ extern "C" {
   PFFASTCONV_EXPORT void *pffastconv_malloc(size_t nb_bytes);
   PFFASTCONV_EXPORT void pffastconv_free(void *);
 
-  /* return 4 or 1 wether support SSE/Altivec instructions was enabled when building pffft.c */
+  /* return 4 or 1 wether support SSE/Altivec instructions was enabled when building pffft.cpp */
   PFFASTCONV_EXPORT int pffastconv_simd_size();
 
 

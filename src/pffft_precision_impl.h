@@ -54,12 +54,12 @@
    order to take advantage of SIMD instructions of modern CPUs.
 */
 
-/* The body of pffft.c and pffft_double.c, the copies f32 and f64 of pffft
+/* The body of pffft.cpp and pffft_double.cpp, the copies f32 and f64 of pffft
    (docs/code-layout.md): the compiler macros, the SIMD macros of the
    precision, the names of the copy's functions, then the implementation,
    pffft_priv_impl.h. Each of the two files includes it once, after
    defining
-     PFFFT_PRECISION_DOUBLE  (pffft_double.c only) the copy is double
+     PFFFT_PRECISION_DOUBLE  (pffft_double.cpp only) the copy is double
      PFFFT_NAME_STEM         the prefix of its functions: pffft_, pffftd_
      SETUP_STRUCT, PFFFT_VARIANT_TABLE_T, FUNC_ALIGNED_MALLOC and
      FUNC_ALIGNED_FREE, and in a build without runtime dispatch
@@ -178,8 +178,8 @@
 /* the names of this copy's functions (pffft_names.h) */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
-   src/variants/<id>_f32.c (_f64.c), compiled with PFFFT_VARIANT_ID=<id>,
-   includes pffft.c (pffft_double.c); without PFFFT_VARIANT_ID, that file is
+   src/variants/<id>_f32.cpp (_f64.cpp), compiled with PFFFT_VARIANT_ID=<id>,
+   includes pffft.cpp (pffft_double.cpp); without PFFFT_VARIANT_ID, that file is
    the baseline */
 #  include "pffft_dispatch.h"
 #  ifdef PFFFT_VARIANT_ID
@@ -196,8 +196,8 @@
 #  endif
 #  define PFFFT_COPY_PREFIX PFFFT_NAME_STEM
 #endif
-/* The eight-lane copy (pffft_eight.c, pffft_double_eight.c and
-   src/variants/<id>_<prec>_eight.c, compiled with PFFFT_EIGHT_LANES and the
+/* The eight-lane copy (pffft_eight.cpp, pffft_double_eight.cpp and
+   src/variants/<id>_<prec>_eight.cpp, compiled with PFFFT_EIGHT_LANES and the
    flags of the copy it belongs to): the same code with eight lanes per
    vector (simd/pf_avx_float.h, simd/pf_avx512_double.h), for the complex
    transforms that its four-lane copy hands it (new_setup). Its functions

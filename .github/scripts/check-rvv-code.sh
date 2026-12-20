@@ -5,7 +5,7 @@
 #
 # usage: check-rvv-code.sh <libpffft.a> <some|none> [<some|none>]
 #   the second expectation, if given, is that of the objects of the SIMD
-#   variants (src/variants/*.c) of a build that dispatches at run time; the
+#   variants (src/variants/*.cpp) of a build that dispatches at run time; the
 #   first is then that of every other object
 # environment:
 #   OBJDUMP  an objdump for riscv64, default riscv64-linux-gnu-objdump
@@ -43,8 +43,8 @@ echo "$counts"
 variants=0
 while read -r obj n; do
   case $obj in
-    # the variants' sources are src/variants/<id>_f32.c and <id>_f64.c
-    *_f32.c.o | *_f64.c.o) check "$obj" "$n" "$expect_variants"; variants=$((variants + 1)) ;;
+    # the variants' sources are src/variants/<id>_f32.cpp and <id>_f64.cpp
+    *_f32.cpp.o | *_f64.cpp.o) check "$obj" "$n" "$expect_variants"; variants=$((variants + 1)) ;;
     *) check "$obj" "$n" "$expect" ;;
   esac
 done <<< "$counts"

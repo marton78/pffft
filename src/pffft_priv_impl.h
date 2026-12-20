@@ -4508,7 +4508,7 @@ PF_LOCAL_TYPES_END
 #define PF_CSETUP_OF(h) ((const pf_setup *)(h))
 
 #ifdef PF_TWIN
-/* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.c), with
+/* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.cpp), with
    eight lanes per vector, takes the complex transforms that new_setup hands
    it; the functions of this copy then call its functions for its setups
    (PF_TO_TWIN). Only pointers and scalars pass between the two, whose v4sf

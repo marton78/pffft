@@ -13,7 +13,7 @@
 #       settings, and a custom command stages its objects
 #
 # The staged objects take the names that CMake's Makefile and Ninja
-# generators give the objects (pffft.c.o, pffft.c.obj), in the order of the
+# generators give the objects (pffft.cpp.o, pffft.cpp.obj), in the order of the
 # sources: the library holds the same members in the same order as it
 # would have compiled them itself. A generator for several configurations
 # (Visual Studio, Ninja Multi-Config) stages each configuration's objects to
