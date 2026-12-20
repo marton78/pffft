@@ -301,13 +301,29 @@ the X-macro lists still build the one variant's table
   `7400` and `e600` (32-bit), and `power5+` (no AltiVec), `970` and `power7`
   (64-bit; tests on `power7` only), and a `TARGET_C_ARCH=7400` build's tests
   on `7400`.
-- **No weak or COMDAT symbols in pfdsp's variant objects** (x86-64-v3, NEON;
-  `check_pfdsp_variant_comdat`): an inline function of C++ or of a header
+- **No weak or COMDAT symbols in the variant objects** of pfdsp (x86-64-v3,
+  NEON; `check_pfdsp_variant_comdat`) and of pffft with its eight-lane copies
+  (`check_variant_comdat_pffft`, `tests/link/`), and no name that another
+  object defines too (`tests/check_variant_comdat.cmake`): an inline function
+  of C++ or of a header
   that the compiler leaves out of line is such a symbol; compiled with AVX2
   (NEON) in the variant, the linker may keep that copy for the baseline's
   callers too, which then fault on a CPU without it. The check reads the static
   library's symbols (nm, objdump) and is registered only in static,
   optimised dispatch builds without LTO or ASan, so a Debug build has none.
+- **No C++ runtime in libpffft and libpffastconv** (`check_runtime_refs`):
+  a C program links them with a C compiler and linker alone, so every symbol
+  they use is on the C runtime's allowlist of the platform
+  (`tests/check_runtime_refs.cmake`), none is of the C++ runtime, and no
+  object has a global constructor. In a GCC build with link-time
+  optimisation, `check_lto_odr_pffft` links the library's objects with
+  `-Werror=odr -Werror=lto-type-mismatch` in both orders. Each of these
+  checks has a fixture in `tests/link/` that it must fail on.
+  The codegen gate's `consumers` job builds C programs against the
+  installed and the in-tree libraries, and with the C compiler alone
+  (`tests/consumer/check_consumers.cmake`, `benchmarks/README.md`); a
+  function exported by the headers must be referenced in
+  `tests/consumer/consumer.c`.
 - **Code shared by the copies:** `pffft_common.c` calls only hidden functions
   (on ELF a call to an exported one adds a PLT entry, which moves all the
   code), and between copies only pointers and scalars pass.

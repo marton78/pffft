@@ -430,7 +430,7 @@ if (TARGET PFDSP)
 
   # the objects of pfdsp's variant (x86-64-v3, NEON) in a build that
   # dispatches at run time:
-  # no weak or COMDAT definition (check_pfdsp_variant_comdat.cmake), in the
+  # no weak or COMDAT definition (check_variant_comdat.cmake), in the
   # static library; optimised builds only (unoptimised code may keep inline
   # functions out of line, which is expected there), not with link-time
   # optimisation (the objects hold no machine code then), and not with the
@@ -468,11 +468,14 @@ if (TARGET PFDSP)
     add_test(NAME check_pfdsp_variant_comdat ${_pfdsp_configs}
       COMMAND ${CMAKE_COMMAND} "-DTOOL=${_pfdsp_tool}" -DFORMAT=${_pfdsp_format} "-DLIB=$<TARGET_FILE:PFDSP>"
               "-DMEMBERS=${_pfdsp_members}" "-DPREFIX=${PFDSP_DISPATCH_PREFIX}"
-              -P "${CMAKE_CURRENT_SOURCE_DIR}/check_pfdsp_variant_comdat.cmake"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/check_variant_comdat.cmake"
     )
     set_tests_properties(check_pfdsp_variant_comdat PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
   endif()
 endif()
+
+# the link checks of the C libraries, with their fixtures (link/CMakeLists.txt)
+add_subdirectory(link)
 
 if (PFFFT_BUILD_BENCHMARKS)
   # Smoke tests of the FFT benchmark: every engine that is built in checks its
