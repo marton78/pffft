@@ -5,9 +5,14 @@
 # are C) as C++17, with the flags that keep the code of the C sources they
 # were:
 #   - no exceptions and no RTTI: the library links no C++ runtime;
-#   - GCC: no floating-point contraction (-ffp-contract=off), as in C,
-#     where -std=c99 turns it off; C++ turns it on. Not for RISC-V, where
-#     CMakeLists.txt asks for -ffp-contract=fast;
+#   - GCC: floating-point contraction within one expression only
+#     (-ffp-contract=on), what Clang and clang-cl do by default: GCC's C++
+#     default contracts across statements too (fast), which lets an inlined
+#     copy of a function round otherwise than another, and the transform in
+#     place then gives other bits than out of place. GCC 14 and later fuse
+#     a*b+c written in one expression, so its bits are Clang's; earlier GCC
+#     takes on as off. Not for RISC-V, where CMakeLists.txt asks for
+#     -ffp-contract=fast;
 #   - Clang, but not clang-cl: -fno-finite-loops, since C++ lets the
 #     compiler assume that loops end and C99 does not (clang-cl assumes it
 #     in C too);
@@ -88,7 +93,7 @@ function(pffft_kernel_cxx_flags target)
     list(APPEND _opts -fno-exceptions -fno-rtti)
   endif()
   if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
-    list(APPEND _opts -ffp-contract=off)
+    list(APPEND _opts -ffp-contract=on)
   endif()
   if (CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     check_cxx_compiler_flag(-fno-finite-loops PFFFT_CXX_HAS_NO_FINITE_LOOPS)

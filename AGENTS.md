@@ -93,9 +93,10 @@ runners for most changes. Which check a change needs:
   Mac, SSE/AVX/FMA on the same Mac under Rosetta (configure with
   `-DCMAKE_OSX_ARCHITECTURES=x86_64` and run with `ROSETTA_ADVERTISE_AVX=1`;
   accuracy needs no timing). Add one gcc run (an x86 or Arm Linux runner),
-  as gcc's code differs most from clang's (pffft builds with -std=c99, where
-  gcc does not contract `a*b+c`, but for RISC-V, where CMake sets
-  -ffp-contract=fast; clang and clang-cl fuse within one expression). On
+  as gcc's code differs most from clang's (pffft's kernels are built with
+  -ffp-contract=on, where gcc 14 and later fuse `a*b+c` within one
+  expression as clang and clang-cl do, and earlier gcc does not fuse; for
+  RISC-V, CMake sets -ffp-contract=fast). On
   Windows the tools build with clang-cl (`-T ClangCL`): pffft is not built
   with MSVC (cl.exe).
   The phones run the same NEON code with the same compiler: not needed.
