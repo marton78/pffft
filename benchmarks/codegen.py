@@ -1054,6 +1054,11 @@ ALIASED_B = ("__attribute__((noinline)) float k_ln_ps(float x) { return x * 3.0f
              "float k_ps(float x) __attribute__((alias(\"k_ln_ps\")));\n"
              "float f(float x) { return k_ps(x) * k_ln_ps(x + 1.0f); }\n")
 NAMES = {
+    # clang-cl's names of instances (with llvm-undname, or without)
+    "??$passf4@$0A@@?$cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<0>",
+    "??$passf4@$07@?$cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<8>",
+    "??$passf4@$0BF@@?$cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<21>",
+    "??$passf4@$0?0@?$cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<-1>",
     "passf4_ps.constprop.0": "passf4_ps",
     "split_top_ps.part.0.isra.0": "split_top_ps",
     "radf4_ps.cold": "radf4_ps.cold",
