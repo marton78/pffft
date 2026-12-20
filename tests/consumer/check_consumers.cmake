@@ -13,7 +13,8 @@
 #     (Ninja and Makefile generators tell it);
 #  4. the consumer compiled and linked with the C compiler alone:
 #       cc -std=c99 -c consumer.c && cc consumer.o libpffastconv.a libpffft.a -lm
-#     (clang-cl: the same with its own options), and runs;
+#     (clang-cl: the same with its own options and the libraries' C
+#     runtime), and runs;
 #  5. consumer.c references every function that the installed headers
 #     export.
 #
@@ -305,9 +306,18 @@ set(pdir "${WORK}/plain")
 file(MAKE_DIRECTORY "${pdir}")
 if (cl_like)
   string(REPLACE "-D" "/D" defs "${defs}")
-  step(plain-compile "${cc}" /nologo /std:c11 /c "${HERE}/consumer.c" "/I${prefix}/include" ${defs} "/Fo${pdir}/consumer.obj")
+  # the C runtime of the libraries, CMake's default (the DLL, its debug
+  # build in Debug): clang-cl alone would take the static one, which lacks
+  # the imports of a Debug build (__imp__wassert)
+  if (CONFIG STREQUAL "Debug")
+    set(crt /MDd)
+  else()
+    set(crt /MD)
+  endif()
+  step(plain-compile "${cc}" /nologo /std:c11 ${crt} /c "${HERE}/consumer.c" "/I${prefix}/include" ${defs}
+       "/Fo${pdir}/consumer.obj")
   if (step_ok)
-    step(plain-link "${cc}" /nologo "${pdir}/consumer.obj" "${libdir}/pffastconv.lib" "${libdir}/pffft.lib"
+    step(plain-link "${cc}" /nologo ${crt} "${pdir}/consumer.obj" "${libdir}/pffastconv.lib" "${libdir}/pffft.lib"
          "/Fe${pdir}/consumer.exe")
   endif()
   set(plain_exe "${pdir}/consumer.exe")

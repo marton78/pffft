@@ -63,6 +63,9 @@ set(allow_windows "_aligned_(malloc|free)" "IsProcessorFeaturePresent" "GetSyste
   "__stdio_common_[a-z]+" "_errno" "_(v)?s?n?printf(_s)?" "__report_rangecheckfailure" "_tls_index"
   "Interlocked[A-Za-z]+" "__C_specific_handler" "__cpu_model" "__cpu_indicator_init" "__mingw_[a-z_]+"
   "_?_?ms_[a-z_]+" "__imp__[A-Za-z_]+" "___chkstk_ms" "__security_init_cookie"
+  # the registry (advapi32): the cores of Windows on Arm, for the tuning
+  # (pffft_common.c)
+  "RegGetValueA"
   # the debug runtime's checks (/RTC1, /MDd)
   "_?_RTC_[A-Za-z_]+" "_CrtDbgReportW?" "_CrtSetCheckCount"
   # MinGW's and clang-cl's helpers for 64-bit arithmetic on 32-bit x86
