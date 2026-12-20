@@ -706,13 +706,21 @@ def objects(path: Path, tmp: Path) -> dict:
         ar = os.environ.get("AR") or shutil.which("llvm-ar") or shutil.which("ar")
         if ar is None:
             raise Error("no ar (set AR)")
-        names = subprocess.run([ar, "t", str(path.resolve())], capture_output=True, text=True, check=True).stdout.split()
-        names = [n for n in names if not n.startswith("__.SYMDEF")]
-        dup = {n for n in names if names.count(n) > 1}
+        lib = str(path.resolve())
+        names = subprocess.run([ar, "t", lib], capture_output=True, text=True, check=True).stdout.splitlines()
+        names = [n.strip() for n in names if n.strip() and not n.startswith("__.SYMDEF")]
+        # each member by its name, to a file of its base name: Microsoft's
+        # librarian keeps the path of each object
+        # (CMakeFiles\PFFFT.dir\src\pffft.c.obj)
+        base = [re.split(r"[\\/]", n)[-1] for n in names]
+        dup = {b for b in base if base.count(b) > 1}
         if dup:
             raise Error(f"{path}: members of the same name: {', '.join(sorted(dup))}")
-        subprocess.run([ar, "x", str(path.resolve())], cwd=out, check=True)
-        found = [out / n for n in names]
+        found = []
+        for n, b in zip(names, base):
+            data = subprocess.run([ar, "p", lib, n], capture_output=True, check=True).stdout
+            (out / b).write_bytes(data)
+            found.append(out / b)
     else:
         raise Error(f"{path}: no such library or directory")
     res = {}

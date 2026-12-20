@@ -131,11 +131,17 @@ jobs:
     - uses: ilammy/msvc-dev-cmd@v1
       with:
         arch: x64
-    - name: Visual Studio's LLVM on the path (clang-cl, llvm-objdump, llvm-ar)
+    - name: Visual Studio's LLVM on the path, before the runner's own
       run: |
-        llvm="$(dirname "$(which clang-cl)")"
-        echo "$llvm" >> "$GITHUB_PATH"
-        "$llvm/llvm-objdump" --version | head -2
+        # Visual Studio's C++ library takes only its own Clang (-T ClangCL
+        # in c-cpp.yml), which the runner's LLVM (C:\Program Files\LLVM,
+        # first on the path) may be older than; llvm-objdump and llvm-ar
+        # come from whichever has them
+        vc="$(cygpath -u "$VCINSTALLDIR")"
+        llvm="${vc%/}/Tools/Llvm/x64/bin"
+        test -x "$llvm/clang-cl.exe"
+        cygpath -w "$llvm" >> "$GITHUB_PATH"
+        "$llvm/clang-cl.exe" --version | head -1
     - name: self-test
       run: python benchmarks/codegen.py selftest --cc "clang --target=x86_64-pc-windows-msvc"
     - name: build and compare
