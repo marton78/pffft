@@ -16,7 +16,7 @@
  * may use every instruction that implies. A variant the CPU lacks is left
  * as nullptr: running it would end in an illegal instruction. */
 
-#if defined(CONV_ARCH_GCC_AMD64) || defined(CONV_ARCH_MSVC_AMD64)
+#if defined(CONV_ARCH_GCC_AMD64)
 #  if defined(_MSC_VER)
 #    include <intrin.h>
 #    include <immintrin.h>
@@ -100,7 +100,7 @@ ptr_to_conv_f_ptrs * get_all_conv_arch_ptrs(int * p_num_arch)
     if (!all_arches)
     {
         n_arch = N_DEFAULT_ARCHES;
-#if defined(CONV_ARCH_GCC_AMD64) || defined(CONV_ARCH_MSVC_AMD64)
+#if defined(CONV_ARCH_GCC_AMD64)
         static const conv_f_ptrs *conv_arch_ptrs[N_DEFAULT_ARCHES+1] = {0};
         DPRINT("CONV_ARCH_*_AMD64: avx2\n");
         conv_arch_ptrs[n_arch++] = x86_has_avx2_fma() ? CONV_FN_ARCH(conv_ptrs, avx2)() : nullptr;

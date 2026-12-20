@@ -47,11 +47,7 @@ PFFFT_TABLE_HIDDEN unsigned pffft_priv_cpu_features(void);
       (defined(PFFFT_F64_VARIANT_2) && !PFFFT_COVERED(PFFFT_F64_VARIANT_2)) || \
       (defined(PFFFT_F64_VARIANT_3) && !PFFFT_COVERED(PFFFT_F64_VARIANT_3)) || \
       (defined(PFFFT_F64_VARIANT_4) && !PFFFT_COVERED(PFFFT_F64_VARIANT_4)))
-#  if defined(_MSC_VER) && !defined(__clang__) /* cl has no #warning */
-#    pragma message("warning: runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_F32_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/")
-#  else
-#    warning "runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_F32_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/"
-#  endif
+#  warning "runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_F32_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/"
 #endif
 
 #ifndef PFFFT_COMMON_NO_FLOAT

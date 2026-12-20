@@ -88,17 +88,6 @@ static int pfdsp_best(void) {
   }
   return k;
 }
-#  elif defined(_MSC_VER)
-#    include <intrin.h>
-static volatile long pfdsp_best_k; /* 0: not found yet */
-static int pfdsp_best(void) {
-  long k = pfdsp_best_k; /* an aligned long is read whole: no lock on every call */
-  if (!k) {
-    k = pfdsp_detect();
-    _InterlockedExchange(&pfdsp_best_k, k);
-  }
-  return (int)k;
-}
 #  else
 static int pfdsp_best(void) { return pfdsp_detect(); }
 #  endif
@@ -121,9 +110,9 @@ const char *pfdsp_default_variant(void) { return pfdsp_variants[pfdsp_best() - 1
 #include "simd/pf_fma_x86.h" /* PFFFT_X86_HAVE_FMA */
 
 /* x86-64-v3 has more than AVX2 and FMA (BMI1, BMI2, LZCNT, MOVBE, F16C),
-   but those two are what the compiler can use in this code. MSVC (cl)
-   defines no __FMA__: /arch:AVX2 includes FMA there (pf_fma_x86.h). ARM64EC
-   defines _M_X64, but is Arm code. */
+   but those two are what the compiler can use in this code
+   (PFFFT_X86_HAVE_FMA: pf_fma_x86.h). ARM64EC defines _M_X64, but is Arm
+   code. */
 #if defined(PFFFT_SIMD_DISABLE)
 #  define PFDSP_BUILD_NAME "scalar"
 #elif !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
@@ -135,8 +124,7 @@ const char *pfdsp_default_variant(void) { return pfdsp_variants[pfdsp_best() - 1
 #elif defined(__i386__) || defined(_M_IX86)
 #  define PFDSP_BUILD_NAME "x86"
 /* the SIMD backends of the mixers (simd/pf_float.h), on the conditions of
-   their headers. MSVC (cl) for ARM64EC defines neither __ARM_NEON nor
-   _M_ARM64: the mixers take the four-lane scalar code there. */
+   their headers */
 #elif defined(__ARM_NEON) || defined(_M_ARM64)
 #  define PFDSP_BUILD_NAME "NEON"
 #elif (defined(__ppc__) || defined(__ppc64__) || defined(__powerpc__) || defined(__powerpc64__)) && \

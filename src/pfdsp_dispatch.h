@@ -118,7 +118,7 @@ const struct pfdsp_variant *pfdsp_dispatch_variant(void) PFDSP_HIDDEN;
 #    define PFDSP_DISPATCH_LOAD(p) __atomic_load_n(&(p), __ATOMIC_RELAXED)
 #    define PFDSP_DISPATCH_STORE(p, v) __atomic_store_n(&(p), (v), __ATOMIC_RELAXED)
 #    define PFDSP_DISPATCH_PTR(T) const T *
-#  else /* MSVC: an aligned pointer is read and written whole */
+#  else /* other compilers: an aligned pointer is read and written whole */
 #    define PFDSP_DISPATCH_LOAD(p) (p)
 #    define PFDSP_DISPATCH_STORE(p, v) ((p) = (v))
 #    define PFDSP_DISPATCH_PTR(T) const T *volatile

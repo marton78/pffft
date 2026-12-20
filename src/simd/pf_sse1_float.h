@@ -109,7 +109,7 @@ typedef union v4sf_union {
     complex numbers to the order INTERLEAVE2(re, im) gives [lo | hi];
   - YPREFETCHW(p), a prefetch of the cache line at p for writing, and
     Y_L1_WAY_BYTES, the bytes of one way of the L1 data cache of the cores
-    whose 256-bit stores need it (see passf8_loop_ps); not with MSVC.
+    whose 256-bit stores need it (see passf8_loop_ps).
 */
 #if defined(PFFFT_X86_HAVE_FMA) && defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && \
     (defined(__x86_64__) || defined(_M_X64))
@@ -138,17 +138,10 @@ typedef __m256i v8si;
 #  define YIL(v, idx) _mm256_permutevar8x32_ps(v, idx)
 /* PREFETCHW (a no-op on cores without it), as an instruction of its own:
    gcc and clang make __builtin_prefetch(p, 1) a read prefetch unless the
-   target has PRFCHW, which x86-64-v3 does not include. Not with MSVC: built
-   with it, the radix-8 [re | im] pass with a prefetching copy of its loop
-   was slower even where the prefetches did not run (on an EPYC 9V45 with
-   x86-64-v3, complex N = 160 by 8 to 14%, N = 65536 to 2^20 by 1.3 to
-   2.7%), more than they gained at the aliased strides on Zen 4 (0.1 to
-   2.2% on an EPYC 9V74). */
-#  if !defined(_MSC_VER) || defined(__clang__)
-#    define YPREFETCHW(p) __asm__ __volatile__("prefetchw %0" : : "m"(*(const char *)(p)))
+   target has PRFCHW, which x86-64-v3 does not include. */
+#  define YPREFETCHW(p) __asm__ __volatile__("prefetchw %0" : : "m"(*(const char *)(p)))
 /* 32 KiB, 8 ways: AMD Zen 3 and Zen 4, Intel Skylake */
-#    define Y_L1_WAY_BYTES 4096
-#  endif
+#  define Y_L1_WAY_BYTES 4096
 #endif
 
 #endif

@@ -330,22 +330,6 @@ static void cpu_get(cpu_info *c) {
     __atomic_store_n(&g_cpu_state, 2, __ATOMIC_RELEASE);
   }
 }
-#elif defined(_MSC_VER)
-#  include <intrin.h>
-static cpu_info g_cpu;
-static volatile long g_cpu_state;
-static void cpu_get(cpu_info *c) {
-  if (_InterlockedCompareExchange(&g_cpu_state, 2, 2) == 2) {
-    *c = g_cpu;
-    return;
-  }
-  memset(c, 0, sizeof *c);
-  cpu_find(c);
-  if (_InterlockedCompareExchange(&g_cpu_state, 1, 0) == 0) {
-    g_cpu = *c;
-    _InterlockedExchange(&g_cpu_state, 2);
-  }
-}
 #else
 static void cpu_get(cpu_info *c) {
   memset(c, 0, sizeof *c);

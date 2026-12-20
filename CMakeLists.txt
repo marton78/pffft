@@ -4,6 +4,17 @@ project(PRETTY_FAST_FFT VERSION 1.4.0)
 # prefix this project's messages with [pffft] under cmake --log-context
 list(APPEND CMAKE_MESSAGE_CONTEXT pffft)
 
+# Microsoft's compiler (cl.exe) is not supported: on Windows, build with
+# clang-cl (Visual Studio's -T ClangCL, or -DCMAKE_C_COMPILER=clang-cl
+# -DCMAKE_CXX_COMPILER=clang-cl with Ninja), or with MinGW. Programs that
+# use the library, built and installed on its own, may be built with any C
+# compiler, cl.exe included.
+if (CMAKE_C_COMPILER_ID STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  message(FATAL_ERROR "pffft is not built with Microsoft's compiler (cl.exe): use clang-cl "
+                      "(Visual Studio: -T ClangCL; Ninja: -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl) "
+                      "or MinGW. Programs that use pffft, built and installed on its own, may be built with cl.exe.")
+endif()
+
 include(GNUInstallDirs)
 
 # detect if pffft is the top-level project or built as a dependency
@@ -85,7 +96,7 @@ if (PFFFT_USE_DEBUG_ASAN AND NOT MSVC)
   # compiler-rt one for clang and AppleClang, which have no -lasan
   set(ASANLIB "-fsanitize=address")
 else()
-  # MSVC needs /fsanitize=address only when compiling
+  # clang-cl needs /fsanitize=address only when compiling
   set(ASANLIB "")
 endif()
 
@@ -101,9 +112,6 @@ if (MINGW)
 else()
   message(STATUS "INFO: NOT MINGW")
 endif()
-if ( CMAKE_C_COMPILER_ID MATCHES "MSVC" )
-  message(STATUS "INFO: detected MSVC with compiler ${CMAKE_C_COMPILER_ID}")
-endif()
 
 
 ########################################################################
@@ -115,7 +123,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif(NOT CMAKE_BUILD_TYPE)
 
 if ( MSVC )
-  # using Visual Studio C++, or clang-cl
+  # clang-cl
   add_definitions("/D_CRT_SECURE_NO_WARNINGS")
 
   set(MSVC_DISABLED_WARNINGS_LIST

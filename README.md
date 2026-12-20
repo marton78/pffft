@@ -39,7 +39,7 @@ It supports these platforms and SIMD instruction sets:
   with `-mavx`, for double. Fused multiply-add with FMA3, e.g. via
   `-march=haswell` or `/arch:AVX2`. On x86-64 with AVX2 and FMA, float runs
   some passes at 256 bits, two four-lane vectors per register: radix-4
-  passes of arrays up to 32 KiB (256 KiB built with MSVC; a
+  passes of arrays up to 32 KiB (a
   [threshold chosen for the CPU](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows);
   the real ones not with GCC) and the last complex passes, with the same
   results as without them where the build does not contract floating-point
@@ -81,8 +81,8 @@ portable scalar code. On ESP32, Espressif's
 [ESP-DSP](https://github.com/espressif/esp-dsp) is likely faster, as it is
 optimized for those chips.
 
-CI runs the tests on Linux and Windows (MSVC, clang-cl and MinGW) on x86-64,
-on macOS and Windows (MSVC and clang-cl) on 64-bit ARM, on WebAssembly, and
+CI runs the tests on Linux and Windows (clang-cl and MinGW) on x86-64,
+on macOS and Windows (clang-cl) on 64-bit ARM, on WebAssembly, and
 under emulation on 32-bit ARM, RISC-V and Cortex-M55.
 
 PFFASTCONV does fast convolution (FIR filtering), of single precision
@@ -177,8 +177,8 @@ Some of the options:
   respective library (default: ON, OFF, OFF)
 * `TARGET_C_ARCH` / `TARGET_CXX_ARCH` to set the target architecture: a
   `-march` value for gcc/clang (e.g. `haswell`, `armv7-a`, `rv64gcv`, or
-  `native`; on PowerPC an `-mcpu` value, e.g. `7400` or `power8`) or an `/arch` value for MSVC (e.g. `AVX2`); clang-cl takes
-  either (MSVC's values, e.g. `AVX2` or `armv8.2`, and gcc's, e.g.
+  `native`; on PowerPC an `-mcpu` value, e.g. `7400` or `power8`); clang-cl takes
+  either an `/arch` value (e.g. `AVX2` or `armv8.2`) or gcc's (e.g.
   `native`). On 64-bit RISC-V,
   `auto` enables the vector extension if the build machine has it (see
   below). Default: `none`, the compiler's default
@@ -210,25 +210,26 @@ ctest                             # to execute some tests - including benchmarks
 cmake --build . --target install  # or simply: [sudo] make install
 ```
 
-With MSVC on Windows, the build type is chosen at build time:
-```
-cmake -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release
-```
-
-**On Windows, build with clang-cl.** MSVC generates slower code for pffft
-than Clang. Visual Studio ships Clang as clang-cl (the "C++ Clang tools for
-Windows" component), which builds the same sources with the same options:
+**On Windows, build with clang-cl** (or MinGW). Microsoft's compiler
+(cl.exe) is not supported: CMake refuses it. Visual Studio ships Clang as
+clang-cl (the "C++ Clang tools for Windows" component); the build type is
+chosen at build time:
 ```
 cmake -B build -T ClangCL -DTARGET_C_ARCH=AVX2
 cmake --build build --config Release
+ctest --test-dir build -C Release
 ```
-(`-A ARM64` on ARM. `TARGET_C_ARCH` takes MSVC's values, e.g. `AVX2` or
-`armv8.2`, and gcc's, e.g. `native`; CMake 3.14 or later.) With the same
-`/arch`, pffft built with clang-cl was faster than with MSVC on the three
-CPUs measured (EPYC 7763, Xeon Platinum 8573C, Cobalt 100): on average by 23%
-in single precision and 5% in double, as accurate
+(`-A ARM64` on ARM; ARM64EC is not built, as clang's `arm_neon.h` does not
+compile for it. `TARGET_C_ARCH` takes `/arch` values, e.g. `AVX2` or
+`armv8.2`, and gcc's, e.g. `native`; CMake 3.14 or later. With Ninja:
+`-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl`.) Programs that
+use pffft may still be built with cl.exe: the headers are plain C. That
+holds for pffft built and installed on its own: a project of cl.exe that
+includes pffft's sources (add_subdirectory, FetchContent) builds it with
+cl.exe too, which CMake refuses. When
+both still built it, pffft built with clang-cl was faster than with
+cl.exe on the three CPUs measured (EPYC 7763, Xeon Platinum 8573C, Cobalt
+100): on average by 23% in single precision and 5% in double, as accurate
 ([per length](docs/benchmarks/clangcl-vs-msvc-windows.svg)).
 
 With [Emscripten](https://emscripten.org/) for WebAssembly (requires the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html)):
@@ -325,7 +326,7 @@ A build for x86-64 that chooses no target (`TARGET_C_ARCH` and
 default for the compiler's baseline (SSE for float, SSE2 for double), for
 x86-64-v3, the level of
 Intel Haswell (2013) and AMD Excavator (2015) and later, with FMA and AVX2
-(`-march=x86-64-v3`, with MSVC and clang-cl `/arch:AVX2`), and for double
+(`-march=x86-64-v3`, with clang-cl `/arch:AVX2`), and for double
 also for x86-64-v4, AVX-512 (`-march=x86-64-v4`, `/arch:AVX512`), on CPUs
 that have AVX512-VBMI2 too: Intel's from Ice Lake (2019) on and AMD's from
 Zen 4 (2022) on, not Skylake-SP, Cascade Lake and Cooper Lake, whose clock drops under
@@ -388,8 +389,10 @@ and the AVX-512 registers); pffft checks once per process.
 
   The precisions are `f32`, `f64` or both: a variant of one precision
   leaves the other with fewer variants, numbered on their own. The flags
-  are those of GCC and Clang, then of MSVC and clang-cl, then, where they
-  differ, of clang-cl; a compiler without flags leaves the variant out. The
+  are those of GCC and Clang, then of clang-cl; a compiler without flags
+  leaves the variant out (a table of older versions, with a column for
+  MSVC and one for clang-cl, still works: clang-cl takes its own column,
+  or MSVC's where its own is empty, as before). The
   CPU features are the `PF_X86_*` bits of
   `src/cpu_features/x86.h` joined with `|`, psABI levels and single features
   alike (`PF_X86_V3|PF_X86_AVX512F`); the CPU must have all of them. They
@@ -397,7 +400,7 @@ and the AVX-512 registers); pffft checks once per process.
   included (`-mavx -mfma` enables SSE3 to SSE4.2 and POPCNT too): the
   compiler warns where they do not. The flags must enable every feature
   named but AVX512-VBMI2 (`PF_X86_RUNTIME_ONLY`), which tells CPU
-  generations apart and which cl's `/arch:AVX512` does not announce. A variant with a new id needs a source
+  generations apart. A variant with a new id needs a source
   per precision, `src/variants/<id>_f32.c` or `<id>_f64.c`, one line each
   (`#include "../pffft.c"`, `#include "../pffft_double.c"`).
 
@@ -463,8 +466,8 @@ and the AVX-512 registers); pffft checks once per process.
   (`cc -O3 -march=native -DPFFFT_EIGHT_TWIN -c src/pffft.c src/pffft_eight.c
   ...`).
 
-  With MSVC: `/D_USE_MATH_DEFINES` too, and `/arch:AVX2` for the sources of
-  x86_64_v3 (and `/arch:AVX512` for those of x86_64_v4). Where the
+  With clang-cl: `/D_USE_MATH_DEFINES` too, and `/arch:AVX2` for the sources of
+  x86_64_v3 (and `/arch:AVX512 -mno-prfchw` for those of x86_64_v4). Where the
   compiler's own flags enable every variant's features already
   (`-march=native` on a CPU with AVX-512), CMake does not dispatch;
   `pffft_dispatch.c` warns a build by hand, which still works but gains
@@ -636,7 +639,7 @@ only when the compiler guarantees FMA3:
 | compiler | how to enable |
 | --- | --- |
 | gcc / clang | `-DTARGET_C_ARCH=haswell` or `x86-64-v3` (or a later `-march` value), likewise `TARGET_CXX_ARCH` |
-| MSVC, clang-cl | `-DTARGET_C_ARCH=AVX2`, likewise `TARGET_CXX_ARCH` |
+| clang-cl | `-DTARGET_C_ARCH=AVX2`, likewise `TARGET_CXX_ARCH` |
 
 Without it, each fused operation costs a separate multiply plus add. Measured
 on the `pffft_zconvolve_accumulate()` inner loop, identical for gcc 12 and
@@ -718,16 +721,6 @@ lengths), so they do not prefetch. Complex transforms on Intel's Ice Lake
 Xeons prefetch only from 1 MiB on: below that they ran up to 6% faster
 without.
 
-With MSVC the gain on Intel is smaller than with gcc or clang: MSVC computes
-each prefetch address with a few more instructions. On a Xeon Platinum
-8573C, real transforms still ran up to 43% faster in double precision and up
-to 16% in single precision, while complex ones changed by -4% to +13%. On an
-Ice Lake Xeon 8370C (measured with an earlier version that prefetched in all
-complex passes), double-precision real transforms gained up to 24%, but
-single-precision real transforms were up to 6% slower at n = 8192 and at
-lengths with a factor 5 (15360, 48000, 100000), and complex transforms up to
-7%.
-
 The prefetching code is left out of the build where the compiler targets
 Zen (`-DTARGET_C_ARCH=znver3` and the like, or `native` on a Zen CPU with a
 compiler that knows it), and with
@@ -736,11 +729,11 @@ compiler that knows it), and with
 cmake -DPFFFT_DISABLE_PREFETCH=ON ..
 ```
 
-(`-DPFFFT_DISABLE_PREFETCH` or `/DPFFFT_DISABLE_PREFETCH` without CMake), for
+(`-DPFFFT_DISABLE_PREFETCH` without CMake), for
 a build that runs only on CPUs that do not prefetch. One prefetch stays in the
 builds for Zen: the radix-8 [re | im] pass of single precision at 256 bits
 prefetches its output lines for writing where they alias in an 8-way L1 data
-cache, except when built with MSVC, where it cost more than it gained (see [256-bit [re | im] kernels](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows));
+cache (see [256-bit [re | im] kernels](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows));
 `PFFFT_DISABLE_PREFETCH` leaves that out too. It is not faster by
 itself: the code moves around the code that is left, so single lengths
 change either way (on an AMD EPYC 7763 with MSVC from -9.5% to +14% at
@@ -796,12 +789,12 @@ already writes whole lines in most of these places. Against never, real
 transforms from 32 KiB on ran up to 15% faster on Intel's Xeons (f64; f32 up
 to 7%); on a phone's Cortex-A78 cores (MediaTek MT6878), real and f32 complex
 ones from 128 KiB 7 to 13% on average; on a Neoverse N2, real and complex ones from 16
-and 32 KiB up to 18% (built with MSVC or clang-cl, from 64 KiB and 1 MiB:
+and 32 KiB up to 18% (built with clang-cl, from 64 KiB and 1 MiB:
 the Cobalt 100, the same core under Windows, lost up to 7% at the smaller
 sizes); on Apple's cores, real ones from 128 KiB up to 5% (f64; f32 up to
 3%). On x86, complex transforms take
-them on Intel's Ice Lake Xeons only (with gcc up to 21% faster from 32 KiB;
-with MSVC, whose plain passes are faster, within -1.6 and +3.5%). AMD Zen CPUs,
+them on Intel's Ice Lake Xeons only (with gcc up to 21% faster from 32 KiB).
+AMD Zen CPUs,
 Intel's other cores and the other Neoverse cores never take them: an EPYC 7763
 (Zen 3) lost 5 to 8% with them, a Core i7-8700B 4% in single-precision real
 transforms, a Neoverse V3 up to 18%. Builds for 32-bit ARM and 32-bit x86
@@ -810,7 +803,7 @@ per step spill to the stack: running 32-bit code, the phone's Cortex-A55 and
 A78 and a Raspberry Pi 2's Cortex-A7 lost up to 32% in real transforms with
 them. So 32-bit ARM builds never take them for real transforms, and take them
 for complex ones from 1 MiB with gcc (up to 10% faster) and never with clang
-or MSVC (clang lost up to 27%); 32-bit x86 builds never take them.
+(clang lost up to 27%); 32-bit x86 builds never take them.
 
 **256-bit row kernels.** On x86-64, single precision built for AVX2 and FMA
 runs its radix-4 passes with twiddles on two rows per 256-bit register, with
@@ -821,19 +814,14 @@ the others, on 128-bit vectors. They keep twice the streams of the
 128-bit loops going, which beyond the L1 data cache fills the store buffer:
 without a limit, complex transforms from 6144 to 65536 points lost up to 18%
 against 32 KiB on a Xeon 6975P-C, a Xeon Platinum 8573C and a Core i7-8700B
-with gcc, clang and clang-cl, so those compilers take them up to 32 KiB.
-MSVC's own 128-bit loops are slower, and its row kernels gain up to 256 KiB:
-against 32 KiB, complex transforms of 48 to 256 KiB 5 to 19% faster on a Xeon
-Platinum 8573C and the EPYCs 7763, 9V74 and 9V45, real ones 2 to 9% on the
-EPYCs; from 512 KiB on they lost up to 16%. Built with gcc, real
+with gcc, clang and clang-cl, so they take them up to 32 KiB. Built with gcc, real
 transforms never take them: gcc's code for them lost on Intel and AMD alike
-(up to 12% on an EPYC 7763). AMD Zen 3, Intel's Ice Lake server cores, and
-every Zen with MSVC, take them for real transforms only from 4 KiB (1024
-points): on an EPYC 7763 they lost up to 15.4% (MSVC), 6.8% (clang-cl) and
-5.6% (clang) below that and won up to 8.7 (clang-cl) to 10.4% (MSVC) from
-it, on a Xeon Platinum 8370C 6.1% below and up to 14% from it (MSVC and
-clang-cl); with MSVC the EPYCs 9V74 (Zen 4) and 9V45 (Zen 5) lost 6.6 and
-17.3% at real 256, where with clang and clang-cl they gained up to 7%.
+(up to 12% on an EPYC 7763). AMD Zen 3 and Intel's Ice Lake server cores
+take them for real transforms only from 4 KiB (1024 points): on an EPYC
+7763 they lost up to 6.8% (clang-cl) and 5.6% (clang) below that and won up
+to 8.7 (clang-cl) to 9.8% (clang) from it, on a Xeon Platinum 8370C 6.1%
+below and up to 14% from it (MSVC and clang-cl); on the EPYCs 9V74 (Zen 4) and 9V45
+(Zen 5), clang and clang-cl gained up to 7% at real 256 to 768.
 CPUs that execute 256-bit operations as two 128-bit halves (AMD Zen 1 and
 Zen+, Hygon, Intel's E-core-only Xeons and Alder Lake-N) do not take them at
 all: none of them was measured, and llvm-mca's Zen 1 model puts the row

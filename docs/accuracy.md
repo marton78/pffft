@@ -84,7 +84,7 @@ variant with other instructions (FMA) can change the bits, and the full gate
 judges its accuracy. `TARGET_C_ARCH=none` is needed for B because a build
 for one architecture has no variants, and this computer's target builds for
 its own CPU (`native`; under Rosetta `haswell`): the `--cmake` arguments come
-last and win. With MSVC or clang-cl the x86-64-v3 build of master is
+last and win. With clang-cl the x86-64-v3 build of master is
 `-DTARGET_C_ARCH=AVX2`, the x86-64-v4 one `-DTARGET_C_ARCH=AVX512`; under
 Rosetta add `--target rosetta` (variant 2 only: Rosetta has no AVX-512).
 
