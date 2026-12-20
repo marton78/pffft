@@ -1055,16 +1055,21 @@ ALIASED_B = ("__attribute__((noinline)) float k_ln_ps(float x) { return x * 3.0f
              "float f(float x) { return k_ps(x) * k_ln_ps(x + 1.0f); }\n")
 NAMES = {
     # clang-cl's names of instances (with llvm-undname, or without)
-    "??$passf4@$0A@@?$cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<0>",
-    "??$passf4@$07@?$cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<8>",
-    "??$passf4@$0BF@@?$cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<21>",
-    "??$passf4@$0?0@?$cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<-1>",
+    "??$passf4@$0A@@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<0>",
+    "??$passf4@$07@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<8>",
+    "??$passf4@$0BF@@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<21>",
+    "??$passf4@$0?0@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<-1>",
     "passf4_ps.constprop.0": "passf4_ps",
     "split_top_ps.part.0.isra.0": "split_top_ps",
     "radf4_ps.cold": "radf4_ps.cold",
     "_ZN12_GLOBAL__N_19passf4_psEiiPKfPfS2_f": "passf4_ps",
     "_ZN5pffft6detail6passf4INS_3SseEEEviiPKfPf": "passf4<pffft::Sse>",
     "_ZN1A1fEv.llvm.12345": "f",
+    "_ZN12_GLOBAL__N_15Cplx3INS_6LayoutINS_11SimdBackendELi4EEEE6passf3ILi0EEEviiPK19__simd128_float32_tPS6_PKfSB_f":
+        "passf3<0>",
+    # a static variable of an instance's function, by its own name
+    "_ZZN12_GLOBAL__N_15Cplx3INS_6LayoutINS_11SimdBackendELi4EEEE4bodyEiiPK19__simd128_float32_tPS5_PKfSA_fiE4taur":
+        "taur",
 }
 
 

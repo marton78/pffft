@@ -7,3 +7,7 @@
 # with them, its functions and the targets of its calls, so that a kernel
 # is compared with the instance that replaced it. Drop a line once no
 # revision that the gate compares has the old name.
+
+# complex radix 3: Cplx3<L>::passf3<F>, F the flags (PF_ALL = 1)
+^passf3_ps$=passf3<0>
+^passf3_pf_ps$=passf3<1>

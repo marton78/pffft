@@ -427,7 +427,8 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    constants, e.g. REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL). The
    complex ones also make fsign a constant. One macro per parameter list
    (REALn and CPLXn: n - 1 twiddle arrays); the wrapper's name is written
-   out in full where the macro is used. */
+   out in full where the macro is used. Complex radix 3 is a template of
+   the layout instead (Cplx3). */
 #define REAL2_WRAPPER(name, loop, flags)                                      \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
                                  const float *wa1) {                         \
@@ -454,15 +455,6 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #define REAL_IDO1_WRAPPER(name, loop, flags)                                  \
   static NEVER_INLINE(void) name(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) { \
     loop(l1, cc, ch, flags);                                                  \
-  }
-#define CPLX3_WRAPPER(name, loop, flags)                                      \
-  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
-                                 const float *wa1, const float *wa2, float fsign) { \
-    if (fsign < 0) {                                                          \
-      loop(ido, l1, cc, ch, wa1, wa2, -1, flags);                             \
-    } else {                                                                  \
-      loop(ido, l1, cc, ch, wa1, wa2, +1, flags);                             \
-    }                                                                         \
   }
 #define CPLX4_WRAPPER(name, loop, flags)                                      \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
@@ -536,7 +528,7 @@ static NEVER_INLINE(void) passf2_ps(int ido, int l1, const v4sf * RESTRICT cc, v
   declares variables at most once per block.
 */
 
-/* the radix-3 butterfly of passf3_loop_ps and split_top_bfly3 for one
+/* the radix-3 butterfly of Cplx3::body and split_top_bfly3 for one
    element: input j is (cjr, cji), the twiddles w1[k], w1[k+1] and w2[k],
    w2[k+1] (re, im), output j goes to (djr, dji) */
 #define PASSF3_BFLY(c0r, c0i, c1r, c1i, c2r, c2i, w1, w2, k,                   \
@@ -615,7 +607,7 @@ static NEVER_INLINE(void) passf2_ps(int ido, int l1, const v4sf * RESTRICT cc, v
 /*
   passf5 and passb5 has been merged here, fsign = -1 for passf5, +1 for passb5
 
-  ido == 2 as for passf3_loop_ps
+  ido == 2 as for Cplx3::body
 */
 static ALWAYS_INLINE(void) passf5_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                           const float *wa1, const float *wa2,
@@ -648,7 +640,7 @@ static ALWAYS_INLINE(void) passf5_loop_ps(int ido, int l1, const v4sf * RESTRICT
 #undef cc_ref
 }
 
-/* fsign as a constant, as in passf3_ps */
+/* fsign as a constant, as in Cplx3::passf3 */
 static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
                                     const float *wa1, const float *wa2,
                                     const float *wa3, const float *wa4, float fsign) {
@@ -3070,7 +3062,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
     } break;
     case 3: {
       int ix2 = idot;
-      PF_CALL(pf, passf3, (idot, l1, in, out, &wa[0], &wa[ix2], isign));
+      Cplx3<SimdLayout>::call(pf, idot, l1, in, out, &wa[0], &wa[ix2], isign);
     } break;
     default:
       assert(0);
@@ -3740,7 +3732,7 @@ static ALWAYS_INLINE(void) split_top_pre_group(int mode, const v4sf *in, size_t 
 }
 #endif
 
-/* the butterflies of passf3_loop_ps, passf4_loop_ps and passf5_loop_ps for
+/* the butterflies of Cplx3::body, passf4_loop_ps and passf5_loop_ps for
    element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
 static ALWAYS_INLINE(void) split_top_bfly3(const v4sf *x, v4sf *ch, int i, int ido,
                                             const float *wa1, const float *wa2,

@@ -65,7 +65,7 @@ def demangle(names):
                 # of the function itself, the first component
                 # ("?k@?A0x31E910BA@@YAMM@Z" -> "k"), which pairs with the C
                 # function k; a function template with integer arguments
-                # ("??$passf4@$07@?$cplx4@..." -> "passf4<8>") as
+                # ("??$passf4@$07@?$Cplx4@..." -> "passf4<8>") as
                 # llvm-undname names it; other special names ("??0", "??_G")
                 # stay mangled
                 m = re.match(r"\?([A-Za-z_][A-Za-z_0-9]*)@", n)

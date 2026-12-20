@@ -7,8 +7,12 @@
    order of the functions in each copy, on which GCC's folding and cloning
    of them depend. */
 
+/* the layout of this copy as a C++ type, for the kernels that are
+   templates of it */
+#include "pffft_layout.hpp"
+
 /*
-  passf3 and passb3 has been merged here, fsign = -1 for passf3, +1 for passb3
+  passf3 and passb3 has been merged here (Cplx3), fsign = -1 for passf3, +1 for passb3
 
   The radix-3/5 twiddle constants are written as full-precision double literals
   without an 'f' suffix, for when this file is compiled with '#define float double'.
@@ -19,37 +23,93 @@
   SIMD_SZ == 1 (cffti1_ps). The loop then runs once per k, with the
   twiddles 1 and 0 that cffti1_ps writes for the first element of each leg.
 */
-static ALWAYS_INLINE(void) passf3_loop_ps(int ido, int l1, const v4sf* RESTRICT cc,
-                                          v4sf* RESTRICT ch, const float* wa1, const float* wa2,
-                                          const float fsign, const int pf)
+extern "C++"
 {
-  static const float taur = (float) -0.5;                           /* cos(2*pi/3)   */
-  float              taui = (float) 0.86602540378443864676 * fsign; /* sin(2*pi/3) = sqrt(3)/2 */
-  int                i, k;
-  v4sf               tr2, ti2, cr2, ci2, cr3, ci3, dr2, di2, dr3, di3;
-  int                l1ido = l1 * ido;
-  float              wr1, wi1, wr2, wi2;
-  assert(ido >= 2);
-  for (k = 0; k < l1ido; k += ido, cc += 3 * ido, ch += ido) {
-    for (i = 0; i < ido - 1; i += 2) {
-      PF_PREFETCH(pf, ch + i, 1);
-      PF_PREFETCH(pf, ch + i + l1ido, 1);
-      PF_PREFETCH(pf, ch + i + 2 * l1ido, 1);
-      PASSF3_BFLY(cc[i], cc[i + 1], cc[i + ido], cc[i + ido + 1], cc[i + 2 * ido],
-                  cc[i + 2 * ido + 1], wa1, wa2, i, ch[i], ch[i + 1], ch[i + l1ido],
-                  ch[i + l1ido + 1], ch[i + 2 * l1ido], ch[i + 2 * l1ido + 1]);
+namespace {
+/*
+  The complex radix-3 pass, a template of the layout L (pffft_layout.hpp):
+  body is its loop, which takes the sign fsign (-1 forward, +1 backward)
+  and the flags pf of the pass (PF_ALL: the prefetches); passf3<F>, out
+  of line, is the kernel that a pass calls, which takes fsign and inlines
+  body with its sign and the flags F as constants, so that fsign*wa[i+1]
+  of the twiddles is a negation or nothing, as in passf4 and passf8_ps;
+  call() picks passf3<F> for the flags pf of the pass. body takes the
+  sign and the flags as arguments, not as template parameters: the
+  compilers then optimise one body before they inline it, as they did the
+  loop function before it, and make the same code of it (as template
+  parameters they are constants before then, and Clang makes other code
+  of the kernels that branch on the flags). The
+  out-of-line kernels of a family are named after it, so that the tools
+  that pair functions by name (benchmarks/symbols.py) tell the families
+  apart.
+*/
+template <class L> struct Cplx3
+{
+  using Vec    = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernels passf3<F> */
+  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
+                      Scalar fsign);
+
+  static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                  const Scalar* wa1, const Scalar* wa2, const Scalar fsign,
+                                  const int pf)
+  {
+    static const Scalar taur = (Scalar) -0.5;                    /* cos(2*pi/3)   */
+    const Scalar taui = (Scalar) 0.86602540378443864676 * fsign; /* sin(2*pi/3) = sqrt(3)/2 */
+    /* the temporaries of PASSF3_BFLY: here, not in the loop, where GCC
+       picks another loop test for armhf */
+    Vec       tr2, ti2, cr2, ci2, cr3, ci3, dr2, di2, dr3, di3;
+    const int l1ido = l1 * ido;
+    Scalar    wr1, wi1, wr2, wi2;
+    assert(ido >= 2);
+    for (int k = 0; k < l1ido; k += ido, cc += 3 * ido, ch += ido) {
+      for (int i = 0; i < ido - 1; i += 2) {
+        PF_PREFETCH(pf, ch + i, 1);
+        PF_PREFETCH(pf, ch + i + l1ido, 1);
+        PF_PREFETCH(pf, ch + i + 2 * l1ido, 1);
+        PASSF3_BFLY(cc[i], cc[i + 1], cc[i + ido], cc[i + ido + 1], cc[i + 2 * ido],
+                    cc[i + 2 * ido + 1], wa1, wa2, i, ch[i], ch[i + 1], ch[i + l1ido],
+                    ch[i + l1ido + 1], ch[i + 2 * l1ido], ch[i + 2 * l1ido + 1]);
+      }
     }
   }
-}
 
-/*
-  fsign goes to passf3_loop_ps as a constant, as in passf4_ps and
-  passf8_ps: fsign*wa[i+1] of the twiddles is then a negation or nothing.
-*/
-CPLX3_WRAPPER(passf3_ps, passf3_loop_ps, 0)
+  template <int F>
+  static NEVER_INLINE(void) passf3(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                   const Scalar* wa1, const Scalar* wa2, Scalar fsign)
+  {
+    if (fsign < 0) {
+      body(ido, l1, cc, ch, wa1, wa2, -1, F);
+    } else {
+      body(ido, l1, cc, ch, wa1, wa2, +1, F);
+    }
+  }
+
+  /* passf3<PF_ALL> if pf has PF_ALL and the backend prefetches, else
+     passf3<0> */
+  static ALWAYS_INLINE(void) call([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                  Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
+                                  Scalar fsign)
+  {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) passf3<PF_ALL>(ido, l1, cc, ch, wa1, wa2, fsign);
+      else passf3<0>(ido, l1, cc, ch, wa1, wa2, fsign);
+    } else {
+      passf3<0>(ido, l1, cc, ch, wa1, wa2, fsign);
+    }
+  }
+};
+/* the kernels, instantiated where the functions they replace stood: as
+   instances made at the end of the file, gcc folds and clones them
+   otherwise than it did those functions. A kernel that call() picks and
+   that is not listed here is still made, there: the list follows call() */
+template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<0>;
 #if PF_ON
-CPLX3_WRAPPER(passf3_pf_ps, passf3_loop_ps, 1)
+template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<PF_ALL>;
 #endif
+} /* namespace */
+} /* extern "C++" */
 
 /* the radix-4 butterfly of passf4_loop_ps (and split_top_loop) for one element:
    its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
