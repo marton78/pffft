@@ -88,6 +88,7 @@ include(cmake/target_optimizations.cmake)
 include(cmake/compiler_warnings.cmake)
 include(cmake/simd_backend_probe.cmake)
 include(cmake/simd_dispatch.cmake)
+include(cmake/staged_objects.cmake)
 find_package(PAPI)
 
 
@@ -243,8 +244,22 @@ endif()
 # that it includes (listed for IDEs)
 set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu_features/arm32.h
     src/cpu_features/rv64.h src/cpu_features/ppc.h)
-add_library(PFFFT ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pffft_priv_impl.h src/pffft_validate_simd_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
+# PFFFT is built from objects that the private object library PFFFT_objects
+# compiles, in the order of the sources, with PFFFT's own settings
+# (pffft_stage_objects() below): a library whose sources CMake knows to be
+# C++ would make every program that links it link the C++ runtime, though
+# the library needs none. Xcode compiles them in PFFFT itself (PFFFT_STAGE,
+# cmake/staged_objects.cmake).
+set(PFFFT_OBJECT_SOURCES ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK})
+set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
+list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.]c$")
+list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.]c$")
+pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
+add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pffft_priv_impl.h src/pffft_validate_simd_impl.h include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
+if (PFFFT_STAGE)
+  add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})
+endif()
 # the eight-lane copies (src/pffft_eight.c): pffft.c and pffft_double.c hand
 # them setups where the flags target their backend (PFFFT_EIGHT_TWIN); the
 # variants of a build that dispatches likewise (cmake/simd_dispatch.cmake).
@@ -286,6 +301,9 @@ pffft_report_simd_backend(PFFFT)
 pffft_simd_dispatch_report()
 pffft_library_end(PFFFT C PFFFT_STATIC_DEFINE
   PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
+if (PFFFT_STAGE)
+  pffft_stage_objects(PFFFT PFFFT_objects)
+endif()
 if (INSTALL_PFFFT)
   set(INSTALL_TARGETS ${INSTALL_TARGETS} PFFFT)
   set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.hpp)
