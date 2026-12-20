@@ -280,8 +280,8 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
   256-bit register. The data layout stays the
   four-lane one (SIMD_SZ 4), and each kernel does the operations of the loop
   it replaces, element by element, so the results are the same bits as
-  there. That holds without floating-point contraction (the default of
-  this project's build, -std=c99): with gcc's -ffp-contract=fast, gcc fuses
+  there. That holds with contraction within one expression (this project's
+  build: -ffp-contract=on): with gcc's -ffp-contract=fast, gcc fuses
   other products into FMAs in the four-lane loops of radix 6 than in their
   [re | im] kernel, and the bits differ where that pass runs. Two ways to
   pair the vectors:

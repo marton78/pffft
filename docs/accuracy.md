@@ -53,10 +53,18 @@ directions), and the ordered transform against `pffft_transform` +
 
 **Contraction.** The bitwise checks within a build (in place against out of
 place, ordered against reordered) hold where the compiler does not fuse a
-multiply and an add across statements. pffft's CMake builds C as C99
-(`-std=c99`), where GCC does not contract; Clang and clang-cl contract
-within one expression only, which inlining cannot change (Clang 18 for
-aarch64, scalar and NEON, kept every bit on the cases below). The exception is
+multiply and an add across statements. pffft's CMake builds the kernels
+(C++) with contraction within one expression only: GCC with
+`-ffp-contract=on`, Clang and clang-cl by their default. Inlining cannot
+change what that fuses (Clang 18 for aarch64, scalar and NEON, kept every bit
+on the cases below; GCC 14 for aarch64 and x86-64, with its x86-64-v3
+variant, kept them on test_accuracy's lengths). GCC 14 and later fuse
+`a*b+c` written in one expression, as Clang does, and give Clang's bits
+(GCC 14 and Clang 18 for aarch64: every case of test_accuracy); earlier GCC
+takes `on` as `off` and fuses nothing, as GCC did for pffft's C sources
+(`-std=c99`). Of the transforms, that changes the last bits of the real ones
+(the scalar edge terms of their pre- and postprocessing), at an error 0.05%
+lower on average. The exception is
 GCC for 64-bit RISC-V, where CMake adds `-ffp-contract=fast` (for the RVV
 code): there the checks held on every case measured (GCC 14 for rv64gc
 under qemu, without V, so the four-lane scalar code: the default lengths,

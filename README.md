@@ -460,10 +460,11 @@ and the AVX-512 registers); pffft checks once per process.
   nothing on aligned data.
 - **Building by hand** (without CMake): the kernels (all sources but
   `pffft_common.c` and `pffft_dispatch.c`, which are C) are C++17, compiled
-  with `-fno-exceptions -fno-rtti`, and with GCC `-ffp-contract=off` (but
-  for RISC-V, where CMake asks for `-ffp-contract=fast`), with Clang
-  `-fno-finite-loops`: without them, the code differs from that of the C
-  sources it was. `pffft_common.c` holds functions of both precisions; a build of one precision defines `PFFFT_COMMON_NO_DOUBLE`
+  with `-fno-exceptions -fno-rtti`, with GCC `-ffp-contract=on` (but for
+  RISC-V, where CMake asks for `-ffp-contract=fast`), with Clang
+  `-fno-finite-loops`: GCC's default for C++, `-ffp-contract=fast`, may give
+  the transform other bits in place than out of place (`docs/accuracy.md`,
+  "Contraction"), and C++ lets Clang assume that loops end. `pffft_common.c` holds functions of both precisions; a build of one precision defines `PFFFT_COMMON_NO_DOUBLE`
   (or `PFFFT_COMMON_NO_FLOAT`) for it. A build by hand that dispatches
   follows the table: it defines for all its sources `PFFFT_DISPATCH`,
   `PFFFT_F32_VARIANT_1`, `_2`, ... and `PFFFT_F64_VARIANT_1`, `_2`, ... the
@@ -474,7 +475,7 @@ and the AVX-512 registers); pffft checks once per process.
 
   ```
   CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3 -DPFFFT_EIGHT_TWIN"
-  CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops"  # Clang; GCC: -ffp-contract=off
+  CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops"  # Clang; GCC: -ffp-contract=on
   cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c
   c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp src/pffft_eight.cpp src/pffft_double_eight.cpp
   c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp src/variants/x86_64_v3_f32_eight.cpp
