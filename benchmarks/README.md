@@ -290,29 +290,82 @@ without the suffixes of compiler clones), so a C function pairs with itself
 compiled as C++ in an unnamed namespace. It compares the code (llvm-objdump,
 addresses taken out) and, apart from it, what every relocation resolves to:
 constants by their bytes and the alignment of their section, tables of
-pointers by what the pointers point to; an object, function or data object
-on one side only, or a comparison of no function, fails. The data
+pointers by what the pointers point to, Arm's literal pools inside a
+function by their words; where the code differs, the data is compared as
+the set of what the relocations point to; what is only near the data a
+function loads (the bytes after a constant of unknown size, a digest of
+its section) is compared apart, as another order of the functions moves
+it. A loop's length is counted on
+the whole function, from the target of a backward branch to the branch
+(from the relocation where it gives the target, as on RISC-V). An
+instruction that llvm-objdump does not decode is an error (Cortex-M55's
+FP64 needs `--objdump-arg=--mcpu=cortex-m55`), but on PowerPC, whose
+traceback and jump tables inside the code read as such. The data
 comparison reads ELF; for clang-cl (COFF) and WebAssembly `--code-only`
 compares the code alone, which still sees a constant that the compiler
 names by value (clang-cl) or holds in the instruction (WebAssembly). Its
 self-test must report each bad fixture for its own reason: a changed
 constant, a changed pointer in a constant table (same bytes, another
 addend), a lost alignment attribute on a table, a vector type aligned to
-less than its size (x86-64: other moves), a function on one side only, and
-nothing to compare; and a C function and its C++ twin as identical.
+less than its size (x86-64: other moves), a function on one side only,
+nothing to compare, and (32-bit Arm, level 2) another double in a literal
+pool; and a C function and its C++ twin as identical, and a loop with
+another operation as accepted at level 2 with its length found.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
 and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3
 and v4 variants, x86-64-v3 and v4 builds, arm64, WebAssembly, clang-cl)
 must be identical; level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
-ppc64, rv64gcv, arm-none-eabi) may differ where the loops and the stack
-accesses are the same. Both are for review: the job fails on them only with
-`--strict`. It fails if a revision does not build, if no function was
+ppc64le, rv64gcv, arm-none-eabi) may differ where the loops and the stack
+accesses are the same (so a constant that an instruction holds, AArch64's
+`fmov d0, #2.0`, may change there unseen by the code comparison: the bits
+tell it). Other code is for review: the job fails on it only
+with `--strict`. It fails on other data (a constant, a pointer in a table,
+an alignment), on a global function or data object or an object on one
+side only (a local one, which comes and goes with the code, and other
+data only near a function's own are for review), if a target named in
+`--targets` cannot be built here, if a revision does not build or its
+`test_accuracy` fails (its code is still compared), if nothing was
 compared, if the contraction changed (whether the compiler fuses a multiply
 and an add within one expression and across statements, probed with the
 flags of each copy: a silent change of the floating-point policy), or if
 the bits changed: `test_accuracy`'s hashes of every case, natively or under
 qemu, and `accuracy.py BASE HEAD --bits` on the x86-64 and arm64 runners.
+PowerPC is compared little-endian: big-endian ELFv1 calls through function
+descriptors, which the comparison does not follow (`c-cpp.yml` runs the
+big-endian builds' tests under qemu).
+
+A second table has, per ELF target and library: the exports (the functions
+that the public headers declare with an export macro and the library
+defines; one removed fails, one added is for review), the bytes of code
+(more than 5% larger is for review), the order of the functions within
+each object (another order, which moves the code, is for review) and the
+build time (more than 25% and 2 s longer is for review).
+
+The job also runs the link checks of the tests (`tests/link/CMakeLists.txt`),
+each with a fixture that it must fail on, natively on the x86-64 and arm64
+runners, with GCC's link-time optimisation, and with clang-cl (COFF):
+
+- `check_variant_comdat_pffft` (`tests/check_variant_comdat.cmake`): the
+  objects of pffft's SIMD variants and their eight-lane copies define no
+  weak or COMDAT code and no name that another object of the library
+  defines, either of which the linker may take for the other copy. Fixtures:
+  a function template that the baseline's and the variant's objects both
+  instantiate, in a library of either member order; a function that both
+  define.
+- `check_runtime_refs` (`tests/check_runtime_refs.cmake`): libpffft and
+  libpffastconv use nothing of the C++ runtime (new and delete, exceptions,
+  RTTI, guards and static initialisation, the standard library, Windows'
+  directives for it) and nothing outside the C runtime's allowlist of the
+  platform. Fixture: a library with an object that calls `operator new`.
+- `check_lto_odr_pffft` (GCC, a build with
+  `CMAKE_INTERPROCEDURAL_OPTIMIZATION`, `tests/check_lto_link.cmake`): the
+  library's objects, every variant, both precisions and the eight-lane
+  copies, link with `-Werror=odr -Werror=lto-type-mismatch` in the
+  archive's order and reversed. Fixtures: two definitions of the setup under
+  one name (C++), a union declared differently in two objects (C).
+- `check_avx_moves_*`: no aligned 32-byte moves on memory in the AVX
+  variants.
 
 ## Engines
 

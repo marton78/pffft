@@ -161,7 +161,8 @@ class Elf:
                     if self.machine == 40 and info & 15 == 2:
                         value &= ~1  # Arm: bit 0 of a function's address says Thumb
                     self.symbols.append(dict(name=self.cstr(names["off"] + nm), value=value, size=size,
-                                             type=info & 15, bind=info >> 4, shndx=shndx))
+                                             type=info & 15, bind=info >> 4, shndx=shndx,
+                                             visibility=other & 3))
         for idx, s in enumerate(self.sections):
             if s["type"] in (4, 9):  # SHT_RELA, SHT_REL
                 rela = s["type"] == 4
