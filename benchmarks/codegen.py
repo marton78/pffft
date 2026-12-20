@@ -14,8 +14,9 @@ belong to (symbols.py): a C++ name demangled, without its scope and
 parameters, and without the suffixes of compiler clones, so that a function
 compiled as C pairs with the same function compiled as C++ in an unnamed
 namespace. --rename OLD=NEW renames A's functions whose name matches the
-regular expression OLD before pairing (a function that became a template
-instance: --rename 'passf4_ps=passf4<Sse>').
+regular expression OLD before pairing, and the targets of A's calls and
+relocations with them (a function that became a template instance:
+--rename '^passf4_ps$=passf4<0>').
 
 Two things are compared, each on its own:
 
@@ -81,6 +82,11 @@ that diff reports each as it must:
                  (x86-64 only; vmovups becomes vmovaps): code differs
   c-and-c++      a static C function against the same function compiled as
                  C++ in an unnamed namespace: identical (pairing)
+  renamed        two C functions and their caller against the template
+                 instances that replace them, with renames: identical
+  not-renamed    the same without the renames: the functions on one side each
+  aliased        one function with two names, defined under one on one side
+                 and under the other on the other (ELF): identical
   callee         another callee of a tail call: same code, other data
   missing        a function that B lacks: only in A
   empty          two objects without functions: no function compared
@@ -286,7 +292,7 @@ class Resolver:
             if 0 < shndx < len(e.sections) and e.sections[shndx]["align"] >= 4 and sym["type"] != 2:
                 add += -(sym["value"] + add) % 4
         named = sym["type"] in (1, 2) and sym["name"]  # object, function
-        name = symbols.source_name(sym["name"]) if sym["name"] else ""
+        name = _name(sym["name"]) if sym["name"] else ""
         if sym["shndx"] == 0:  # undefined: an external symbol
             return f"{name}+{add}"
         if not (0 < shndx < len(e.sections)):
@@ -476,13 +482,12 @@ def keys(syms, rename=()) -> dict:
     """{key: symbol} of the symbols syms: the key is the source name
     (symbols.py), renamed by rename ([(regex, replacement)]); a name that
     two symbols share (two clones of one function) gets #2, #3, ... in the
-    order of the symbols' names."""
+    order of the symbols' names (of a function with more than one name,
+    that of the name it goes by: aliases())."""
     symbols.prime(syms)
     out = {}
-    for sym in sorted(syms):
-        name = _name(sym)
-        for old, new in rename:
-            name = re.sub(old, new, name)
+    for sym in sorted(syms, key=lambda s: (_ALIAS.get(s, s), s)):
+        name = _renamed(_name(sym), rename)
         k, key = 1, name
         while key in out:
             k += 1
@@ -614,8 +619,47 @@ _PAD = re.compile(r"^((data16 |cs |rex64 )*nop\w*|int3|xchg %ax, ?%ax|\.(short|w
                   r"(udf|unimp|c\.unimp|trap|\.inst 0x0+)( .*)?|\.p2align.*)( .*)?$")
 
 
+# the renames of the object being read (ObjInfo of A): they apply to the
+# targets of its calls and relocations too, so that a call of a renamed
+# function stays the same call
+_RENAME = ()
+# the functions of the object being read that have more than one name:
+# symbol -> the name it goes by (aliases())
+_ALIAS = {}
+
+
+def _renamed(name: str, rename) -> str:
+    """name renamed by the first of rename ([(regex, replacement)]) that
+    matches it: one rename per name, none applied to another's result."""
+    for old, new in rename:
+        if re.search(old, name):
+            return re.sub(old, new, name)
+    return name
+
+
 def _name(sym: str) -> str:
-    return symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym)
+    sym = _ALIAS.get(sym, sym)
+    return _renamed(symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym), _RENAME)
+
+
+def aliases(elf, rename=None) -> dict:
+    """{symbol: its name} of the functions of an ELF object that have more
+    than one name: one function at one address, as GCC's identical code
+    folding makes of two that compile to the same code. llvm-objdump heads
+    it, and names it in the calls, by one of them, which one depends on
+    the names; it goes by the one that comes first renamed (rename, else
+    _RENAME), the same on both sides."""
+    rename = _RENAME if rename is None else rename
+    at = {}
+    for s in elf.symbols:
+        if s["type"] == 2 and s["name"] and 0 < s["shndx"] < len(elf.sections):
+            at.setdefault((s["shndx"], s["value"]), set()).add(s["name"])
+    out = {}
+    for names in at.values():
+        if len(names) > 1:
+            first = min(names, key=lambda n: (_renamed(symbols.source_name(n), rename), n))
+            out.update((n, first) for n in names)
+    return out
 
 
 def _normalise(text: str, func: str) -> str:
@@ -749,23 +793,26 @@ class ObjInfo:
     keyed by source name (keys())."""
 
     def __init__(self, path: Path, tool: str, code_only: bool, rename, objdump_args=()):
-        global _MACHO_NAMES
+        global _MACHO_NAMES, _RENAME, _ALIAS
         self.path = path
         data = path.read_bytes()
         self.format = object_format(data)
         if self.format != "ELF" and not code_only:
             raise Error(f"{path}: {self.format}, not ELF: constants and relocation targets are compared in ELF "
                         "objects only (--code-only compares the code alone)")
-        _MACHO_NAMES = self.format == "Mach-O"
         try:
+            _MACHO_NAMES = self.format == "Mach-O"
+            _RENAME = tuple(rename)
+            elf = Elf(data) if self.format == "ELF" else None
+            _ALIAS = aliases(elf) if elf else {}
             self.raw = {}
             code = disassemble(path, tool, code_only or self.format != "ELF", self.raw, objdump_args)
-            self.sym = keys(code, rename)  # key -> symbol
+            self.sym = keys(code)  # key -> symbol, renamed (_RENAME)
             self.code = {k: code[sym] for k, sym in self.sym.items()}
             self.targets, self.objects, self.resolver = None, None, None
             self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
             if self.format == "ELF":
-                r = self.resolver = Resolver(Elf(data))
+                r = self.resolver = Resolver(elf)
                 t = r.functions()
                 self.targets = {k: t.get(sym, []) for k, sym in self.sym.items()}
                 self.objects = r.objects()
@@ -774,6 +821,8 @@ class ObjInfo:
                 self.local = {k for k, sym in self.sym.items() if sym in loc}
         finally:
             _MACHO_NAMES = False
+            _RENAME = ()
+            _ALIAS = {}
 
     def loops(self, key: str) -> list:
         sym = self.sym[key]
@@ -973,6 +1022,25 @@ CXX_C = ("__attribute__((noinline)) static float k(float x) { return x * 3.0f + 
          "float f(float x) { return k(x) * k(x + 1.0f); }\n")
 CXX_CPP = ("namespace { __attribute__((noinline)) float k(float x) { return x * 3.0f + 1.0f; } }\n"
            "extern \"C\" float f(float x) { return k(x) * k(x + 1.0f); }\n")
+# a function that became a template instance, and its callers: the same
+# code with RENAMED applied to A (codegen_gate.py: .github/codegen-renames)
+RENAMED_C = ("__attribute__((noinline)) static float k_ps(float x) { return x * 3.0f + 1.0f; }\n"
+             "__attribute__((noinline)) static float k_pf_ps(float x) { return x * 5.0f + 1.0f; }\n"
+             "float f(float x) { return k_ps(x) * k_pf_ps(x + 1.0f); }\n")
+RENAMED_CPP = ("namespace { template <int N> struct fam {\n"
+               "  template <int F> __attribute__((noinline)) static float k(float x) {\n"
+               "    return x * (F ? 5.0f : 3.0f) + 1.0f; } }; }\n"
+               "extern \"C\" float f(float x) { return fam<4>::k<0>(x) * fam<4>::k<1>(x + 1.0f); }\n")
+RENAMED = (("^k_ps$", "k<0>"), ("^k_pf_ps$", "k<1>"))
+# one function with two names, defined under the one on one side and the
+# other on the other: Clang's llvm-objdump heads it by the name it was
+# defined under (GCC's identical code folding makes such aliases; ELF only)
+ALIASED_A = ("__attribute__((noinline)) float k_ps(float x) { return x * 3.0f + 1.0f; }\n"
+             "float k_ln_ps(float x) __attribute__((alias(\"k_ps\")));\n"
+             "float f(float x) { return k_ps(x) * k_ln_ps(x + 1.0f); }\n")
+ALIASED_B = ("__attribute__((noinline)) float k_ln_ps(float x) { return x * 3.0f + 1.0f; }\n"
+             "float k_ps(float x) __attribute__((alias(\"k_ln_ps\")));\n"
+             "float f(float x) { return k_ps(x) * k_ln_ps(x + 1.0f); }\n")
 NAMES = {
     "passf4_ps.constprop.0": "passf4_ps",
     "split_top_ps.part.0.isra.0": "split_top_ps",
@@ -994,6 +1062,9 @@ def selftest(cc: str, objdump_args=()) -> int:
     if "__x86_64__" in probe.stdout:
         cases["vector-align"] = VECTOR_ALIGN + ("c", "c", ["-mavx2"])
     cases["c-and-c++"] = (CXX_C, CXX_CPP, None, "c", "cpp", [])
+    cases["renamed"] = (RENAMED_C, RENAMED_CPP, None, "c", "cpp", [])
+    cases["not-renamed"] = (RENAMED_C, RENAMED_CPP, "only in", "c", "cpp", [])
+    cases["aliased"] = (ALIASED_A, ALIASED_B, None, "c", "c", [])
     cases["loop"] = LOOP + ("c", "c", ["-fno-tree-vectorize"])
     cases["order"] = ORDER + ("c", "c", [])
     if "__arm__" in probe.stdout and "__aarch64__" not in probe.stdout:
@@ -1009,7 +1080,7 @@ def selftest(cc: str, objdump_args=()) -> int:
         code_only = fmt != "ELF"
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
-            for k in ("constant", "table", "alignment", "callee"):
+            for k in ("constant", "table", "alignment", "callee", "aliased"):
                 del cases[k]
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
@@ -1026,7 +1097,8 @@ def selftest(cc: str, objdump_args=()) -> int:
                 dirs.append(d)
             buf = io.StringIO()
             rc = compare(dirs[0], dirs[1], out=buf, code_only=code_only,
-                         level=2 if name in ("literal-pool", "loop") else 1, objdump_args=objdump_args)
+                         level=2 if name in ("literal-pool", "loop") else 1,
+                         rename=RENAMED if name == "renamed" else (), objdump_args=objdump_args)
             text = buf.getvalue()
             fails = [l for l in text.splitlines() if l.startswith("FAIL ")]
             # the fixture's own verdict, and no other failure but that of the
@@ -1035,6 +1107,10 @@ def selftest(cc: str, objdump_args=()) -> int:
                     and (name != "literal-pool" or "data differs too" in l)]
             other = [l for l in fails if l not in mine and "data object" not in l]
             ok = (rc == 0 and not fails) if want is None else (rc == 1 and bool(mine) and not other)
+            if name == "not-renamed":
+                # without the renames, the two functions are on one side each
+                # (and the caller's calls differ): the pairing is the renames'
+                ok = rc == 1 and bool(mine)
             if name == "order":
                 # identical, or other data near the functions' own: no failure for a gate
                 n = SUMMARY.search(text)

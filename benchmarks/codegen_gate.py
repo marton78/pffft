@@ -7,6 +7,7 @@ contraction, and the bits of their results.
     python3 benchmarks/codegen_gate.py build OUT --rev NAME=REV [--rev ...] --targets T,T,...
                                              [--accuracy] [--src DIR] [--work DIR]
     python3 benchmarks/codegen_gate.py report OUT --pairs ref:head,base:head [--targets T,...]
+                                              [--renames FILE]
     python3 benchmarks/codegen_gate.py hashes A.csv B.csv
 
 build checks out each revision (a commit, or . for the working tree with its
@@ -19,7 +20,10 @@ test_accuracy and runs it, natively or under qemu-user, for the targets
 that have a command for it (not Clang's cross targets, which would need a
 linker for them, nor bare metal), into OUT/NAME/TARGET/accuracy.csv.
 
-report compares, for each pair A:B and each target:
+report compares, for each pair A:B and each target (A's functions renamed as
+--renames says, .github/codegen-renames by default: a function that became
+a template instance is compared with that instance, and its callers' calls
+stay the same):
 
   code     codegen.py diff of each library; level 1 targets must be
            identical, level 2 targets may differ where the loops and the
@@ -468,7 +472,30 @@ def public_names(include: Path) -> set:
     return names
 
 
-def library_facts(lib: Path, tmp: Path, public: set) -> dict | None:
+def read_renames(path: Path) -> list:
+    """[(OLD, NEW)] of a file of renames (.github/codegen-renames): a line
+    OLD=NEW per function, OLD a regular expression for its name in an older
+    revision (symbols.py), NEW its name since; # starts a comment. Two
+    lines with one NEW fail: their functions would pair with each other's."""
+    out, seen = [], {}
+    if not path.exists():
+        return out
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        old, sep, new = line.partition("=")
+        if not sep or not old.strip() or not new.strip():
+            raise Error(f"{path}:{n}: not OLD=NEW: {line}")
+        re.compile(old.strip())
+        if new.strip() in seen:
+            raise Error(f"{path}:{n}: {new.strip()} already at line {seen[new.strip()]}")
+        seen[new.strip()] = n
+        out.append((old.strip(), new.strip()))
+    return out
+
+
+def library_facts(lib: Path, tmp: Path, public: set, rename=()) -> dict | None:
     """exports (the public names that the library defines as global
     symbols; a static library's are hidden, the build's visibility preset),
     text bytes and the order of the functions per object of a static
@@ -483,13 +510,14 @@ def library_facts(lib: Path, tmp: Path, public: set) -> dict | None:
             if sec["flags"] & 4 and sec["type"] == 1:  # SHF_EXECINSTR, SHT_PROGBITS
                 text += sec["size"]
         funcs = []
+        alias = codegen.aliases(elf, rename)  # a function with two names: one entry
         for sym in elf.symbols:
             defined = 0 < sym["shndx"] < len(elf.sections)
             if defined and sym["bind"] in (1, 2) and sym["name"] in public:
                 exports.add(sym["name"])
-            if defined and sym["type"] == 2 and sym["name"]:
+            if defined and sym["type"] == 2 and sym["name"] and alias.get(sym["name"], sym["name"]) == sym["name"]:
                 funcs.append((sym["shndx"], sym["value"], sym["name"]))
-        names = {sym: key for key, sym in codegen.keys([f[2] for f in funcs]).items()}
+        names = {sym: key for key, sym in codegen.keys([f[2] for f in funcs], rename).items()}
         order[stem] = [names[f[2]] for f in sorted(funcs)]
     return dict(exports=exports, text=text, order=order)
 
@@ -531,6 +559,7 @@ def cmd_report(args) -> int:
     out = Path(args.out).resolve()
     pairs = [p.split(":") for p in args.pairs.split(",")]
     names = targets_arg(args.targets)
+    rename = read_renames(Path(args.renames))
     lines = ["# Codegen gate", ""]
     for rname in sorted({r for p in pairs for r in p}):
         c = out / rname / "commit"
@@ -577,7 +606,7 @@ def cmd_report(args) -> int:
                 buf = io.StringIO()
                 try:
                     rc = codegen.compare(da / lib, db / lib, level=t["level"], out=buf,
-                                         code_only=bool(t.get("code_only")),
+                                         code_only=bool(t.get("code_only")), rename=rename,
                                          objdump_args=t.get("objdump_args", ()))
                 except (codegen.Error, subprocess.CalledProcessError, OSError) as e:
                     code_cells.append(f"❌ {lib}: {e}")
@@ -651,7 +680,7 @@ def cmd_report(args) -> int:
                     continue
                 try:
                     with tempfile.TemporaryDirectory() as tmp:
-                        fa = library_facts(da / lib, Path(tmp) / "a", public_names(da / "include"))
+                        fa = library_facts(da / lib, Path(tmp) / "a", public_names(da / "include"), rename)
                         fb = library_facts(db / lib, Path(tmp) / "b", public_names(db / "include"))
                 except (codegen.Error, subprocess.CalledProcessError, OSError) as e:
                     cells.append(f"❌ {lib}: {e}")
@@ -735,6 +764,8 @@ def main() -> None:
     r.add_argument("--pairs", default="ref:head,base:head")
     r.add_argument("--targets", default="all")
     r.add_argument("--strict", action="store_true", help="fail on level 1 and 2 differences too")
+    r.add_argument("--renames", default=str(HERE.parent / ".github" / "codegen-renames"),
+                   help="the functions renamed since an older revision (A of each pair), OLD=NEW per line")
     h = sub.add_parser("hashes")
     h.add_argument("a")
     h.add_argument("b")

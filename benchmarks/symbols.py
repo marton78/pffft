@@ -92,7 +92,12 @@ def _mangled(name):
 
 def _unqualified(text):
     """The last component of a demangled name without its parameters:
-    "(anonymous namespace)::a<b::c>(int) const" -> "a<b::c>"."""
+    "(anonymous namespace)::a<b::c>(int) const" -> "a<b::c>"; a static
+    variable of a function by its own name: "a<1>::body(int)::taur" ->
+    "taur", as "body::taur" of a function with C linkage."""
+    m = re.search(r"\)[^()]*::([A-Za-z_][A-Za-z_0-9]*)$", text)
+    if m:
+        return m.group(1)
     # the parameters: the last top-level (...) group, and what follows it
     depth, cut = 0, len(text)
     for i in range(len(text) - 1, -1, -1):

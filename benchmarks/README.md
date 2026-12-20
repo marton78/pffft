@@ -287,7 +287,15 @@ python3 benchmarks/codegen_gate.py report gate --pairs ref:head
 one) and the functions by the function of the source they belong to
 (`symbols.py`: a C++ name demangled, without its scope and parameters,
 without the suffixes of compiler clones), so a C function pairs with itself
-compiled as C++ in an unnamed namespace. It compares the code (llvm-objdump,
+compiled as C++ in an unnamed namespace. A kernel that became a template
+instance has another name: `.github/codegen-renames` maps its old name to
+the instance's (`^passf4_ps$=passf4<0>`), and the report renames the older
+side of each pair with it, the functions and the targets of their calls
+and relocations, so that the instance is compared with the kernel it
+replaced and its callers stay the same. A function with two names (GCC's
+identical code folding makes one of `passf4_ps` and `passf4_ln_ps` where
+whole-line stores do not apply) goes by the one that comes first renamed,
+whichever llvm-objdump shows. It compares the code (llvm-objdump,
 addresses taken out) and, apart from it, what every relocation resolves to:
 constants by their bytes and the alignment of their section, tables of
 pointers by what the pointers point to, Arm's literal pools inside a
@@ -309,7 +317,10 @@ constant, a changed pointer in a constant table (same bytes, another
 addend), a lost alignment attribute on a table, a vector type aligned to
 less than its size (x86-64: other moves), a function on one side only,
 nothing to compare, and (32-bit Arm, level 2) another double in a literal
-pool; and a C function and its C++ twin as identical, and a loop with
+pool; and a C function and its C++ twin as identical, two C functions and the
+template instances that replace them as identical with the renames and as
+on one side each without, one function with two names defined under either
+as identical, and a loop with
 another operation as accepted at level 2 with its length found.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
