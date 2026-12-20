@@ -59,6 +59,16 @@ def demangle(names):
             for k in range(len(lines) - 1):
                 if lines[k] in msvc and lines[k + 1] and not lines[k + 1].startswith("error"):
                     out[lines[k]] = lines[k + 1]
+        for n in msvc:
+            if n not in out:
+                # no llvm-undname (Visual Studio's LLVM has none): the name
+                # of the function itself, the first component
+                # ("?k@?A0x31E910BA@@YAMM@Z" -> "k"), which pairs with the C
+                # function k; special names ("??0", "??_G", templates "??$")
+                # stay mangled
+                m = re.match(r"\?([A-Za-z_][A-Za-z_0-9]*)@", n)
+                if m:
+                    out[n] = m.group(1)
         _cache.update((n, out.get(n, n)) for n in msvc)
     return {n: _cache[n] for n in names if n in _cache}
 

@@ -101,7 +101,11 @@ def clang_cross(triple: str, proc: str) -> list:
     return [f"-DCMAKE_SYSTEM_NAME=Linux", f"-DCMAKE_SYSTEM_PROCESSOR={proc}",
             "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
             f"-DCMAKE_C_COMPILER_TARGET={triple}", f"-DCMAKE_CXX_COMPILER_TARGET={triple}",
-            f"-DCMAKE_FIND_ROOT_PATH=/usr/{triple}", "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY"]
+            f"-DCMAKE_FIND_ROOT_PATH=/usr/{triple}", "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
+            # Clang given a target reports no library architecture, so that
+            # find_library() would not look in /usr/lib/<triple>, where the
+            # host's own libraries are (libm, for x86-64 on x86-64)
+            f"-DCMAKE_LIBRARY_ARCHITECTURE={triple}"]
 
 
 def gcc_cross(triple: str, proc: str, version: str = "-14") -> list:
@@ -681,9 +685,9 @@ def cmd_report(args) -> int:
                       f"(and {BUILD_REVIEW_SECONDS:.0f} s) "
                       "and another order of the functions within an object are for review.", ""]
     report = "\n".join(lines + details)
-    (out / "report.md").write_text(report)
+    (out / "report.md").write_text(report, encoding="utf-8")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(report + "\n")
     print(report)
     return 1 if hard or (args.strict and review) else 0
@@ -698,6 +702,10 @@ def cmd_targets(args) -> int:
 
 
 def main() -> None:
+    # the report has arrows and marks that Windows' console code page lacks
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("targets")

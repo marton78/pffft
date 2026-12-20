@@ -131,7 +131,7 @@ jobs:
     - uses: ilammy/msvc-dev-cmd@v1
       with:
         arch: x64
-    - name: Visual Studio's LLVM on the path (clang-cl, llvm-objdump, llvm-ar, llvm-undname)
+    - name: Visual Studio's LLVM on the path (clang-cl, llvm-objdump, llvm-ar)
       run: |
         llvm="$(dirname "$(which clang-cl)")"
         echo "$llvm" >> "$GITHUB_PATH"
@@ -249,7 +249,18 @@ jobs:
     - name: install ninja
       run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends ninja-build
     - name: accuracy.py BASE HEAD --bits
-      run: python3 benchmarks/accuracy.py ${{ needs.revisions.outputs.base }} . --bits
+      run: |
+        base=${{ needs.revisions.outputs.base }}
+        if [ "$(uname -m)" = x86_64 ]; then
+          # x86-64 runs complex lengths of multiples of 64 with eight lanes,
+          # but never split, and eight lanes give other bits than four
+          # (docs/accuracy.md, "Eight lanes"): the split libraries are held
+          # to the four-lane code, the eight lanes are checked unsplit
+          python3 benchmarks/accuracy.py $base . --bits --tune '*=eight=0'
+          python3 benchmarks/accuracy.py $base . --bits --no-split
+        else
+          python3 benchmarks/accuracy.py $base . --bits
+        fi
     - name: ctest
       run: |
         cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF \
