@@ -21,7 +21,7 @@
 #error CONV_ARCH_POST not defined
 #endif
 
-/* pffft's SIMD macros, as pffft.c uses them. Some backends (4xScalar,
+/* pffft's SIMD macros, as pffft.cpp uses them. Some backends (4xScalar,
  * 32-bit NEON, Helium, RVV) need ALWAYS_INLINE (pffft_precision_impl.h). */
 #ifndef ALWAYS_INLINE
 #  if defined(_MSC_VER)

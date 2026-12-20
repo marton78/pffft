@@ -226,13 +226,23 @@ jobs:
         expect_conflict C "-DCMAKE_C_FLAGS_${BUILD_TYPE^^}=-O3 -march=rv64gc_zba"
         # quoted, as the shell would take it
         expect_conflict C "-DCMAKE_C_FLAGS_${BUILD_TYPE^^}=-O3 '-march=rv64gc_zba'"
-        expect_conflict CXX "-DCMAKE_CXX_FLAGS=-march=rv64gc_zba"
-        # a project's compile options for C++ only: a conflict for C++, not for C
+        # pffft's kernels are C++ and take TARGET_C_ARCH: a -march for C++
+        # contradicts it too, the flags' or a project's compile options for
+        # C++ only (with TARGET_C_ARCH=none, TARGET_CXX_ARCH=auto of pfdsp
+        # rejects it)
+        expect_conflict C "-DCMAKE_CXX_FLAGS=-march=rv64gc_zba"
         echo 'add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-march=rv64gc_zba>")' > cxx_march.cmake
-        expect_conflict CXX "-DCMAKE_PROJECT_INCLUDE=$PWD/cxx_march.cmake"
-        configure -DTARGET_C_ARCH=auto -DTARGET_CXX_ARCH=none "-DCMAKE_PROJECT_INCLUDE=$PWD/cxx_march.cmake" \
-          || { cat conflict.log; echo "::error::a -march for C++ only blocked TARGET_C_ARCH=auto"; exit 1; }
-        echo "accepted, as expected: TARGET_C_ARCH=auto with a -march for C++ only"
+        expect_conflict C "-DCMAKE_PROJECT_INCLUDE=$PWD/cxx_march.cmake"
+        if configure -DTARGET_C_ARCH=none -DTARGET_CXX_ARCH=auto "-DCMAKE_PROJECT_INCLUDE=$PWD/cxx_march.cmake"; then
+          echo "::error::TARGET_CXX_ARCH=auto accepted a -march for C++"; exit 1
+        fi
+        tr -s ' \n' '  ' < conflict.log | grep -q "TARGET_CXX_ARCH=auto conflicts with -march=rv64gc_zba" \
+          || { cat conflict.log; echo "::error::expected an error about TARGET_CXX_ARCH=auto"; exit 1; }
+        # a project's compile options for C only: a conflict for C, not for C++
+        echo 'add_compile_options("$<$<COMPILE_LANGUAGE:C>:-march=rv64gc_zba>")' > c_march.cmake
+        configure -DTARGET_C_ARCH=none -DTARGET_CXX_ARCH=auto "-DCMAKE_PROJECT_INCLUDE=$PWD/c_march.cmake" \
+          || { cat conflict.log; echo "::error::a -march for C only blocked TARGET_CXX_ARCH=auto"; exit 1; }
+        echo "accepted, as expected: TARGET_CXX_ARCH=auto with a -march for C only"
         # an option group, and an option for the build type being built
         echo 'add_compile_options("SHELL:-O2 -march=rv64gc_zba")' > shell_march.cmake
         expect_conflict C "-DCMAKE_PROJECT_INCLUDE=$PWD/shell_march.cmake"
@@ -270,16 +280,17 @@ jobs:
     - name: TARGET_C_ARCH=auto yields to a -march it cannot see
       if: matrix.arch == 'auto' && matrix.march != ''
       run: |
-        echo 'add_compile_options("$<$<AND:$<CONFIG:'$BUILD_TYPE'>,$<COMPILE_LANGUAGE:C>>:-march=rv64gc_zba>")' > hidden_march.cmake
+        # for C and C++: pffft's kernels are C++, pffft_common.c is C
+        echo 'add_compile_options("$<$<AND:$<CONFIG:'$BUILD_TYPE'>,$<COMPILE_LANGUAGE:C,CXX>>:-march=rv64gc_zba>")' > hidden_march.cmake
         QEMU_CPU="$BUILD_CPU" cmake -S . -B build_hidden $CROSS $EMULATOR \
           -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
           -DTARGET_C_ARCH=auto -DTARGET_CXX_ARCH=none \
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
           "-DCMAKE_PROJECT_INCLUDE=$PWD/hidden_march.cmake" > hidden.log 2>&1 \
           || { cat hidden.log; exit 1; }
-        # the last -march on pffft.c's command line is the one the compiler uses
+        # the last -march on pffft.cpp's command line is the one the compiler uses
         last=$(grep -o '"command": "[^"]*/pffft\.c' build_hidden/compile_commands.json | grep -o -- '-march=[^ ]*' | tail -1)
-        echo "last -march for pffft.c: $last"
+        echo "last -march for pffft.cpp: $last"
         [ "$last" = "-march=rv64gc_zba" ] || { echo "::error::auto's -march overrode the project's"; exit 1; }
         # so the library has no vector code, and the backend probe, which saw
         # auto's -march but not the project's, must not claim RVV unqualified
@@ -536,7 +547,7 @@ jobs:
           configure build_ppc64 powerpc64-linux-gnu ppc64 "$COVERED"
         fi
         # builds that do not dispatch
-        configure build_altivec powerpc-linux-gnu ppc "$COVERED" -DCMAKE_C_FLAGS=-maltivec
+        configure build_altivec powerpc-linux-gnu ppc "$COVERED" -DCMAKE_C_FLAGS=-maltivec -DCMAKE_CXX_FLAGS=-maltivec
         # a target CPU: -mcpu, as GCC and Clang for PowerPC have no -march
         configure build_7400 powerpc-linux-gnu ppc "off (TARGET_C_ARCH=7400" -DTARGET_C_ARCH=7400 -DTARGET_CXX_ARCH=7400
         grep -qF "Detected SIMD backend for PFFFT: float: ALTIVEC" build_7400.log || { echo "::error::build_7400: no AltiVec"; exit 1; }
@@ -841,8 +852,9 @@ jobs:
         check Haswell-noTSX,-xsave SSE1 SSE2 x86-64
     - name: builds that do not dispatch, and a partial baseline that does
       run: |
-        # the C code (PFFFT) and the C++ code (PFDSP) decide each with its own
-        # options and flags
+        # PFFFT and PFDSP decide each with its own options (TARGET_C_ARCH and
+        # TARGET_CXX_ARCH), both with the flags of C++, which pffft's kernels
+        # are
         . .github/scripts/qemu-dispatch.sh
         configure() {  # <build dir> <expected text of the report for PFFFT> <for PFDSP> <cmake options>
           dispatch_configure "$1" "$2" "${@:4}"
@@ -858,16 +870,22 @@ jobs:
           -DPFFFT_SIMD_VARIANTS_FILE=
         configure build_target "off (TARGET_C_ARCH=haswell" "off (TARGET_CXX_ARCH=haswell" \
           -DTARGET_C_ARCH=haswell -DTARGET_CXX_ARCH=haswell
-        configure build_v3flags "$V3_ON" "$PFDSP_ON" "-DCMAKE_C_FLAGS=-march=x86-64-v3"
+        configure build_v3flags "$V3_ON" "$COVERED" "-DCMAKE_C_FLAGS=-march=x86-64-v3" "-DCMAKE_CXX_FLAGS=-march=x86-64-v3"
         configure build_v4flags "off (x86_64_v3: the compiler's flags enable it already; x86_64_v4: the compiler's flags enable it already)" \
-          "$PFDSP_ON" "-DCMAKE_C_FLAGS=-march=x86-64-v4"
-        configure build_cxx_v3flags "$PFFFT_ON" "$COVERED" "-DCMAKE_CXX_FLAGS=-march=x86-64-v3"
+          "$COVERED" "-DCMAKE_C_FLAGS=-march=x86-64-v4" "-DCMAKE_CXX_FLAGS=-march=x86-64-v4"
+        # machine options for C++ only: both take them, and pffft warns that
+        # its C sources get others
+        configure build_cxx_v3flags "$V3_ON" "$COVERED" "-DCMAKE_CXX_FLAGS=-march=x86-64-v3"
+        cmake -S . -B build_cxx_v3flags 2>&1 >/dev/null | tr -s ' \n' '  ' | grep -qF "its kernels are C++ and take CMAKE_CXX_FLAGS" \
+          || { echo "::error::build_cxx_v3flags: no warning about the machine options of C and C++"; exit 1; }
         configure build_cxx_native "$PFFFT_ON" "off (TARGET_CXX_ARCH=native" -DTARGET_CXX_ARCH=native
-        configure build_avx "float: SSE1 + x86_64_v3, double: AVX + x86_64_v3 + x86_64_v4" "$PFDSP_ON" "-DCMAKE_C_FLAGS=$BASE -mavx"
+        configure build_avx "float: SSE1 + x86_64_v3, double: AVX + x86_64_v3 + x86_64_v4" "$PFDSP_ON" "-DCMAKE_C_FLAGS=$BASE -mavx" \
+          "-DCMAKE_CXX_FLAGS=$BASE -mavx"
         for d in build_v3flags build_avx; do cmake --build $d --parallel --target test_simd_variants test_pfdsp; done
-        cmake --build build_cxx_v3flags --parallel --target test_pfdsp
+        cmake --build build_cxx_v3flags --parallel --target test_simd_variants test_pfdsp
         build_v3flags/tests/test_simd_variants --expect-count-f32=1 --expect-count-f64=2
-        build_v3flags/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3
+        build_v3flags/tests/test_pfdsp --expect-count=1 --expect-default=x86-64-v3
+        build_cxx_v3flags/tests/test_simd_variants --expect-count-f32=1 --expect-count-f64=2
         build_cxx_v3flags/tests/test_pfdsp --expect-count=1 --expect-default=x86-64-v3
         # natively: x86_64_v4 where this runner has AVX-512 and VBMI2
         . .github/scripts/x86-v4.sh
@@ -880,11 +898,11 @@ jobs:
         # tables with x86_64_v3 broken on purpose, on a CPU that runs
         # x86-64-v3: compiling it warns, and the dispatcher must refuse the
         # variant (src/pffft_dispatch_impl.h)
-        gate() {  # <name> <variant expected for float> <for double> <sed -E edit of the table> <CMAKE_C_FLAGS>
+        gate() {  # <name> <variant expected for float> <for double> <sed -E edit of the table> <CMAKE_C_FLAGS and CMAKE_CXX_FLAGS>
           sed -E "$4" src/variants/x86_64.cmake > "$1.cmake"
           cmp -s "$1.cmake" src/variants/x86_64.cmake && { echo "::error::$1: the table was not edited"; exit 1; }
           cmake -S . -B "$1" -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
-            "-DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=$1.cmake" "-DCMAKE_C_FLAGS=$5" > "$1.log"
+            "-DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=$1.cmake" "-DCMAKE_C_FLAGS=$5" "-DCMAKE_CXX_FLAGS=$5" > "$1.log"
           cmake --build "$1" --parallel --target test_simd_variants 2>&1 | tee "$1.build.log"
           grep -q "beyond its requirements" "$1.build.log" || { echo "::error::$1: no warning"; exit 1; }
           qemu-x86_64 -cpu Haswell-noTSX "$1/tests/test_simd_variants" --expect-count-f32=2 --expect-count-f64=3 \
@@ -904,7 +922,8 @@ jobs:
         sed -E 's/^(pffft_variant\(x86_64_v3 +)f32,f64/\1f32/' src/variants/x86_64.cmake > f32only.cmake
         cmp -s f32only.cmake src/variants/x86_64.cmake && { echo "::error::the table was not edited"; exit 1; }
         cmake -S . -B build_f32only -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS $TESTS_ONLY \
-          -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=f32only.cmake "-DCMAKE_C_FLAGS=-march=x86-64 -mtune=generic" | tee f32only.log
+          -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=f32only.cmake "-DCMAKE_C_FLAGS=-march=x86-64 -mtune=generic" \
+          "-DCMAKE_CXX_FLAGS=-march=x86-64 -mtune=generic" | tee f32only.log
         grep -qF "float: SSE1 + x86_64_v3, double: SSE2 + x86_64_v4 (" f32only.log || { echo "::error::wrong configure report"; exit 1; }
         cmake --build build_f32only --parallel
         qemu-x86_64 -cpu Haswell-noTSX build_f32only/tests/test_simd_variants --expect-count-f32=2 --expect-count-f64=2 \
@@ -917,7 +936,7 @@ jobs:
              -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=v5.cmake > v5.log 2>&1; then
           echo "::error::configure should have failed"; exit 1
         fi
-        tr -s ' \n' ' ' < v5.log | grep -qF "has no source src/variants/v5_f32.c" || { cat v5.log; echo "::error::expected 'has no source'"; exit 1; }
+        tr -s ' \n' ' ' < v5.log | grep -qF "has no source src/variants/v5_f32.cpp" || { cat v5.log; echo "::error::expected 'has no source'"; exit 1; }
 
   # Debug builds, with the assertions on (every other job builds Release):
   # among them the alignment of every buffer the transforms take. The test of

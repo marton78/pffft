@@ -76,8 +76,8 @@ It supports these platforms and SIMD instruction sets:
 - **ARM Cortex-M microcontrollers**: scalar code; an experimental, opt-in
   Helium backend for float on Cortex-M55 and Cortex-M85.
 
-On any other platform with a C99 compiler, e.g. ESP32 microcontrollers, it runs
-portable scalar code. On ESP32, Espressif's
+On any other platform with a C++17 compiler, e.g. ESP32 microcontrollers, it
+runs portable scalar code. On ESP32, Espressif's
 [ESP-DSP](https://github.com/espressif/esp-dsp) is likely faster, as it is
 optimized for those chips.
 
@@ -198,6 +198,23 @@ with the compiler's own flags, e.g. through `TARGET_C_ARCH` /
 Options can be passed to `cmake` at command line, e.g.
 ```
 cmake -DPFFFT_USE_TYPE_FLOAT=OFF -DPFFFT_USE_TYPE_DOUBLE=ON
+```
+
+**C++17 compiler to build, C to consume.** pffft's kernels are compiled as
+C++17, behind its C interface; the rest of the library is C99. Building it
+needs a C and a C++ compiler of the same kind (both GCC, both Clang, ...),
+which CMake checks. The SIMD backend and the variants follow the flags of
+the kernels, which are C++: `CMAKE_CXX_FLAGS`, and `TARGET_C_ARCH` and
+`TARGET_C_EXTRA`, which set pffft's C and C++ code alike;
+`pffft_common.c` and `pffft_dispatch.c` take `CMAKE_C_FLAGS`. Give both
+flags the same machine options (`-m...`, `/arch:`): CMake warns where
+they differ. Programs that use it need neither C++ nor its runtime:
+the headers are C, and the library links with a C compiler, also as a
+shared library or an installed CMake package:
+```
+c++ -std=c++17 -fno-exceptions -fno-rtti -c ...         # building pffft: the kernels
+cc  -std=c99 -c consumer.c                               # a program that uses it
+cc  consumer.o libpffft.a -lm -o consumer
 ```
 
 A typical build, here with clang instead of the default compiler:
@@ -358,7 +375,7 @@ the AVX registers (for x86-64-v4 also AVX-512 F, DQ, CD, BW, VL and VBMI2,
 and the AVX-512 registers); pffft checks once per process.
 
 - **Which builds dispatch:** x86-64 builds with SIMD and without
-  `TARGET_C_ARCH`, whose compiler flags (`CMAKE_C_FLAGS` included, as
+  `TARGET_C_ARCH`, whose compiler flags (`CMAKE_CXX_FLAGS` included, as
   distributions pass them) leave a variant of the table to dispatch to: a
   variant whose features the flags enable already is left out. A compiler
   whose default target is x86-64-v3, or flags such as `-march=x86-64-v3`,
@@ -401,8 +418,8 @@ and the AVX-512 registers); pffft checks once per process.
   compiler warns where they do not. The flags must enable every feature
   named but AVX512-VBMI2 (`PF_X86_RUNTIME_ONLY`), which tells CPU
   generations apart. A variant with a new id needs a source
-  per precision, `src/variants/<id>_f32.c` or `<id>_f64.c`, one line each
-  (`#include "../pffft.c"`, `#include "../pffft_double.c"`).
+  per precision, `src/variants/<id>_f32.cpp` or `<id>_f64.cpp`, one line each
+  (`#include "../pffft.cpp"`, `#include "../pffft_double.cpp"`).
 
   The baseline is variant 1, the others of its precision follow in the order of the table:
   the last one the CPU runs is the default, and its number is k below. `cmake`
@@ -414,9 +431,9 @@ and the AVX-512 registers); pffft checks once per process.
   the baseline's flags, such as `-mgfni`, bring the extra feature). Each variant runs the kernels of
   the backend its flags select (SSE for float; SSE2 or AVX for double): a
   higher level changes the code the compiler makes of them, not the vector
-  width. Besides, a variant with a source `src/variants/<id>_f32_eight.c` or
-  `<id>_f64_eight.c` (one line: `#include "../pffft_eight.c"`, or
-  `"../pffft_double_eight.c"`) has a second copy for complex transforms, with
+  width. Besides, a variant with a source `src/variants/<id>_f32_eight.cpp` or
+  `<id>_f64_eight.cpp` (one line: `#include "../pffft_eight.cpp"`, or
+  `"../pffft_double_eight.cpp"`) has a second copy for complex transforms, with
   eight lanes, where its flags enable AVX2 and FMA (float) or AVX-512
   (double). A variant's name is its backend's, then its id (`AVX/x86_64_v3`);
   the baseline's is the backend's (`SSE2`).
@@ -441,8 +458,13 @@ and the AVX-512 registers); pffft checks once per process.
   the SSE2 baseline has always taken (and `malloc` gives), work with the AVX
   variant too: it loads and stores with unaligned instructions, which cost
   nothing on aligned data.
-- **Building by hand** (without CMake): `pffft_common.c` holds functions of
-  both precisions; a build of one precision defines `PFFFT_COMMON_NO_DOUBLE`
+- **Building by hand** (without CMake): the kernels (all sources but
+  `pffft_common.c` and `pffft_dispatch.c`, which are C) are C++17, compiled
+  with `-fno-exceptions -fno-rtti`, with GCC `-ffp-contract=on` (but for
+  RISC-V, where CMake asks for `-ffp-contract=fast`), with Clang
+  `-fno-finite-loops`: GCC's default for C++, `-ffp-contract=fast`, may give
+  the transform other bits in place than out of place (`docs/accuracy.md`,
+  "Contraction"), and C++ lets Clang assume that loops end. `pffft_common.c` holds functions of both precisions; a build of one precision defines `PFFFT_COMMON_NO_DOUBLE`
   (or `PFFFT_COMMON_NO_FLOAT`) for it. A build by hand that dispatches
   follows the table: it defines for all its sources `PFFFT_DISPATCH`,
   `PFFFT_F32_VARIANT_1`, `_2`, ... and `PFFFT_F64_VARIANT_1`, `_2`, ... the
@@ -452,21 +474,24 @@ and the AVX-512 registers); pffft checks once per process.
   Clang and x86_64_v3:
 
   ```
-  CF="-O2 -std=c99 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3 -DPFFFT_EIGHT_TWIN"
-  cc $CF -c src/pffft.c src/pffft_double.c src/pffft_eight.c src/pffft_double_eight.c src/pffft_common.c src/pffft_dispatch.c
-  cc $CF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.c src/variants/x86_64_v3_f64.c src/variants/x86_64_v3_f32_eight.c
+  CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3 -DPFFFT_EIGHT_TWIN"
+  CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops"  # Clang; GCC: -ffp-contract=on
+  cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c
+  c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp src/pffft_eight.cpp src/pffft_double_eight.cpp
+  c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp src/variants/x86_64_v3_f32_eight.cpp
   ar rcs libpffft.a *.o
   ```
 
   Eight lanes need `PFFFT_EIGHT_TWIN` and the eight-lane sources:
-  `src/pffft_eight.c` and `src/pffft_double_eight.c`, and the variants'
-  `_eight.c` sources with their flags; a source whose flags do not enable
+  `src/pffft_eight.cpp` and `src/pffft_double_eight.cpp`, and the variants'
+  `_eight.cpp` sources with their flags; a source whose flags do not enable
   eight lanes compiles to nothing. A build without `PFFFT_EIGHT_TWIN` runs
   four lanes, as before. The same holds for a build that does not dispatch
-  (`cc -O3 -march=native -DPFFFT_EIGHT_TWIN -c src/pffft.c src/pffft_eight.c
-  ...`).
+  (`c++ -O3 -march=native -DPFFFT_EIGHT_TWIN ... -c src/pffft.cpp
+  src/pffft_eight.cpp ...`, with the C++ flags above).
 
-  With clang-cl: `/D_USE_MATH_DEFINES` too, and `/arch:AVX2` for the sources of
+  With clang-cl: `/std:c++17 /GR- /EHs-c- /TP` for the kernels (not
+  `-fno-finite-loops`), `/D_USE_MATH_DEFINES` too, and `/arch:AVX2` for the sources of
   x86_64_v3 (and `/arch:AVX512 -mno-prfchw` for those of x86_64_v4). Where the
   compiler's own flags enable every variant's features already
   (`-march=native` on a CPU with AVX-512), CMake does not dispatch;
@@ -521,7 +546,7 @@ says so:
   `PF_ARM_VFPV4`); everything else is as on x86-64 (above).
 - **Which builds dispatch:** those whose compiler targets no NEON with
   VFPv4. Where it targets NEON without VFPv4 (`-mfpu=neon` in
-  `CMAKE_C_FLAGS`; Android's armeabi-v7a), float dispatches between NEON and
+  `CMAKE_CXX_FLAGS`; Android's armeabi-v7a), float dispatches between NEON and
   NEON with VFPv4, and pfdsp does not; where it targets both (ARMv8 flags,
   `-mfpu=neon-vfpv4`) or with a `TARGET_C_ARCH`, the build has one variant
   as before. Soft-float
@@ -621,7 +646,7 @@ its only variant. `cmake` says so:
   results without any error, where the scalar code worked; debug builds
   assert the alignment.
 - **Speed:** not measured: no PowerPC was at hand. The variant's code is
-  that of a build with `-DCMAKE_C_FLAGS=-maltivec`.
+  that of a build with `-maltivec` in its flags.
 - **Results:** the baseline gives the bits of a default build, AltiVec those
   of a build with `-maltivec` (checked under QEMU, 32- and 64-bit); between
   the two, the last bits differ and the round-trip errors are of the same
@@ -961,7 +986,7 @@ Linux or FreeBSD that chooses no target compiles it besides the scalar code
 and runs it where the CPU has AltiVec ([runtime SIMD
 dispatch](#powerpc-runtime-simd-dispatch)); or choose a CPU with AltiVec,
 e.g. `-DTARGET_C_ARCH=7400` (on PowerPC it gives `-mcpu`), or pass
-`-DCMAKE_C_FLAGS=-maltivec`, for a build that runs only on such CPUs.
+`-maltivec` in `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`, for a build that runs only on such CPUs.
 
 To check that the backend is active, look for `float: ALTIVEC` in CMake's
 "Detected SIMD backend" line (in a build that dispatches, `ppc_altivec` in

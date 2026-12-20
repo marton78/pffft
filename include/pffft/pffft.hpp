@@ -43,24 +43,24 @@
 #define PFFFT_HPP_CXX11 0
 #endif
 
-namespace pffft {
-namespace detail {
+// the C API, at global scope: its functions have C linkage, so every
+// declaration of one must name the types that the library's own does (the
+// library is compiled as C++; setup types declared in a namespace would be
+// other types, which GCC reports with link-time optimisation, -Wodr)
 #if defined(PFFFT_ENABLE_FLOAT) || ( !defined(PFFFT_ENABLE_FLOAT) && !defined(PFFFT_ENABLE_DOUBLE) )
 #include "pffft.h"
 #endif
 #if defined(PFFFT_ENABLE_DOUBLE)
 #include "pffft_double.h"
 #endif
-}
-}
 
 namespace pffft {
 
 // enum { PFFFT_REAL, PFFFT_COMPLEX }
-typedef detail::pffft_transform_t TransformType;
+typedef ::pffft_transform_t TransformType;
 
 // the thresholds of a setup that depend on the CPU (pffft_types.h)
-typedef detail::pffft_tuning_t Tuning;
+typedef ::pffft_tuning_t Tuning;
 
 // define 'Scalar' and 'Complex' (in namespace pffft) with template Types<>
 // and other type specific helper functions
@@ -69,52 +69,52 @@ template<typename T> struct Types {};
 template<> struct Types<float>  {
   typedef float  Scalar;
   typedef ::std::complex<Scalar> Complex;
-  static int simd_size() { return detail::pffft_simd_size(); }
-  static const char * simd_arch() { return detail::pffft_simd_arch(); }
-  static const char * default_variant() { return detail::pffft_default_variant(); }
-  static const char * variant_name(int k) { return detail::pffft_variant_name(k); }
-  static int minFFtsize() { return pffft_min_fft_size(detail::PFFFT_REAL); }
-  static void defaultTuning(Tuning* t) { detail::pffft_default_tuning(t, sizeof *t); }
-  static bool isValidSize(int N) { return pffft_is_valid_size(N, detail::PFFFT_REAL); }
-  static int nearestTransformSize(int N, bool higher) { return pffft_nearest_transform_size(N, detail::PFFFT_REAL, higher ? 1 : 0); }
+  static int simd_size() { return ::pffft_simd_size(); }
+  static const char * simd_arch() { return ::pffft_simd_arch(); }
+  static const char * default_variant() { return ::pffft_default_variant(); }
+  static const char * variant_name(int k) { return ::pffft_variant_name(k); }
+  static int minFFtsize() { return pffft_min_fft_size(::PFFFT_REAL); }
+  static void defaultTuning(Tuning* t) { ::pffft_default_tuning(t, sizeof *t); }
+  static bool isValidSize(int N) { return pffft_is_valid_size(N, ::PFFFT_REAL); }
+  static int nearestTransformSize(int N, bool higher) { return pffft_nearest_transform_size(N, ::PFFFT_REAL, higher ? 1 : 0); }
 };
 template<> struct Types< ::std::complex<float> >  {
   typedef float  Scalar;
   typedef ::std::complex<float>  Complex;
-  static int simd_size() { return detail::pffft_simd_size(); }
-  static const char * simd_arch() { return detail::pffft_simd_arch(); }
-  static const char * default_variant() { return detail::pffft_default_variant(); }
-  static const char * variant_name(int k) { return detail::pffft_variant_name(k); }
-  static int minFFtsize() { return pffft_min_fft_size(detail::PFFFT_COMPLEX); }
-  static void defaultTuning(Tuning* t) { detail::pffft_default_tuning(t, sizeof *t); }
-  static bool isValidSize(int N) { return pffft_is_valid_size(N, detail::PFFFT_COMPLEX); }
-  static int nearestTransformSize(int N, bool higher) { return pffft_nearest_transform_size(N, detail::PFFFT_COMPLEX, higher ? 1 : 0); }
+  static int simd_size() { return ::pffft_simd_size(); }
+  static const char * simd_arch() { return ::pffft_simd_arch(); }
+  static const char * default_variant() { return ::pffft_default_variant(); }
+  static const char * variant_name(int k) { return ::pffft_variant_name(k); }
+  static int minFFtsize() { return pffft_min_fft_size(::PFFFT_COMPLEX); }
+  static void defaultTuning(Tuning* t) { ::pffft_default_tuning(t, sizeof *t); }
+  static bool isValidSize(int N) { return pffft_is_valid_size(N, ::PFFFT_COMPLEX); }
+  static int nearestTransformSize(int N, bool higher) { return pffft_nearest_transform_size(N, ::PFFFT_COMPLEX, higher ? 1 : 0); }
 };
 #endif
 #if defined(PFFFT_ENABLE_DOUBLE)
 template<> struct Types<double> {
   typedef double Scalar;
   typedef ::std::complex<Scalar> Complex;
-  static int simd_size() { return detail::pffftd_simd_size(); }
-  static const char * simd_arch() { return detail::pffftd_simd_arch(); }
-  static const char * default_variant() { return detail::pffftd_default_variant(); }
-  static const char * variant_name(int k) { return detail::pffftd_variant_name(k); }
-  static int minFFtsize() { return pffftd_min_fft_size(detail::PFFFT_REAL); }
-  static void defaultTuning(Tuning* t) { detail::pffftd_default_tuning(t, sizeof *t); }
-  static bool isValidSize(int N) { return pffftd_is_valid_size(N, detail::PFFFT_REAL); }
-  static int nearestTransformSize(int N, bool higher) { return pffftd_nearest_transform_size(N, detail::PFFFT_REAL, higher ? 1 : 0); }
+  static int simd_size() { return ::pffftd_simd_size(); }
+  static const char * simd_arch() { return ::pffftd_simd_arch(); }
+  static const char * default_variant() { return ::pffftd_default_variant(); }
+  static const char * variant_name(int k) { return ::pffftd_variant_name(k); }
+  static int minFFtsize() { return pffftd_min_fft_size(::PFFFT_REAL); }
+  static void defaultTuning(Tuning* t) { ::pffftd_default_tuning(t, sizeof *t); }
+  static bool isValidSize(int N) { return pffftd_is_valid_size(N, ::PFFFT_REAL); }
+  static int nearestTransformSize(int N, bool higher) { return pffftd_nearest_transform_size(N, ::PFFFT_REAL, higher ? 1 : 0); }
 };
 template<> struct Types< ::std::complex<double> > {
   typedef double Scalar;
   typedef ::std::complex<double> Complex;
-  static int simd_size() { return detail::pffftd_simd_size(); }
-  static const char * simd_arch() { return detail::pffftd_simd_arch(); }
-  static const char * default_variant() { return detail::pffftd_default_variant(); }
-  static const char * variant_name(int k) { return detail::pffftd_variant_name(k); }
-  static int minFFtsize() { return pffftd_min_fft_size(detail::PFFFT_COMPLEX); }
-  static void defaultTuning(Tuning* t) { detail::pffftd_default_tuning(t, sizeof *t); }
-  static bool isValidSize(int N) { return pffftd_is_valid_size(N, detail::PFFFT_COMPLEX); }
-  static int nearestTransformSize(int N, bool higher) { return pffftd_nearest_transform_size(N, detail::PFFFT_COMPLEX, higher ? 1 : 0); }
+  static int simd_size() { return ::pffftd_simd_size(); }
+  static const char * simd_arch() { return ::pffftd_simd_arch(); }
+  static const char * default_variant() { return ::pffftd_default_variant(); }
+  static const char * variant_name(int k) { return ::pffftd_variant_name(k); }
+  static int minFFtsize() { return pffftd_min_fft_size(::PFFFT_COMPLEX); }
+  static void defaultTuning(Tuning* t) { ::pffftd_default_tuning(t, sizeof *t); }
+  static bool isValidSize(int N) { return pffftd_is_valid_size(N, ::PFFFT_COMPLEX); }
+  static int nearestTransformSize(int N, bool higher) { return pffftd_nearest_transform_size(N, ::PFFFT_COMPLEX, higher ? 1 : 0); }
 };
 #endif
 
@@ -161,8 +161,8 @@ public:
   static bool isDoubleScalar() { return sizeof(Scalar) == sizeof(double); }
 
   // simple helper to determine next power of 2 - without inexact/rounding floating point operations
-  static int nextPowerOfTwo(int N) { return detail::pffft_next_power_of_two(N); }
-  static bool isPowerOfTwo(int N) { return detail::pffft_is_power_of_two(N) ? true : false; }
+  static int nextPowerOfTwo(int N) { return ::pffft_next_power_of_two(N); }
+  static bool isPowerOfTwo(int N) { return ::pffft_is_power_of_two(N) ? true : false; }
 
 
   static int simd_size() { return Types<T>::simd_size(); }
@@ -503,21 +503,21 @@ private:
 
 template<typename T>
 inline T* alignedAlloc(int length) {
-  return (T*)detail::pffft_aligned_malloc( length * sizeof(T) );
+  return (T*)::pffft_aligned_malloc( length * sizeof(T) );
 }
 
 inline void alignedFree(void *ptr) {
-    detail::pffft_aligned_free(ptr);
+    ::pffft_aligned_free(ptr);
 }
 
 
 // simple helper to determine next power of 2 - without inexact/rounding floating point operations
 inline int nextPowerOfTwo(int N) {
-  return detail::pffft_next_power_of_two(N);
+  return ::pffft_next_power_of_two(N);
 }
 
 inline bool isPowerOfTwo(int N) {
-  return detail::pffft_is_power_of_two(N) ? true : false;
+  return ::pffft_is_power_of_two(N) ? true : false;
 }
 
 
@@ -987,7 +987,7 @@ Fft<T>::forward(const T* input, Complex * spectrum)
   setup.transform_ordered(reinterpret_cast<const Scalar*>(input),
                           reinterpret_cast<Scalar*>(spectrum),
                           work,
-                          detail::PFFFT_FORWARD);
+                          ::PFFFT_FORWARD);
   return spectrum;
 }
 
@@ -999,7 +999,7 @@ Fft<T>::inverse(Complex const* spectrum, T* output)
   setup.transform_ordered(reinterpret_cast<const Scalar*>(spectrum),
                           reinterpret_cast<Scalar*>(output),
                           work,
-                          detail::PFFFT_BACKWARD);
+                          ::PFFFT_BACKWARD);
   return output;
 }
 
@@ -1011,7 +1011,7 @@ Fft<T>::forwardToInternalLayout(const T* input, Scalar* spectrum_internal_layout
   setup.transform(reinterpret_cast<const Scalar*>(input),
                   spectrum_internal_layout,
                   work,
-                  detail::PFFFT_FORWARD);
+                  ::PFFFT_FORWARD);
   return spectrum_internal_layout;
 }
 
@@ -1023,7 +1023,7 @@ Fft<T>::inverseFromInternalLayout(const Scalar* spectrum_internal_layout, T* out
   setup.transform(spectrum_internal_layout,
                   reinterpret_cast<Scalar*>(output),
                   work,
-                  detail::PFFFT_BACKWARD);
+                  ::PFFFT_BACKWARD);
   return output;
 }
 
@@ -1032,7 +1032,7 @@ inline void
 Fft<T>::reorderSpectrum( const Scalar* input, Complex* output )
 {
   assert(isValid());
-  setup.reorder(input, reinterpret_cast<Scalar*>(output), detail::PFFFT_FORWARD);
+  setup.reorder(input, reinterpret_cast<Scalar*>(output), ::PFFFT_FORWARD);
 }
 
 template<typename T>

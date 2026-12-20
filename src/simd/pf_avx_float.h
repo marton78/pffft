@@ -34,7 +34,7 @@
 
 /*
   Single precision with eight lanes (AVX2 and FMA, x86-64): the backend of
-  the eight-lane copy of pffft (PFFFT_EIGHT_LANES, see pffft_eight.c),
+  the eight-lane copy of pffft (PFFFT_EIGHT_LANES, see pffft_eight.cpp),
   which runs the complex transforms that its four-lane copy hands it
   (eight_lanes_max_complex of pffft_tuning_t). PF_EIGHT_LANES_F32 tells
   both copies that the compiler targets it; PFFFT_DISABLE_WIDE leaves it
@@ -54,6 +54,7 @@
    and store them with vmovups, which costs nothing on aligned data; with
    32, they would emit vmovaps, which faults there. (pf_avx_double.h does
    the same.) */
+PF_LOCAL_TYPES_BEGIN
 #if defined(__GNUC__) || defined(__clang__)
 typedef __m256 v4sf __attribute__((aligned(16)));
 #  define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */
@@ -65,6 +66,7 @@ typedef union v4sf_union {
   v4sf  v;
   float f[8];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 /* 8 floats by simd vector */
 #  define SIMD_SZ 8

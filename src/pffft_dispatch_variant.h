@@ -4,10 +4,9 @@
    (pffft_names.h, with the variant's prefix), SETUP_STRUCT,
    PFFFT_VARIANT_TABLE_T and PFFFT_VARIANT_REQUIRES. This copy's functions
    are hidden: pffft_dispatch.c has the public ones. Its setups begin with
-   the table of the variant, defined at the end. */
+   the table of the variant, defined at the end (pffft_setup_head.h). */
 
-#define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
-#include "pf_cpu_features.h"
+/* pf_cpu_features.h: included by pffft_precision_impl.h */
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #  pragma GCC visibility push(hidden)
@@ -43,7 +42,6 @@
 #endif
 #undef PFFFT_EXPORT
 #define PFFFT_EXPORT
-#define PFFFT_SETUP_EXTRA const void *variant;
 void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
 
 #include "pffft_priv_impl.h"
@@ -52,11 +50,13 @@ void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definitio
    makes, for pffft_dispatch.c */
 PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, float)
 extern const PFFFT_VARIANT_TABLE_T PF_VNAME(table);
-typedef char PF_VNAME(setup_variant_first)[offsetof(SETUP_STRUCT, variant) == 0 ? 1 : -1];
+typedef char PF_VNAME(setup_variant_first)[offsetof(pf_setup, head) == 0 && offsetof(PF_SETUP_HEAD, variant) == 0 ? 1 : -1];
 
+/* a setup of this copy, or of its eight-lane copy (PF_TWIN), which has
+   the same head (pffft_setup_head.h): the table of this variant in either */
 static SETUP_STRUCT *variant_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
   SETUP_STRUCT *s = FUNC_NEW_SETUP_TUNED(N, transform, tuning);
-  if (s) s->variant = &PF_VNAME(table);
+  if (s) ((PF_SETUP_HEAD *)s)->variant = &PF_VNAME(table);
   return s;
 }
 

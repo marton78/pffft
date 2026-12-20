@@ -35,7 +35,7 @@
 
 /*
   Double precision with eight lanes (AVX-512F, x86-64): the backend of the
-  eight-lane copy of pffft (PFFFT_EIGHT_LANES, see pffft_double_eight.c),
+  eight-lane copy of pffft (PFFFT_EIGHT_LANES, see pffft_double_eight.cpp),
   which runs the complex transforms that its four-lane copy (AVX) hands it
   (eight_lanes_max_complex of pffft_tuning_t). PF_EIGHT_LANES_F64 tells both
   copies that the compiler targets it; PFFFT_DISABLE_WIDE leaves it out, as
@@ -53,6 +53,7 @@
    that the four-lane copies take (see pf_avx_double.h): GCC, Clang and
    clang-cl then load and store them with vmovupd, which costs nothing on
    aligned data. */
+PF_LOCAL_TYPES_BEGIN
 #if defined(__GNUC__) || defined(__clang__)
 typedef __m512d v4sf __attribute__((aligned(16)));
 #  define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */
@@ -64,6 +65,7 @@ typedef union v4sf_union {
   v4sf  v;
   double f[8];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 /* 8 doubles by simd vector */
 #  define SIMD_SZ 8

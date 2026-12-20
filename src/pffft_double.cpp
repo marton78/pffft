@@ -1,5 +1,6 @@
 /* Copyright (c) 2013  Julien Pommier ( pommier@modartt.com )
    Copyright (c) 2020  Hayati Ayguen ( h_ayguen@web.de )
+   Copyright (c) 2020  Dario Mambro ( dario.mambro@gmail.com )
 
    Based on original fortran 77 code from FFTPACKv4 from NETLIB
    (http://www.netlib.org/fftpack), authored by Dr Paul Swarztrauber
@@ -54,24 +55,27 @@
 */
 
 /*
-  ChangeLog: 
-  - 2011/10/02, version 1: This is the very first release of this file.
+   NOTE: This file is adapted from Julien Pommier's original PFFFT,
+   which works on 32 bit floating point precision using SSE instructions,
+   to work with 64 bit floating point precision using AVX instructions.
+   Author: Dario Mambro @ https://github.com/unevens/pffft
 */
 
-/* the copy f32 of pffft (pffft_precision_impl.h) */
+/* the copy f64 of pffft (pffft_precision_impl.h) */
+#define PFFFT_PRECISION_DOUBLE
 
 /* the prefix of this copy's functions (in a build that dispatches at run
    time, pffft_precision_impl.h adds the variant's id), and its names that
    do not take it */
-#define PFFFT_NAME_STEM            pffft_
-#define SETUP_STRUCT               PFFFT_Setup
-#define PFFFT_VARIANT_TABLE_T      pffft_variant_t
-#define FUNC_ALIGNED_MALLOC        pffft_aligned_malloc
-#define FUNC_ALIGNED_FREE          pffft_aligned_free
+#define PFFFT_NAME_STEM            pffftd_
+#define SETUP_STRUCT               PFFFTD_Setup
+#define PFFFT_VARIANT_TABLE_T      pffftd_variant_t
+#define FUNC_ALIGNED_MALLOC        pffftd_aligned_malloc
+#define FUNC_ALIGNED_FREE          pffftd_aligned_free
 #if !defined(PFFFT_DISPATCH) && !defined(PFFFT_EIGHT_LANES)
-/* the public pffft_new_setup_tuned() is pffft_common.c's: it checks the SIMD
+/* the public pffftd_new_setup_tuned() is pffft_common.c's: it checks the SIMD
    variant that the tuning asks for, then calls this */
-#  define FUNC_NEW_SETUP_TUNED     pffft_priv_new_setup_tuned
+#  define FUNC_NEW_SETUP_TUNED     pffftd_priv_new_setup_tuned
 #endif
 
 #include "pffft_precision_impl.h"
@@ -82,15 +86,21 @@
    no code). In an ELF shared library its calls to the exported names would
    go through the PLT, whose new entries would move all the code. */
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
-const char *pffft_priv_simd_arch(void) __attribute__((alias("pffft_simd_arch"), visibility("hidden")));
-int pffft_priv_validate_simd_ex(FILE *DbgOut) __attribute__((alias("validate_pffft_simd_ex"), visibility("hidden")));
+#  ifdef __cplusplus
+extern "C" {
+#  endif
+const char *pffftd_priv_simd_arch(void) __attribute__((alias("pffftd_simd_arch"), visibility("hidden")));
+int pffftd_priv_validate_simd_ex(FILE *DbgOut) __attribute__((alias("validate_pffftd_simd_ex"), visibility("hidden")));
+#  ifdef __cplusplus
+}
+#  endif
 #endif
 
 
 
-/* deprecated synonym for pffft_zconvolve_scale() -- kept for ABI compatibility */
-void pffft_zconvolve_no_accu(const PFFFT_Setup *setup, const float *dft_a, const float *dft_b, float *dft_ab, float scaling) {
-  pffft_zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
+/* deprecated synonym for pffftd_zconvolve_scale() -- kept for ABI compatibility */
+void pffftd_zconvolve_no_accu(const PFFFTD_Setup *setup, const double *dft_a, const double *dft_b, double *dft_ab, double scaling) {
+  pffftd_zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
 }
 
 #endif /* !PFFFT_DISPATCH && !PFFFT_EIGHT_LANES */

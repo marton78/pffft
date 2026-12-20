@@ -26,7 +26,7 @@ ELF, Mach-O and the DLLs that MSVC links, for x86 and Arm alike).
 
 copies lists the copies of pffft_priv_impl.h in each library, the object
 each came from and how many functions it has. A copy is a precision and a
-tag: pffft.c and pffft_double.c are the copies f32 and f64; in a build with
+tag: pffft.cpp and pffft_double.cpp are the copies f32 and f64; in a build with
 SIMD variants every copy's external functions have the prefix
 pffft_TAG_ or pffftd_TAG_, where TAG is the variant's id (x86_64_v3:
 pffft_x86_64_v3_, the copy f32 x86_64_v3; the baseline's is baseline; in
@@ -174,7 +174,7 @@ def named_copy(name: str, prefixes: dict):
 
 def obj_stem(path: str) -> str:
     """The object of a map or symbol table by the name of its source:
-    pffft.obj, MSVCRT:utility.obj, .../pffft.c.o and pffft.c all as pffft."""
+    pffft.obj, MSVCRT:utility.obj, .../pffft.cpp.o and pffft.cpp all as pffft."""
     stem = re.split(r"[/\\:]", path)[-1]
     for ext in (".obj", ".o", ".c", ".cpp", ".cc", ".S", ".s"):
         stem = stem.removesuffix(ext)
@@ -283,7 +283,7 @@ def nm_symbols(lib: Path, kinds: bool = False) -> list:
 def elf_functions(lib: Path) -> list:
     """[Fn] of an ELF library, from its symbol table in the order of the
     file (nm -a -p, GNU nm and llvm-nm alike): each object's local symbols
-    follow an entry with the name of its source (a pffft.c). Static functions
+    follow an entry with the name of its source (a pffft.cpp). Static functions
     so carry their object. The linker puts the hidden functions (a
     pffft_transform_internal) after an entry without a name (GNU ld; lld
     keeps them in their object's group), and the exported ones come last:

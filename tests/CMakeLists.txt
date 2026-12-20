@@ -137,14 +137,17 @@ endif()
 
 # compiles the library's sources itself, with malloc and free replaced
 if (PFFFT_USE_TYPE_FLOAT)
-  add_executable(test_alloc_fail test_alloc_fail.c)
+  # pffft.cpp is C++ (cmake/kernel_cxx.cmake): test_alloc_fail_pffft.cpp
+  # compiles it, test_alloc_fail.c the C sources
+  add_executable(test_alloc_fail test_alloc_fail.c test_alloc_fail_pffft.cpp)
+  pffft_kernel_cxx_flags(test_alloc_fail)
   target_compile_definitions(test_alloc_fail PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE PFFASTCONV_STATIC_DEFINE)
   target_include_directories(test_alloc_fail PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
   target_link_libraries(test_alloc_fail ${ASANLIB} ${MATHLIB})
 endif()
 
 # pffft compiled together with callers whose buffers are members of their
-# own structs (test_struct_buffers.c): as a unity build (_unity), and, with
+# own structs (test_struct_buffers.cpp): as a unity build (_unity), and, with
 # GCC, as sources of their own with link-time optimisation (_lto). GCC is
 # the compiler that got these cases wrong; Clang's LTO crashed the armhf
 # cross linker of CI. The tests compile the library's sources themselves:
@@ -155,11 +158,13 @@ endif()
 set(_struct_buffers_ipo OFF)
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
   include(CheckIPOSupported)
-  check_ipo_supported(RESULT _struct_buffers_ipo LANGUAGES C)
+  check_ipo_supported(RESULT _struct_buffers_ipo LANGUAGES C CXX)
 endif()
+# the kernels and the tests, which include them in the unity build, are
+# C++ (cmake/kernel_cxx.cmake); pffft_common.c is C
 function(pffft_struct_buffers_test name arch_flags)
-  set(_srcs test_struct_buffers.c test_struct_buffers_double.c)
-  set(_lto_srcs ${PFFFT_SOURCE_DIR}/src/pffft.c ${PFFFT_SOURCE_DIR}/src/pffft_double.c ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
+  set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
+  set(_lto_srcs ${PFFFT_SOURCE_DIR}/src/pffft.cpp ${PFFFT_SOURCE_DIR}/src/pffft_double.cpp)
   foreach (_kind unity lto)
     if (_kind STREQUAL "lto" AND NOT _struct_buffers_ipo)
       continue()
@@ -172,6 +177,7 @@ function(pffft_struct_buffers_test name arch_flags)
       add_executable(${_t} ${_srcs} ${_lto_srcs})
       set_target_properties(${_t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
     endif()
+    pffft_kernel_cxx_flags(${_t})
     target_compile_definitions(${_t} PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE ${ARGN})
     target_include_directories(${_t} PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
     if (arch_flags)
@@ -281,7 +287,7 @@ if (NOT PFFFT_DISABLE_WIDE AND NOT "${_pffft_c_flags};${_pffft_defs};${_pffft_di
   foreach (_p f32 f64)
     string(TOUPPER "${_p}" _P)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
-      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.c")
+      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.cpp")
         list(APPEND _avx_moves_members ${_id}_${_p}_eight)
       endif()
     endforeach()

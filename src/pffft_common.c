@@ -433,10 +433,10 @@ unsigned pffft_priv_cpu_features(void) {
 
 #else /* one variant per precision */
 
-/* The functions of pffft.c and pffft_double.c that are called here are
+/* The functions of pffft.cpp and pffft_double.cpp that are called here are
    hidden: in an ELF shared library a call to an exported one goes through
    the PLT, and a new entry there would move all the code of the library.
-   pffft.c gives two exported functions hidden names (aliases) for that. */
+   pffft.cpp gives two exported functions hidden names (aliases) for that. */
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
 #  define PFFFT_PRIV_HIDDEN __attribute__((visibility("hidden")))
 #  define PFFFT_PRIV_ALIASES 1

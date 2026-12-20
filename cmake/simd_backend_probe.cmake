@@ -3,8 +3,9 @@
 #       also sets PFFFT_SIMD_BACKEND_FLOAT and PFFFT_SIMD_BACKEND_DOUBLE
 #
 # The SIMD backend is chosen by the preprocessor in pf_float.h / pf_double.h.
-# To report it without guessing, compile a probe with the target's flags:
-#   const char pffft_simd_probe[] = "PFFFT_SIMD_ARCH[" VARCH "]";
+# To report it without guessing, compile a probe with the target's flags, as
+# C++ with the C++ compiler, as the kernels are:
+#   extern const char pffft_simd_probe[] = "PFFFT_SIMD_ARCH[" VARCH "]";
 # The literals concatenate to e.g. "PFFFT_SIMD_ARCH[NEON]", stored verbatim in
 # the object's read-only data. The probe is built as a static library, which is
 # only the uncompressed object files strung together, so file(STRINGS) can scan
@@ -27,7 +28,7 @@
 #
 # Single-config generators probe CMAKE_BUILD_TYPE. Multi-config generators
 # probe one configuration, CMAKE_TRY_COMPILE_CONFIGURATION or Debug, and the
-# report names it, since CMAKE_C_FLAGS_<CONFIG> may differ between them.
+# report names it, since CMAKE_CXX_FLAGS_<CONFIG> may differ between them.
 
 # One generator expression can span several list items, e.g.
 #   $<$<C_COMPILER_ID:GNU>:-Wall;-Wextra;-pedantic>
@@ -79,19 +80,19 @@ function(_pffft_probe_simd_arch target header out_var)
     string(TOUPPER "${_config}" _config_upper)
 
     # the compile options of the configuration probed, plus the definitions
-    _pffft_eval_compile_options(C "${_config_upper}" "${_opts}" _flags _unevaluated)
+    _pffft_eval_compile_options(CXX "${_config_upper}" "${_opts}" _flags _unevaluated)
     foreach(_d IN LISTS _defs)
         list(APPEND _flags "-D${_d}")
     endforeach()
 
     # besides flags, try_compile() forwards these, which can change the target
-    set(_sig "${CMAKE_C_COMPILER};${CMAKE_C_COMPILER_TARGET};${CMAKE_OSX_ARCHITECTURES};${CMAKE_OSX_SYSROOT};${CMAKE_SYSROOT}")
+    set(_sig "${CMAKE_CXX_COMPILER};${CMAKE_CXX_COMPILER_TARGET};${CMAKE_OSX_ARCHITECTURES};${CMAKE_OSX_SYSROOT};${CMAKE_SYSROOT}")
     foreach(_v IN LISTS CMAKE_TRY_COMPILE_PLATFORM_VARIABLES)
         string(APPEND _sig ";${_v}=${${_v}}")
     endforeach()
-    string(APPEND _sig ";${CMAKE_C_FLAGS};${_config};${CMAKE_C_FLAGS_${_config_upper}};${_flags};${header}")
+    string(APPEND _sig ";${CMAKE_CXX_FLAGS};${_config};${CMAKE_CXX_FLAGS_${_config_upper}};${_flags};${header}")
     # and the probe itself, as it has changed between versions of pffft
-    string(APPEND _sig ";probe 2;${CMAKE_OBJDUMP}")
+    string(APPEND _sig ";probe 3;${CMAKE_OBJDUMP}")
     # and the headers themselves, e.g. after updating pffft in a build tree
     file(GLOB _simd_headers "${CMAKE_CURRENT_SOURCE_DIR}/src/simd/*.h")
     foreach(_h IN LISTS _simd_headers)
@@ -106,8 +107,8 @@ function(_pffft_probe_simd_arch target header out_var)
     endif()
 
     set(_dir "${CMAKE_CURRENT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/pffft_simd_probe")
-    set(_src "${_dir}/probe_${out_var}.c")
-    # the headers expect ALWAYS_INLINE from the including .c file
+    set(_src "${_dir}/probe_${out_var}.cpp")
+    # the headers expect ALWAYS_INLINE from the including source
     file(WRITE "${_src}"
         "#if defined(_MSC_VER)\n"
         "#  define ALWAYS_INLINE(return_type) __forceinline return_type\n"
@@ -115,7 +116,7 @@ function(_pffft_probe_simd_arch target header out_var)
         "#  define ALWAYS_INLINE(return_type) inline return_type\n"
         "#endif\n"
         "#include \"simd/${header}\"\n"
-        "const char pffft_simd_probe[] = \"PFFFT_SIMD_ARCH[\" VARCH \"]\";\n"
+        "extern const char pffft_simd_probe[] = \"PFFFT_SIMD_ARCH[\" VARCH \"]\";\n"
         "#if defined(__riscv)\n"
         "v4sf pffft_simd_probe_fn(v4sf a, v4sf b) { return VMADD(a, b, a); }\n"
         "#endif\n")
@@ -125,7 +126,7 @@ function(_pffft_probe_simd_arch target header out_var)
     # LTO stores bitcode instead of plain data bytes, which file(STRINGS)
     # cannot see into; LTO does not change the predefined SIMD macros
     set(_probe_flags ${_flags})
-    if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         list(APPEND _probe_flags "-fno-lto")
     endif()
     # a universal Apple build has one string per slice, in no reliable order;
@@ -145,6 +146,7 @@ function(_pffft_probe_simd_arch target header out_var)
         try_compile(_ok "${_dir}/build_${out_var}" "${_src}"
             CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CMAKE_CURRENT_SOURCE_DIR}/src"
             COMPILE_DEFINITIONS ${_probe_flags}
+            CXX_STANDARD 17
             OUTPUT_VARIABLE _log
             COPY_FILE "${_out}.bin")
 
@@ -205,7 +207,7 @@ function(pffft_report_simd_backend target)
             set(_opts "")
         endif()
         string(TOUPPER "${_config}" _config_upper)
-        _pffft_eval_compile_options(C "${_config_upper}" "${_opts}" _applied _unevaluated)
+        _pffft_eval_compile_options(CXX "${_config_upper}" "${_opts}" _applied _unevaluated)
         foreach(_opt IN LISTS _unevaluated)
             if (_opt MATCHES "(^|[:;, ])(-m[a-z]|/arch:)")
                 string(APPEND _parts " (not counting the machine options in generator"
@@ -215,7 +217,7 @@ function(pffft_report_simd_backend target)
         endforeach()
         message(STATUS "Detected SIMD backend for ${target}: ${_parts}")
         if (_parts MATCHES "RVV \\(scalar code\\)")
-            message(WARNING "${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION} compiles pffft's RVV"
+            message(WARNING "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} compiles pffft's RVV"
                             " backend to scalar code, without vector instructions. The backend is"
                             " written with GCC vector types, which gcc turns into RVV instructions"
                             " from version 14 on; use gcc 14 or later, or clang 18 or later.")

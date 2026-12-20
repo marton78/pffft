@@ -1,0 +1,112 @@
+# pffft's kernels as C++17 behind its C interface.
+#
+# pffft_kernel_cxx(<object target>): compiles the kernel sources of
+# <object target> (the .cpp sources; pffft_common.c and pffft_dispatch.c
+# are C) as C++17, with the flags that keep the code of the C sources they
+# were:
+#   - no exceptions and no RTTI: the library links no C++ runtime;
+#   - GCC: floating-point contraction within one expression only
+#     (-ffp-contract=on), what Clang and clang-cl do by default: GCC's C++
+#     default contracts across statements too (fast), which lets an inlined
+#     copy of a function round otherwise than another, and the transform in
+#     place then gives other bits than out of place. GCC 14 and later fuse
+#     a*b+c written in one expression, so its bits are Clang's; earlier GCC
+#     takes on as off. Not for RISC-V, where CMakeLists.txt asks for
+#     -ffp-contract=fast;
+#   - Clang, but not clang-cl: -fno-finite-loops, since C++ lets the
+#     compiler assume that loops end and C99 does not (clang-cl assumes it
+#     in C too);
+#   - -Werror=align-mismatch where the compiler has it (Clang).
+# The SIMD backend and variants follow the kernels' compiler and flags
+# (CMAKE_CXX_FLAGS; TARGET_C_ARCH and TARGET_C_EXTRA set pffft's C and C++
+# code alike); pffft_common.c and pffft_dispatch.c take CMAKE_C_FLAGS. The C
+# compiler must be the same compiler, and the machine options of
+# CMAKE_C_FLAGS those of CMAKE_CXX_FLAGS (a warning says where they are
+# not).
+
+include(CheckCXXCompilerFlag)
+
+function(_pffft_check_same_compilers)
+  if (NOT CMAKE_C_COMPILER_ID STREQUAL CMAKE_CXX_COMPILER_ID)
+    message(FATAL_ERROR "pffft compiles its kernels with the C++ compiler, with the flags the C compiler was "
+                        "checked for: the C compiler (${CMAKE_C_COMPILER_ID}) and the C++ compiler "
+                        "(${CMAKE_CXX_COMPILER_ID}) must be the same compiler")
+  endif()
+  if (NOT "${CMAKE_C_COMPILER_FRONTEND_VARIANT}" STREQUAL "${CMAKE_CXX_COMPILER_FRONTEND_VARIANT}")
+    message(FATAL_ERROR "pffft: the C compiler (${CMAKE_C_COMPILER_FRONTEND_VARIANT} frontend) and the C++ "
+                        "compiler (${CMAKE_CXX_COMPILER_FRONTEND_VARIANT} frontend) must be the same compiler")
+  endif()
+  if (NOT CMAKE_C_COMPILER_VERSION VERSION_EQUAL CMAKE_CXX_COMPILER_VERSION)
+    message(WARNING "pffft: the C compiler is ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}, the C++ compiler "
+                    "${CMAKE_CXX_COMPILER_VERSION}: the kernels are compiled with the C++ one, with the flags "
+                    "checked with the C one")
+  endif()
+endfunction()
+
+# the machine options (-m..., /arch:...) of CMAKE_<lang>_FLAGS and of each
+# configuration's
+function(_pffft_machine_options lang out_var)
+  set(_flags "${CMAKE_${lang}_FLAGS}")
+  foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
+    string(TOUPPER "${_cfg}" _cfg)
+    string(APPEND _flags " ${CMAKE_${lang}_FLAGS_${_cfg}}")
+  endforeach()
+  separate_arguments(_flags)
+  set(_m "")
+  foreach (_f IN LISTS _flags)
+    if (_f MATCHES "^(-m|[/-]arch:)")
+      list(APPEND _m "${_f}")
+    endif()
+  endforeach()
+  set(${out_var} "${_m}" PARENT_SCOPE)
+endfunction()
+
+function(_pffft_check_machine_options)
+  _pffft_machine_options(C _c)
+  _pffft_machine_options(CXX _cxx)
+  if (NOT "${_c}" STREQUAL "${_cxx}")
+    string(REPLACE ";" " " _c "${_c}")
+    string(REPLACE ";" " " _cxx "${_cxx}")
+    message(WARNING "pffft: its kernels are C++ and take CMAKE_CXX_FLAGS, whose machine options ('${_cxx}') "
+                    "choose its SIMD backend and variants; its C sources (pffft_common.c, pffft_dispatch.c) "
+                    "take CMAKE_C_FLAGS, whose machine options ('${_c}') differ: the library then needs what "
+                    "both enable. Give both the same.")
+  endif()
+endfunction()
+
+function(pffft_kernel_cxx target)
+  _pffft_check_same_compilers()
+  _pffft_check_machine_options()
+  pffft_kernel_cxx_flags(${target})
+endfunction()
+
+# pffft_kernel_cxx_flags(<target>): the standard and the flags above, for
+# the C++ sources of <target> (also tests that compile the kernels
+# themselves)
+function(pffft_kernel_cxx_flags target)
+  target_compile_features(${target} PRIVATE cxx_std_17)
+
+  set(_opts "")
+  if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    list(APPEND _opts /GR- /EHs-c-)
+  else()
+    list(APPEND _opts -fno-exceptions -fno-rtti)
+  endif()
+  if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
+    list(APPEND _opts -ffp-contract=on)
+  endif()
+  if (CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    check_cxx_compiler_flag(-fno-finite-loops PFFFT_CXX_HAS_NO_FINITE_LOOPS)
+    if (PFFFT_CXX_HAS_NO_FINITE_LOOPS)
+      list(APPEND _opts -fno-finite-loops)
+    endif()
+  endif()
+  if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    check_cxx_compiler_flag(-Werror=align-mismatch PFFFT_CXX_HAS_ALIGN_MISMATCH)
+    if (PFFFT_CXX_HAS_ALIGN_MISMATCH)
+      list(APPEND _opts -Werror=align-mismatch)
+    endif()
+  endif()
+  string(REPLACE ";" "$<SEMICOLON>" _opts "${_opts}")
+  target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${_opts}>")
+endfunction()

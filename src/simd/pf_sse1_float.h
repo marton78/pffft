@@ -46,10 +46,12 @@ typedef __m128 v4sf;
  *  anyway so you will have to work if you want to enable AVX with its 256-bit vectors. */
 #  define SIMD_SZ 4
 
+PF_LOCAL_TYPES_BEGIN
 typedef union v4sf_union {
   v4sf  v;
   float f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 #  define VARCH "SSE1"
 #  define VREQUIRES_ALIGN 1

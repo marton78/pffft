@@ -10,13 +10,20 @@
 # * check_runtime_refs: no reference to the C++ runtime, nothing outside
 #   the C runtime's allowlist of the platform. Fixture: a library with an
 #   object that calls operator new.
+# * check_exports_pffft (a shared library, ELF or Mach-O): the library
+#   exports the functions that the public headers declare with
+#   PFFFT_EXPORT, and the self-tests of the SIMD macros, and nothing else. Fixture: a shared library without the
+#   hidden visibility preset, which exports a name its header does not
+#   declare.
 # * check_lto_odr_pffft (GCC, link-time optimisation): the library's
 #   objects (every variant, both precisions, the eight-lane copies) link
-#   with -Werror=odr -Werror=lto-type-mismatch in either order. Fixtures:
+#   with -Werror=odr -Werror=lto-type-mismatch in either order, with a
+#   program in C and (check_lto_odr_pffft_cxx) one in C++ through
+#   pffft.hpp. Fixtures:
 #   two definitions of the setup (C++), and a union declared differently
 #   (C).
 #
-# The symbol checks read static libraries of machine code: not with
+# The other symbol checks read static libraries of machine code: not with
 # link-time optimisation (the scripts skip then), not shared libraries.
 
 if (EMSCRIPTEN)
@@ -104,7 +111,7 @@ if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link
     string(TOUPPER "${_p}" _P)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
       list(APPEND _members ${_id}_${_p})
-      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.c")
+      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.cpp")
         list(APPEND _members ${_id}_${_p}_eight)
       endif()
     endforeach()
@@ -168,6 +175,30 @@ if (NOT BUILD_SHARED_LIBS AND NOT _link_asan)
     PASS_REGULAR_EXPRESSION "C\\+\\+ runtime \\(new or delete\\)")
 endif()
 
+# --- a shared library exports what the public headers declare, no more
+get_property(_link_shared GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS)
+if (_link_shared AND _link_format MATCHES "^(ELF|MACHO)$" AND NOT _link_asan)
+  set(_exports_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_exports.cmake")
+  if (BUILD_SHARED_LIBS)
+    set(_inc "${PFFFT_SOURCE_DIR}/include/pffft")
+    add_test(NAME check_exports_pffft
+      COMMAND ${CMAKE_COMMAND} "-DNM=${CMAKE_NM}" -DFORMAT=${_link_format} "-DLIB=$<TARGET_FILE:PFFFT>"
+              -DMACRO=PFFFT_EXPORT "-DHEADERS=${_inc}/pffft_types.h,${_inc}/pffft.h,${_inc}/pffft_double.h"
+              "-DALSO=validate_pffftd?_simd(_ex|_variant_ex)?" -P "${_exports_script}")
+    set_tests_properties(check_exports_pffft PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
+  endif()
+  add_library(pffft_fixture_exports SHARED fixture_exports.c)
+  set_target_properties(pffft_fixture_exports PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF UNITY_BUILD OFF
+                        C_VISIBILITY_PRESET default)
+  add_test(NAME check_exports_fixture
+    COMMAND ${CMAKE_COMMAND} "-DNM=${CMAKE_NM}" -DFORMAT=${_link_format}
+            "-DLIB=$<TARGET_FILE:pffft_fixture_exports>" -DMACRO=FIXTURE_EXPORT
+            "-DHEADERS=${CMAKE_CURRENT_SOURCE_DIR}/fixture_exports.h" -P "${_exports_script}")
+  set_tests_properties(check_exports_fixture PROPERTIES
+    SKIP_REGULAR_EXPRESSION "SKIPPED:"
+    PASS_REGULAR_EXPRESSION "FIXTURE_EXPORT:[ \n]+pffft_fixture_undeclared")
+endif()
+
 # --- GCC: -Werror=odr -Werror=lto-type-mismatch in both object orders
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT _link_asan)
   set(_lto_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_lto_link.cmake")
@@ -193,11 +224,25 @@ if (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT _link_asan)
         string(APPEND _archives ",$<TARGET_FILE:PFFASTCONV>")
       endif()
     endif()
+    # and a program in C++, through pffft.hpp
+    add_library(pffft_lto_main_cxx OBJECT lto_main_cxx.cpp)
+    set_target_properties(pffft_lto_main_cxx PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
+    target_include_directories(pffft_lto_main_cxx PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
+    pffft_test_precisions(pffft_lto_main_cxx)
     if (_pffft_type STREQUAL "STATIC_LIBRARY")
+      target_compile_definitions(pffft_lto_main_cxx PRIVATE PFFFT_STATIC_DEFINE)
       add_test(NAME check_lto_odr_pffft
         COMMAND ${CMAKE_COMMAND} ${_lto_args} "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/lto_odr_pffft"
                 "-DARCHIVES=${_archives}" "-DFIRST=$<TARGET_OBJECTS:pffft_lto_main>" "-DLIBS=${MATHLIB}"
                 -P "${_lto_script}")
+      set(_lto_cxx_flags "${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}")
+      if (CMAKE_SYSROOT)
+        string(APPEND _lto_cxx_flags " --sysroot=${CMAKE_SYSROOT}")
+      endif()
+      add_test(NAME check_lto_odr_pffft_cxx
+        COMMAND ${CMAKE_COMMAND} "-DCC=${CMAKE_CXX_COMPILER}" "-DAR=${CMAKE_AR}" "-DFLAGS=${_lto_cxx_flags}"
+                "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/lto_odr_pffft_cxx" "-DARCHIVES=${_archives}"
+                "-DFIRST=$<TARGET_OBJECTS:pffft_lto_main_cxx>" "-DLIBS=${MATHLIB}" -P "${_lto_script}")
     endif()
   endif()
 

@@ -93,9 +93,10 @@ runners for most changes. Which check a change needs:
   Mac, SSE/AVX/FMA on the same Mac under Rosetta (configure with
   `-DCMAKE_OSX_ARCHITECTURES=x86_64` and run with `ROSETTA_ADVERTISE_AVX=1`;
   accuracy needs no timing). Add one gcc run (an x86 or Arm Linux runner),
-  as gcc's code differs most from clang's (pffft builds with -std=c99, where
-  gcc does not contract `a*b+c`, but for RISC-V, where CMake sets
-  -ffp-contract=fast; clang and clang-cl fuse within one expression). On
+  as gcc's code differs most from clang's (pffft's kernels are built with
+  -ffp-contract=on, where gcc 14 and later fuse `a*b+c` within one
+  expression as clang and clang-cl do, and earlier gcc does not fuse; for
+  RISC-V, CMake sets -ffp-contract=fast). On
   Windows the tools build with clang-cl (`-T ClangCL`): pffft is not built
   with MSVC (cl.exe).
   The phones run the same NEON code with the same compiler: not needed.
@@ -204,7 +205,7 @@ requirements as `PF_X86_*`, `PF_ARM_*`, `PF_RV_*` or `PF_PPC_*` bits joined with
 name every feature the flags enable; flags; the bits, their detection and
 what the compiler's flags enable are in `src/cpu_features/<arch>.h`, which
 `src/pf_cpu_features.h` includes for the architecture built) and a one-line source per
-precision, `src/variants/<id>_f32.c`, `<id>_f64.c`. The variants are
+precision, `src/variants/<id>_f32.cpp`, `<id>_f64.cpp`. The variants are
 numbered per precision (`PFFFT_F32_VARIANT_k`, `PFFFT_F64_VARIANT_k`): on
 x86-64 float has two and double three, on 32-bit Arm and PowerPC double has
 one. Which x86 CI runners run `x86_64_v4` depends on where a job lands
@@ -213,7 +214,7 @@ one. Which x86 CI runners run `x86_64_v4` depends on where a job lands
 dispatch". Builds with `TARGET_C_ARCH` (the benchmark tools' local builds use
 `native`), with `-DPFFFT_SIMD_VARIANTS_FILE=` (empty) or for other
 architectures have one variant and must keep master's kernels at master's
-addresses: check a change to `pffft.c`, `pffft_double.c`,
+addresses: check a change to `pffft.cpp`, `pffft_double.cpp`,
 `pffft_precision_impl.h` or `pffft_priv_impl.h` with `layout.py diff`
 against master. `pffft_priv_impl.h`
 must keep its line count where `__LINE__` reaches code (the asserts of
@@ -391,8 +392,8 @@ one job): trust a narrow band only next to an A/A of the same job.
 
 - C headers: `.h` (e.g., `pffft.h`, `pffastconv.h`)
 - C++ headers: `.hpp` (e.g., `pffft.hpp`)
-- C sources: `.c` (e.g., `pffft.c`, `pffft_common.c`)
-- C++ sources: `.cpp` (e.g., `pf_mixer.cpp`, `pf_conv.cpp`)
+- C sources: `.c` (e.g., `pffft_common.c`, `pffft_dispatch.c`)
+- C++ sources: `.cpp` (e.g., `pffft.cpp`, the kernels behind the C interface; `pf_mixer.cpp`, `pf_conv.cpp`)
 - SIMD headers: `simd/pf_*.h`
 - Tests: `test_*.c` and `test_*.cpp`
 - Benchmarks: `bench_*.c` and `bench_*.cpp`

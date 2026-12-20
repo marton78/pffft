@@ -54,6 +54,7 @@
    buffers aligned to 16 bytes that the SSE2 baseline takes (glibc's malloc
    gives them), at the speed of aligned ones; with 32 they emit vmovapd,
    which faults there. */
+PF_LOCAL_TYPES_BEGIN
 #if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
 typedef __m256d v4sf __attribute__((aligned(16)));
 #  define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */
@@ -75,6 +76,7 @@ typedef union v4sf_union {
   v4sf  v;
   double f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 #  define VARCH "AVX"
 #  define VREQUIRES_ALIGN 1

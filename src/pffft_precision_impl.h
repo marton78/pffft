@@ -54,12 +54,12 @@
    order to take advantage of SIMD instructions of modern CPUs.
 */
 
-/* The body of pffft.c and pffft_double.c, the copies f32 and f64 of pffft
+/* The body of pffft.cpp and pffft_double.cpp, the copies f32 and f64 of pffft
    (docs/code-layout.md): the compiler macros, the SIMD macros of the
    precision, the names of the copy's functions, then the implementation,
    pffft_priv_impl.h. Each of the two files includes it once, after
    defining
-     PFFFT_PRECISION_DOUBLE  (pffft_double.c only) the copy is double
+     PFFFT_PRECISION_DOUBLE  (pffft_double.cpp only) the copy is double
      PFFFT_NAME_STEM         the prefix of its functions: pffft_, pffftd_
      SETUP_STRUCT, PFFFT_VARIANT_TABLE_T, FUNC_ALIGNED_MALLOC and
      FUNC_ALIGNED_FREE, and in a build without runtime dispatch
@@ -103,9 +103,24 @@
 #if defined(COMPILER_GCC)
 #  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
 #  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
-#  define RESTRICT __restrict
-/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size */
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
+/* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
+#  define RESTRICT __restrict__
+/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size.
+   An array of variable length, which C++ has as an extension of GCC and
+   Clang: their warning (-pedantic) left out here only */
+#  if !defined(__cplusplus)
+#    define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
+#  else
+#    if defined(__clang__)
+#      define PF_VLA_PUSH _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wvla-extension\"")
+#      define PF_VLA_POP _Pragma("clang diagnostic pop")
+#    else
+#      define PF_VLA_PUSH _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wvla\"")
+#      define PF_VLA_POP _Pragma("GCC diagnostic pop")
+#    endif
+#    define VLA_ARRAY_ON_STACK(type__, varname__, size__) \
+       PF_VLA_PUSH type__ varname__[size__] PF_STACK_ARRAY_ALIGN; PF_VLA_POP
+#  endif
 #elif defined(COMPILER_MSVC)
 #  define ALWAYS_INLINE(return_type) __forceinline return_type
 #  define NEVER_INLINE(return_type) __declspec(noinline) return_type
@@ -126,6 +141,12 @@
    SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
    vectors should be limited to these macros 
 */
+/* compiled as C++, the types of the backend and of pffft_priv_impl.h are
+   this copy's own (simd/pf_local_types.h) */
+#ifdef __cplusplus
+#  define PF_LOCAL_TYPES_BEGIN namespace {
+#  define PF_LOCAL_TYPES_END }
+#endif
 #ifdef PFFFT_PRECISION_DOUBLE
 #  if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
 /* a variant above the baseline of a build that dispatches at run time: its
@@ -143,15 +164,22 @@
 
 #ifdef PFFFT_PRECISION_DOUBLE
 /* have code comparable with this definition: pffft_priv_impl.h is
-   written for float */
+   written for float (in C++, Clang warns of a keyword's macro) */
+#  if defined(__cplusplus) && defined(__clang__)
+#    pragma clang diagnostic push
+#    pragma clang diagnostic ignored "-Wkeyword-macro"
+#  endif
 #  define float double
+#  if defined(__cplusplus) && defined(__clang__)
+#    pragma clang diagnostic pop
+#  endif
 #endif
 
 /* the names of this copy's functions (pffft_names.h) */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
-   src/variants/<id>_f32.c (_f64.c), compiled with PFFFT_VARIANT_ID=<id>,
-   includes pffft.c (pffft_double.c); without PFFFT_VARIANT_ID, that file is
+   src/variants/<id>_f32.cpp (_f64.cpp), compiled with PFFFT_VARIANT_ID=<id>,
+   includes pffft.cpp (pffft_double.cpp); without PFFFT_VARIANT_ID, that file is
    the baseline */
 #  include "pffft_dispatch.h"
 #  ifdef PFFFT_VARIANT_ID
@@ -168,8 +196,8 @@
 #  endif
 #  define PFFFT_COPY_PREFIX PFFFT_NAME_STEM
 #endif
-/* The eight-lane copy (pffft_eight.c, pffft_double_eight.c and
-   src/variants/<id>_<prec>_eight.c, compiled with PFFFT_EIGHT_LANES and the
+/* The eight-lane copy (pffft_eight.cpp, pffft_double_eight.cpp and
+   src/variants/<id>_<prec>_eight.cpp, compiled with PFFFT_EIGHT_LANES and the
    flags of the copy it belongs to): the same code with eight lanes per
    vector (simd/pf_avx_float.h, simd/pf_avx512_double.h), for the complex
    transforms that its four-lane copy hands it (new_setup). Its functions
@@ -197,6 +225,19 @@
 #endif
 #include "pffft_names.h"
 
+#ifdef PFFFT_DISPATCH
+#  define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
+#  include "pf_cpu_features.h" /* for pffft_dispatch_variant.h, with its system headers */
+#endif
+
+/* Compiled as C++, the implementation has C linkage: the functions that
+   are not static keep their names (those of the API, the eight-lane copy's,
+   the variants' and their tables, which pffft_dispatch.c and
+   pffft_common.c call). The headers of the system and of the compiler are
+   included above. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 #ifdef PFFFT_EIGHT_LANES
 #  if SIMD_SZ == 8
 /* hidden, without a table: only its four-lane copy calls it */
@@ -205,11 +246,6 @@
 #    endif
 #    undef PFFFT_EXPORT
 #    define PFFFT_EXPORT
-#    ifdef PFFFT_DISPATCH
-#      define PFFFT_SETUP_EXTRA const void *variant; /* as its four-lane copy's setups */
-#    else
-#      define PFFFT_SETUP_EXTRA
-#    endif
 void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
 #    include "pffft_priv_impl.h"
 #    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
@@ -223,6 +259,8 @@ typedef int PF_VNAME(no_eight_lanes);
 #elif defined(PFFFT_DISPATCH)
 #  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
 #else
-#  define PFFFT_SETUP_EXTRA
 #  include "pffft_priv_impl.h"
+#endif
+#ifdef __cplusplus
+}
 #endif

@@ -147,8 +147,8 @@ verdict says so. Anything else is undetermined: more pads, more launches, or
 another compiler (MSVC or Clang on x86).
 
 **Copies of the code.** The kernels are static functions of
-`pffft_priv_impl.h`, which pffft compiles once per precision: `pffft.c` is
-the copy f32, `pffft_double.c` the copy f64, and the same kernel (radf4_ps)
+`pffft_priv_impl.h`, which pffft compiles once per precision: `pffft.cpp` is
+the copy f32, `pffft_double.cpp` the copy f64, and the same kernel (radf4_ps)
 is in both. The two files differ only in their names and precision; what
 they share, from the compiler macros to the names of the copy's functions,
 is `pffft_precision_impl.h`. A build with SIMD variants has one copy per variant and

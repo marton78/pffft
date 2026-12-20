@@ -46,10 +46,12 @@ typedef float32x4_t v4sf;
 
 #  define SIMD_SZ 4
 
+PF_LOCAL_TYPES_BEGIN
 typedef union v4sf_union {
   v4sf  v;
   float f[SIMD_SZ];
 } v4sf_union;
+PF_LOCAL_TYPES_END
 
 #  define VARCH "NEON"
 #  define VREQUIRES_ALIGN 0  /* usually no alignment required */

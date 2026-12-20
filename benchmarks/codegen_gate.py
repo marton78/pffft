@@ -30,7 +30,7 @@ report compares, for each pair A:B and each target:
            other code, other data only near a function's own, and a local
            function or data object on one side are for review;
   policy   whether the compiler, with the flags of each of pffft's copies
-           (src/pffft.c, each SIMD variant), fuses a multiply and an add
+           (src/pffft.cpp, each SIMD variant), fuses a multiply and an add
            within one expression and across statements (probed by build, in
            OUT/NAME/TARGET/contraction): a change fails;
   bits     with accuracy.csv on both sides, the hashes of every case of
@@ -319,8 +319,14 @@ def targets_arg(text: str) -> list:
 # ---- floating-point policy ----
 
 PROBE = """\
+#ifdef __cplusplus
+extern "C" {
+#endif
 float pf_probe_expression(float a, float b, float c) { return a * b + c; }
 float pf_probe_statements(float a, float b, float c) { float t = a * b; return t + c; }
+#ifdef __cplusplus
+}
+#endif
 """
 FUSED = re.compile(r"\b(v?fn?m(add|sub|la|ls|acc|sac)[\w.]*|xsn?m(add|sub)\w*|xvn?m(add|sub)\w*|v?fma[\w.]*|"
                    r"f32x4\.relaxed_madd|vfnma\w*|vfms\w*)\b", re.I)
@@ -329,22 +335,24 @@ FUSED = re.compile(r"\b(v?fn?m(add|sub|la|ls|acc|sac)[\w.]*|xsn?m(add|sub)\w*|xv
 def policy(tree: Path, obj_dir: Path) -> str:
     """Whether the compiler fuses a multiply and an add within an expression
     and across statements (e: and s:, fused or separate), with the flags of
-    each of pffft's copies in tree's compilation database: src/pffft.c (the
-    baseline, or the one copy) and each SIMD variant's sources
-    (src/variants/), those with the same flags together."""
+    each of pffft's copies in tree's compilation database: src/pffft.c or
+    src/pffft.cpp (the baseline, or the one copy) and each SIMD variant's
+    sources (src/variants/), those with the same flags together, compiled
+    as their sources are (C, or C++)."""
     db = tree / "compile_commands.json"
     if not db.exists():
         return "not probed (no compilation database)"
     entries = json.loads(db.read_text())
-    # the library's objects (CMakeFiles/PFFFT.dir), not the tests' own
-    # builds of the same sources
-    chosen = [x for x in entries if re.search(r"[/\\]src[/\\](pffft\.c|variants[/\\]\w+\.c)$", x["file"])
-              and re.search(r"PFFFT\.dir[/\\]", x.get("output", "") or x.get("command", "")
+    # the library's objects (CMakeFiles/PFFFT_objects.dir, which
+    # CMakeLists.txt stages for PFFFT; CMakeFiles/PFFFT.dir in older
+    # revisions), not the tests' own builds of the same sources
+    chosen = [x for x in entries if re.search(r"[/\\]src[/\\](pffft|variants[/\\]\w+)\.(c|cpp)$", x["file"])
+              and re.search(r"PFFFT(_objects)?\.dir[/\\]", x.get("output", "") or x.get("command", "")
                             + " ".join(x.get("arguments", [])))]
     if not chosen:
-        return "not probed (src/pffft.c not compiled)"
+        return "not probed (src/pffft.cpp not compiled)"
     groups = {}  # flags -> [source stems]
-    for e in sorted(chosen, key=lambda x: (not x["file"].endswith("pffft.c"), x["file"])):
+    for e in sorted(chosen, key=lambda x: (not re.search(r"[/\\]pffft\.(c|cpp)$", x["file"]), x["file"])):
         cmd = e.get("arguments") or shlex.split(e["command"], posix=os.name != "nt")
         # Windows' split keeps the quotes ("C:\Program Files\...\clang-cl.exe")
         cmd = [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in cmd]
@@ -361,7 +369,7 @@ def policy(tree: Path, obj_dir: Path) -> str:
 
 def probe_one(e: dict, cmd: list, obj_dir: Path) -> str:
     obj_dir.mkdir(parents=True, exist_ok=True)
-    probe_c, probe_o = obj_dir / "probe.c", obj_dir / "probe.o"
+    probe_c, probe_o = obj_dir / ("probe" + Path(e["file"]).suffix), obj_dir / "probe.o"
     probe_c.write_text(PROBE)
     out, skip = [], 0
     for a in cmd:

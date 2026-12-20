@@ -459,8 +459,17 @@ function(_pffft_resolve_arch lang target out_arch)
         set(_arch "")
         # elsewhere "auto" acts as "none", with a warning at configure time
         if (PFFFT_TARGET_IS_RISCV64 AND CMAKE_${lang}_COMPILER_ID MATCHES "^(GNU|Clang)$")
-            # auto chooses the -march itself: one from elsewhere contradicts it
+            # auto chooses the -march itself: one from elsewhere contradicts it,
+            # also one for C++ where <target> compiles C++ with these flags
+            # (property PFFFT_ARCH_ALSO_CXX: pffft's kernels)
             _pffft_find_march(${lang} ${target} _flag _where)
+            get_target_property(_also_cxx ${target} PFFFT_ARCH_ALSO_CXX)
+            if (NOT _flag AND lang STREQUAL "C" AND _also_cxx)
+                _pffft_find_march(CXX ${target} _flag _where)
+                if (_flag)
+                    string(APPEND _where " (for C++, which ${target}'s kernels are)")
+                endif()
+            endif()
             if (_flag)
                 message(FATAL_ERROR "TARGET_${lang}_ARCH=auto conflicts with ${_flag} in ${_where}:"
                                     " auto chooses the -march itself. Set TARGET_${lang}_ARCH=none to"
