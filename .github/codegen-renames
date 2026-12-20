@@ -11,3 +11,16 @@
 # complex radix 3: Cplx3<L>::passf3<F>, F the flags (PF_ALL = 1)
 ^passf3_ps$=passf3<0>
 ^passf3_pf_ps$=passf3<1>
+
+# complex radix 4: Cplx4<L>::passf4<F>, F the flags (PF_ALL = 1,
+# PF_LINES = 4, PF_ROWS = 8, PF_RI4 = 16)
+^passf4_ps$=passf4<0>
+^passf4_pf_ps$=passf4<1>
+^passf4_ln_ps$=passf4<4>
+^passf4_pfln_ps$=passf4<5>
+^passf4_rw_ps$=passf4<8>
+^passf4_pfrw_ps$=passf4<9>
+^passf4_ri_ps$=passf4<16>
+^passf4_ri_pf_ps$=passf4<17>
+^passf4_ri_ln_ps$=passf4<20>
+^passf4_ri_pfln_ps$=passf4<21>

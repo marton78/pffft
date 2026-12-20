@@ -350,8 +350,9 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 /* The row kernels run in the transforms whose arrays the setup's
    wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
    the defaults and why): f##_rw_ps and f##_pfrw_ps (with the prefetches)
-   of passf4, radf4 and radb4 hold the rows two per register, f##_ps and
-   the others are the four-lane loops. ROWS_CALL(ok, pf, f, args) calls the
+   of radf4 and radb4, and passf4<PF_ROWS> and passf4<PF_ROWS | PF_ALL> of
+   Cplx4, hold the rows two per register, f##_ps and the others are the
+   four-lane loops. ROWS_CALL(ok, pf, f, args) calls the
    row kernel where the passes pair rows (PF_ROWS without PF_LINES) and ok,
    the pass has two rows to pair; else as LN_CALL. */
 #  if PF_ON
@@ -379,9 +380,9 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    transforms whose arrays the setup's wide_ri_min_complex and
    wide_ri4_max_complex, wide_ri6_max_complex and wide_ri8_max_complex take
    (PF_RI4, PF_RI6, PF_RI8; pffft_tuning.h has the defaults and why):
-   f##_ri_ps and the others of passf8, passf6 and passf4 (RI_CALL,
-   PASSF4_CALL), and the [re | im] branch of passb8_il_ps, passb6_il_ps
-   and passb4_il_ps. */
+   f##_ri_ps and the others of passf8 and passf6 (RI_CALL), the
+   passf4<PF_RI4 ...> kernels of Cplx4, and the [re | im] branch of
+   passb8_il_ps, passb6_il_ps and passb4_il_ps. */
 /* [re | im] kernels: the leg (x1 - x3) times i of a radix-4 butterfly as
    passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
@@ -401,17 +402,15 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #  define YST_IL_AT(p, X) YSTORE(p, YIL(X, il_))
 #  define YST_IL(j, X) YST_IL_AT(ch + (j)*l1ido, X)
 #endif
-/* the calls of the radix-4 passes with twiddles: with PF_WIDE, their row
-   kernels where the pass has two rows to pair (ROWS_CALL); else LN_CALL */
+/* the calls of the real radix-4 passes with twiddles: with PF_WIDE, their
+   row kernels where the pass has two rows to pair (ROWS_CALL); else
+   LN_CALL (the complex radix-4 pass picks its kernel in Cplx4::call) */
 #if PF_WIDE
-#  define PASSF4_CALL(pf, ido, l1, args) do { if ((ido) == 2 && ((pf) & PF_RI4)) LN_CALL(pf, passf4_ri, args); \
-     else ROWS_CALL((ido) > 2 && (l1) % 2 == 0, pf, passf4, args); } while (0)
 /* the last pass of radix 8 or 6 (flag PF_RI8, PF_RI6): its [re | im] kernel
    f##_ri_ps or f##_ri_pf_ps where pf has the flag, else as PF_CALL */
 #  define RI_CALL(pf, flag, f, args) do { if ((pf) & (flag)) PF_CALL(pf, f##_ri, args); \
      else PF_CALL(pf, f, args); } while (0)
 #else
-#  define PASSF4_CALL(pf, ido, l1, args) LN_CALL(pf, passf4, args)
 #  define RI_CALL(pf, flag, f, args) PF_CALL(pf, f, args)
 #endif
 #if PF_WIDE && PFFFT_WIDE_REAL_ROWS
@@ -427,8 +426,8 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    constants, e.g. REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL). The
    complex ones also make fsign a constant. One macro per parameter list
    (REALn and CPLXn: n - 1 twiddle arrays); the wrapper's name is written
-   out in full where the macro is used. Complex radix 3 is a template of
-   the layout instead (Cplx3). */
+   out in full where the macro is used. Complex radix 3 and 4 are
+   templates of the layout instead (Cplx3, Cplx4). */
 #define REAL2_WRAPPER(name, loop, flags)                                      \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
                                  const float *wa1) {                         \
@@ -455,15 +454,6 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #define REAL_IDO1_WRAPPER(name, loop, flags)                                  \
   static NEVER_INLINE(void) name(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) { \
     loop(l1, cc, ch, flags);                                                  \
-  }
-#define CPLX4_WRAPPER(name, loop, flags)                                      \
-  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
-                                 const float *wa1, const float *wa2, const float *wa3, float fsign) { \
-    if (fsign < 0) {                                                          \
-      loop(ido, l1, cc, ch, wa1, wa2, wa3, -1, flags);                        \
-    } else {                                                                  \
-      loop(ido, l1, cc, ch, wa1, wa2, wa3, +1, flags);                        \
-    }                                                                         \
   }
 /* radix 8 and 6, complex: only ido == 2, the twiddles are constants */
 #define CPLX_IDO2_WRAPPER(name, loop, flags)                                  \
@@ -672,7 +662,7 @@ static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf * RESTRICT cc, v
 
   cffti1_ps puts a factor 8 only last, where its ido is 1 and so the ido
   passed here (idot of cfftf1_ps) is 2: each leg is one complex vector
-  and the twiddles are all 1, as in the ido == 2 branch of passf4_ps. So
+  and the twiddles are all 1, as in the ido == 2 branch of Cplx4. So
   this pass takes no twiddles, and the strides are constants.
 */
 #if SIMD_SZ == 8
@@ -3055,7 +3045,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
     case 4: {
       int ix2 = idot;
       int ix3 = ix2 + idot;
-      PASSF4_CALL(pf, idot, l1, (idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign));
+      Cplx4<SimdLayout>::call(pf, idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign);
     } break;
     case 2: {
       passf2_ps(idot, l1, in, out, &wa[0], isign);
@@ -3732,7 +3722,7 @@ static ALWAYS_INLINE(void) split_top_pre_group(int mode, const v4sf *in, size_t 
 }
 #endif
 
-/* the butterflies of Cplx3::body, passf4_loop_ps and passf5_loop_ps for
+/* the butterflies of Cplx3::body, Cplx4::body and passf5_loop_ps for
    element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
 static ALWAYS_INLINE(void) split_top_bfly3(const v4sf *x, v4sf *ch, int i, int ido,
                                             const float *wa1, const float *wa2,

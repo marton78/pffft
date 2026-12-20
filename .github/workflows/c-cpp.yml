@@ -697,7 +697,9 @@ jobs:
         # single precision built for Haswell (AVX2 and FMA) with its 256-bit
         # kernels and without them (PFFFT_DISABLE_WIDE): the same operations
         # per element, so the same hashes of the outputs (test_pffft --hash);
-        # the first library must hold the row kernels and the second not
+        # the first library must hold the row kernels and the second not:
+        # the complex one, Cplx4<...>::passf4<PF_ROWS> (PF_ROWS = 8), by its
+        # mangled name (Itanium: ...6passf4ILi8E...; Microsoft: ...passf4@$07@...)
         for w in OFF ON; do
           # NO_BENCH_FFTS is split into words on purpose
           # shellcheck disable=SC2086
@@ -706,7 +708,7 @@ jobs:
             || { cat configure_wide_$w.log; exit 1; }
           cmake --build build_wide_$w --parallel --target test_pffft_float
           build_wide_$w/tests/test_pffft_float --hash | tee hash_$w.txt
-          grep -a -c "passf4_rw_ps" "$(find build_wide_$w -name libpffft.a)" > rows_$w.txt || true
+          grep -a -c -E 'passf4ILi8E|passf4@\$07@' "$(find build_wide_$w -name libpffft.a)" > rows_$w.txt || true
         done
         test "$(cat rows_OFF.txt)" -gt 0 || { echo "::error::the build with the 256-bit kernels has none"; exit 1; }
         test "$(cat rows_ON.txt)" -eq 0 || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
@@ -772,7 +774,8 @@ jobs:
       run: |
         # as on Linux: single precision with /arch:AVX2, with and without its
         # 256-bit kernels (PFFFT_DISABLE_WIDE), must hash the same, and only
-        # the first library holds the row kernels
+        # the first library holds the row kernels (passf4@$07@, clang-cl's
+        # name of passf4<PF_ROWS>: see Linux)
         for w in OFF ON; do
           # TOOLSET and NO_BENCH_FFTS are split into words on purpose
           # shellcheck disable=SC2086
@@ -781,7 +784,7 @@ jobs:
             || { cat configure_wide_$w.log; exit 1; }
           cmake --build build_wide_$w --config $BUILD_TYPE --target test_pffft_float
           build_wide_$w/tests/$BUILD_TYPE/test_pffft_float.exe --hash | tee hash_$w.txt
-          grep -a -c "passf4_rw_ps" "$(find build_wide_$w -iname pffft.lib)" > rows_$w.txt || true
+          grep -a -c -E 'passf4ILi8E|passf4@\$07@' "$(find build_wide_$w -iname pffft.lib)" > rows_$w.txt || true
         done
         test "$(cat rows_OFF.txt)" -gt 0 || { echo "::error::the build with the 256-bit kernels has none"; exit 1; }
         test "$(cat rows_ON.txt)" -eq 0 || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
