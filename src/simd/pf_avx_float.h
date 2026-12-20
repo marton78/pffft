@@ -34,7 +34,7 @@
 
 /*
   Single precision with eight lanes (AVX2 and FMA, x86-64): the backend of
-  the eight-lane copy of pffft (PFFFT_EIGHT_LANES, see pffft_eight.c),
+  the eight-lane copy of pffft (PFFFT_EIGHT_LANES, see pffft_eight.cpp),
   which runs the complex transforms that its four-lane copy hands it
   (eight_lanes_max_complex of pffft_tuning_t). PF_EIGHT_LANES_F32 tells
   both copies that the compiler targets it; PFFFT_DISABLE_WIDE leaves it

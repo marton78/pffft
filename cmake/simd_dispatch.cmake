@@ -15,8 +15,8 @@
 # one whose requirements the compiler's
 # own flags enable already, in some configuration built (it would be no
 # better than the baseline). It checks both with a small source on
-# src/pf_cpu_features.h (try_compile). The library then holds pffft.c and
-# pffft_double.c, the baseline, each followed by the sources of the
+# src/pf_cpu_features.h (try_compile). The library then holds pffft.cpp and
+# pffft_double.cpp, the baseline, each followed by the sources of the
 # variants of its precision with their flags, and src/pffft_dispatch.c, the
 # public functions, last. Universal macOS builds
 # do not dispatch: each slice builds as without.
@@ -35,7 +35,7 @@
 # provided:
 #   - function: pffft_simd_dispatch_sources(<out_front> <out_back>)  before add_library(PFFFT):
 #       decides whether this build dispatches; the sources that take the place of
-#       pffft.c and pffft_double.c, and those that go last (both empty if it does not)
+#       pffft.cpp and pffft_double.cpp, and those that go last (both empty if it does not)
 #   - function: pffft_simd_dispatch_apply(<target>)                   after add_library(PFFFT):
 #       the variants' flags and definitions; sets PFFFT_SIMD_VARIANT_COUNT_F32,
 #       _F64 (the variants of each precision, the baseline included) and
@@ -365,7 +365,7 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(${out_front} "" PARENT_SCOPE)
     set(${out_back} "" PARENT_SCOPE)
     _pffft_simd_read_table()
-    _pffft_simd_dispatch_select(CXX PFFFT "${_pffft_table}" src/variants/<id>_<prec>.c)
+    _pffft_simd_dispatch_select(CXX PFFFT "${_pffft_table}" src/variants/<id>_<prec>.cpp)
     # the variants of each precision built, in order
     set(_kept "")
     foreach (_p F32 F64)
@@ -405,18 +405,18 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(_front "")
     foreach (_p f32 f64)
         if (_p STREQUAL "f32" AND PFFFT_USE_TYPE_FLOAT)
-            list(APPEND _front src/pffft.c)
+            list(APPEND _front src/pffft.cpp)
         elseif (_p STREQUAL "f64" AND PFFFT_USE_TYPE_DOUBLE)
-            list(APPEND _front src/pffft_double.c)
+            list(APPEND _front src/pffft_double.cpp)
         else()
             continue()
         endif()
         string(TOUPPER "${_p}" _up)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_up})
-            list(APPEND _front src/variants/${_id}_${_p}.c)
-            # its eight-lane copy, where the variant has one (src/pffft_eight.c)
-            if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.c")
-                list(APPEND _front src/variants/${_id}_${_p}_eight.c)
+            list(APPEND _front src/variants/${_id}_${_p}.cpp)
+            # its eight-lane copy, where the variant has one (src/pffft_eight.cpp)
+            if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.cpp")
+                list(APPEND _front src/variants/${_id}_${_p}_eight.cpp)
             endif()
         endforeach()
     endforeach()
@@ -431,9 +431,9 @@ function(pffft_simd_dispatch_apply target)
     if (NOT PFFFT_DISPATCH_IDS)
         return()
     endif()
-    # a variant's sources come with pffft.c or pffft_double.c, which unity
+    # a variant's sources come with pffft.cpp or pffft_double.cpp, which unity
     # builds must not merge
-    set(_all src/pffft.c src/pffft_double.c)
+    set(_all src/pffft.cpp src/pffft_double.cpp)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
         target_compile_definitions(${target} PRIVATE "PFFFT_REQUIRES_${_id}=${PFFFT_DISPATCH_REQUIRES_${_id}}")
     endforeach()
@@ -442,10 +442,10 @@ function(pffft_simd_dispatch_apply target)
         string(TOLOWER "${_p}" _lp)
         set(_k 0)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_p})
-            set(_src src/variants/${_id}_${_lp}.c)
+            set(_src src/variants/${_id}_${_lp}.cpp)
             # its eight-lane copy, with the same flags and definitions; the
             # four-lane copy hands it setups (PFFFT_EIGHT_TWIN)
-            set(_eight src/variants/${_id}_${_lp}_eight.c)
+            set(_eight src/variants/${_id}_${_lp}_eight.cpp)
             if (EXISTS "${PFFFT_SOURCE_DIR}/${_eight}")
                 set_property(SOURCE ${_src} APPEND PROPERTY COMPILE_DEFINITIONS PFFFT_EIGHT_TWIN=1)
                 list(APPEND _src ${_eight})

@@ -108,7 +108,7 @@ foreach (lib IN LISTS LIBS)
   endforeach()
   foreach (line IN LISTS u)
     # "                 U name", "w name", or the bare name (llvm-nm on
-    # Mach-O); not a member's header ("pffft.c.o:")
+    # Mach-O); not a member's header ("pffft.cpp.o:")
     if (NOT line MATCHES ":$" AND line MATCHES "^ *([Uwv] +)?([^ ]+)$")
       list(APPEND undefined "${CMAKE_MATCH_2}")
     endif()

@@ -2,13 +2,13 @@
  * with the setup's fields in sight, as C++ as they are. Compiled once per
  * precision, with SPLIT_DEPTH_F64 for double. */
 #ifdef SPLIT_DEPTH_F64
-#  include "../src/pffft_double.c"
+#  include "../src/pffft_double.cpp"
 #  define SPLIT_DEPTH_FN split_depth_f64
 #  define SPLIT_NEW pffftd_new_setup_tuned
 #  define SPLIT_DEFAULT pffftd_default_tuning
 #  define SPLIT_DESTROY pffftd_destroy_setup
 #else
-#  include "../src/pffft.c"
+#  include "../src/pffft.cpp"
 #  define SPLIT_DEPTH_FN split_depth_f32
 #  define SPLIT_NEW pffft_new_setup_tuned
 #  define SPLIT_DEFAULT pffft_default_tuning

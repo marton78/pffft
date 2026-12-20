@@ -1,9 +1,9 @@
 # pffft's kernels as C++17 behind its C interface.
 #
-# pffft_kernel_cxx(<object target> <sources>...): compiles the kernel
-# sources among <sources> (all but pffft_common.c and pffft_dispatch.c,
-# which stay C) as C++17 in <object target>, with the flags that keep the
-# code of the C build:
+# pffft_kernel_cxx(<object target>): compiles the kernel sources of
+# <object target> (the .cpp sources; pffft_common.c and pffft_dispatch.c
+# are C) as C++17, with the flags that keep the code of the C sources they
+# were:
 #   - no exceptions and no RTTI: the library links no C++ runtime;
 #   - GCC: no floating-point contraction (-ffp-contract=off), as in C,
 #     where -std=c99 turns it off; C++ turns it on. Not for RISC-V, where
@@ -72,13 +72,6 @@ endfunction()
 function(pffft_kernel_cxx target)
   _pffft_check_same_compilers()
   _pffft_check_machine_options()
-  set(_kernels "")
-  foreach (_src IN LISTS ARGN)
-    if (NOT _src MATCHES "(^|/)pffft_(common|dispatch)[.]c$")
-      list(APPEND _kernels ${_src})
-    endif()
-  endforeach()
-  set_source_files_properties(${_kernels} PROPERTIES LANGUAGE CXX)
   pffft_kernel_cxx_flags(${target})
 endfunction()
 

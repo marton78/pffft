@@ -288,9 +288,9 @@ jobs:
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
           "-DCMAKE_PROJECT_INCLUDE=$PWD/hidden_march.cmake" > hidden.log 2>&1 \
           || { cat hidden.log; exit 1; }
-        # the last -march on pffft.c's command line is the one the compiler uses
+        # the last -march on pffft.cpp's command line is the one the compiler uses
         last=$(grep -o '"command": "[^"]*/pffft\.c' build_hidden/compile_commands.json | grep -o -- '-march=[^ ]*' | tail -1)
-        echo "last -march for pffft.c: $last"
+        echo "last -march for pffft.cpp: $last"
         [ "$last" = "-march=rv64gc_zba" ] || { echo "::error::auto's -march overrode the project's"; exit 1; }
         # so the library has no vector code, and the backend probe, which saw
         # auto's -march but not the project's, must not claim RVV unqualified
@@ -936,7 +936,7 @@ jobs:
              -DPFFFT_SIMD_VARIANTS_FILE:FILEPATH=v5.cmake > v5.log 2>&1; then
           echo "::error::configure should have failed"; exit 1
         fi
-        tr -s ' \n' ' ' < v5.log | grep -qF "has no source src/variants/v5_f32.c" || { cat v5.log; echo "::error::expected 'has no source'"; exit 1; }
+        tr -s ' \n' ' ' < v5.log | grep -qF "has no source src/variants/v5_f32.cpp" || { cat v5.log; echo "::error::expected 'has no source'"; exit 1; }
 
   # Debug builds, with the assertions on (every other job builds Release):
   # among them the alignment of every buffer the transforms take. The test of

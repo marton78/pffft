@@ -1,7 +1,7 @@
 /* Internal: the names of the functions of one copy of pffft_priv_impl.h:
    every function takes the prefix PFFFT_PREFIX. A build without runtime
    dispatch has one copy per precision, with the public prefix pffft_ or
-   pffftd_ (pffft.c, pffft_double.c). A build that dispatches has one copy
+   pffftd_ (pffft.cpp, pffft_double.cpp). A build that dispatches has one copy
    per SIMD variant, each with the prefix pffft_<tag>_ or pffftd_<tag>_
    (pffft_dispatch.h), so that the copies can be linked together and the
    tools tell them apart; the public names are then pffft_dispatch.c's. */

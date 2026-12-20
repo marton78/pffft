@@ -5,14 +5,14 @@
    listed in the table of the target's architecture,
    src/variants/<arch>.cmake, in order of preference, each with its id, its
    precisions, the CPU features it needs and its compiler flags (that file
-   says what each must hold). A variant's sources src/variants/<id>_f32.c
-   and <id>_f64.c (those of its precisions) include pffft.c or
-   pffft_double.c, and are compiled with its flags and
+   says what each must hold). A variant's sources src/variants/<id>_f32.cpp
+   and <id>_f64.cpp (those of its precisions) include pffft.cpp or
+   pffft_double.cpp, and are compiled with its flags and
    PFFFT_VARIANT_ID=<id>; every source of the library gets PFFFT_DISPATCH,
    PFFFT_REQUIRES_<id>=<requires> of each variant built, and
    PFFFT_F32_VARIANT_1, _2, ... and PFFFT_F64_VARIANT_1, _2, ... the ids of
    each precision's in order. The baseline, compiled
-   with the compiler's own flags, is pffft.c and pffft_double.c themselves,
+   with the compiler's own flags, is pffft.cpp and pffft_double.cpp themselves,
    with the id baseline. Every function of a copy takes the prefix
    pffft_<id>_ or pffftd_<id>_ (pffft_names.h) and is hidden. Each copy
    defines a table of its functions, <prefix>table, and stores a pointer to
