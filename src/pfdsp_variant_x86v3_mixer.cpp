@@ -19,11 +19,7 @@
 #  if (PF_X86_COMPILED & ~(PFDSP_REQUIRES_X86V3)) != 0 || PF_X86_COMPILED_OTHER != 0
 /* the requirements must name every feature the flags enable, and the flags
    none that pf_cpu_features.h does not detect (src/variants/x86_64.cmake) */
-#    if defined(_MSC_VER) && !defined(__clang__) /* cl has no #warning */
-#      pragma message("warning: pfdsp's x86-64-v3 variant: its flags enable CPU features beyond its requirements, or one that pfdsp does not detect; it runs only where the baseline's flags enable them too")
-#    else
-#      warning "pfdsp's x86-64-v3 variant: its flags enable CPU features beyond its requirements, or one that pfdsp does not detect; it runs only where the baseline's flags enable them too"
-#    endif
+#    warning "pfdsp's x86-64-v3 variant: its flags enable CPU features beyond its requirements, or one that pfdsp does not detect; it runs only where the baseline's flags enable them too"
 #  endif
 #  define PFDSP_VARIANT_PREFIX pfdsp_x86_64_v3_
 #  include "pf_mixer.cpp"

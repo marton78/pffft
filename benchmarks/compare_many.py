@@ -248,7 +248,7 @@ def main() -> None:
         if args.pads:
             ap.error("--orders and --pads cannot be combined")
         if args.target == "local" and sys.platform == "win32":
-            ap.error("--orders: function_order.py takes GCC and Clang, not MSVC")
+            ap.error("--orders: function_order.py takes GCC and Clang, not clang-cl")
         for spec in (ORDER_SPREAD if args.orders == "spread" else args.orders).split(","):
             try:
                 tag = order_tag(spec)

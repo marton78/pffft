@@ -67,7 +67,7 @@
    and adds what only a build without runtime dispatch has after it. */
 
 /* a SIMD variant above the baseline of a build that dispatches at run time
-   (src/variants/), with MSVC: the C runtime's inline stdio functions,
+   (src/variants/), with Microsoft's C runtime (clang-cl): its inline stdio functions,
    compiled with the variant's flags, could be the copy the linker keeps for
    every caller */
 #if defined(PFFFT_VARIANT_ID) && defined(_MSC_VER) && !defined(_NO_CRT_STDIO_INLINE)

@@ -148,22 +148,9 @@ typedef struct tuning_row {
    to 16% on a Core i7-8700B, and changed by -18 to +7% on the EPYCs 7763,
    9V74 and 9V45. 16 KiB lost 1 to 15% at complex 3072 and 4 to 12% at real
    6144 everywhere (at complex 4096 it gained 1.5 to 4.2% on the two Xeons
-   with gcc, clang and clang-cl, and lost 1.2 to 19% elsewhere).
-   Built with MSVC (not clang-cl), whose four-lane loops are slower, they
-   take arrays up to 256 KiB (WIDE_ROWS_MAX). Against 32 KiB, on the Xeon
-   Platinum 8573C and the EPYCs 7763, 9V74 and 9V45: complex 6144 to 32768
-   points (48 to 256 KiB) +5 to +19%, real 12288 to 65536 points +2 to +9%
-   on the EPYCs (on the Xeon whole-line stores run there instead). Up to
-   1 MiB complex 49152 (384 KiB) gained 6 to 14% too, but from 512 KiB on
-   the 7763 and 9V74 lost up to 16% (complex 65536 to 131072, real 131072);
-   without a limit they lost 5 to 21% in complex and real transforms up to
-   the split threshold. A row's macro of its own where its CPU does
-   otherwise. */
-#if defined(_MSC_VER) && !defined(__clang__)
-#  define WIDE_ROWS_MAX BYTES(256 * KIB), BYTES(256 * KIB)
-#else
-#  define WIDE_ROWS_MAX BYTES(32 * KIB), BYTES(32 * KIB)
-#endif
+   with gcc, clang and clang-cl, and lost 1.2 to 19% elsewhere). A row's
+   macro of its own where its CPU does otherwise. */
+#define WIDE_ROWS_MAX BYTES(32 * KIB), BYTES(32 * KIB)
 #define WIDE_ROWS BYTES(0), BYTES(0), WIDE_ROWS_MAX
 
 /* The [re | im] kernels of single precision at 256 bits on x86-64 (the last
@@ -179,27 +166,19 @@ typedef struct tuning_row {
    CPU does otherwise. */
 #define WIDE_RI BYTES(640), NEVER, NEVER, NEVER
 
-/* AMD Zen: real transforms take the row kernels from 4 KiB (1024 points) on
-   Zen 3 (family 0x19, models 0x00-0x0F and 0x20-0x5F) with any compiler,
-   and on the other Zen built with MSVC (not clang-cl). With them against
+/* AMD Zen 3 (family 0x19, models 0x00-0x0F and 0x20-0x5F): real transforms
+   take the row kernels from 4 KiB (1024 points) on. With them against
    without them at real 256, 384, 512 and 768:
-   - EPYC 7763 (Zen 3, 0x1901): -15.4, -5.7, -1.9 and -3.0% (MSVC), -6.8,
-     -2.7, -0.5 and -1.8% (clang-cl), -1.7, -5.6, -4.3 and -2.0% (clang on
-     Linux; gcc has no real row kernels); from 1024 to 4096 up to +10.4%
-     (MSVC), +8.7% (clang-cl) and +9.8% (clang), but for 1152 (+0.6, 0.0
-     and -1.1%);
-   - EPYC 9V74 (Zen 4, 0x1911): MSVC -6.6 (256) and +1.8 to +2.9%; clang-cl
-     +2.8 to +5.0%;
-   - EPYC 9V45 (Zen 5, 0x1A02): MSVC -17.3, +2.9, +1.9 and -9.6%; clang-cl
-     +3.5 to +7.1%, clang (Linux) +2.0 to +4.9%.
+   - EPYC 7763 (Zen 3, 0x1901): -6.8, -2.7, -0.5 and -1.8% (clang-cl), -1.7,
+     -5.6, -4.3 and -2.0% (clang on Linux; gcc has no real row kernels);
+     from 1024 to 4096 up to +8.7% (clang-cl) and +9.8% (clang), but for
+     1152 (+0.6, 0.0 and -1.1%);
+   - EPYC 9V74 (Zen 4, 0x1911): clang-cl +2.8 to +5.0%;
+   - EPYC 9V45 (Zen 5, 0x1A02): clang-cl +3.5 to +7.1%, clang (Linux) +2.0
+     to +4.9%.
    Complex transforms keep 0: below 4 KiB the 7763 changed by -1.1 to +0.4%
-   with clang and clang-cl and gained with MSVC and gcc. */
+   with clang and clang-cl and gained with gcc. */
 #define ZEN3_WIDE_ROWS BYTES(4 * KIB), BYTES(0), WIDE_ROWS_MAX
-#if defined(_MSC_VER) && !defined(__clang__)
-#  define ZEN_WIDE_ROWS ZEN3_WIDE_ROWS
-#else
-#  define ZEN_WIDE_ROWS WIDE_ROWS
-#endif
 
 /* No row kernels, on CPUs whose cores execute 256-bit vector operations as
    two 128-bit halves: AMD Zen 1 and Zen+ (family 0x17, models 0x00-0x2F),
@@ -238,8 +217,8 @@ typedef struct tuning_row {
 static const tuning_row tuning_rows[] = {
   /* ---- x86 ----
      AMD Zen 1 to 5 (families 0x17 to 0x1A) and Hygon (Zen 1), Zen 1/Zen+
-     and Zen 3 in rows of their own (the row kernels, NO_WIDE_ROWS,
-     ZEN3_WIDE_ROWS and ZEN_WIDE_ROWS, are the only difference): splitting from
+     and Zen 3 in rows of their own (the row kernels, NO_WIDE_ROWS and
+     ZEN3_WIDE_ROWS, are the only difference): splitting from
      8 MiB, as their L3 is fast. At n = 65536 to 4194304 against never splitting,
      the best of 256 KiB to 16 MiB (EPYC 7763 Zen 3 with MSVC, 9V74 Zen 4, 9V45
      Zen 5: +7.0, +10.3, +7.9%; 1 MiB +2.8, +8.4, +3.0%). Real transforms from
@@ -265,7 +244,7 @@ static const tuning_row tuning_rows[] = {
   {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1900, 0x190F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
   {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1920, 0x195F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
   {"AMD Zen 1", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x172F, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
-  {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, ZEN_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+  {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
   {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
   /* Intel Ice Lake server cores (Xeon 8370C, model 0x6a; and 0x6c): complex
      transforms prefetch only from 1 MiB on. Prefetching them from 24 KiB on cost
@@ -369,7 +348,7 @@ static const tuning_row tuning_rows[] = {
      at most 0.5% (9 leaf blocks) and lost 3.2% with 16 and 5.6 and 3.3% with
      25; with MSVC and clang-cl the Cobalt 100 gained 0.1 to 2.8% with it. The
      other Neoverse cores were not measured. */
-#if defined(_MSC_VER) /* MSVC and clang-cl */
+#if defined(_MSC_VER) /* clang-cl */
 #  define NEOVERSE_N2_WHOLE_LINES ARM_WHOLE_LINES(BYTES(64 * KIB), BYTES(1 * MIB))
 #  define NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX NEVER
 #else
