@@ -147,6 +147,17 @@ jobs:
           --rev ref=${{ needs.revisions.outputs.ref }} --rev base=${{ needs.revisions.outputs.base }} \
           --rev head=${{ needs.revisions.outputs.head }}
         python benchmarks/codegen_gate.py report gate --targets clang-cl-x64 --pairs ref:head,base:head
+    - name: link checks (COFF)
+      run: |
+        cmake -S . -B build_link -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl \
+          -DCMAKE_CXX_COMPILER=clang-cl -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF -DPFFFT_BUILD_EXAMPLES=OFF
+        cmake --build build_link
+        ctest --test-dir build_link --output-on-failure -R "^check_" | tee ctest.log
+        grep -q "100% tests passed" ctest.log
+        for t in check_variant_comdat_pffft check_runtime_refs check_runtime_refs_fixture \
+                 check_variant_comdat_fixture_template_ab check_variant_comdat_fixture_template_ba; do
+          grep -qE "$t \.+ +Passed" ctest.log || { echo "::error::$t did not pass"; exit 1; }
+        done
 
   # level 3 natively: the bits of the merge base and the head, every case
   # of accuracy.py, and the tests of the head
@@ -173,4 +184,27 @@ jobs:
           -DPFFFT_BUILD_EXAMPLES=OFF -DPFFFT_USE_BENCH_GREEN=OFF -DPFFFT_USE_BENCH_KISS=OFF \
           -DPFFFT_USE_BENCH_POCKET=OFF -DPFFFT_USE_BENCH_OOURA=OFF
         cmake --build build
-        ctest --test-dir build --output-on-failure -E "^bench_"
+        ctest --test-dir build --output-on-failure -E "^bench_" | tee ctest.log
+        grep -q "100% tests passed" ctest.log
+    - name: the link checks ran
+      run: |
+        # the runtime references and the fixtures of every check everywhere;
+        # the variant objects and their moves where the build dispatches
+        need="check_runtime_refs check_runtime_refs_fixture check_variant_comdat_fixture_template_ab
+              check_variant_comdat_fixture_template_ba check_variant_comdat_fixture_duplicate
+              check_lto_odr_fixture_mismatch check_lto_odr_fixture_odr"
+        if [ "$(uname -m)" = x86_64 ]; then
+          need="$need check_variant_comdat_pffft check_avx_moves_x86_64_v3_f32 check_avx_moves_x86_64_v3_f64"
+        fi
+        for t in $need; do
+          grep -qE "$t \.+ +Passed" ctest.log || { echo "::error::$t did not pass"; exit 1; }
+        done
+    - name: GCC with link-time optimisation, -Werror=odr -Werror=lto-type-mismatch
+      run: |
+        cmake -S . -B build_lto -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+          -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF \
+          -DPFFFT_BUILD_EXAMPLES=OFF
+        cmake --build build_lto
+        ctest --test-dir build_lto --output-on-failure -R "^check_lto_odr_" | tee ctest_lto.log
+        grep -q "100% tests passed" ctest_lto.log
+        grep -qE "check_lto_odr_pffft \.+ +Passed" ctest_lto.log || { echo "::error::the link of the library's objects did not run"; exit 1; }

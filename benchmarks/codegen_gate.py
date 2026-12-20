@@ -36,12 +36,25 @@ report compares, for each pair A:B and each target:
   bits     with accuracy.csv on both sides, the hashes of every case of
            test_accuracy (hashes below): a difference fails.
 
+and, for each ELF target, of its libraries:
+
+  exports  the functions that the public headers declare with an export
+           macro and the library defines (OUT/NAME/TARGET/include, copied
+           by build): one that B lacks fails, one that B adds is for review;
+  text     the bytes of code (the executable sections of all objects): B
+           larger by more than 5% is for review;
+  build    the build time of the libraries (build_seconds): B longer by more
+           than 25% and 2 s is for review (both built on the same runner, one
+           after the other);
+  order    the order of the functions within each object, of those both
+           sides have: another order (which moves the code, and can change
+           its timing) is for review.
+
 It writes OUT/report.md (also to $GITHUB_STEP_SUMMARY in a workflow) and
-exits 1 if the data, the policy or the bits changed, a global function or
-data object was removed or added, a build, test_accuracy or a comparison
-failed, or nothing was compared; other code, other data only near a
-function's own and a local function or data object on one side are
-reported, for review, and fail only with --strict.
+exits 1 if the data, the policy or the bits changed, a global function,
+data object or export was removed (or, but an export, added), a build,
+test_accuracy or a comparison failed, or nothing was compared; other code and the other findings for review are reported, and
+fail only with --strict.
 
 build exits 1 if a target that --targets names cannot be built here (its
 compiler missing), a build failed, or test_accuracy failed (the libraries
@@ -70,6 +83,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -227,6 +241,10 @@ def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy:
     cc = bdir / "compile_commands.json"
     if cc.exists():
         shutil.copy2(cc, out / "compile_commands.json")
+    # the public headers, which tell the exports
+    (out / "include").mkdir(exist_ok=True)
+    for h in (src / "include" / "pffft").glob("*.h"):
+        shutil.copy2(h, out / "include" / h.name)
     # the contraction of the compiler with the flags of each copy, probed
     # while the build directory is there (the compilation database runs
     # its commands in it)
@@ -414,6 +432,84 @@ def cmd_hashes(args) -> int:
 
 # ---- report ----
 
+TEXT_REVIEW = 0.05   # text larger by more than this: for review
+BUILD_REVIEW = 0.25  # build time longer by more than this: for review,
+BUILD_REVIEW_SECONDS = 2.0  # and by more than this (a short build's timing is noise)
+
+
+EXPORT_DECL = re.compile(r"\b[A-Z]+_EXPORT\b[^;(]*?\b([A-Za-z_]\w*)\s*\(")
+
+
+def public_names(include: Path) -> set:
+    """The functions that the public headers declare with an export macro
+    (PFFFT_EXPORT, PFDSP_EXPORT, PFFASTCONV_EXPORT)."""
+    names = set()
+    for h in include.glob("*.h"):
+        text = re.sub(r"/\*.*?\*/|//[^\n]*", " ", h.read_text(errors="replace"), flags=re.S)
+        text = re.sub(r"^\s*#[^\n]*", " ", text, flags=re.M)
+        names |= set(EXPORT_DECL.findall(text))
+    return names
+
+
+def library_facts(lib: Path, tmp: Path, public: set) -> dict | None:
+    """exports (the public names that the library defines as global
+    symbols; a static library's are hidden, the build's visibility preset),
+    text bytes and the order of the functions per object of a static
+    library of ELF objects; None for another format."""
+    exports, text, order = set(), 0, {}
+    for stem, obj in codegen.objects(lib, tmp).items():
+        data = obj.read_bytes()
+        if codegen.object_format(data) != "ELF":
+            return None
+        elf = codegen.Elf(data)
+        for i, sec in enumerate(elf.sections):
+            if sec["flags"] & 4 and sec["type"] == 1:  # SHF_EXECINSTR, SHT_PROGBITS
+                text += sec["size"]
+        funcs = []
+        for sym in elf.symbols:
+            defined = 0 < sym["shndx"] < len(elf.sections)
+            if defined and sym["bind"] in (1, 2) and sym["name"] in public:
+                exports.add(sym["name"])
+            if defined and sym["type"] == 2 and sym["name"]:
+                funcs.append((sym["shndx"], sym["value"], sym["name"]))
+        names = {sym: key for key, sym in codegen.keys([f[2] for f in funcs]).items()}
+        order[stem] = [names[f[2]] for f in sorted(funcs)]
+    return dict(exports=exports, text=text, order=order)
+
+
+def compare_facts(fa: dict, fb: dict) -> tuple:
+    """(cells, hard, review, details) of two libraries' facts."""
+    cells, hard, review, details = [], 0, 0, []
+    gone, new = sorted(fa["exports"] - fb["exports"]), sorted(fb["exports"] - fa["exports"])
+    if gone:
+        hard = 1
+        cells.append(f"❌ {len(gone)} exports removed")
+        details.append("exports removed: " + ", ".join(gone))
+    if new:
+        review = 1
+        cells.append(f"⚠️ {len(new)} exports added")
+        details.append("exports added: " + ", ".join(new))
+    if not gone and not new:
+        cells.append(f"✅ {len(fa['exports'])} exports")
+    ta, tb = fa["text"], fb["text"]
+    grow = (tb - ta) / ta if ta else 0.0
+    if grow > TEXT_REVIEW:
+        review = 1
+    cells.append(f"{'⚠️ ' if grow > TEXT_REVIEW else ''}text {ta} → {tb} ({grow:+.1%})")
+    moved = []
+    for stem in sorted(set(fa["order"]) & set(fb["order"])):
+        both = set(fa["order"][stem]) & set(fb["order"][stem])
+        oa = [f for f in fa["order"][stem] if f in both]
+        ob = [f for f in fb["order"][stem] if f in both]
+        if oa != ob:
+            moved.append(stem)
+    if moved:
+        review = 1
+        cells.append(f"⚠️ function order changed in {', '.join(moved)}")
+        details.append("function order changed in: " + ", ".join(moved))
+    return cells, hard, review, details
+
+
 def cmd_report(args) -> int:
     out = Path(args.out).resolve()
     pairs = [p.split(":") for p in args.pairs.split(",")]
@@ -425,6 +521,7 @@ def cmd_report(args) -> int:
     lines += ["", "| target | level | pair | code | contraction | bits |", "|---|---|---|---|---|---|"]
     hard, review, details = 0, 0, []
     compared = 0  # libraries compared
+    facts = ["", "| target | pair | exports, text, function order | build time |", "|---|---|---|---|"]
     commit = {r: ((out / r / "commit").read_text().strip() if (out / r / "commit").exists() else r)
               for p in pairs for r in p}
     seen, todo = {}, []
@@ -530,6 +627,45 @@ def cmd_report(args) -> int:
             else:
                 bits = "not run"
             lines.append(f"| {name} | {t['level']} | {a}→{b} | {'<br>'.join(code_cells)} | {pol} | {bits} |")
+            # exports, text size, build time, function order (ELF)
+            cells = []
+            for lib in libs:
+                if not (da / lib).exists() or not (db / lib).exists():
+                    continue
+                try:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        fa = library_facts(da / lib, Path(tmp) / "a", public_names(da / "include"))
+                        fb = library_facts(db / lib, Path(tmp) / "b", public_names(db / "include"))
+                except (codegen.Error, subprocess.CalledProcessError, OSError) as e:
+                    cells.append(f"❌ {lib}: {e}")
+                    hard = 1
+                    continue
+                if fa is None or fb is None:
+                    continue
+                if not public_names(da / "include") or not public_names(db / "include"):
+                    cells.append(f"❌ {lib}: no public header (OUT/NAME/TARGET/include)")
+                    hard = 1
+                    continue
+                if not fa["exports"] or not fb["exports"]:
+                    cells.append(f"❌ {lib}: no export found")
+                    hard = 1
+                    continue
+                c, h, r, d = compare_facts(fa, fb)
+                hard, review = hard or h, review or r
+                cells.append(f"{lib}: " + ", ".join(c))
+                if d:
+                    details.append(f"### {name} {a}→{b} {lib}: interface and size\n\n" + "\n\n".join(d) + "\n")
+            sa, sb = [(d / "build_seconds").read_text().strip() if (d / "build_seconds").exists() else ""
+                      for d in (da, db)]
+            if sa and sb:
+                grow = (float(sb) - float(sa)) / float(sa) if float(sa) else 0.0
+                slow = grow > BUILD_REVIEW and float(sb) - float(sa) > BUILD_REVIEW_SECONDS
+                if slow:
+                    review = 1
+                build = f"{'⚠️ ' if slow else ''}{sa} s → {sb} s ({grow:+.0%})"
+            else:
+                build = "not timed"
+            facts.append(f"| {name} | {a}→{b} | {'<br>'.join(cells) if cells else 'not ELF'} | {build} |")
     if compared == 0:
         lines.append("| | | | ❌ no library compared | | |")
         hard = 1
@@ -540,6 +676,10 @@ def cmd_report(args) -> int:
               "and a local function or data object on one side are for review; other data (constants, tables, "
               "alignment), a global function or data object on one side, a change of contraction or of result "
               "bits fails.", ""]
+    lines += facts + ["", "Exports: the functions of the public headers that the library defines; one removed fails, one added is for review. "
+                      f"Text larger by more than {TEXT_REVIEW:.0%}, a build longer by more than {BUILD_REVIEW:.0%} "
+                      f"(and {BUILD_REVIEW_SECONDS:.0f} s) "
+                      "and another order of the functions within an object are for review.", ""]
     report = "\n".join(lines + details)
     (out / "report.md").write_text(report)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

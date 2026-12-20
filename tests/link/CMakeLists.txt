@@ -1,0 +1,228 @@
+# Link checks of the C libraries (pffft, pffastconv), each with a fixture
+# that it must fail on:
+#
+# * check_variant_comdat_pffft: the objects of pffft's SIMD variants and
+#   their eight-lane copies define nothing that the linker may take in
+#   place of another object's copy (no weak or COMDAT code, no name that
+#   another object defines too). Fixtures: a function template that the
+#   baseline and the variant both instantiate, in a library of either
+#   member order; a function that both define.
+# * check_runtime_refs: no reference to the C++ runtime, nothing outside
+#   the C runtime's allowlist of the platform. Fixture: a library with an
+#   object that calls operator new.
+# * check_lto_odr_pffft (GCC, link-time optimisation): the library's
+#   objects (every variant, both precisions, the eight-lane copies) link
+#   with -Werror=odr -Werror=lto-type-mismatch in either order. Fixtures:
+#   two definitions of the setup (C++), and a union declared differently
+#   (C).
+#
+# The symbol checks read static libraries of machine code: not with
+# link-time optimisation (the scripts skip then), not shared libraries.
+
+if (EMSCRIPTEN)
+  return()  # WebAssembly objects: not checked here
+endif()
+
+# --- the tools and the object format
+set(_link_format ELF)
+set(_link_platform linux)
+set(_link_nm "${CMAKE_NM}")
+set(_link_objdump "${CMAKE_OBJDUMP}")
+if (WIN32 OR CYGWIN)
+  set(_link_format COFF)
+  set(_link_platform windows)
+  if (MSVC OR NOT _link_nm OR NOT _link_objdump)
+    # clang-cl: the LLVM tools next to it, or those of Visual Studio
+    get_filename_component(_cc_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    set(_llvm_hints "${_cc_dir}" "${_cc_dir}/../../../../../Llvm/x64/bin" "$ENV{VCINSTALLDIR}Tools/Llvm/x64/bin"
+                    "${_cc_dir}/../../../../../Llvm/ARM64/bin" "$ENV{VCINSTALLDIR}Tools/Llvm/ARM64/bin")
+    find_program(PFFFT_LLVM_NM NAMES llvm-nm HINTS ${_llvm_hints})
+    find_program(PFFFT_LLVM_OBJDUMP NAMES llvm-objdump HINTS ${_llvm_hints})
+    set(_link_nm "${PFFFT_LLVM_NM}")
+    set(_link_objdump "${PFFFT_LLVM_OBJDUMP}")
+  endif()
+elseif (APPLE)
+  set(_link_format MACHO)
+  set(_link_platform apple)
+elseif (ANDROID)
+  set(_link_platform android)
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Generic")
+  set(_link_platform newlib)
+elseif (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(_link_platform other)
+endif()
+
+# optimised, without link-time optimisation and without the address
+# sanitizer (which adds COMDATs and runtime references of its own)
+get_target_property(_link_ipo PFFFT INTERPROCEDURAL_OPTIMIZATION)
+set(_link_lto FALSE)
+if (CMAKE_INTERPROCEDURAL_OPTIMIZATION OR _link_ipo
+    OR "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_RELEASE} ${CMAKE_CXX_FLAGS}" MATCHES "-flto|/GL")
+  set(_link_lto TRUE)
+endif()
+# objects for link-time optimisation: the nm of the compiler, which reads
+# them (gcc-nm with GCC's plugin, llvm-nm), as CMake takes its ar
+if (_link_lto AND CMAKE_C_COMPILER_AR MATCHES "(gcc-ar|llvm-ar)[^/\\]*$")
+  string(REGEX REPLACE "gcc-ar([^/\\]*)$" "gcc-nm\\1" _lto_nm "${CMAKE_C_COMPILER_AR}")
+  string(REGEX REPLACE "llvm-ar([^/\\]*)$" "llvm-nm\\1" _lto_nm "${_lto_nm}")
+  if (EXISTS "${_lto_nm}")
+    set(_link_nm "${_lto_nm}")
+  endif()
+endif()
+set(_link_asan FALSE)
+if (PFFFT_USE_DEBUG_ASAN OR "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}" MATCHES "sanitize=")
+  set(_link_asan TRUE)
+endif()
+set(_link_optimised TRUE)
+if ("${CMAKE_BUILD_TYPE}" MATCHES "^(Debug|)$" AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(_link_optimised FALSE)
+endif()
+# multi-config: ctest -C picks the configuration, and add_test() limits a
+# test to the optimised ones (a test property cannot)
+set(_link_configs "")
+if (CMAKE_CONFIGURATION_TYPES)
+  set(_link_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
+endif()
+
+set(_comdat_tool "${_link_nm}")
+if (_link_format STREQUAL "COFF")
+  set(_comdat_tool "${_link_objdump}")
+endif()
+set(_comdat_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_variant_comdat.cmake")
+
+# fixture libraries: static, of machine code, whatever the build
+# (not merged by a unity build: the fixtures define names twice on purpose)
+function(pffft_link_fixture name)
+  add_library(${name} STATIC ${ARGN})
+  set_target_properties(${name} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF UNITY_BUILD OFF)
+endfunction()
+
+# --- variant objects: no weak, COMDAT or duplicate definition
+if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link_asan AND _link_optimised)
+  set(_members "")
+  foreach (_p f32 f64)
+    string(TOUPPER "${_p}" _P)
+    foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
+      list(APPEND _members ${_id}_${_p})
+      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.c")
+        list(APPEND _members ${_id}_${_p}_eight)
+      endif()
+    endforeach()
+  endforeach()
+  string(REPLACE ";" "|" _ids "${PFFFT_DISPATCH_IDS}")
+  string(REPLACE ";" "," _members "${_members}")
+  add_test(NAME check_variant_comdat_pffft ${_link_configs}
+    COMMAND ${CMAKE_COMMAND} "-DTOOL=${_comdat_tool}" -DFORMAT=${_link_format} "-DLIB=$<TARGET_FILE:PFFFT>"
+            "-DMEMBERS=${_members}" "-DPREFIX=pffftd?_(${_ids})_" -P "${_comdat_script}")
+  set_tests_properties(check_variant_comdat_pffft PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
+endif()
+
+# the fixtures of the check, in every build it can read (one with weak or
+# COMDAT code fails in a debug build as much as in an optimised one)
+if (NOT _link_asan)
+  # a template that both objects instantiate, in either member order
+  pffft_link_fixture(pffft_fixture_isa_ab fixture_isa_baseline.cpp fixture_isa_variant.cpp)
+  pffft_link_fixture(pffft_fixture_isa_ba fixture_isa_variant.cpp fixture_isa_baseline.cpp)
+  # a function that both objects define
+  pffft_link_fixture(pffft_fixture_dup fixture_dup_baseline.c fixture_dup_variant.c)
+  foreach (_order ab ba)
+    add_test(NAME check_variant_comdat_fixture_template_${_order}
+      COMMAND ${CMAKE_COMMAND} "-DTOOL=${_comdat_tool}" -DFORMAT=${_link_format}
+              "-DLIB=$<TARGET_FILE:pffft_fixture_isa_${_order}>" -DMEMBERS=fixture_isa_variant
+              -DPREFIX=pffft_fixture_variant_ -P "${_comdat_script}")
+    set_tests_properties(check_variant_comdat_fixture_template_${_order} PROPERTIES
+      SKIP_REGULAR_EXPRESSION "SKIPPED:"
+      PASS_REGULAR_EXPRESSION
+      "weak, COMDAT or duplicate definitions in the variant's objects:.*fixture_isa_variant:.*( [WwVvu] | weak |COMDAT selection)")
+  endforeach()
+  if (NOT _link_format STREQUAL "COFF")
+    add_test(NAME check_variant_comdat_fixture_duplicate
+      COMMAND ${CMAKE_COMMAND} "-DTOOL=${_comdat_tool}" -DFORMAT=${_link_format}
+              "-DLIB=$<TARGET_FILE:pffft_fixture_dup>" -DMEMBERS=fixture_dup_variant
+              -DPREFIX=pffft_fixture_variant_ -P "${_comdat_script}")
+    set_tests_properties(check_variant_comdat_fixture_duplicate PROPERTIES
+      SKIP_REGULAR_EXPRESSION "SKIPPED:"
+      PASS_REGULAR_EXPRESSION "_?pffft_fixture_variant_twice: defined in fixture_dup_variant")
+  endif()
+endif()
+
+# --- no C++ runtime in the C libraries
+if (NOT BUILD_SHARED_LIBS AND NOT _link_asan)
+  set(_runtime_libs "$<TARGET_FILE:PFFFT>")
+  if (TARGET PFFASTCONV)
+    string(APPEND _runtime_libs ",$<TARGET_FILE:PFFASTCONV>")
+  endif()
+  set(_runtime_args "-DNM=${_link_nm}" "-DOBJDUMP=${_link_objdump}" -DFORMAT=${_link_format}
+                    -DPLATFORM=${_link_platform})
+  set(_runtime_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_runtime_refs.cmake")
+  add_test(NAME check_runtime_refs
+    COMMAND ${CMAKE_COMMAND} ${_runtime_args} "-DLIBS=${_runtime_libs}" -P "${_runtime_script}")
+  set_tests_properties(check_runtime_refs PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
+
+  pffft_link_fixture(pffft_fixture_cxx_runtime fixture_c_object.c fixture_cxx_runtime.cpp)
+  add_test(NAME check_runtime_refs_fixture
+    COMMAND ${CMAKE_COMMAND} ${_runtime_args} "-DLIBS=$<TARGET_FILE:pffft_fixture_cxx_runtime>"
+            -P "${_runtime_script}")
+  set_tests_properties(check_runtime_refs_fixture PROPERTIES
+    SKIP_REGULAR_EXPRESSION "SKIPPED:"
+    PASS_REGULAR_EXPRESSION "C\\+\\+ runtime \\(new or delete\\)")
+endif()
+
+# --- GCC: -Werror=odr -Werror=lto-type-mismatch in both object orders
+if (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT _link_asan)
+  set(_lto_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_lto_link.cmake")
+  set(_lto_flags "${CMAKE_C_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}")
+  if (CMAKE_SYSROOT)
+    string(APPEND _lto_flags " --sysroot=${CMAKE_SYSROOT}")
+  endif()
+  set(_lto_args "-DCC=${CMAKE_C_COMPILER}" "-DAR=${CMAKE_AR}" "-DFLAGS=${_lto_flags}")
+  # the library's own objects, where it is built for link-time optimisation
+  if (_link_ipo OR CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+    add_library(pffft_lto_main OBJECT lto_main.c)
+    set_target_properties(pffft_lto_main PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
+    target_include_directories(pffft_lto_main PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
+    pffft_test_precisions(pffft_lto_main)
+    get_target_property(_pffft_type PFFFT TYPE)
+    if (_pffft_type STREQUAL "STATIC_LIBRARY")
+      target_compile_definitions(pffft_lto_main PRIVATE PFFFT_STATIC_DEFINE)
+    endif()
+    set(_archives "$<TARGET_FILE:PFFFT>")
+    if (TARGET PFFASTCONV)
+      get_target_property(_conv_type PFFASTCONV TYPE)
+      if (_conv_type STREQUAL "STATIC_LIBRARY")
+        string(APPEND _archives ",$<TARGET_FILE:PFFASTCONV>")
+      endif()
+    endif()
+    if (_pffft_type STREQUAL "STATIC_LIBRARY")
+      add_test(NAME check_lto_odr_pffft
+        COMMAND ${CMAKE_COMMAND} ${_lto_args} "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/lto_odr_pffft"
+                "-DARCHIVES=${_archives}" "-DFIRST=$<TARGET_OBJECTS:pffft_lto_main>" "-DLIBS=${MATHLIB}"
+                -P "${_lto_script}")
+    endif()
+  endif()
+
+  # the fixtures, compiled for link-time optimisation whatever the build
+  add_library(pffft_fixture_mismatch OBJECT fixture_mismatch_a.c fixture_mismatch_b.c)
+  add_library(pffft_fixture_mismatch_main OBJECT fixture_mismatch_main.c)
+  set(_lto_fixtures mismatch)
+  if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_library(pffft_fixture_odr OBJECT fixture_odr_a.cpp fixture_odr_b.cpp)
+    add_library(pffft_fixture_odr_main OBJECT fixture_odr_main.c)
+    list(APPEND _lto_fixtures odr)
+  endif()
+  set(_pass_mismatch "does not match original declaration")
+  set(_pass_odr "violates the C\\+\\+ One Definition Rule")
+  foreach (_f IN LISTS _lto_fixtures)
+    foreach (_t pffft_fixture_${_f} pffft_fixture_${_f}_main)
+      target_compile_options(${_t} PRIVATE -flto)
+      set_target_properties(${_t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF UNITY_BUILD OFF)
+    endforeach()
+    add_test(NAME check_lto_odr_fixture_${_f}
+      COMMAND ${CMAKE_COMMAND} ${_lto_args} "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/lto_odr_${_f}"
+              "-DOBJECTS=$<JOIN:$<TARGET_OBJECTS:pffft_fixture_${_f}>,,>"
+              "-DFIRST=$<TARGET_OBJECTS:pffft_fixture_${_f}_main>" -P "${_lto_script}")
+    # both orders must fail
+    set_tests_properties(check_lto_odr_fixture_${_f} PROPERTIES
+      PASS_REGULAR_EXPRESSION "forward order:.*${_pass_${_f}}.*reversed order:.*${_pass_${_f}}")
+  endforeach()
+endif()
