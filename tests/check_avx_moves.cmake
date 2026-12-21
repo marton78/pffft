@@ -4,7 +4,8 @@
 # ymm or zmm), which fault on the buffers aligned to 16
 # bytes that the SSE baseline takes. Disassembles the object MEMBER (<id>_f64, <id>_f32 or <id>_f32_eight) of the
 # static library LIB with OBJDUMP; moves on the stack frame (rsp, rbp) and on
-# constants (rip) are fine. Fails also if the object has no unaligned ymm
+# constants (rip) are fine, on rbp with an index register only where rbp holds
+# the frame. Fails also if the object has no unaligned ymm
 # moves at all: then the check would pass for nothing.
 #   cmake -DOBJDUMP=<objdump> -DLIB=<libpffft.a> -DMEMBER=x86_64_v3_f64 -P check_avx_moves.cmake
 if (NOT OBJDUMP)
@@ -44,12 +45,31 @@ endif()
 string(REGEX MATCHALL "vmovup[sd][^\n]*[yz]mm" unaligned "${body}")
 list(LENGTH unaligned n_unaligned)
 # the moves that fault where memory is not aligned to the register's size:
-# vmovaps/pd, vmovdqa (VEX and EVEX) and the non-temporal ones
-string(REGEX MATCHALL "(vmovap[sd]|vmovdqa(32|64)?|vmovntp[sd]|vmovntdqa?)[ \t][^\n]*[yz]mm[^\n]*" aligned "${body}")
+# vmovaps/pd, vmovdqa (VEX and EVEX) and the non-temporal ones; with them the
+# start of each function and the mov of rsp to rbp that sets up its frame
+string(REGEX MATCHALL "\n[0-9a-f]+ <[^\n]*>:|movq?[ \t]+%rsp, ?%rbp|mov[ \t]+rbp, ?rsp|(vmovap[sd]|vmovdqa(32|64)?|vmovntp[sd]|vmovntdqa?)[ \t][^\n]*[yz]mm[^\n]*" lines "${body}")
 set(bad "")
-foreach (insn IN LISTS aligned)
-  if (insn MATCHES "\\(" AND NOT insn MATCHES "%rsp\\)|%rbp\\)|%rip\\)|\\[rsp|\\[rbp|\\[rip")
-    list(APPEND bad "${insn}")
+set(rbp_indexed "") # this function's moves on rbp with an index register
+set(rbp_frame FALSE)
+foreach (line IN LISTS lines ITEMS "\nend")
+  if (line MATCHES "^\n")
+    if (NOT rbp_frame)
+      list(APPEND bad ${rbp_indexed})
+    endif()
+    set(rbp_indexed "")
+    set(rbp_frame FALSE)
+  elseif (line MATCHES "^mov")
+    set(rbp_frame TRUE)
+  # rbp with an index register: an array on the stack in a function that has
+  # its frame there (builds with frame pointers and sanitizers); in any other,
+  # rbp is a general register, which may hold the caller's buffer. Without an
+  # index register rbp always passes, below: a function's cold part uses the
+  # frame that its hot part has set up
+  elseif (line MATCHES "\\(%rbp,|\\[rbp ?[+] ?([1248][*])?r")
+    list(APPEND rbp_indexed "${line}")
+  # the base register: the stack (rsp, rbp) or the constants (rip)
+  elseif (line MATCHES "[[(]" AND NOT line MATCHES "\\(%rsp[,)]|%rbp\\)|%rip\\)|\\[rsp|\\[rbp|\\[rip")
+    list(APPEND bad "${line}")
   endif()
 endforeach()
 list(LENGTH bad n_bad)
