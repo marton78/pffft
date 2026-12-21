@@ -157,10 +157,14 @@ FORCE_INLINE m256d mm256_insertf128_pd_1(m256d a, __m128d b)
     res.d128[1] = b;
     return res;
 }
+/* the upper half zero, not left unset: the callers overwrite it
+   (mm256_insertf128_pd_1), but returning a struct with an indeterminate
+   member is undefined in C++ */
 FORCE_INLINE m256d mm256_castpd128_pd256(__m128d a)
 {
     m256d res;
     res.d128[0] = a;
+    res.d128[1] = _mm_setzero_pd();
     return res;
 }
 
