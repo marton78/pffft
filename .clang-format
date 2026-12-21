@@ -1,5 +1,78 @@
-# The style of the project's new sources (C++): LLVM's for a start; the
-# next commit adds the project's own changes to it.
+# The style of the project's new sources (C++): LLVM's, with the changes
+# below. The older sources, C before, keep their own formatting: run
+# clang-format on new files and on code that moves into one.
 ---
 Language: Cpp
 BasedOnStyle: LLVM
+ColumnLimit: 100
+
+# alignment
+AlignArrayOfStructures: Right
+AlignConsecutiveAssignments:
+  Enabled: true
+  AlignCompound: true
+  AlignFunctionDeclarations: true
+AlignConsecutiveDeclarations:
+  Enabled: true
+  AlignFunctionDeclarations: true
+AlignConsecutiveMacros:
+  Enabled: true
+AlignEscapedNewlines: Left
+SpacesBeforeTrailingComments: 2
+
+# braces: own line after functions, classes, structs and extern blocks,
+# and after a control statement whose condition wraps
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterClass: true
+  AfterControlStatement: MultiLine
+  AfterExternBlock: true
+  AfterFunction: true
+  AfterStruct: true
+  SplitEmptyFunction: false
+  SplitEmptyRecord: false
+  SplitEmptyNamespace: false
+IndentExternBlock: NoIndent
+CompactNamespaces: true
+
+# short statements on one line
+AllowShortBlocksOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+
+# templates, constructors
+BreakTemplateDeclarations: Leave
+BreakConstructorInitializers: BeforeComma
+ConstructorInitializerIndentWidth: 0
+PackConstructorInitializers: NextLine
+IndentRequiresClause: false
+
+# preprocessor
+IndentPPDirectives: AfterHash
+StatementMacros:
+  - _Pragma
+# ALWAYS_INLINE(void), NEVER_INLINE(void): a return type with its attribute
+TypenameMacros:
+  - ALWAYS_INLINE
+  - NEVER_INLINE
+
+# includes: sorted within each block (blocks separated by empty lines stay
+# apart, as the order of includes matters here): local headers, pffft's,
+# other paths, C headers, C++ headers
+IncludeCategories:
+  - Regex: '^"'
+    Priority: 1
+  - Regex: '^<pffft/'
+    Priority: 2
+  - Regex: '^<[A-Za-z0-9_]+>$'
+    Priority: 5
+  - Regex: '^<[A-Za-z0-9_.]+>$'
+    Priority: 4
+  - Regex: '^<'
+    Priority: 3
+
+KeepEmptyLines:
+  AtStartOfBlock: false
+PointerAlignment: Left
+SpaceAfterCStyleCast: true
+InsertNewlineAtEOF: true
