@@ -1,0 +1,5 @@
+# The style of the project's new sources (C++): LLVM's for a start; the
+# next commit adds the project's own changes to it.
+---
+Language: Cpp
+BasedOnStyle: LLVM
