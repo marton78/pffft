@@ -1,0 +1,359 @@
+/* Part of pffft_priv_impl.h: its code that moves to C++, one family of
+   kernels at a time, formatted with clang-format (.clang-format).
+   pffft_priv_impl.h shrinks as this file grows, and goes once it is empty.
+
+   Not a header of its own: pffft_priv_impl.h includes it once, where its
+   code stood, after the macros and types that it uses. The place keeps the
+   order of the functions in each copy, on which GCC's folding and cloning
+   of them depend. */
+
+/*
+  passf3 and passb3 has been merged here, fsign = -1 for passf3, +1 for passb3
+
+  The radix-3/5 twiddle constants are written as full-precision double literals
+  without an 'f' suffix, for when this file is compiled with '#define float double'.
+  In the float build, the values round to the same floats as the old suffixed literals.
+
+  ido == 2 (one complex vector per leg) is the last pass of a complex
+  transform whose Ncvec has no factor 4, which is only possible with
+  SIMD_SZ == 1 (cffti1_ps). The loop then runs once per k, with the
+  twiddles 1 and 0 that cffti1_ps writes for the first element of each leg.
+*/
+static ALWAYS_INLINE(void) passf3_loop_ps(int ido, int l1, const v4sf* RESTRICT cc,
+                                          v4sf* RESTRICT ch, const float* wa1, const float* wa2,
+                                          const float fsign, const int pf)
+{
+  static const float taur = (float) -0.5;                           /* cos(2*pi/3)   */
+  float              taui = (float) 0.86602540378443864676 * fsign; /* sin(2*pi/3) = sqrt(3)/2 */
+  int                i, k;
+  v4sf               tr2, ti2, cr2, ci2, cr3, ci3, dr2, di2, dr3, di3;
+  int                l1ido = l1 * ido;
+  float              wr1, wi1, wr2, wi2;
+  assert(ido >= 2);
+  for (k = 0; k < l1ido; k += ido, cc += 3 * ido, ch += ido) {
+    for (i = 0; i < ido - 1; i += 2) {
+      PF_PREFETCH(pf, ch + i, 1);
+      PF_PREFETCH(pf, ch + i + l1ido, 1);
+      PF_PREFETCH(pf, ch + i + 2 * l1ido, 1);
+      PASSF3_BFLY(cc[i], cc[i + 1], cc[i + ido], cc[i + ido + 1], cc[i + 2 * ido],
+                  cc[i + 2 * ido + 1], wa1, wa2, i, ch[i], ch[i + 1], ch[i + l1ido],
+                  ch[i + l1ido + 1], ch[i + 2 * l1ido], ch[i + 2 * l1ido + 1]);
+    }
+  }
+}
+
+/*
+  fsign goes to passf3_loop_ps as a constant, as in passf4_ps and
+  passf8_ps: fsign*wa[i+1] of the twiddles is then a negation or nothing.
+*/
+CPLX3_WRAPPER(passf3_ps, passf3_loop_ps, 0)
+#if PF_ON
+CPLX3_WRAPPER(passf3_pf_ps, passf3_loop_ps, 1)
+#endif
+
+/* the radix-4 butterfly of passf4_loop_ps (and split_top_loop) for one element:
+   its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
+   output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
+   (the plain loops store into ch, the whole-line ones into a local block) */
+static ALWAYS_INLINE(void) passf4_bfly_ps(const v4sf* RESTRICT c, int s, const float* w1,
+                                          const float* w2, const float* w3, const float fsign,
+                                          v4sf* RESTRICT d, int ds)
+{
+  v4sf  ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+  float wr1, wi1, wr2, wi2, wr3, wi3;
+  tr1 = VSUB(c[0], c[2 * s + 0]);
+  tr2 = VADD(c[0], c[2 * s + 0]);
+  ti1 = VSUB(c[1], c[2 * s + 1]);
+  ti2 = VADD(c[1], c[2 * s + 1]);
+  tr4 = VSUB(c[3 * s + 1], c[1 * s + 1]); /* times fsign below */
+  ti4 = VSUB(c[1 * s + 0], c[3 * s + 0]);
+  tr3 = VADD(c[s + 0], c[3 * s + 0]);
+  ti3 = VADD(c[s + 1], c[3 * s + 1]);
+
+  d[0] = VADD(tr2, tr3);
+  cr3  = VSUB(tr2, tr3);
+  d[1] = VADD(ti2, ti3);
+  ci3  = VSUB(ti2, ti3);
+
+  cr2 = VADD_FSIGN(tr1, tr4);
+  cr4 = VSUB_FSIGN(tr1, tr4);
+  ci2 = VADD_FSIGN(ti1, ti4);
+  ci4 = VSUB_FSIGN(ti1, ti4);
+  wr1 = w1[0];
+  wi1 = fsign * w1[1];
+  VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
+  wr2       = w2[0];
+  wi2       = fsign * w2[1];
+  d[ds]     = cr2;
+  d[ds + 1] = ci2;
+
+  VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
+  wr3           = w3[0];
+  wi3           = fsign * w3[1];
+  d[2 * ds]     = cr3;
+  d[2 * ds + 1] = ci3;
+
+  VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
+  d[3 * ds]     = cr4;
+  d[3 * ds + 1] = ci4;
+}
+
+/* the butterfly of passf4_loop_ps with ido == 2 (no twiddles) for the block c:
+   output j to d[j*ds], d[j*ds + 1] */
+static ALWAYS_INLINE(void) passf4_bfly2_ps(const v4sf* RESTRICT c, const float fsign,
+                                           v4sf* RESTRICT d, int ds)
+{
+  const int ido = 2;
+  v4sf      ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+  tr1 = VSUB(c[0], c[2 * ido + 0]);
+  tr2 = VADD(c[0], c[2 * ido + 0]);
+  ti1 = VSUB(c[1], c[2 * ido + 1]);
+  ti2 = VADD(c[1], c[2 * ido + 1]);
+  ti4 = VSUB(c[1 * ido + 0], c[3 * ido + 0]); /* times fsign below */
+  tr4 = VSUB(c[3 * ido + 1], c[1 * ido + 1]);
+  tr3 = VADD(c[ido + 0], c[3 * ido + 0]);
+  ti3 = VADD(c[ido + 1], c[3 * ido + 1]);
+
+  d[0]          = VADD(tr2, tr3);
+  d[1]          = VADD(ti2, ti3);
+  d[ds]         = VADD_FSIGN(tr1, tr4);
+  d[ds + 1]     = VADD_FSIGN(ti1, ti4);
+  d[2 * ds]     = VSUB(tr2, tr3);
+  d[2 * ds + 1] = VSUB(ti2, ti3);
+  d[3 * ds]     = VSUB_FSIGN(tr1, tr4);
+  d[3 * ds + 1] = VSUB_FSIGN(ti1, ti4);
+}
+
+/* passf4_loop_ps with e elements per step (a constant): 1, or 2 with PF_LINES
+   and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
+   a whole 64-byte line, at a time (with 32-byte vectors one element already
+   is one). With ido == 2 the elements are those of e consecutive k. */
+static ALWAYS_INLINE(void) passf4_steps_ps(int ido, int l1, const v4sf* RESTRICT cc,
+                                           v4sf* RESTRICT ch, const float* wa1, const float* wa2,
+                                           const float* wa3, const float fsign, const int pf,
+                                           const int e)
+{
+  int  i, j, k, l1ido = l1 * ido;
+  v4sf o[8], q[8]; /* with e == 2: the outputs of the step's two elements */
+  if (ido == 2) {
+    for (k = 0; k < l1ido; k += e * ido, ch += e * ido, cc += 4 * e * ido) {
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1 * l1ido, 1);
+      PF_PREFETCH(pf, ch + 2 * l1ido, 1);
+      PF_PREFETCH(pf, ch + 3 * l1ido, 1);
+      if (e == 1) {
+        passf4_bfly2_ps(cc, fsign, ch, l1ido);
+        continue;
+      }
+      passf4_bfly2_ps(cc, fsign, o, 2);
+      passf4_bfly2_ps(cc + 4 * ido, fsign, q, 2);
+      for (j = 0; j < 4; ++j) {
+        ch[j * l1ido]     = o[2 * j];
+        ch[j * l1ido + 1] = o[2 * j + 1];
+        ch[j * l1ido + 2] = q[2 * j];
+        ch[j * l1ido + 3] = q[2 * j + 1];
+      }
+    }
+    return;
+  }
+  for (k = 0; k < l1ido; k += ido, ch += ido, cc += 4 * ido) {
+    for (i = 0; i < ido - 1; i += 2 * e) {
+      PF_PREFETCH(pf, ch + i, 1);
+      PF_PREFETCH(pf, ch + i + 1 * l1ido, 1);
+      PF_PREFETCH(pf, ch + i + 2 * l1ido, 1);
+      PF_PREFETCH(pf, ch + i + 3 * l1ido, 1);
+      if (e == 1) {
+        passf4_bfly_ps(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, ch + i, l1ido);
+        continue;
+      }
+      passf4_bfly_ps(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, o, 2);
+      passf4_bfly_ps(cc + i + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, fsign, q, 2);
+      for (j = 0; j < 4; ++j) {
+        ch[i + j * l1ido]     = o[2 * j];
+        ch[i + j * l1ido + 1] = o[2 * j + 1];
+        ch[i + j * l1ido + 2] = q[2 * j];
+        ch[i + j * l1ido + 3] = q[2 * j + 1];
+      }
+    }
+  }
+}
+
+#if PF_WIDE
+/* passf4_loop_ps for ido > 2 and an even l1: rows k and k+1 in each register
+   (see PF_WIDE). Input j of element i/2 of row k is cc[i + j*ido], of row
+   k+1 cc[i + (j+4)*ido]; output j goes to ch[i + j*l1ido], of row k+1 to
+   ch[i + j*l1ido + ido]. Three input and four output pointers, stepped
+   together, keep the sixteen streams in registers with gcc and MSVC. */
+static ALWAYS_INLINE(void) passf4_rows2_ps(int ido, int l1, const v4sf* RESTRICT cc,
+                                           v4sf* RESTRICT ch, const float* wa1, const float* wa2,
+                                           const float* wa3, const float fsign, const int pf)
+{
+  int i, k, l1ido = l1 * ido;
+  for (k = 0; k < l1ido; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
+    /* block m = 0..7 (input j of row k, then of row k+1) at cc + m*ido */
+    const v4sf *b0 = cc, *b3 = cc + 3 * ido, *b6 = cc + 6 * ido;
+    v4sf *      o0 = ch, *o1 = ch + l1ido, *o2 = ch + 2 * l1ido, *o3 = ch + 3 * l1ido;
+    for (i = 0; i < ido - 1; i += 2, b0 += 2, b3 += 2, b6 += 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2)
+    {
+      v8sf x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, wr, wi;
+      v8sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
+      PF_PREFETCH(pf, o0, 1);
+      PF_PREFETCH(pf, o0 + ido, 1);
+      PF_PREFETCH(pf, o1, 1);
+      PF_PREFETCH(pf, o1 + ido, 1);
+      PF_PREFETCH(pf, o2, 1);
+      PF_PREFETCH(pf, o2 + ido, 1);
+      PF_PREFETCH(pf, o3, 1);
+      PF_PREFETCH(pf, o3 + ido, 1);
+      x0r = yload2(b0, b0 + 4 * ido);
+      x0i = yload2(b0 + 1, b0 + 4 * ido + 1);
+      x1r = yload2(b0 + ido, b3 + 2 * ido);
+      x1i = yload2(b0 + ido + 1, b3 + 2 * ido + 1);
+      x2r = yload2(b0 + 2 * ido, b6);
+      x2i = yload2(b0 + 2 * ido + 1, b6 + 1);
+      x3r = yload2(b3, b3 + 4 * ido);
+      x3i = yload2(b3 + 1, b3 + 4 * ido + 1);
+      /* passf4_bfly_ps */
+      tr1 = YSUB(x0r, x2r);
+      tr2 = YADD(x0r, x2r);
+      ti1 = YSUB(x0i, x2i);
+      ti2 = YADD(x0i, x2i);
+      tr4 = YSUB(x3i, x1i);
+      ti4 = YSUB(x1r, x3r);
+      tr3 = YADD(x1r, x3r);
+      ti3 = YADD(x1i, x3i);
+      ystore2(o0, o0 + ido, YADD(tr2, tr3));
+      ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
+      cr3 = YSUB(tr2, tr3);
+      ci3 = YSUB(ti2, ti3);
+      cr2 = YADD_FSIGN(tr1, tr4);
+      cr4 = YSUB_FSIGN(tr1, tr4);
+      ci2 = YADD_FSIGN(ti1, ti4);
+      ci4 = YSUB_FSIGN(ti1, ti4);
+      wr  = YSET1(wa1 + i);
+      wi  = YSET1(wa1 + i + 1);
+      YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
+      ystore2(o1, o1 + ido, cr2);
+      ystore2(o1 + 1, o1 + ido + 1, ci2);
+      wr = YSET1(wa2 + i);
+      wi = YSET1(wa2 + i + 1);
+      YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
+      ystore2(o2, o2 + ido, cr3);
+      ystore2(o2 + 1, o2 + ido + 1, ci3);
+      wr = YSET1(wa3 + i);
+      wi = YSET1(wa3 + i + 1);
+      YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
+      ystore2(o3, o3 + ido, cr4);
+      ystore2(o3 + 1, o3 + ido + 1, ci4);
+      Y_KEEP(b0);
+      Y_KEEP(b3);
+      Y_KEEP(b6);
+      Y_KEEP(o0);
+      Y_KEEP(o1);
+      Y_KEEP(o2);
+      Y_KEEP(o3);
+    }
+  }
+}
+
+/* passf4_loop_ps for ido == 2 (no twiddles): each element as [re | im] in one
+   register (see PF_WIDE), e of them per step: 2 with PF_LINES, so that each
+   output stream gets a whole 64-byte line, its two halves stored one after
+   the other, as passf4_steps_ps stores its four vectors. */
+static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf* RESTRICT cc, v4sf* RESTRICT ch,
+                                         const float fsign, const int pf, const int e)
+{
+  int k, s, l1ido = 2 * l1;
+  if (e == 2) {
+    for (k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
+      v8sf y0, y1, y2, y3, z0, z1, z2, z3;
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1 * l1ido, 1);
+      PF_PREFETCH(pf, ch + 2 * l1ido, 1);
+      PF_PREFETCH(pf, ch + 3 * l1ido, 1);
+      YPASSF4_RI(cc, y0, y1, y2, y3);
+      YPASSF4_RI(cc + 8, z0, z1, z2, z3);
+      YSTORE(ch, y0);
+      YSTORE(ch + 2, z0);
+      YSTORE(ch + l1ido, y1);
+      YSTORE(ch + l1ido + 2, z1);
+      YSTORE(ch + 2 * l1ido, y2);
+      YSTORE(ch + 2 * l1ido + 2, z2);
+      YSTORE(ch + 3 * l1ido, y3);
+      YSTORE(ch + 3 * l1ido + 2, z3);
+    }
+    return;
+  }
+  for (k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
+    PF_PREFETCH(pf, ch, 1);
+    PF_PREFETCH(pf, ch + 1 * l1ido, 1);
+    PF_PREFETCH(pf, ch + 2 * l1ido, 1);
+    PF_PREFETCH(pf, ch + 3 * l1ido, 1);
+    for (s = 0; s < e; ++s) {
+      const float* c  = (const float*) (cc + 8 * s);
+      float*       d  = (float*) (ch + 2 * s);
+      v8sf         c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
+      v8sf         t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+      YSTORE(d, YADD(t2, t3));
+      YSTORE(d + 4 * l1ido, YADD_FSIGN(t1, t4));
+      YSTORE(d + 8 * l1ido, YSUB(t2, t3));
+      YSTORE(d + 12 * l1ido, YSUB_FSIGN(t1, t4));
+    }
+  }
+}
+#endif
+
+static ALWAYS_INLINE(void) passf4_loop_ps(int ido, int l1, const v4sf* RESTRICT cc,
+                                          v4sf* RESTRICT ch, const float* wa1, const float* wa2,
+                                          const float* wa3, const float fsign, const int pf)
+{
+  /* isign == -1 for forward transform and +1 for backward transform */
+#if PF_WIDE
+  if (pf & PF_RI4) {
+    assert(ido == 2);
+    if ((pf & PF_LINES) && l1 % 2 == 0) passf4_ri2_ps(l1, cc, ch, fsign, pf, 2);
+    else passf4_ri2_ps(l1, cc, ch, fsign, pf, 1);
+    return;
+  }
+  if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
+    passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
+    return;
+  }
+#endif
+  if ((pf & PF_LINES) && sizeof(v4sf) == 16 && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0))
+    passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 2);
+  else passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 1);
+}
+
+/*
+  fsign goes to passf4_loop_ps as a constant: VADD_FSIGN and VSUB_FSIGN
+  are then one VADD or VSUB. gcc and clang also make the twiddles'
+  fsign*wa a negation; MSVC does that only for fsign == +1.
+*/
+CPLX4_WRAPPER(passf4_ps, passf4_loop_ps, 0)
+#if PF_ON
+CPLX4_WRAPPER(passf4_pf_ps, passf4_loop_ps, PF_ALL)
+#endif
+#if LN_ON
+CPLX4_WRAPPER(passf4_ln_ps, passf4_loop_ps, PF_LINES)
+#endif
+#if PF_ON && LN_ON
+CPLX4_WRAPPER(passf4_pfln_ps, passf4_loop_ps, PF_ALL | PF_LINES)
+#endif
+#if PF_WIDE
+/* the row kernels (PF_ROWS), with and without the prefetches */
+CPLX4_WRAPPER(passf4_rw_ps, passf4_loop_ps, PF_ROWS)
+#  if PF_ON
+CPLX4_WRAPPER(passf4_pfrw_ps, passf4_loop_ps, PF_ALL | PF_ROWS)
+#  endif
+/* the [re | im] kernel of the last pass (PF_RI4; ido == 2), with and
+   without the prefetches and whole-line stores */
+CPLX4_WRAPPER(passf4_ri_ps, passf4_loop_ps, PF_RI4)
+#  if PF_ON
+CPLX4_WRAPPER(passf4_ri_pf_ps, passf4_loop_ps, PF_ALL | PF_RI4)
+#  endif
+CPLX4_WRAPPER(passf4_ri_ln_ps, passf4_loop_ps, PF_LINES | PF_RI4)
+#  if PF_ON
+CPLX4_WRAPPER(passf4_ri_pfln_ps, passf4_loop_ps, PF_ALL | PF_LINES | PF_RI4)
+#  endif
+#endif
