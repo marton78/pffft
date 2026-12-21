@@ -105,68 +105,89 @@ typedef struct api {
 } api;
 
 
-/* The pffft linked into bench_fft. Declared here rather than taken from
- * pffft.h, in the spelling of the pointers above. */
+/* The pffft linked into bench_fft, through functions of the types of the
+ * pointers above: called through a pointer of another type, a function's
+ * behaviour is undefined (clang's -fsanitize=function stops the program).
+ * The tuning goes through a pffft_tuning_t of its own, copied from and to
+ * the caller's bench_tuning, which spells it out (engines.c checks that the
+ * layouts agree): written as one and read as the other, the compiler may
+ * keep the two apart. */
+#define BENCH_BUILTIN(P, S, R)                                                                  \
+  static void *P##_b_new_setup(int n, int transform) {                                          \
+    return P##_new_setup(n, (pffft_transform_t)transform);                                      \
+  }                                                                                             \
+  static void *P##_b_new_setup_tuned(int n, int transform, const bench_tuning *tuning) {        \
+    pffft_tuning_t t;                                                                           \
+    if (!tuning) return P##_new_setup_tuned(n, (pffft_transform_t)transform, NULL);             \
+    memcpy(&t, tuning, sizeof t);                                                               \
+    return P##_new_setup_tuned(n, (pffft_transform_t)transform, &t);                            \
+  }                                                                                             \
+  static void P##_b_default_tuning(bench_tuning *tuning, size_t size) {                         \
+    pffft_tuning_t t;                                                                           \
+    if (size > sizeof t) size = sizeof t;                                                       \
+    memset(&t, 0, sizeof t);                                                                    \
+    P##_default_tuning(&t, size);                                                               \
+    memcpy(tuning, &t, size);                                                                   \
+  }                                                                                             \
+  static int P##_b_is_valid_size(int n, int transform) {                                        \
+    return P##_is_valid_size(n, (pffft_transform_t)transform);                                  \
+  }                                                                                             \
+  static void P##_b_destroy_setup(void *setup) { P##_destroy_setup((S *)setup); }               \
+  static void P##_b_transform(const void *setup, const void *in, void *out, void *work, int d) { \
+    P##_transform((const S *)setup, (const R *)in, (R *)out, (R *)work, (pffft_direction_t)d);   \
+  }                                                                                             \
+  static void P##_b_transform_ordered(const void *setup, const void *in, void *out, void *work, \
+                                      int d) {                                                  \
+    P##_transform_ordered((const S *)setup, (const R *)in, (R *)out, (R *)work,                 \
+                          (pffft_direction_t)d);                                                \
+  }                                                                                             \
+  static void P##_b_zreorder(const void *setup, const void *in, void *out, int d) {             \
+    P##_zreorder((const S *)setup, (const R *)in, (R *)out, (pffft_direction_t)d);              \
+  }                                                                                             \
+  static const char *P##_b_variant_in_use(const void *setup) {                                  \
+    return P##_variant_in_use((const S *)setup);                                                \
+  }
 #ifdef BENCH_HAVE_F32
-void *pffft_new_setup(int n, int transform);
-void *pffft_new_setup_tuned(int n, int transform, const bench_tuning *tuning);
-void pffft_default_tuning(bench_tuning *tuning, size_t size);
-int pffft_is_valid_size(int n, int transform);
-void pffft_destroy_setup(void *setup);
-void pffft_transform(const void *setup, const void *in, void *out, void *work, int direction);
-void pffft_transform_ordered(const void *setup, const void *in, void *out, void *work, int direction);
-void pffft_zreorder(const void *setup, const void *in, void *out, int direction);
-const char *pffft_simd_arch(void);
-const char *pffft_default_variant(void);
-const char *pffft_variant_in_use(const void *setup);
-const char *pffft_variant_name(int k);
+#  include "pffft/pffft.h"
+BENCH_BUILTIN(pffft, PFFFT_Setup, float)
 #endif
 #ifdef BENCH_HAVE_F64
-void *pffftd_new_setup(int n, int transform);
-void *pffftd_new_setup_tuned(int n, int transform, const bench_tuning *tuning);
-void pffftd_default_tuning(bench_tuning *tuning, size_t size);
-int pffftd_is_valid_size(int n, int transform);
-void pffftd_destroy_setup(void *setup);
-void pffftd_transform(const void *setup, const void *in, void *out, void *work, int direction);
-void pffftd_transform_ordered(const void *setup, const void *in, void *out, void *work, int direction);
-void pffftd_zreorder(const void *setup, const void *in, void *out, int direction);
-const char *pffftd_simd_arch(void);
-const char *pffftd_default_variant(void);
-const char *pffftd_variant_in_use(const void *setup);
-const char *pffftd_variant_name(int k);
+#  include "pffft/pffft_double.h"
+BENCH_BUILTIN(pffftd, PFFFTD_Setup, double)
 #endif
+#undef BENCH_BUILTIN
 
 static void builtin_api(int f64, api *a) {
   memset(a, 0, sizeof *a);
 #ifdef BENCH_HAVE_F32
   if (!f64) {
-    a->new_setup = pffft_new_setup;
-    a->new_setup_tuned = pffft_new_setup_tuned;
-    a->default_tuning = pffft_default_tuning;
-    a->is_valid_size = pffft_is_valid_size;
-    a->destroy_setup = pffft_destroy_setup;
-    a->transform = pffft_transform;
-    a->transform_ordered = pffft_transform_ordered;
-    a->zreorder = pffft_zreorder;
+    a->new_setup = pffft_b_new_setup;
+    a->new_setup_tuned = pffft_b_new_setup_tuned;
+    a->default_tuning = pffft_b_default_tuning;
+    a->is_valid_size = pffft_b_is_valid_size;
+    a->destroy_setup = pffft_b_destroy_setup;
+    a->transform = pffft_b_transform;
+    a->transform_ordered = pffft_b_transform_ordered;
+    a->zreorder = pffft_b_zreorder;
     a->simd_arch = pffft_simd_arch;
     a->default_variant = pffft_default_variant;
-    a->variant_in_use = pffft_variant_in_use;
+    a->variant_in_use = pffft_b_variant_in_use;
     a->variant_name = pffft_variant_name;
   }
 #endif
 #ifdef BENCH_HAVE_F64
   if (f64) {
-    a->new_setup = pffftd_new_setup;
-    a->new_setup_tuned = pffftd_new_setup_tuned;
-    a->default_tuning = pffftd_default_tuning;
-    a->is_valid_size = pffftd_is_valid_size;
-    a->destroy_setup = pffftd_destroy_setup;
-    a->transform = pffftd_transform;
-    a->transform_ordered = pffftd_transform_ordered;
-    a->zreorder = pffftd_zreorder;
+    a->new_setup = pffftd_b_new_setup;
+    a->new_setup_tuned = pffftd_b_new_setup_tuned;
+    a->default_tuning = pffftd_b_default_tuning;
+    a->is_valid_size = pffftd_b_is_valid_size;
+    a->destroy_setup = pffftd_b_destroy_setup;
+    a->transform = pffftd_b_transform;
+    a->transform_ordered = pffftd_b_transform_ordered;
+    a->zreorder = pffftd_b_zreorder;
     a->simd_arch = pffftd_simd_arch;
     a->default_variant = pffftd_default_variant;
-    a->variant_in_use = pffftd_variant_in_use;
+    a->variant_in_use = pffftd_b_variant_in_use;
     a->variant_name = pffftd_variant_name;
   }
 #endif
