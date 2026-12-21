@@ -6,7 +6,10 @@
    take them too, SSE2 and every variant above the baseline of a build that
    dispatches at run time (an AVX build with TARGET_C_ARCH, or an AVX
    baseline, needs 32, as the header says). The default tuning and one that splits the transforms at
-   1 KiB. Real hardware only: Rosetta does not fault on misalignment.
+   1 KiB. On 32-bit Arm, float also at 8 bytes past it: its NEON vectors are
+   aligned to 8 bytes, and GCC and Clang load and store them with
+   instructions that fault on less (vld1.64 with an alignment hint).
+   Real hardware or qemu: Rosetta does not fault on misalignment.
    Skipped (77) in builds with assertions, which check 32 bytes for double. */
 #include "pffft/pffft.h"
 #include "pffft/pffft_double.h"

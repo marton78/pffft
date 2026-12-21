@@ -554,6 +554,10 @@ says so:
   bare-metal builds (Cortex-M and Cortex-R: no kernel to report the CPU's
   features) and builds with `PFFFT_USE_SCALAR_VECT=OFF` (plain scalar code
   lays out the spectrum differently).
+- **Alignment:** float buffers must be aligned to 8 bytes, as `pffft.h` says:
+  with less, the NEON variants stop with a bus error, where the scalar code
+  worked. Debug builds assert the alignment (the scalar variant asserts 16
+  bytes).
 - **Speed** (float, against the same compiler's default build, mean per
   length class over the lengths of `docs/benchmarks.md`): on a Raspberry Pi 2
   (Cortex-A7, Raspberry Pi OS) +5 to +15% with GCC 14 for real transforms
