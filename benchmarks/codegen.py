@@ -104,6 +104,11 @@ that diff reports each as it must:
   loop           a loop that adds against one that xors, at level 2:
                  accepted, with the loop's length found on both sides
                  (but in WebAssembly)
+  adrp-page      a function that loads a constant after a C++ function
+                 with a > in its name, of another size on each side, so
+                 that its adrp names its page by that function with or
+                 without an offset (AArch64 only): only the other function
+                 differs
   literal-pool   another double in an Arm literal pool (32-bit Arm only),
                  compared at level 2: data differs too
 
@@ -767,8 +772,12 @@ def unpadded_targets(targets: list, lines: list, addrs: list) -> list:
 
 
 def _with_reloc(text: str) -> str:
-    # the fields that a relocation fills: no address, no symbolisation
-    text = re.sub(r"<[^>]*>", "", text)
+    # the fields that a relocation fills: no address, no symbolisation. That
+    # is the whole name (a C++ name holds < and >: passf4<0>) and the offset
+    # that _normalise puts after a symbol other than the function itself:
+    # AArch64's adrp names its page by the symbol it falls in, the function
+    # or the one before it, depending on where the function lies.
+    text = re.sub(r"<.*>(\+0x[0-9a-f]+)?", "", text)
     return re.sub(r"0x[0-9a-f]+", "X", text)
 
 
@@ -1124,6 +1133,16 @@ PADDING = ("int f(const int *p, int n) {\n  __asm__ volatile(\"\");\n  int s = 0
 # not in WebAssembly, whose branches name blocks, not addresses)
 LOOP = ("void f(int *p, const int *q, int n) { for (int i = 0; i < n; i++) p[i] += q[i]; }\n",
         "void f(int *p, const int *q, int n) { for (int i = 0; i < n; i++) p[i] ^= q[i]; }\n", None)
+# a function that loads a constant (AArch64: adrp, its page by relocation)
+# after another of either size: on one side its page starts in the other
+# function, on the other side 4 KiB further in it, which llvm-objdump names in
+# the adrp's operand (<operator>> and <operator>>+0x1000: a C++ name with a >
+# in it, and an offset after it). The other function differs, f must not.
+_PAGE = ("struct s { int v; };\n"
+         "__attribute__((noinline)) bool operator>(s a, s b) {\n"
+         "  __asm__ volatile(\".rept %d\\nadd x9, x9, #1\\n.endr\" ::: \"x9\");\n  return a.v > b.v;\n}\n"
+         "extern \"C\" double f(double x) { return x * 1.2345678; }\n")
+ADRP_PAGE = (_PAGE % 750, _PAGE % 1050, "operator>: code differs")
 # a double in a literal pool of 32-bit Arm, which the code holds as .word
 # lines: at level 2, the code that differs (another operation) must not hide
 # the changed constant
@@ -1193,6 +1212,8 @@ def selftest(cc: str, objdump_args=()) -> int:
     cases["padding"] = PADDING + ("c", "c", ["-fno-tree-vectorize"])
     if "__powerpc64__" in probe.stdout:
         cases["toc"] = TOC + ("c", "c", [])
+    if "__aarch64__" in probe.stdout:
+        cases["adrp-page"] = ADRP_PAGE + ("cpp", "cpp", [])
     if "__arm__" in probe.stdout and "__aarch64__" not in probe.stdout:
         cases["literal-pool"] = LITERAL_POOL + ("c", "c", ["-mfpu=vfpv3-d16"] if "__ARM_FP" not in probe.stdout else [])
     with tempfile.TemporaryDirectory() as td:

@@ -322,8 +322,10 @@ template instances that replace them as identical with the renames and as
 on one side each without, one function with two names defined under either
 as identical, two functions that load addresses from PowerPC's TOC in
 either order as identical but for the data near theirs, a function and the
-same with a no-op inside it as identical but for padding, and a loop with
-another operation as accepted at level 2 with its length found.
+same with a no-op inside it as identical but for padding, a function whose
+AArch64 `adrp` names its page by another function, with or without an offset,
+as identical, and a loop with another operation as accepted at level 2 with
+its length found.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
 and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3
