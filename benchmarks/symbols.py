@@ -64,13 +64,31 @@ def demangle(names):
                 # no llvm-undname (Visual Studio's LLVM has none): the name
                 # of the function itself, the first component
                 # ("?k@?A0x31E910BA@@YAMM@Z" -> "k"), which pairs with the C
-                # function k; special names ("??0", "??_G", templates "??$")
+                # function k; a function template with integer arguments
+                # ("??$passf4@$07@?$Cplx4@..." -> "passf4<8>") as
+                # llvm-undname names it; other special names ("??0", "??_G")
                 # stay mangled
                 m = re.match(r"\?([A-Za-z_][A-Za-z_0-9]*)@", n)
+                t = _MSVC_TEMPLATE.match(n)
                 if m:
                     out[n] = m.group(1)
+                elif t:
+                    args = [_msvc_int(neg, v) for neg, v in _MSVC_INT.findall(t.group(2))]
+                    out[n] = f"{t.group(1)}<{', '.join(map(str, args))}>"
         _cache.update((n, out.get(n, n)) for n in msvc)
     return {n: _cache[n] for n in names if n in _cache}
+
+
+# a function template whose arguments are integers, as MSVC mangles it: each
+# argument $0, then ? where it is negative, then a digit d for d + 1 or
+# hexadecimal digits A..P ending in @
+_MSVC_TEMPLATE = re.compile(r"\?\?\$([A-Za-z_][A-Za-z_0-9]*)@((?:\$0\??(?:[0-9]|[A-P]+@))+)@")
+_MSVC_INT = re.compile(r"\$0(\??)([0-9]|[A-P]+@)")
+
+
+def _msvc_int(neg: str, v: str) -> int:
+    n = int(v) + 1 if v.isdigit() else int("".join("%x" % (ord(c) - ord("A")) for c in v[:-1]), 16)
+    return -n if neg else n
 
 
 def _demangler():
@@ -92,7 +110,12 @@ def _mangled(name):
 
 def _unqualified(text):
     """The last component of a demangled name without its parameters:
-    "(anonymous namespace)::a<b::c>(int) const" -> "a<b::c>"."""
+    "(anonymous namespace)::a<b::c>(int) const" -> "a<b::c>"; a static
+    variable of a function by its own name: "a<1>::body(int)::taur" ->
+    "taur", as "body::taur" of a function with C linkage."""
+    m = re.search(r"\)[^()]*::([A-Za-z_][A-Za-z_0-9]*)$", text)
+    if m:
+        return m.group(1)
     # the parameters: the last top-level (...) group, and what follows it
     depth, cut = 0, len(text)
     for i in range(len(text) - 1, -1, -1):

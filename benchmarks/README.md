@@ -287,15 +287,23 @@ python3 benchmarks/codegen_gate.py report gate --pairs ref:head
 one) and the functions by the function of the source they belong to
 (`symbols.py`: a C++ name demangled, without its scope and parameters,
 without the suffixes of compiler clones), so a C function pairs with itself
-compiled as C++ in an unnamed namespace. It compares the code (llvm-objdump,
+compiled as C++ in an unnamed namespace. A kernel that became a template
+instance has another name: `.github/codegen-renames` maps its old name to
+the instance's (`^passf4_ps$=passf4<0>`), and the report renames the older
+side of each pair with it, the functions and the targets of their calls
+and relocations, so that the instance is compared with the kernel it
+replaced and its callers stay the same. A function with two names (GCC's
+identical code folding makes one of `passf4_ps` and `passf4_ln_ps` where
+whole-line stores do not apply) goes by the one that comes first renamed,
+whichever llvm-objdump shows. It compares the code (llvm-objdump,
 addresses taken out) and, apart from it, what every relocation resolves to:
 constants by their bytes and the alignment of their section, tables of
 pointers by what the pointers point to, Arm's literal pools inside a
 function by their words; where the code differs, the data is compared as
 the set of what the relocations point to; what is only near the data a
 function loads (the bytes after a constant of unknown size, a digest of
-its section) is compared apart, as another order of the functions moves
-it. A loop's length is counted on
+its section; the entry after an address in PowerPC's TOC) is compared
+apart, as another order of the functions moves it. A loop's length is counted on
 the whole function, from the target of a backward branch to the branch
 (from the relocation where it gives the target, as on RISC-V). An
 instruction that llvm-objdump does not decode is an error (Cortex-M55's
@@ -309,13 +317,22 @@ constant, a changed pointer in a constant table (same bytes, another
 addend), a lost alignment attribute on a table, a vector type aligned to
 less than its size (x86-64: other moves), a function on one side only,
 nothing to compare, and (32-bit Arm, level 2) another double in a literal
-pool; and a C function and its C++ twin as identical, and a loop with
-another operation as accepted at level 2 with its length found.
+pool; and a C function and its C++ twin as identical, two C functions and the
+template instances that replace them as identical with the renames and as
+on one side each without, one function with two names defined under either
+as identical, two functions that load addresses from PowerPC's TOC in
+either order as identical but for the data near theirs, a function and the
+same with a no-op inside it as identical but for padding, a function whose
+AArch64 `adrp` names its page by another function, with or without an offset,
+as identical, and a loop with another operation as accepted at level 2 with
+its length found.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
 and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3
 and v4 variants, x86-64-v3 and v4 builds, arm64, WebAssembly, clang-cl)
-must be identical; level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
+must be identical (a function whose code differs only by the no-ops
+inside it, padding that moves its branches, counts as identical but for
+padding); level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
 ppc64le, rv64gcv, arm-none-eabi) may differ where the loops and the stack
 accesses are the same (so a constant that an instruction holds, AArch64's
 `fmov d0, #2.0`, may change there unseen by the code comparison: the bits

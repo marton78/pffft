@@ -14,15 +14,21 @@ belong to (symbols.py): a C++ name demangled, without its scope and
 parameters, and without the suffixes of compiler clones, so that a function
 compiled as C pairs with the same function compiled as C++ in an unnamed
 namespace. --rename OLD=NEW renames A's functions whose name matches the
-regular expression OLD before pairing (a function that became a template
-instance: --rename 'passf4_ps=passf4<Sse>').
+regular expression OLD before pairing, and the targets of A's calls and
+relocations with them (a function that became a template instance:
+--rename '^passf4_ps$=passf4<0>').
 
 Two things are compared, each on its own:
 
   code   each function's instructions, disassembled by llvm-objdump (or
          $OBJDUMP), with addresses taken out: branches inside a function
          as FUNCTION+OFFSET, calls by name, and the operands that a
-         relocation fills in left out;
+         relocation fills in left out. Where only the no-ops inside a
+         function differ (padding that aligns a loop or a branch target,
+         and so moves the branches after it), the function is identical
+         but for padding: compared without them, its branches by the
+         instruction they go to and its relocations by the instruction
+         that holds each;
   data   what each relocation in a function resolves to (ELF): a named
          symbol by name, a local constant by its bytes and the alignment of
          its section, and a table of pointers by the bytes that its own
@@ -81,14 +87,28 @@ that diff reports each as it must:
                  (x86-64 only; vmovups becomes vmovaps): code differs
   c-and-c++      a static C function against the same function compiled as
                  C++ in an unnamed namespace: identical (pairing)
+  renamed        two C functions and their caller against the template
+                 instances that replace them, with renames: identical
+  not-renamed    the same without the renames: the functions on one side each
+  aliased        one function with two names, defined under one on one side
+                 and under the other on the other (ELF): identical
   callee         another callee of a tail call: same code, other data
   missing        a function that B lacks: only in A
   empty          two objects without functions: no function compared
   order          two functions in the other order: identical, or other
                  data near theirs (not other data)
+  padding        a function against the same with a no-op at its start
+                 (but in WebAssembly): identical but for the padding
+  toc            two functions that load an address from PowerPC's TOC, in
+                 the other order (64-bit PowerPC only): data near theirs
   loop           a loop that adds against one that xors, at level 2:
                  accepted, with the loop's length found on both sides
                  (but in WebAssembly)
+  adrp-page      a function that loads a constant after a C++ function
+                 with a > in its name, of another size on each side, so
+                 that its adrp names its page by that function with or
+                 without an offset (AArch64 only): only the other function
+                 differs
   literal-pool   another double in an Arm literal pool (32-bit Arm only),
                  compared at level 2: data differs too
 
@@ -97,6 +117,7 @@ and that symbols.py names a few C++ and cloned symbols as it should.
 from __future__ import annotations
 
 import argparse
+import bisect
 import os
 import re
 import shutil
@@ -286,7 +307,7 @@ class Resolver:
             if 0 < shndx < len(e.sections) and e.sections[shndx]["align"] >= 4 and sym["type"] != 2:
                 add += -(sym["value"] + add) % 4
         named = sym["type"] in (1, 2) and sym["name"]  # object, function
-        name = symbols.source_name(sym["name"]) if sym["name"] else ""
+        name = _name(sym["name"]) if sym["name"] else ""
         if sym["shndx"] == 0:  # undefined: an external symbol
             return f"{name}+{add}"
         if not (0 < shndx < len(e.sections)):
@@ -343,12 +364,17 @@ class Resolver:
     def _size(self, shndx: int, start: int) -> tuple:
         """(the bytes compared at an address without a data object, and the
         bytes near it compared apart): an entry of a section of constants of
-        one size (.rodata.cst16); else up to the next symbol, at most a
-        vector of 16 bytes, and _WINDOW bytes apart (code may index a block
-        of constants from its start: Clang's tables of offsets on AArch64)."""
+        one size (.rodata.cst16), or of the TOC of 64-bit PowerPC (an
+        address, which the code loads: the entry after it is another
+        function's, and comes with the order of the functions); else up to
+        the next symbol, at most a vector of 16 bytes, and _WINDOW bytes
+        apart (code may index a block of constants from its start: Clang's
+        tables of offsets on AArch64)."""
         sec = self.elf.sections[shndx]
         if sec["entsize"] and sec["entsize"] > 1:
             return sec["entsize"], sec["entsize"]
+        if sec["name"] == ".toc" and self.elf.is64:
+            return 8, max(0, min(sec["size"], start + _WINDOW) - start)
         end = min(sec["size"], start + 16)
         nxt = [o["value"] for o in self.by_section.get(shndx, []) if start < o["value"] < end]
         if nxt:
@@ -476,13 +502,12 @@ def keys(syms, rename=()) -> dict:
     """{key: symbol} of the symbols syms: the key is the source name
     (symbols.py), renamed by rename ([(regex, replacement)]); a name that
     two symbols share (two clones of one function) gets #2, #3, ... in the
-    order of the symbols' names."""
+    order of the symbols' names (of a function with more than one name,
+    that of the name it goes by: aliases())."""
     symbols.prime(syms)
     out = {}
-    for sym in sorted(syms):
-        name = _name(sym)
-        for old, new in rename:
-            name = re.sub(old, new, name)
+    for sym in sorted(syms, key=lambda s: (_ALIAS.get(s, s), s)):
+        name = _renamed(_name(sym), rename)
         k, key = 1, name
         while key in out:
             k += 1
@@ -515,14 +540,16 @@ _SKIP_HEADER = re.compile(r"^(ltmp\d+|\$[a-z].*|\.L.*|L.*)$")
 
 
 def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None = None,
-                objdump_args=()) -> dict:
+                objdump_args=(), addrs: dict | None = None) -> dict:
     """symbol -> list of normalised instructions, from llvm-objdump -d -r.
     code_only: a relocation's target goes into the code, by its name.
     raw: filled with symbol -> [address, instruction, (relocation type,
     target) or None] of the whole function, labels and data inside it included (the
     loops are measured on it). objdump_args: e.g. --mcpu=cortex-m55, where
     llvm-objdump does not tell the instructions from the object (FP64 of
-    Armv8.1-M). An instruction it does not decode fails."""
+    Armv8.1-M). An instruction it does not decode fails. addrs: filled
+    with symbol -> the address of each normalised line (None for a
+    relocation's), for unpadded()."""
     p = subprocess.run([tool, "-d", "-r", "--no-show-raw-insn", *objdump_args, str(obj)],
                        capture_output=True, text=True)
     if p.returncode != 0:
@@ -530,6 +557,7 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
     symbols.prime(re.findall(r"<([^>+]+)", p.stdout) + re.findall(r"(?m)^\s*[0-9a-f]+:\s+\S+\s+(\S+)", p.stdout))
     funcs, cur, lines, at = {}, None, None, {}
     raws, rlines = {}, None
+    where, alines = {}, None
     for text in p.stdout.splitlines():
         line = text.rstrip()
         m = _HEADER.match(line)
@@ -537,9 +565,10 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
             name = m.group(2)
             if _SKIP_HEADER.match(name) and cur is not None:
                 continue
-            cur, lines, rlines = name, [], []
+            cur, lines, rlines, alines = name, [], [], []
             funcs.setdefault(cur, lines)
             raws.setdefault(cur, rlines)
+            where.setdefault(cur, alines)
             at[cur] = int(m.group(1), 16)
             continue
         if cur is None or not line.strip():
@@ -556,6 +585,7 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
                 add = int(t.group(3), 0) if t.group(3) else 0
                 target = " " + _name(t.group(1)) + (f"{t.group(2)}{add}" if add else "")
             lines.append("  reloc " + m.group(2) + target)
+            alines.append(None)
             if rlines and rlines[-1][2] is None and "RELAX" not in m.group(2):
                 rlines[-1][2] = (m.group(2), m.group(3).strip())
             continue
@@ -563,15 +593,17 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
         if m:
             text = m.group(2)
             lines.append(f"<unknown>@{m.group(1)}" if text.startswith("<unknown>") else _normalise(text, cur))
+            alines.append(int(m.group(1), 16))
             rlines.append([int(m.group(1), 16), text, None])
     # the padding after a function, up to the next one's alignment
     # PowerPC has no mapping symbols: GCC's traceback table after a
     # function's last instruction and its jump tables inside the code read
     # as undecoded words there, and are not an error
     ppc = re.search(r"file format \S*powerpc", p.stdout) is not None
-    for v in funcs.values():
+    for k, v in funcs.items():
         while v and (_PAD.match(v[-1]) or (ppc and v[-1].startswith("<unknown>"))):
             v.pop()
+            where[k].pop()
     unknown = sum(1 for v in funcs.values() for l in v if l.startswith("<unknown>"))
     if unknown and not ppc:
         raise Error(f"{obj}: llvm-objdump does not decode {unknown} instructions (give it the CPU, "
@@ -605,8 +637,11 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
             if at.get(k) in named and named[at[k]] not in funcs:
                 funcs[named[at[k]]] = funcs.pop(k)
                 raws[named[at[k]]] = raws.pop(k)
+                where[named[at[k]]] = where.pop(k)
     if raw is not None:
         raw.update(raws)
+    if addrs is not None:
+        addrs.update(where)
     return funcs
 
 
@@ -614,8 +649,47 @@ _PAD = re.compile(r"^((data16 |cs |rex64 )*nop\w*|int3|xchg %ax, ?%ax|\.(short|w
                   r"(udf|unimp|c\.unimp|trap|\.inst 0x0+)( .*)?|\.p2align.*)( .*)?$")
 
 
+# the renames of the object being read (ObjInfo of A): they apply to the
+# targets of its calls and relocations too, so that a call of a renamed
+# function stays the same call
+_RENAME = ()
+# the functions of the object being read that have more than one name:
+# symbol -> the name it goes by (aliases())
+_ALIAS = {}
+
+
+def _renamed(name: str, rename) -> str:
+    """name renamed by the first of rename ([(regex, replacement)]) that
+    matches it: one rename per name, none applied to another's result."""
+    for old, new in rename:
+        if re.search(old, name):
+            return re.sub(old, new, name)
+    return name
+
+
 def _name(sym: str) -> str:
-    return symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym)
+    sym = _ALIAS.get(sym, sym)
+    return _renamed(symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym), _RENAME)
+
+
+def aliases(elf, rename=None) -> dict:
+    """{symbol: its name} of the functions of an ELF object that have more
+    than one name: one function at one address, as GCC's identical code
+    folding makes of two that compile to the same code. llvm-objdump heads
+    it, and names it in the calls, by one of them, which one depends on
+    the names; it goes by the one that comes first renamed (rename, else
+    _RENAME), the same on both sides."""
+    rename = _RENAME if rename is None else rename
+    at = {}
+    for s in elf.symbols:
+        if s["type"] == 2 and s["name"] and 0 < s["shndx"] < len(elf.sections):
+            at.setdefault((s["shndx"], s["value"]), set()).add(s["name"])
+    out = {}
+    for names in at.values():
+        if len(names) > 1:
+            first = min(names, key=lambda n: (_renamed(symbols.source_name(n), rename), n))
+            out.update((n, first) for n in names)
+    return out
 
 
 def _normalise(text: str, func: str) -> str:
@@ -631,9 +705,79 @@ def _normalise(text: str, func: str) -> str:
     return _TARGET.sub(sub, text)
 
 
+# a no-op that a compiler or assembler puts inside a function to align what
+# follows (a loop's start): it comes and goes with where the function lands
+_INNER_PAD = re.compile(r"^((data16 |cs |rex64 )*nop[a-z]*( .*)?|nop\.w|c\.nop|xchg %ax, ?%ax)$")
+_SELF_AT = re.compile(r"<SELF(\+0x[0-9a-f]+)?>")
+
+
+def _kept(lines: list, addrs: list) -> tuple:
+    # the lines but for the no-ops inside the function (with their
+    # relocations), and the addresses of the instructions kept
+    keep, drop = [], False
+    for line, a in zip(lines, addrs):
+        if a is not None:
+            drop = bool(_INNER_PAD.match(line))
+        if not drop:
+            keep.append((line, a))
+    return keep, [a for _, a in keep if a is not None]
+
+
+def unpadded(lines: list, addrs: list) -> list:
+    """A function's normalised code without the no-ops inside it (with
+    their relocations: RISC-V marks its alignment with one), a branch to
+    the function itself by the number of the instruction it goes to, not
+    its offset, and without Arm's pc-relative immediates where the target
+    is named: what is left when only the padding differs."""
+    if not lines:
+        return lines
+    keep, at = _kept(lines, addrs)
+    start = addrs[0]
+
+    def index(m):
+        return f"<SELF@{bisect.bisect_left(at, start + (int(m.group(1)[1:], 16) if m.group(1) else 0))}>"
+    out = []
+    for line, a in keep:
+        if "<SELF" in line:
+            line = _SELF_AT.sub(index, line)
+            line = re.sub(r" ?@ imm = #-?(0x)?[0-9a-f]+", "", line)
+            line = re.sub(r"\[pc, #-?(0x)?[0-9a-f]+\]", "[pc]", line)
+        out.append(line)
+    return out
+
+
+def unpadded_targets(targets: list, lines: list, addrs: list) -> list:
+    """The relocations of a function (Resolver.function_targets) by the
+    number of the instruction that holds each, not its offset, without
+    those of the no-ops inside it: what is left when only the padding
+    differs (RISC-V's branches have relocations)."""
+    if not lines or not addrs or addrs[0] is None:
+        return targets
+    _, at = _kept(lines, addrs)
+    every = sorted({a for a in addrs if a is not None})
+    start, kept, out = addrs[0], set(at), []
+    for t in targets:
+        off, sep, rest = t.partition(":")
+        if not sep or not off.isdigit():
+            out.append(t)  # the literal pool
+            continue
+        a = start + int(off)
+        k = bisect.bisect_right(every, a) - 1
+        if k < 0:
+            out.append(t)
+        elif every[k] in kept:
+            out.append(f"@{bisect.bisect_left(at, every[k])}+{a - every[k]}:{rest}")
+        # else: in a no-op that the code leaves out
+    return out
+
+
 def _with_reloc(text: str) -> str:
-    # the fields that a relocation fills: no address, no symbolisation
-    text = re.sub(r"<[^>]*>", "", text)
+    # the fields that a relocation fills: no address, no symbolisation. That
+    # is the whole name (a C++ name holds < and >: passf4<0>) and the offset
+    # that _normalise puts after a symbol other than the function itself:
+    # AArch64's adrp names its page by the symbol it falls in, the function
+    # or the one before it, depending on where the function lies.
+    text = re.sub(r"<.*>(\+0x[0-9a-f]+)?", "", text)
     return re.sub(r"0x[0-9a-f]+", "X", text)
 
 
@@ -749,23 +893,27 @@ class ObjInfo:
     keyed by source name (keys())."""
 
     def __init__(self, path: Path, tool: str, code_only: bool, rename, objdump_args=()):
-        global _MACHO_NAMES
+        global _MACHO_NAMES, _RENAME, _ALIAS
         self.path = path
         data = path.read_bytes()
         self.format = object_format(data)
         if self.format != "ELF" and not code_only:
             raise Error(f"{path}: {self.format}, not ELF: constants and relocation targets are compared in ELF "
                         "objects only (--code-only compares the code alone)")
-        _MACHO_NAMES = self.format == "Mach-O"
         try:
-            self.raw = {}
-            code = disassemble(path, tool, code_only or self.format != "ELF", self.raw, objdump_args)
-            self.sym = keys(code, rename)  # key -> symbol
+            _MACHO_NAMES = self.format == "Mach-O"
+            _RENAME = tuple(rename)
+            elf = Elf(data) if self.format == "ELF" else None
+            _ALIAS = aliases(elf) if elf else {}
+            self.raw, addrs = {}, {}
+            code = disassemble(path, tool, code_only or self.format != "ELF", self.raw, objdump_args, addrs)
+            self.sym = keys(code)  # key -> symbol, renamed (_RENAME)
             self.code = {k: code[sym] for k, sym in self.sym.items()}
+            self.addrs = {k: addrs.get(sym, []) for k, sym in self.sym.items()}
             self.targets, self.objects, self.resolver = None, None, None
             self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
             if self.format == "ELF":
-                r = self.resolver = Resolver(Elf(data))
+                r = self.resolver = Resolver(elf)
                 t = r.functions()
                 self.targets = {k: t.get(sym, []) for k, sym in self.sym.items()}
                 self.objects = r.objects()
@@ -774,6 +922,8 @@ class ObjInfo:
                 self.local = {k for k, sym in self.sym.items() if sym in loc}
         finally:
             _MACHO_NAMES = False
+            _RENAME = ()
+            _ALIAS = {}
 
     def loops(self, key: str) -> list:
         sym = self.sym[key]
@@ -790,7 +940,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
     with tempfile.TemporaryDirectory() as td:
         oa, ob = objects(a, Path(td) / "a"), objects(b, Path(td) / "b")
         failures = []
-        counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0)
+        counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0, padding=0)
         formats = set()
 
         def one_side(what, key, info, other, level):
@@ -821,10 +971,18 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 ca, cb = ia.code[f], ib.code[f]
                 ta = ia.targets.get(f, []) if ia.targets is not None else []
                 tb = ib.targets.get(f, []) if ib.targets is not None else []
-                if ca == cb and ta == tb:
+                same = ca == cb
+                if not same and unpadded(ca, ia.addrs[f]) == unpadded(cb, ib.addrs[f]):
+                    # the same code but for the padding inside it
+                    same = True
+                    counts["padding"] += 1
+                    ta = unpadded_targets(ta, ca, ia.addrs[f])
+                    tb = unpadded_targets(tb, cb, ib.addrs[f])
+                    print(f"identical but for padding: {s}: {f}", file=out)
+                if same and ta == tb:
                     counts["identical"] += 1
                     continue
-                if ca == cb:
+                if same:
                     if _hard(ta) == _hard(tb):
                         counts["near"] += 1
                         failures.append(f"{s}: {f}: same code and data, other data near it: " + _first_diff(ta, tb))
@@ -872,6 +1030,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
               f"{counts['code']} with other code, {counts['near']} with other data near theirs, "
               f"{counts['data']} with other data, {counts['missing']} on one side, "
               f"{counts['local']} local on one side; {counts['objects']} data objects differ"
+              + (f"; {counts['padding']} of them the same but for padding" if counts["padding"] else "")
               + (f"; {', '.join(sorted(formats - {'ELF'}))}: code only, constants and relocation targets "
                  "not compared" if formats - {"ELF"} else ""), file=out)
         return 1 if failures else 0
@@ -957,11 +1116,33 @@ VECTOR_ALIGN = ("typedef float v __attribute__((vector_size(32), aligned(16)));\
 # section, none changes: for review, not other data
 ORDER = ("double f(double x) { return x * 1.5; }\ndouble g(double x) { return x + 2.0; }\n",
          "double g(double x) { return x + 2.0; }\ndouble f(double x) { return x * 1.5; }\n", None)
+# two functions that load an address from the TOC of 64-bit PowerPC, in the
+# other order: their entries trade places, and the entry after each is
+# another (data near the functions' own, not other data)
+TOC = ("extern int x, y;\nint *f(void) { return &x; }\nint *g(void) { return &y; }\n",
+       "extern int x, y;\nint *g(void) { return &y; }\nint *f(void) { return &x; }\n", None)
+# a function and the same with a no-op at its start, which moves every
+# branch inside it: identical but for the padding (an assembler statement on
+# both sides, so that the compiler sees the same code)
+PADDING = ("int f(const int *p, int n) {\n  __asm__ volatile(\"\");\n  int s = 0;\n"
+           "  for (int i = 0; i < n; i++) if (p[i] > 3) s += p[i]; else s ^= i;\n  return s;\n}\n",
+           "int f(const int *p, int n) {\n  __asm__ volatile(\"nop\");\n  int s = 0;\n"
+           "  for (int i = 0; i < n; i++) if (p[i] > 3) s += p[i]; else s ^= i;\n  return s;\n}\n", None)
 # the same loop with another operation: accepted at level 2, and its length
 # measured (a branch whose target a relocation gives, as on RISC-V, too;
 # not in WebAssembly, whose branches name blocks, not addresses)
 LOOP = ("void f(int *p, const int *q, int n) { for (int i = 0; i < n; i++) p[i] += q[i]; }\n",
         "void f(int *p, const int *q, int n) { for (int i = 0; i < n; i++) p[i] ^= q[i]; }\n", None)
+# a function that loads a constant (AArch64: adrp, its page by relocation)
+# after another of either size: on one side its page starts in the other
+# function, on the other side 4 KiB further in it, which llvm-objdump names in
+# the adrp's operand (<operator>> and <operator>>+0x1000: a C++ name with a >
+# in it, and an offset after it). The other function differs, f must not.
+_PAGE = ("struct s { int v; };\n"
+         "__attribute__((noinline)) bool operator>(s a, s b) {\n"
+         "  __asm__ volatile(\".rept %d\\nadd x9, x9, #1\\n.endr\" ::: \"x9\");\n  return a.v > b.v;\n}\n"
+         "extern \"C\" double f(double x) { return x * 1.2345678; }\n")
+ADRP_PAGE = (_PAGE % 750, _PAGE % 1050, "operator>: code differs")
 # a double in a literal pool of 32-bit Arm, which the code holds as .word
 # lines: at level 2, the code that differs (another operation) must not hide
 # the changed constant
@@ -973,13 +1154,42 @@ CXX_C = ("__attribute__((noinline)) static float k(float x) { return x * 3.0f + 
          "float f(float x) { return k(x) * k(x + 1.0f); }\n")
 CXX_CPP = ("namespace { __attribute__((noinline)) float k(float x) { return x * 3.0f + 1.0f; } }\n"
            "extern \"C\" float f(float x) { return k(x) * k(x + 1.0f); }\n")
+# a function that became a template instance, and its callers: the same
+# code with RENAMED applied to A (codegen_gate.py: .github/codegen-renames)
+RENAMED_C = ("__attribute__((noinline)) static float k_ps(float x) { return x * 3.0f + 1.0f; }\n"
+             "__attribute__((noinline)) static float k_pf_ps(float x) { return x * 5.0f + 1.0f; }\n"
+             "float f(float x) { return k_ps(x) * k_pf_ps(x + 1.0f); }\n")
+RENAMED_CPP = ("namespace { template <int N> struct fam {\n"
+               "  template <int F> __attribute__((noinline)) static float k(float x) {\n"
+               "    return x * (F ? 5.0f : 3.0f) + 1.0f; } }; }\n"
+               "extern \"C\" float f(float x) { return fam<4>::k<0>(x) * fam<4>::k<1>(x + 1.0f); }\n")
+RENAMED = (("^k_ps$", "k<0>"), ("^k_pf_ps$", "k<1>"))
+# one function with two names, defined under the one on one side and the
+# other on the other: Clang's llvm-objdump heads it by the name it was
+# defined under (GCC's identical code folding makes such aliases; ELF only)
+ALIASED_A = ("__attribute__((noinline)) float k_ps(float x) { return x * 3.0f + 1.0f; }\n"
+             "float k_ln_ps(float x) __attribute__((alias(\"k_ps\")));\n"
+             "float f(float x) { return k_ps(x) * k_ln_ps(x + 1.0f); }\n")
+ALIASED_B = ("__attribute__((noinline)) float k_ln_ps(float x) { return x * 3.0f + 1.0f; }\n"
+             "float k_ps(float x) __attribute__((alias(\"k_ln_ps\")));\n"
+             "float f(float x) { return k_ps(x) * k_ln_ps(x + 1.0f); }\n")
 NAMES = {
+    # clang-cl's names of instances (with llvm-undname, or without)
+    "??$passf4@$0A@@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<0>",
+    "??$passf4@$07@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<8>",
+    "??$passf4@$0BF@@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<21>",
+    "??$passf4@$0?0@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<-1>",
     "passf4_ps.constprop.0": "passf4_ps",
     "split_top_ps.part.0.isra.0": "split_top_ps",
     "radf4_ps.cold": "radf4_ps.cold",
     "_ZN12_GLOBAL__N_19passf4_psEiiPKfPfS2_f": "passf4_ps",
     "_ZN5pffft6detail6passf4INS_3SseEEEviiPKfPf": "passf4<pffft::Sse>",
     "_ZN1A1fEv.llvm.12345": "f",
+    "_ZN12_GLOBAL__N_15Cplx3INS_6LayoutINS_11SimdBackendELi4EEEE6passf3ILi0EEEviiPK19__simd128_float32_tPS6_PKfSB_f":
+        "passf3<0>",
+    # a static variable of an instance's function, by its own name
+    "_ZZN12_GLOBAL__N_15Cplx3INS_6LayoutINS_11SimdBackendELi4EEEE4bodyEiiPK19__simd128_float32_tPS5_PKfSA_fiE4taur":
+        "taur",
 }
 
 
@@ -994,8 +1204,16 @@ def selftest(cc: str, objdump_args=()) -> int:
     if "__x86_64__" in probe.stdout:
         cases["vector-align"] = VECTOR_ALIGN + ("c", "c", ["-mavx2"])
     cases["c-and-c++"] = (CXX_C, CXX_CPP, None, "c", "cpp", [])
+    cases["renamed"] = (RENAMED_C, RENAMED_CPP, None, "c", "cpp", [])
+    cases["not-renamed"] = (RENAMED_C, RENAMED_CPP, "only in", "c", "cpp", [])
+    cases["aliased"] = (ALIASED_A, ALIASED_B, None, "c", "c", [])
     cases["loop"] = LOOP + ("c", "c", ["-fno-tree-vectorize"])
     cases["order"] = ORDER + ("c", "c", [])
+    cases["padding"] = PADDING + ("c", "c", ["-fno-tree-vectorize"])
+    if "__powerpc64__" in probe.stdout:
+        cases["toc"] = TOC + ("c", "c", [])
+    if "__aarch64__" in probe.stdout:
+        cases["adrp-page"] = ADRP_PAGE + ("cpp", "cpp", [])
     if "__arm__" in probe.stdout and "__aarch64__" not in probe.stdout:
         cases["literal-pool"] = LITERAL_POOL + ("c", "c", ["-mfpu=vfpv3-d16"] if "__ARM_FP" not in probe.stdout else [])
     with tempfile.TemporaryDirectory() as td:
@@ -1007,9 +1225,11 @@ def selftest(cc: str, objdump_args=()) -> int:
         subprocess.run([*cc.split(), "-x", "c", "-c", *pic, "probe.c", "-o", "probe.o"], cwd=t, check=True)
         fmt = object_format((t / "probe.o").read_bytes())
         code_only = fmt != "ELF"
+        if fmt == "WebAssembly":
+            del cases["padding"]  # no inline assembly
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
-            for k in ("constant", "table", "alignment", "callee"):
+            for k in ("constant", "table", "alignment", "callee", "aliased"):
                 del cases[k]
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
@@ -1026,7 +1246,8 @@ def selftest(cc: str, objdump_args=()) -> int:
                 dirs.append(d)
             buf = io.StringIO()
             rc = compare(dirs[0], dirs[1], out=buf, code_only=code_only,
-                         level=2 if name in ("literal-pool", "loop") else 1, objdump_args=objdump_args)
+                         level=2 if name in ("literal-pool", "loop") else 1,
+                         rename=RENAMED if name == "renamed" else (), objdump_args=objdump_args)
             text = buf.getvalue()
             fails = [l for l in text.splitlines() if l.startswith("FAIL ")]
             # the fixture's own verdict, and no other failure but that of the
@@ -1035,10 +1256,18 @@ def selftest(cc: str, objdump_args=()) -> int:
                     and (name != "literal-pool" or "data differs too" in l)]
             other = [l for l in fails if l not in mine and "data object" not in l]
             ok = (rc == 0 and not fails) if want is None else (rc == 1 and bool(mine) and not other)
-            if name == "order":
+            if name == "not-renamed":
+                # without the renames, the two functions are on one side each
+                # (and the caller's calls differ): the pairing is the renames'
+                ok = rc == 1 and bool(mine)
+            if name in ("order", "toc"):
                 # identical, or other data near the functions' own: no failure for a gate
                 n = SUMMARY.search(text)
                 ok = bool(n) and all(int(n.group(k)) == 0 for k in (3, 5, 6, 7, 8))
+            if name == "padding":
+                # the no-op must have moved the branches: the code differs
+                # but for it
+                ok = ok and "the same but for padding" in text
             if name == "loop" and fmt != "WebAssembly":
                 m = re.search(r"accepted at level 2: .*loops \[(\d+)[^]]*\] -> \[(\d+)", text)
                 ok = ok and bool(m)

@@ -621,11 +621,14 @@ def overlap_of(sa, sb, a) -> str:
 
 
 # the kernels of the short transforms by their base (layout.kernel_base(), the
-# FUNC_* names without the copy's prefix): drivers, passes, reorderings
+# FUNC_* names without the copy's prefix): drivers, passes, reorderings; a
+# pass that became a template by its old name and its instance's
+# (.github/codegen-renames)
 KERNELS = ("transform_internal", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
            "radf2_ps", "radf3_ps", "radf4_ps", "radf5_ps", "radf6_ps", "radf8_ps",
            "radb2_ps", "radb3_ps", "radb4_ps", "radb5_ps", "radb6_ps", "radb8_ps",
-           "passf2_ps", "passf3_ps", "passf4_ps", "passf5_ps", "passf6_ps", "passf8_ps",
+           "passf2_ps", "passf3_ps", "passf3<0>", "passf4_ps", "passf4<0>",
+           "passf5_ps", "passf6_ps", "passf8_ps",
            "real_finalize_reorder", "real_reorder_preprocess", "cplx_finalize_reorder", "cplx_reorder_preprocess")
 
 
