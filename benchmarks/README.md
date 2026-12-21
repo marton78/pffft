@@ -321,13 +321,16 @@ pool; and a C function and its C++ twin as identical, two C functions and the
 template instances that replace them as identical with the renames and as
 on one side each without, one function with two names defined under either
 as identical, two functions that load addresses from PowerPC's TOC in
-either order as identical but for the data near theirs, and a loop with
+either order as identical but for the data near theirs, a function and the
+same with a no-op inside it as identical but for padding, and a loop with
 another operation as accepted at level 2 with its length found.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
 and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3
 and v4 variants, x86-64-v3 and v4 builds, arm64, WebAssembly, clang-cl)
-must be identical; level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
+must be identical (a function whose code differs only by the no-ops
+inside it, padding that moves its branches, counts as identical but for
+padding); level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
 ppc64le, rv64gcv, arm-none-eabi) may differ where the loops and the stack
 accesses are the same (so a constant that an instruction holds, AArch64's
 `fmov d0, #2.0`, may change there unseen by the code comparison: the bits

@@ -26,7 +26,8 @@ a template instance is compared with that instance, and its callers' calls
 stay the same):
 
   code     codegen.py diff of each library; level 1 targets must be
-           identical, level 2 targets may differ where the loops and the
+           identical (no-ops inside a function, the padding, aside), level 2
+           targets may differ where the loops and the
            stack accesses are the same (codegen.py --level 2); clang-cl and
            WebAssembly compare code only (codegen.py --code-only). Other
            data (a constant, a pointer in a table, an alignment), a global
@@ -634,7 +635,9 @@ def cmd_report(args) -> int:
                     review = 1
                 if rc:
                     details.append(f"### {name} {a}→{b} {lib}\n\n```\n{res}```\n")
-                cell = (f"{lib}: {ident} identical" + (f", {lvl2} level 2" if lvl2 else "")
+                pad = re.search(r"(\d+) of them the same but for padding", summary)
+                cell = (f"{lib}: {ident} identical" + (f" ({pad.group(1)} but for padding)" if pad else "")
+                        + (f", {lvl2} level 2" if lvl2 else "")
                         + (f", **{code} code**" if code else "")
                         + (f", **{near} data nearby**" if near else "")
                         + (f", **{local} local on one side**" if local else "")
@@ -716,6 +719,8 @@ def cmd_report(args) -> int:
         lines.append("| | | | ❌ no library compared | | |")
         hard = 1
     lines += ["", "Level 1: identical code (Clang); level 2: the same loops and stack accesses (GCC). "
+              "Identical but for padding: the same instructions and data but for the no-ops inside a function, "
+              "and so its branches' offsets. "
               "Contraction: whether the compiler fuses a multiply and an add within one expression (e) and "
               "across statements (s) with the flags of each copy. Other code, other data only near the "
               "data a function loads (another order of functions, a constant changed elsewhere in its section) "

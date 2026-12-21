@@ -23,7 +23,12 @@ Two things are compared, each on its own:
   code   each function's instructions, disassembled by llvm-objdump (or
          $OBJDUMP), with addresses taken out: branches inside a function
          as FUNCTION+OFFSET, calls by name, and the operands that a
-         relocation fills in left out;
+         relocation fills in left out. Where only the no-ops inside a
+         function differ (padding that aligns a loop or a branch target,
+         and so moves the branches after it), the function is identical
+         but for padding: compared without them, its branches by the
+         instruction they go to and its relocations by the instruction
+         that holds each;
   data   what each relocation in a function resolves to (ELF): a named
          symbol by name, a local constant by its bytes and the alignment of
          its section, and a table of pointers by the bytes that its own
@@ -92,6 +97,8 @@ that diff reports each as it must:
   empty          two objects without functions: no function compared
   order          two functions in the other order: identical, or other
                  data near theirs (not other data)
+  padding        a function against the same with a no-op at its start
+                 (but in WebAssembly): identical but for the padding
   toc            two functions that load an address from PowerPC's TOC, in
                  the other order (64-bit PowerPC only): data near theirs
   loop           a loop that adds against one that xors, at level 2:
@@ -105,6 +112,7 @@ and that symbols.py names a few C++ and cloned symbols as it should.
 from __future__ import annotations
 
 import argparse
+import bisect
 import os
 import re
 import shutil
@@ -527,14 +535,16 @@ _SKIP_HEADER = re.compile(r"^(ltmp\d+|\$[a-z].*|\.L.*|L.*)$")
 
 
 def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None = None,
-                objdump_args=()) -> dict:
+                objdump_args=(), addrs: dict | None = None) -> dict:
     """symbol -> list of normalised instructions, from llvm-objdump -d -r.
     code_only: a relocation's target goes into the code, by its name.
     raw: filled with symbol -> [address, instruction, (relocation type,
     target) or None] of the whole function, labels and data inside it included (the
     loops are measured on it). objdump_args: e.g. --mcpu=cortex-m55, where
     llvm-objdump does not tell the instructions from the object (FP64 of
-    Armv8.1-M). An instruction it does not decode fails."""
+    Armv8.1-M). An instruction it does not decode fails. addrs: filled
+    with symbol -> the address of each normalised line (None for a
+    relocation's), for unpadded()."""
     p = subprocess.run([tool, "-d", "-r", "--no-show-raw-insn", *objdump_args, str(obj)],
                        capture_output=True, text=True)
     if p.returncode != 0:
@@ -542,6 +552,7 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
     symbols.prime(re.findall(r"<([^>+]+)", p.stdout) + re.findall(r"(?m)^\s*[0-9a-f]+:\s+\S+\s+(\S+)", p.stdout))
     funcs, cur, lines, at = {}, None, None, {}
     raws, rlines = {}, None
+    where, alines = {}, None
     for text in p.stdout.splitlines():
         line = text.rstrip()
         m = _HEADER.match(line)
@@ -549,9 +560,10 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
             name = m.group(2)
             if _SKIP_HEADER.match(name) and cur is not None:
                 continue
-            cur, lines, rlines = name, [], []
+            cur, lines, rlines, alines = name, [], [], []
             funcs.setdefault(cur, lines)
             raws.setdefault(cur, rlines)
+            where.setdefault(cur, alines)
             at[cur] = int(m.group(1), 16)
             continue
         if cur is None or not line.strip():
@@ -568,6 +580,7 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
                 add = int(t.group(3), 0) if t.group(3) else 0
                 target = " " + _name(t.group(1)) + (f"{t.group(2)}{add}" if add else "")
             lines.append("  reloc " + m.group(2) + target)
+            alines.append(None)
             if rlines and rlines[-1][2] is None and "RELAX" not in m.group(2):
                 rlines[-1][2] = (m.group(2), m.group(3).strip())
             continue
@@ -575,15 +588,17 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
         if m:
             text = m.group(2)
             lines.append(f"<unknown>@{m.group(1)}" if text.startswith("<unknown>") else _normalise(text, cur))
+            alines.append(int(m.group(1), 16))
             rlines.append([int(m.group(1), 16), text, None])
     # the padding after a function, up to the next one's alignment
     # PowerPC has no mapping symbols: GCC's traceback table after a
     # function's last instruction and its jump tables inside the code read
     # as undecoded words there, and are not an error
     ppc = re.search(r"file format \S*powerpc", p.stdout) is not None
-    for v in funcs.values():
+    for k, v in funcs.items():
         while v and (_PAD.match(v[-1]) or (ppc and v[-1].startswith("<unknown>"))):
             v.pop()
+            where[k].pop()
     unknown = sum(1 for v in funcs.values() for l in v if l.startswith("<unknown>"))
     if unknown and not ppc:
         raise Error(f"{obj}: llvm-objdump does not decode {unknown} instructions (give it the CPU, "
@@ -617,8 +632,11 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
             if at.get(k) in named and named[at[k]] not in funcs:
                 funcs[named[at[k]]] = funcs.pop(k)
                 raws[named[at[k]]] = raws.pop(k)
+                where[named[at[k]]] = where.pop(k)
     if raw is not None:
         raw.update(raws)
+    if addrs is not None:
+        addrs.update(where)
     return funcs
 
 
@@ -680,6 +698,72 @@ def _normalise(text: str, func: str) -> str:
             return "<label>"
         return f"<{_name(name)}>" + (off if off else "")
     return _TARGET.sub(sub, text)
+
+
+# a no-op that a compiler or assembler puts inside a function to align what
+# follows (a loop's start): it comes and goes with where the function lands
+_INNER_PAD = re.compile(r"^((data16 |cs |rex64 )*nop[a-z]*( .*)?|nop\.w|c\.nop|xchg %ax, ?%ax)$")
+_SELF_AT = re.compile(r"<SELF(\+0x[0-9a-f]+)?>")
+
+
+def _kept(lines: list, addrs: list) -> tuple:
+    # the lines but for the no-ops inside the function (with their
+    # relocations), and the addresses of the instructions kept
+    keep, drop = [], False
+    for line, a in zip(lines, addrs):
+        if a is not None:
+            drop = bool(_INNER_PAD.match(line))
+        if not drop:
+            keep.append((line, a))
+    return keep, [a for _, a in keep if a is not None]
+
+
+def unpadded(lines: list, addrs: list) -> list:
+    """A function's normalised code without the no-ops inside it (with
+    their relocations: RISC-V marks its alignment with one), a branch to
+    the function itself by the number of the instruction it goes to, not
+    its offset, and without Arm's pc-relative immediates where the target
+    is named: what is left when only the padding differs."""
+    if not lines:
+        return lines
+    keep, at = _kept(lines, addrs)
+    start = addrs[0]
+
+    def index(m):
+        return f"<SELF@{bisect.bisect_left(at, start + (int(m.group(1)[1:], 16) if m.group(1) else 0))}>"
+    out = []
+    for line, a in keep:
+        if "<SELF" in line:
+            line = _SELF_AT.sub(index, line)
+            line = re.sub(r" ?@ imm = #-?(0x)?[0-9a-f]+", "", line)
+            line = re.sub(r"\[pc, #-?(0x)?[0-9a-f]+\]", "[pc]", line)
+        out.append(line)
+    return out
+
+
+def unpadded_targets(targets: list, lines: list, addrs: list) -> list:
+    """The relocations of a function (Resolver.function_targets) by the
+    number of the instruction that holds each, not its offset, without
+    those of the no-ops inside it: what is left when only the padding
+    differs (RISC-V's branches have relocations)."""
+    if not lines or not addrs or addrs[0] is None:
+        return targets
+    _, at = _kept(lines, addrs)
+    every = sorted({a for a in addrs if a is not None})
+    start, kept, out = addrs[0], set(at), []
+    for t in targets:
+        off, sep, rest = t.partition(":")
+        if not sep or not off.isdigit():
+            out.append(t)  # the literal pool
+            continue
+        a = start + int(off)
+        k = bisect.bisect_right(every, a) - 1
+        if k < 0:
+            out.append(t)
+        elif every[k] in kept:
+            out.append(f"@{bisect.bisect_left(at, every[k])}+{a - every[k]}:{rest}")
+        # else: in a no-op that the code leaves out
+    return out
 
 
 def _with_reloc(text: str) -> str:
@@ -812,10 +896,11 @@ class ObjInfo:
             _RENAME = tuple(rename)
             elf = Elf(data) if self.format == "ELF" else None
             _ALIAS = aliases(elf) if elf else {}
-            self.raw = {}
-            code = disassemble(path, tool, code_only or self.format != "ELF", self.raw, objdump_args)
+            self.raw, addrs = {}, {}
+            code = disassemble(path, tool, code_only or self.format != "ELF", self.raw, objdump_args, addrs)
             self.sym = keys(code)  # key -> symbol, renamed (_RENAME)
             self.code = {k: code[sym] for k, sym in self.sym.items()}
+            self.addrs = {k: addrs.get(sym, []) for k, sym in self.sym.items()}
             self.targets, self.objects, self.resolver = None, None, None
             self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
             if self.format == "ELF":
@@ -846,7 +931,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
     with tempfile.TemporaryDirectory() as td:
         oa, ob = objects(a, Path(td) / "a"), objects(b, Path(td) / "b")
         failures = []
-        counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0)
+        counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0, padding=0)
         formats = set()
 
         def one_side(what, key, info, other, level):
@@ -877,10 +962,18 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 ca, cb = ia.code[f], ib.code[f]
                 ta = ia.targets.get(f, []) if ia.targets is not None else []
                 tb = ib.targets.get(f, []) if ib.targets is not None else []
-                if ca == cb and ta == tb:
+                same = ca == cb
+                if not same and unpadded(ca, ia.addrs[f]) == unpadded(cb, ib.addrs[f]):
+                    # the same code but for the padding inside it
+                    same = True
+                    counts["padding"] += 1
+                    ta = unpadded_targets(ta, ca, ia.addrs[f])
+                    tb = unpadded_targets(tb, cb, ib.addrs[f])
+                    print(f"identical but for padding: {s}: {f}", file=out)
+                if same and ta == tb:
                     counts["identical"] += 1
                     continue
-                if ca == cb:
+                if same:
                     if _hard(ta) == _hard(tb):
                         counts["near"] += 1
                         failures.append(f"{s}: {f}: same code and data, other data near it: " + _first_diff(ta, tb))
@@ -928,6 +1021,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
               f"{counts['code']} with other code, {counts['near']} with other data near theirs, "
               f"{counts['data']} with other data, {counts['missing']} on one side, "
               f"{counts['local']} local on one side; {counts['objects']} data objects differ"
+              + (f"; {counts['padding']} of them the same but for padding" if counts["padding"] else "")
               + (f"; {', '.join(sorted(formats - {'ELF'}))}: code only, constants and relocation targets "
                  "not compared" if formats - {"ELF"} else ""), file=out)
         return 1 if failures else 0
@@ -1018,6 +1112,13 @@ ORDER = ("double f(double x) { return x * 1.5; }\ndouble g(double x) { return x 
 # another (data near the functions' own, not other data)
 TOC = ("extern int x, y;\nint *f(void) { return &x; }\nint *g(void) { return &y; }\n",
        "extern int x, y;\nint *g(void) { return &y; }\nint *f(void) { return &x; }\n", None)
+# a function and the same with a no-op at its start, which moves every
+# branch inside it: identical but for the padding (an assembler statement on
+# both sides, so that the compiler sees the same code)
+PADDING = ("int f(const int *p, int n) {\n  __asm__ volatile(\"\");\n  int s = 0;\n"
+           "  for (int i = 0; i < n; i++) if (p[i] > 3) s += p[i]; else s ^= i;\n  return s;\n}\n",
+           "int f(const int *p, int n) {\n  __asm__ volatile(\"nop\");\n  int s = 0;\n"
+           "  for (int i = 0; i < n; i++) if (p[i] > 3) s += p[i]; else s ^= i;\n  return s;\n}\n", None)
 # the same loop with another operation: accepted at level 2, and its length
 # measured (a branch whose target a relocation gives, as on RISC-V, too;
 # not in WebAssembly, whose branches name blocks, not addresses)
@@ -1089,6 +1190,7 @@ def selftest(cc: str, objdump_args=()) -> int:
     cases["aliased"] = (ALIASED_A, ALIASED_B, None, "c", "c", [])
     cases["loop"] = LOOP + ("c", "c", ["-fno-tree-vectorize"])
     cases["order"] = ORDER + ("c", "c", [])
+    cases["padding"] = PADDING + ("c", "c", ["-fno-tree-vectorize"])
     if "__powerpc64__" in probe.stdout:
         cases["toc"] = TOC + ("c", "c", [])
     if "__arm__" in probe.stdout and "__aarch64__" not in probe.stdout:
@@ -1102,6 +1204,8 @@ def selftest(cc: str, objdump_args=()) -> int:
         subprocess.run([*cc.split(), "-x", "c", "-c", *pic, "probe.c", "-o", "probe.o"], cwd=t, check=True)
         fmt = object_format((t / "probe.o").read_bytes())
         code_only = fmt != "ELF"
+        if fmt == "WebAssembly":
+            del cases["padding"]  # no inline assembly
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased"):
@@ -1139,6 +1243,10 @@ def selftest(cc: str, objdump_args=()) -> int:
                 # identical, or other data near the functions' own: no failure for a gate
                 n = SUMMARY.search(text)
                 ok = bool(n) and all(int(n.group(k)) == 0 for k in (3, 5, 6, 7, 8))
+            if name == "padding":
+                # the no-op must have moved the branches: the code differs
+                # but for it
+                ok = ok and "the same but for padding" in text
             if name == "loop" and fmt != "WebAssembly":
                 m = re.search(r"accepted at level 2: .*loops \[(\d+)[^]]*\] -> \[(\d+)", text)
                 ok = ok and bool(m)
