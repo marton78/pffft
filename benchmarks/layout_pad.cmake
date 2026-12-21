@@ -7,9 +7,10 @@
 # and CMake runs it right after pffft's project(). With a pad of 0 it changes
 # nothing in the library: the build is the plain one.
 #
-# GCC and Clang: the first C file of the library gets a header forced in
-# (-include) whose top-level asm puts PFFFT_LAYOUT_PAD bytes at the start of
-# its object's code section. The functions after it, in this object and the
+# GCC and Clang: the first C or C++ file of the library (of the object
+# library PFFFT_objects where that compiles the library's sources) gets a
+# header forced in (-include) whose top-level asm puts PFFFT_LAYOUT_PAD bytes
+# at the start of its object's code section. The functions after it, in this object and the
 # ones linked after it, move by the pad, rounded up only to their own
 # alignment. A pad in front of the objects, as a
 # separate object, would not do: the linker starts each object's code
@@ -133,16 +134,25 @@ function(pffft_layout_pad_apply)
     get_target_property(srcs PFFFT SOURCES)
     set_property(TARGET PFFFT PROPERTY SOURCES "${PFFFT_LAYOUT_PAD_FILE}" ${srcs})
   elseif (PFFFT_LAYOUT_PAD_FILE)
-    # the first object only: everything after it moves by the pad
-    get_target_property(srcs PFFFT SOURCES)
+    # the first object only: everything after it moves by the pad. Where the
+    # private object library PFFFT_objects compiles the library's sources
+    # (the kernels compiled as C++, whose objects PFFFT takes as its sources:
+    # cmake/staged_objects.cmake), the first object is that of its first
+    # source, a C++ file; before, PFFFT compiled them itself, its first
+    # object that of its first C file.
+    set(compiles PFFFT)
+    if (TARGET PFFFT_objects)
+      set(compiles PFFFT_objects)
+    endif()
+    get_target_property(srcs ${compiles} SOURCES)
     set(first "")
     foreach (src ${srcs})
-      if (src MATCHES "\\.c$" AND NOT first)
+      if (src MATCHES "\\.(c|cpp)$" AND NOT first)
         set(first "${src}")
       endif()
     endforeach()
     if (NOT first)
-      message(FATAL_ERROR "layout_pad.cmake: the library target PFFFT has no C source of its own for the pad")
+      message(FATAL_ERROR "layout_pad.cmake: the library target ${compiles} has no C or C++ source of its own for the pad")
     endif()
     set_property(SOURCE "${first}" APPEND PROPERTY COMPILE_OPTIONS -include "${PFFFT_LAYOUT_PAD_FILE}")
   endif()

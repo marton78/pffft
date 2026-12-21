@@ -115,7 +115,7 @@ jobs:
           {
             echo "runner: $RUNNER_LABEL ($RUNNER_OS $RUNNER_ARCH)"
             case "$RUNNER_OS" in
-              Linux) lscpu; cat /proc/cpuinfo | head -40
+              Linux) lscpu; head -40 /proc/cpuinfo
                      # what bench_fft --events can count here
                      for d in /sys/bus/event_source/devices/*/; do
                        [ -d "$d/events" ] && echo "pmu $(basename "$d") (type $(cat "$d/type")): $(ls "$d/events" | tr '\n' ' ')"

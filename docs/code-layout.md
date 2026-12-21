@@ -68,8 +68,9 @@ most.
 gives to the revision's own CMake as its project include, so that it works on
 any revision without touching its sources:
 
-- GCC and Clang: a header forced into the first C file of the library, whose
-  top-level asm puts the pad's bytes at the start of its code section.
+- GCC and Clang: a header forced into the first C or C++ file of the library
+  (`src/pffft.cpp` since the kernels are C++), whose top-level asm puts the
+  pad's bytes at the start of its code section.
   Everything after it, in this object and those linked after it, moves by the
   pad. With `-ffunction-sections` (as the Android NDK builds), the object's
   `.text` would hold only the pad, which `--gc-sections` drops: there the pad
@@ -300,10 +301,10 @@ are `plain` (the ordinary build), `identity`, `reverse`, `seed:N` and
 a hash of the seed and each function's name, so that the functions two
 revisions share keep the same order relative to each other in both.
 
-`benchmarks/function_order.py` does it as the compiler launcher, for GCC and
-Clang: each source is compiled to assembly, its functions are put in the
-order asked for, each with its constants, its cold part and the section it
-starts in, and the file is assembled. The instructions of every function
+`benchmarks/function_order.py` does it as the compiler launcher of C and C++,
+for GCC and Clang: each source is compiled to assembly, its functions are
+put in the order asked for, each with its constants, its cold part and the
+section it starts in, and the file is assembled. The instructions of every function
 stay the same. Only the alignment no-ops inside a function can change where
 GCC aligns its loops by skipping a few bytes (arm64), and the address words
 in the code (armv7). It then reads the order back from the object. Checked

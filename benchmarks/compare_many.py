@@ -150,16 +150,18 @@ def order_args(spec: str) -> list:
         return pad_args(0)
     if spec.startswith("file:"):
         spec = "file:" + str(Path(spec[5:]).resolve())
-    return pad_args(0) + [f"-DCMAKE_C_COMPILER_LAUNCHER={sys.executable};{ORDER_PY.as_posix()};cc;{spec};--"]
+    launcher = f"{sys.executable};{ORDER_PY.as_posix()};cc;{spec};--"
+    # the C sources and the kernels compiled as C++ alike
+    return pad_args(0) + [f"-DCMAKE_C_COMPILER_LAUNCHER={launcher}", f"-DCMAKE_CXX_COMPILER_LAUNCHER={launcher}"]
 
 
 def check_ordered(lib: Path, spec: str) -> None:
     """Raise if the build of lib did not go through function_order.py (a
-    generator that ignores CMAKE_C_COMPILER_LAUNCHER: Xcode, Visual Studio)."""
+    generator that ignores the compiler launchers: Xcode, Visual Studio)."""
     build = next((d for d in [lib.parent, *lib.parents] if (d / "CMakeCache.txt").is_file()), lib.parent)
     if spec != "plain" and not any(build.rglob("*.o.order")) and not any(build.rglob("*.obj.order")):
         raise targets.Error(f"{lib}: built without function_order.py (order {spec}); "
-                            "the generator must take CMAKE_C_COMPILER_LAUNCHER (Ninja, Makefiles)")
+                            "the generator must take CMAKE_C_COMPILER_LAUNCHER and CMAKE_CXX_COMPILER_LAUNCHER (Ninja, Makefiles)")
 
 
 def pad_args(pad: int) -> list:
