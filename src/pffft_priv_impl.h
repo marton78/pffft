@@ -4161,7 +4161,24 @@ typedef struct pf_setup {
 #if SIMD_SZ == 4 || SIMD_SZ == 8
   pass_geom pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
 #endif
+  /* new (p) pf_setup starts a setup's lifetime in the memory of malloc()
+     (new_setup); with only this one, no other new of it compiles. Always
+     inline: called, GCC warns that free() does not match it
+     (-Wmismatched-new-delete) */
+  static ALWAYS_INLINE(void *) operator new(std::size_t, void *p) noexcept { return p; }
 } pf_setup;
+/* what makes a pf_setup in malloc()'s memory a C-like object: no
+   constructor runs, no destructor is needed (free() releases it), malloc()
+   aligns it, and the head is at its start, where the other copies and the
+   dispatcher read it (pffft_setup_head.h) */
+static_assert(std::is_standard_layout<pf_setup>::value, "pf_setup: standard layout");
+static_assert(std::is_trivially_default_constructible<pf_setup>::value, "pf_setup: no constructor");
+static_assert(std::is_trivially_copyable<pf_setup>::value, "pf_setup: trivially copyable");
+static_assert(std::is_trivially_destructible<pf_setup>::value, "pf_setup: freed without a destructor");
+static_assert(alignof(pf_setup) <= alignof(std::max_align_t), "pf_setup: aligned by malloc()");
+#ifdef PF_SETUP_HEAD
+static_assert(offsetof(pf_setup, head) == 0, "pf_setup: the head first");
+#endif
 PF_LOCAL_TYPES_END
 #ifdef PF_LANES_FIELD
 #  define PF_SETUP_N(s) ((s)->head.N)
@@ -4307,8 +4324,11 @@ static pf_setup *new_setup(int N, pffft_transform_t transform, const pffft_tunin
     }
   }
 #endif
-  s = (pf_setup*)malloc(sizeof(pf_setup));
-  if (!s) return 0;
+  {
+    void *mem = malloc(sizeof(pf_setup));
+    if (!mem) return 0;
+    s = new (mem) pf_setup; /* no initialisation: the fields are set below */
+  }
 #ifdef PF_LANES_FIELD
   s->head.lanes = SIMD_SZ;
 #endif

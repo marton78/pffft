@@ -50,7 +50,7 @@ void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definitio
    makes, for pffft_dispatch.c */
 PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, float)
 extern const PFFFT_VARIANT_TABLE_T PF_VNAME(table);
-typedef char PF_VNAME(setup_variant_first)[offsetof(pf_setup, head) == 0 && offsetof(PF_SETUP_HEAD, variant) == 0 ? 1 : -1];
+static_assert(offsetof(PF_SETUP_HEAD, variant) == 0, "the table of the variant first in every setup");
 
 /* a setup of this copy, or of its eight-lane copy (PF_TWIN), which has
    the same head (pffft_setup_head.h): the table of this variant in either */
