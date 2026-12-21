@@ -58,6 +58,7 @@
  */
 
 #include "pf_local_types.h"
+#include "pf_may_alias.h" /* PF_MAY_ALIAS, on every backend's v4sf_union */
 
 typedef float vsfscalar;
 

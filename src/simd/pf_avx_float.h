@@ -58,10 +58,10 @@ PF_LOCAL_TYPES_BEGIN
 #if defined(__GNUC__) || defined(__clang__)
 typedef __m256 v4sf __attribute__((aligned(16)));
 #  define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */
-typedef union __attribute__((packed, aligned(16))) v4sf_union {
+typedef union __attribute__((packed, aligned(16))) PF_MAY_ALIAS v4sf_union {
 #else
 typedef __m256 v4sf;
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
 #endif
   v4sf  v;
   float f[8];

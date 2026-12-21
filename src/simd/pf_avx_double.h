@@ -69,9 +69,9 @@ typedef __m256d v4sf;
    where the union would keep the 32 bytes of __m256d whatever v4sf says;
    packed and aligned to 16 it has 16 in both layouts */
 #if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
-typedef union __attribute__((packed, aligned(16))) v4sf_union {
+typedef union __attribute__((packed, aligned(16))) PF_MAY_ALIAS v4sf_union {
 #else
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
 #endif
   v4sf  v;
   double f[SIMD_SZ];
