@@ -4341,6 +4341,7 @@ static pf_setup *new_setup(int N, pffft_transform_t transform, const pffft_tunin
   array_bytes = 2*(size_t)s->Ncvec*sizeof(v4sf);
   s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
   s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
+  s->thr.compose = 0; /* setup_long_path sets it; pf_flags() copies thr before */
 #if PF_WIDE
   s->thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
   s->thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
