@@ -3,7 +3,8 @@
 unchanged: a sample of the code layout that the pads (layout_pad.cmake) do
 not vary, where the functions lie relative to each other.
 
-As a compiler launcher (CMAKE_C_COMPILER_LAUNCHER), for GCC and Clang:
+As a compiler launcher (CMAKE_C_COMPILER_LAUNCHER and
+CMAKE_CXX_COMPILER_LAUNCHER), for GCC and Clang:
 
     function_order.py cc ORDER -- COMPILER ARGS...
 
