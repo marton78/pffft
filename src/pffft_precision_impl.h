@@ -143,7 +143,10 @@
 /* 
    vector support macros: the rest of the code is independant of
    SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
-   vectors should be limited to these macros 
+   vectors should be limited to these macros. What the copies share
+   (pffft_priv_impl.h and the files it includes) says Scalar for the type of
+   an element (pffft_layout.hpp), never float: in the f64 copies that compiles
+   as well, and computes in single precision
 */
 /* compiled as C++, the types of the backend and of pffft_priv_impl.h are
    this copy's own (simd/pf_local_types.h) */
@@ -164,19 +167,6 @@
 #endif
 #ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
 #  define PF_STACK_ARRAY_ALIGN
-#endif
-
-#ifdef PFFFT_PRECISION_DOUBLE
-/* have code comparable with this definition: pffft_priv_impl.h is
-   written for float (in C++, Clang warns of a keyword's macro) */
-#  if defined(__cplusplus) && defined(__clang__)
-#    pragma clang diagnostic push
-#    pragma clang diagnostic ignored "-Wkeyword-macro"
-#  endif
-#  define float double
-#  if defined(__cplusplus) && defined(__clang__)
-#    pragma clang diagnostic pop
-#  endif
 #endif
 
 /* the names of this copy's functions (pffft_names.h) */

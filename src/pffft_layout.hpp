@@ -23,7 +23,7 @@
    Everything here depends on the copy (precision, SIMD, lanes), so it is
    in an unnamed namespace, as the copy's other types are
    (simd/pf_local_types.h), and has C++ linkage inside the extern "C" of
-   pffft_precision_impl.h. In the f64 copy, float is double here too. */
+   pffft_precision_impl.h. */
 
 extern "C++"
 {
@@ -33,7 +33,7 @@ namespace {
    (PF_PREFETCH, PF_ON) */
 struct SimdBackend
 {
-  using Scalar                   = float;
+  using Scalar                   = vsfscalar;
   using Vec                      = v4sf;
   static constexpr bool prefetch = PF_ON;
   template <int Lanes> using Ops = SimdBackend;
@@ -58,6 +58,10 @@ struct Layout
 using SimdLayout = Layout<SimdBackend, SIMD_SZ>;
 static_assert(SimdLayout::whole_lines == (LN_ON != 0),
               "whole-line stores built (LN_ON) but for the layout's");
+
+/* the scalar type of this copy, for the functions that are not templates:
+   float written there compiles in the f64 copies too, and loses precision */
+using Scalar = SimdLayout::Scalar;
 
 } /* namespace */
 } /* extern "C++" */

@@ -60,12 +60,12 @@
 
 /* detect bugs with the vector support macros */
 PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
-  float f[16] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 };
+  Scalar f[16] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 };
   v4sf_union a0, a1, a2, a3, t, u;
-  memcpy(a0.f, f, 4*sizeof(float));
-  memcpy(a1.f, f+4, 4*sizeof(float));
-  memcpy(a2.f, f+8, 4*sizeof(float));
-  memcpy(a3.f, f+12, 4*sizeof(float));
+  memcpy(a0.f, f, 4*sizeof(Scalar));
+  memcpy(a1.f, f+4, 4*sizeof(Scalar));
+  memcpy(a2.f, f+8, 4*sizeof(Scalar));
+  memcpy(a3.f, f+12, 4*sizeof(Scalar));
 
   t = a0; u = a1; t.v = VZERO();
   printf("VZERO=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]); assertv4(t, 0, 0, 0, 0);
@@ -97,7 +97,7 @@ PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
 }
 
 
-static void pffft_assert1( float result, float ref, const char * vartxt, const char * functxt, int * numErrs, const char * f, int lineNo )
+static void pffft_assert1( Scalar result, Scalar ref, const char * vartxt, const char * functxt, int * numErrs, const char * f, int lineNo )
 {
   if ( !( fabs( result - ref ) < 0.01F ) )
   {
@@ -107,7 +107,7 @@ static void pffft_assert1( float result, float ref, const char * vartxt, const c
 }
 
 static void pffft_assert4(  vsfscalar v0, vsfscalar v1, vsfscalar v2, vsfscalar v3,
-  float a, float b, float c, float d, const char * functxt, int * numErrs, const char * f, int lineNo )
+  Scalar a, Scalar b, Scalar c, Scalar d, const char * functxt, int * numErrs, const char * f, int lineNo )
 {
   pffft_assert1( v0, a, "[0]", functxt, numErrs, f, lineNo );
   pffft_assert1( v1, b, "[1]", functxt, numErrs, f, lineNo );
@@ -141,7 +141,7 @@ PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
 
   {
     v4sf_union C;
-    float a = 42.0F;
+    Scalar a = 42.0F;
     int k;
     for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
 
@@ -161,7 +161,7 @@ PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
 
   {
     v4sf_union C;
-    float a[16];
+    Scalar a[16];
     int numAligned = 0, numUnaligned = 0;
     int k;
     const char * pUn;
@@ -169,7 +169,7 @@ PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
 
     for ( k = 0; k + 3 < 16; ++k )
     {
-      const float * ptr = &a[k];
+      const Scalar * ptr = &a[k];
       if (DbgOut)
         fprintf(DbgOut, "\ninput: a = [ %f, %f, %f, %f ]\n", ptr[0], ptr[1], ptr[2], ptr[3] );
       if ( VALIGNED(ptr) )

@@ -64,8 +64,8 @@ template Cplx2<SimdLayout>::Kernel Cplx2<SimdLayout>::passf2;
   passf3 and passb3 has been merged here (Cplx3), fsign = -1 for passf3, +1 for passb3
 
   The radix-3/5 twiddle constants are written as full-precision double literals
-  without an 'f' suffix, for when this file is compiled with '#define float double'.
-  In the float build, the values round to the same floats as the old suffixed literals.
+  without an 'f' suffix, for the copies whose Scalar is double. In single
+  precision the values round to the same floats as literals with the suffix.
 
   ido == 2 (one complex vector per leg) is the last pass of a complex
   transform whose Ncvec has no factor 4, which is only possible with
@@ -164,8 +164,8 @@ template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<PF_ALL>;
    its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
    output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
    (the plain loops store into ch, the whole-line ones into a local block) */
-static ALWAYS_INLINE(void) passf4_bfly_ps(const v4sf* RESTRICT c, int s, const float* w1,
-                                          const float* w2, const float* w3, const float fsign,
+static ALWAYS_INLINE(void) passf4_bfly_ps(const v4sf* RESTRICT c, int s, const Scalar* w1,
+                                          const Scalar* w2, const Scalar* w3, const Scalar fsign,
                                           v4sf* RESTRICT d, int ds)
 {
   const v4sf tr1 = VSUB(c[0], c[2 * s + 0]);
@@ -182,23 +182,23 @@ static ALWAYS_INLINE(void) passf4_bfly_ps(const v4sf* RESTRICT c, int s, const f
   d[1]     = VADD(ti2, ti3);
   v4sf ci3 = VSUB(ti2, ti3);
 
-  v4sf        cr2 = VADD_FSIGN(tr1, tr4);
-  v4sf        cr4 = VSUB_FSIGN(tr1, tr4);
-  v4sf        ci2 = VADD_FSIGN(ti1, ti4);
-  v4sf        ci4 = VSUB_FSIGN(ti1, ti4);
-  const float wr1 = w1[0];
-  const float wi1 = fsign * w1[1];
+  v4sf         cr2 = VADD_FSIGN(tr1, tr4);
+  v4sf         cr4 = VSUB_FSIGN(tr1, tr4);
+  v4sf         ci2 = VADD_FSIGN(ti1, ti4);
+  v4sf         ci4 = VSUB_FSIGN(ti1, ti4);
+  const Scalar wr1 = w1[0];
+  const Scalar wi1 = fsign * w1[1];
   VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
-  const float wr2 = w2[0];
-  const float wi2 = fsign * w2[1];
-  d[ds]           = cr2;
-  d[ds + 1]       = ci2;
+  const Scalar wr2 = w2[0];
+  const Scalar wi2 = fsign * w2[1];
+  d[ds]            = cr2;
+  d[ds + 1]        = ci2;
 
   VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
-  const float wr3 = w3[0];
-  const float wi3 = fsign * w3[1];
-  d[2 * ds]       = cr3;
-  d[2 * ds + 1]   = ci3;
+  const Scalar wr3 = w3[0];
+  const Scalar wi3 = fsign * w3[1];
+  d[2 * ds]        = cr3;
+  d[2 * ds + 1]    = ci3;
 
   VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
   d[3 * ds]     = cr4;
@@ -207,7 +207,7 @@ static ALWAYS_INLINE(void) passf4_bfly_ps(const v4sf* RESTRICT c, int s, const f
 
 /* the butterfly of Cplx4::body with ido == 2 (no twiddles) for the block c:
    output j to d[j*ds], d[j*ds + 1] */
-static ALWAYS_INLINE(void) passf4_bfly2_ps(const v4sf* RESTRICT c, const float fsign,
+static ALWAYS_INLINE(void) passf4_bfly2_ps(const v4sf* RESTRICT c, const Scalar fsign,
                                            v4sf* RESTRICT d, int ds)
 {
   constexpr int ido = 2;
@@ -235,8 +235,8 @@ static ALWAYS_INLINE(void) passf4_bfly2_ps(const v4sf* RESTRICT c, const float f
    a whole 64-byte line, at a time (with 32-byte vectors one element already
    is one). With ido == 2 the elements are those of e consecutive k. */
 static ALWAYS_INLINE(void) passf4_steps_ps(int ido, int l1, const v4sf* RESTRICT cc,
-                                           v4sf* RESTRICT ch, const float* wa1, const float* wa2,
-                                           const float* wa3, const float fsign, const int pf,
+                                           v4sf* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
+                                           const Scalar* wa3, const Scalar fsign, const int pf,
                                            const int e)
 {
   const int l1ido = l1 * ido;
@@ -293,8 +293,8 @@ static ALWAYS_INLINE(void) passf4_steps_ps(int ido, int l1, const v4sf* RESTRICT
    ch[i + j*l1ido + ido]. Three input and four output pointers, stepped
    together, keep the sixteen streams in registers with gcc and MSVC. */
 static ALWAYS_INLINE(void) passf4_rows2_ps(int ido, int l1, const v4sf* RESTRICT cc,
-                                           v4sf* RESTRICT ch, const float* wa1, const float* wa2,
-                                           const float* wa3, const float fsign, const int pf)
+                                           v4sf* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
+                                           const Scalar* wa3, const Scalar fsign, const int pf)
 {
   const int l1ido = l1 * ido;
   for (int k = 0; k < l1ido; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
@@ -373,7 +373,7 @@ static ALWAYS_INLINE(void) passf4_rows2_ps(int ido, int l1, const v4sf* RESTRICT
    output stream gets a whole 64-byte line, its two halves stored one after
    the other, as passf4_steps_ps stores its four vectors. */
 static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf* RESTRICT cc, v4sf* RESTRICT ch,
-                                         const float fsign, const int pf, const int e)
+                                         const Scalar fsign, const int pf, const int e)
 {
   const int l1ido = 2 * l1;
   if (e == 2) {
@@ -402,10 +402,10 @@ static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf* RESTRICT cc, v4sf* 
     PF_PREFETCH(pf, ch + 2 * l1ido, 1);
     PF_PREFETCH(pf, ch + 3 * l1ido, 1);
     for (int s = 0; s < e; ++s) {
-      const float* c  = (const float*) (cc + 8 * s);
-      float*       d  = (float*) (ch + 2 * s);
-      v8sf         c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
-      v8sf         t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+      const Scalar* c  = (const Scalar*) (cc + 8 * s);
+      Scalar*       d  = (Scalar*) (ch + 2 * s);
+      v8sf          c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
+      v8sf          t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
       YSTORE(d, YADD(t2, t3));
       YSTORE(d + 4 * l1ido, YADD_FSIGN(t1, t4));
       YSTORE(d + 8 * l1ido, YSUB(t2, t3));

@@ -369,7 +369,7 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 /* the radix-4 butterfly of passf4_ri2_ps and Cplx4::body_il with PF_LINES,
    without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
 #  define YPASSF4_RI(c, y0, y1, y2, y3) do {                                  \
-    const float *c_ = (const float *)(c);                                      \
+    const Scalar *c_ = (const Scalar *)(c);                                    \
     v8sf c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
     v8sf t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
     y0 = YADD(t2_, t3_); y1 = YADD_FSIGN(t1_, t4_); y2 = YSUB(t2_, t3_); y3 = YSUB_FSIGN(t1_, t4_); \
@@ -623,7 +623,7 @@ template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
 
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
 static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
-                                         const float *wa, int pf) {
+                                         const Scalar *wa, int pf) {
   (void)pf;
   switch (ip) {
     case 5: {
@@ -660,7 +660,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
 
 /* one radix-ip pass of the real backward FFT, as in rfftb1_ps */
 static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
-                                         const float *wa, int pf) {
+                                         const Scalar *wa, int pf) {
   (void)pf;
   switch (ip) {
     case 5: {
@@ -698,7 +698,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
 #if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
 static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
-                                      const float *wa, const int *ifac, int pf_mask) {
+                                      const Scalar *wa, const int *ifac, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
   v4sf *out = (in == work2 ? work1 : work2);
   int nf = ifac[1], k1;
@@ -726,7 +726,7 @@ static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *w
 
 /* the passes first .. last of rfftb1_ps, all with the prefetching pf; l1, iw
    and the buffers carry from one call to the next */
-static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const float *wa, const int *ifac, int pf,
+static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const Scalar *wa, const int *ifac, int pf,
                                        int *l1, int *iw, v4sf **in, v4sf **out, v4sf *work1, v4sf *work2) {
   int k1;
   for (k1 = first; k1 <= last; k1++) {
@@ -746,7 +746,7 @@ static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const float
 
 /* pf_mask: pf_flags() of its arrays */
 static NEVER_INLINE(v4sf *) rfftb1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
-                                      const float *wa, const int *ifac, int pf_mask) {
+                                      const Scalar *wa, const int *ifac, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
   v4sf *out = (in == work2 ? work1 : work2);
   int nf = ifac[1];
@@ -818,7 +818,7 @@ static int decompose(int n, int *ifac, const int *ntryh) {
   against an exact transform, 2.7e-16 with these twiddles).
   0 <= m, 0 < n, and 4*m must not overflow (n <= 2^26 in FUNC_NEW_SETUP).
 */
-static void cos_sin_2pi_ps(int m, int n, float *c, float *s) {
+static void cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
   int q, r, swap = 0;
   double x, cx, sx, t;
   m %= n;
@@ -833,16 +833,16 @@ static void cos_sin_2pi_ps(int m, int n, float *c, float *s) {
   sx = sin(x);
   if (swap) { t = cx; cx = sx; sx = t; }
   switch (q) {
-    case 0:  *c = (float)cx;  *s = (float)sx;  break;
-    case 1:  *c = (float)-sx; *s = (float)cx;  break;
-    case 2:  *c = (float)-cx; *s = (float)-sx; break;
-    default: *c = (float)sx;  *s = (float)-cx; break;
+    case 0:  *c = (Scalar)cx;  *s = (Scalar)sx;  break;
+    case 1:  *c = (Scalar)-sx; *s = (Scalar)cx;  break;
+    case 2:  *c = (Scalar)-cx; *s = (Scalar)-sx; break;
+    default: *c = (Scalar)sx;  *s = (Scalar)-cx; break;
   }
 }
 
 /* radix6_max: the largest transform, in bytes per array of n vectors, that
    takes a radix-6 instead of a radix-8 pass where it can (pffft_tuning_t) */
-static void rffti1_ps(int n, float *wa, int *ifac, size_t radix6_max)
+static void rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max)
 {
   static const int ntryh[] = { 4,2,3,5,0 };
   int k1, j, ii;
@@ -902,7 +902,7 @@ static void rffti1_ps(int n, float *wa, int *ifac, size_t radix6_max)
   }
 } /* rffti1 */
 
-static void cffti1_ps(int n, float *wa, int *ifac)
+static void cffti1_ps(int n, Scalar *wa, int *ifac)
 {
   static const int ntryh[] = { 5,3,4,2,0 };
   int k1, j, ii;
@@ -927,7 +927,7 @@ static void cffti1_ps(int n, float *wa, int *ifac)
      and a lone 2 with only 5s stays a radix-2 pass. The loop
      below writes the 6 (ido == 1) only trivial twiddles, which passf6
      does not read, as for the 8; the twiddles of all passes still take
-     2*n floats, as sum (ip-1)*ido = n-1 for any order of the factors. */
+     2*n scalars, as sum (ip-1)*ido = n-1 for any order of the factors. */
 #if SIMD_SZ == 8
   /* Eight lanes, where n has a 3 but no lone 2 (an even power of 2: N/8 =
      3*4^a*5^b...): one 4 becomes 2*2, a 2 to merge with the 3 below and a
@@ -996,7 +996,7 @@ static void cffti1_ps(int n, float *wa, int *ifac)
 
 /* one radix-ip pass of the complex FFT, as in cfftf1_ps; wa: its twiddles */
 static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
-                                        const float *wa, int isign, int pf) {
+                                        const Scalar *wa, int isign, int pf) {
   int idot = ido + ido;
   (void)pf;
   switch (ip) {
@@ -1033,7 +1033,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
 /* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here.
    Not inlined: the split transforms call it for their blocks, out of line
    as when the transforms that are not split called it too. */
-static NEVER_INLINE(v4sf *) cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2, const float *wa,
+static NEVER_INLINE(v4sf *) cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2, const Scalar *wa,
                        const int *ifac, int isign, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
   v4sf *out = (in == work2 ? work1 : work2);
@@ -1216,7 +1216,7 @@ static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
    DFTs, cfftf1_ps calls, have an even number of passes. levels > 0. With
    thr.compose the levels below do not interleave, and each of them flips
    that array. */
-static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
+static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac,
                                   int isign, int levels, pf_thresholds thr);
 
 /* The complex DFT of length n of a, into a or b (the returned one): a if the
@@ -1224,7 +1224,7 @@ static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, cons
    would. ifac and wa as for cfftf1_ps. With thr.compose and levels > 0 it
    does not interleave: it returns the blocks where cfft_split_blocks_ps
    left them. */
-static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac, int isign,
+static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac, int isign,
                            int levels, pf_thresholds thr) {
   v4sf *res;
   int p, M;
@@ -1241,7 +1241,7 @@ static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *
 
 /* the DFTs of the p blocks of b, the output of the first pass of
    cfft_split_blocks_ps: returns a or b, as that */
-static v4sf *cfft_split_sub_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
+static v4sf *cfft_split_sub_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac,
                                int isign, int levels, pf_thresholds thr) {
   int p = ifac[2], M = n / p, j;
   int sub[IFAC_MAX_SIZE];
@@ -1255,7 +1255,7 @@ static v4sf *cfft_split_sub_ps(int n, v4sf *a, v4sf *b, const float *wa, const i
   return (res == b + 2*(size_t)(p - 1)*M) ? b : a;
 }
 
-static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac,
+static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac,
                                   int isign, int levels, pf_thresholds thr) {
   cfft_pass_ps(ifac[2], n / ifac[2], 1, a, b, wa, isign,
                pf_flags(2*(size_t)n*sizeof(v4sf), thr) & PF_PASS);
@@ -1316,7 +1316,7 @@ static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels
    leaves' first pass, of radix r (8 or 4: Real8::radf8, Real4::radf4 of ido == 1) */
 static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int levels, int r,
                                                    const v4sf * RESTRICT in, v4sf * RESTRICT dst) {
-  static const float minus_hsqt2 = (float)-M_SQRT1_2;
+  static const Scalar minus_hsqt2 = (Scalar)-M_SQRT1_2;
   const int p1 = ifac[2];
   const size_t M1 = (size_t)(n / p1);
   split_pos hi;
@@ -1359,8 +1359,8 @@ static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int l
    leaves' last pass, of radix r (8 or 4: Real8::radb8, Real4::radb4 of ido == 1) */
 static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int levels, int r,
                                                     const v4sf * RESTRICT src, v4sf * RESTRICT out) {
-  static const float two = 2.f;
-  static const float sqrt2 = (float)M_SQRT2;
+  static const Scalar two = 2.f;
+  static const Scalar sqrt2 = (Scalar)M_SQRT2;
   const int p1 = ifac[2];
   const size_t M1 = (size_t)(n / p1);
   split_pos hi;
@@ -1406,7 +1406,7 @@ static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int 
 /* rfftf1_ps from its second pass on, the first one (radix ifac[nf+1],
    ido == 1) done: in holds its output */
 static NEVER_INLINE(v4sf *) rfftf1_from2_ps(int n, v4sf *in, v4sf *work1, v4sf *work2,
-                                            const float *wa, const int *ifac, int pf_mask) {
+                                            const Scalar *wa, const int *ifac, int pf_mask) {
   v4sf *out = work2;
   int nf = ifac[1], k1;
   int l2 = n / ifac[nf + 1];
@@ -1433,7 +1433,7 @@ static NEVER_INLINE(v4sf *) rfftf1_from2_ps(int n, v4sf *in, v4sf *work1, v4sf *
 
 /* rfftb1_ps without its last pass (radix ifac[nf+1], ido == 1) */
 static NEVER_INLINE(v4sf *) rfftb1_but_last_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
-                                               const float *wa, const int *ifac, int pf_mask) {
+                                               const Scalar *wa, const int *ifac, int pf_mask) {
   v4sf *in  = (v4sf*)input_readonly;
   v4sf *out = work2;
   int last = ifac[1] - 1;
@@ -1455,7 +1455,7 @@ static NEVER_INLINE(v4sf *) rfftb1_but_last_ps(int n, const v4sf *input_readonly
 /* the composed forward after the sweep: the FFTs of the leaf blocks in x
    (their first pass done) and the passes of the levels above; returns
    x or y, the one with the result */
-static v4sf *rfftf_split_up_ps(int n, v4sf *x, v4sf *y, const float *wa, const int *ifac, int levels,
+static v4sf *rfftf_split_up_ps(int n, v4sf *x, v4sf *y, const Scalar *wa, const int *ifac, int levels,
                                pf_thresholds thr) {
   int p, M, j, pf = pf_flags((size_t)n*sizeof(v4sf), thr);
   int sub[IFAC_MAX_SIZE];
@@ -1474,7 +1474,7 @@ static v4sf *rfftf_split_up_ps(int n, v4sf *x, v4sf *y, const float *wa, const i
 /* the composed backward before the sweep: the passes of the levels and the
    FFTs of the leaf blocks (without their last pass) of x; returns x or
    y, the one with the leaf blocks */
-static v4sf *rfftb_split_down_ps(int n, v4sf *x, v4sf *y, const float *wa, const int *ifac, int levels,
+static v4sf *rfftb_split_down_ps(int n, v4sf *x, v4sf *y, const Scalar *wa, const int *ifac, int levels,
                                  pf_thresholds thr) {
   int p, M, j, pf = pf_flags((size_t)n*sizeof(v4sf), thr);
   int sub[IFAC_MAX_SIZE];
@@ -1501,7 +1501,7 @@ static int split_real_bwd_flip(int composed, int levels) {
    the blocks' FFTs have an odd number of passes; composed (thr.compose), the
    other one where the sweep would otherwise write over in (in place). in is
    not written unless it is a or b. Uncomposed, in is not a. */
-static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const float *wa,
+static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const Scalar *wa,
                             const int *ifac, int levels, pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
@@ -1535,7 +1535,7 @@ static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const float
 /* The real backward FFT of length n of a, into a or b (the returned one): a if
    the blocks' FFTs have an even number of passes, uncomposed; composed, the
    other one where split_real_bwd_flip. */
-static v4sf *rfftb_split_ps(int n, v4sf *a, v4sf *b, const float *wa, const int *ifac, int levels,
+static v4sf *rfftb_split_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac, int levels,
                             pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
@@ -1604,7 +1604,7 @@ static int split_top_fused(int p, int M) {
 /* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
    backward: they preprocess chunk bytes of each block at a time into tmp
    (p*chunk bytes, or 2*p*M vectors), which is neither in nor ch */
-static void split_top_ps(int p, int mode, int M, const v4sf *in, v4sf *ch, const float *wa,
+static void split_top_ps(int p, int mode, int M, const v4sf *in, v4sf *ch, const Scalar *wa,
                          const v4sf *e, v4sf *tmp, size_t chunk, int pf) {
   assert(split_top_fused(p, M) && in != ch);
   SplitTop<SimdLayout>::call(p, mode, M, in, ch, wa, e, tmp, chunk, pf);
@@ -1618,7 +1618,7 @@ static void split_top_ps(int p, int mode, int M, const v4sf *in, v4sf *ch, const
    not in the frame of every transform (a probe per call, which cost the
    shortest transforms on x86 up to 19%). */
 static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, v4sf *y,
-                                                const float *wa, const v4sf *e, int pf) {
+                                                const Scalar *wa, const v4sf *e, int pf) {
   v4sf stk[SPLIT_TOP_STACK_BYTES / sizeof(v4sf)] PF_STACK_ARRAY_ALIGN;
   size_t k;
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
@@ -1640,14 +1640,14 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 */
 PF_LOCAL_TYPES_BEGIN
 typedef struct {
-  const float *wa; /* the pass's twiddles */
+  const Scalar *wa; /* the pass's twiddles */
   int ip, l1, ido;
 } pass_geom;
 PF_LOCAL_TYPES_END
 
 /* the passes of the transform of length n (in vectors: n complex ones if
    cplx, else n real ones) with factors ifac and twiddles wa */
-static void pass_plan(int n, const int *ifac, const float *wa, int cplx, pass_geom *pass) {
+static void pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, pass_geom *pass) {
   int k, nf = ifac[1], l1 = 1, iw = 0;
   for (k = 0; k < nf; ++k) {
     int ip = ifac[k + 2], ido = n / (ip*l1);
@@ -1842,8 +1842,8 @@ typedef struct pf_setup {
   int ifac[IFAC_MAX_SIZE]; /* N, number of factors, factors (admitted values: 2, 3, 4, 5, 6 or 8) */
   pffft_transform_t transform;
   v4sf *data;     /* allocated room for twiddle coefs */
-  float *e;       /* points into 'data', N/4*3 elements */
-  float *twiddle; /* points into 'data', N/4 elements */
+  Scalar *e;       /* points into 'data', N/4*3 elements */
+  Scalar *twiddle; /* points into 'data', N/4 elements */
   int split;      /* split levels (split_levels()); if not 0, cfft_split_ps /
                      rfft?_split_ps instead of the drivers of the pass plan
                      (cfftf1_plan_ps / rfft?1_plan_ps) */
@@ -1907,15 +1907,15 @@ PF_LOCAL_TYPES_END
 #  endif
 SETUP_STRUCT *PF_TWIN(new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
 void PF_TWIN(destroy_setup)(SETUP_STRUCT *s);
-void PF_TWIN(transform)(const SETUP_STRUCT *setup, const float *input, float *output, float *work,
+void PF_TWIN(transform)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                         pffft_direction_t direction);
-void PF_TWIN(transform_ordered)(const SETUP_STRUCT *setup, const float *input, float *output, float *work,
+void PF_TWIN(transform_ordered)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                 pffft_direction_t direction);
-void PF_TWIN(zreorder)(const SETUP_STRUCT *setup, const float *in, float *out, pffft_direction_t direction);
-void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const float *a, const float *b, float *ab,
-                                   float scaling);
-void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const float *a, const float *b, float *ab, float scaling);
-void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const float *a, const float *b, float *ab);
+void PF_TWIN(zreorder)(const SETUP_STRUCT *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
+void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                   Scalar scaling);
+void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling);
+void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab);
 #  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #    pragma GCC visibility pop
 #  endif
@@ -2025,7 +2025,7 @@ static pf_setup *new_setup(int N, pffft_transform_t transform, const pffft_tunin
      to eight_lanes_max_complex bytes and not split: the eight-lane copy, if
      its passes take the length */
   if (transform == PFFFT_COMPLEX && N % 64 == 0) {
-    size_t bytes = 2*(size_t)N*sizeof(float);
+    size_t bytes = 2*(size_t)N*sizeof(Scalar);
     if (bytes <= t->eight_lanes_max_complex && bytes <= t->split_max_complex) {
       s = (pf_setup *)PF_TWIN(new_setup_tuned)(N, transform, t);
       if (s) return s;
@@ -2047,15 +2047,15 @@ static pf_setup *new_setup(int N, pffft_transform_t transform, const pffft_tunin
   s->Ncvec = (transform == PFFFT_REAL ? N/2 : N)/SIMD_SZ;
   s->data = (v4sf*)FUNC_ALIGNED_MALLOC(2*s->Ncvec * sizeof(v4sf));
   if (!s->data) { free(s); return 0; }
-  s->e = (float*)s->data;
-  s->twiddle = (float*)(s->data + (2*s->Ncvec*(SIMD_SZ-1))/SIMD_SZ);
+  s->e = (Scalar*)s->data;
+  s->twiddle = (Scalar*)(s->data + (2*s->Ncvec*(SIMD_SZ-1))/SIMD_SZ);
 
   for (k=0; k < s->Ncvec; ++k) {
     int i = k/SIMD_SZ;
     int j = k%SIMD_SZ;
     for (m=0; m < SIMD_SZ-1; ++m) {
       /* cos and sin of -2*pi*(m+1)*k/N */
-      float *c = &s->e[(2*(i*(SIMD_SZ-1) + m) + 0) * SIMD_SZ + j], *sn = &s->e[(2*(i*(SIMD_SZ-1) + m) + 1) * SIMD_SZ + j];
+      Scalar *c = &s->e[(2*(i*(SIMD_SZ-1) + m) + 0) * SIMD_SZ + j], *sn = &s->e[(2*(i*(SIMD_SZ-1) + m) + 1) * SIMD_SZ + j];
       cos_sin_2pi_ps((m+1)*k, N, c, sn);
       *sn = -*sn;
     }
@@ -2192,7 +2192,7 @@ static void unreversed_copy(int N, const v4sf *in, v4sf *out, int out_stride) {
 }
 #endif /* SIMD_SZ == 4 */
 
-void FUNC_ZREORDER(const SETUP_STRUCT *h, const float *in, float *out, pffft_direction_t direction) {
+void FUNC_ZREORDER(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_direction_t direction) {
   const pf_setup *setup = PF_CSETUP_OF(h);
   int k, N, Ncvec;
   const v4sf *vin = (const v4sf*)in;
@@ -2333,7 +2333,7 @@ static ALWAYS_INLINE(void) FUNC_REAL_FINALIZE_4X4(const v4sf *in0, const v4sf *i
 
 /* the 8 scalars of block 0 of the real finalize (FUNC_REAL_FINALIZE and
    real_finalize_reorder), from cr and ci, the first and the last input
-   vector, with s = 1/sqrt(2), in the caller's floats xr0 .. xi3:
+   vector, with s = 1/sqrt(2), in the caller's xr0 .. xi3:
 
     [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
 
@@ -2371,8 +2371,8 @@ static NEVER_INLINE(void) FUNC_REAL_FINALIZE(int Ncvec, const v4sf *in, v4sf *ou
 
   v4sf_union cr, ci, *uout = (v4sf_union*)out;
   v4sf save = in[7], zero=VZERO();
-  float xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
-  static const float s = (float)(M_SQRT1_2);
+  Scalar xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
+  static const Scalar s = (Scalar)(M_SQRT1_2);
 
   cr.v = in[0]; ci.v = in[Ncvec*2-1];
   assert(in != out);
@@ -2439,7 +2439,7 @@ static ALWAYS_INLINE(void) FUNC_REAL_PREPROCESS_4X4(const v4sf *in,
 }
 
 /* the edges of the real preprocess (FUNC_REAL_PREPROCESS and
-   real_reorder_preprocess), in the caller's Xr, Xi (v4sf_union) and floats
+   real_reorder_preprocess), in the caller's Xr, Xi (v4sf_union) and scalars
    cr0 .. ci3. REAL_PREPROCESS_GATHER: lane 0 of vectors 2q and 2q+1 of
    block 0, src, before it is preprocessed, for q = 0..3.
    REAL_PREPROCESS_EDGE: from those, with s = sqrt(2), the 4 lanes of the
@@ -2461,8 +2461,8 @@ static ALWAYS_INLINE(void) FUNC_REAL_PREPROCESS_4X4(const v4sf *in,
    always-inline functions they gave gcc for x86-64 longer entry code, with
    more stack accesses. */
 #define REAL_PREPROCESS_GATHER(src, q)                                         \
-  Xr.f[q] = ((float*)src)[8*q];                                                \
-  Xi.f[q] = ((float*)src)[8*q+4]
+  Xr.f[q] = ((Scalar*)src)[8*q];                                               \
+  Xi.f[q] = ((Scalar*)src)[8*q+4]
 #define REAL_PREPROCESS_EDGE(uout, Ncvec)                                      \
   cr0=(Xr.f[0]+Xi.f[0]) + 2*Xr.f[2]; uout[0].f[0] = cr0;                       \
   cr1=(Xr.f[0]-Xi.f[0]) - 2*Xi.f[2]; uout[0].f[1] = cr1;                       \
@@ -2478,8 +2478,8 @@ static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
 
   v4sf_union Xr, Xi, *uout = (v4sf_union*)out;
-  float cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
-  static const float s = (float)M_SQRT2;
+  Scalar cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
+  static const Scalar s = (Scalar)M_SQRT2;
   assert(in != out);
   for (k=0; k < 4; ++k) {
     REAL_PREPROCESS_GATHER(in, k);
@@ -2520,7 +2520,7 @@ static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *
     y3r = VSUB(t1r, t3i); y3i = VADD(t1i, t3r);                                                       \
   }
 #define DFT8_FWD(r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7) {                     \
-    const v4sf h_ = LD_PS1((float)M_SQRT1_2);                                                         \
+    const v4sf h_ = LD_PS1((Scalar)M_SQRT1_2);                                                        \
     v4sf er0, ei0, er1, ei1, er2, ei2, er3, ei3, or0, oi0, or1, oi1, or2, oi2, or3, oi3, a_, b_;      \
     DFT4_FWD_(r0, i0, r2, i2, r4, i4, r6, i6, er0, ei0, er1, ei1, er2, ei2, er3, ei3)                \
     DFT4_FWD_(r1, i1, r3, i3, r5, i5, r7, i7, or0, oi0, or1, oi1, or2, oi2, or3, oi3)                \
@@ -2626,7 +2626,7 @@ void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   loads go by pairs.
 */
 /* [a[j], b[j]] to pj, j = 0..3 */
-static ALWAYS_INLINE(void) store_pairs(v4sf a, v4sf b, float *p0, float *p1, float *p2, float *p3) {
+static ALWAYS_INLINE(void) store_pairs(v4sf a, v4sf b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3) {
   v4sf lo, hi;
   VPAIRS(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
   VSTORE_PAIR_LO(p0, lo);
@@ -2636,7 +2636,7 @@ static ALWAYS_INLINE(void) store_pairs(v4sf a, v4sf b, float *p0, float *p1, flo
 }
 
 /* the inverse: *a = [p0[0] p1[0] p2[0] p3[0]], *b = [p0[1] p1[1] p2[1] p3[1]] */
-static ALWAYS_INLINE(void) load_pairs(const float *p0, const float *p1, const float *p2, const float *p3,
+static ALWAYS_INLINE(void) load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, const Scalar *p3,
                                       v4sf *a, v4sf *b) {
   v4sf t0 = VLOAD_PAIRS(p0, p2), t1 = VLOAD_PAIRS(p1, p3);
   VPAIRS(t0, t1, *a, *b);
@@ -2646,10 +2646,10 @@ static ALWAYS_INLINE(void) load_pairs(const float *p0, const float *p1, const fl
 #  ifdef VPAIRS_LOADS_ONLY
 #    define INTERLEAVE2_TO(a, b, p) INTERLEAVE2(a, b, (p)[0], (p)[1])
 #  else
-#    define INTERLEAVE2_TO(a, b, p) store_pairs(a, b, (float*)(p), (float*)(p) + 2, (float*)(p) + 4, (float*)(p) + 6)
+#    define INTERLEAVE2_TO(a, b, p) store_pairs(a, b, (Scalar*)(p), (Scalar*)(p) + 2, (Scalar*)(p) + 4, (Scalar*)(p) + 6)
 #  endif
 #  define UNINTERLEAVE2_FROM(p, a, b) \
-     load_pairs((const float*)(p), (const float*)(p) + 2, (const float*)(p) + 4, (const float*)(p) + 6, &(a), &(b))
+     load_pairs((const Scalar*)(p), (const Scalar*)(p) + 2, (const Scalar*)(p) + 4, (const Scalar*)(p) + 6, &(a), &(b))
 #else
 #  define INTERLEAVE2_TO(a, b, p) INTERLEAVE2(a, b, (p)[0], (p)[1])
 #  define UNINTERLEAVE2_FROM(p, a, b) UNINTERLEAVE2((p)[0], (p)[1], a, b)
@@ -2835,9 +2835,9 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
   int dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf o[8];
   v4sf cr_v = in[0], ci_v = in[Ncvec*2-1], zero = VZERO();
-  float xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
+  Scalar xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
   v4sf_union cr, ci;
-  static const float s = (float)(M_SQRT1_2);
+  static const Scalar s = (Scalar)(M_SQRT1_2);
   assert(in != out);
   cr.v = cr_v; ci.v = ci_v;
 
@@ -2851,8 +2851,8 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
 #if defined(VPAIRS) && !defined(VPAIRS_LOADS_ONLY)
   (void)lines; /* each stream gets a whole line per block */
   {
-    /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m floats each */
-    float *A = (float*)out, *C = (float*)(out + 2*dk), *B = (float*)(out + 4*dk), *D = (float*)(out + 6*dk);
+    /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m scalars each */
+    Scalar *A = (Scalar*)out, *C = (Scalar*)(out + 2*dk), *B = (Scalar*)(out + 4*dk), *D = (Scalar*)(out + 6*dk);
     const int m = 8*dk;
     int k;
     INTERLEAVE2_TO(o[0], o[1], A);
@@ -2860,7 +2860,7 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
     store_pairs(o[2], o[3], C, C + m - 2, C + m - 4, C + m - 6);
     store_pairs(o[6], o[7], D, D + m - 2, D + m - 4, D + m - 6);
     for (k=1; k < dk; ++k) {
-      float *c = C + m - 8*k, *d = D + m - 8*k;
+      Scalar *c = C + m - 8*k, *d = D + m - 8*k;
       FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
       INTERLEAVE2_TO(o[0], o[1], A + 8*k);
       INTERLEAVE2_TO(o[4], o[5], B + 8*k);
@@ -3005,11 +3005,11 @@ static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const v4sf *in, v4sf *
    4x4 blocks */
 static ALWAYS_INLINE(void) zreorder_backward_block(int k, int dk, const v4sf *in, v4sf *blk) {
 #ifdef VPAIRS
-  /* the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m floats each */
-  const float *A = (const float*)in, *C = (const float*)(in + 2*dk);
-  const float *B = (const float*)(in + 4*dk), *D = (const float*)(in + 6*dk);
+  /* the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m scalars each */
+  const Scalar *A = (const Scalar*)in, *C = (const Scalar*)(in + 2*dk);
+  const Scalar *B = (const Scalar*)(in + 4*dk), *D = (const Scalar*)(in + 6*dk);
   const int m = 8*dk;
-  const float *c = C + m - 8*k, *d = D + m - 8*k;
+  const Scalar *c = C + m - 8*k, *d = D + m - 8*k;
   UNINTERLEAVE2_FROM(A + 8*k, blk[0], blk[1]);
   UNINTERLEAVE2_FROM(B + 8*k, blk[4], blk[5]);
   load_pairs(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
@@ -3029,8 +3029,8 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
   int k, q, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf_union Xr, Xi, *uout = (v4sf_union*)out;
   v4sf blk[8];
-  float cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
-  static const float s = (float)M_SQRT2;
+  Scalar cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
+  static const Scalar s = (Scalar)M_SQRT2;
   assert(in != out);
   zreorder_backward_block(0, dk, in, blk);
   for (q=0; q < 4; ++q) {
@@ -3199,7 +3199,7 @@ static NEVER_INLINE(int) transform_long(const pf_setup *setup, const v4sf *vinpu
 #endif
 
 /* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL) */
-static ALWAYS_INLINE(void) transform_body(const pf_setup *setup, const float *finput, float *foutput,
+static ALWAYS_INLINE(void) transform_body(const pf_setup *setup, const Scalar *finput, Scalar *foutput,
                                           v4sf *scratch, pffft_direction_t direction, int ordered) {
   int k, Ncvec   = setup->Ncvec;
   int nf_odd = setup->nf_odd;
@@ -3283,13 +3283,13 @@ static ALWAYS_INLINE(void) transform_body(const pf_setup *setup, const float *fi
    a call of FUNC_TRANSFORM_INTERNAL here instead of the copy, the
    transforms without a work array lost up to 11% on an M2 (f32 real
    32). */
-static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const float *finput, float *foutput,
+static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const Scalar *finput, Scalar *foutput,
                                              pffft_direction_t direction, int ordered) {
   VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
   transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
 
-void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const float *finput, float *foutput, v4sf *scratch,
+void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *finput, Scalar *foutput, v4sf *scratch,
                              pffft_direction_t direction, int ordered) {
   if (!scratch) transform_on_stack(setup, finput, foutput, direction, ordered);
   else transform_body(setup, finput, foutput, scratch, direction, ordered);
@@ -3319,14 +3319,14 @@ void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const float *finput, float *
 #define ZCONV_SCALE(j, x) vab[j] = VMUL(x, vscal)
 #define ZCONV_PLAIN(j, x) vab[j] = x
 
-void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const float *a, const float *b, float *ab, float scaling) {
+void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int Ncvec;
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
 
-  float ar0, ai0, br0, bi0, abr0, abi0;
+  Scalar ar0, ai0, br0, bi0, abr0, abi0;
   v4sf vscal = LD_PS1(scaling);
   int i;
 
@@ -3350,13 +3350,13 @@ void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const float *a, const floa
   }
 }
 
-void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const float *a, const float *b, float *ab, float scaling) {
+void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   v4sf vscal = LD_PS1(scaling);
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
-  float sar, sai, sbr, sbi;
+  Scalar sar, sai, sbr, sbi;
   int k; /* was i -- but always used "2*i" - except at for() */
 
   PF_TO_TWIN(h, zconvolve_scale, (h, a, b, ab, scaling))
@@ -3379,12 +3379,12 @@ void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const float *a, const float *b,
 }
 
 
-void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const float *a, const float *b, float *ab) {
+void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Scalar *ab) {
   const pf_setup *s = PF_CSETUP_OF(h);
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
-  float sar, sai, sbr, sbi;
+  Scalar sar, sai, sbr, sbi;
   int k; /* was i -- but always used "2*i" - except at for() */
 
   PF_TO_TWIN(h, zconvolve, (h, a, b, ab))
@@ -3415,19 +3415,19 @@ void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const float *a, const float *b, float
 /* real transforms only: none in the eight-lane copy, and -1 for its setups
    (complex) here */
 #ifndef PFFFT_EIGHT_LANES
-int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const float *in, float *out, float scaling) {
+int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int j, nv;  /* number of simd vectors: alternating real/imag vector pairs */
   /* no RESTRICT: in may alias out by contract */
   const v4sf *vin = (const v4sf*)in;
   v4sf *vout = (v4sf*)out;
-  float nscaling;
+  Scalar nscaling;
   v4sf vs;
 #ifdef PF_LANES_FIELD
   if (((const pffft_setup_head *)h)->lanes != SIMD_SZ) return -1;
 #endif
   nv = s->Ncvec * 2;
-  nscaling = scaling / (float)PF_SETUP_N(s);  /* unit-gain normalization */
+  nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
   vs = LD_PS1(nscaling);
   if (s->transform != PFFFT_REAL) return -1;
   assert(VALIGNED(in) && VALIGNED(out));
@@ -3448,7 +3448,7 @@ int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const float *in, float *out, float s
   {
     /* latch the scaled Nyquist coefficient before zeroing: with
        in == out the vector store below would destroy vin[1].f[0] */
-    const float nyquist = ((const v4sf_union*)vin)[1].f[0] * nscaling;
+    const Scalar nyquist = ((const v4sf_union*)vin)[1].f[0] * nscaling;
     const v4sf vz = VZERO();
     vout[1] = vz;
     ((v4sf_union*)vout)[1].f[0] = nyquist;
@@ -3460,7 +3460,7 @@ int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const float *in, float *out, float s
   return 0;
 }
 
-int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const float *x, const float *hzp, float *ab) {
+int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp, Scalar *ab) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int j, np;  /* number of real/imag vector pairs */
   /* no RESTRICT: any pair of pointers may alias by contract */
@@ -3505,7 +3505,7 @@ int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const float *x, const float *hzp, f
 /* standard routine using scalar floats, without SIMD stuff. */
 
 #define pffft_zreorder_nosimd FUNC_ZREORDER
-void pffft_zreorder_nosimd(const SETUP_STRUCT *h, const float *in, float *out, pffft_direction_t direction) {
+void pffft_zreorder_nosimd(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_direction_t direction) {
   const pf_setup *setup = PF_CSETUP_OF(h);
   int k, N = PF_SETUP_N(setup);
   if (setup->transform == PFFFT_COMPLEX) {
@@ -3513,12 +3513,12 @@ void pffft_zreorder_nosimd(const SETUP_STRUCT *h, const float *in, float *out, p
     return;
   }
   else if (direction == PFFFT_FORWARD) {
-    float x_N = in[N-1];
+    Scalar x_N = in[N-1];
     for (k=N-1; k > 1; --k) out[k] = in[k-1];
     out[0] = in[0];
     out[1] = x_N;
   } else {
-    float x_N = in[1];
+    Scalar x_N = in[1];
     for (k=1; k < N-1; ++k) out[k] = in[k+1];
     out[0] = in[0];
     out[N-1] = x_N;
@@ -3526,21 +3526,21 @@ void pffft_zreorder_nosimd(const SETUP_STRUCT *h, const float *in, float *out, p
 }
 
 #define pffft_transform_internal_nosimd FUNC_TRANSFORM_INTERNAL
-void pffft_transform_internal_nosimd(const pf_setup *setup, const float *input, float *output, float *scratch,
+void pffft_transform_internal_nosimd(const pf_setup *setup, const Scalar *input, Scalar *output, Scalar *scratch,
                                     pffft_direction_t direction, int ordered);
 
 /* as the transform_on_stack of the SIMD build */
-static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const float *input, float *output,
+static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const Scalar *input, Scalar *output,
                                              pffft_direction_t direction, int ordered) {
   VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
   pffft_transform_internal_nosimd(setup, input, output, scratch, direction, ordered);
 }
 
-void pffft_transform_internal_nosimd(const pf_setup *setup, const float *input, float *output, float *scratch,
+void pffft_transform_internal_nosimd(const pf_setup *setup, const Scalar *input, Scalar *output, Scalar *scratch,
                                     pffft_direction_t direction, int ordered) {
   int Ncvec   = setup->Ncvec;
   int nf_odd = (setup->ifac[1] & 1);
-  float *buff[2];
+  Scalar *buff[2];
   int ib;
   if (scratch == 0) {
     transform_on_stack(setup, input, output, direction, ordered);
@@ -3583,7 +3583,7 @@ void pffft_transform_internal_nosimd(const pf_setup *setup, const float *input, 
     /* extra copy required -- this situation should happens only when finput == foutput */
     assert(input==output);
     for (k=0; k < Ncvec; ++k) {
-      float a = buff[ib][2*k], b = buff[ib][2*k+1];
+      Scalar a = buff[ib][2*k], b = buff[ib][2*k+1];
       output[2*k] = a; output[2*k+1] = b;
     }
     ib = !ib;
@@ -3592,8 +3592,8 @@ void pffft_transform_internal_nosimd(const pf_setup *setup, const float *input, 
 }
 
 #define pffft_zconvolve_accumulate_nosimd FUNC_ZCONVOLVE_ACCUMULATE
-void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *h, const float *a, const float *b,
-                                       float *ab, float scaling) {
+void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
+                                       Scalar *ab, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
@@ -3605,7 +3605,7 @@ void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *h, const float *a, co
     ++ab; ++a; ++b; NcvecMulTwo -= 2;
   }
   for (k=0; k < NcvecMulTwo; k += 2) {
-    float ar, ai, br, bi;
+    Scalar ar, ai, br, bi;
     ar = a[k+0]; ai = a[k+1];
     br = b[k+0]; bi = b[k+1];
     VCPLXMUL(ar, ai, br, bi);
@@ -3615,8 +3615,8 @@ void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *h, const float *a, co
 }
 
 #define pffft_zconvolve_scale_nosimd FUNC_ZCONVOLVE_SCALE
-void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *h, const float *a, const float *b,
-                                    float *ab, float scaling) {
+void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
+                                    Scalar *ab, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
@@ -3628,7 +3628,7 @@ void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *h, const float *a, const f
     ++ab; ++a; ++b; NcvecMulTwo -= 2;
   }
   for (k=0; k < NcvecMulTwo; k += 2) {
-    float ar, ai, br, bi;
+    Scalar ar, ai, br, bi;
     ar = a[k+0]; ai = a[k+1];
     br = b[k+0]; bi = b[k+1];
     VCPLXMUL(ar, ai, br, bi);
@@ -3639,8 +3639,8 @@ void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *h, const float *a, const f
 
 
 #define pffft_zconvolve_nosimd FUNC_ZCONVOLVE
-void pffft_zconvolve_nosimd(const SETUP_STRUCT *h, const float *a, const float *b,
-                            float *ab) {
+void pffft_zconvolve_nosimd(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
+                            Scalar *ab) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
@@ -3652,7 +3652,7 @@ void pffft_zconvolve_nosimd(const SETUP_STRUCT *h, const float *a, const float *
     ++ab; ++a; ++b; NcvecMulTwo -= 2;
   }
   for (k=0; k < NcvecMulTwo; k += 2) {
-    float ar, ai, br, bi;
+    Scalar ar, ai, br, bi;
     ar = a[k+0]; ai = a[k+1];
     br = b[k+0]; bi = b[k+1];
     VCPLXMUL(ar, ai, br, bi);
@@ -3663,10 +3663,10 @@ void pffft_zconvolve_nosimd(const SETUP_STRUCT *h, const float *a, const float *
 
 
 #define pffft_zconvert_zp_nosimd FUNC_ZCONVERT_ZP
-int pffft_zconvert_zp_nosimd(const SETUP_STRUCT *h, const float *in, float *out, float scaling) {
+int pffft_zconvert_zp_nosimd(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int k, N2 = s->Ncvec * 2;
-  float nscaling = scaling / (float)PF_SETUP_N(s);  /* unit-gain normalization */
+  Scalar nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
   if (s->transform != PFFFT_REAL) return -1;
   out[0] = in[0] * nscaling;
   out[N2-1] = in[N2-1] * nscaling;
@@ -3678,14 +3678,14 @@ int pffft_zconvert_zp_nosimd(const SETUP_STRUCT *h, const float *in, float *out,
 }
 
 #define pffft_zconvolve_zp_nosimd FUNC_ZCONVOLVE_ZP
-int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *h, const float *x, const float *hzp, float *ab) {
+int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp, Scalar *ab) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int k, N2 = s->Ncvec * 2;
   if (s->transform != PFFFT_REAL) return -1;
   ab[0] = x[0] * hzp[0];
   ab[N2-1] = x[N2-1] * hzp[N2-1];
   for (k = 1; k < N2-1; k += 2) {
-    float hr = hzp[k];
+    Scalar hr = hzp[k];
     ab[k] = x[k] * hr;
     ab[k+1] = x[k+1] * hr;
   }
@@ -3699,13 +3699,13 @@ int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *h, const float *x, const float
    stack (transform_on_stack) is aligned as stack arrays of vectors are
    (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
    build of double precision is less */
-void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
+void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work, pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 0);
 }
 
-void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const float *input, float *output, float *work, pffft_direction_t direction) {
+void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work, pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform_ordered, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 1);

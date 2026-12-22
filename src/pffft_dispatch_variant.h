@@ -48,7 +48,7 @@ void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definitio
 
 /* the table of this variant (pffft_dispatch.h), stored in every setup it
    makes, for pffft_dispatch.c */
-PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, float)
+PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, Scalar)
 extern const PFFFT_VARIANT_TABLE_T PF_VNAME(table);
 static_assert(offsetof(PF_SETUP_HEAD, variant) == 0, "the table of the variant first in every setup");
 
