@@ -477,6 +477,11 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
     PFFFT_ASSERT4( C, 13.0F, 14.0F, 11.0F, 12.0F, "VREV_C(): Out A" );
   }
 
+  numErrs += OpsTest().errors();
+#ifdef PF_TWIN
+  numErrs += PF_TWIN(validate_simd_ops)();
+#endif
+
   return numErrs;
 }
 

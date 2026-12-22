@@ -940,6 +940,7 @@ void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const Scalar *a, const
                                    Scalar scaling);
 void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling);
 void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab);
+int PF_TWIN(validate_simd_ops)(void);
 } /* extern "C" */
 #  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #    pragma GCC visibility pop
@@ -3959,8 +3960,9 @@ extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const Scalar *x, const S
 }
 #endif
 
-/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex
-   (not in the eight-lane copy, which has its own SIMD_SZ) */
+/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex.
+   The latter calls the eight-lane copy's. */
+#include "pffft_validate_ops.hpp"
 #ifndef PFFFT_EIGHT_LANES
 #include "pffft_validate_simd_impl.h"
 #endif
