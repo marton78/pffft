@@ -113,6 +113,9 @@ that diff reports each as it must:
                  function that uses all of them, with other numbers for
                  its calls and other addresses (WebAssembly only):
                  identical
+  other-callee   a call of another function, and a load from another array,
+  other-array    which only their relocations tell apart (WebAssembly only):
+                 code differs
   literal-pool   another double in an Arm literal pool (32-bit Arm only),
                  compared at level 2: data differs too
 
@@ -1163,6 +1166,12 @@ NUMBERS = ("int u[4] = {1, 2, 3, 4}, v[4] = {5, 6, 7, 8};\n"
            "__attribute__((noinline)) int q(int x) { return x ^ v[x & 3]; }\n"
            "__attribute__((noinline)) int p(int x) { return x * u[x & 3]; }\n"
            "int f(int x) { return p(x) + q(x + 1) + v[1]; }\n", None)
+# what the numbers are left out for must not hide: another function, another
+# array, both external, so that the relocation's name alone tells them apart
+OTHER_CALLEE = ("extern int p(int), q(int);\nint f(int x) { return p(x) + 1; }\n",
+                "extern int p(int), q(int);\nint f(int x) { return q(x) + 1; }\n", "f: code differs")
+OTHER_ARRAY = ("extern int u[4], v[4];\nint f(int i) { return u[i]; }\n",
+               "extern int u[4], v[4];\nint f(int i) { return v[i]; }\n", "f: code differs")
 # a double in a literal pool of 32-bit Arm, which the code holds as .word
 # lines: at level 2, the code that differs (another operation) must not hide
 # the changed constant
@@ -1248,6 +1257,8 @@ def selftest(cc: str, objdump_args=()) -> int:
         if fmt == "WebAssembly":
             del cases["padding"]  # no inline assembly
             cases["numbers"] = NUMBERS + ("c", "c", [])
+            cases["other-callee"] = OTHER_CALLEE + ("c", "c", [])
+            cases["other-array"] = OTHER_ARRAY + ("c", "c", [])
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased"):
