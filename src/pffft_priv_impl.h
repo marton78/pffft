@@ -425,21 +425,15 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 /* The wrappers those calls pick: one out-of-line function per kernel and
    flag set, which calls the kernel's always-inline loop with the flags as
    constants, e.g. REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL). The
-   complex ones also make fsign a constant. One macro per parameter list
-   (REALn and CPLXn: n - 1 twiddle arrays); the wrapper's name is written
-   out in full where the macro is used. Complex radix 2 to 5 and real
-   radix 2, 3 and 5 are templates of the layout instead (Cplx2 to Cplx5,
-   Real2, Real3, Real5). */
+   complex ones also make fsign a constant. One macro per parameter list;
+   the wrapper's name is written out in full where the macro is used.
+   Complex radix 2 to 5 and the real passes but radix 4 are templates of
+   the layout instead (Cplx2 to Cplx5, Real2, Real3, Real5, Real6, Real8). */
 #define REAL4_WRAPPER(name, loop, flags)                                      \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
                                  const float * RESTRICT wa1, const float * RESTRICT wa2, \
                                  const float * RESTRICT wa3) {               \
     loop(ido, l1, cc, ch, wa1, wa2, wa3, flags);                              \
-  }
-/* radix 8 and 6, real backward: only ido == 1, no twiddles */
-#define REAL_IDO1_WRAPPER(name, loop, flags)                                  \
-  static NEVER_INLINE(void) name(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) { \
-    loop(l1, cc, ch, flags);                                                  \
   }
 /* radix 8 and 6, complex: only ido == 2, the twiddles are constants */
 #define CPLX_IDO2_WRAPPER(name, loop, flags)                                  \
@@ -548,7 +542,7 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
   y5r = dr5;                                                                   \
   y5i = di5
 
-/* complex radix 2 to 5 and real forward radix 8 and 6, in C++
+/* complex radix 2 to 5 and real radix 8 and 6, in C++
    (pffft_priv_impl.hpp) */
 #include "pffft_priv_impl.hpp"
 
@@ -2507,102 +2501,22 @@ template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<PF_ALL>;
 } /* namespace */
 } /* extern "C++" */
 
-/* real radix 8, forward: Real8 (pffft_priv_impl.hpp, whose comment is on
-   the backward pass too), instantiated where the function it replaces
-   stood, as the kernels of Cplx3 */
+/* real radix 8 and 6 (pffft_priv_impl.hpp), instantiated here for their
+   place in the object (see the top of that file) */
 extern "C++" {
 namespace {
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radf8;
-} /* namespace */
-} /* extern "C++" */
-
-/* The backward passes write 8 (radb6: 6) output streams, l1 vectors
-   apart, which they prefetch on x86 as passf8_ps does (see PF_PREFETCH);
-   the forward ones write a single stream, 8 (6) vectors per k, and read
-   the 8 (6), which the hardware prefetchers follow. */
-static ALWAYS_INLINE(void) radb8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
-  static const float two = 2.f;
-  static const float sqrt2 = (float)M_SQRT2;
-  v4sf * RESTRICT ch_end = ch + l1;
-  while (ch < ch_end) {
-    PF_PREFETCH(pf, ch + 0*l1, 1);
-    PF_PREFETCH(pf, ch + 1*l1, 1);
-    PF_PREFETCH(pf, ch + 2*l1, 1);
-    PF_PREFETCH(pf, ch + 3*l1, 1);
-    PF_PREFETCH(pf, ch + 4*l1, 1);
-    PF_PREFETCH(pf, ch + 5*l1, 1);
-    PF_PREFETCH(pf, ch + 6*l1, 1);
-    PF_PREFETCH(pf, ch + 7*l1, 1);
-    v4sf x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
-    v4sf i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
-    /* x_j = e_j + o_j, x_{j+4} = e_j - o_j: e_j from X0, X2, X4 and
-       o_j from X1, X3 */
-    v4sf s = VADD(x0, x4), d = VSUB(x0, x4);
-    v4sf r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
-    v4sf e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
-    v4sf e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
-    v4sf p = VSUB(r1, r3), q = VADD(i1, i3);
-    v4sf o0 = SVMUL(two, VADD(r1, r3));
-    v4sf o2 = SVMUL(two, VSUB(i3, i1));
-    v4sf o1 = SVMUL(sqrt2, VSUB(p, q));
-    v4sf o3 = SVMUL(sqrt2, VADD(p, q));   /* minus o_3 */
-    ch[0*l1] = VADD(e0, o0);
-    ch[4*l1] = VSUB(e0, o0);
-    ch[1*l1] = VADD(e1, o1);
-    ch[5*l1] = VSUB(e1, o1);
-    ch[2*l1] = VADD(e2, o2);
-    ch[6*l1] = VSUB(e2, o2);
-    ch[3*l1] = VSUB(e3, o3);
-    ch[7*l1] = VADD(e3, o3);
-    cc += 8; ch += 1;
-  }
-}
-REAL_IDO1_WRAPPER(radb8_ps, radb8_loop_ps, 0)
+template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<0>;
 #if PF_ON
-REAL_IDO1_WRAPPER(radb8_pf_ps, radb8_loop_ps, 1)
+template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<PF_ALL>;
 #endif
-
-/* real radix 6, forward: Real6 (pffft_priv_impl.hpp, whose comment is on
-   the backward pass too), instantiated where the function it replaces
-   stood, as the kernels of Cplx3 */
-extern "C++" {
-namespace {
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radf6;
+template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<0>;
+#if PF_ON
+template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
+#endif
 } /* namespace */
 } /* extern "C++" */
-
-static ALWAYS_INLINE(void) radb6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
-  static const float two = 2.f;
-  static const float sqrt3 = (float)1.7320508075688772935;  /* 2*sin(2*pi/3) = sqrt(3) */
-  v4sf * RESTRICT ch_end = ch + l1;
-  while (ch < ch_end) {
-    PF_PREFETCH(pf, ch + 0*l1, 1);
-    PF_PREFETCH(pf, ch + 1*l1, 1);
-    PF_PREFETCH(pf, ch + 2*l1, 1);
-    PF_PREFETCH(pf, ch + 3*l1, 1);
-    PF_PREFETCH(pf, ch + 4*l1, 1);
-    PF_PREFETCH(pf, ch + 5*l1, 1);
-    v4sf x0 = cc[0], r1 = cc[1], i1 = cc[2];
-    v4sf r2 = cc[3], i2 = cc[4], x3 = cc[5];
-    /* the inverse 3-point DFTs, of X0, X4, X2 into u and of X3, X1, X5
-       into v, then the 2-point ones into the legs in Good-Thomas order */
-    v4sf u0 = SVMADD(two, r2, x0), a = VSUB(x0, r2), b = SVMUL(sqrt3, i2);
-    v4sf v0 = SVMADD(two, r1, x3), c = VSUB(x3, r1), d = SVMUL(sqrt3, i1);
-    v4sf u1 = VADD(a, b), u2 = VSUB(a, b);
-    v4sf v1 = VSUB(c, d), v2 = VADD(c, d);
-    ch[0*l1] = VADD(u0, v0);
-    ch[3*l1] = VSUB(u0, v0);
-    ch[2*l1] = VADD(u1, v1);
-    ch[5*l1] = VSUB(u1, v1);
-    ch[4*l1] = VADD(u2, v2);
-    ch[1*l1] = VSUB(u2, v2);
-    cc += 6; ch += 1;
-  }
-}
-REAL_IDO1_WRAPPER(radb6_ps, radb6_loop_ps, 0)
-#if PF_ON
-REAL_IDO1_WRAPPER(radb6_pf_ps, radb6_loop_ps, 1)
-#endif
 
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
 static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
@@ -2654,11 +2568,11 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
     } break;
     case 8:
       assert(ido == 1);
-      PF_CALL(pf, radb8, (l1, in, out));
+      Real8<SimdLayout>::callb(pf, l1, in, out);
       break;
     case 6:
       assert(ido == 1);
-      PF_CALL(pf, radb6, (l1, in, out));
+      Real6<SimdLayout>::callb(pf, l1, in, out);
       break;
     case 4: {
       int ix2 = ido;
@@ -2834,8 +2748,8 @@ static void rffti1_ps(int n, float *wa, int *ifac, size_t radix6_max)
 
   /* decompose() puts the lone factor 2, if there is one, first, then the
      4s, then the 3s and 5s: [2, 4, ..., 3, ..., 5, ...]. Merge the 2 and a
-     4 into a radix-8 pass at the end, where ido == 1 and Real8::radf8/radb8_ps
-     need no twiddles, as cffti1_ps does: [4, ..., 3, ..., 5, ..., 8]. The
+     4 into a radix-8 pass at the end, where ido == 1 and Real8 needs
+     no twiddles, as cffti1_ps does: [4, ..., 3, ..., 5, ..., 8]. The
      3s and 5s, which {4,2,3,5} puts last so that their ido is odd, then
      get an even ido, which their passes handle (see Real3). The
      twiddle table is filled the same way for an even ido: (ido-1)/2 pairs
@@ -3339,7 +3253,7 @@ static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int l
 }
 
 /* backward: the n elements of out from the leaf blocks in src, through the
-   leaves' last pass, of radix r (radb8_ps, radb4_ps of ido == 1) */
+   leaves' last pass, of radix r (8 or 4: Real8::radb8, radb4_ps of ido == 1) */
 static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int levels, int r,
                                                     const v4sf * RESTRICT src, v4sf * RESTRICT out) {
   static const float two = 2.f;

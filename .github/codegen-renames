@@ -44,6 +44,11 @@
 ^radb5_ps$=radb5<0>
 ^radb5_pf_ps$=radb5<1>
 
-# real radix 8 and 6, forward: Real8<L>::radf8, Real6<L>::radf6, without flags
+# real radix 8 and 6: forward Real8<L>::radf8, Real6<L>::radf6, without flags;
+# backward Real8<L>::radb8<F>, Real6<L>::radb6<F>, F the flags (PF_ALL = 1)
 ^radf8_ps$=radf8
 ^radf6_ps$=radf6
+^radb8_ps$=radb8<0>
+^radb8_pf_ps$=radb8<1>
+^radb6_ps$=radb6<0>
+^radb6_pf_ps$=radb6<1>

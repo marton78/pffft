@@ -649,14 +649,19 @@ namespace {
   X0, Re X1, Im X1, Re X2, Im X2, Re X3, Im X3, X4 at 8*k (forward
   output, backward input), as radf4_ps lays out X0, Re X1, Im X1, X2.
 
-  The forward pass, radf8, is a template of the layout L, and its only
-  kernel, without flags (PF_ALL, ...), so a pass calls it directly.
+  A template of the layout L, as Real2. The backward pass writes 8 output
+  streams (6 with radix 6), l1 vectors apart, which it prefetches on x86 as
+  passf8_ps does (see PF_PREFETCH): bodyb is its loop, radb8<F> the kernels
+  with the flags F, and callb() picks one. The forward pass writes a single
+  stream, 8 (6) vectors per k, and reads the 8 (6), which the hardware
+  prefetchers follow, so radf8 is its only kernel, without flags, and a
+  pass calls it directly.
 */
 template <class L> struct Real8
 {
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
-  /* the type of the kernel */
+  /* the type of the kernels radf8 and radb8<F> */
   using Kernel = void(int l1, const Vec* cc, Vec* ch);
 
   static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
@@ -685,6 +690,65 @@ template <class L> struct Real8
       ch           += 8;
     }
   }
+
+  static ALWAYS_INLINE(void) bodyb(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, const int pf)
+  {
+    static const Scalar two    = 2;
+    static const Scalar sqrt2  = (Scalar) M_SQRT2;
+    Vec* RESTRICT       ch_end = ch + l1;
+    while (ch < ch_end) {
+      PF_PREFETCH(pf, ch + 0 * l1, 1);
+      PF_PREFETCH(pf, ch + 1 * l1, 1);
+      PF_PREFETCH(pf, ch + 2 * l1, 1);
+      PF_PREFETCH(pf, ch + 3 * l1, 1);
+      PF_PREFETCH(pf, ch + 4 * l1, 1);
+      PF_PREFETCH(pf, ch + 5 * l1, 1);
+      PF_PREFETCH(pf, ch + 6 * l1, 1);
+      PF_PREFETCH(pf, ch + 7 * l1, 1);
+      const Vec x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
+      const Vec i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
+      /* x_j = e_j + o_j, x_{j+4} = e_j - o_j: e_j from X0, X2, X4 and
+         o_j from X1, X3 */
+      const Vec s = VADD(x0, x4), d = VSUB(x0, x4);
+      const Vec r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
+      const Vec e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
+      const Vec e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
+      const Vec p = VSUB(r1, r3), q = VADD(i1, i3);
+      const Vec o0  = SVMUL(two, VADD(r1, r3));
+      const Vec o2  = SVMUL(two, VSUB(i3, i1));
+      const Vec o1  = SVMUL(sqrt2, VSUB(p, q));
+      const Vec o3  = SVMUL(sqrt2, VADD(p, q)); /* minus o_3 */
+      ch[0 * l1]    = VADD(e0, o0);
+      ch[4 * l1]    = VSUB(e0, o0);
+      ch[1 * l1]    = VADD(e1, o1);
+      ch[5 * l1]    = VSUB(e1, o1);
+      ch[2 * l1]    = VADD(e2, o2);
+      ch[6 * l1]    = VSUB(e2, o2);
+      ch[3 * l1]    = VSUB(e3, o3);
+      ch[7 * l1]    = VADD(e3, o3);
+      cc           += 8;
+      ch           += 1;
+    }
+  }
+
+  template <int F>
+  static NEVER_INLINE(void) radb8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    bodyb(l1, cc, ch, F);
+  }
+
+  /* radb8<PF_ALL> if pf has PF_ALL and the backend prefetches, else
+     radb8<0> */
+  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
+                                   Vec* RESTRICT ch)
+  {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) radb8<PF_ALL>(l1, cc, ch);
+      else radb8<0>(l1, cc, ch);
+    } else {
+      radb8<0>(l1, cc, ch);
+    }
+  }
 };
 
 /*
@@ -704,13 +768,13 @@ template <class L> struct Real8
   direct real 6-point DFT with the symmetric sums x_j +- x_{6-j} costs the
   same; the Cooley-Tukey 2x3 split would add twiddles by W6^j.
 
-  The forward pass, radf6, is a template of the layout L, as Real8::radf8.
+  A template of the layout L, as Real8.
 */
 template <class L> struct Real6
 {
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
-  /* the type of the kernel */
+  /* the type of the kernels radf6 and radb6<F> */
   using Kernel = void(int l1, const Vec* cc, Vec* ch);
 
   static NEVER_INLINE(void) radf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
@@ -734,6 +798,56 @@ template <class L> struct Real6
       ch[5]  = VADD(v0, sv);              /* X3 */
       cc    += 1;
       ch    += 6;
+    }
+  }
+
+  static ALWAYS_INLINE(void) bodyb(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, const int pf)
+  {
+    static const Scalar two    = 2;
+    static const Scalar sqrt3  = (Scalar) 1.7320508075688772935; /* 2*sin(2*pi/3) = sqrt(3) */
+    Vec* RESTRICT       ch_end = ch + l1;
+    while (ch < ch_end) {
+      PF_PREFETCH(pf, ch + 0 * l1, 1);
+      PF_PREFETCH(pf, ch + 1 * l1, 1);
+      PF_PREFETCH(pf, ch + 2 * l1, 1);
+      PF_PREFETCH(pf, ch + 3 * l1, 1);
+      PF_PREFETCH(pf, ch + 4 * l1, 1);
+      PF_PREFETCH(pf, ch + 5 * l1, 1);
+      const Vec x0 = cc[0], r1 = cc[1], i1 = cc[2];
+      const Vec r2 = cc[3], i2 = cc[4], x3 = cc[5];
+      /* the inverse 3-point DFTs, of X0, X4, X2 into u and of X3, X1, X5
+         into v, then the 2-point ones into the legs in Good-Thomas order */
+      const Vec u0 = SVMADD(two, r2, x0), a = VSUB(x0, r2), b = SVMUL(sqrt3, i2);
+      const Vec v0 = SVMADD(two, r1, x3), c = VSUB(x3, r1), d = SVMUL(sqrt3, i1);
+      const Vec u1 = VADD(a, b), u2 = VSUB(a, b);
+      const Vec v1 = VSUB(c, d), v2 = VADD(c, d);
+      ch[0 * l1]  = VADD(u0, v0);
+      ch[3 * l1]  = VSUB(u0, v0);
+      ch[2 * l1]  = VADD(u1, v1);
+      ch[5 * l1]  = VSUB(u1, v1);
+      ch[4 * l1]  = VADD(u2, v2);
+      ch[1 * l1]  = VSUB(u2, v2);
+      cc         += 6;
+      ch         += 1;
+    }
+  }
+
+  template <int F>
+  static NEVER_INLINE(void) radb6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    bodyb(l1, cc, ch, F);
+  }
+
+  /* radb6<PF_ALL> if pf has PF_ALL and the backend prefetches, else
+     radb6<0> */
+  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
+                                   Vec* RESTRICT ch)
+  {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) radb6<PF_ALL>(l1, cc, ch);
+      else radb6<0>(l1, cc, ch);
+    } else {
+      radb6<0>(l1, cc, ch);
     }
   }
 };
