@@ -428,12 +428,8 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    complex ones also make fsign a constant. One macro per parameter list
    (REALn and CPLXn: n - 1 twiddle arrays); the wrapper's name is written
    out in full where the macro is used. Complex radix 2 to 5 and real
-   radix 2 are templates of the layout instead (Cplx2 to Cplx5, Real2). */
-#define REAL3_WRAPPER(name, loop, flags)                                      \
-  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
-                                 const float *wa1, const float *wa2) {       \
-    loop(ido, l1, cc, ch, wa1, wa2, flags);                                   \
-  }
+   radix 2 and 3 are templates of the layout instead (Cplx2 to Cplx5,
+   Real2, Real3). */
 #define REAL4_WRAPPER(name, loop, flags)                                      \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
                                  const float * RESTRICT wa1, const float * RESTRICT wa2, \
@@ -1227,8 +1223,8 @@ template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<PF_ALL>;
 } /* namespace */
 } /* extern "C++" */
 
-/* the real radix-3 forward butterfly of radf3_rows_ps and of the ido == 3
-   path of radf3_loop_ps for one pair (i-1, i), after its twiddle
+/* the real radix-3 forward butterfly of Real3::rowsf and of the ido == 3
+   path of Real3::bodyf for one pair (i-1, i), after its twiddle
    multiplications: from the leg-0 pair (c0r, c0i) and the caller's
    twiddled pairs (dr2, di2), (dr3, di3) of legs 1 and 2, the outputs
    (d0r, d0i) and (d2r, d2i) of rows 0 and 2 (at i-1, i) and (d1r, d1i) of
@@ -1247,111 +1243,8 @@ template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<PF_ALL>;
   d2i = VADD(ti2, ti3);                                                        \
   d1i = VSUB(ti3, ti2)
 
-/*
-  The odd-radix passes, radf3/radb3 and radf5/radb5, take an even ido
-  too, so that rffti1_ps can put a radix-8 or radix-6 pass last, after
-  the 3s and 5s. The i-loop handles the complex pairs (i-1, i) of each leg; with ido
-  even, that leaves the last element, ido-1: the leg's Nyquist term, a
-  real x_j at frequency ido/2. Its twiddle is exp(-i*pi*j/p), the table's
-  exp(-2*i*pi*j*f/(p*ido)) at f = ido/2, so it needs no table entry. For
-  a radix p pass, the p of them make the output frequencies (2m+1)*ido/2:
-    X_m = sum_j x_j exp(-i*pi*j*(2m+1)/p),  m = 0 .. (p-1)/2,
-  the rest being their conjugates. Re X_m goes to ch(ido-1, 2m) and
-  Im X_m to ch(0, 2m+1), the half-complex places of frequency
-  (2m+1)*ido/2 in the output block of p*ido, and the real
-  X_(p-1)/2 = x0 - x1 + x2 - ... is the block's Nyquist term, at
-  ch(ido-1, p-1). Backward, unnormalized like the rest,
-    x_j = 2 Re sum_{m < (p-1)/2} X_m exp(i*pi*j*(2m+1)/p) + (-1)^j X_(p-1)/2.
-  radf4/radb4 do the same in their ido % 2 == 0 tails.
-*/
-/* the i-loop of radf3_loop_ps over all k; with even (ido even), each k
-   ends with its Nyquist terms, while its blocks are still in cache.
-   even is a constant, as pf is, so the odd-ido loop compiles as if
-   the tail were not there. */
-static ALWAYS_INLINE(void) radf3_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                       const float *wa1, const float *wa2,
-                                       const int pf, const int even)
-{
-  static const float taur = (float)-0.5;                     /* cos(2*pi/3)   */
-  static const float taui = (float)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
-  static const float minus_taui = (float)-0.86602540378443864676;
-  int i, k, ic;
-  v4sf ci2, di2, di3, cr2, dr2, dr3, ti2, ti3, tr2, tr3, wr1, wi1, wr2, wi2;
-  for (k=0; k<l1; k++) {
-    for (i=2; i<ido; i+=2) {
-      ic = ido - i;
-      PF_PREFETCH(pf, ch + i - 1 + 3*k*ido, 1);
-      PF_PREFETCH(pf, ch + i - 1 + (3*k + 2)*ido, 1);
-      PF_PREFETCH(pf, ch + ic - 1 + (3*k + 1)*ido, -1);
-      wr1 = LD_PS1(wa1[i - 2]); wi1 = LD_PS1(wa1[i - 1]);
-      dr2 = cc[i - 1 + (k + l1)*ido]; di2 = cc[i + (k + l1)*ido];
-      VCPLXMULCONJ(dr2, di2, wr1, wi1);
-
-      wr2 = LD_PS1(wa2[i - 2]); wi2 = LD_PS1(wa2[i - 1]);
-      dr3 = cc[i - 1 + (k + l1*2)*ido]; di3 = cc[i + (k + l1*2)*ido];
-      VCPLXMULCONJ(dr3, di3, wr2, wi2);
-
-      RADF3_BFLY(cc[i - 1 + k*ido], cc[i + k*ido],
-                 ch[i - 1 + 3*k*ido], ch[i + 3*k*ido],
-                 ch[ic - 1 + (3*k + 1)*ido], ch[ic + (3*k + 1)*ido],
-                 ch[i - 1 + (3*k + 2)*ido], ch[i + (3*k + 2)*ido]);
-    }
-    if (even) {
-      /* the Nyquist terms x_j (see above): with W = exp(-i*pi/3),
-         X0 = x0 + x1 W + x2 W^2 = x0 + (x1 - x2)/2 - i sin(pi/3) (x1 + x2)
-         and X1 = x0 - x1 + x2 */
-      v4sf x0 = cc[ido-1 + k*ido], x1 = cc[ido-1 + (k + l1)*ido], x2 = cc[ido-1 + (k + 2*l1)*ido];
-      v4sf d = VSUB(x2, x1);
-      ch[ido-1 + 3*k*ido] = SVMADD(taur, d, x0);                /* Re X0 */
-      ch[(3*k + 1)*ido] = SVMUL(minus_taui, VADD(x1, x2));      /* Im X0 */
-      ch[ido-1 + (3*k + 2)*ido] = VADD(x0, d);                  /* X1 */
-    }
-  }
-}
-
-static ALWAYS_INLINE(void) radf3_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                     const float *wa1, const float *wa2, const int pf) {
-  static const float taur = (float)-0.5;                     /* cos(2*pi/3)   */
-  static const float taui = (float)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
-  int k;
-  v4sf ci2, di2, di3, cr2, dr2, dr3, ti2, ti3, tr2, tr3, wr1, wi1, wr2, wi2;
-  for (k=0; k<l1; k++) {
-    cr2 = VADD(cc[(k + l1)*ido], cc[(k + 2*l1)*ido]);
-    ch[3*k*ido] = VADD(cc[k*ido], cr2);
-    ch[(3*k+2)*ido] = SVMUL(taui, VSUB(cc[(k + l1*2)*ido], cc[(k + l1)*ido]));
-    ch[ido-1 + (3*k + 1)*ido] = SVMADD(taur, cr2, cc[k*ido]);
-  }
-  if (ido == 1) return;
-  if (ido == 3) {
-    /* Fast path: inner loop executes exactly once with i=2, ic=1 */
-    wr1 = LD_PS1(wa1[0]); wi1 = LD_PS1(wa1[1]);
-    wr2 = LD_PS1(wa2[0]); wi2 = LD_PS1(wa2[1]);
-    for (k=0; k<l1; k++) {
-      dr2 = cc[1 + (k + l1)*ido]; di2 = cc[2 + (k + l1)*ido];
-      VCPLXMULCONJ(dr2, di2, wr1, wi1);
-      dr3 = cc[1 + (k + l1*2)*ido]; di3 = cc[2 + (k + l1*2)*ido];
-      VCPLXMULCONJ(dr3, di3, wr2, wi2);
-      RADF3_BFLY(cc[1 + k*ido], cc[2 + k*ido],
-                 ch[1 + 3*k*ido], ch[2 + 3*k*ido],
-                 ch[0 + (3*k + 1)*ido], ch[1 + (3*k + 1)*ido],
-                 ch[1 + (3*k + 2)*ido], ch[2 + (3*k + 2)*ido]);
-    }
-    return;
-  }
-  if (ido & 1) {
-    radf3_rows_ps(ido, l1, cc, ch, wa1, wa2, pf, 0);
-  } else {
-    radf3_rows_ps(ido, l1, cc, ch, wa1, wa2, pf, 1);
-  }
-}
-
-REAL3_WRAPPER(radf3_ps, radf3_loop_ps, 0)
-#if PF_ON
-REAL3_WRAPPER(radf3_pf_ps, radf3_loop_ps, 1)
-#endif
-
-/* the real radix-3 backward butterfly of radb3_rows_ps and of the ido == 3
-   path of radb3_loop_ps for one pair (i-1, i): inputs (a0r, a0i) of row
+/* the real radix-3 backward butterfly of Real3::rowsb and of the ido == 3
+   path of Real3::bodyb for one pair (i-1, i): inputs (a0r, a0i) of row
    3k, (a1r, a1i) of row 3k+1 (the mirrored pair ic-1, ic) and (a2r, a2i)
    of row 3k+2, the twiddles (w1r, w1i), (w2r, w2i) as vectors the caller
    loaded; output j goes to (djr, dji) */
@@ -1376,88 +1269,239 @@ REAL3_WRAPPER(radf3_pf_ps, radf3_loop_ps, 1)
   d2r = dr3;                                                                   \
   d2i = di3
 
-/* the i-loop of radb3_loop_ps over all k; with even (ido even), each k
-   ends with its Nyquist terms, while its blocks are still in cache.
-   even is a constant, as pf is, so the odd-ido loop compiles as if
-   the tail were not there. */
-static ALWAYS_INLINE(void) radb3_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                       const float *wa1, const float *wa2,
-                                       const int pf, const int even)
-{
-  static const float taur = (float)-0.5;                     /* cos(2*pi/3)   */
-  static const float taui = (float)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
-  static const float minus_taui_2 = (float)-1.7320508075688772935;
-  int i, k, ic;
-  v4sf ci2, ci3, di2, di3, cr2, cr3, dr2, dr3, ti2, tr2;
-  for (k=0; k<l1; k++) {
-    for (i=2; i<ido; i+=2) {
-      ic = ido - i;
-      PF_PREFETCH(pf, ch + i - 1 + k*ido, 1);
-      PF_PREFETCH(pf, ch + i - 1 + (k + l1)*ido, 1);
-      PF_PREFETCH(pf, ch + i - 1 + (k + 2*l1)*ido, 1);
-      RADB3_BFLY(cc[i - 1 + 3*k*ido], cc[i + 3*k*ido],
-                 cc[ic - 1 + (3*k + 1)*ido], cc[ic + (3*k + 1)*ido],
-                 cc[i - 1 + (3*k + 2)*ido], cc[i + (3*k + 2)*ido],
-                 LD_PS1(wa1[i-2]), LD_PS1(wa1[i-1]), LD_PS1(wa2[i-2]), LD_PS1(wa2[i-1]),
-                 ch[i - 1 + k*ido], ch[i + k*ido],
-                 ch[i - 1 + (k + l1)*ido], ch[i + (k + l1)*ido],
-                 ch[i - 1 + (k + 2*l1)*ido], ch[i + (k + 2*l1)*ido]);
-    }
-    if (even) {
-      /* the Nyquist terms, from Re X0, Im X0 and X1 (see above radf3_loop_ps):
-         x0 = 2 Re X0 + X1, x1, x2 = +-(Re X0 - X1) - sqrt(3) Im X0 */
-      v4sf r = cc[ido-1 + 3*k*ido], im = cc[(3*k + 1)*ido], q = cc[ido-1 + (3*k + 2)*ido];
-      v4sf d = VSUB(r, q), w = SVMUL(minus_taui_2, im);
-      ch[ido-1 + k*ido] = VADD(VADD(r, r), q);
-      ch[ido-1 + (k + l1)*ido] = VADD(d, w);
-      ch[ido-1 + (k + 2*l1)*ido] = VSUB(w, d);
-    }
-  }
-}
+extern "C++" {
+namespace {
+/*
+  The real radix-3 passes, forward and backward, a template of the layout
+  L, as Real2: bodyf and bodyb, the kernels radf3<F> and radb3<F> that a
+  pass calls, and callf() and callb(), which pick them. rowsf and rowsb
+  are the i-loops of bodyf and bodyb over all k; with even (ido even),
+  each k ends with its Nyquist terms, while its blocks are still in cache.
+  even is a constant, as pf is, so the odd-ido loop compiles as if the
+  tail were not there.
 
-static ALWAYS_INLINE(void) radb3_loop_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf *RESTRICT ch,
-                     const float *wa1, const float *wa2, const int pf)
+  The odd-radix passes, Real3 and Real5, take an even ido too, so that
+  rffti1_ps can put a radix-8 or radix-6 pass last, after the 3s and 5s.
+  The i-loop handles the complex pairs (i-1, i) of each leg; with ido
+  even, that leaves the last element, ido-1: the leg's Nyquist term, a
+  real x_j at frequency ido/2. Its twiddle is exp(-i*pi*j/p), the table's
+  exp(-2*i*pi*j*f/(p*ido)) at f = ido/2, so it needs no table entry. For
+  a radix p pass, the p of them make the output frequencies (2m+1)*ido/2:
+    X_m = sum_j x_j exp(-i*pi*j*(2m+1)/p),  m = 0 .. (p-1)/2,
+  the rest being their conjugates. Re X_m goes to ch(ido-1, 2m) and
+  Im X_m to ch(0, 2m+1), the half-complex places of frequency
+  (2m+1)*ido/2 in the output block of p*ido, and the real
+  X_(p-1)/2 = x0 - x1 + x2 - ... is the block's Nyquist term, at
+  ch(ido-1, p-1). Backward, unnormalized like the rest,
+    x_j = 2 Re sum_{m < (p-1)/2} X_m exp(i*pi*j*(2m+1)/p) + (-1)^j X_(p-1)/2.
+  radf4/radb4 do the same in their ido % 2 == 0 tails.
+*/
+template <class L> struct Real3
 {
-  static const float taur = (float)-0.5;                     /* cos(2*pi/3)   */
-  static const float taui = (float)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
-  static const float taui_2 = (float)1.7320508075688772935;  /* 2*sin(2*pi/3) = sqrt(3) */
-  int k;
-  v4sf ci2, ci3, di2, di3, cr2, cr3, dr2, dr3, ti2, tr2;
-  for (k=0; k<l1; k++) {
-    tr2 = cc[ido-1 + (3*k + 1)*ido]; tr2 = VADD(tr2,tr2);
-    cr2 = SVMADD(taur, tr2, cc[3*k*ido]);
-    ch[k*ido] = VADD(cc[3*k*ido], tr2);
-    ci3 = SVMUL(taui_2, cc[(3*k + 2)*ido]);
-    ch[(k + l1)*ido] = VSUB(cr2, ci3);
-    ch[(k + 2*l1)*ido] = VADD(cr2, ci3);
-  }
-  if (ido == 1) return;
-  if (ido == 3) {
-    /* Fast path: inner loop executes exactly once with i=2, ic=1 */
-    v4sf wa1_r = LD_PS1(wa1[0]), wa1_i = LD_PS1(wa1[1]);
-    v4sf wa2_r = LD_PS1(wa2[0]), wa2_i = LD_PS1(wa2[1]);
-    for (k=0; k<l1; k++) {
-      RADB3_BFLY(cc[1 + 3*k*ido], cc[2 + 3*k*ido],
-                 cc[0 + (3*k + 1)*ido], cc[1 + (3*k + 1)*ido],
-                 cc[1 + (3*k + 2)*ido], cc[2 + (3*k + 2)*ido],
-                 wa1_r, wa1_i, wa2_r, wa2_i,
-                 ch[1 + k*ido], ch[2 + k*ido],
-                 ch[1 + (k + l1)*ido], ch[2 + (k + l1)*ido],
-                 ch[1 + (k + 2*l1)*ido], ch[2 + (k + 2*l1)*ido]);
-    }
-    return;
-  }
-  if (ido & 1) {
-    radb3_rows_ps(ido, l1, cc, ch, wa1, wa2, pf, 0);
-  } else {
-    radb3_rows_ps(ido, l1, cc, ch, wa1, wa2, pf, 1);
-  }
-}
+  using Vec = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernels radf3<F> and radb3<F> */
+  using Kernel = void(int ido, int l1, const Vec *cc, Vec *ch, const Scalar *wa1, const Scalar *wa2);
 
-REAL3_WRAPPER(radb3_ps, radb3_loop_ps, 0)
+  static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2,
+                                   const int pf, const int even) {
+    static const Scalar taur = (Scalar)-0.5;                     /* cos(2*pi/3)   */
+    static const Scalar taui = (Scalar)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
+    static const Scalar minus_taui = (Scalar)-0.86602540378443864676;
+    /* the temporaries of RADF3_BFLY */
+    Vec ci2, cr2, ti2, ti3, tr2, tr3;
+    int i; /* here, not in the loop, where Clang makes other code of it */
+    for (int k = 0; k < l1; k++) {
+      for (i = 2; i < ido; i += 2) {
+        const int ic = ido - i;
+        PF_PREFETCH(pf, ch + i - 1 + 3*k*ido, 1);
+        PF_PREFETCH(pf, ch + i - 1 + (3*k + 2)*ido, 1);
+        PF_PREFETCH(pf, ch + ic - 1 + (3*k + 1)*ido, -1);
+        const Vec wr1 = LD_PS1(wa1[i - 2]), wi1 = LD_PS1(wa1[i - 1]);
+        Vec dr2 = cc[i - 1 + (k + l1)*ido], di2 = cc[i + (k + l1)*ido];
+        VCPLXMULCONJ(dr2, di2, wr1, wi1);
+
+        const Vec wr2 = LD_PS1(wa2[i - 2]), wi2 = LD_PS1(wa2[i - 1]);
+        Vec dr3 = cc[i - 1 + (k + l1*2)*ido], di3 = cc[i + (k + l1*2)*ido];
+        VCPLXMULCONJ(dr3, di3, wr2, wi2);
+
+        RADF3_BFLY(cc[i - 1 + k*ido], cc[i + k*ido],
+                   ch[i - 1 + 3*k*ido], ch[i + 3*k*ido],
+                   ch[ic - 1 + (3*k + 1)*ido], ch[ic + (3*k + 1)*ido],
+                   ch[i - 1 + (3*k + 2)*ido], ch[i + (3*k + 2)*ido]);
+      }
+      if (even) {
+        /* the Nyquist terms x_j (see above): with W = exp(-i*pi/3),
+           X0 = x0 + x1 W + x2 W^2 = x0 + (x1 - x2)/2 - i sin(pi/3) (x1 + x2)
+           and X1 = x0 - x1 + x2 */
+        const Vec x0 = cc[ido-1 + k*ido];
+        const Vec x1 = cc[ido-1 + (k + l1)*ido];
+        const Vec x2 = cc[ido-1 + (k + 2*l1)*ido];
+        const Vec d = VSUB(x2, x1);
+        ch[ido-1 + 3*k*ido] = SVMADD(taur, d, x0);                /* Re X0 */
+        ch[(3*k + 1)*ido] = SVMUL(minus_taui, VADD(x1, x2));      /* Im X0 */
+        ch[ido-1 + (3*k + 2)*ido] = VADD(x0, d);                  /* X1 */
+      }
+    }
+  }
+
+  static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2, const int pf) {
+    static const Scalar taur = (Scalar)-0.5;                     /* cos(2*pi/3)   */
+    static const Scalar taui = (Scalar)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
+    for (int k = 0; k < l1; k++) {
+      const Vec cr2 = VADD(cc[(k + l1)*ido], cc[(k + 2*l1)*ido]);
+      ch[3*k*ido] = VADD(cc[k*ido], cr2);
+      ch[(3*k+2)*ido] = SVMUL(taui, VSUB(cc[(k + l1*2)*ido], cc[(k + l1)*ido]));
+      ch[ido-1 + (3*k + 1)*ido] = SVMADD(taur, cr2, cc[k*ido]);
+    }
+    if (ido == 1) return;
+    if (ido == 3) {
+      /* Fast path: inner loop executes exactly once with i=2, ic=1 */
+      const Vec wr1 = LD_PS1(wa1[0]), wi1 = LD_PS1(wa1[1]);
+      const Vec wr2 = LD_PS1(wa2[0]), wi2 = LD_PS1(wa2[1]);
+      /* the temporaries of RADF3_BFLY */
+      Vec ci2, cr2, ti2, ti3, tr2, tr3;
+      for (int k = 0; k < l1; k++) {
+        Vec dr2 = cc[1 + (k + l1)*ido], di2 = cc[2 + (k + l1)*ido];
+        VCPLXMULCONJ(dr2, di2, wr1, wi1);
+        Vec dr3 = cc[1 + (k + l1*2)*ido], di3 = cc[2 + (k + l1*2)*ido];
+        VCPLXMULCONJ(dr3, di3, wr2, wi2);
+        RADF3_BFLY(cc[1 + k*ido], cc[2 + k*ido],
+                   ch[1 + 3*k*ido], ch[2 + 3*k*ido],
+                   ch[0 + (3*k + 1)*ido], ch[1 + (3*k + 1)*ido],
+                   ch[1 + (3*k + 2)*ido], ch[2 + (3*k + 2)*ido]);
+      }
+      return;
+    }
+    if (ido & 1) {
+      rowsf(ido, l1, cc, ch, wa1, wa2, pf, 0);
+    } else {
+      rowsf(ido, l1, cc, ch, wa1, wa2, pf, 1);
+    }
+  }
+
+  static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2,
+                                   const int pf, const int even) {
+    static const Scalar taur = (Scalar)-0.5;                     /* cos(2*pi/3)   */
+    static const Scalar taui = (Scalar)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
+    static const Scalar minus_taui_2 = (Scalar)-1.7320508075688772935;
+    /* the temporaries of RADB3_BFLY */
+    Vec ci2, ci3, di2, di3, cr2, cr3, dr2, dr3, ti2, tr2;
+    int i; /* as in rowsf */
+    for (int k = 0; k < l1; k++) {
+      for (i = 2; i < ido; i += 2) {
+        const int ic = ido - i;
+        PF_PREFETCH(pf, ch + i - 1 + k*ido, 1);
+        PF_PREFETCH(pf, ch + i - 1 + (k + l1)*ido, 1);
+        PF_PREFETCH(pf, ch + i - 1 + (k + 2*l1)*ido, 1);
+        RADB3_BFLY(cc[i - 1 + 3*k*ido], cc[i + 3*k*ido],
+                   cc[ic - 1 + (3*k + 1)*ido], cc[ic + (3*k + 1)*ido],
+                   cc[i - 1 + (3*k + 2)*ido], cc[i + (3*k + 2)*ido],
+                   LD_PS1(wa1[i-2]), LD_PS1(wa1[i-1]), LD_PS1(wa2[i-2]), LD_PS1(wa2[i-1]),
+                   ch[i - 1 + k*ido], ch[i + k*ido],
+                   ch[i - 1 + (k + l1)*ido], ch[i + (k + l1)*ido],
+                   ch[i - 1 + (k + 2*l1)*ido], ch[i + (k + 2*l1)*ido]);
+      }
+      if (even) {
+        /* the Nyquist terms, from Re X0, Im X0 and X1 (see above):
+           x0 = 2 Re X0 + X1, x1, x2 = +-(Re X0 - X1) - sqrt(3) Im X0 */
+        const Vec r = cc[ido-1 + 3*k*ido];
+        const Vec im = cc[(3*k + 1)*ido];
+        const Vec q = cc[ido-1 + (3*k + 2)*ido];
+        const Vec d = VSUB(r, q);
+        const Vec w = SVMUL(minus_taui_2, im);
+        ch[ido-1 + k*ido] = VADD(VADD(r, r), q);
+        ch[ido-1 + (k + l1)*ido] = VADD(d, w);
+        ch[ido-1 + (k + 2*l1)*ido] = VSUB(w, d);
+      }
+    }
+  }
+
+  static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2, const int pf) {
+    static const Scalar taur = (Scalar)-0.5;                     /* cos(2*pi/3)   */
+    static const Scalar taui = (Scalar)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
+    static const Scalar taui_2 = (Scalar)1.7320508075688772935;  /* 2*sin(2*pi/3) = sqrt(3) */
+    for (int k = 0; k < l1; k++) {
+      Vec tr2 = cc[ido-1 + (3*k + 1)*ido]; tr2 = VADD(tr2, tr2);
+      const Vec cr2 = SVMADD(taur, tr2, cc[3*k*ido]);
+      ch[k*ido] = VADD(cc[3*k*ido], tr2);
+      const Vec ci3 = SVMUL(taui_2, cc[(3*k + 2)*ido]);
+      ch[(k + l1)*ido] = VSUB(cr2, ci3);
+      ch[(k + 2*l1)*ido] = VADD(cr2, ci3);
+    }
+    if (ido == 1) return;
+    if (ido == 3) {
+      /* Fast path: inner loop executes exactly once with i=2, ic=1 */
+      const Vec wa1_r = LD_PS1(wa1[0]), wa1_i = LD_PS1(wa1[1]);
+      const Vec wa2_r = LD_PS1(wa2[0]), wa2_i = LD_PS1(wa2[1]);
+      /* the temporaries of RADB3_BFLY */
+      Vec ci2, ci3, di2, di3, cr2, cr3, dr2, dr3, ti2, tr2;
+      for (int k = 0; k < l1; k++) {
+        RADB3_BFLY(cc[1 + 3*k*ido], cc[2 + 3*k*ido],
+                   cc[0 + (3*k + 1)*ido], cc[1 + (3*k + 1)*ido],
+                   cc[1 + (3*k + 2)*ido], cc[2 + (3*k + 2)*ido],
+                   wa1_r, wa1_i, wa2_r, wa2_i,
+                   ch[1 + k*ido], ch[2 + k*ido],
+                   ch[1 + (k + l1)*ido], ch[2 + (k + l1)*ido],
+                   ch[1 + (k + 2*l1)*ido], ch[2 + (k + 2*l1)*ido]);
+      }
+      return;
+    }
+    if (ido & 1) {
+      rowsb(ido, l1, cc, ch, wa1, wa2, pf, 0);
+    } else {
+      rowsb(ido, l1, cc, ch, wa1, wa2, pf, 1);
+    }
+  }
+
+  template <int F>
+  static NEVER_INLINE(void) radf3(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar *wa1, const Scalar *wa2) {
+    bodyf(ido, l1, cc, ch, wa1, wa2, F);
+  }
+  template <int F>
+  static NEVER_INLINE(void) radb3(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar *wa1, const Scalar *wa2) {
+    bodyb(ido, l1, cc, ch, wa1, wa2, F);
+  }
+
+  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the backend
+     prefetches, else <0> */
+  static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec * RESTRICT cc,
+                                   Vec * RESTRICT ch, const Scalar *wa1, const Scalar *wa2) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) radf3<PF_ALL>(ido, l1, cc, ch, wa1, wa2);
+      else radf3<0>(ido, l1, cc, ch, wa1, wa2);
+    } else {
+      radf3<0>(ido, l1, cc, ch, wa1, wa2);
+    }
+  }
+  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec * RESTRICT cc,
+                                   Vec * RESTRICT ch, const Scalar *wa1, const Scalar *wa2) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) radb3<PF_ALL>(ido, l1, cc, ch, wa1, wa2);
+      else radb3<0>(ido, l1, cc, ch, wa1, wa2);
+    } else {
+      radb3<0>(ido, l1, cc, ch, wa1, wa2);
+    }
+  }
+};
+/* instantiated where the functions they replace stood, as the kernels of
+   Cplx3 (pffft_priv_impl.hpp) */
+template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<0>;
 #if PF_ON
-REAL3_WRAPPER(radb3_pf_ps, radb3_loop_ps, 1)
+template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<PF_ALL>;
 #endif
+template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<0>;
+#if PF_ON
+template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<PF_ALL>;
+#endif
+} /* namespace */
+} /* extern "C++" */
 
 /*
   radf4 and radb4 with an even ido, one row k at a time.
@@ -2223,7 +2267,7 @@ static ALWAYS_INLINE(void) radf5_rows_ps(int ido, int l1, const v4sf * RESTRICT 
       ch_ref(ic, 4, k) = VSUB(ti4, ti3);
     }
     if (even) {
-      /* the Nyquist terms x_j (see above radf3_loop_ps): with
+      /* the Nyquist terms x_j (see Real3): with
          W = exp(-i*pi/5), X0 = sum_j x_j W^j and X1 = sum_j x_j W^(3j) are
            Re X0 = x0 - cos(pi/5) (x4 - x1) + cos(2*pi/5) (x2 - x3),
            Im X0 = -sin(pi/5) (x1 + x4) - sin(2*pi/5) (x2 + x3),
@@ -2380,7 +2424,7 @@ static ALWAYS_INLINE(void) radb5_rows_ps(int ido, int l1, const v4sf * RESTRICT 
       ch_ref(i-1, k, 5) = dr5; ch_ref(i, k, 5) = di5;
     }
     if (even) {
-      /* the Nyquist terms, from X0, X1 and X2 (see above radf3_loop_ps):
+      /* the Nyquist terms, from X0, X1 and X2 (see Real3):
            x0 = 2 Re X0 + 2 Re X1 + X2,
            x1, x4 = -+(X2 - 2 cos(pi/5) Re X0 + 2 cos(2*pi/5) Re X1)
                     - 2 sin(pi/5) Im X0 - 2 sin(2*pi/5) Im X1,
@@ -2586,7 +2630,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
     } break;
     case 3: {
       int ix2 = ido;
-      PF_CALL(pf, radf3, (ido, l1, in, out, &wa[0], &wa[ix2]));
+      Real3<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2]);
     } break;
     case 2:
       Real2<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0]);
@@ -2623,7 +2667,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
     } break;
     case 3: {
       int ix2 = ido;
-      PF_CALL(pf, radb3, (ido, l1, in, out, &wa[0], &wa[ix2]));
+      Real3<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2]);
     } break;
     case 2:
       Real2<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0]);
@@ -2793,7 +2837,7 @@ static void rffti1_ps(int n, float *wa, int *ifac, size_t radix6_max)
      4 into a radix-8 pass at the end, where ido == 1 and Real8::radf8/radb8_ps
      need no twiddles, as cffti1_ps does: [4, ..., 3, ..., 5, ..., 8]. The
      3s and 5s, which {4,2,3,5} puts last so that their ido is odd, then
-     get an even ido, which their passes handle (see radf3_loop_ps). The
+     get an even ido, which their passes handle (see Real3). The
      twiddle table is filled the same way for an even ido: (ido-1)/2 pairs
      per leg, i.e. none for the element ido-1, which needs none.
 

@@ -29,11 +29,16 @@
 ^passf4_ri_ln_ps$=passf4<20>
 ^passf4_ri_pfln_ps$=passf4<21>
 
-# real radix 2: Real2<L>::radf2<F>, radb2<F>, F the flags (PF_ALL = 1)
+# real radix 2 and 3: Real2<L>::radf2<F>, radb2<F>, Real3<L>::radf3<F>,
+# radb3<F>, F the flags (PF_ALL = 1)
 ^radf2_ps$=radf2<0>
 ^radf2_pf_ps$=radf2<1>
 ^radb2_ps$=radb2<0>
 ^radb2_pf_ps$=radb2<1>
+^radf3_ps$=radf3<0>
+^radf3_pf_ps$=radf3<1>
+^radb3_ps$=radb3<0>
+^radb3_pf_ps$=radb3<1>
 
 # real radix 8 and 6, forward: Real8<L>::radf8, Real6<L>::radf6, without flags
 ^radf8_ps$=radf8
