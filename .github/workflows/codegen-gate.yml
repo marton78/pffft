@@ -192,6 +192,15 @@ jobs:
       uses: ilammy/msvc-dev-cmd@v1
       with:
         arch: x64
+    - name: Visual Studio's LLVM on the path, before the runner's own
+      if: runner.os == 'Windows'
+      run: |
+        # as in the job clang-cl
+        vc="$(cygpath -u "$VCINSTALLDIR")"
+        llvm="${vc%/}/Tools/Llvm/x64/bin"
+        test -x "$llvm/clang-cl.exe"
+        cygpath -w "$llvm" >> "$GITHUB_PATH"
+        "$llvm/clang-cl.exe" --version | head -1
     - if: runner.os == 'Linux'
       run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends ninja-build lld llvm
     - if: runner.os == 'macOS'
