@@ -30,10 +30,9 @@
 
    or with eight
 
-     transpose8(r0, .., r7) the 8x8 matrix of these rows, in place
      load_transpose8(p, st, r0, .., r7)
-                            the same of the vectors at p, p + st, ...,
-                            p + 7*st
+                            the transposed 8x8 matrix of the rows at p,
+                            p + st, ..., p + 7*st (st in vectors)
      store_transpose8(p, st, r0, .., r7)
                             the transposed rows to these places
 
