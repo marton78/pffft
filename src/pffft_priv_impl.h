@@ -150,7 +150,7 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     f_pf_ps with the prefetches or f_ps without, both from one f_loop_ps
     that takes pf as a constant. Deciding in each kernel instead cost up to
     4% at small n.
-  - Not in passf5_ps, where they cost more than they gave (see there).
+  - Not in Cplx5, where they cost more than they gave (see there).
   - AMD Zen cores did not gain (up to 6% slower with gcc and 14% with MSVC
     at single lengths), so their prefetch thresholds are "never"
     (pffft_tuning.h). A build whose compiler targets Zen
@@ -426,8 +426,8 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    constants, e.g. REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL). The
    complex ones also make fsign a constant. One macro per parameter list
    (REALn and CPLXn: n - 1 twiddle arrays); the wrapper's name is written
-   out in full where the macro is used. Complex radix 3 and 4 are
-   templates of the layout instead (Cplx3, Cplx4). */
+   out in full where the macro is used. Complex radix 2 to 5 are templates
+   of the layout instead (Cplx2 to Cplx5). */
 #define REAL2_WRAPPER(name, loop, flags)                                      \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
                                  const float *wa1) {                         \
@@ -514,7 +514,7 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
   d2r = dr3;                                                                   \
   d2i = di3
 
-/* the radix-5 butterfly of passf5_loop_ps and split_top_bfly5 for one
+/* the radix-5 butterfly of Cplx5::body and split_top_bfly5 for one
    element: input j (j = 1..5) is (xjr, xji), the twiddles w1[k], w1[k+1]
    .. w4[k], w4[k+1] (re, im), output j goes to (yjr, yji); tr11, ti11,
    tr12, ti12 are the caller's constants */
@@ -2961,7 +2961,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
       int ix2 = idot;
       int ix3 = ix2 + idot;
       int ix4 = ix3 + idot;
-      passf5_ps(idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4], isign);
+      Cplx5<SimdLayout>::passf5(idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4], isign);
     } break;
     case 4: {
       int ix2 = idot;
@@ -2969,7 +2969,7 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
       Cplx4<SimdLayout>::call(pf, idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign);
     } break;
     case 2: {
-      passf2_ps(idot, l1, in, out, &wa[0], isign);
+      Cplx2<SimdLayout>::passf2(idot, l1, in, out, &wa[0], isign);
     } break;
     case 3: {
       int ix2 = idot;
@@ -3643,7 +3643,7 @@ static ALWAYS_INLINE(void) split_top_pre_group(int mode, const v4sf *in, size_t 
 }
 #endif
 
-/* the butterflies of Cplx3::body, Cplx4::body and passf5_loop_ps for
+/* the butterflies of Cplx3::body, Cplx4::body and Cplx5::body for
    element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
 static ALWAYS_INLINE(void) split_top_bfly3(const v4sf *x, v4sf *ch, int i, int ido,
                                             const float *wa1, const float *wa2,
@@ -3691,7 +3691,7 @@ static ALWAYS_INLINE(void) split_top_bfly5(const v4sf *x, v4sf *ch, int i, int i
   v4sf ci2, ci3, ci4, ci5, di3, di4, di5, di2, cr2, cr3, cr5, cr4, ti2, ti3,
     ti4, ti5, dr3, dr4, dr5, dr2, tr2, tr3, tr4, tr5;
   float wr1, wi1, wr2, wi2, wr3, wi3, wr4, wi4;
-  /* passf5_loop_ps's cc_ref(i-1, j) and cc_ref(i, j) */
+  /* Cplx5::body's cc_ref(i-1, j) and cc_ref(i, j) */
 #define xr(j) x[2*((j)-1)]
 #define xi(j) x[2*((j)-1)+1]
   PASSF5_BFLY(xr(1), xi(1), xr(2), xi(2), xr(3), xi(3), xr(4), xi(4), xr(5), xi(5),

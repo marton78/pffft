@@ -1,5 +1,5 @@
 /* The layout of a copy of pffft_priv_impl.h as a C++ type, for the kernels
-   that are templates of it (Cplx3, Cplx4 in pffft_priv_impl.hpp).
+   that are templates of it (Cplx3 and the others in pffft_priv_impl.hpp).
 
    A backend is the SIMD of the copy (simd/pf_float.h, simd/pf_double.h:
    the preprocessor picked one) with its physical capabilities; a layout is
