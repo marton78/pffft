@@ -1373,7 +1373,7 @@ template <class L> struct Real5
   with twiddles. For each k, the 8 legs are the real vectors cc[k + j*l1]
   (forward input, backward output), and the half-complex block
   X0, Re X1, Im X1, Re X2, Im X2, Re X3, Im X3, X4 at 8*k (forward
-  output, backward input), as radf4_ps lays out X0, Re X1, Im X1, X2.
+  output, backward input), as radf4 lays out X0, Re X1, Im X1, X2.
 
   A template of the layout L, as Real2. The backward pass writes 8 output
   streams (6 with radix 6), l1 vectors apart, which it prefetches on x86 as

@@ -5,6 +5,7 @@
 rfftf1_ps
 rfftf1_from2_ps
 radf4_ps
+radf4<0>
 radf2_ps
 radf2<0>
 radf3_ps
@@ -16,6 +17,7 @@ radf8
 radf6_ps
 radf6
 radf4_ln_ps
+radf4<4>
 real_finalize_reorder
 *real_finalize
 rfftb1_ps
@@ -23,6 +25,7 @@ rfftb1_but_last_ps
 real_reorder_preprocess
 *real_preprocess
 radb4_ps
+radb4<0>
 radb2_ps
 radb2<0>
 radb3_ps
@@ -34,4 +37,5 @@ radb8<0>
 radb6_ps
 radb6<0>
 radb4_ln_ps
+radb4<4>
 *

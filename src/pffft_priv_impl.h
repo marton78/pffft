@@ -250,16 +250,6 @@ typedef struct pf_thresholds {
                   levels (split_level_sweeps_min_*; setup_long_path) */
 } pf_thresholds;
 PF_LOCAL_TYPES_END
-/* call the kernel of f for the flags pf: f##_ps, f##_pf_ps (PF_ALL),
-   f##_ln_ps (PF_LINES) or f##_pfln_ps (both), of those built */
-#if PF_ON && LN_ON
-#  define LN_CALL(pf, f, args) do { if ((pf) & PF_LINES) { if ((pf) & PF_ALL) f##_pfln_ps args; \
-                                        else f##_ln_ps args; } else PF_CALL(pf, f, args); } while (0)
-#elif LN_ON
-#  define LN_CALL(pf, f, args) do { if ((pf) & PF_LINES) f##_ln_ps args; else f##_ps args; } while (0)
-#else
-#  define LN_CALL(pf, f, args) PF_CALL(pf, f, args)
-#endif
 static int pf_flags(size_t bytes, pf_thresholds t) {
   int f = 0;
   if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
@@ -350,19 +340,11 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #  endif
 /* The row kernels run in the transforms whose arrays the setup's
    wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
-   the defaults and why): f##_rw_ps and f##_pfrw_ps (with the prefetches)
-   of radf4 and radb4, and passf4<PF_ROWS> and passf4<PF_ROWS | PF_ALL> of
-   Cplx4, hold the rows two per register, f##_ps and the others are the
-   four-lane loops. ROWS_CALL(ok, pf, f, args) calls the
-   row kernel where the passes pair rows (PF_ROWS without PF_LINES) and ok,
-   the pass has two rows to pair; else as LN_CALL. */
-#  if PF_ON
-#    define ROWS_CALL(ok, pf, f, args) do { if (((pf) & (PF_ROWS | PF_LINES)) == PF_ROWS && (ok)) { \
-       if ((pf) & PF_ALL) f##_pfrw_ps args; else f##_rw_ps args; } else LN_CALL(pf, f, args); } while (0)
-#  else
-#    define ROWS_CALL(ok, pf, f, args) do { if (((pf) & (PF_ROWS | PF_LINES)) == PF_ROWS && (ok)) \
-       f##_rw_ps args; else LN_CALL(pf, f, args); } while (0)
-#  endif
+   the defaults and why): passf4<F> of Cplx4 and radf4<F> and radb4<F> of
+   Real4 whose flags F have PF_ROWS hold the rows two per register, the
+   others are the four-lane loops. call(), callf() and callb() pick a row
+   kernel where the passes pair rows (PF_ROWS without PF_LINES) and the pass
+   has two rows to pair. */
 /* The real row kernels (radf4, radb4) are left out with gcc: its code for
    them lost on Intel and AMD alike, where clang's and MSVC's won up to 13%.
    At real N = 256, gcc's radf4 kernel alone was 2.5% slower at every
@@ -403,9 +385,6 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #  define YST_IL_AT(p, X) YSTORE(p, YIL(X, il_))
 #  define YST_IL(j, X) YST_IL_AT(ch + (j)*l1ido, X)
 #endif
-/* the calls of the real radix-4 passes with twiddles: with PF_WIDE, their
-   row kernels where the pass has two rows to pair (ROWS_CALL); else
-   LN_CALL (the complex radix-4 pass picks its kernel in Cplx4::call) */
 #if PF_WIDE
 /* the last pass of radix 8 or 6 (flag PF_RI8, PF_RI6): its [re | im] kernel
    f##_ri_ps or f##_ri_pf_ps where pf has the flag, else as PF_CALL */
@@ -414,27 +393,13 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 #else
 #  define RI_CALL(pf, flag, f, args) PF_CALL(pf, f, args)
 #endif
-#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
-#  define RADF4_CALL(pf, ido, l1, args) ROWS_CALL((ido) % 2 == 0 && (ido) > 2 && (l1) % 2 == 0, pf, radf4, args)
-#  define RADB4_CALL(pf, ido, l1, args) ROWS_CALL((ido) % 2 == 0 && (ido) > 2 && (l1) % 2 == 0, pf, radb4, args)
-#else
-#  define RADF4_CALL(pf, ido, l1, args) LN_CALL(pf, radf4, args)
-#  define RADB4_CALL(pf, ido, l1, args) LN_CALL(pf, radb4, args)
-#endif
 
-/* The wrappers those calls pick: one out-of-line function per kernel and
-   flag set, which calls the kernel's always-inline loop with the flags as
-   constants, e.g. REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL). The
-   complex ones also make fsign a constant. One macro per parameter list;
-   the wrapper's name is written out in full where the macro is used.
-   Complex radix 2 to 5 and the real passes but radix 4 are templates of
-   the layout instead (Cplx2 to Cplx5, Real2, Real3, Real5, Real6, Real8). */
-#define REAL4_WRAPPER(name, loop, flags)                                      \
-  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
-                                 const float * RESTRICT wa1, const float * RESTRICT wa2, \
-                                 const float * RESTRICT wa3) {               \
-    loop(ido, l1, cc, ch, wa1, wa2, wa3, flags);                              \
-  }
+/* The wrappers that RI_CALL picks: one out-of-line function per kernel and
+   flag set, which calls the kernel's always-inline loop with the flags and
+   fsign as constants, e.g. CPLX_IDO2_WRAPPER(passf8_pf_ps, passf8_loop_ps, 1).
+   The wrapper's name is written out in full where the macro is used. The
+   other passes are templates of the layout instead (Cplx2 to Cplx5, Real2
+   to Real6, Real8). */
 /* radix 8 and 6, complex: only ido == 2, the twiddles are constants */
 #define CPLX_IDO2_WRAPPER(name, loop, flags)                                  \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
@@ -458,7 +423,7 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
   addresses, or pointer and stride as passf4_bfly_ps does) changed the
   callers' code on almost every compiler: longer inner loops and new
   spills. With MSVC for x64 and AVX2, for example, the inner loops of
-  passf3_ps got 6 to 9 stack accesses per step where they had none.
+  complex radix 3 got 6 to 9 stack accesses per step where they had none.
 
   The rules for these macros: they work on the caller's locals by name
   (the temporaries, the constants taur, taui, fsign ...), as VADD_FSIGN
@@ -1119,16 +1084,16 @@ template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<PF_ALL>;
   (i-1, i) and, with ido even, for the last element. Each loop walks the
   whole arrays, so where a row is short, the pass reads and writes them
   two or three times: three times at ido = 4, 1.5 times at ido = 16 (f32).
-  The *_rows_ps kernels do the three parts of a row before the next, with
+  Real4::rowsf and rowsb do the three parts of a row before the next, with
   the same arithmetic, so the results are the same bits. Where the rows
-  are long, the edge loops touch few lines, so radf4_loop_ps/radb4_loop_ps
-  take these kernels for rows of up to RADIX4_ROWS_MAX_BYTES: against
+  are long, the edge loops touch few lines, so Real4::bodyf and bodyb
+  take these loops for rows of up to RADIX4_ROWS_MAX_BYTES: against
   1 KiB and 512 bytes, 2 KiB was up to 3.4% faster at 8192 and 16384
   points (EPYC 7763 and 9V45) and never consistently slower.
 
   On 64-bit Arm they take them only for passes over arrays of at least
   RADIX4_ROWS_MIN_BYTES, 64 KiB, the L1 data cache of most of its cores:
-  in the L1 the kernels cost f32 real transforms 1 to 3.4% with clang
+  in the L1 they cost f32 real transforms 1 to 3.4% with clang
   (Neoverse N2 and V3, a MediaTek phone at 256 to 8192 points) and f64
   ones 1 to 5% on Apple's cores (they gained up to 3.2% there with gcc on
   f64 on the Neoverses, 1.7% on f32 on an Apple M2, 2.9% on the phone
@@ -1146,7 +1111,7 @@ template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<PF_ALL>;
 #    define RADIX4_ROWS_MIN_BYTES 0
 #  endif
 #endif
-/* whether radf4_loop_ps/radb4_loop_ps take the rows kernel for the pass,
+/* whether Real4::bodyf and bodyb take the row-by-row loop for the pass,
    whose input and output are 4*l1*ido vectors each; with a minimum of 0
    without the size test, which gcc's -Wtype-limits flags as always true */
 #if RADIX4_ROWS_MIN_BYTES > 0
@@ -1157,53 +1122,8 @@ template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<PF_ALL>;
 #define RADIX4_ROWS(ido, l1) ((ido) % 2 == 0 && (size_t)(ido)*sizeof(v4sf) <= RADIX4_ROWS_MAX_BYTES && \
                               RADIX4_ROWS_LARGE(ido, l1))
 
-/* the butterfly of radf4 for the pair (i-1, i) of a row, pc = cc + 1 + k + i - 2:
-   d0[0..1] are ch(i-1), ch(i) of output block 0, d2[0..1] those of block 2,
-   d1[0..1] and d3[0..1] ch(ic-1), ch(ic) of blocks 1 and 3 (ic = ido - i). Each
-   is stored as soon as it is computed (the three-loop pass stores into ch; the
-   rows kernel into a local block o: d0, d1, d2, d3 = o, o+4, o+2, o+6) */
-static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, int i,
-                                         const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                         const float * RESTRICT wa3, v4sf * RESTRICT d0, v4sf * RESTRICT d1,
-                                         v4sf * RESTRICT d2, v4sf * RESTRICT d3)
-{
-  v4sf wr, wi, cr2, ci2, cr3, ci3, cr4, ci4;
-  v4sf tr1, ti1, tr2, ti2, tr3, ti3, tr4, ti4;
-  cr2 = pc[1*l1ido+0];
-  ci2 = pc[1*l1ido+1];
-  wr = LD_PS1(wa1[i - 2]);
-  wi = LD_PS1(wa1[i - 1]);
-  VCPLXMULCONJ(cr2, ci2, wr, wi);
-  cr3 = pc[2*l1ido+0];
-  ci3 = pc[2*l1ido+1];
-  wr = LD_PS1(wa2[i - 2]);
-  wi = LD_PS1(wa2[i - 1]);
-  VCPLXMULCONJ(cr3, ci3, wr, wi);
-  cr4 = pc[3*l1ido];
-  ci4 = pc[3*l1ido+1];
-  wr = LD_PS1(wa3[i - 2]);
-  wi = LD_PS1(wa3[i - 1]);
-  VCPLXMULCONJ(cr4, ci4, wr, wi);
-  tr1 = VADD(cr2, cr4);
-  tr4 = VSUB(cr4, cr2);
-  tr2 = VADD(pc[0], cr3);
-  tr3 = VSUB(pc[0], cr3);
-  d0[0] = VADD(tr1, tr2);
-  d3[0] = VSUB(tr2, tr1);
-  ti1 = VADD(ci2, ci4);
-  ti4 = VSUB(ci2, ci4);
-  d2[0] = VADD(ti4, tr3);
-  d1[0] = VSUB(tr3, ti4);
-  ti2 = VADD(pc[1], ci3);
-  ti3 = VSUB(pc[1], ci3);
-  d0[1] = VADD(ti1, ti2);
-  d3[1] = VSUB(ti1, ti2);
-  d2[1] = VADD(tr4, ti3);
-  d1[1] = VSUB(tr4, ti3);
-}
-
-/* the radf4 butterfly of element i = 0 of a row (radf4_rows_ps and the
-   plain loop of radf4_loop_ps): c0..c3 are cc(0) of input blocks 0..3;
+/* the radf4 butterfly of element i = 0 of a row (Real4::rowsf and the
+   plain loop of Real4::bodyf): c0..c3 are cc(0) of input blocks 0..3;
    o0 and o2 get ch(0) of output blocks 0 and 2, o1 and o3 ch(ido-1) of
    blocks 1 and 3. It declares a0..a3, tr1 and tr2 in the caller's block. */
 #define RADF4_FIRST(c0, c1, c2, c3, o0, o1, o2, o3)                            \
@@ -1216,13 +1136,11 @@ static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, in
   o0 = VADD(tr1, tr2);                                                         \
   o3 = VSUB(tr2, tr1)
 
-/* the radb4 butterfly of element i = 0 of a row (radb4_rows_ps and the
-   plain loop of radb4_loop_ps): a_ and c_ are cc(0) of input blocks 0
+/* the radb4 butterfly of element i = 0 of a row (Real4::rowsb and the
+   plain loop of Real4::bodyb): a_ and c_ are cc(0) of input blocks 0
    and 2, b_ and d_ cc(ido-1) of blocks 3 and 1; o0..o3 get ch(0) of output
    blocks 0..3. It declares a, b, c and d in the caller's block, uses its
-   constant two and sets its tr1..tr4 (radb4_loop_ps declares them for the
-   whole function, and moving them into the loop changed its code with
-   MSVC). */
+   constant two and sets its tr1..tr4. */
 #define RADB4_FIRST(a_, b_, c_, d_, o0, o1, o2, o3)                            \
   v4sf a = a_, b = b_;                                                         \
   v4sf c = c_, d = d_;                                                         \
@@ -1235,8 +1153,8 @@ static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, in
   o1 = VSUB(tr1, tr4);                                                         \
   o3 = VADD(tr1, tr4)
 
-/* the radf4 butterfly of element i = ido-1 of a row, ido even (radf4_rows_ps
-   and the plain loop of radf4_loop_ps): a_ and b_ are cc(ido-1) of input
+/* the radf4 butterfly of element i = ido-1 of a row, ido even (Real4::rowsf
+   and the plain loop of Real4::bodyf): a_ and b_ are cc(ido-1) of input
    blocks 1 and 3, c_ and d_ of blocks 0 and 2; o0 and o2 get ch(ido-1) of
    output blocks 0 and 2, o1 and o3 ch(0) of blocks 1 and 3. It declares a,
    b, c, d, ti1 and tr1 in the caller's block and uses its minus_hsqt2. */
@@ -1250,8 +1168,8 @@ static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, in
   o1 = VSUB(ti1, d);                                                           \
   o3 = VADD(ti1, d)
 
-/* the radb4 butterfly of element i = ido-1 of a row, ido even (radb4_rows_ps
-   and the plain loop of radb4_loop_ps): a_ and b_ are cc(0) of input blocks
+/* the radb4 butterfly of element i = ido-1 of a row, ido even (Real4::rowsb
+   and the plain loop of Real4::bodyb): a_ and b_ are cc(0) of input blocks
    1 and 3, c_ and d_ cc(ido-1) of blocks 0 and 2; o0..o3 get ch(ido-1) of
    output blocks 0..3. It declares a, b, c and d in the caller's block, sets
    its tr1, tr2, ti1 and ti2 (as RADB4_FIRST does) and uses its
@@ -1268,534 +1186,680 @@ static ALWAYS_INLINE(void) radf4_bfly_ps(const v4sf * RESTRICT pc, int l1ido, in
   o2 = VADD(ti2, ti2);                                                         \
   o3 = SVMUL(minus_sqrt2, VADD(ti1, tr1))
 
-/* radf4 for an even ido, row by row. Output block j of row k is
-   s_j = ch + 4*k + j*ido; s_0 and s_2 fill from the front, s_1 and s_3
-   (at ic = ido - i) from the back.
-   vpl 0: the stores of each butterfly as they come. vpl 4 (16-byte vectors,
-   ido % 4 == 0) or 2 (32-byte vectors): each block in whole 64-byte lines,
-   one line per block per two pairs (vpl 4) or per pair (vpl 2), from the
-   vector carried over from the step before (the first, s_0[0], s_2[0],
-   s_1[ido-1] and s_3[ido-1], from i = 0), so that the last line ends with
-   the row's last element. The lines are aligned where ch is and ido is a
-   multiple of vpl. */
-static ALWAYS_INLINE(void) radf4_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                         const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                         const float * RESTRICT wa3, const int pf, const int vpl)
+extern "C++" {
+namespace {
+/*
+  The real radix-4 passes, forward and backward, a template of the layout
+  L, as Real2: bodyf and bodyb pick the loop for the flags pf of the pass,
+  radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
+  the flags F, and callf() and callb() pick the kernel for the pass. The
+  kernels built are those that they can pick, instantiated in
+  pffft_priv_impl.h:
+
+    <0>                    the plain loops, or for short rows the row-by-row
+                           ones (rowsf, rowsb; see RADIX4_ROWS)
+    <PF_ALL>               with the prefetches (Backend::prefetch)
+    <PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
+    <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; PF_WIDE
+                           and PFFFT_WIDE_REAL_ROWS)
+*/
+template <class L> struct Real4
 {
-  static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
-  int i, k, l1ido = l1*ido;
-  for (k = 0; k < l1ido; k += ido) {
-    v4sf * RESTRICT s0 = ch + 4*k, * RESTRICT s1 = s0 + ido, * RESTRICT s2 = s0 + 2*ido, * RESTRICT s3 = s0 + 3*ido;
-    v4sf o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
-    {
-      /* i = 0: s0[0], s2[0], s1[ido-1], s3[ido-1] */
-      RADF4_FIRST(cc[k], cc[k + l1ido], cc[k + 2*l1ido], cc[k + 3*l1ido], x0, x1, x2, x3);
+  using Vec = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernels radf4<F> and radb4<F> */
+  using Kernel = void(int ido, int l1, const Vec *cc, Vec *ch, const Scalar *wa1, const Scalar *wa2,
+                      const Scalar *wa3);
+
+  /* the butterfly of radf4 for the pair (i-1, i) of a row, pc = cc + 1 + k + i - 2:
+     d0[0..1] are ch(i-1), ch(i) of output block 0, d2[0..1] those of block 2,
+     d1[0..1] and d3[0..1] ch(ic-1), ch(ic) of blocks 1 and 3 (ic = ido - i). Each
+     is stored as soon as it is computed (the three-loop pass stores into ch; the
+     row-by-row loop into a local block o: d0, d1, d2, d3 = o, o+4, o+2, o+6) */
+  static ALWAYS_INLINE(void) bflyf(const Vec * RESTRICT pc, int l1ido, int i,
+                                   const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                   const Scalar * RESTRICT wa3, Vec * RESTRICT d0, Vec * RESTRICT d1,
+                                   Vec * RESTRICT d2, Vec * RESTRICT d3) {
+    Vec cr2 = pc[1*l1ido+0], ci2 = pc[1*l1ido+1];
+    Vec wr = LD_PS1(wa1[i - 2]), wi = LD_PS1(wa1[i - 1]);
+    VCPLXMULCONJ(cr2, ci2, wr, wi);
+    Vec cr3 = pc[2*l1ido+0], ci3 = pc[2*l1ido+1];
+    wr = LD_PS1(wa2[i - 2]);
+    wi = LD_PS1(wa2[i - 1]);
+    VCPLXMULCONJ(cr3, ci3, wr, wi);
+    Vec cr4 = pc[3*l1ido], ci4 = pc[3*l1ido+1];
+    wr = LD_PS1(wa3[i - 2]);
+    wi = LD_PS1(wa3[i - 1]);
+    VCPLXMULCONJ(cr4, ci4, wr, wi);
+    const Vec tr1 = VADD(cr2, cr4);
+    const Vec tr4 = VSUB(cr4, cr2);
+    const Vec tr2 = VADD(pc[0], cr3);
+    const Vec tr3 = VSUB(pc[0], cr3);
+    d0[0] = VADD(tr1, tr2);
+    d3[0] = VSUB(tr2, tr1);
+    const Vec ti1 = VADD(ci2, ci4);
+    const Vec ti4 = VSUB(ci2, ci4);
+    d2[0] = VADD(ti4, tr3);
+    d1[0] = VSUB(tr3, ti4);
+    const Vec ti2 = VADD(pc[1], ci3);
+    const Vec ti3 = VSUB(pc[1], ci3);
+    d0[1] = VADD(ti1, ti2);
+    d3[1] = VSUB(ti1, ti2);
+    d2[1] = VADD(tr4, ti3);
+    d1[1] = VSUB(tr4, ti3);
+  }
+
+  /* radf4 for an even ido, row by row. Output block j of row k is
+     s_j = ch + 4*k + j*ido; s_0 and s_2 fill from the front, s_1 and s_3
+     (at ic = ido - i) from the back.
+     vpl 0: the stores of each butterfly as they come. vpl 4 (16-byte vectors,
+     ido % 4 == 0) or 2 (32-byte vectors): each block in whole 64-byte lines,
+     one line per block per two pairs (vpl 4) or per pair (vpl 2), from the
+     vector carried over from the step before (the first, s_0[0], s_2[0],
+     s_1[ido-1] and s_3[ido-1], from i = 0), so that the last line ends with
+     the row's last element. The lines are aligned where ch is and ido is a
+     multiple of vpl. */
+  static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                   const Scalar * RESTRICT wa3, const int pf, const int vpl) {
+    static const Scalar minus_hsqt2 = (Scalar)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
+    /* here, not in the loops, where Clang makes other code of it */
+    int i;
+    const int l1ido = l1*ido;
+    for (int k = 0; k < l1ido; k += ido) {
+      Vec * RESTRICT s0 = ch + 4*k;
+      Vec * RESTRICT s1 = s0 + ido;
+      Vec * RESTRICT s2 = s0 + 2*ido;
+      Vec * RESTRICT s3 = s0 + 3*ido;
+      Vec o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
+      {
+        /* i = 0: s0[0], s2[0], s1[ido-1], s3[ido-1] */
+        RADF4_FIRST(cc[k], cc[k + l1ido], cc[k + 2*l1ido], cc[k + 3*l1ido], x0, x1, x2, x3);
+      }
+      if (vpl == 4) {
+        /* the lines s0[i-2 .. i+1], s2[i-2 .. i+1], s1[ic-2 .. ic+1], s3[ic-2 .. ic+1]
+           from the pairs i and i+2 */
+        for (i = 2; i < ido - 2; i += 4) {
+          const int ic = ido - i;
+          PF_PREFETCH(pf, s0 + i - 2, 1);
+          PF_PREFETCH(pf, s2 + i - 2, 1);
+          PF_PREFETCH(pf, s1 + ic - 2, -1);
+          PF_PREFETCH(pf, s3 + ic - 2, -1);
+          bflyf(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+          bflyf(cc + 1 + k + i, l1ido, i + 2, wa1, wa2, wa3, q, q + 4, q + 2, q + 6);
+          s0[i-2] = x0; s0[i-1] = o[0]; s0[i] = o[1]; s0[i+1] = q[0]; x0 = q[1];
+          s2[i-2] = x2; s2[i-1] = o[2]; s2[i] = o[3]; s2[i+1] = q[2]; x2 = q[3];
+          s1[ic-2] = q[5]; s1[ic-1] = o[4]; s1[ic] = o[5]; s1[ic+1] = x1; x1 = q[4];
+          s3[ic-2] = q[7]; s3[ic-1] = o[6]; s3[ic] = o[7]; s3[ic+1] = x3; x3 = q[6];
+        }
+        /* the pair i = ido-2 (ic = 2), with the last elements */
+        bflyf(cc + 1 + k + ido - 4, l1ido, ido - 2, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+      } else if (vpl == 2) {
+        /* the lines s0[i-2 .. i-1], s2[i-2 .. i-1], s1[ic .. ic+1], s3[ic .. ic+1] */
+        for (i = 2; i < ido; i += 2) {
+          const int ic = ido - i;
+          PF_PREFETCH(pf, s0 + i - 2, 1);
+          PF_PREFETCH(pf, s2 + i - 2, 1);
+          PF_PREFETCH(pf, s1 + ic, -1);
+          PF_PREFETCH(pf, s3 + ic, -1);
+          bflyf(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+          s0[i-2] = x0; s0[i-1] = o[0]; x0 = o[1];
+          s2[i-2] = x2; s2[i-1] = o[2]; x2 = o[3];
+          s1[ic] = o[5]; s1[ic+1] = x1; x1 = o[4];
+          s3[ic] = o[7]; s3[ic+1] = x3; x3 = o[6];
+        }
+      } else {
+        s0[0] = x0; s2[0] = x2; s1[ido-1] = x1; s3[ido-1] = x3;
+        for (i = 2; i < ido; i += 2) {
+          const int ic = ido - i;
+          PF_PREFETCH(pf, s0 + i - 1, 1);
+          PF_PREFETCH(pf, s2 + i - 1, 1);
+          PF_PREFETCH(pf, s1 + ic - 1, -1);
+          PF_PREFETCH(pf, s3 + ic - 1, -1);
+          bflyf(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
+          s0[i-1] = o[0]; s3[ic-1] = o[6]; s2[i-1] = o[2]; s1[ic-1] = o[4];
+          s0[i] = o[1]; s3[ic] = o[7]; s2[i] = o[3]; s1[ic] = o[5];
+        }
+      }
+      {
+        /* i = ido-1: s0[ido-1], s2[ido-1], s1[0], s3[0] */
+        RADF4_LAST(cc[ido-1 + k + l1ido], cc[ido-1 + k + 3*l1ido], cc[ido-1 + k], cc[ido-1 + k + 2*l1ido],
+                   y0, y1, y2, y3);
+      }
+      if (vpl == 4) {
+        s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
+        s2[ido-4] = x2; s2[ido-3] = o[2]; s2[ido-2] = o[3]; s2[ido-1] = y2;
+        s1[0] = y1; s1[1] = o[4]; s1[2] = o[5]; s1[3] = x1;
+        s3[0] = y3; s3[1] = o[6]; s3[2] = o[7]; s3[3] = x3;
+      } else if (vpl == 2) {
+        s0[ido-2] = x0; s0[ido-1] = y0;
+        s2[ido-2] = x2; s2[ido-1] = y2;
+        s1[0] = y1; s1[1] = x1;
+        s3[0] = y3; s3[1] = x3;
+      } else {
+        s0[ido-1] = y0; s2[ido-1] = y2; s1[0] = y1; s3[0] = y3;
+      }
     }
-    if (vpl == 4) {
-      /* the lines s0[i-2 .. i+1], s2[i-2 .. i+1], s1[ic-2 .. ic+1], s3[ic-2 .. ic+1]
-         from the pairs i and i+2 */
-      for (i = 2; i < ido - 2; i += 4) {
-        int ic = ido - i;
-        PF_PREFETCH(pf, s0 + i - 2, 1);
-        PF_PREFETCH(pf, s2 + i - 2, 1);
-        PF_PREFETCH(pf, s1 + ic - 2, -1);
-        PF_PREFETCH(pf, s3 + ic - 2, -1);
-        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
-        radf4_bfly_ps(cc + 1 + k + i, l1ido, i + 2, wa1, wa2, wa3, q, q + 4, q + 2, q + 6);
-        s0[i-2] = x0; s0[i-1] = o[0]; s0[i] = o[1]; s0[i+1] = q[0]; x0 = q[1];
-        s2[i-2] = x2; s2[i-1] = o[2]; s2[i] = o[3]; s2[i+1] = q[2]; x2 = q[3];
-        s1[ic-2] = q[5]; s1[ic-1] = o[4]; s1[ic] = o[5]; s1[ic+1] = x1; x1 = q[4];
-        s3[ic-2] = q[7]; s3[ic-1] = o[6]; s3[ic] = o[7]; s3[ic+1] = x3; x3 = q[6];
+  }
+
+#if PF_WIDE
+  /* bodyf for an even ido > 2 and an even l1: rows k and k+1 at a time,
+     the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
+     the last element of each row four-lane, with RADF4_FIRST and RADF4_LAST as
+     rowsf does them. Row k+1 lies ido vectors after row k in cc and
+     4*ido after it in ch. */
+  static ALWAYS_INLINE(void) rows2f(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                    const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                    const Scalar * RESTRICT wa3, const int pf) {
+    static const Scalar minus_hsqt2 = (Scalar)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
+    const int l1ido = l1*ido;
+    for (int k = 0; k < l1ido; k += 2*ido) {
+      /* output block j of row k at s + j*ido, of row k+1 at s + (j+4)*ido */
+      Vec * RESTRICT s = ch + 4*k;
+      /* input blocks 0, 1 at b0, b0 + l1ido; 2, 3 at b2, b2 + l1ido */
+      const Vec *b0 = cc + 1 + k, *b2 = b0 + 2*l1ido;
+      /* output blocks 0 and 2 at i-1, 1 and 3 at ic-1, ic = ido - i */
+      Vec *f0 = s + 1, *f2 = s + 2*ido + 1;
+      Vec *r1 = s + 2*ido - 3, *r3 = s + 4*ido - 3;
+      for (int r = 0; r < 2; ++r) {
+        const Vec *p = cc + k + r*ido; /* not c: RADF4_LAST declares one */
+        Vec *o = s + 4*r*ido;
+        RADF4_FIRST(p[0], p[l1ido], p[2*l1ido], p[3*l1ido], o[0], o[2*ido-1], o[2*ido], o[4*ido-1]);
       }
-      /* the pair i = ido-2 (ic = 2), with the last elements */
-      radf4_bfly_ps(cc + 1 + k + ido - 4, l1ido, ido - 2, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
-    } else if (vpl == 2) {
-      /* the lines s0[i-2 .. i-1], s2[i-2 .. i-1], s1[ic .. ic+1], s3[ic .. ic+1] */
-      for (i = 2; i < ido; i += 2) {
-        int ic = ido - i;
-        PF_PREFETCH(pf, s0 + i - 2, 1);
-        PF_PREFETCH(pf, s2 + i - 2, 1);
-        PF_PREFETCH(pf, s1 + ic, -1);
-        PF_PREFETCH(pf, s3 + ic, -1);
-        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
-        s0[i-2] = x0; s0[i-1] = o[0]; x0 = o[1];
-        s2[i-2] = x2; s2[i-1] = o[2]; x2 = o[3];
-        s1[ic] = o[5]; s1[ic+1] = x1; x1 = o[4];
-        s3[ic] = o[7]; s3[ic+1] = x3; x3 = o[6];
+      for (int i = 2; i < ido; i += 2, b0 += 2, b2 += 2, f0 += 2, f2 += 2, r1 -= 2, r3 -= 2) {
+        PF_PREFETCH(pf, f0, 1);
+        PF_PREFETCH(pf, f0 + 4*ido, 1);
+        PF_PREFETCH(pf, f2, 1);
+        PF_PREFETCH(pf, f2 + 4*ido, 1);
+        PF_PREFETCH(pf, r1, -1);
+        PF_PREFETCH(pf, r1 + 4*ido, -1);
+        PF_PREFETCH(pf, r3, -1);
+        PF_PREFETCH(pf, r3 + 4*ido, -1);
+        /* bflyf */
+        v8sf cr2 = yload2(b0 + l1ido, b0 + l1ido + ido);
+        v8sf ci2 = yload2(b0 + l1ido + 1, b0 + l1ido + ido + 1);
+        v8sf wr = YSET1(wa1 + i - 2), wi = YSET1(wa1 + i - 1);
+        YCPLXMULCONJ(cr2, ci2, wr, wi);
+        v8sf cr3 = yload2(b2, b2 + ido);
+        v8sf ci3 = yload2(b2 + 1, b2 + ido + 1);
+        wr = YSET1(wa2 + i - 2); wi = YSET1(wa2 + i - 1);
+        YCPLXMULCONJ(cr3, ci3, wr, wi);
+        v8sf cr4 = yload2(b2 + l1ido, b2 + l1ido + ido);
+        v8sf ci4 = yload2(b2 + l1ido + 1, b2 + l1ido + ido + 1);
+        wr = YSET1(wa3 + i - 2); wi = YSET1(wa3 + i - 1);
+        YCPLXMULCONJ(cr4, ci4, wr, wi);
+        const v8sf xr0 = yload2(b0, b0 + ido);
+        const v8sf xi0 = yload2(b0 + 1, b0 + ido + 1);
+        const v8sf tr1 = YADD(cr2, cr4);
+        const v8sf tr4 = YSUB(cr4, cr2);
+        const v8sf tr2 = YADD(xr0, cr3);
+        const v8sf tr3 = YSUB(xr0, cr3);
+        ystore2(f0, f0 + 4*ido, YADD(tr1, tr2));
+        ystore2(r3, r3 + 4*ido, YSUB(tr2, tr1));
+        const v8sf ti1 = YADD(ci2, ci4);
+        const v8sf ti4 = YSUB(ci2, ci4);
+        ystore2(f2, f2 + 4*ido, YADD(ti4, tr3));
+        ystore2(r1, r1 + 4*ido, YSUB(tr3, ti4));
+        const v8sf ti2 = YADD(xi0, ci3);
+        const v8sf ti3 = YSUB(xi0, ci3);
+        ystore2(f0 + 1, f0 + 4*ido + 1, YADD(ti1, ti2));
+        ystore2(r3 + 1, r3 + 4*ido + 1, YSUB(ti1, ti2));
+        ystore2(f2 + 1, f2 + 4*ido + 1, YADD(tr4, ti3));
+        ystore2(r1 + 1, r1 + 4*ido + 1, YSUB(tr4, ti3));
+        Y_KEEP(b0); Y_KEEP(b2);
+        Y_KEEP(f0); Y_KEEP(f2); Y_KEEP(r1); Y_KEEP(r3);
       }
-    } else {
-      s0[0] = x0; s2[0] = x2; s1[ido-1] = x1; s3[ido-1] = x3;
-      for (i = 2; i < ido; i += 2) {
-        int ic = ido - i;
-        PF_PREFETCH(pf, s0 + i - 1, 1);
-        PF_PREFETCH(pf, s2 + i - 1, 1);
-        PF_PREFETCH(pf, s1 + ic - 1, -1);
-        PF_PREFETCH(pf, s3 + ic - 1, -1);
-        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, o, o + 4, o + 2, o + 6);
-        s0[i-1] = o[0]; s3[ic-1] = o[6]; s2[i-1] = o[2]; s1[ic-1] = o[4];
-        s0[i] = o[1]; s3[ic] = o[7]; s2[i] = o[3]; s1[ic] = o[5];
+      for (int r = 0; r < 2; ++r) {
+        const Vec *p = cc + k + r*ido;
+        Vec *o = s + 4*r*ido;
+        RADF4_LAST(p[ido-1 + l1ido], p[ido-1 + 3*l1ido], p[ido-1], p[ido-1 + 2*l1ido],
+                   o[ido-1], o[ido], o[3*ido-1], o[3*ido]);
       }
     }
+  }
+#endif
+
+  static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                   const Scalar * RESTRICT wa3, const int pf) {
+    static const Scalar minus_hsqt2 = (Scalar)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
+    const int l1ido = l1*ido;
+#if PF_WIDE
+    if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+      rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+      return;
+    }
+#endif
+    if (ido % 2 == 0 && (pf & PF_LINES)) {
+      if (sizeof(Vec) == 16 && ido % 4 == 0) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
+      else if (sizeof(Vec) == 32) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
+      else rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+      return;
+    }
+    if (RADIX4_ROWS(ido, l1)) {
+      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+      return;
+    }
     {
-      /* i = ido-1: s0[ido-1], s2[ido-1], s1[0], s3[0] */
+      const Vec * RESTRICT cc_ = cc;
+      const Vec * RESTRICT cc_end = cc + l1ido;
+      Vec * RESTRICT ch_ = ch;
+      while (cc < cc_end) {
+        /* this loop represents between 25% and 40% of total radf4 cost ! */
+        RADF4_FIRST(cc[0], cc[l1ido], cc[2*l1ido], cc[3*l1ido],
+                    ch[0], ch[2*ido-1], ch[2*ido], ch[4*ido-1]);
+        cc += ido; ch += 4*ido;
+      }
+      cc = cc_; ch = ch_;
+    }
+    if (ido < 2) return;
+    if (ido == 3) {
+      /* Fast path: inner loop executes exactly once with i=2, ic=ido-i=1 */
+      /* 3, not ido: MSVC would compute the offsets from ido at every step */
+      for (int k = 0; k < l1ido; k += 3) {
+        bflyf(cc + 1 + k, l1ido, 2, wa1, wa2, wa3,
+              ch + 1 + 4*k, ch + 4*k + 3, ch + 1 + 4*k + 6, ch + 4*k + 9);
+      }
+      return;
+    }
+    if (ido != 2) {
+      for (int k = 0; k < l1ido; k += ido) {
+        for (int i = 2; i < ido; i += 2) {
+          const int ic = ido - i;
+          PF_PREFETCH(pf, ch + i - 1 + 4*k, 1);
+          PF_PREFETCH(pf, ch + i - 1 + 4*k + 2*ido, 1);
+          PF_PREFETCH(pf, ch + ic - 1 + 4*k + 1*ido, -1);
+          PF_PREFETCH(pf, ch + ic - 1 + 4*k + 3*ido, -1);
+          bflyf(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, ch + i - 1 + 4*k,
+                ch + ic - 1 + 4*k + 1*ido, ch + i - 1 + 4*k + 2*ido, ch + ic - 1 + 4*k + 3*ido);
+        }
+      }
+      if (ido % 2 == 1) return;
+    }
+    for (int k = 0; k < l1ido; k += ido) {
       RADF4_LAST(cc[ido-1 + k + l1ido], cc[ido-1 + k + 3*l1ido], cc[ido-1 + k], cc[ido-1 + k + 2*l1ido],
-                 y0, y1, y2, y3);
-    }
-    if (vpl == 4) {
-      s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
-      s2[ido-4] = x2; s2[ido-3] = o[2]; s2[ido-2] = o[3]; s2[ido-1] = y2;
-      s1[0] = y1; s1[1] = o[4]; s1[2] = o[5]; s1[3] = x1;
-      s3[0] = y3; s3[1] = o[6]; s3[2] = o[7]; s3[3] = x3;
-    } else if (vpl == 2) {
-      s0[ido-2] = x0; s0[ido-1] = y0;
-      s2[ido-2] = x2; s2[ido-1] = y2;
-      s1[0] = y1; s1[1] = x1;
-      s3[0] = y3; s3[1] = x3;
-    } else {
-      s0[ido-1] = y0; s2[ido-1] = y2; s1[0] = y1; s3[0] = y3;
+                 ch[ido-1 + 4*k], ch[4*k + 1*ido], ch[ido-1 + 4*k + 2*ido], ch[4*k + 3*ido]);
     }
   }
-}
 
-/* the butterfly of radb4 for the pair (i-1, i) of row k, pc = cc - 1 + 4*k:
-   d[j*ds], d[j*ds + 1] are ch(i-1), ch(i) of output block j, each stored as
-   soon as it is computed (into ch, or a local block o with ds = 2) */
-static ALWAYS_INLINE(void) radb4_bfly_ps(const v4sf * RESTRICT pc, int ido, int i,
-                                         const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                         const float * RESTRICT wa3, v4sf * RESTRICT d, int ds)
-{
-  v4sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
-  tr1 = VSUB(pc[i], pc[4*ido - i]);
-  tr2 = VADD(pc[i], pc[4*ido - i]);
-  ti4 = VSUB(pc[2*ido + i], pc[2*ido - i]);
-  tr3 = VADD(pc[2*ido + i], pc[2*ido - i]);
-  d[0] = VADD(tr2, tr3);
-  cr3 = VSUB(tr2, tr3);
-  ti3 = VSUB(pc[2*ido + i + 1], pc[2*ido - i + 1]);
-  tr4 = VADD(pc[2*ido + i + 1], pc[2*ido - i + 1]);
-  cr2 = VSUB(tr1, tr4);
-  cr4 = VADD(tr1, tr4);
-  ti1 = VADD(pc[i + 1], pc[4*ido - i + 1]);
-  ti2 = VSUB(pc[i + 1], pc[4*ido - i + 1]);
-  d[1] = VADD(ti2, ti3);
-  ci3 = VSUB(ti2, ti3);
-  ci2 = VADD(ti1, ti4);
-  ci4 = VSUB(ti1, ti4);
-  VCPLXMUL(cr2, ci2, LD_PS1(wa1[i-2]), LD_PS1(wa1[i-1]));
-  d[ds] = cr2; d[ds + 1] = ci2;
-  VCPLXMUL(cr3, ci3, LD_PS1(wa2[i-2]), LD_PS1(wa2[i-1]));
-  d[2*ds] = cr3; d[2*ds + 1] = ci3;
-  VCPLXMUL(cr4, ci4, LD_PS1(wa3[i-2]), LD_PS1(wa3[i-1]));
-  d[3*ds] = cr4; d[3*ds + 1] = ci4;
-}
+  /* the butterfly of radb4 for the pair (i-1, i) of row k, pc = cc - 1 + 4*k:
+     d[j*ds], d[j*ds + 1] are ch(i-1), ch(i) of output block j, each stored as
+     soon as it is computed (into ch, or a local block o with ds = 2) */
+  static ALWAYS_INLINE(void) bflyb(const Vec * RESTRICT pc, int ido, int i,
+                                   const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                   const Scalar * RESTRICT wa3, Vec * RESTRICT d, int ds) {
+    const Vec tr1 = VSUB(pc[i], pc[4*ido - i]);
+    const Vec tr2 = VADD(pc[i], pc[4*ido - i]);
+    const Vec ti4 = VSUB(pc[2*ido + i], pc[2*ido - i]);
+    const Vec tr3 = VADD(pc[2*ido + i], pc[2*ido - i]);
+    d[0] = VADD(tr2, tr3);
+    Vec cr3 = VSUB(tr2, tr3);
+    const Vec ti3 = VSUB(pc[2*ido + i + 1], pc[2*ido - i + 1]);
+    const Vec tr4 = VADD(pc[2*ido + i + 1], pc[2*ido - i + 1]);
+    Vec cr2 = VSUB(tr1, tr4);
+    Vec cr4 = VADD(tr1, tr4);
+    const Vec ti1 = VADD(pc[i + 1], pc[4*ido - i + 1]);
+    const Vec ti2 = VSUB(pc[i + 1], pc[4*ido - i + 1]);
+    d[1] = VADD(ti2, ti3);
+    Vec ci3 = VSUB(ti2, ti3);
+    Vec ci2 = VADD(ti1, ti4);
+    Vec ci4 = VSUB(ti1, ti4);
+    VCPLXMUL(cr2, ci2, LD_PS1(wa1[i-2]), LD_PS1(wa1[i-1]));
+    d[ds] = cr2; d[ds + 1] = ci2;
+    VCPLXMUL(cr3, ci3, LD_PS1(wa2[i-2]), LD_PS1(wa2[i-1]));
+    d[2*ds] = cr3; d[2*ds + 1] = ci3;
+    VCPLXMUL(cr4, ci4, LD_PS1(wa3[i-2]), LD_PS1(wa3[i-1]));
+    d[3*ds] = cr4; d[3*ds + 1] = ci4;
+  }
 
-/* radb4 for an even ido, row by row. Output block j of row k is
-   s_j = ch + k + j*l1ido; all four fill from the front. vpl as for
-   radf4_rows_ps: each block in whole lines, the first vector from i = 0,
-   the last line ending with the row's last element. */
-static ALWAYS_INLINE(void) radb4_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                         const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                         const float * RESTRICT wa3, const int pf, const int vpl)
-{
-  static const float minus_sqrt2 = (float)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
-  static const float two = 2.f;
-  int i, k, l1ido = l1*ido;
-  for (k = 0; k < l1ido; k += ido) {
-    const v4sf * RESTRICT pc = cc - 1 + 4*k;
-    v4sf * RESTRICT s0 = ch + k, * RESTRICT s1 = s0 + l1ido, * RESTRICT s2 = s0 + 2*l1ido, * RESTRICT s3 = s0 + 3*l1ido;
-    v4sf o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
-    {
-      /* i = 0 */
-      v4sf tr1, tr2, tr3, tr4;
-      RADB4_FIRST(cc[4*k], cc[4*k + 4*ido-1], cc[4*k + 2*ido], cc[4*k + 2*ido-1], x0, x1, x2, x3);
-    }
-    if (vpl == 4) {
-      for (i = 2; i < ido - 2; i += 4) {
-        PF_PREFETCH(pf, s0 + i - 2, 1);
-        PF_PREFETCH(pf, s1 + i - 2, 1);
-        PF_PREFETCH(pf, s2 + i - 2, 1);
-        PF_PREFETCH(pf, s3 + i - 2, 1);
-        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
-        radb4_bfly_ps(pc, ido, i + 2, wa1, wa2, wa3, q, 2);
-        s0[i-2] = x0; s0[i-1] = o[0]; s0[i] = o[1]; s0[i+1] = q[0]; x0 = q[1];
-        s1[i-2] = x1; s1[i-1] = o[2]; s1[i] = o[3]; s1[i+1] = q[2]; x1 = q[3];
-        s2[i-2] = x2; s2[i-1] = o[4]; s2[i] = o[5]; s2[i+1] = q[4]; x2 = q[5];
-        s3[i-2] = x3; s3[i-1] = o[6]; s3[i] = o[7]; s3[i+1] = q[6]; x3 = q[7];
+  /* radb4 for an even ido, row by row. Output block j of row k is
+     s_j = ch + k + j*l1ido; all four fill from the front. vpl as for
+     rowsf: each block in whole lines, the first vector from i = 0,
+     the last line ending with the row's last element. */
+  static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                   const Scalar * RESTRICT wa3, const int pf, const int vpl) {
+    static const Scalar minus_sqrt2 = (Scalar)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
+    static const Scalar two = 2;
+    /* here, not in the loops, where Clang makes other code of it */
+    int i;
+    const int l1ido = l1*ido;
+    for (int k = 0; k < l1ido; k += ido) {
+      const Vec * RESTRICT pc = cc - 1 + 4*k;
+      Vec * RESTRICT s0 = ch + k;
+      Vec * RESTRICT s1 = s0 + l1ido;
+      Vec * RESTRICT s2 = s0 + 2*l1ido;
+      Vec * RESTRICT s3 = s0 + 3*l1ido;
+      Vec o[8], q[8], x0, x1, x2, x3, y0, y1, y2, y3;
+      {
+        /* i = 0 */
+        Vec tr1, tr2, tr3, tr4;
+        RADB4_FIRST(cc[4*k], cc[4*k + 4*ido-1], cc[4*k + 2*ido], cc[4*k + 2*ido-1], x0, x1, x2, x3);
       }
-      radb4_bfly_ps(pc, ido, ido - 2, wa1, wa2, wa3, o, 2);
-    } else if (vpl == 2) {
-      for (i = 2; i < ido; i += 2) {
-        PF_PREFETCH(pf, s0 + i - 2, 1);
-        PF_PREFETCH(pf, s1 + i - 2, 1);
-        PF_PREFETCH(pf, s2 + i - 2, 1);
-        PF_PREFETCH(pf, s3 + i - 2, 1);
-        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
-        s0[i-2] = x0; s0[i-1] = o[0]; x0 = o[1];
-        s1[i-2] = x1; s1[i-1] = o[2]; x1 = o[3];
-        s2[i-2] = x2; s2[i-1] = o[4]; x2 = o[5];
-        s3[i-2] = x3; s3[i-1] = o[6]; x3 = o[7];
+      if (vpl == 4) {
+        for (i = 2; i < ido - 2; i += 4) {
+          PF_PREFETCH(pf, s0 + i - 2, 1);
+          PF_PREFETCH(pf, s1 + i - 2, 1);
+          PF_PREFETCH(pf, s2 + i - 2, 1);
+          PF_PREFETCH(pf, s3 + i - 2, 1);
+          bflyb(pc, ido, i, wa1, wa2, wa3, o, 2);
+          bflyb(pc, ido, i + 2, wa1, wa2, wa3, q, 2);
+          s0[i-2] = x0; s0[i-1] = o[0]; s0[i] = o[1]; s0[i+1] = q[0]; x0 = q[1];
+          s1[i-2] = x1; s1[i-1] = o[2]; s1[i] = o[3]; s1[i+1] = q[2]; x1 = q[3];
+          s2[i-2] = x2; s2[i-1] = o[4]; s2[i] = o[5]; s2[i+1] = q[4]; x2 = q[5];
+          s3[i-2] = x3; s3[i-1] = o[6]; s3[i] = o[7]; s3[i+1] = q[6]; x3 = q[7];
+        }
+        bflyb(pc, ido, ido - 2, wa1, wa2, wa3, o, 2);
+      } else if (vpl == 2) {
+        for (i = 2; i < ido; i += 2) {
+          PF_PREFETCH(pf, s0 + i - 2, 1);
+          PF_PREFETCH(pf, s1 + i - 2, 1);
+          PF_PREFETCH(pf, s2 + i - 2, 1);
+          PF_PREFETCH(pf, s3 + i - 2, 1);
+          bflyb(pc, ido, i, wa1, wa2, wa3, o, 2);
+          s0[i-2] = x0; s0[i-1] = o[0]; x0 = o[1];
+          s1[i-2] = x1; s1[i-1] = o[2]; x1 = o[3];
+          s2[i-2] = x2; s2[i-1] = o[4]; x2 = o[5];
+          s3[i-2] = x3; s3[i-1] = o[6]; x3 = o[7];
+        }
+      } else {
+        s0[0] = x0; s1[0] = x1; s2[0] = x2; s3[0] = x3;
+        for (i = 2; i < ido; i += 2) {
+          PF_PREFETCH(pf, s0 + i - 1, 1);
+          PF_PREFETCH(pf, s1 + i - 1, 1);
+          PF_PREFETCH(pf, s2 + i - 1, 1);
+          PF_PREFETCH(pf, s3 + i - 1, 1);
+          bflyb(pc, ido, i, wa1, wa2, wa3, o, 2);
+          s0[i-1] = o[0]; s0[i] = o[1];
+          s1[i-1] = o[2]; s1[i] = o[3];
+          s2[i-1] = o[4]; s2[i] = o[5];
+          s3[i-1] = o[6]; s3[i] = o[7];
+        }
       }
-    } else {
-      s0[0] = x0; s1[0] = x1; s2[0] = x2; s3[0] = x3;
-      for (i = 2; i < ido; i += 2) {
-        PF_PREFETCH(pf, s0 + i - 1, 1);
-        PF_PREFETCH(pf, s1 + i - 1, 1);
-        PF_PREFETCH(pf, s2 + i - 1, 1);
-        PF_PREFETCH(pf, s3 + i - 1, 1);
-        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, o, 2);
-        s0[i-1] = o[0]; s0[i] = o[1];
-        s1[i-1] = o[2]; s1[i] = o[3];
-        s2[i-1] = o[4]; s2[i] = o[5];
-        s3[i-1] = o[6]; s3[i] = o[7];
+      {
+        /* i = ido-1 */
+        const int i0 = 4*k + ido;
+        Vec tr1, tr2, ti1, ti2;
+        RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1], y0, y1, y2, y3);
       }
-    }
-    {
-      /* i = ido-1 */
-      int i0 = 4*k + ido;
-      v4sf tr1, tr2, ti1, ti2;
-      RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1], y0, y1, y2, y3);
-    }
-    if (vpl == 4) {
-      s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
-      s1[ido-4] = x1; s1[ido-3] = o[2]; s1[ido-2] = o[3]; s1[ido-1] = y1;
-      s2[ido-4] = x2; s2[ido-3] = o[4]; s2[ido-2] = o[5]; s2[ido-1] = y2;
-      s3[ido-4] = x3; s3[ido-3] = o[6]; s3[ido-2] = o[7]; s3[ido-1] = y3;
-    } else if (vpl == 2) {
-      s0[ido-2] = x0; s0[ido-1] = y0;
-      s1[ido-2] = x1; s1[ido-1] = y1;
-      s2[ido-2] = x2; s2[ido-1] = y2;
-      s3[ido-2] = x3; s3[ido-1] = y3;
-    } else {
-      s0[ido-1] = y0; s1[ido-1] = y1; s2[ido-1] = y2; s3[ido-1] = y3;
+      if (vpl == 4) {
+        s0[ido-4] = x0; s0[ido-3] = o[0]; s0[ido-2] = o[1]; s0[ido-1] = y0;
+        s1[ido-4] = x1; s1[ido-3] = o[2]; s1[ido-2] = o[3]; s1[ido-1] = y1;
+        s2[ido-4] = x2; s2[ido-3] = o[4]; s2[ido-2] = o[5]; s2[ido-1] = y2;
+        s3[ido-4] = x3; s3[ido-3] = o[6]; s3[ido-2] = o[7]; s3[ido-1] = y3;
+      } else if (vpl == 2) {
+        s0[ido-2] = x0; s0[ido-1] = y0;
+        s1[ido-2] = x1; s1[ido-1] = y1;
+        s2[ido-2] = x2; s2[ido-1] = y2;
+        s3[ido-2] = x3; s3[ido-1] = y3;
+      } else {
+        s0[ido-1] = y0; s1[ido-1] = y1; s2[ido-1] = y2; s3[ido-1] = y3;
+      }
     }
   }
-}
 
 #if PF_WIDE
-/* radb4_loop_ps for an even ido > 2 and an even l1: rows k and k+1 at a time,
-   the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
-   the last element of each row four-lane, with RADB4_FIRST and RADB4_LAST as
-   radb4_rows_ps does them. Row k+1 lies 4*ido vectors after row k in cc and
-   ido after it in ch. */
-static ALWAYS_INLINE(void) radb4_rows2_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                          const float * RESTRICT wa3, const int pf)
-{
-  static const float minus_sqrt2 = (float)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
-  static const float two = 2.f;
-  const float fsign = +1; /* YCPLXMUL_FSIGN as VCPLXMUL with the twiddles as they are */
-  int i, k, r, l1ido = l1*ido;
-  for (k = 0; k < l1ido; k += 2*ido) {
-    /* radb4_bfly_ps reads pc[i], pc[2*ido + i] (from the front) and
-       pc[4*ido - i], pc[2*ido - i] (from the back), pc = cc - 1 + 4*k */
-    const v4sf *pc = cc - 1 + 4*k;
-    const v4sf *fa = pc + 2, *fb = pc + 2*ido + 2, *rc = pc + 4*ido - 2, *rd = pc + 2*ido - 2;
-    /* output block j of row k at ch + k + j*l1ido, of row k+1 at + ido; i - 1 = 1 */
-    v4sf *o0 = ch + k + 1, *o1 = o0 + l1ido, *o2 = o0 + 2*l1ido, *o3 = o0 + 3*l1ido;
-    for (r = 0; r < 2; ++r) {
-      const v4sf *p = cc + 4*(k + r*ido);
-      v4sf *o = ch + k + r*ido;
-      v4sf tr1, tr2, tr3, tr4;
-      RADB4_FIRST(p[0], p[4*ido-1], p[2*ido], p[2*ido-1], o[0], o[l1ido], o[2*l1ido], o[3*l1ido]);
+  /* bodyb for an even ido > 2 and an even l1: rows k and k+1 at a time,
+     the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
+     the last element of each row four-lane, with RADB4_FIRST and RADB4_LAST as
+     rowsb does them. Row k+1 lies 4*ido vectors after row k in cc and
+     ido after it in ch. */
+  static ALWAYS_INLINE(void) rows2b(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                    const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                    const Scalar * RESTRICT wa3, const int pf) {
+    static const Scalar minus_sqrt2 = (Scalar)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
+    static const Scalar two = 2;
+    /* YCPLXMUL_FSIGN as VCPLXMUL with the twiddles as they are */
+    const Scalar fsign = +1;
+    const int l1ido = l1*ido;
+    for (int k = 0; k < l1ido; k += 2*ido) {
+      /* bflyb reads pc[i], pc[2*ido + i] (from the front) and
+         pc[4*ido - i], pc[2*ido - i] (from the back), pc = cc - 1 + 4*k */
+      const Vec *pc = cc - 1 + 4*k;
+      const Vec *fa = pc + 2, *fb = pc + 2*ido + 2;
+      const Vec *rc = pc + 4*ido - 2, *rd = pc + 2*ido - 2;
+      /* output block j of row k at ch + k + j*l1ido, of row k+1 at + ido; i - 1 = 1 */
+      Vec *o0 = ch + k + 1, *o1 = o0 + l1ido, *o2 = o0 + 2*l1ido, *o3 = o0 + 3*l1ido;
+      for (int r = 0; r < 2; ++r) {
+        const Vec *p = cc + 4*(k + r*ido);
+        Vec *o = ch + k + r*ido;
+        Vec tr1, tr2, tr3, tr4;
+        RADB4_FIRST(p[0], p[4*ido-1], p[2*ido], p[2*ido-1], o[0], o[l1ido], o[2*l1ido], o[3*l1ido]);
+      }
+      for (int i = 2; i < ido; i += 2, fa += 2, fb += 2, rc -= 2, rd -= 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2) {
+        PF_PREFETCH(pf, o0, 1);
+        PF_PREFETCH(pf, o0 + ido, 1);
+        PF_PREFETCH(pf, o1, 1);
+        PF_PREFETCH(pf, o1 + ido, 1);
+        PF_PREFETCH(pf, o2, 1);
+        PF_PREFETCH(pf, o2 + ido, 1);
+        PF_PREFETCH(pf, o3, 1);
+        PF_PREFETCH(pf, o3 + ido, 1);
+        const v8sf a0 = yload2(fa, fa + 4*ido), a1 = yload2(fa + 1, fa + 4*ido + 1);
+        const v8sf b0 = yload2(fb, fb + 4*ido), b1 = yload2(fb + 1, fb + 4*ido + 1);
+        const v8sf c0 = yload2(rc, rc + 4*ido), c1 = yload2(rc + 1, rc + 4*ido + 1);
+        const v8sf d0 = yload2(rd, rd + 4*ido), d1 = yload2(rd + 1, rd + 4*ido + 1);
+        /* bflyb */
+        const v8sf tr1 = YSUB(a0, c0);
+        const v8sf tr2 = YADD(a0, c0);
+        const v8sf ti4 = YSUB(b0, d0);
+        const v8sf tr3 = YADD(b0, d0);
+        ystore2(o0, o0 + ido, YADD(tr2, tr3));
+        v8sf cr3 = YSUB(tr2, tr3);
+        const v8sf ti3 = YSUB(b1, d1);
+        const v8sf tr4 = YADD(b1, d1);
+        v8sf cr2 = YSUB(tr1, tr4);
+        v8sf cr4 = YADD(tr1, tr4);
+        const v8sf ti1 = YADD(a1, c1);
+        const v8sf ti2 = YSUB(a1, c1);
+        ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
+        v8sf ci3 = YSUB(ti2, ti3);
+        v8sf ci2 = YADD(ti1, ti4);
+        v8sf ci4 = YSUB(ti1, ti4);
+        v8sf wr = YSET1(wa1 + i - 2), wi = YSET1(wa1 + i - 1);
+        YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
+        ystore2(o1, o1 + ido, cr2);
+        ystore2(o1 + 1, o1 + ido + 1, ci2);
+        wr = YSET1(wa2 + i - 2); wi = YSET1(wa2 + i - 1);
+        YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
+        ystore2(o2, o2 + ido, cr3);
+        ystore2(o2 + 1, o2 + ido + 1, ci3);
+        wr = YSET1(wa3 + i - 2); wi = YSET1(wa3 + i - 1);
+        YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
+        ystore2(o3, o3 + ido, cr4);
+        ystore2(o3 + 1, o3 + ido + 1, ci4);
+        Y_KEEP(fa); Y_KEEP(fb); Y_KEEP(rc); Y_KEEP(rd);
+        Y_KEEP(o0); Y_KEEP(o1); Y_KEEP(o2); Y_KEEP(o3);
+      }
+      for (int r = 0; r < 2; ++r) {
+        const int i0 = 4*(k + r*ido) + ido;
+        Vec *o = ch + k + r*ido;
+        Vec tr1, tr2, ti1, ti2;
+        RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1],
+                   o[ido-1], o[ido-1 + l1ido], o[ido-1 + 2*l1ido], o[ido-1 + 3*l1ido]);
+      }
     }
-    for (i = 2; i < ido; i += 2, fa += 2, fb += 2, rc -= 2, rd -= 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2) {
-      v8sf a0, a1, b0, b1, c0, c1, d0, d1, wr, wi;
-      v8sf ci2, ci3, ci4, cr2, cr3, cr4, ti1, ti2, ti3, ti4, tr1, tr2, tr3, tr4;
-      PF_PREFETCH(pf, o0, 1);
-      PF_PREFETCH(pf, o0 + ido, 1);
-      PF_PREFETCH(pf, o1, 1);
-      PF_PREFETCH(pf, o1 + ido, 1);
-      PF_PREFETCH(pf, o2, 1);
-      PF_PREFETCH(pf, o2 + ido, 1);
-      PF_PREFETCH(pf, o3, 1);
-      PF_PREFETCH(pf, o3 + ido, 1);
-      a0 = yload2(fa, fa + 4*ido); a1 = yload2(fa + 1, fa + 4*ido + 1);
-      b0 = yload2(fb, fb + 4*ido); b1 = yload2(fb + 1, fb + 4*ido + 1);
-      c0 = yload2(rc, rc + 4*ido); c1 = yload2(rc + 1, rc + 4*ido + 1);
-      d0 = yload2(rd, rd + 4*ido); d1 = yload2(rd + 1, rd + 4*ido + 1);
-      /* radb4_bfly_ps */
-      tr1 = YSUB(a0, c0);
-      tr2 = YADD(a0, c0);
-      ti4 = YSUB(b0, d0);
-      tr3 = YADD(b0, d0);
-      ystore2(o0, o0 + ido, YADD(tr2, tr3));
-      cr3 = YSUB(tr2, tr3);
-      ti3 = YSUB(b1, d1);
-      tr4 = YADD(b1, d1);
-      cr2 = YSUB(tr1, tr4);
-      cr4 = YADD(tr1, tr4);
-      ti1 = YADD(a1, c1);
-      ti2 = YSUB(a1, c1);
-      ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
-      ci3 = YSUB(ti2, ti3);
-      ci2 = YADD(ti1, ti4);
-      ci4 = YSUB(ti1, ti4);
-      wr = YSET1(wa1 + i - 2); wi = YSET1(wa1 + i - 1);
-      YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
-      ystore2(o1, o1 + ido, cr2);
-      ystore2(o1 + 1, o1 + ido + 1, ci2);
-      wr = YSET1(wa2 + i - 2); wi = YSET1(wa2 + i - 1);
-      YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
-      ystore2(o2, o2 + ido, cr3);
-      ystore2(o2 + 1, o2 + ido + 1, ci3);
-      wr = YSET1(wa3 + i - 2); wi = YSET1(wa3 + i - 1);
-      YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
-      ystore2(o3, o3 + ido, cr4);
-      ystore2(o3 + 1, o3 + ido + 1, ci4);
-      Y_KEEP(fa); Y_KEEP(fb); Y_KEEP(rc); Y_KEEP(rd);
-      Y_KEEP(o0); Y_KEEP(o1); Y_KEEP(o2); Y_KEEP(o3);
+  }
+#endif
+
+  static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                   const Scalar * RESTRICT wa3, const int pf) {
+    static const Scalar minus_sqrt2 = (Scalar)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
+    static const Scalar two = 2;
+    const int l1ido = l1*ido;
+#if PF_WIDE
+    if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+      rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+      return;
     }
-    for (r = 0; r < 2; ++r) {
-      int i0 = 4*(k + r*ido) + ido;
-      v4sf *o = ch + k + r*ido;
-      v4sf tr1, tr2, ti1, ti2;
+#endif
+    if (ido % 2 == 0 && (pf & PF_LINES)) {
+      if (sizeof(Vec) == 16 && ido % 4 == 0) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
+      else if (sizeof(Vec) == 32) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
+      else rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+      return;
+    }
+    if (RADIX4_ROWS(ido, l1)) {
+      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+      return;
+    }
+    {
+      const Vec * RESTRICT cc_ = cc;
+      const Vec * RESTRICT ch_end = ch + l1ido;
+      Vec *ch_ = ch;
+      while (ch < ch_end) {
+        Vec tr1, tr2, tr3, tr4;
+        RADB4_FIRST(cc[0], cc[4*ido-1], cc[2*ido], cc[2*ido-1],
+                    ch[0*l1ido], ch[1*l1ido], ch[2*l1ido], ch[3*l1ido]);
+        cc += 4*ido; ch += ido;
+      }
+      cc = cc_; ch = ch_;
+    }
+    if (ido < 2) return;
+    if (ido == 3) {
+      /* Fast path: inner loop executes exactly once with i=2, ic=ido-i=1 */
+      /* 3, not ido: MSVC would compute the offsets from ido at every step */
+      for (int k = 0; k < l1ido; k += 3) {
+        bflyb(cc - 1 + 4*k, 3, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
+      }
+      return;
+    }
+    if (ido != 2) {
+      for (int k = 0; k < l1ido; k += ido) {
+        const Vec * RESTRICT pc = cc - 1 + 4*k;
+        Vec * RESTRICT ph = ch + k + 1;
+        for (int i = 2; i < ido; i += 2, ph += 2) {
+          PF_PREFETCH(pf, ph, 1);
+          PF_PREFETCH(pf, ph + l1ido, 1);
+          PF_PREFETCH(pf, ph + 2*l1ido, 1);
+          PF_PREFETCH(pf, ph + 3*l1ido, 1);
+          bflyb(pc, ido, i, wa1, wa2, wa3, ph, l1ido);
+        }
+      }
+      if (ido % 2 == 1) return;
+    }
+    for (int k = 0; k < l1ido; k += ido) {
+      const int i0 = 4*k + ido;
+      Vec tr1, tr2, ti1, ti2;
       RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1],
-                 o[ido-1], o[ido-1 + l1ido], o[ido-1 + 2*l1ido], o[ido-1 + 3*l1ido]);
+                 ch[ido-1 + k + 0*l1ido], ch[ido-1 + k + 1*l1ido], ch[ido-1 + k + 2*l1ido], ch[ido-1 + k + 3*l1ido]);
     }
   }
-}
-#endif
 
-#if PF_WIDE
-/* radf4_loop_ps for an even ido > 2 and an even l1: rows k and k+1 at a time,
-   the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
-   the last element of each row four-lane, with RADF4_FIRST and RADF4_LAST as
-   radf4_rows_ps does them. Row k+1 lies ido vectors after row k in cc and
-   4*ido after it in ch. */
-static ALWAYS_INLINE(void) radf4_rows2_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                          const float * RESTRICT wa1, const float * RESTRICT wa2,
-                                          const float * RESTRICT wa3, const int pf)
-{
-  static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
-  int i, k, r, l1ido = l1*ido;
-  for (k = 0; k < l1ido; k += 2*ido) {
-    /* output block j of row k at s + j*ido, of row k+1 at s + (j+4)*ido */
-    v4sf * RESTRICT s = ch + 4*k;
-    const v4sf *b0 = cc + 1 + k, *b2 = b0 + 2*l1ido; /* input blocks 0, 1 at b0, b0 + l1ido; 2, 3 at b2, b2 + l1ido */
-    v4sf *f0 = s + 1, *f2 = s + 2*ido + 1;           /* blocks 0 and 2 at i-1 */
-    v4sf *r1 = s + 2*ido - 3, *r3 = s + 4*ido - 3;   /* blocks 1 and 3 at ic-1, ic = ido - i */
-    for (r = 0; r < 2; ++r) {
-      const v4sf *p = cc + k + r*ido; /* not c: RADF4_LAST declares one */
-      v4sf *o = s + 4*r*ido;
-      RADF4_FIRST(p[0], p[l1ido], p[2*l1ido], p[3*l1ido], o[0], o[2*ido-1], o[2*ido], o[4*ido-1]);
-    }
-    for (i = 2; i < ido; i += 2, b0 += 2, b2 += 2, f0 += 2, f2 += 2, r1 -= 2, r3 -= 2) {
-      v8sf wr, wi, xr0, xi0, cr2, ci2, cr3, ci3, cr4, ci4, tr1, ti1, tr2, ti2, tr3, ti3, tr4, ti4;
-      PF_PREFETCH(pf, f0, 1);
-      PF_PREFETCH(pf, f0 + 4*ido, 1);
-      PF_PREFETCH(pf, f2, 1);
-      PF_PREFETCH(pf, f2 + 4*ido, 1);
-      PF_PREFETCH(pf, r1, -1);
-      PF_PREFETCH(pf, r1 + 4*ido, -1);
-      PF_PREFETCH(pf, r3, -1);
-      PF_PREFETCH(pf, r3 + 4*ido, -1);
-      /* radf4_bfly_ps */
-      cr2 = yload2(b0 + l1ido, b0 + l1ido + ido);
-      ci2 = yload2(b0 + l1ido + 1, b0 + l1ido + ido + 1);
-      wr = YSET1(wa1 + i - 2); wi = YSET1(wa1 + i - 1);
-      YCPLXMULCONJ(cr2, ci2, wr, wi);
-      cr3 = yload2(b2, b2 + ido);
-      ci3 = yload2(b2 + 1, b2 + ido + 1);
-      wr = YSET1(wa2 + i - 2); wi = YSET1(wa2 + i - 1);
-      YCPLXMULCONJ(cr3, ci3, wr, wi);
-      cr4 = yload2(b2 + l1ido, b2 + l1ido + ido);
-      ci4 = yload2(b2 + l1ido + 1, b2 + l1ido + ido + 1);
-      wr = YSET1(wa3 + i - 2); wi = YSET1(wa3 + i - 1);
-      YCPLXMULCONJ(cr4, ci4, wr, wi);
-      xr0 = yload2(b0, b0 + ido);
-      xi0 = yload2(b0 + 1, b0 + ido + 1);
-      tr1 = YADD(cr2, cr4);
-      tr4 = YSUB(cr4, cr2);
-      tr2 = YADD(xr0, cr3);
-      tr3 = YSUB(xr0, cr3);
-      ystore2(f0, f0 + 4*ido, YADD(tr1, tr2));
-      ystore2(r3, r3 + 4*ido, YSUB(tr2, tr1));
-      ti1 = YADD(ci2, ci4);
-      ti4 = YSUB(ci2, ci4);
-      ystore2(f2, f2 + 4*ido, YADD(ti4, tr3));
-      ystore2(r1, r1 + 4*ido, YSUB(tr3, ti4));
-      ti2 = YADD(xi0, ci3);
-      ti3 = YSUB(xi0, ci3);
-      ystore2(f0 + 1, f0 + 4*ido + 1, YADD(ti1, ti2));
-      ystore2(r3 + 1, r3 + 4*ido + 1, YSUB(ti1, ti2));
-      ystore2(f2 + 1, f2 + 4*ido + 1, YADD(tr4, ti3));
-      ystore2(r1 + 1, r1 + 4*ido + 1, YSUB(tr4, ti3));
-      Y_KEEP(b0); Y_KEEP(b2);
-      Y_KEEP(f0); Y_KEEP(f2); Y_KEEP(r1); Y_KEEP(r3);
-    }
-    for (r = 0; r < 2; ++r) {
-      const v4sf *p = cc + k + r*ido;
-      v4sf *o = s + 4*r*ido;
-      RADF4_LAST(p[ido-1 + l1ido], p[ido-1 + 3*l1ido], p[ido-1], p[ido-1 + 2*l1ido],
-                 o[ido-1], o[ido], o[3*ido-1], o[3*ido]);
-    }
+  template <int F>
+  static NEVER_INLINE(void) radf4(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                  const Scalar * RESTRICT wa3) {
+    bodyf(ido, l1, cc, ch, wa1, wa2, wa3, F);
   }
-}
-#endif
+  template <int F>
+  static NEVER_INLINE(void) radb4(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar * RESTRICT wa1, const Scalar * RESTRICT wa2,
+                                  const Scalar * RESTRICT wa3) {
+    bodyb(ido, l1, cc, ch, wa1, wa2, wa3, F);
+  }
 
-static ALWAYS_INLINE(void) radf4_loop_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf * RESTRICT ch,
-                                   const float * RESTRICT wa1, const float * RESTRICT wa2, const float * RESTRICT wa3,
-                                   const int pf)
-{
-  static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
-  int i, k, l1ido = l1*ido;
-#if PF_WIDE
-  if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
-    radf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
-    return;
+  /* the forward (backward) kernel for the pass: where pf has PF_ROWS without
+     PF_LINES and the pass has two rows to pair (ido even and > 2, l1 even),
+     the row kernel, if it is built; else the four-lane loop, with whole-line
+     stores if pf has PF_LINES. Each with the prefetches if pf has PF_ALL,
+     where they are built. The order of the tests is that of Cplx4::call, on
+     the same ido and l1 that the kernel gets. */
+  static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2, const Scalar *wa3) {
+    call<true>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
   }
-#endif
-  if (ido % 2 == 0 && (pf & PF_LINES)) {
-    if (sizeof(v4sf) == 16 && ido % 4 == 0) radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
-    else if (sizeof(v4sf) == 32) radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
-    else radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
-    return;
+  static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2, const Scalar *wa3) {
+    call<false>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
   }
-  if (RADIX4_ROWS(ido, l1)) {
-    radf4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
-    return;
-  }
-  {
-    const v4sf *RESTRICT cc_ = cc, * RESTRICT cc_end = cc + l1ido;
-    v4sf * RESTRICT ch_ = ch;
-    while (cc < cc_end) {
-      /* this loop represents between 25% and 40% of total radf4_ps cost ! */
-      RADF4_FIRST(cc[0], cc[l1ido], cc[2*l1ido], cc[3*l1ido],
-                  ch[0], ch[2*ido-1], ch[2*ido], ch[4*ido-1]);
-      cc += ido; ch += 4*ido;
-    }
-    cc = cc_; ch = ch_;
-  }
-  if (ido < 2) return;
-  if (ido == 3) {
-    /* Fast path: inner loop executes exactly once with i=2, ic=ido-i=1 */
-    /* 3, not ido: MSVC would compute the offsets from ido at every step */
-    for (k = 0; k < l1ido; k += 3) {
-      radf4_bfly_ps(cc + 1 + k, l1ido, 2, wa1, wa2, wa3,
-                    ch + 1 + 4*k, ch + 4*k + 3, ch + 1 + 4*k + 6, ch + 4*k + 9);
-    }
-    return;
-  }
-  if (ido != 2) {
-    for (k = 0; k < l1ido; k += ido) {
-      for (i=2; i<ido; i += 2) {
-        int ic = ido - i;
-        PF_PREFETCH(pf, ch + i - 1 + 4*k, 1);
-        PF_PREFETCH(pf, ch + i - 1 + 4*k + 2*ido, 1);
-        PF_PREFETCH(pf, ch + ic - 1 + 4*k + 1*ido, -1);
-        PF_PREFETCH(pf, ch + ic - 1 + 4*k + 3*ido, -1);
-        radf4_bfly_ps(cc + 1 + k + i - 2, l1ido, i, wa1, wa2, wa3, ch + i - 1 + 4*k,
-                      ch + ic - 1 + 4*k + 1*ido, ch + i - 1 + 4*k + 2*ido, ch + ic - 1 + 4*k + 3*ido);
-      }
-    }
-    if (ido % 2 == 1) return;
-  }
-  for (k=0; k<l1ido; k += ido) {
-    RADF4_LAST(cc[ido-1 + k + l1ido], cc[ido-1 + k + 3*l1ido], cc[ido-1 + k], cc[ido-1 + k + 2*l1ido],
-               ch[ido-1 + 4*k], ch[4*k + 1*ido], ch[ido-1 + 4*k + 2*ido], ch[4*k + 3*ido]);
-  }
-}
 
-REAL4_WRAPPER(radf4_ps, radf4_loop_ps, 0)
+private:
+  /* callf() or callb(). Their branches end in one place (else, no early
+     returns): with returns gcc makes some of its callers about 40
+     instructions longer. */
+  template <bool Forward>
+  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar *wa1, const Scalar *wa2, const Scalar *wa3) {
+#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
+    if ((pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+      call_pf<Forward, PF_ROWS>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+    } else {
+      call_ln<Forward>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+    }
+#else
+    call_ln<Forward>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+#endif
+  }
+  /* with whole-line stores if pf has PF_LINES and the layout stores whole
+     lines */
+  template <bool Forward>
+  static ALWAYS_INLINE(void) call_ln(int pf, int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                     const Scalar *wa1, const Scalar *wa2, const Scalar *wa3) {
+    if constexpr (L::whole_lines) {
+      if (pf & PF_LINES) call_pf<Forward, PF_LINES>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+      else call_pf<Forward, 0>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+    } else {
+      call_pf<Forward, 0>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+    }
+  }
+  /* the kernel <Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
+     else <Base> */
+  template <bool Forward, int Base>
+  static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
+                                     const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                     const Scalar *wa1, const Scalar *wa2, const Scalar *wa3) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) run<Forward, Base | PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3);
+      else run<Forward, Base>(ido, l1, cc, ch, wa1, wa2, wa3);
+    } else {
+      run<Forward, Base>(ido, l1, cc, ch, wa1, wa2, wa3);
+    }
+  }
+  /* radf4<F> or radb4<F> */
+  template <bool Forward, int F>
+  static ALWAYS_INLINE(void) run(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                 const Scalar *wa1, const Scalar *wa2, const Scalar *wa3) {
+    if constexpr (Forward) radf4<F>(ido, l1, cc, ch, wa1, wa2, wa3);
+    else radb4<F>(ido, l1, cc, ch, wa1, wa2, wa3);
+  }
+};
+/* the kernels, instantiated here as those of Cplx3 */
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<0>;
 #if PF_ON
-REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL>;
 #endif
 #if LN_ON
-REAL4_WRAPPER(radf4_ln_ps, radf4_loop_ps, PF_LINES)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_LINES>;
 #endif
 #if PF_ON && LN_ON
-REAL4_WRAPPER(radf4_pfln_ps, radf4_loop_ps, PF_ALL | PF_LINES)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL | PF_LINES>;
 #endif
 #if PF_WIDE && PFFFT_WIDE_REAL_ROWS
-/* the row kernels (PF_ROWS), with and without the prefetches */
-REAL4_WRAPPER(radf4_rw_ps, radf4_loop_ps, PF_ROWS)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ROWS>;
 #  if PF_ON
-REAL4_WRAPPER(radf4_pfrw_ps, radf4_loop_ps, PF_ALL | PF_ROWS)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL | PF_ROWS>;
 #  endif
 #endif
-
-
-static ALWAYS_INLINE(void) radb4_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                   const float * RESTRICT wa1, const float * RESTRICT wa2, const float *RESTRICT wa3,
-                                   const int pf)
-{
-  static const float minus_sqrt2 = (float)-M_SQRT2;     /* -2*sin(pi/4) = -sqrt(2) */
-  static const float two = 2.f;
-  int i, k, l1ido = l1*ido;
-  v4sf ti1, ti2, tr1, tr2, tr3, tr4;
-#if PF_WIDE
-  if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
-    radb4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf);
-    return;
-  }
-#endif
-  if (ido % 2 == 0 && (pf & PF_LINES)) {
-    if (sizeof(v4sf) == 16 && ido % 4 == 0) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
-    else if (sizeof(v4sf) == 32) radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
-    else radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
-    return;
-  }
-  if (RADIX4_ROWS(ido, l1)) {
-    radb4_rows_ps(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
-    return;
-  }
-  {
-    const v4sf *RESTRICT cc_ = cc, * RESTRICT ch_end = ch + l1ido;
-    v4sf *ch_ = ch;
-    while (ch < ch_end) {
-      RADB4_FIRST(cc[0], cc[4*ido-1], cc[2*ido], cc[2*ido-1],
-                  ch[0*l1ido], ch[1*l1ido], ch[2*l1ido], ch[3*l1ido]);
-      cc += 4*ido; ch += ido;
-    }
-    cc = cc_; ch = ch_;
-  }
-  if (ido < 2) return;
-  if (ido == 3) {
-    /* Fast path: inner loop executes exactly once with i=2, ic=ido-i=1 */
-    /* 3, not ido: MSVC would compute the offsets from ido at every step */
-    for (k = 0; k < l1ido; k += 3) {
-      radb4_bfly_ps(cc - 1 + 4*k, 3, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
-    }
-    return;
-  }
-  if (ido != 2) {
-    for (k = 0; k < l1ido; k += ido) {
-      const v4sf * RESTRICT pc = (v4sf*)(cc - 1 + 4*k);
-      v4sf * RESTRICT ph = (v4sf*)(ch + k + 1);
-      for (i = 2; i < ido; i += 2, ph += 2) {
-        PF_PREFETCH(pf, ph, 1);
-        PF_PREFETCH(pf, ph + l1ido, 1);
-        PF_PREFETCH(pf, ph + 2*l1ido, 1);
-        PF_PREFETCH(pf, ph + 3*l1ido, 1);
-        radb4_bfly_ps(pc, ido, i, wa1, wa2, wa3, ph, l1ido);
-      }
-    }
-    if (ido % 2 == 1) return;
-  }
-  for (k=0; k < l1ido; k+=ido) {
-    int i0 = 4*k + ido;
-    RADB4_LAST(cc[i0+0], cc[i0 + 2*ido+0], cc[i0-1], cc[i0 + 2*ido-1],
-               ch[ido-1 + k + 0*l1ido], ch[ido-1 + k + 1*l1ido], ch[ido-1 + k + 2*l1ido], ch[ido-1 + k + 3*l1ido]);
-  }
-}
-
-REAL4_WRAPPER(radb4_ps, radb4_loop_ps, 0)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<0>;
 #if PF_ON
-REAL4_WRAPPER(radb4_pf_ps, radb4_loop_ps, PF_ALL)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL>;
 #endif
 #if LN_ON
-REAL4_WRAPPER(radb4_ln_ps, radb4_loop_ps, PF_LINES)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_LINES>;
 #endif
 #if PF_ON && LN_ON
-REAL4_WRAPPER(radb4_pfln_ps, radb4_loop_ps, PF_ALL | PF_LINES)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_LINES>;
 #endif
 #if PF_WIDE && PFFFT_WIDE_REAL_ROWS
-/* the row kernels (PF_ROWS), with and without the prefetches */
-REAL4_WRAPPER(radb4_rw_ps, radb4_loop_ps, PF_ROWS)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ROWS>;
 #  if PF_ON
-REAL4_WRAPPER(radb4_pfrw_ps, radb4_loop_ps, PF_ALL | PF_ROWS)
+template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_ROWS>;
 #  endif
 #endif
+} /* namespace */
+} /* extern "C++" */
 
 /* real radix 5: Real5 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
@@ -1851,7 +1915,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      RADF4_CALL(pf, ido, l1, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      Real4<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]);
     } break;
     case 3: {
       int ix2 = ido;
@@ -1888,7 +1952,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      RADB4_CALL(pf, ido, l1, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]));
+      Real4<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]);
     } break;
     case 3: {
       int ix2 = ido;
@@ -2521,7 +2585,7 @@ static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels
   }
 
 /* forward: the leaf blocks of the n elements of in into dst, through the
-   leaves' first pass, of radix r (8 or 4: Real8::radf8, radf4_ps of ido == 1) */
+   leaves' first pass, of radix r (8 or 4: Real8::radf8, Real4::radf4 of ido == 1) */
 static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int levels, int r,
                                                    const v4sf * RESTRICT in, v4sf * RESTRICT dst) {
   static const float minus_hsqt2 = (float)-M_SQRT1_2;
@@ -2564,7 +2628,7 @@ static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int l
 }
 
 /* backward: the n elements of out from the leaf blocks in src, through the
-   leaves' last pass, of radix r (8 or 4: Real8::radb8, radb4_ps of ido == 1) */
+   leaves' last pass, of radix r (8 or 4: Real8::radb8, Real4::radb4 of ido == 1) */
 static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int levels, int r,
                                                     const v4sf * RESTRICT src, v4sf * RESTRICT out) {
   static const float two = 2.f;

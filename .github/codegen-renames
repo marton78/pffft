@@ -44,6 +44,21 @@
 ^radb5_ps$=radb5<0>
 ^radb5_pf_ps$=radb5<1>
 
+# real radix 4: Real4<L>::radf4<F>, radb4<F>, F the flags as for complex
+# radix 4
+^radf4_ps$=radf4<0>
+^radf4_pf_ps$=radf4<1>
+^radf4_ln_ps$=radf4<4>
+^radf4_pfln_ps$=radf4<5>
+^radf4_rw_ps$=radf4<8>
+^radf4_pfrw_ps$=radf4<9>
+^radb4_ps$=radb4<0>
+^radb4_pf_ps$=radb4<1>
+^radb4_ln_ps$=radb4<4>
+^radb4_pfln_ps$=radb4<5>
+^radb4_rw_ps$=radb4<8>
+^radb4_pfrw_ps$=radb4<9>
+
 # real radix 8 and 6: forward Real8<L>::radf8, Real6<L>::radf6, without flags;
 # backward Real8<L>::radb8<F>, Real6<L>::radb6<F>, F the flags (PF_ALL = 1)
 ^radf8_ps$=radf8

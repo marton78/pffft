@@ -627,9 +627,11 @@ def overlap_of(sa, sb, a) -> str:
 # pass that became a template by its old name and its instance's
 # (.github/codegen-renames)
 KERNELS = ("transform_internal", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
-           "radf2_ps", "radf2<0>", "radf3_ps", "radf3<0>", "radf4_ps", "radf5_ps", "radf5<0>",
+           "radf2_ps", "radf2<0>", "radf3_ps", "radf3<0>", "radf4_ps", "radf4<0>",
+           "radf5_ps", "radf5<0>",
            "radf6_ps", "radf6", "radf8_ps", "radf8",
-           "radb2_ps", "radb2<0>", "radb3_ps", "radb3<0>", "radb4_ps", "radb5_ps", "radb5<0>",
+           "radb2_ps", "radb2<0>", "radb3_ps", "radb3<0>", "radb4_ps", "radb4<0>",
+           "radb5_ps", "radb5<0>",
            "radb6_ps", "radb6<0>", "radb8_ps", "radb8<0>",
            "passf2_ps", "passf2", "passf3_ps", "passf3<0>", "passf4_ps", "passf4<0>",
            "passf5_ps", "passf5", "passf6_ps", "passf8_ps",
