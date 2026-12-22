@@ -148,9 +148,8 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     prefetches cost 0.5-5%. All passes of a transform write the same
     number of vectors, so the transform picks the kernels once, with the
     prefetches or without, both from one loop that takes pf as a constant:
-    f_pf_ps or f_ps (PF_CALL), or of a pass that is a template of the layout
-    f<PF_ALL> or f<0> (its call(), callf() or callb()). Deciding in each
-    kernel instead cost up to 4% at small n.
+    f<PF_ALL> or f<0> (call(), callf() or callb() of the pass's template).
+    Deciding in each kernel instead cost up to 4% at small n.
   - Not in Cplx5, where they cost more than they gave (see there).
   - AMD Zen cores did not gain (up to 6% slower with gcc and 14% with MSVC
     at single lengths), so their prefetch thresholds are "never"
@@ -191,12 +190,9 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
       instruction. */
 #  define PF_PREFETCH(pf, p, dir) do { if ((pf) & PF_ALL) \
      _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } while (0)
-   /* call the kernel f##_pf_ps, with the prefetches, if pf has PF_ALL, else f##_ps */
-#  define PF_CALL(pf, f, args) do { if ((pf) & PF_ALL) f##_pf_ps args; else f##_ps args; } while (0)
 #  define PF_ON 1
 #else
 #  define PF_PREFETCH(pf, p, dir) ((void)(pf))
-#  define PF_CALL(pf, f, args) f##_ps args
 #  define PF_ON 0
 #endif
 /* single precision with two four-lane vectors per register, where the SIMD
@@ -362,10 +358,10 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 /* The [re | im] kernels (the last complex pass) run in the complex
    transforms whose arrays the setup's wide_ri_min_complex and
    wide_ri4_max_complex, wide_ri6_max_complex and wide_ri8_max_complex take
-   (PF_RI4, PF_RI6, PF_RI8; pffft_tuning.h has the defaults and why):
-   f##_ri_ps and the others of passf8 and passf6 (RI_CALL), the
-   passf4<PF_RI4 ...> kernels of Cplx4, and the [re | im] branch of
-   passb8_il_ps, passb6_il_ps and passb4_il_ps. */
+   (PF_RI4, PF_RI6, PF_RI8; pffft_tuning.h has the defaults and why): the
+   kernels of Cplx4, Cplx6 and Cplx8 whose flags have PF_RI4, PF_RI6 or
+   PF_RI8, and the [re | im] branch of passb8_il_ps, passb6_il_ps and
+   passb4_il_ps. */
 /* [re | im] kernels: the leg (x1 - x3) times i of a radix-4 butterfly as
    passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
@@ -378,40 +374,10 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
     v8sf t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
     y0 = YADD(t2_, t3_); y1 = YADD_FSIGN(t1_, t4_); y2 = YSUB(t2_, t3_); y3 = YSUB_FSIGN(t1_, t4_); \
   } while (0)
-/* store [re | im] as the two vectors re, im (YST_PLAIN), or interleaved as
-   INTERLEAVE2(re, im) makes them (YST_IL, with il_ = YIL_IDX); output j of
-   a pass with l1ido = 2*l1 */
-#  define YST_PLAIN(j, X) YSTORE(ch + (j)*l1ido, X)
+/* store [re | im] interleaved, as INTERLEAVE2(re, im) makes them, with
+   il_ = YIL_IDX */
 #  define YST_IL_AT(p, X) YSTORE(p, YIL(X, il_))
-#  define YST_IL(j, X) YST_IL_AT(ch + (j)*l1ido, X)
 #endif
-#if PF_WIDE
-/* the last pass of radix 8 or 6 (flag PF_RI8, PF_RI6): its [re | im] kernel
-   f##_ri_ps or f##_ri_pf_ps where pf has the flag, else as PF_CALL */
-#  define RI_CALL(pf, flag, f, args) do { if ((pf) & (flag)) PF_CALL(pf, f##_ri, args); \
-     else PF_CALL(pf, f, args); } while (0)
-#else
-#  define RI_CALL(pf, flag, f, args) PF_CALL(pf, f, args)
-#endif
-
-/* The wrappers that RI_CALL picks: one out-of-line function per kernel and
-   flag set, which calls the kernel's always-inline loop with the flags and
-   fsign as constants, e.g. CPLX_IDO2_WRAPPER(passf8_pf_ps, passf8_loop_ps, 1).
-   The wrapper's name is written out in full where the macro is used. The
-   other passes are templates of the layout instead (Cplx2 to Cplx5, Real2
-   to Real6, Real8). */
-/* radix 8 and 6, complex: only ido == 2, the twiddles are constants */
-#define CPLX_IDO2_WRAPPER(name, loop, flags)                                  \
-  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
-                                 float fsign) {                               \
-    assert(ido == 2);                                                         \
-    (void)ido;                                                                \
-    if (fsign < 0) {                                                          \
-      loop(l1, cc, ch, -1, flags);                                            \
-    } else {                                                                  \
-      loop(l1, cc, ch, +1, flags);                                            \
-    }                                                                         \
-  }
 
 /*
   Butterfly macros. Where two loops compute the same butterfly (a pass
@@ -511,13 +477,23 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    (pffft_priv_impl.hpp) */
 #include "pffft_priv_impl.hpp"
 
-/* ST of PASSF8_LOOP and PASSF6_LOOP: output j of a last pass (ido == 1) is
-   the vector re of real and the vector im of imaginary parts, stored as two
-   (PASS_ST_PLAIN), or interleaved, as the INTERLEAVE2 sweep after the
-   backward complex transform makes them (PASS_ST_IL, for cfftb_il_ps) */
-#define PASS_ST_PLAIN(j, re, im) ch[j*l1ido + 0] = re; ch[j*l1ido + 1] = im
-#define PASS_ST_IL(j, re, im) do {                                             \
-    v4sf re_ = re, im_ = im; INTERLEAVE2(re_, im_, ch[j*l1ido + 0], ch[j*l1ido + 1]); \
+/* Store output j of a last pass (ido == 1): the vector re of real and the
+   vector im of imaginary parts as two vectors, or, if the loop's template
+   argument Interleaved is true, interleaved, as the INTERLEAVE2 sweep after
+   the backward complex transform makes them (for cfftb_il_ps). YPASS_ST: the
+   same of an output [re | im] (PF_WIDE). Macros, so that re is stored before
+   im is computed: with a function, which gets both, the compilers make other
+   code of the loops. */
+#define PASS_ST(j, re, im) do {                                                \
+    if constexpr (Interleaved) {                                               \
+      const Vec re_ = re, im_ = im; INTERLEAVE2(re_, im_, ch[j*l1ido + 0], ch[j*l1ido + 1]); \
+    } else {                                                                   \
+      ch[j*l1ido + 0] = re; ch[j*l1ido + 1] = im;                              \
+    }                                                                          \
+  } while (0)
+#define YPASS_ST(j, X) do {                                                    \
+    if constexpr (Interleaved) YSTORE(ch + j*l1ido, YIL(X, YIL_IDX));          \
+    else YSTORE(ch + j*l1ido, X);                                              \
   } while (0)
 
 /*
@@ -532,168 +508,6 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
   and the twiddles are all 1, as in the ido == 2 branch of Cplx4. So
   this pass takes no twiddles, and the strides are constants.
 */
-#if SIMD_SZ == 8
-/* Eight lanes (whose backends have FMA): Steps 2 and 4 with the K8 products
-   fused into the additions of Step 4, as in DFT8_FWD below: one rounding
-   fewer per odd output, which keeps double precision as accurate as four
-   lanes at the powers of 4, where eight lanes take a radix-8 pass and four
-   lanes none. u1 and u3 are d1 and d3 before their K8. */
-#define PASSF8_TWIDDLE_                                                        \
-    v4sf u1r = VSUB_FSIGN(d1r, d1i), u1i = VADD_FSIGN(d1i, d1r);               \
-    v4sf u3r = VADD_FSIGN(d3r, d3i), u3i = VSUB_FSIGN(d3i, d3r);
-#define PASSF8_ODD_(ST) {                                                      \
-      const v4sf k_ = LD_PS1(K8);                                              \
-      v4sf t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);             \
-      v4sf t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);             \
-      v4sf er = VSUB(u1r, u3r), ei = VSUB(u1i, u3i);  /* t3 = K8*e */           \
-      v4sf ar = VADD(u1r, u3r), ai = VADD(u1i, u3i);  /* t4 = K8*(-ai, ar) */   \
-      (void)nK8;                                                               \
-      ST(1, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));                           \
-      ST(5, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));                           \
-      if (fsign < 0) {                                                         \
-        ST(3, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));                         \
-        ST(7, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));                         \
-      } else {                                                                 \
-        ST(3, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));                         \
-        ST(7, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));                         \
-      }                                                                        \
-    }
-#else
-#define PASSF8_TWIDDLE_ \
-    /* Step 2: twiddle diffs by W8^k */                                               \
-    /* d0 *= W8^0 = 1 (no-op) */                                                      \
-    /* d1 *= W8^1 = K8*(1 + fsign*j) */                                               \
-    { v4sf a = d1r, b = d1i;                                                          \
-      d1r = VMUL(LD_PS1(K8), VSUB_FSIGN(a, b));                                       \
-      d1i = VMUL(LD_PS1(K8), VADD_FSIGN(b, a)); }                                     \
-    /* d2 *= W8^2 = fsign*j: in Step 4 */                                             \
-    /* d3 *= W8^3 = K8*(-1 + fsign*j) */                                              \
-    { v4sf a = d3r, b = d3i;                                                          \
-      d3r = VMUL(LD_PS1(nK8), VADD_FSIGN(a, b));                                      \
-      d3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(b, a)); }
-#define PASSF8_ODD_(ST) \
-    /* Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7) */                             \
-    {                                                                                 \
-      /* d2 times fsign*j: d2r' = -fsign*d2i, d2i' = fsign*d2r */                     \
-      v4sf t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);                    \
-      v4sf t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);                    \
-      v4sf t4i = VSUB(d1r, d3r);  /* times fsign below */                             \
-      v4sf t4r = VSUB(d3i, d1i);                                                      \
-      v4sf t3r = VADD(d1r, d3r), t3i = VADD(d1i, d3i);                                \
-                                                                                      \
-      ST(1, VADD(t2r, t3r), VADD(t2i, t3i));                                          \
-      ST(3, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));                              \
-      ST(5, VSUB(t2r, t3r), VSUB(t2i, t3i));                                          \
-      ST(7, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));                              \
-    }
-#endif
-#define PASSF8_LOOP(ST)                                                               \
-  static const float K8 = (float)M_SQRT1_2;   /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */ \
-  const float nK8 = -K8;                                                              \
-  const int l1ido = 2*l1;                                                             \
-  int k;                                                                              \
-                                                                                      \
-  for (k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {                                 \
-    /* written out: MSVC does not unroll a loop of these */                           \
-    PF_PREFETCH(pf, ch, 1);                                                           \
-    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                                 \
-    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                                 \
-    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                                 \
-    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                                 \
-    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                                 \
-    PF_PREFETCH(pf, ch + 6*l1ido, 1);                                                 \
-    PF_PREFETCH(pf, ch + 7*l1ido, 1);                                                 \
-    /* Load 8 inputs: cc[2*leg + 0] = real, cc[2*leg + 1] = imag */                   \
-    v4sf x0r = cc[ 0], x0i = cc[ 1];                                                  \
-    v4sf x1r = cc[ 2], x1i = cc[ 3];                                                  \
-    v4sf x2r = cc[ 4], x2i = cc[ 5];                                                  \
-    v4sf x3r = cc[ 6], x3i = cc[ 7];                                                  \
-    v4sf x4r = cc[ 8], x4i = cc[ 9];                                                  \
-    v4sf x5r = cc[10], x5i = cc[11];                                                  \
-    v4sf x6r = cc[12], x6i = cc[13];                                                  \
-    v4sf x7r = cc[14], x7i = cc[15];                                                  \
-                                                                                      \
-    /* Step 1: sums and diffs at stride 4 */                                          \
-    v4sf s0r = VADD(x0r, x4r), s0i = VADD(x0i, x4i);                                  \
-    v4sf s1r = VADD(x1r, x5r), s1i = VADD(x1i, x5i);                                  \
-    v4sf s2r = VADD(x2r, x6r), s2i = VADD(x2i, x6i);                                  \
-    v4sf s3r = VADD(x3r, x7r), s3i = VADD(x3i, x7i);                                  \
-    v4sf d0r = VSUB(x0r, x4r), d0i = VSUB(x0i, x4i);                                  \
-    v4sf d1r = VSUB(x1r, x5r), d1i = VSUB(x1i, x5i);                                  \
-    v4sf d2r = VSUB(x2r, x6r), d2i = VSUB(x2i, x6i);                                  \
-    v4sf d3r = VSUB(x3r, x7r), d3i = VSUB(x3i, x7i);                                  \
-                                                                                      \
-    PASSF8_TWIDDLE_                                                                   \
-                                                                                      \
-    /* Step 3: DFT-4 on sums -> even outputs (0,2,4,6) */                             \
-    {                                                                                 \
-      v4sf t1r = VSUB(s0r, s2r), t1i = VSUB(s0i, s2i);                                \
-      v4sf t2r = VADD(s0r, s2r), t2i = VADD(s0i, s2i);                                \
-      v4sf t4i = VSUB(s1r, s3r);  /* times fsign below */                             \
-      v4sf t4r = VSUB(s3i, s1i);                                                      \
-      v4sf t3r = VADD(s1r, s3r), t3i = VADD(s1i, s3i);                                \
-                                                                                      \
-      ST(0, VADD(t2r, t3r), VADD(t2i, t3i));                                          \
-      ST(2, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));                              \
-      ST(4, VSUB(t2r, t3r), VSUB(t2i, t3i));                                          \
-      ST(6, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));                              \
-    }                                                                                 \
-                                                                                      \
-    PASSF8_ODD_(ST)                                                                   \
-  }
-
-#if PF_WIDE
-/* PASSF8_LOOP on [re | im] (see PF_WIDE): each element in one register, the
-   same operations per element. A pair of results with opposite signs, such
-   as K8*(a + b) and K8*(b - a), takes one half of the sum and one of the
-   difference of the element and its halves swapped (YLOHI). */
-#define YPASSF8_LOOP(ST, PFW)                                                  \
-  static const float K8 = (float)M_SQRT1_2;                                    \
-  const v8sf yK8 = YSPLAT(K8), ynK8 = YSPLAT(-K8);                             \
-  const int l1ido = 2*l1;                                                      \
-  int k;                                                                       \
-  for (k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {                          \
-    v8sf x0, x1, x2, x3, x4, x5, x6, x7, s0, s1, s2, s3, d0, d1, d2, d3;       \
-    PF_PREFETCH(pf, ch, 1);                                                    \
-    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 6*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 7*l1ido, 1);                                          \
-    PFW(ch, l1ido)                                                             \
-    x0 = YLOAD(cc); x1 = YLOAD(cc + 2); x2 = YLOAD(cc + 4); x3 = YLOAD(cc + 6); \
-    x4 = YLOAD(cc + 8); x5 = YLOAD(cc + 10); x6 = YLOAD(cc + 12); x7 = YLOAD(cc + 14); \
-    s0 = YADD(x0, x4); s1 = YADD(x1, x5); s2 = YADD(x2, x6); s3 = YADD(x3, x7); \
-    d0 = YSUB(x0, x4); d1 = YSUB(x1, x5); d2 = YSUB(x2, x6); d3 = YSUB(x3, x7); \
-    { /* d1 = [a | b] times W8^1: K8*[a + b | b - a] (fsign -1), K8*[a - b | b + a] */ \
-      v8sf w = YSWAP(d1), p = YADD(d1, w), q = YSUB(d1, w);                    \
-      d1 = YMUL(yK8, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p)); }                 \
-    { /* d3 times W8^3: -K8*[a - b | b + a] (fsign -1), -K8*[a + b | b - a] */ \
-      v8sf w = YSWAP(d3), p = YADD(d3, w), q = YSUB(d3, w);                    \
-      d3 = YMUL(ynK8, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q)); }                \
-    { /* DFT-4 of the sums -> outputs 0, 2, 4, 6 */                            \
-      v8sf t1 = YSUB(s0, s2), t2 = YADD(s0, s2), t3 = YADD(s1, s3), t4 = YMULI4(s1, s3); \
-      ST(0, YADD(t2, t3));                                                     \
-      ST(2, YADD_FSIGN(t1, t4));                                               \
-      ST(4, YSUB(t2, t3));                                                     \
-      ST(6, YSUB_FSIGN(t1, t4));                                               \
-    }                                                                          \
-    { /* DFT-4 of the differences -> 1, 3, 5, 7; d2 times fsign*i:             \
-         d0 + w = [d0r + d2i | d0i + d2r], d0 - w = [d0r - d2i | d0i - d2r] */ \
-      v8sf w = YSWAP(d2), p = YADD(d0, w), q = YSUB(d0, w);                    \
-      v8sf t1 = fsign < 0 ? YLOHI(q, p) : YLOHI(p, q);                         \
-      v8sf t2 = fsign < 0 ? YLOHI(p, q) : YLOHI(q, p);                         \
-      v8sf t3 = YADD(d1, d3), t4 = YMULI4(d1, d3);                             \
-      ST(1, YADD(t2, t3));                                                     \
-      ST(3, YADD_FSIGN(t1, t4));                                               \
-      ST(5, YSUB(t2, t3));                                                     \
-      ST(7, YSUB_FSIGN(t1, t4));                                               \
-    }                                                                          \
-  }
-#endif
-
 #if PF_WIDE
 /* The radix-8 [re | im] loop writes 8 output streams l1ido vectors apart.
    Where that is a multiple of the size of one way of the L1 data cache
@@ -708,66 +522,256 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    8573C) gained 1 to 8% at both. Storing each output as two 128-bit halves
    won it back on the 9V74, but cost 2 to 3 points at the other lengths and
    1 to 2 points on the 9V45 at these. So at these strides the loop
-   prefetches each output line for writing one line ahead (YPFW_LINES): against
-   the four-lane loop the 9V74 then -1.5 to +0.4% (gcc, clang, clang-cl),
+   prefetches each output line for writing one line ahead: against the
+   four-lane loop the 9V74 then -1.5 to +0.4% (gcc, clang, clang-cl),
    the 7763 +0.5 to +1.6%, the 9V45 and 6975P-C as without, the 8573C up to
    2 points more. PFFFT_DISABLE_PREFETCH leaves these prefetches out too; a
    build that targets Zen keeps them (PF_NO_PREFETCH is about the output
    prefetches of the other passes, and Zen 4 is where these pay). A backend
    that does not define YPREFETCHW runs the loop without them, as one
    loop. */
-#  define YPFW_NONE(ch, l1ido)
 #  if defined(YPREFETCHW) && !defined(PFFFT_DISABLE_PREFETCH)
 #    define Y_RI8_ALIASED(l1ido) ((size_t)(l1ido)*sizeof(v4sf) % Y_L1_WAY_BYTES == 0)
-#    define YPFW_LINES(ch, l1ido)                                                \
-      YPREFETCHW(ch + 4); YPREFETCHW(ch + 1*l1ido + 4);                          \
-      YPREFETCHW(ch + 2*l1ido + 4); YPREFETCHW(ch + 3*l1ido + 4);                \
-      YPREFETCHW(ch + 4*l1ido + 4); YPREFETCHW(ch + 5*l1ido + 4);                \
-      YPREFETCHW(ch + 6*l1ido + 4); YPREFETCHW(ch + 7*l1ido + 4);
-#    define YPASSF8_RI(ST)                                                       \
-      if (Y_RI8_ALIASED(2*l1)) {                                                 \
-        YPASSF8_LOOP(ST, YPFW_LINES)                                             \
-      } else {                                                                   \
-        YPASSF8_LOOP(ST, YPFW_NONE)                                              \
-      }
-#  else
-#    define YPASSF8_RI(ST) YPASSF8_LOOP(ST, YPFW_NONE)
 #  endif
 #endif
+/* the prefetches of the 8 output streams; written out: MSVC does not unroll
+   a loop of these. A macro: with a function, Clang makes other code of the
+   loops */
+#define PF_PREFETCH8 do {                                                      \
+    PF_PREFETCH(pf, ch, 1);                                                    \
+    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 6*l1ido, 1);                                          \
+    PF_PREFETCH(pf, ch + 7*l1ido, 1);                                          \
+  } while (0)
+extern "C++" {
+namespace {
+/*
+  The complex radix-8 pass (above), a template of the layout L, as Cplx3:
+  body is its loop, passf8<F> the out-of-line kernels with the flags F, and
+  call() picks one. fsign goes to body as a constant: VADD_FSIGN and
+  VSUB_FSIGN are then one VADD or VSUB, and each multiply by W8^1 or W8^3
+  takes 2 vector multiplies instead of 4. body<true> stores the outputs
+  interleaved (PASS_ST), for passb8_il_ps.
+*/
+template <class L> struct Cplx8 {
+  using Vec = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernels passf8<F> */
+  using Kernel = void(int ido, int l1, const Vec *cc, Vec *ch, Scalar fsign);
 
-static ALWAYS_INLINE(void) passf8_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
-                                          const int pf) {
+  template <bool Interleaved>
+  static ALWAYS_INLINE(void) body(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch, const Scalar fsign,
+                                  const int pf) {
+    const int l1ido = 2*l1;
 #if PF_WIDE
-  if (pf & PF_RI8) {
-    YPASSF8_RI(YST_PLAIN)
-    return;
+    if (pf & PF_RI8) {
+      /* here, not in a function of their own, where GCC makes other code of
+         the loops */
+#  ifdef Y_RI8_ALIASED
+      if (Y_RI8_ALIASED(l1ido)) {
+        for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
+          PF_PREFETCH8;
+          YPREFETCHW(ch + 4);
+          YPREFETCHW(ch + 1*l1ido + 4);
+          YPREFETCHW(ch + 2*l1ido + 4);
+          YPREFETCHW(ch + 3*l1ido + 4);
+          YPREFETCHW(ch + 4*l1ido + 4);
+          YPREFETCHW(ch + 5*l1ido + 4);
+          YPREFETCHW(ch + 6*l1ido + 4);
+          YPREFETCHW(ch + 7*l1ido + 4);
+          bfly_ri<Interleaved>(cc, ch, l1ido, fsign);
+        }
+        return;
+      }
+#  endif
+      for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
+        PF_PREFETCH8;
+        bfly_ri<Interleaved>(cc, ch, l1ido, fsign);
+      }
+      return;
+    }
+#endif
+    static const Scalar K8 = (Scalar)M_SQRT1_2;   /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */
+    [[maybe_unused]] const Scalar nK8 = -K8;
+    for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
+      PF_PREFETCH8;
+      /* Load 8 inputs: cc[2*leg + 0] = real, cc[2*leg + 1] = imag */
+      const Vec x0r = cc[ 0], x0i = cc[ 1];
+      const Vec x1r = cc[ 2], x1i = cc[ 3];
+      const Vec x2r = cc[ 4], x2i = cc[ 5];
+      const Vec x3r = cc[ 6], x3i = cc[ 7];
+      const Vec x4r = cc[ 8], x4i = cc[ 9];
+      const Vec x5r = cc[10], x5i = cc[11];
+      const Vec x6r = cc[12], x6i = cc[13];
+      const Vec x7r = cc[14], x7i = cc[15];
+
+      /* Step 1: sums and diffs at stride 4 */
+      const Vec s0r = VADD(x0r, x4r), s0i = VADD(x0i, x4i);
+      const Vec s1r = VADD(x1r, x5r), s1i = VADD(x1i, x5i);
+      const Vec s2r = VADD(x2r, x6r), s2i = VADD(x2i, x6i);
+      const Vec s3r = VADD(x3r, x7r), s3i = VADD(x3i, x7i);
+      const Vec d0r = VSUB(x0r, x4r), d0i = VSUB(x0i, x4i);
+      const Vec d1r = VSUB(x1r, x5r), d1i = VSUB(x1i, x5i);
+      const Vec d2r = VSUB(x2r, x6r), d2i = VSUB(x2i, x6i);
+      const Vec d3r = VSUB(x3r, x7r), d3i = VSUB(x3i, x7i);
+
+      /* Step 2: twiddle diffs by W8^k */
+      /* d0 *= W8^0 = 1 (no-op) */
+      /* d1 *= W8^1 = K8*(1 + fsign*j) */
+      /* d2 *= W8^2 = fsign*j: in Step 4 */
+      /* d3 *= W8^3 = K8*(-1 + fsign*j) */
+#if SIMD_SZ == 8
+      /* Eight lanes (whose backends have FMA): the K8 products fused into
+         the additions of Step 4, as in DFT8_FWD: one rounding fewer per
+         odd output, which keeps double precision as accurate as four lanes
+         at the powers of 4, where eight lanes take a radix-8 pass and four
+         lanes none. u1 and u3 are d1 and d3 before their K8. */
+      const Vec u1r = VSUB_FSIGN(d1r, d1i), u1i = VADD_FSIGN(d1i, d1r);
+      const Vec u3r = VADD_FSIGN(d3r, d3i), u3i = VSUB_FSIGN(d3i, d3r);
+#else
+      const Vec e1r = VMUL(LD_PS1(K8), VSUB_FSIGN(d1r, d1i));
+      const Vec e1i = VMUL(LD_PS1(K8), VADD_FSIGN(d1i, d1r));
+      const Vec e3r = VMUL(LD_PS1(nK8), VADD_FSIGN(d3r, d3i));
+      const Vec e3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(d3i, d3r));
+#endif
+
+      /* Step 3: DFT-4 on sums -> even outputs (0,2,4,6) */
+      {
+        const Vec t1r = VSUB(s0r, s2r), t1i = VSUB(s0i, s2i);
+        const Vec t2r = VADD(s0r, s2r), t2i = VADD(s0i, s2i);
+        const Vec t4i = VSUB(s1r, s3r);  /* times fsign below */
+        const Vec t4r = VSUB(s3i, s1i);
+        const Vec t3r = VADD(s1r, s3r), t3i = VADD(s1i, s3i);
+
+        PASS_ST(0, VADD(t2r, t3r), VADD(t2i, t3i));
+        PASS_ST(2, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));
+        PASS_ST(4, VSUB(t2r, t3r), VSUB(t2i, t3i));
+        PASS_ST(6, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));
+      }
+
+      /* Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7) */
+      {
+        /* d2 times fsign*j: d2r' = -fsign*d2i, d2i' = fsign*d2r */
+        const Vec t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);
+        const Vec t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);
+#if SIMD_SZ == 8
+        const Vec k_ = LD_PS1(K8);
+        const Vec er = VSUB(u1r, u3r), ei = VSUB(u1i, u3i);  /* t3 = K8*e */
+        const Vec ar = VADD(u1r, u3r), ai = VADD(u1i, u3i);  /* t4 = K8*(-ai, ar) */
+        PASS_ST(1, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
+        PASS_ST(5, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));
+        if (fsign < 0) {
+          PASS_ST(3, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+          PASS_ST(7, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+        } else {
+          PASS_ST(3, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+          PASS_ST(7, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+        }
+#else
+        const Vec t4i = VSUB(e1r, e3r);  /* times fsign below */
+        const Vec t4r = VSUB(e3i, e1i);
+        const Vec t3r = VADD(e1r, e3r), t3i = VADD(e1i, e3i);
+
+        PASS_ST(1, VADD(t2r, t3r), VADD(t2i, t3i));
+        PASS_ST(3, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));
+        PASS_ST(5, VSUB(t2r, t3r), VSUB(t2i, t3i));
+        PASS_ST(7, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));
+#endif
+      }
+    }
+  }
+
+  template <int F>
+  static NEVER_INLINE(void) passf8([[maybe_unused]] int ido, int l1, const Vec * RESTRICT cc,
+                                   Vec * RESTRICT ch, Scalar fsign) {
+    assert(ido == 2);
+    if (fsign < 0) {
+      body<false>(l1, cc, ch, -1, F);
+    } else {
+      body<false>(l1, cc, ch, +1, F);
+    }
+  }
+
+  /* the [re | im] kernel if pf has PF_RI8 (PF_WIDE), else the four-lane
+     one; each with the prefetches if pf has PF_ALL, where they are built */
+  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  Scalar fsign) {
+#if PF_WIDE
+    if (pf & PF_RI8) call_pf<PF_RI8>(pf, ido, l1, cc, ch, fsign);
+    else call_pf<0>(pf, ido, l1, cc, ch, fsign);
+#else
+    call_pf<0>(pf, ido, l1, cc, ch, fsign);
+#endif
+  }
+
+private:
+#if PF_WIDE
+  /* one step of the [re | im] loops (see PF_WIDE): each element in one
+     register, the same operations per element. A pair of results with
+     opposite signs, such as K8*(a + b) and K8*(b - a), takes one half of
+     the sum and one of the difference of the element and its halves swapped
+     (YLOHI). */
+  template <bool Interleaved>
+  static ALWAYS_INLINE(void) bfly_ri(const Vec * RESTRICT cc, Vec * RESTRICT ch, int l1ido,
+                                     const Scalar fsign) {
+    static const Scalar K8 = (Scalar)M_SQRT1_2;
+    const v8sf yK8 = YSPLAT(K8), ynK8 = YSPLAT(-K8);
+    const v8sf x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4), x3 = YLOAD(cc + 6);
+    const v8sf x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10), x6 = YLOAD(cc + 12), x7 = YLOAD(cc + 14);
+    const v8sf s0 = YADD(x0, x4), s1 = YADD(x1, x5), s2 = YADD(x2, x6), s3 = YADD(x3, x7);
+    v8sf d0 = YSUB(x0, x4), d1 = YSUB(x1, x5), d2 = YSUB(x2, x6), d3 = YSUB(x3, x7);
+    { /* d1 = [a | b] times W8^1: K8*[a + b | b - a] (fsign -1), K8*[a - b | b + a] */
+      const v8sf w = YSWAP(d1), p = YADD(d1, w), q = YSUB(d1, w);
+      d1 = YMUL(yK8, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
+    }
+    { /* d3 times W8^3: -K8*[a - b | b + a] (fsign -1), -K8*[a + b | b - a] */
+      const v8sf w = YSWAP(d3), p = YADD(d3, w), q = YSUB(d3, w);
+      d3 = YMUL(ynK8, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
+    }
+    { /* DFT-4 of the sums -> outputs 0, 2, 4, 6 */
+      const v8sf t1 = YSUB(s0, s2), t2 = YADD(s0, s2), t3 = YADD(s1, s3), t4 = YMULI4(s1, s3);
+      YPASS_ST(0, YADD(t2, t3));
+      YPASS_ST(2, YADD_FSIGN(t1, t4));
+      YPASS_ST(4, YSUB(t2, t3));
+      YPASS_ST(6, YSUB_FSIGN(t1, t4));
+    }
+    { /* DFT-4 of the differences -> 1, 3, 5, 7; d2 times fsign*i:
+         d0 + w = [d0r + d2i | d0i + d2r], d0 - w = [d0r - d2i | d0i - d2r] */
+      const v8sf w = YSWAP(d2), p = YADD(d0, w), q = YSUB(d0, w);
+      const v8sf t1 = fsign < 0 ? YLOHI(q, p) : YLOHI(p, q);
+      const v8sf t2 = fsign < 0 ? YLOHI(p, q) : YLOHI(q, p);
+      const v8sf t3 = YADD(d1, d3), t4 = YMULI4(d1, d3);
+      YPASS_ST(1, YADD(t2, t3));
+      YPASS_ST(3, YADD_FSIGN(t1, t4));
+      YPASS_ST(5, YSUB(t2, t3));
+      YPASS_ST(7, YSUB_FSIGN(t1, t4));
+    }
   }
 #endif
-  PASSF8_LOOP(PASS_ST_PLAIN)
-}
 
-/*
-  fsign goes to passf8_loop_ps as a constant: VADD_FSIGN and VSUB_FSIGN
-  are then one VADD or VSUB, and each multiply by W8^1 or W8^3 takes 2
-  vector multiplies instead of 4.
-*/
-CPLX_IDO2_WRAPPER(passf8_ps, passf8_loop_ps, 0)
-#if PF_ON
-CPLX_IDO2_WRAPPER(passf8_pf_ps, passf8_loop_ps, 1)
-#endif
-#if PF_WIDE
-/* the [re | im] kernel (PF_RI8), with and without the prefetches */
-CPLX_IDO2_WRAPPER(passf8_ri_ps, passf8_loop_ps, PF_RI8)
-#  if PF_ON
-CPLX_IDO2_WRAPPER(passf8_ri_pf_ps, passf8_loop_ps, PF_ALL | PF_RI8)
-#  endif
-#endif
+  /* passf8<Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
+     else passf8<Base> */
+  template <int Base>
+  static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1, const Vec * RESTRICT cc,
+                                     Vec * RESTRICT ch, Scalar fsign) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) passf8<Base | PF_ALL>(ido, l1, cc, ch, fsign);
+      else passf8<Base>(ido, l1, cc, ch, fsign);
+    } else {
+      passf8<Base>(ido, l1, cc, ch, fsign);
+    }
+  }
+};
 
 /*
   passf6 and passb6 merged here, fsign = -1 for passf6, +1 for passb6
 
   cffti1_ps puts a factor 6 only last, in place of the lone 2 and a 3, so
-  as for passf8_ps the ido passed here is 2: each leg is one complex
+  as for passf8 the ido passed here is 2: each leg is one complex
   vector, and no twiddles. As 2 and 3 are coprime, the 6-point DFT needs
   no twiddles inside either (Good-Thomas): with the input index
   n = 3*n1 + 2*n2 mod 6 and the output index m = m1 mod 2, m = m2 mod 3,
@@ -775,131 +779,198 @@ CPLX_IDO2_WRAPPER(passf8_ri_pf_ps, passf8_loop_ps, PF_ALL | PF_RI8)
   (x2, x5), (x4, x1) (n1 = 0, 1 for n2 = 0, 1, 2), then a DFT-3 of the
   sums (m1 = 0) gives y0, y4, y2 and one of the differences (m1 = 1)
   y3, y1, y5 (m2 = 0, 1, 2). That is 32 vector adds, 4 multiply-adds and
-  4 multiplies per k, for 6 legs; passf8_ps takes 52 adds and 4
+  4 multiplies per k, for 6 legs; passf8 takes 52 adds and 4
   multiplies for its 8.
+
+  A template of the layout L, as Cplx8.
 */
-#define PASSF6_LOOP(ST)                                                                   \
-  static const float taur = (float)-0.5;                    /* cos(2*pi/3) */             \
-  static const float taui = (float)0.86602540378443864676;  /* sin(2*pi/3) = sqrt(3)/2 */ \
-  const int l1ido = 2*l1;                                                                 \
-  int k;                                                                                  \
-                                                                                          \
-  for (k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {                                     \
-    PF_PREFETCH(pf, ch, 1);                                                               \
-    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                                     \
-    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                                     \
-    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                                     \
-    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                                     \
-    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                                     \
-    /* Load 6 inputs: cc[2*leg + 0] = real, cc[2*leg + 1] = imag */                       \
-    v4sf x0r = cc[ 0], x0i = cc[ 1];                                                      \
-    v4sf x1r = cc[ 2], x1i = cc[ 3];                                                      \
-    v4sf x2r = cc[ 4], x2i = cc[ 5];                                                      \
-    v4sf x3r = cc[ 6], x3i = cc[ 7];                                                      \
-    v4sf x4r = cc[ 8], x4i = cc[ 9];                                                      \
-    v4sf x5r = cc[10], x5i = cc[11];                                                      \
-                                                                                          \
-    /* DFT-2 of (x0, x3), (x2, x5), (x4, x1) */                                           \
-    v4sf s0r = VADD(x0r, x3r), s0i = VADD(x0i, x3i);                                      \
-    v4sf s1r = VADD(x2r, x5r), s1i = VADD(x2i, x5i);                                      \
-    v4sf s2r = VADD(x4r, x1r), s2i = VADD(x4i, x1i);                                      \
-    v4sf d0r = VSUB(x0r, x3r), d0i = VSUB(x0i, x3i);                                      \
-    v4sf d1r = VSUB(x2r, x5r), d1i = VSUB(x2i, x5i);                                      \
-    v4sf d2r = VSUB(x4r, x1r), d2i = VSUB(x4i, x1i);                                      \
-                                                                                          \
-    /* DFT-3 of the sums -> y0, y4, y2. With c = s0 + taur*(s1 + s2) and                  \
-       u = taui*(s1 - s2): Y1 = c + fsign*j*u, Y2 = c - fsign*j*u */                      \
-    {                                                                                     \
-      v4sf tr = VADD(s1r, s2r), ti = VADD(s1i, s2i);                                      \
-      v4sf cr = SVMADD(taur, tr, s0r), ci = SVMADD(taur, ti, s0i);                        \
-      v4sf ur = SVMUL(taui, VSUB(s1r, s2r)), ui = SVMUL(taui, VSUB(s1i, s2i));            \
-      ST(0, VADD(s0r, tr), VADD(s0i, ti));                                                \
-      ST(4, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));                                      \
-      ST(2, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));                                      \
-    }                                                                                     \
-                                                                                          \
-    /* DFT-3 of the differences -> y3, y1, y5 */                                          \
-    {                                                                                     \
-      v4sf tr = VADD(d1r, d2r), ti = VADD(d1i, d2i);                                      \
-      v4sf cr = SVMADD(taur, tr, d0r), ci = SVMADD(taur, ti, d0i);                        \
-      v4sf ur = SVMUL(taui, VSUB(d1r, d2r)), ui = SVMUL(taui, VSUB(d1i, d2i));            \
-      ST(3, VADD(d0r, tr), VADD(d0i, ti));                                                \
-      ST(1, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));                                      \
-      ST(5, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));                                      \
-    }                                                                                     \
+template <class L> struct Cplx6 {
+  using Vec = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernels passf6<F> */
+  using Kernel = void(int ido, int l1, const Vec *cc, Vec *ch, Scalar fsign);
+
+  template <bool Interleaved>
+  static ALWAYS_INLINE(void) body(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch, const Scalar fsign,
+                                  const int pf) {
+#if PF_WIDE
+    if (pf & PF_RI6) {
+      body_ri<Interleaved>(l1, cc, ch, fsign, pf);
+      return;
+    }
+#endif
+    static const Scalar taur = (Scalar)-0.5;                    /* cos(2*pi/3) */
+    static const Scalar taui = (Scalar)0.86602540378443864676;  /* sin(2*pi/3) = sqrt(3)/2 */
+    const int l1ido = 2*l1;
+    for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1*l1ido, 1);
+      PF_PREFETCH(pf, ch + 2*l1ido, 1);
+      PF_PREFETCH(pf, ch + 3*l1ido, 1);
+      PF_PREFETCH(pf, ch + 4*l1ido, 1);
+      PF_PREFETCH(pf, ch + 5*l1ido, 1);
+      /* Load 6 inputs: cc[2*leg + 0] = real, cc[2*leg + 1] = imag */
+      const Vec x0r = cc[ 0], x0i = cc[ 1];
+      const Vec x1r = cc[ 2], x1i = cc[ 3];
+      const Vec x2r = cc[ 4], x2i = cc[ 5];
+      const Vec x3r = cc[ 6], x3i = cc[ 7];
+      const Vec x4r = cc[ 8], x4i = cc[ 9];
+      const Vec x5r = cc[10], x5i = cc[11];
+
+      /* DFT-2 of (x0, x3), (x2, x5), (x4, x1) */
+      const Vec s0r = VADD(x0r, x3r), s0i = VADD(x0i, x3i);
+      const Vec s1r = VADD(x2r, x5r), s1i = VADD(x2i, x5i);
+      const Vec s2r = VADD(x4r, x1r), s2i = VADD(x4i, x1i);
+      const Vec d0r = VSUB(x0r, x3r), d0i = VSUB(x0i, x3i);
+      const Vec d1r = VSUB(x2r, x5r), d1i = VSUB(x2i, x5i);
+      const Vec d2r = VSUB(x4r, x1r), d2i = VSUB(x4i, x1i);
+
+      /* DFT-3 of the sums -> y0, y4, y2. With c = s0 + taur*(s1 + s2) and
+         u = taui*(s1 - s2): Y1 = c + fsign*j*u, Y2 = c - fsign*j*u */
+      {
+        const Vec tr = VADD(s1r, s2r), ti = VADD(s1i, s2i);
+        const Vec cr = SVMADD(taur, tr, s0r), ci = SVMADD(taur, ti, s0i);
+        const Vec ur = SVMUL(taui, VSUB(s1r, s2r)), ui = SVMUL(taui, VSUB(s1i, s2i));
+        PASS_ST(0, VADD(s0r, tr), VADD(s0i, ti));
+        PASS_ST(4, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));
+        PASS_ST(2, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));
+      }
+
+      /* DFT-3 of the differences -> y3, y1, y5 */
+      {
+        const Vec tr = VADD(d1r, d2r), ti = VADD(d1i, d2i);
+        const Vec cr = SVMADD(taur, tr, d0r), ci = SVMADD(taur, ti, d0i);
+        const Vec ur = SVMUL(taui, VSUB(d1r, d2r)), ui = SVMUL(taui, VSUB(d1i, d2i));
+        PASS_ST(3, VADD(d0r, tr), VADD(d0i, ti));
+        PASS_ST(1, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));
+        PASS_ST(5, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));
+      }
+    }
   }
 
+  template <int F>
+  static NEVER_INLINE(void) passf6([[maybe_unused]] int ido, int l1, const Vec * RESTRICT cc,
+                                   Vec * RESTRICT ch, Scalar fsign) {
+    assert(ido == 2);
+    if (fsign < 0) {
+      body<false>(l1, cc, ch, -1, F);
+    } else {
+      body<false>(l1, cc, ch, +1, F);
+    }
+  }
+
+  /* as Cplx8::call(), with PF_RI6 */
+  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  Scalar fsign) {
 #if PF_WIDE
-/* PASSF6_LOOP on [re | im], as YPASSF8_LOOP: of a DFT-3, with c and u as
-   there and w = u with its halves swapped, c + w = [cr + ui | ci + ur] and
-   c - w = [cr - ui | ci - ur] give Y1 and Y2 */
-#define YPASSF6_LOOP(ST)                                                       \
-  static const float taur = (float)-0.5;                                       \
-  static const float taui = (float)0.86602540378443864676;                     \
-  const v8sf ytaur = YSPLAT(taur), ytaui = YSPLAT(taui);                       \
-  const int l1ido = 2*l1;                                                      \
-  int k;                                                                       \
-  for (k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {                          \
-    v8sf x0, x1, x2, x3, x4, x5, s0, s1, s2, d0, d1, d2;                       \
-    PF_PREFETCH(pf, ch, 1);                                                    \
-    PF_PREFETCH(pf, ch + 1*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 2*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 3*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 4*l1ido, 1);                                          \
-    PF_PREFETCH(pf, ch + 5*l1ido, 1);                                          \
-    x0 = YLOAD(cc); x1 = YLOAD(cc + 2); x2 = YLOAD(cc + 4);                    \
-    x3 = YLOAD(cc + 6); x4 = YLOAD(cc + 8); x5 = YLOAD(cc + 10);               \
-    s0 = YADD(x0, x3); s1 = YADD(x2, x5); s2 = YADD(x4, x1);                   \
-    d0 = YSUB(x0, x3); d1 = YSUB(x2, x5); d2 = YSUB(x4, x1);                   \
-    { /* DFT-3 of the sums -> 0, 4, 2 */                                       \
-      v8sf t = YADD(s1, s2), c = YFMADD(ytaur, t, s0), u = YMUL(ytaui, YSUB(s1, s2)); \
-      v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);                       \
-      ST(0, YADD(s0, t));                                                      \
-      ST(4, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));                            \
-      ST(2, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));                            \
-    }                                                                          \
-    { /* DFT-3 of the differences -> 3, 1, 5 */                                \
-      v8sf t = YADD(d1, d2), c = YFMADD(ytaur, t, d0), u = YMUL(ytaui, YSUB(d1, d2)); \
-      v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);                       \
-      ST(3, YADD(d0, t));                                                      \
-      ST(1, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));                            \
-      ST(5, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));                            \
-    }                                                                          \
+    if (pf & PF_RI6) call_pf<PF_RI6>(pf, ido, l1, cc, ch, fsign);
+    else call_pf<0>(pf, ido, l1, cc, ch, fsign);
+#else
+    call_pf<0>(pf, ido, l1, cc, ch, fsign);
+#endif
+  }
+
+private:
+#if PF_WIDE
+  /* body on [re | im], as Cplx8::bfly_ri: of a DFT-3, with c and u as in
+     body and w = u with its halves swapped, c + w = [cr + ui | ci + ur] and
+     c - w = [cr - ui | ci - ur] give Y1 and Y2 */
+  template <bool Interleaved>
+  static ALWAYS_INLINE(void) body_ri(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                     const Scalar fsign, const int pf) {
+    static const Scalar taur = (Scalar)-0.5;
+    static const Scalar taui = (Scalar)0.86602540378443864676;
+    const v8sf ytaur = YSPLAT(taur), ytaui = YSPLAT(taui);
+    const int l1ido = 2*l1;
+    for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1*l1ido, 1);
+      PF_PREFETCH(pf, ch + 2*l1ido, 1);
+      PF_PREFETCH(pf, ch + 3*l1ido, 1);
+      PF_PREFETCH(pf, ch + 4*l1ido, 1);
+      PF_PREFETCH(pf, ch + 5*l1ido, 1);
+      const v8sf x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4);
+      const v8sf x3 = YLOAD(cc + 6), x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10);
+      const v8sf s0 = YADD(x0, x3), s1 = YADD(x2, x5), s2 = YADD(x4, x1);
+      const v8sf d0 = YSUB(x0, x3), d1 = YSUB(x2, x5), d2 = YSUB(x4, x1);
+      { /* DFT-3 of the sums -> 0, 4, 2 */
+        const v8sf t = YADD(s1, s2), c = YFMADD(ytaur, t, s0), u = YMUL(ytaui, YSUB(s1, s2));
+        const v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
+        YPASS_ST(0, YADD(s0, t));
+        YPASS_ST(4, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
+        YPASS_ST(2, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
+      }
+      { /* DFT-3 of the differences -> 3, 1, 5 */
+        const v8sf t = YADD(d1, d2), c = YFMADD(ytaur, t, d0), u = YMUL(ytaui, YSUB(d1, d2));
+        const v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
+        YPASS_ST(3, YADD(d0, t));
+        YPASS_ST(1, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
+        YPASS_ST(5, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
+      }
+    }
   }
 #endif
 
-static ALWAYS_INLINE(void) passf6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float fsign,
-                                          const int pf) {
-#if PF_WIDE
-  if (pf & PF_RI6) {
-    YPASSF6_LOOP(YST_PLAIN)
-    return;
+  /* passf6<Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
+     else passf6<Base> */
+  template <int Base>
+  static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1, const Vec * RESTRICT cc,
+                                     Vec * RESTRICT ch, Scalar fsign) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) passf6<Base | PF_ALL>(ido, l1, cc, ch, fsign);
+      else passf6<Base>(ido, l1, cc, ch, fsign);
+    } else {
+      passf6<Base>(ido, l1, cc, ch, fsign);
+    }
   }
-#endif
-  PASSF6_LOOP(PASS_ST_PLAIN)
-}
+};
+} /* namespace */
+} /* extern "C++" */
+#undef PASS_ST
+#undef YPASS_ST
+#undef PF_PREFETCH8
+#undef Y_RI8_ALIASED
 
-/* fsign as a constant, as in passf8_ps */
-CPLX_IDO2_WRAPPER(passf6_ps, passf6_loop_ps, 0)
+/* complex radix 8 and 6: the kernels, instantiated here as those of Cplx3 */
+extern "C++" {
+namespace {
+template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<0>;
 #if PF_ON
-CPLX_IDO2_WRAPPER(passf6_pf_ps, passf6_loop_ps, 1)
+template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL>;
+#endif
+#if PF_WIDE
+/* the [re | im] kernel (PF_RI8), with and without the prefetches */
+template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_RI8>;
+#  if PF_ON
+template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL | PF_RI8>;
+#  endif
+#endif
+template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<0>;
+#if PF_ON
+template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL>;
 #endif
 #if PF_WIDE
 /* the [re | im] kernel (PF_RI6), with and without the prefetches */
-CPLX_IDO2_WRAPPER(passf6_ri_ps, passf6_loop_ps, PF_RI6)
+template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_RI6>;
 #  if PF_ON
-CPLX_IDO2_WRAPPER(passf6_ri_pf_ps, passf6_loop_ps, PF_ALL | PF_RI6)
+template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL | PF_RI6>;
 #  endif
 #endif
+} /* namespace */
+} /* extern "C++" */
 
 #if SIMD_SZ == 4 || SIMD_SZ == 8 /* for cfftb_il_ps */
 /*
   The last pass of the backward complex transform (ido == 1, radix 8, 6 or
   4, as cffti1_ps puts them last) with its output interleaved
-  (PASS_ST_IL), for cfftb_il_ps: the INTERLEAVE2 sweep after the
+  (PASS_ST), for cfftb_il_ps: the INTERLEAVE2 sweep after the
   transform, fused with the pass. The same butterflies, so the same bits.
   pf as for the pass in cfft_pass_ps.
 */
+/* the vectors re and im of output j, interleaved */
+#define PASS_ST_IL(j, re, im) do {                                             \
+    v4sf re_ = re, im_ = im; INTERLEAVE2(re_, im_, ch[j*l1ido + 0], ch[j*l1ido + 1]); \
+  } while (0)
 /* e elements per step: 1, or 2 with PF_LINES and 16-byte vectors, so that
    each output stream gets a whole 64-byte line at a time, as passf4_steps_ps
    stores them */
@@ -972,29 +1043,12 @@ static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v
   }
 }
 
-/* the loops of passf8_ps and passf6_ps (PASSF8_LOOP, PASSF6_LOOP, above),
-   storing with PASS_ST_IL */
+/* the loops of Cplx8 and Cplx6, storing interleaved */
 static ALWAYS_INLINE(void) passb8_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
-  const float fsign = +1;
-#if PF_WIDE
-  if (pf & PF_RI8) {
-    const v8si il_ = YIL_IDX;
-    YPASSF8_RI(YST_IL)
-    return;
-  }
-#endif
-  PASSF8_LOOP(PASS_ST_IL)
+  Cplx8<SimdLayout>::body<true>(l1, cc, ch, +1, pf);
 }
 static ALWAYS_INLINE(void) passb6_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
-  const float fsign = +1;
-#if PF_WIDE
-  if (pf & PF_RI6) {
-    const v8si il_ = YIL_IDX;
-    YPASSF6_LOOP(YST_IL)
-    return;
-  }
-#endif
-  PASSF6_LOOP(PASS_ST_IL)
+  Cplx6<SimdLayout>::body<true>(l1, cc, ch, +1, pf);
 }
 
 /* the loop with its flags as constants: PF_ALL where pf has it, plus the
@@ -1033,18 +1087,9 @@ static NEVER_INLINE(void) passb4_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * 
 #endif
 
 #undef PASS_ST_IL
-#undef PASS_ST_PLAIN
-#undef PASSF8_LOOP
-#undef PASSF6_LOOP
 #undef VADD_FSIGN
 #undef VSUB_FSIGN
-#undef YPASSF8_LOOP
-#undef YPASSF8_RI
-#undef YPFW_LINES
-#undef YPFW_NONE
-#undef Y_RI8_ALIASED
 #undef YPASSF4_RI
-#undef YPASSF6_LOOP
 
 
 /* real radix 2: Real2 (pffft_priv_impl.hpp), instantiated here for its
@@ -1440,19 +1485,19 @@ static void cffti1_ps(int n, float *wa, int *ifac)
      last: [2, ..., 4]. Merge the 2 into the last 4 as one radix-8 pass:
      one pass fewer over the data, and the radix-2 pass that goes away is
      one with twiddles. The last pass has ido == 1 (idot == 2 in
-     cfftf1_ps), hence no twiddles, so passf8_ps holds only its 8 inputs
+     cfftf1_ps), hence no twiddles, so passf8 holds only its 8 inputs
      and temporaries. Factoring by {5,3,8,4,2} instead, which makes all
      but the last radix-8 pass one with twiddles (n = 16384: 8, 8, 8, 8),
      made n = 16384 15-27% slower (2ce8a89), likely because a radix-8
      butterfly with 7 twiddle multiplies holds about 40 vectors live.
      Where there is also a 3, the 2 and a 3 become a radix-6 pass at the
-     end instead, as twiddle-free as the radix-8 one (passf6_ps):
+     end instead, as twiddle-free as the radix-8 one (passf6):
      [2, 5.., 3, 3.., 4..] -> [5.., 3.., 4.., 6]. The radix-2 and a
      radix-3 pass with twiddles go away, and all the 4s stay. The other
      factors keep their order. Without a 4, which is only possible with
      SIMD_SZ == 1, the last pass is a 3 or a 5 at ido == 1 (idot == 2),
      and a lone 2 with only 5s stays a radix-2 pass. The loop
-     below writes the 6 (ido == 1) only trivial twiddles, which passf6_ps
+     below writes the 6 (ido == 1) only trivial twiddles, which passf6
      does not read, as for the 8; the twiddles of all passes still take
      2*n floats, as sum (ip-1)*ido = n-1 for any order of the factors. */
 #if SIMD_SZ == 8
@@ -1528,10 +1573,10 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
   (void)pf;
   switch (ip) {
     case 8: {
-      RI_CALL(pf, PF_RI8, passf8, (idot, l1, in, out, isign));
+      Cplx8<SimdLayout>::call(pf, idot, l1, in, out, isign);
     } break;
     case 6: {
-      RI_CALL(pf, PF_RI6, passf6, (idot, l1, in, out, isign));
+      Cplx6<SimdLayout>::call(pf, idot, l1, in, out, isign);
     } break;
     case 5: {
       int ix2 = idot;
@@ -2598,7 +2643,6 @@ static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4s
 #undef RADF4_LAST
 #undef RADB4_LAST
 #undef PF_PREFETCH
-#undef PF_CALL
 #undef PF_ON
 #undef PF_PREFETCH_DIST
 #undef PF_NO_PREFETCH

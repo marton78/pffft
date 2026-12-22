@@ -83,7 +83,7 @@ namespace {
   and the flags pf of the pass (PF_ALL: the prefetches); passf3<F>, out
   of line, is the kernel that a pass calls, which takes fsign and inlines
   body with its sign and the flags F as constants, so that fsign*wa[i+1]
-  of the twiddles is a negation or nothing, as in passf4 and passf8_ps;
+  of the twiddles is a negation or nothing, as in passf4 and passf8;
   call() picks passf3<F> for the flags pf of the pass. body takes the
   sign and the flags as arguments, not as template parameters: the
   compilers then optimise one body before they inline it, as they did the
@@ -2282,7 +2282,7 @@ template <class L> struct Real5
 
   A template of the layout L, as Real2. The backward pass writes 8 output
   streams (6 with radix 6), l1 vectors apart, which it prefetches on x86 as
-  passf8_ps does (see PF_PREFETCH): bodyb is its loop, radb8<F> the kernels
+  passf8 does (see PF_PREFETCH): bodyb is its loop, radb8<F> the kernels
   with the flags F, and callb() picks one. The forward pass writes a single
   stream, 8 (6) vectors per k, and reads the 8 (6), which the hardware
   prefetchers follow, so radf8 is its only kernel, without flags, and a

@@ -634,7 +634,7 @@ KERNELS = ("transform_internal", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
            "radb5_ps", "radb5<0>",
            "radb6_ps", "radb6<0>", "radb8_ps", "radb8<0>",
            "passf2_ps", "passf2", "passf3_ps", "passf3<0>", "passf4_ps", "passf4<0>",
-           "passf5_ps", "passf5", "passf6_ps", "passf8_ps",
+           "passf5_ps", "passf5", "passf6_ps", "passf6<0>", "passf8_ps", "passf8<0>",
            "real_finalize_reorder", "real_reorder_preprocess", "cplx_finalize_reorder", "cplx_reorder_preprocess")
 
 

@@ -111,7 +111,7 @@ PF_LOCAL_TYPES_END
     complex numbers to the order INTERLEAVE2(re, im) gives [lo | hi];
   - YPREFETCHW(p), a prefetch of the cache line at p for writing, and
     Y_L1_WAY_BYTES, the bytes of one way of the L1 data cache of the cores
-    whose 256-bit stores need it (see passf8_loop_ps).
+    whose 256-bit stores need it (see Cplx8).
 */
 #if defined(PFFFT_X86_HAVE_FMA) && defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && \
     (defined(__x86_64__) || defined(_M_X64))

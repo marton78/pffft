@@ -115,7 +115,7 @@ the two revisions' kernels took the same ones.
   N2 most kernels took two offsets, with GCC 15.2 on x86 three quarters of
   them only one: there the pads hardly sample the layouts. (These counts
   left out the kernels that GCC compiles as clones, `rfftf1_ps.isra.0` and
-  the like: rfftf1_ps, rfftb1_ps, cfftf1_ps, passf6_ps and passf8_ps,
+  the like: rfftf1_ps, rfftb1_ps, cfftf1_ps, passf6 and passf8,
   which the tool did not match until it learnt the clones' suffixes. Read
   again from the saved runs, they took one offset as well with GCC 15.2 on
   the EPYC 7763 and 9V45 (46 and 45 of 52 kernels, where it said 36 and 35

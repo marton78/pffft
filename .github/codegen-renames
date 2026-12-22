@@ -29,6 +29,17 @@
 ^passf4_ri_ln_ps$=passf4<20>
 ^passf4_ri_pfln_ps$=passf4<21>
 
+# complex radix 8 and 6: Cplx8<L>::passf8<F>, Cplx6<L>::passf6<F>, F the
+# flags (PF_ALL = 1, PF_RI6 = 32, PF_RI8 = 64)
+^passf8_ps$=passf8<0>
+^passf8_pf_ps$=passf8<1>
+^passf8_ri_ps$=passf8<64>
+^passf8_ri_pf_ps$=passf8<65>
+^passf6_ps$=passf6<0>
+^passf6_pf_ps$=passf6<1>
+^passf6_ri_ps$=passf6<32>
+^passf6_ri_pf_ps$=passf6<33>
+
 # real radix 2, 3 and 5: Real2<L>::radf2<F>, radb2<F>, Real3<L>::radf3<F>,
 # radb3<F>, Real5<L>::radf5<F>, radb5<F>, F the flags (PF_ALL = 1)
 ^radf2_ps$=radf2<0>
