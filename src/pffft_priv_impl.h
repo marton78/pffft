@@ -2417,6 +2417,8 @@ REAL5_WRAPPER(radb5_ps, radb5_loop_ps, 0)
 REAL5_WRAPPER(radb5_pf_ps, radb5_loop_ps, 1)
 #endif
 
+extern "C++" {
+namespace {
 /*
   Real radix-8 passes, forward and backward, only for ido == 1.
 
@@ -2428,31 +2430,47 @@ REAL5_WRAPPER(radb5_pf_ps, radb5_loop_ps, 1)
   (forward input, backward output), and the half-complex block
   X0, Re X1, Im X1, Re X2, Im X2, Re X3, Im X3, X4 at 8*k (forward
   output, backward input), as radf4_ps lays out X0, Re X1, Im X1, X2.
+
+  The forward pass, radf8, is a template of the layout L, and its only
+  kernel, without flags (PF_ALL, ...), so a pass calls it directly.
 */
-static NEVER_INLINE(void) radf8_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) {
-  static const float minus_hsqt2 = (float)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
-  const v4sf * RESTRICT cc_end = cc + l1;
-  while (cc < cc_end) {
-    v4sf x0 = cc[0],    x1 = cc[1*l1], x2 = cc[2*l1], x3 = cc[3*l1];
-    v4sf x4 = cc[4*l1], x5 = cc[5*l1], x6 = cc[6*l1], x7 = cc[7*l1];
-    /* the even outputs are the DFT-4 of the sums at stride 4 */
-    v4sf a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
-    /* the odd ones that of the differences times W8^j */
-    v4sf b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
-    v4sf s02 = VADD(a0, a2), s13 = VADD(a1, a3);
-    v4sf t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
-    v4sf t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
-    ch[0] = VADD(s02, s13);   /* X0 */
-    ch[1] = VADD(b0, t1);     /* Re X1 */
-    ch[2] = VSUB(t2, b2);     /* Im X1 */
-    ch[3] = VSUB(a0, a2);     /* Re X2 */
-    ch[4] = VSUB(a3, a1);     /* Im X2 */
-    ch[5] = VSUB(b0, t1);     /* Re X3 */
-    ch[6] = VADD(b2, t2);     /* Im X3 */
-    ch[7] = VSUB(s02, s13);   /* X4 */
-    cc += 1; ch += 8;
+template <class L> struct Real8
+{
+  using Vec = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernel */
+  using Kernel = void(int l1, const Vec *cc, Vec *ch);
+
+  static NEVER_INLINE(void) radf8(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch) {
+    static const Scalar minus_hsqt2 = (Scalar)-M_SQRT1_2;  /* -sin(pi/4) = -1/sqrt(2) */
+    const Vec * RESTRICT cc_end = cc + l1;
+    while (cc < cc_end) {
+      const Vec x0 = cc[0],    x1 = cc[1*l1], x2 = cc[2*l1], x3 = cc[3*l1];
+      const Vec x4 = cc[4*l1], x5 = cc[5*l1], x6 = cc[6*l1], x7 = cc[7*l1];
+      /* the even outputs are the DFT-4 of the sums at stride 4 */
+      const Vec a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
+      /* the odd ones that of the differences times W8^j */
+      const Vec b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
+      const Vec s02 = VADD(a0, a2), s13 = VADD(a1, a3);
+      const Vec t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
+      const Vec t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
+      ch[0] = VADD(s02, s13);   /* X0 */
+      ch[1] = VADD(b0, t1);     /* Re X1 */
+      ch[2] = VSUB(t2, b2);     /* Im X1 */
+      ch[3] = VSUB(a0, a2);     /* Re X2 */
+      ch[4] = VSUB(a3, a1);     /* Im X2 */
+      ch[5] = VSUB(b0, t1);     /* Re X3 */
+      ch[6] = VADD(b2, t2);     /* Im X3 */
+      ch[7] = VSUB(s02, s13);   /* X4 */
+      cc += 1; ch += 8;
+    }
   }
-}
+};
+/* instantiated where the function it replaces stood, as the kernels of Cplx3
+   (pffft_priv_impl.hpp) */
+template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radf8;
+} /* namespace */
+} /* extern "C++" */
 
 /* The backward passes write 8 (radb6: 6) output streams, l1 vectors
    apart, which they prefetch on x86 as passf8_ps does (see PF_PREFETCH);
@@ -2500,6 +2518,8 @@ REAL_IDO1_WRAPPER(radb8_ps, radb8_loop_ps, 0)
 REAL_IDO1_WRAPPER(radb8_pf_ps, radb8_loop_ps, 1)
 #endif
 
+extern "C++" {
+namespace {
 /*
   Real radix-6 passes, forward and backward, only for ido == 1.
 
@@ -2516,28 +2536,43 @@ REAL_IDO1_WRAPPER(radb8_pf_ps, radb8_loop_ps, 1)
   stored. That is 12 adds, 2 multiply-adds and 2 multiplies each way. The
   direct real 6-point DFT with the symmetric sums x_j +- x_{6-j} costs the
   same; the Cooley-Tukey 2x3 split would add twiddles by W6^j.
+
+  The forward pass, radf6, is a template of the layout L, as Real8::radf8.
 */
-static NEVER_INLINE(void) radf6_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch) {
-  static const float taur = (float)-0.5;                     /* cos(2*pi/3) */
-  static const float taui = (float)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
-  const v4sf * RESTRICT cc_end = cc + l1;
-  while (cc < cc_end) {
-    v4sf x0 = cc[0],    x1 = cc[1*l1], x2 = cc[2*l1];
-    v4sf x3 = cc[3*l1], x4 = cc[4*l1], x5 = cc[5*l1];
-    /* the 2-point DFTs, in Good-Thomas order */
-    v4sf u0 = VADD(x0, x3), u1 = VADD(x2, x5), u2 = VADD(x4, x1);
-    v4sf v0 = VSUB(x0, x3), v1 = VSUB(x2, x5), v2 = VSUB(x4, x1);
-    /* the 3-point DFTs: of u into X0, X4 = conj(X2); of v into X3, X1 */
-    v4sf su = VADD(u1, u2), sv = VADD(v1, v2);
-    ch[0] = VADD(u0, su);                      /* X0 */
-    ch[1] = SVMADD(taur, sv, v0);              /* Re X1 */
-    ch[2] = SVMUL(taui, VSUB(v2, v1));         /* Im X1 */
-    ch[3] = SVMADD(taur, su, u0);              /* Re X2 */
-    ch[4] = SVMUL(taui, VSUB(u1, u2));         /* Im X2 */
-    ch[5] = VADD(v0, sv);                      /* X3 */
-    cc += 1; ch += 6;
+template <class L> struct Real6
+{
+  using Vec = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernel */
+  using Kernel = void(int l1, const Vec *cc, Vec *ch);
+
+  static NEVER_INLINE(void) radf6(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch) {
+    static const Scalar taur = (Scalar)-0.5;                     /* cos(2*pi/3) */
+    static const Scalar taui = (Scalar)0.86602540378443864676;   /* sin(2*pi/3) = sqrt(3)/2 */
+    const Vec * RESTRICT cc_end = cc + l1;
+    while (cc < cc_end) {
+      const Vec x0 = cc[0],    x1 = cc[1*l1], x2 = cc[2*l1];
+      const Vec x3 = cc[3*l1], x4 = cc[4*l1], x5 = cc[5*l1];
+      /* the 2-point DFTs, in Good-Thomas order */
+      const Vec u0 = VADD(x0, x3), u1 = VADD(x2, x5), u2 = VADD(x4, x1);
+      const Vec v0 = VSUB(x0, x3), v1 = VSUB(x2, x5), v2 = VSUB(x4, x1);
+      /* the 3-point DFTs: of u into X0, X4 = conj(X2); of v into X3, X1 */
+      const Vec su = VADD(u1, u2), sv = VADD(v1, v2);
+      ch[0] = VADD(u0, su);                      /* X0 */
+      ch[1] = SVMADD(taur, sv, v0);              /* Re X1 */
+      ch[2] = SVMUL(taui, VSUB(v2, v1));         /* Im X1 */
+      ch[3] = SVMADD(taur, su, u0);              /* Re X2 */
+      ch[4] = SVMUL(taui, VSUB(u1, u2));         /* Im X2 */
+      ch[5] = VADD(v0, sv);                      /* X3 */
+      cc += 1; ch += 6;
+    }
   }
-}
+};
+/* instantiated where the function it replaces stood, as the kernels of Cplx3
+   (pffft_priv_impl.hpp) */
+template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radf6;
+} /* namespace */
+} /* extern "C++" */
 
 static ALWAYS_INLINE(void) radb6_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
   static const float two = 2.f;
@@ -2585,11 +2620,11 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
     } break;
     case 8:
       assert(ido == 1);
-      radf8_ps(l1, in, out);
+      Real8<SimdLayout>::radf8(l1, in, out);
       break;
     case 6:
       assert(ido == 1);
-      radf6_ps(l1, in, out);
+      Real6<SimdLayout>::radf6(l1, in, out);
       break;
     case 4: {
       int ix2 = ido;
@@ -2802,7 +2837,7 @@ static void rffti1_ps(int n, float *wa, int *ifac, size_t radix6_max)
 
   /* decompose() puts the lone factor 2, if there is one, first, then the
      4s, then the 3s and 5s: [2, 4, ..., 3, ..., 5, ...]. Merge the 2 and a
-     4 into a radix-8 pass at the end, where ido == 1 and radf8_ps/radb8_ps
+     4 into a radix-8 pass at the end, where ido == 1 and Real8::radf8/radb8_ps
      need no twiddles, as cffti1_ps does: [4, ..., 3, ..., 5, ..., 8]. The
      3s and 5s, which {4,2,3,5} puts last so that their ido is odd, then
      get an even ido, which their passes handle (see radf3_loop_ps). The
@@ -3264,7 +3299,7 @@ static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels
   }
 
 /* forward: the leaf blocks of the n elements of in into dst, through the
-   leaves' first pass, of radix r (8 or 4: radf8_ps, radf4_ps of ido == 1) */
+   leaves' first pass, of radix r (8 or 4: Real8::radf8, radf4_ps of ido == 1) */
 static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int levels, int r,
                                                    const v4sf * RESTRICT in, v4sf * RESTRICT dst) {
   static const float minus_hsqt2 = (float)-M_SQRT1_2;

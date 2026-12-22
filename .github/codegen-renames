@@ -28,3 +28,7 @@
 ^passf4_ri_pf_ps$=passf4<17>
 ^passf4_ri_ln_ps$=passf4<20>
 ^passf4_ri_pfln_ps$=passf4<21>
+
+# real radix 8 and 6, forward: Real8<L>::radf8, Real6<L>::radf6, without flags
+^radf8_ps$=radf8
+^radf6_ps$=radf6
