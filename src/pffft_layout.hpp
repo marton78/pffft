@@ -5,14 +5,17 @@
    A backend is the SIMD of the copy (simd/pf_float.h, simd/pf_double.h:
    the preprocessor picked one) with its physical capabilities; a layout is
    the backend with a number of logical lanes, from which it takes its
-   vector type and operations (BackendT::Ops<Lanes>). Lanes describe the data
-   layout of the transform, not the width of a register: the four-lane
-   copies keep four lanes whether a vector is one register (SSE, NEON f32),
-   two (SSE2 and NEON f64) or four scalars, and the eight-lane copies
-   (pffft_eight.cpp) use another layout altogether. Every backend serves
-   one layout so far, so its operations are its own (Ops is the backend);
-   a backend that serves two would give each its own Ops<Lanes>. Kernels
-   take the layout, and reach the backend through it.
+   vector type and operations (BackendT::Ops<Lanes>; simd/pf_ops.h). Lanes
+   describe the data layout of the transform, not the width of a register:
+   the four-lane copies keep four lanes whether a vector is one register
+   (SSE, NEON f32), two (SSE2 and NEON f64) or four scalars, and the
+   eight-lane copies (pffft_eight.cpp) use another layout altogether. A
+   copy has the operations of one layout so far: Ops ignores Lanes, and is
+   the struct that the backend's header defines (PF_OPS), or, where the
+   operations are still macros, the backend itself with the vector type.
+   Kernels take the layout, and reach the backend through it; the macros of
+   the operations (VADD) use the Ops in scope, so each template of the
+   layout has a member Ops.
 
    The vector type comes only from the member types (L::Vec), never from
    a deduced template argument: deduction drops attributes of the type,
@@ -27,14 +30,18 @@
 
 namespace {
 
-/* this copy's backend: its scalar and vector, and whether it prefetches
+/* this copy's backend: its scalar, its operations, and whether it prefetches
    (PF_PREFETCH, PF_ON) */
 struct SimdBackend
 {
   using Scalar                   = vsfscalar;
-  using Vec                      = v4sf;
   static constexpr bool prefetch = PF_ON;
+#ifdef PF_OPS
+  template <int Lanes> using Ops = PF_OPS;
+#else
+  using Vec                      = v4sf;
   template <int Lanes> using Ops = SimdBackend;
+#endif
 };
 
 template <class BackendT, int Lanes>

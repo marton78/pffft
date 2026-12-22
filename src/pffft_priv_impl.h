@@ -653,6 +653,7 @@ static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
 namespace {
 template <class L>
 struct Fft {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   static constexpr int lanes = L::lanes;

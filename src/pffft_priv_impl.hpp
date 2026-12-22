@@ -20,6 +20,7 @@ namespace {
 */
 template <class L> struct Cplx2
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernel */
@@ -89,6 +90,7 @@ namespace {
 */
 template <class L> struct Cplx3
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernels passf3<F> */
@@ -174,6 +176,7 @@ namespace {
 */
 template <class L> struct Cplx4
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the types of the kernels passf4<F>, and of passb4_il */
@@ -678,6 +681,7 @@ namespace {
 */
 template <class L> struct Cplx5
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernel */
@@ -816,6 +820,7 @@ namespace {
 */
 template <class L> struct Cplx8
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the types of the kernels passf8<F>, and of passb8_il */
@@ -1075,6 +1080,7 @@ private:
 */
 template <class L> struct Cplx6
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the types of the kernels passf6<F>, and of passb6_il */
@@ -1262,6 +1268,7 @@ namespace {
 */
 template <class L> struct Real2
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernels radf2<F> and radb2<F> */
@@ -1447,6 +1454,7 @@ namespace {
 */
 template <class L> struct Real3
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernels radf3<F> and radb3<F> */
@@ -1777,6 +1785,7 @@ namespace {
 */
 template <class L> struct Real4
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernels radf4<F> and radb4<F> */
@@ -2559,6 +2568,7 @@ namespace {
 */
 template <class L> struct Real5
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernels radf5<F> and radb5<F> */
@@ -2896,6 +2906,7 @@ template <class L> struct Real5
 */
 template <class L> struct Real8
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernels radf8 and radb8<F> */
@@ -3009,6 +3020,7 @@ template <class L> struct Real8
 */
 template <class L> struct Real6
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernels radf6 and radb6<F> */
@@ -3209,6 +3221,7 @@ template <class L> struct Real6
 namespace {
 template <class L> struct SplitTop
 {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   /* the type of the kernels split_top<P, Mode> */
