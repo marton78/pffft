@@ -147,12 +147,13 @@ kernels were not shown to be sampled). Call it **layout** if the
 verdict says so. Anything else is undetermined: more pads, more launches, or
 another compiler (MSVC or Clang on x86).
 
-**Copies of the code.** The kernels are static functions of
-`pffft_priv_impl.h` and instances of the templates in `pffft_priv_impl.hpp`,
-which pffft compiles once per precision: `pffft.cpp` is the copy f32,
-`pffft_double.cpp` the copy f64, and the same kernel (`radf4<0>`) is in both. The two files differ only in their names and precision; what
-they share, from the compiler macros to the names of the copy's functions,
-is `pffft_precision_impl.h`. A build with SIMD variants has one copy per variant and
+**Copies of the code.** The kernels are templates in `pffft_priv_impl.hpp`.
+The drivers that call them are members of the class template `Fft` in
+`pffft_priv_impl.h`. pffft compiles both once per precision: `pffft.cpp` is
+the copy f32, `pffft_double.cpp` the copy f64, and the same kernel
+(`radf4<0>`) is in both. The two files differ only in their names and
+precision; what they share, from the compiler macros to the names of the
+copy's functions, is `pffft_precision_impl.h`. A build with SIMD variants has one copy per variant and
 precision; every copy's external functions have the prefix `pffft_TAG_` or
 `pffftd_TAG_`, where TAG is the variant's id (`x86_64_v3`:
 `pffft_x86_64_v3_`, the copy `f32 x86_64_v3`; the baseline's is `baseline`). `layout.py copies LIB` lists a library's copies, the object

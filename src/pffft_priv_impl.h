@@ -732,6 +732,29 @@ struct Fft {
   static NEVER_INLINE(void) destroy_setup(Setup *s);
   static Setup *new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t);
 
+  /* the factors and the twiddles */
+  static void cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s);
+  static void rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max);
+  static void cffti1_ps(int n, Scalar *wa, int *ifac);
+
+  /* the passes, one after the other over the whole array */
+  static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa,
+                                           int pf);
+  static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa,
+                                           int pf);
+  static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa,
+                                          int isign, int pf);
+#if SIMD_SZ != 8
+  static NEVER_INLINE(Vec *) rfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
+                                       const int *ifac, int pf_mask);
+  static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const Scalar *wa, const int *ifac, int pf,
+                                           int *l1, int *iw, Vec **in, Vec **out, Vec *work1, Vec *work2);
+  static NEVER_INLINE(Vec *) rfftb1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
+                                       const int *ifac, int pf_mask);
+  static NEVER_INLINE(Vec *) cfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
+                                       const int *ifac, int isign, int pf_mask);
+#endif
+
   /* the split transforms: their blocks one after the other */
 #if SIMD_SZ == 4
   static int split_levels(int n, const int *ifac, size_t vec_per_elem, size_t split_max);
@@ -933,35 +956,35 @@ void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b,
 #endif
 
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
-static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
-                                         const Scalar *wa, int pf) {
+template <class L>
+void Fft<L>::rfftf_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa, int pf) {
   (void)pf;
   switch (ip) {
     case 5: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
       int ix4 = ix3 + ido;
-      Real5<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4]);
+      Real5<L>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4]);
     } break;
     case 8:
       assert(ido == 1);
-      Real8<SimdLayout>::radf8(l1, in, out);
+      Real8<L>::radf8(l1, in, out);
       break;
     case 6:
       assert(ido == 1);
-      Real6<SimdLayout>::radf6(l1, in, out);
+      Real6<L>::radf6(l1, in, out);
       break;
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      Real4<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]);
+      Real4<L>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]);
     } break;
     case 3: {
       int ix2 = ido;
-      Real3<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2]);
+      Real3<L>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2]);
     } break;
     case 2:
-      Real2<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0]);
+      Real2<L>::callf(pf, ido, l1, in, out, &wa[0]);
       break;
     default:
       assert(0);
@@ -970,35 +993,35 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
 }
 
 /* one radix-ip pass of the real backward FFT, as in rfftb1_ps */
-static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
-                                         const Scalar *wa, int pf) {
+template <class L>
+void Fft<L>::rfftb_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa, int pf) {
   (void)pf;
   switch (ip) {
     case 5: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
       int ix4 = ix3 + ido;
-      Real5<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4]);
+      Real5<L>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4]);
     } break;
     case 8:
       assert(ido == 1);
-      Real8<SimdLayout>::callb(pf, l1, in, out);
+      Real8<L>::callb(pf, l1, in, out);
       break;
     case 6:
       assert(ido == 1);
-      Real6<SimdLayout>::callb(pf, l1, in, out);
+      Real6<L>::callb(pf, l1, in, out);
       break;
     case 4: {
       int ix2 = ido;
       int ix3 = ix2 + ido;
-      Real4<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]);
+      Real4<L>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3]);
     } break;
     case 3: {
       int ix2 = ido;
-      Real3<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2]);
+      Real3<L>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2]);
     } break;
     case 2:
-      Real2<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0]);
+      Real2<L>::callb(pf, ido, l1, in, out, &wa[0]);
       break;
     default:
       assert(0);
@@ -1008,10 +1031,11 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
 
 #if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
-static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
-                                      const Scalar *wa, const int *ifac, int pf_mask) {
-  v4sf *in  = (v4sf*)input_readonly;
-  v4sf *out = (in == work2 ? work1 : work2);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
+                                        const int *ifac, int pf_mask) {
+  Vec *in  = (Vec*)input_readonly;
+  Vec *out = (in == work2 ? work1 : work2);
   int nf = ifac[1], k1;
   int l2 = n;
   int iw = n-1;
@@ -1037,8 +1061,9 @@ static NEVER_INLINE(v4sf *) rfftf1_ps(int n, const v4sf *input_readonly, v4sf *w
 
 /* the passes first .. last of rfftb1_ps, all with the prefetching pf; l1, iw
    and the buffers carry from one call to the next */
-static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const Scalar *wa, const int *ifac, int pf,
-                                       int *l1, int *iw, v4sf **in, v4sf **out, v4sf *work1, v4sf *work2) {
+template <class L>
+void Fft<L>::rfftb1_passes(int first, int last, int n, const Scalar *wa, const int *ifac, int pf, int *l1, int *iw,
+                           Vec **in, Vec **out, Vec *work1, Vec *work2) {
   int k1;
   for (k1 = first; k1 <= last; k1++) {
     int ip = ifac[k1 + 1];
@@ -1056,10 +1081,11 @@ static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const Scala
 }
 
 /* pf_mask: pf_flags() of its arrays */
-static NEVER_INLINE(v4sf *) rfftb1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
-                                      const Scalar *wa, const int *ifac, int pf_mask) {
-  v4sf *in  = (v4sf*)input_readonly;
-  v4sf *out = (in == work2 ? work1 : work2);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftb1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
+                                        const int *ifac, int pf_mask) {
+  Vec *in  = (Vec*)input_readonly;
+  Vec *out = (in == work2 ? work1 : work2);
   int nf = ifac[1];
   int l1 = 1;
   int iw = 0;
@@ -1128,7 +1154,8 @@ static int decompose(int n, int *ifac, const int *ntryh) {
   against an exact transform, 2.7e-16 with these twiddles).
   0 <= m, 0 < n, and 4*m must not overflow (n <= 2^26 in FUNC_NEW_SETUP).
 */
-static void cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
+template <class L>
+void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
   int q, r, swap = 0;
   double x, cx, sx, t;
   m %= n;
@@ -1152,8 +1179,8 @@ static void cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
 
 /* radix6_max: the largest transform, in bytes per array of n vectors, that
    takes a radix-6 instead of a radix-8 pass where it can (pffft_tuning_t) */
-static void rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max)
-{
+template <class L>
+void Fft<L>::rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max) {
   static const int ntryh[] = { 4,2,3,5,0 };
   int k1, j, ii;
 
@@ -1176,7 +1203,7 @@ static void rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max)
      cache slower (N = 24576, f32 and f64: 1-5%). */
   if (nf >= 2 && ifac[2] == 2 && ifac[3] == 4) {
     int i3 = 0;
-    if ((size_t)n * sizeof(v4sf) <= radix6_max)
+    if ((size_t)n * sizeof(Vec) <= radix6_max)
       for (k1 = 4; k1 <= nf+1; ++k1) if (ifac[k1] == 3) { i3 = k1; break; }
     if (i3) {
       for (k1 = 2; k1 < i3-1; ++k1) ifac[k1] = ifac[k1+1];
@@ -1212,8 +1239,8 @@ static void rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max)
   }
 } /* rffti1 */
 
-static void cffti1_ps(int n, Scalar *wa, int *ifac)
-{
+template <class L>
+void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
   static const int ntryh[] = { 5,3,4,2,0 };
   int k1, j, ii;
 
@@ -1305,34 +1332,34 @@ static void cffti1_ps(int n, Scalar *wa, int *ifac)
 
 
 /* one radix-ip pass of the complex FFT, as in cfftf1_ps; wa: its twiddles */
-static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
-                                        const Scalar *wa, int isign, int pf) {
+template <class L>
+void Fft<L>::cfft_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa, int isign, int pf) {
   int idot = ido + ido;
   (void)pf;
   switch (ip) {
     case 8: {
-      Cplx8<SimdLayout>::call(pf, idot, l1, in, out, isign);
+      Cplx8<L>::call(pf, idot, l1, in, out, isign);
     } break;
     case 6: {
-      Cplx6<SimdLayout>::call(pf, idot, l1, in, out, isign);
+      Cplx6<L>::call(pf, idot, l1, in, out, isign);
     } break;
     case 5: {
       int ix2 = idot;
       int ix3 = ix2 + idot;
       int ix4 = ix3 + idot;
-      Cplx5<SimdLayout>::passf5(idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4], isign);
+      Cplx5<L>::passf5(idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4], isign);
     } break;
     case 4: {
       int ix2 = idot;
       int ix3 = ix2 + idot;
-      Cplx4<SimdLayout>::call(pf, idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign);
+      Cplx4<L>::call(pf, idot, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], isign);
     } break;
     case 2: {
-      Cplx2<SimdLayout>::passf2(idot, l1, in, out, &wa[0], isign);
+      Cplx2<L>::passf2(idot, l1, in, out, &wa[0], isign);
     } break;
     case 3: {
       int ix2 = idot;
-      Cplx3<SimdLayout>::call(pf, idot, l1, in, out, &wa[0], &wa[ix2], isign);
+      Cplx3<L>::call(pf, idot, l1, in, out, &wa[0], &wa[ix2], isign);
     } break;
     default:
       assert(0);
@@ -1343,10 +1370,11 @@ static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const v4sf *in,
 /* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here.
    Not inlined: the split transforms call it for their blocks, out of line
    as when the transforms that are not split called it too. */
-static NEVER_INLINE(v4sf *) cfftf1_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2, const Scalar *wa,
-                       const int *ifac, int isign, int pf_mask) {
-  v4sf *in  = (v4sf*)input_readonly;
-  v4sf *out = (in == work2 ? work1 : work2);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::cfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
+                                        const int *ifac, int isign, int pf_mask) {
+  Vec *in  = (Vec*)input_readonly;
+  Vec *out = (in == work2 ? work1 : work2);
   int nf = ifac[1], k1;
   int l1 = 1;
   int iw = 0;
