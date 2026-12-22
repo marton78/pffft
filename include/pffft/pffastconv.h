@@ -39,7 +39,7 @@
 
    - all (float*) pointers in the functions below are expected to
    have an "simd-compatible" alignment, that is 16 bytes on x86 and
-   powerpc CPUs, and 8 bytes on 32-bit ARM CPUs with NEON.
+   powerpc CPUs, and 8 bytes on 32-bit ARM CPUs with NEON or Helium.
   
    You can allocate such buffers with the functions
    pffft_aligned_malloc / pffft_aligned_free (or with stuff like

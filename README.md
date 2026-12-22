@@ -1006,7 +1006,10 @@ cores with Helium (MVE), such as Cortex-M55 and Cortex-M85, can use the
 `-mcpu=cortex-m55` or similar). It is tested for correctness under QEMU, but
 has not been benchmarked on hardware, so it may well be slower than the scalar
 code; measurements are welcome. Double precision stays scalar, as MVE has no
-double-precision lanes.
+double-precision lanes. Float buffers must be aligned to 8 bytes with Helium,
+as `pffft.h` says. Debug builds assert it (the scalar code, which double uses,
+asserts 32 bytes for double and 16 for float); `pffft_aligned_malloc()` gives
+more than either.
 
 The tests can be run on QEMU's Cortex-M55 board with `arm-none-eabi-gcc`
 (with newlib) and `qemu-system-arm`:

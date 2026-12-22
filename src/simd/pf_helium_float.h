@@ -60,7 +60,7 @@ typedef union PF_MAY_ALIAS v4sf_union {
 PF_LOCAL_TYPES_END
 
 #  define VARCH "Helium"
-#  define VREQUIRES_ALIGN 0
+#  define VREQUIRES_ALIGN 0  /* the buffers: VALIGNED, below */
 #  define VZERO() vdupq_n_f32(0)
 #  define VMUL(a,b) vmulq_f32(a,b)
 #  define VADD(a,b) vaddq_f32(a,b)
@@ -126,7 +126,10 @@ static ALWAYS_INLINE(v4sf) VREV_C(v4sf a) {
 /* reverse/flip all floats */
 static ALWAYS_INLINE(v4sf) VREV_S(v4sf a) { return VREV_C(vrev64q_f32(a)); }
 
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0x3) == 0)
+/* float32x4_t is aligned to 8 bytes, and the buffers are accessed through
+   pointers to it. GCC's code for it (vldrw, vstrw and the like) takes 4 bytes
+   too, but nothing says that a compiler's code must. */
+#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0x7) == 0)
 
 #endif
 

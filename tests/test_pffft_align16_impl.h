@@ -58,7 +58,7 @@ static int AL_FN(const char *prec, int any16, int *tested) {
 #endif
   };
   /* the offsets past a 64-byte boundary: 16, and on 32-bit Arm 8 for
-     float, the alignment its NEON vectors have and its contract there */
+     float, the alignment its NEON and Helium vectors have and its contract there */
   static const int offs[] = {16
 #if defined(__arm__) && !defined(__aarch64__)
     , 8
