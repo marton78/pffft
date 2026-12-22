@@ -42,7 +42,6 @@
 #endif
 #undef PFFFT_EXPORT
 #define PFFFT_EXPORT
-extern "C" void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
 
 #include "pffft_priv_impl.h"
 

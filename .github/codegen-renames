@@ -98,5 +98,16 @@
 ^radb6_ps$=radb6<0>
 ^radb6_pf_ps$=radb6<1>
 
+# Left out on purpose: zreorder, zconvolve, zconvolve_accumulate,
+# zconvolve_scale, zconvolve_zp, zconvert_zp and destroy_setup. Their code
+# moved from the entry points of the API into static functions with these
+# plain names, which the entry points call. Both names exist now: a rename
+# would also take the old one from the entry points in pffft_dispatch.c, the
+# variants' tables and the callers, which did not change. So the gate says
+# that the entry points' code differs and that the static functions are only
+# in the newer revision, and it does not compare their loops. To see them
+# compared, give report --renames a copy of this file whose last line lists
+# them too, and read only their lines.
+
 # static functions that had the prefix of their copy
 ^pffftd?_(\w+_)?(real_(?:finalize|preprocess)(?:_4x4)?)$=\2

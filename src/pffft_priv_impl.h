@@ -1890,8 +1890,10 @@ void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b,
 /* the start of a function of this copy: a setup s (SETUP_STRUCT *) of the
    eight-lane copy runs that copy's function name, with args, instead. A statement of its
    own, without a semicolon: in a copy without twin it is no code at all. */
-#  define PF_TO_TWIN(s, name, args) if (((const pffft_setup_head *)(s))->lanes != SIMD_SZ) { PF_TWIN(name) args; return; }
+#  define PF_OF_TWIN(s) (((const pffft_setup_head *)(s))->lanes != SIMD_SZ)
+#  define PF_TO_TWIN(s, name, args) if (PF_OF_TWIN(s)) { PF_TWIN(name) args; return; }
 #else
+#  define PF_OF_TWIN(s) 0
 #  define PF_TO_TWIN(s, name, args)
 #endif
 
@@ -1965,6 +1967,11 @@ static NEVER_INLINE(void) setup_long_path(pf_setup *s, size_t level_sweeps_min) 
   s->thr_lv = s->thr;
   s->thr_lv.compose = 0;
   s->long_path = s->split || s->top_il;
+}
+
+static NEVER_INLINE(void) destroy_setup(pf_setup *s) {
+  FUNC_ALIGNED_FREE(s->data);
+  free(s);
 }
 
 static pf_setup *new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t) {
@@ -2066,7 +2073,7 @@ static pf_setup *new_setup(int N, pffft_transform_t transform, const pffft_tunin
   /* check that N is decomposable with allowed prime factors */
   for (k=0, m=1; k < s->ifac[1]; ++k) { m *= s->ifac[2+k]; }
   if (m != N/SIMD_SZ) {
-    FUNC_DESTROY((SETUP_STRUCT *)s); s = 0;
+    destroy_setup(s); s = 0;
   }
 
   return s;
@@ -2114,14 +2121,6 @@ extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform
 }
 
 
-extern "C" void FUNC_DESTROY(SETUP_STRUCT *s) {
-  if (!s)
-    return;
-  PF_TO_TWIN(s, destroy_setup, (s))
-  FUNC_ALIGNED_FREE(PF_SETUP_OF(s)->data);
-  free(s);
-}
-
 #if SIMD_SZ == 4 || SIMD_SZ == 8 /* !defined(PFFFT_SIMD_DISABLE); 8: the eight-lane copy */
 
 #if SIMD_SZ == 4 /* real transforms */
@@ -2160,14 +2159,10 @@ static void unreversed_copy(int N, const v4sf *in, v4sf *out, int out_stride) {
 }
 #endif /* SIMD_SZ == 4 */
 
-extern "C" void FUNC_ZREORDER(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_direction_t direction) {
-  const pf_setup *setup = PF_CSETUP_OF(h);
-  int k, N, Ncvec;
+static AS_EXTERNAL NEVER_INLINE(void) zreorder(const pf_setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
+  int k, N = PF_SETUP_N(setup), Ncvec = setup->Ncvec;
   const v4sf *vin = (const v4sf*)in;
   v4sf *vout = (v4sf*)out;
-  PF_TO_TWIN(h, zreorder, (h, in, out, direction))
-  N = PF_SETUP_N(setup);
-  Ncvec = setup->Ncvec;
   assert(in != out && VALIGNED(in) && VALIGNED(out));
 #if SIMD_SZ == 4 /* the eight-lane copy has complex transforms only */
   if (setup->transform == PFFFT_REAL) {
@@ -3290,10 +3285,8 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *fin
 #define ZCONV_SCALE(j, x) vab[j] = VMUL(x, vscal)
 #define ZCONV_PLAIN(j, x) vab[j] = x
 
-extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
-                                          Scalar *ab, Scalar scaling) {
-  const pf_setup *s = PF_CSETUP_OF(h);
-  int Ncvec;
+static AS_EXTERNAL NEVER_INLINE(void) zconvolve_accumulate(const pf_setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
+  int Ncvec = s->Ncvec;
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
@@ -3302,8 +3295,6 @@ extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a
   v4sf vscal = LD_PS1(scaling);
   int i;
 
-  PF_TO_TWIN(h, zconvolve_accumulate, (h, a, b, ab, scaling))
-  Ncvec = s->Ncvec;
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   ar0 = ((v4sf_union*)va)[0].f[0];
   ai0 = ((v4sf_union*)va)[1].f[0];
@@ -3322,18 +3313,15 @@ extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a
   }
 }
 
-extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
-                                     Scalar *ab, Scalar scaling) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(void) zconvolve_scale(const pf_setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
   v4sf vscal = LD_PS1(scaling);
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
   Scalar sar, sai, sbr, sbi;
   int k; /* was i -- but always used "2*i" - except at for() */
-
-  PF_TO_TWIN(h, zconvolve_scale, (h, a, b, ab, scaling))
   const int NcvecMulTwo = 2*s->Ncvec;
+
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   sar = ((v4sf_union*)va)[0].f[0];
   sai = ((v4sf_union*)va)[1].f[0];
@@ -3352,16 +3340,14 @@ extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, con
 }
 
 
-extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Scalar *ab) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(void) zconvolve(const pf_setup *s, const Scalar *a, const Scalar *b, Scalar *ab) {
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
   v4sf *vab = (v4sf*)ab;
   Scalar sar, sai, sbr, sbi;
   int k; /* was i -- but always used "2*i" - except at for() */
-
-  PF_TO_TWIN(h, zconvolve, (h, a, b, ab))
   const int NcvecMulTwo = 2*s->Ncvec;
+
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
   sar = ((v4sf_union*)va)[0].f[0];
   sai = ((v4sf_union*)va)[1].f[0];
@@ -3388,17 +3374,13 @@ extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Sca
 /* real transforms only: none in the eight-lane copy, and -1 for its setups
    (complex) here */
 #ifndef PFFFT_EIGHT_LANES
-extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scalar scaling) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(int) zconvert_zp(const pf_setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
   int j, nv;  /* number of simd vectors: alternating real/imag vector pairs */
   /* no RESTRICT: in may alias out by contract */
   const v4sf *vin = (const v4sf*)in;
   v4sf *vout = (v4sf*)out;
   Scalar nscaling;
   v4sf vs;
-#ifdef PF_LANES_FIELD
-  if (((const pffft_setup_head *)h)->lanes != SIMD_SZ) return -1;
-#endif
   nv = s->Ncvec * 2;
   nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
   vs = LD_PS1(nscaling);
@@ -3433,16 +3415,12 @@ extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar 
   return 0;
 }
 
-extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp, Scalar *ab) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(int) zconvolve_zp(const pf_setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab) {
   int j, np;  /* number of real/imag vector pairs */
   /* no RESTRICT: any pair of pointers may alias by contract */
   const v4sf *vx = (const v4sf*)x;
   const v4sf *vh = (const v4sf*)hzp;
   v4sf *vab = (v4sf*)ab;
-#ifdef PF_LANES_FIELD
-  if (((const pffft_setup_head *)h)->lanes != SIMD_SZ) return -1;
-#endif
   np = s->Ncvec;
   if (s->transform != PFFFT_REAL) return -1;
   assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
@@ -3450,9 +3428,9 @@ extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const S
     with a zero-phase filter (imag vectors all zero):
     Y_re = X_re * H_re   and   Y_im = X_im * H_re.
     The first two vectors additionally carry the real DC and Nyquist
-    coefficients in their f[0] lanes (see FUNC_ZCONVERT_ZP), so that
+    coefficients in their f[0] lanes (see zconvert_zp), so that
     pair is finished scalar-wise, component-wise, exactly like
-    FUNC_ZCONVOLVE_ACCUMULATE() does. */
+    zconvolve_accumulate() does. */
   {
     /* note: the Nyquist product reads hv1.f[0], not hv0.f[0] */
     v4sf_union xv1, hv0, hv1;
@@ -3477,8 +3455,7 @@ extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const S
 
 /* standard routine using scalar floats, without SIMD stuff. */
 
-extern "C" void FUNC_ZREORDER(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_direction_t direction) {
-  const pf_setup *setup = PF_CSETUP_OF(h);
+static AS_EXTERNAL void zreorder(const pf_setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
   int k, N = PF_SETUP_N(setup);
   if (setup->transform == PFFFT_COMPLEX) {
     for (k=0; k < 2*N; ++k) out[k] = in[k];
@@ -3531,14 +3508,14 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *inp
                       setup->twiddle, &setup->ifac[0], -1, setup->pf) == buff[0] ? 0 : 1);
     }
     if (ordered) {
-      FUNC_ZREORDER((const SETUP_STRUCT *)setup, buff[ib], buff[!ib], PFFFT_FORWARD); ib = !ib;
+      zreorder(setup, buff[ib], buff[!ib], PFFFT_FORWARD); ib = !ib;
     }
   } else {
     if (input == buff[ib]) {
       ib = !ib; /* may happen when finput == foutput */
     }
     if (ordered) {
-      FUNC_ZREORDER((const SETUP_STRUCT *)setup, input, buff[!ib], PFFFT_BACKWARD);
+      zreorder(setup, input, buff[!ib], PFFFT_BACKWARD);
       input = buff[!ib];
     }
     if (setup->transform == PFFFT_REAL) {
@@ -3562,9 +3539,7 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *inp
   assert(buff[ib] == output);
 }
 
-extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
-                                          Scalar *ab, Scalar scaling) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(void) zconvolve_accumulate(const pf_setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
@@ -3584,9 +3559,7 @@ extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a
   }
 }
 
-extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
-                                     Scalar *ab, Scalar scaling) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(void) zconvolve_scale(const pf_setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
@@ -3607,9 +3580,7 @@ extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, con
 }
 
 
-extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
-                               Scalar *ab) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(void) zconvolve(const pf_setup *s, const Scalar *a, const Scalar *b, Scalar *ab) {
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
 
@@ -3630,8 +3601,7 @@ extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Sca
 }
 
 
-extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scalar scaling) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(int) zconvert_zp(const pf_setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
   int k, N2 = s->Ncvec * 2;
   Scalar nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
   if (s->transform != PFFFT_REAL) return -1;
@@ -3644,8 +3614,7 @@ extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar 
   return 0;
 }
 
-extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp, Scalar *ab) {
-  const pf_setup *s = PF_CSETUP_OF(h);
+static AS_EXTERNAL NEVER_INLINE(int) zconvolve_zp(const pf_setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab) {
   int k, N2 = s->Ncvec * 2;
   if (s->transform != PFFFT_REAL) return -1;
   ab[0] = x[0] * hzp[0];
@@ -3694,6 +3663,51 @@ extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 1);
 }
 
+/* The other functions of the API hand the setups of the eight-lane copy to
+   it (PF_TO_TWIN), and call the function of this copy for the others. That
+   is not inlined: inlined, zconvolve_accumulate got a third longer with GCC
+   for 32-bit Arm. */
+extern "C" void FUNC_DESTROY(SETUP_STRUCT *s) {
+  if (!s) return;
+  PF_TO_TWIN(s, destroy_setup, (s))
+  destroy_setup(PF_SETUP_OF(s));
+}
+
+extern "C" void FUNC_ZREORDER(const SETUP_STRUCT *s, const Scalar *in, Scalar *out, pffft_direction_t direction) {
+  PF_TO_TWIN(s, zreorder, (s, in, out, direction))
+  zreorder(PF_CSETUP_OF(s), in, out, direction);
+}
+
+extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                          Scalar scaling) {
+  PF_TO_TWIN(s, zconvolve_accumulate, (s, a, b, ab, scaling))
+  zconvolve_accumulate(PF_CSETUP_OF(s), a, b, ab, scaling);
+}
+
+extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                     Scalar scaling) {
+  PF_TO_TWIN(s, zconvolve_scale, (s, a, b, ab, scaling))
+  zconvolve_scale(PF_CSETUP_OF(s), a, b, ab, scaling);
+}
+
+extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab) {
+  PF_TO_TWIN(s, zconvolve, (s, a, b, ab))
+  zconvolve(PF_CSETUP_OF(s), a, b, ab);
+}
+
+/* real transforms only: none in the eight-lane copy, and -1 for its setups
+   (complex) here */
+#ifndef PFFFT_EIGHT_LANES
+extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *s, const Scalar *in, Scalar *out, Scalar scaling) {
+  if (PF_OF_TWIN(s)) return -1;
+  return zconvert_zp(PF_CSETUP_OF(s), in, out, scaling);
+}
+
+extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const Scalar *x, const Scalar *hzp, Scalar *ab) {
+  if (PF_OF_TWIN(s)) return -1;
+  return zconvolve_zp(PF_CSETUP_OF(s), x, hzp, ab);
+}
+#endif
 
 /* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex
    (not in the eight-lane copy, which has its own SIMD_SZ) */

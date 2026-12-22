@@ -107,6 +107,14 @@
 #if defined(COMPILER_GCC)
 #  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
 #  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
+/* for a function with internal linkage that GCC is to compile as an external
+   one: it then expects callers that it does not see, and does not pass the
+   fields of the setup in place of the setup (.isra), for one */
+#  if defined(__clang__)
+#    define AS_EXTERNAL
+#  else
+#    define AS_EXTERNAL __attribute__ ((used))
+#  endif
 /* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
 #  define RESTRICT __restrict__
 /* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size.
@@ -128,6 +136,7 @@
 #elif defined(COMPILER_MSVC)
 #  define ALWAYS_INLINE(return_type) __forceinline return_type
 #  define NEVER_INLINE(return_type) __declspec(noinline) return_type
+#  define AS_EXTERNAL
 #  define RESTRICT __restrict
 /* _alloca aligns to 16 bytes only: AVX vectors (32 bytes) need more, and clang-cl
    loads them with instructions that fault where they are not aligned */
@@ -235,7 +244,6 @@
 #    endif
 #    undef PFFFT_EXPORT
 #    define PFFFT_EXPORT
-extern "C" void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
 #    include "pffft_priv_impl.h"
 #    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #      pragma GCC visibility pop
