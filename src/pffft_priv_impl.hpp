@@ -12,6 +12,37 @@
 #include "pffft_layout.hpp"
 
 /*
+  passf2 and passb2 has been merged here, fsign = -1 for passf2, +1 for passb2
+*/
+static NEVER_INLINE(void) passf2_ps(int ido, int l1, const v4sf* RESTRICT cc, v4sf* RESTRICT ch,
+                                    const float* wa1, float fsign)
+{
+  int k, i;
+  int l1ido = l1 * ido;
+  if (ido <= 2) {
+    for (k = 0; k < l1ido; k += ido, ch += ido, cc += 2 * ido) {
+      ch[0]         = VADD(cc[0], cc[ido + 0]);
+      ch[l1ido]     = VSUB(cc[0], cc[ido + 0]);
+      ch[1]         = VADD(cc[1], cc[ido + 1]);
+      ch[l1ido + 1] = VSUB(cc[1], cc[ido + 1]);
+    }
+  } else {
+    for (k = 0; k < l1ido; k += ido, ch += ido, cc += 2 * ido) {
+      for (i = 0; i < ido - 1; i += 2) {
+        v4sf tr2 = VSUB(cc[i + 0], cc[i + ido + 0]);
+        v4sf ti2 = VSUB(cc[i + 1], cc[i + ido + 1]);
+        v4sf wr = LD_PS1(wa1[i]), wi = VMUL(LD_PS1(fsign), LD_PS1(wa1[i + 1]));
+        ch[i]     = VADD(cc[i + 0], cc[i + ido + 0]);
+        ch[i + 1] = VADD(cc[i + 1], cc[i + ido + 1]);
+        VCPLXMUL(tr2, ti2, wr, wi);
+        ch[i + l1ido]     = tr2;
+        ch[i + l1ido + 1] = ti2;
+      }
+    }
+  }
+}
+
+/*
   passf3 and passb3 has been merged here (Cplx3), fsign = -1 for passf3, +1 for passb3
 
   The radix-3/5 twiddle constants are written as full-precision double literals
@@ -512,3 +543,56 @@ template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_LINES |
 #endif
 } /* namespace */
 } /* extern "C++" */
+
+/*
+  passf5 and passb5 has been merged here, fsign = -1 for passf5, +1 for passb5
+
+  ido == 2 as for Cplx3::body
+*/
+static ALWAYS_INLINE(void) passf5_loop_ps(int ido, int l1, const v4sf* RESTRICT cc,
+                                          v4sf* RESTRICT ch, const float* wa1, const float* wa2,
+                                          const float* wa3, const float* wa4, const float fsign)
+{
+  static const float tr11 = (float) 0.30901699437494742410; /* cos(2*pi/5) = (sqrt(5)-1)/4 */
+  const float        ti11 = (float) 0.95105651629515357212 * fsign; /* sin(2*pi/5) */
+  static const float tr12 = (float) -0.80901699437494742410; /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
+  const float        ti12 = (float) 0.58778525229247312917 * fsign; /* sin(4*pi/5) */
+
+  /* Local variables */
+  int  i, k;
+  v4sf ci2, ci3, ci4, ci5, di3, di4, di5, di2, cr2, cr3, cr5, cr4, ti2, ti3, ti4, ti5, dr3, dr4,
+      dr5, dr2, tr2, tr3, tr4, tr5;
+
+  float wr1, wi1, wr2, wi2, wr3, wi3, wr4, wi4;
+
+#define cc_ref(a_1, a_2) cc[(a_2 - 1) * ido + a_1 + 1]
+#define ch_ref(a_1, a_3) ch[(a_3 - 1) * l1 * ido + a_1 + 1]
+
+  assert(ido >= 2);
+  for (k = 0; k < l1; ++k, cc += 5 * ido, ch += ido) {
+    for (i = 0; i < ido - 1; i += 2) {
+      PASSF5_BFLY(cc_ref(i - 1, 1), cc_ref(i, 1), cc_ref(i - 1, 2), cc_ref(i, 2), cc_ref(i - 1, 3),
+                  cc_ref(i, 3), cc_ref(i - 1, 4), cc_ref(i, 4), cc_ref(i - 1, 5), cc_ref(i, 5), wa1,
+                  wa2, wa3, wa4, i, ch_ref(i - 1, 1), ch_ref(i, 1), ch_ref(i - 1, 2), ch_ref(i, 2),
+                  ch_ref(i - 1, 3), ch_ref(i, 3), ch_ref(i - 1, 4), ch_ref(i, 4), ch_ref(i - 1, 5),
+                  ch_ref(i, 5));
+    }
+  }
+#undef ch_ref
+#undef cc_ref
+}
+
+/* fsign as a constant, as in Cplx3::passf3 */
+static NEVER_INLINE(void) passf5_ps(int ido, int l1, const v4sf* RESTRICT cc, v4sf* RESTRICT ch,
+                                    const float* wa1, const float* wa2, const float* wa3,
+                                    const float* wa4, float fsign)
+{
+  /* no prefetches here: with them, single-precision complex lengths with
+     radix-5 passes were up to 2.6% slower on a Xeon 6975P-C, about as much as
+     double precision gained there */
+  if (fsign < 0) {
+    passf5_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, wa4, -1);
+  } else {
+    passf5_loop_ps(ido, l1, cc, ch, wa1, wa2, wa3, wa4, +1);
+  }
+}
