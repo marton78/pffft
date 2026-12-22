@@ -107,7 +107,21 @@ using Ops = PF_OPS;
 #define VDIV(a, b)             Ops::div(a, b)
 #define VSQRT(a)               Ops::sqrt(a)
 
-#define VTRANSPOSE4(r0, r1, r2, r3) Ops::transpose4(r0, r1, r2, r3)
+/* The function gets vectors of the macro's own: where the rows are elements
+   of an array and it gets their addresses, GCC keeps more of the array on the
+   stack. */
+#define VTRANSPOSE4(r0, r1, r2, r3)              \
+  do {                                           \
+    typename Ops::Vec row_0 = (r0);              \
+    typename Ops::Vec row_1 = (r1);              \
+    typename Ops::Vec row_2 = (r2);              \
+    typename Ops::Vec row_3 = (r3);              \
+    Ops::transpose4(row_0, row_1, row_2, row_3); \
+    r0 = row_0;                                  \
+    r1 = row_1;                                  \
+    r2 = row_2;                                  \
+    r3 = row_3;                                  \
+  } while (0)
 
 /* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
    call from right to left; the first load comes first there too. */
