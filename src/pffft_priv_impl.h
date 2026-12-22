@@ -361,10 +361,10 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    PF_RI8, and the [re | im] branch of their passb4_il, passb6_il and
    passb8_il. */
 /* [re | im] kernels: the leg (x1 - x3) times i of a radix-4 butterfly as
-   passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
+   Cplx4::bfly2 computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
 #  define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))
-/* the radix-4 butterfly of passf4_ri2_ps and Cplx4::body_il with PF_LINES,
+/* the radix-4 butterfly of Cplx4::ri2 and Cplx4::body_il with PF_LINES,
    without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
 #  define YPASSF4_RI(c, y0, y1, y2, y3) do {                                  \
     const Scalar *c_ = (const Scalar *)(c);                                    \
@@ -381,7 +381,7 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
   ..._BFLY, and the radix-4 edge ones). Each expands to exactly the
   statements its callers had before, so every compiler gets the same
   program. An always-inline function with the same body (taking element
-  addresses, or pointer and stride as passf4_bfly_ps does) changed the
+  addresses, or pointer and stride as Cplx4::bfly does) changed the
   callers' code on almost every compiler: longer inner loops and new
   spills. With MSVC for x64 and AVX2, for example, the inner loops of
   complex radix 3 got 6 to 9 stack accesses per step where they had none.

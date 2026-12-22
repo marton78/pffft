@@ -154,261 +154,6 @@ template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<PF_ALL>;
 #endif
 } /* namespace */
 
-/* the radix-4 butterfly of Cplx4::body (and SplitTop::bfly4) for one element:
-   its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
-   output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
-   (the plain loops store into ch, the whole-line ones into a local block) */
-static ALWAYS_INLINE(void) passf4_bfly_ps(const v4sf* RESTRICT c, int s, const Scalar* w1,
-                                          const Scalar* w2, const Scalar* w3, const Scalar fsign,
-                                          v4sf* RESTRICT d, int ds)
-{
-  const v4sf tr1 = VSUB(c[0], c[2 * s + 0]);
-  const v4sf tr2 = VADD(c[0], c[2 * s + 0]);
-  const v4sf ti1 = VSUB(c[1], c[2 * s + 1]);
-  const v4sf ti2 = VADD(c[1], c[2 * s + 1]);
-  const v4sf tr4 = VSUB(c[3 * s + 1], c[1 * s + 1]); /* times fsign below */
-  const v4sf ti4 = VSUB(c[1 * s + 0], c[3 * s + 0]);
-  const v4sf tr3 = VADD(c[s + 0], c[3 * s + 0]);
-  const v4sf ti3 = VADD(c[s + 1], c[3 * s + 1]);
-
-  d[0]     = VADD(tr2, tr3);
-  v4sf cr3 = VSUB(tr2, tr3);
-  d[1]     = VADD(ti2, ti3);
-  v4sf ci3 = VSUB(ti2, ti3);
-
-  v4sf         cr2 = VADD_FSIGN(tr1, tr4);
-  v4sf         cr4 = VSUB_FSIGN(tr1, tr4);
-  v4sf         ci2 = VADD_FSIGN(ti1, ti4);
-  v4sf         ci4 = VSUB_FSIGN(ti1, ti4);
-  const Scalar wr1 = w1[0];
-  const Scalar wi1 = fsign * w1[1];
-  VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
-  const Scalar wr2 = w2[0];
-  const Scalar wi2 = fsign * w2[1];
-  d[ds]            = cr2;
-  d[ds + 1]        = ci2;
-
-  VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
-  const Scalar wr3 = w3[0];
-  const Scalar wi3 = fsign * w3[1];
-  d[2 * ds]        = cr3;
-  d[2 * ds + 1]    = ci3;
-
-  VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
-  d[3 * ds]     = cr4;
-  d[3 * ds + 1] = ci4;
-}
-
-/* the butterfly of Cplx4::body with ido == 2 (no twiddles) for the block c:
-   output j to d[j*ds], d[j*ds + 1] */
-static ALWAYS_INLINE(void) passf4_bfly2_ps(const v4sf* RESTRICT c, const Scalar fsign,
-                                           v4sf* RESTRICT d, int ds)
-{
-  constexpr int ido = 2;
-  const v4sf    tr1 = VSUB(c[0], c[2 * ido + 0]);
-  const v4sf    tr2 = VADD(c[0], c[2 * ido + 0]);
-  const v4sf    ti1 = VSUB(c[1], c[2 * ido + 1]);
-  const v4sf    ti2 = VADD(c[1], c[2 * ido + 1]);
-  const v4sf    ti4 = VSUB(c[1 * ido + 0], c[3 * ido + 0]); /* times fsign below */
-  const v4sf    tr4 = VSUB(c[3 * ido + 1], c[1 * ido + 1]);
-  const v4sf    tr3 = VADD(c[ido + 0], c[3 * ido + 0]);
-  const v4sf    ti3 = VADD(c[ido + 1], c[3 * ido + 1]);
-
-  d[0]          = VADD(tr2, tr3);
-  d[1]          = VADD(ti2, ti3);
-  d[ds]         = VADD_FSIGN(tr1, tr4);
-  d[ds + 1]     = VADD_FSIGN(ti1, ti4);
-  d[2 * ds]     = VSUB(tr2, tr3);
-  d[2 * ds + 1] = VSUB(ti2, ti3);
-  d[3 * ds]     = VSUB_FSIGN(tr1, tr4);
-  d[3 * ds + 1] = VSUB_FSIGN(ti1, ti4);
-}
-
-/* Cplx4::body with e elements per step (a constant): 1, or 2 with PF_LINES
-   and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
-   a whole 64-byte line, at a time (with 32-byte vectors one element already
-   is one). With ido == 2 the elements are those of e consecutive k. */
-static ALWAYS_INLINE(void) passf4_steps_ps(int ido, int l1, const v4sf* RESTRICT cc,
-                                           v4sf* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                           const Scalar* wa3, const Scalar fsign, const int pf,
-                                           const int e)
-{
-  const int l1ido = l1 * ido;
-  /* with e == 2: the outputs of the step's two elements (here, not in
-     the loops, where GCC picks another loop test) */
-  v4sf o[8], q[8];
-  if (ido == 2) {
-    for (int k = 0; k < l1ido; k += e * ido, ch += e * ido, cc += 4 * e * ido) {
-      PF_PREFETCH(pf, ch, 1);
-      PF_PREFETCH(pf, ch + 1 * l1ido, 1);
-      PF_PREFETCH(pf, ch + 2 * l1ido, 1);
-      PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-      if (e == 1) {
-        passf4_bfly2_ps(cc, fsign, ch, l1ido);
-        continue;
-      }
-      passf4_bfly2_ps(cc, fsign, o, 2);
-      passf4_bfly2_ps(cc + 4 * ido, fsign, q, 2);
-      for (int j = 0; j < 4; ++j) {
-        ch[j * l1ido]     = o[2 * j];
-        ch[j * l1ido + 1] = o[2 * j + 1];
-        ch[j * l1ido + 2] = q[2 * j];
-        ch[j * l1ido + 3] = q[2 * j + 1];
-      }
-    }
-    return;
-  }
-  for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 4 * ido) {
-    for (int i = 0; i < ido - 1; i += 2 * e) {
-      PF_PREFETCH(pf, ch + i, 1);
-      PF_PREFETCH(pf, ch + i + 1 * l1ido, 1);
-      PF_PREFETCH(pf, ch + i + 2 * l1ido, 1);
-      PF_PREFETCH(pf, ch + i + 3 * l1ido, 1);
-      if (e == 1) {
-        passf4_bfly_ps(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, ch + i, l1ido);
-        continue;
-      }
-      passf4_bfly_ps(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, o, 2);
-      passf4_bfly_ps(cc + i + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, fsign, q, 2);
-      for (int j = 0; j < 4; ++j) {
-        ch[i + j * l1ido]     = o[2 * j];
-        ch[i + j * l1ido + 1] = o[2 * j + 1];
-        ch[i + j * l1ido + 2] = q[2 * j];
-        ch[i + j * l1ido + 3] = q[2 * j + 1];
-      }
-    }
-  }
-}
-
-#if PF_WIDE
-/* Cplx4::body for ido > 2 and an even l1: rows k and k+1 in each register
-   (see PF_WIDE). Input j of element i/2 of row k is cc[i + j*ido], of row
-   k+1 cc[i + (j+4)*ido]; output j goes to ch[i + j*l1ido], of row k+1 to
-   ch[i + j*l1ido + ido]. Three input and four output pointers, stepped
-   together, keep the sixteen streams in registers with gcc and MSVC. */
-static ALWAYS_INLINE(void) passf4_rows2_ps(int ido, int l1, const v4sf* RESTRICT cc,
-                                           v4sf* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                           const Scalar* wa3, const Scalar fsign, const int pf)
-{
-  const int l1ido = l1 * ido;
-  for (int k = 0; k < l1ido; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
-    /* block m = 0..7 (input j of row k, then of row k+1) at cc + m*ido */
-    const v4sf* b0 = cc;
-    const v4sf* b3 = cc + 3 * ido;
-    const v4sf* b6 = cc + 6 * ido;
-    v4sf*       o0 = ch;
-    v4sf*       o1 = ch + l1ido;
-    v4sf*       o2 = ch + 2 * l1ido;
-    v4sf*       o3 = ch + 3 * l1ido;
-    for (int i  = 0; i < ido - 1;
-         i += 2, b0 += 2, b3 += 2, b6 += 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2)
-    {
-      PF_PREFETCH(pf, o0, 1);
-      PF_PREFETCH(pf, o0 + ido, 1);
-      PF_PREFETCH(pf, o1, 1);
-      PF_PREFETCH(pf, o1 + ido, 1);
-      PF_PREFETCH(pf, o2, 1);
-      PF_PREFETCH(pf, o2 + ido, 1);
-      PF_PREFETCH(pf, o3, 1);
-      PF_PREFETCH(pf, o3 + ido, 1);
-      const v8sf x0r = yload2(b0, b0 + 4 * ido);
-      const v8sf x0i = yload2(b0 + 1, b0 + 4 * ido + 1);
-      const v8sf x1r = yload2(b0 + ido, b3 + 2 * ido);
-      const v8sf x1i = yload2(b0 + ido + 1, b3 + 2 * ido + 1);
-      const v8sf x2r = yload2(b0 + 2 * ido, b6);
-      const v8sf x2i = yload2(b0 + 2 * ido + 1, b6 + 1);
-      const v8sf x3r = yload2(b3, b3 + 4 * ido);
-      const v8sf x3i = yload2(b3 + 1, b3 + 4 * ido + 1);
-      /* passf4_bfly_ps */
-      const v8sf tr1 = YSUB(x0r, x2r);
-      const v8sf tr2 = YADD(x0r, x2r);
-      const v8sf ti1 = YSUB(x0i, x2i);
-      const v8sf ti2 = YADD(x0i, x2i);
-      const v8sf tr4 = YSUB(x3i, x1i);
-      const v8sf ti4 = YSUB(x1r, x3r);
-      const v8sf tr3 = YADD(x1r, x3r);
-      const v8sf ti3 = YADD(x1i, x3i);
-      ystore2(o0, o0 + ido, YADD(tr2, tr3));
-      ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
-      v8sf cr3 = YSUB(tr2, tr3);
-      v8sf ci3 = YSUB(ti2, ti3);
-      v8sf cr2 = YADD_FSIGN(tr1, tr4);
-      v8sf cr4 = YSUB_FSIGN(tr1, tr4);
-      v8sf ci2 = YADD_FSIGN(ti1, ti4);
-      v8sf ci4 = YSUB_FSIGN(ti1, ti4);
-      v8sf wr  = YSET1(wa1 + i);
-      v8sf wi  = YSET1(wa1 + i + 1);
-      YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
-      ystore2(o1, o1 + ido, cr2);
-      ystore2(o1 + 1, o1 + ido + 1, ci2);
-      wr = YSET1(wa2 + i);
-      wi = YSET1(wa2 + i + 1);
-      YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
-      ystore2(o2, o2 + ido, cr3);
-      ystore2(o2 + 1, o2 + ido + 1, ci3);
-      wr = YSET1(wa3 + i);
-      wi = YSET1(wa3 + i + 1);
-      YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
-      ystore2(o3, o3 + ido, cr4);
-      ystore2(o3 + 1, o3 + ido + 1, ci4);
-      Y_KEEP(b0);
-      Y_KEEP(b3);
-      Y_KEEP(b6);
-      Y_KEEP(o0);
-      Y_KEEP(o1);
-      Y_KEEP(o2);
-      Y_KEEP(o3);
-    }
-  }
-}
-
-/* Cplx4::body for ido == 2 (no twiddles): each element as [re | im] in one
-   register (see PF_WIDE), e of them per step: 2 with PF_LINES, so that each
-   output stream gets a whole 64-byte line, its two halves stored one after
-   the other, as passf4_steps_ps stores its four vectors. */
-static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf* RESTRICT cc, v4sf* RESTRICT ch,
-                                         const Scalar fsign, const int pf, const int e)
-{
-  const int l1ido = 2 * l1;
-  if (e == 2) {
-    for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
-      v8sf y0, y1, y2, y3, z0, z1, z2, z3;
-      PF_PREFETCH(pf, ch, 1);
-      PF_PREFETCH(pf, ch + 1 * l1ido, 1);
-      PF_PREFETCH(pf, ch + 2 * l1ido, 1);
-      PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-      YPASSF4_RI(cc, y0, y1, y2, y3);
-      YPASSF4_RI(cc + 8, z0, z1, z2, z3);
-      YSTORE(ch, y0);
-      YSTORE(ch + 2, z0);
-      YSTORE(ch + l1ido, y1);
-      YSTORE(ch + l1ido + 2, z1);
-      YSTORE(ch + 2 * l1ido, y2);
-      YSTORE(ch + 2 * l1ido + 2, z2);
-      YSTORE(ch + 3 * l1ido, y3);
-      YSTORE(ch + 3 * l1ido + 2, z3);
-    }
-    return;
-  }
-  for (int k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
-    PF_PREFETCH(pf, ch, 1);
-    PF_PREFETCH(pf, ch + 1 * l1ido, 1);
-    PF_PREFETCH(pf, ch + 2 * l1ido, 1);
-    PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-    for (int s = 0; s < e; ++s) {
-      const Scalar* c  = (const Scalar*) (cc + 8 * s);
-      Scalar*       d  = (Scalar*) (ch + 2 * s);
-      v8sf          c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
-      v8sf          t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
-      YSTORE(d, YADD(t2, t3));
-      YSTORE(d + 4 * l1ido, YADD_FSIGN(t1, t4));
-      YSTORE(d + 8 * l1ido, YSUB(t2, t3));
-      YSTORE(d + 12 * l1ido, YSUB_FSIGN(t1, t4));
-    }
-  }
-}
-#endif
-
 namespace {
 /*
   The complex radix-4 pass, a template of the layout L, as Cplx3: body
@@ -436,6 +181,259 @@ template <class L> struct Cplx4
                       const Scalar* wa3, Scalar fsign);
   using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
 
+  /* the radix-4 butterfly of Cplx4::body (and SplitTop::bfly4) for one element:
+     its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
+     output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
+     (the plain loops store into ch, the whole-line ones into a local block) */
+  static ALWAYS_INLINE(void) bfly(const Vec* RESTRICT c, int s, const Scalar* w1, const Scalar* w2,
+                                  const Scalar* w3, const Scalar fsign, Vec* RESTRICT d, int ds)
+  {
+    const Vec tr1 = VSUB(c[0], c[2 * s + 0]);
+    const Vec tr2 = VADD(c[0], c[2 * s + 0]);
+    const Vec ti1 = VSUB(c[1], c[2 * s + 1]);
+    const Vec ti2 = VADD(c[1], c[2 * s + 1]);
+    const Vec tr4 = VSUB(c[3 * s + 1], c[1 * s + 1]); /* times fsign below */
+    const Vec ti4 = VSUB(c[1 * s + 0], c[3 * s + 0]);
+    const Vec tr3 = VADD(c[s + 0], c[3 * s + 0]);
+    const Vec ti3 = VADD(c[s + 1], c[3 * s + 1]);
+
+    d[0]    = VADD(tr2, tr3);
+    Vec cr3 = VSUB(tr2, tr3);
+    d[1]    = VADD(ti2, ti3);
+    Vec ci3 = VSUB(ti2, ti3);
+
+    Vec          cr2 = VADD_FSIGN(tr1, tr4);
+    Vec          cr4 = VSUB_FSIGN(tr1, tr4);
+    Vec          ci2 = VADD_FSIGN(ti1, ti4);
+    Vec          ci4 = VSUB_FSIGN(ti1, ti4);
+    const Scalar wr1 = w1[0];
+    const Scalar wi1 = fsign * w1[1];
+    VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
+    const Scalar wr2 = w2[0];
+    const Scalar wi2 = fsign * w2[1];
+    d[ds]            = cr2;
+    d[ds + 1]        = ci2;
+
+    VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
+    const Scalar wr3 = w3[0];
+    const Scalar wi3 = fsign * w3[1];
+    d[2 * ds]        = cr3;
+    d[2 * ds + 1]    = ci3;
+
+    VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
+    d[3 * ds]     = cr4;
+    d[3 * ds + 1] = ci4;
+  }
+
+  /* the butterfly of Cplx4::body with ido == 2 (no twiddles) for the block c:
+     output j to d[j*ds], d[j*ds + 1] */
+  static ALWAYS_INLINE(void) bfly2(const Vec* RESTRICT c, const Scalar fsign, Vec* RESTRICT d,
+                                   int ds)
+  {
+    constexpr int ido = 2;
+    const Vec     tr1 = VSUB(c[0], c[2 * ido + 0]);
+    const Vec     tr2 = VADD(c[0], c[2 * ido + 0]);
+    const Vec     ti1 = VSUB(c[1], c[2 * ido + 1]);
+    const Vec     ti2 = VADD(c[1], c[2 * ido + 1]);
+    const Vec     ti4 = VSUB(c[1 * ido + 0], c[3 * ido + 0]); /* times fsign below */
+    const Vec     tr4 = VSUB(c[3 * ido + 1], c[1 * ido + 1]);
+    const Vec     tr3 = VADD(c[ido + 0], c[3 * ido + 0]);
+    const Vec     ti3 = VADD(c[ido + 1], c[3 * ido + 1]);
+
+    d[0]          = VADD(tr2, tr3);
+    d[1]          = VADD(ti2, ti3);
+    d[ds]         = VADD_FSIGN(tr1, tr4);
+    d[ds + 1]     = VADD_FSIGN(ti1, ti4);
+    d[2 * ds]     = VSUB(tr2, tr3);
+    d[2 * ds + 1] = VSUB(ti2, ti3);
+    d[3 * ds]     = VSUB_FSIGN(tr1, tr4);
+    d[3 * ds + 1] = VSUB_FSIGN(ti1, ti4);
+  }
+
+  /* Cplx4::body with e elements per step (a constant): 1, or 2 with PF_LINES
+     and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
+     a whole 64-byte line, at a time (with 32-byte vectors one element already
+     is one). With ido == 2 the elements are those of e consecutive k. */
+  static ALWAYS_INLINE(void) steps(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
+                                   const Scalar fsign, const int pf, const int e)
+  {
+    const int l1ido = l1 * ido;
+    /* with e == 2: the outputs of the step's two elements (here, not in
+       the loops, where GCC picks another loop test) */
+    Vec o[8], q[8];
+    if (ido == 2) {
+      for (int k = 0; k < l1ido; k += e * ido, ch += e * ido, cc += 4 * e * ido) {
+        PF_PREFETCH(pf, ch, 1);
+        PF_PREFETCH(pf, ch + 1 * l1ido, 1);
+        PF_PREFETCH(pf, ch + 2 * l1ido, 1);
+        PF_PREFETCH(pf, ch + 3 * l1ido, 1);
+        if (e == 1) {
+          bfly2(cc, fsign, ch, l1ido);
+          continue;
+        }
+        bfly2(cc, fsign, o, 2);
+        bfly2(cc + 4 * ido, fsign, q, 2);
+        for (int j = 0; j < 4; ++j) {
+          ch[j * l1ido]     = o[2 * j];
+          ch[j * l1ido + 1] = o[2 * j + 1];
+          ch[j * l1ido + 2] = q[2 * j];
+          ch[j * l1ido + 3] = q[2 * j + 1];
+        }
+      }
+      return;
+    }
+    for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 4 * ido) {
+      for (int i = 0; i < ido - 1; i += 2 * e) {
+        PF_PREFETCH(pf, ch + i, 1);
+        PF_PREFETCH(pf, ch + i + 1 * l1ido, 1);
+        PF_PREFETCH(pf, ch + i + 2 * l1ido, 1);
+        PF_PREFETCH(pf, ch + i + 3 * l1ido, 1);
+        if (e == 1) {
+          bfly(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, ch + i, l1ido);
+          continue;
+        }
+        bfly(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, o, 2);
+        bfly(cc + i + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, fsign, q, 2);
+        for (int j = 0; j < 4; ++j) {
+          ch[i + j * l1ido]     = o[2 * j];
+          ch[i + j * l1ido + 1] = o[2 * j + 1];
+          ch[i + j * l1ido + 2] = q[2 * j];
+          ch[i + j * l1ido + 3] = q[2 * j + 1];
+        }
+      }
+    }
+  }
+
+#if PF_WIDE
+  /* Cplx4::body for ido > 2 and an even l1: rows k and k+1 in each register
+     (see PF_WIDE). Input j of element i/2 of row k is cc[i + j*ido], of row
+     k+1 cc[i + (j+4)*ido]; output j goes to ch[i + j*l1ido], of row k+1 to
+     ch[i + j*l1ido + ido]. Three input and four output pointers, stepped
+     together, keep the sixteen streams in registers with gcc and MSVC. */
+  static ALWAYS_INLINE(void) rows2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
+                                   const Scalar fsign, const int pf)
+  {
+    const int l1ido = l1 * ido;
+    for (int k = 0; k < l1ido; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
+      /* block m = 0..7 (input j of row k, then of row k+1) at cc + m*ido */
+      const Vec* b0 = cc;
+      const Vec* b3 = cc + 3 * ido;
+      const Vec* b6 = cc + 6 * ido;
+      Vec*       o0 = ch;
+      Vec*       o1 = ch + l1ido;
+      Vec*       o2 = ch + 2 * l1ido;
+      Vec*       o3 = ch + 3 * l1ido;
+      for (int i  = 0; i < ido - 1;
+           i += 2, b0 += 2, b3 += 2, b6 += 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2)
+      {
+        PF_PREFETCH(pf, o0, 1);
+        PF_PREFETCH(pf, o0 + ido, 1);
+        PF_PREFETCH(pf, o1, 1);
+        PF_PREFETCH(pf, o1 + ido, 1);
+        PF_PREFETCH(pf, o2, 1);
+        PF_PREFETCH(pf, o2 + ido, 1);
+        PF_PREFETCH(pf, o3, 1);
+        PF_PREFETCH(pf, o3 + ido, 1);
+        const v8sf x0r = yload2(b0, b0 + 4 * ido);
+        const v8sf x0i = yload2(b0 + 1, b0 + 4 * ido + 1);
+        const v8sf x1r = yload2(b0 + ido, b3 + 2 * ido);
+        const v8sf x1i = yload2(b0 + ido + 1, b3 + 2 * ido + 1);
+        const v8sf x2r = yload2(b0 + 2 * ido, b6);
+        const v8sf x2i = yload2(b0 + 2 * ido + 1, b6 + 1);
+        const v8sf x3r = yload2(b3, b3 + 4 * ido);
+        const v8sf x3i = yload2(b3 + 1, b3 + 4 * ido + 1);
+        /* as bfly */
+        const v8sf tr1 = YSUB(x0r, x2r);
+        const v8sf tr2 = YADD(x0r, x2r);
+        const v8sf ti1 = YSUB(x0i, x2i);
+        const v8sf ti2 = YADD(x0i, x2i);
+        const v8sf tr4 = YSUB(x3i, x1i);
+        const v8sf ti4 = YSUB(x1r, x3r);
+        const v8sf tr3 = YADD(x1r, x3r);
+        const v8sf ti3 = YADD(x1i, x3i);
+        ystore2(o0, o0 + ido, YADD(tr2, tr3));
+        ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
+        v8sf cr3 = YSUB(tr2, tr3);
+        v8sf ci3 = YSUB(ti2, ti3);
+        v8sf cr2 = YADD_FSIGN(tr1, tr4);
+        v8sf cr4 = YSUB_FSIGN(tr1, tr4);
+        v8sf ci2 = YADD_FSIGN(ti1, ti4);
+        v8sf ci4 = YSUB_FSIGN(ti1, ti4);
+        v8sf wr  = YSET1(wa1 + i);
+        v8sf wi  = YSET1(wa1 + i + 1);
+        YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
+        ystore2(o1, o1 + ido, cr2);
+        ystore2(o1 + 1, o1 + ido + 1, ci2);
+        wr = YSET1(wa2 + i);
+        wi = YSET1(wa2 + i + 1);
+        YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
+        ystore2(o2, o2 + ido, cr3);
+        ystore2(o2 + 1, o2 + ido + 1, ci3);
+        wr = YSET1(wa3 + i);
+        wi = YSET1(wa3 + i + 1);
+        YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
+        ystore2(o3, o3 + ido, cr4);
+        ystore2(o3 + 1, o3 + ido + 1, ci4);
+        Y_KEEP(b0);
+        Y_KEEP(b3);
+        Y_KEEP(b6);
+        Y_KEEP(o0);
+        Y_KEEP(o1);
+        Y_KEEP(o2);
+        Y_KEEP(o3);
+      }
+    }
+  }
+
+  /* Cplx4::body for ido == 2 (no twiddles): each element as [re | im] in one
+     register (see PF_WIDE), e of them per step: 2 with PF_LINES, so that each
+     output stream gets a whole 64-byte line, its two halves stored one after
+     the other, as steps() stores its four vectors. */
+  static ALWAYS_INLINE(void) ri2(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                 const Scalar fsign, const int pf, const int e)
+  {
+    const int l1ido = 2 * l1;
+    if (e == 2) {
+      for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
+        v8sf y0, y1, y2, y3, z0, z1, z2, z3;
+        PF_PREFETCH(pf, ch, 1);
+        PF_PREFETCH(pf, ch + 1 * l1ido, 1);
+        PF_PREFETCH(pf, ch + 2 * l1ido, 1);
+        PF_PREFETCH(pf, ch + 3 * l1ido, 1);
+        YPASSF4_RI(cc, y0, y1, y2, y3);
+        YPASSF4_RI(cc + 8, z0, z1, z2, z3);
+        YSTORE(ch, y0);
+        YSTORE(ch + 2, z0);
+        YSTORE(ch + l1ido, y1);
+        YSTORE(ch + l1ido + 2, z1);
+        YSTORE(ch + 2 * l1ido, y2);
+        YSTORE(ch + 2 * l1ido + 2, z2);
+        YSTORE(ch + 3 * l1ido, y3);
+        YSTORE(ch + 3 * l1ido + 2, z3);
+      }
+      return;
+    }
+    for (int k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
+      PF_PREFETCH(pf, ch, 1);
+      PF_PREFETCH(pf, ch + 1 * l1ido, 1);
+      PF_PREFETCH(pf, ch + 2 * l1ido, 1);
+      PF_PREFETCH(pf, ch + 3 * l1ido, 1);
+      for (int s = 0; s < e; ++s) {
+        const Scalar* c  = (const Scalar*) (cc + 8 * s);
+        Scalar*       d  = (Scalar*) (ch + 2 * s);
+        v8sf          c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
+        v8sf          t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+        YSTORE(d, YADD(t2, t3));
+        YSTORE(d + 4 * l1ido, YADD_FSIGN(t1, t4));
+        YSTORE(d + 8 * l1ido, YSUB(t2, t3));
+        YSTORE(d + 12 * l1ido, YSUB_FSIGN(t1, t4));
+      }
+    }
+  }
+#endif
+
   static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   const Scalar fsign, const int pf)
@@ -444,24 +442,24 @@ template <class L> struct Cplx4
 #if PF_WIDE
     if (pf & PF_RI4) {
       assert(ido == 2);
-      if ((pf & PF_LINES) && l1 % 2 == 0) passf4_ri2_ps(l1, cc, ch, fsign, pf, 2);
-      else passf4_ri2_ps(l1, cc, ch, fsign, pf, 1);
+      if ((pf & PF_LINES) && l1 % 2 == 0) ri2(l1, cc, ch, fsign, pf, 2);
+      else ri2(l1, cc, ch, fsign, pf, 1);
       return;
     }
     if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
-      passf4_rows2_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
+      rows2(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
       return;
     }
 #endif
     if ((pf & PF_LINES) && sizeof(Vec) == 16 && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0))
-      passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 2);
-    else passf4_steps_ps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 1);
+      steps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 2);
+    else steps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 1);
   }
 
   /* The loop of passb4_il: body with ido == 2, fsign == +1 and the outputs
      interleaved, e elements per step: 1, or 2 with whole-line stores (with
      PF_LINES and 16-byte vectors), so that each output stream gets a whole
-     64-byte line at a time, as passf4_steps_ps stores them */
+     64-byte line at a time, as steps() stores them */
   static ALWAYS_INLINE(void) body_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, const int pf,
                                      const int e)
   {
@@ -469,7 +467,7 @@ template <class L> struct Cplx4
     const int    l1ido = 2 * l1;
 #if PF_WIDE
     if (pf & PF_RI4) {
-      /* passf4_ri2_ps with the outputs interleaved */
+      /* ri2() with the outputs interleaved */
       const v8si il = YIL_IDX;
       if (e == 2) {
         for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
@@ -515,7 +513,7 @@ template <class L> struct Cplx4
       PF_PREFETCH(pf, ch + 1 * l1ido, 1);
       PF_PREFETCH(pf, ch + 2 * l1ido, 1);
       PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-      passf4_bfly2_ps(cc, fsign, o, 2);
+      bfly2(cc, fsign, o, 2);
       if (e == 1) {
         for (int j = 0; j < 4; ++j) {
           const Vec re = o[2 * j], im = o[2 * j + 1];
@@ -523,7 +521,7 @@ template <class L> struct Cplx4
         }
         continue;
       }
-      passf4_bfly2_ps(cc + 8, fsign, q, 2);
+      bfly2(cc + 8, fsign, q, 2);
       for (int j = 0; j < 4; ++j) {
         Vec a0, a1, a2, a3;
         INTERLEAVE2(o[2 * j], o[2 * j + 1], a0, a1);
@@ -1702,14 +1700,14 @@ template <class L> struct Real3
    o0 and o2 get ch(0) of output blocks 0 and 2, o1 and o3 ch(ido-1) of
    blocks 1 and 3. It declares a0..a3, tr1 and tr2 in the caller's block. */
 #define RADF4_FIRST(c0, c1, c2, c3, o0, o1, o2, o3) \
-  v4sf a0 = c0, a1 = c1;                            \
-  v4sf a2 = c2, a3 = c3;                            \
-  v4sf tr1 = VADD(a1, a3);                          \
-  v4sf tr2 = VADD(a0, a2);                          \
-  o1       = VSUB(a0, a2);                          \
-  o2       = VSUB(a3, a1);                          \
-  o0       = VADD(tr1, tr2);                        \
-  o3       = VSUB(tr2, tr1)
+  Vec a0 = c0, a1 = c1;                             \
+  Vec a2 = c2, a3 = c3;                             \
+  Vec tr1 = VADD(a1, a3);                           \
+  Vec tr2 = VADD(a0, a2);                           \
+  o1      = VSUB(a0, a2);                           \
+  o2      = VSUB(a3, a1);                           \
+  o0      = VADD(tr1, tr2);                         \
+  o3      = VSUB(tr2, tr1)
 
 /* the radb4 butterfly of element i = 0 of a row (Real4::rowsb and the
    plain loop of Real4::bodyb): a_ and c_ are cc(0) of input blocks 0
@@ -1717,8 +1715,8 @@ template <class L> struct Real3
    blocks 0..3. It declares a, b, c and d in the caller's block, uses its
    constant two and sets its tr1..tr4. */
 #define RADB4_FIRST(a_, b_, c_, d_, o0, o1, o2, o3) \
-  v4sf a = a_, b = b_;                              \
-  v4sf c = c_, d = d_;                              \
+  Vec a = a_, b = b_;                               \
+  Vec c = c_, d = d_;                               \
   tr3 = SVMUL(two, d);                              \
   tr2 = VADD(a, b);                                 \
   tr1 = VSUB(a, b);                                 \
@@ -1734,14 +1732,14 @@ template <class L> struct Real3
    output blocks 0 and 2, o1 and o3 ch(0) of blocks 1 and 3. It declares a,
    b, c, d, ti1 and tr1 in the caller's block and uses its minus_hsqt2. */
 #define RADF4_LAST(a_, b_, c_, d_, o0, o1, o2, o3) \
-  v4sf a = a_, b = b_;                             \
-  v4sf c = c_, d = d_;                             \
-  v4sf ti1 = SVMUL(minus_hsqt2, VADD(a, b));       \
-  v4sf tr1 = SVMUL(minus_hsqt2, VSUB(b, a));       \
-  o0       = VADD(tr1, c);                         \
-  o2       = VSUB(c, tr1);                         \
-  o1       = VSUB(ti1, d);                         \
-  o3       = VADD(ti1, d)
+  Vec a = a_, b = b_;                              \
+  Vec c = c_, d = d_;                              \
+  Vec ti1 = SVMUL(minus_hsqt2, VADD(a, b));        \
+  Vec tr1 = SVMUL(minus_hsqt2, VSUB(b, a));        \
+  o0      = VADD(tr1, c);                          \
+  o2      = VSUB(c, tr1);                          \
+  o1      = VSUB(ti1, d);                          \
+  o3      = VADD(ti1, d)
 
 /* the radb4 butterfly of element i = ido-1 of a row, ido even (Real4::rowsb
    and the plain loop of Real4::bodyb): a_ and b_ are cc(0) of input blocks
@@ -1750,8 +1748,8 @@ template <class L> struct Real3
    its tr1, tr2, ti1 and ti2 (as RADB4_FIRST does) and uses its
    minus_sqrt2. */
 #define RADB4_LAST(a_, b_, c_, d_, o0, o1, o2, o3) \
-  v4sf c = c_, d = d_;                             \
-  v4sf a = a_, b = b_;                             \
+  Vec c = c_, d = d_;                              \
+  Vec a = a_, b = b_;                              \
   tr1 = VSUB(c, d);                                \
   tr2 = VADD(c, d);                                \
   ti1 = VADD(b, a);                                \
@@ -3177,7 +3175,7 @@ template <class L> struct Real6
   cplx_reorder_preprocess (SPLIT_TOP_RPRE) of the backward one. That saves
   a sweep over the array, which out of cache made 4 to 7% of a transform.
   The butterflies are those of Cplx3, Cplx4 and Cplx5 with l1 == 1, for
-  the same results bit for bit (PASSF3_BFLY, passf4_bfly_ps, PASSF5_BFLY),
+  the same results bit for bit (PASSF3_BFLY, Cplx4::bfly, PASSF5_BFLY),
   in a loop of their own rather than a load option of those loops: that
   cost double-precision complex transforms in cache up to 3.4% on an M2.
 
@@ -3281,7 +3279,7 @@ template <class L> struct SplitTop
   }
 
   /* the radix-4 butterflies for e elements (x[8s..8s+7]: element s) at i:
-     passf4_bfly_ps; with e = 2 each output stream gets its two elements, a
+     Cplx4::bfly; with e = 2 each output stream gets its two elements, a
      whole 64-byte line with 16-byte vectors, at a time */
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
                                    const Scalar fsign, const int pf, const int e)
@@ -3292,11 +3290,11 @@ template <class L> struct SplitTop
     PF_PREFETCH(pf, ch + i + 2 * ido, 1);
     PF_PREFETCH(pf, ch + i + 3 * ido, 1);
     if (e == 1) {
-      passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, fsign, ch + i, ido);
+      Cplx4<L>::bfly(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, fsign, ch + i, ido);
       return;
     }
-    passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, fsign, o, 2);
-    passf4_bfly_ps(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2 * ido + i + 2, fsign, q, 2);
+    Cplx4<L>::bfly(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, fsign, o, 2);
+    Cplx4<L>::bfly(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2 * ido + i + 2, fsign, q, 2);
     for (int j = 0; j < 4; ++j) {
       ch[i + j * ido]     = o[2 * j];
       ch[i + j * ido + 1] = o[2 * j + 1];
