@@ -5,7 +5,9 @@
    Not a header of its own: pffft_priv_impl.h includes it once, where its
    code stood, after the macros and types that it uses. The place keeps the
    order of the functions in each copy, on which GCC's folding and cloning
-   of them depend. */
+   of them depend. Where the functions that a template replaces stood
+   further down in pffft_priv_impl.h, its kernels are instantiated there:
+   that line, not the template, decides their place. */
 
 /* the layout of this copy as a C++ type, for the kernels that are
    templates of it */
@@ -629,5 +631,111 @@ template <class L> struct Cplx5
 };
 /* instantiated here for its place in the object (see the top of this file) */
 template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
+} /* namespace */
+} /* extern "C++" */
+
+extern "C++"
+{
+namespace {
+/*
+  Real radix-8 passes, forward and backward, only for ido == 1.
+
+  rffti1_ps puts a factor 8 only last, in place of the lone 2 and a 4.
+  That factor's pass is the first of rfftf1_ps and the last of rfftb1_ps,
+  where ido == 1, so it takes no twiddles: one pass fewer over the data,
+  and the radix-2 pass that goes away is the one with the largest ido,
+  with twiddles. For each k, the 8 legs are the real vectors cc[k + j*l1]
+  (forward input, backward output), and the half-complex block
+  X0, Re X1, Im X1, Re X2, Im X2, Re X3, Im X3, X4 at 8*k (forward
+  output, backward input), as radf4_ps lays out X0, Re X1, Im X1, X2.
+
+  The forward pass, radf8, is a template of the layout L, and its only
+  kernel, without flags (PF_ALL, ...), so a pass calls it directly.
+*/
+template <class L> struct Real8
+{
+  using Vec    = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernel */
+  using Kernel = void(int l1, const Vec* cc, Vec* ch);
+
+  static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
+    const Vec* RESTRICT cc_end      = cc + l1;
+    while (cc < cc_end) {
+      const Vec x0 = cc[0], x1 = cc[1 * l1], x2 = cc[2 * l1], x3 = cc[3 * l1];
+      const Vec x4 = cc[4 * l1], x5 = cc[5 * l1], x6 = cc[6 * l1], x7 = cc[7 * l1];
+      /* the even outputs are the DFT-4 of the sums at stride 4 */
+      const Vec a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
+      /* the odd ones that of the differences times W8^j */
+      const Vec b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
+      const Vec s02 = VADD(a0, a2), s13 = VADD(a1, a3);
+      const Vec t1  = SVMUL(minus_hsqt2, VSUB(b3, b1));
+      const Vec t2  = SVMUL(minus_hsqt2, VADD(b1, b3));
+      ch[0]         = VADD(s02, s13); /* X0 */
+      ch[1]         = VADD(b0, t1);   /* Re X1 */
+      ch[2]         = VSUB(t2, b2);   /* Im X1 */
+      ch[3]         = VSUB(a0, a2);   /* Re X2 */
+      ch[4]         = VSUB(a3, a1);   /* Im X2 */
+      ch[5]         = VSUB(b0, t1);   /* Re X3 */
+      ch[6]         = VADD(b2, t2);   /* Im X3 */
+      ch[7]         = VSUB(s02, s13); /* X4 */
+      cc           += 1;
+      ch           += 8;
+    }
+  }
+};
+
+/*
+  Real radix-6 passes, forward and backward, only for ido == 1.
+
+  rffti1_ps puts a factor 6 only last, in place of the lone 2 and a 3,
+  where the transform is small (see there). The layout is that of the 8
+  above: legs cc[k + j*l1], half-complex block X0, Re X1, Im X1, Re X2,
+  Im X2, X3 at 6*k.
+
+  2 and 3 are coprime, so the 6-point DFT is a 2-point DFT on each of the
+  pairs (x0, x3), (x2, x5), (x4, x1) followed by a 3-point DFT on the
+  sums and one on the differences, with no twiddles in between (Good-Thomas:
+  input index 3*j1 + 2*j2, output index 3*k1 + 4*k2, mod 6). The sums give
+  X0, X4, X2 and the differences X3, X1, X5, of which only X0..X3 are
+  stored. That is 12 adds, 2 multiply-adds and 2 multiplies each way. The
+  direct real 6-point DFT with the symmetric sums x_j +- x_{6-j} costs the
+  same; the Cooley-Tukey 2x3 split would add twiddles by W6^j.
+
+  The forward pass, radf6, is a template of the layout L, as Real8::radf8.
+*/
+template <class L> struct Real6
+{
+  using Vec    = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernel */
+  using Kernel = void(int l1, const Vec* cc, Vec* ch);
+
+  static NEVER_INLINE(void) radf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    static const Scalar taur   = (Scalar) -0.5;                   /* cos(2*pi/3) */
+    static const Scalar taui   = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
+    const Vec* RESTRICT cc_end = cc + l1;
+    while (cc < cc_end) {
+      const Vec x0 = cc[0], x1 = cc[1 * l1], x2 = cc[2 * l1];
+      const Vec x3 = cc[3 * l1], x4 = cc[4 * l1], x5 = cc[5 * l1];
+      /* the 2-point DFTs, in Good-Thomas order */
+      const Vec u0 = VADD(x0, x3), u1 = VADD(x2, x5), u2 = VADD(x4, x1);
+      const Vec v0 = VSUB(x0, x3), v1 = VSUB(x2, x5), v2 = VSUB(x4, x1);
+      /* the 3-point DFTs: of u into X0, X4 = conj(X2); of v into X3, X1 */
+      const Vec su = VADD(u1, u2), sv = VADD(v1, v2);
+      ch[0]  = VADD(u0, su);              /* X0 */
+      ch[1]  = SVMADD(taur, sv, v0);      /* Re X1 */
+      ch[2]  = SVMUL(taui, VSUB(v2, v1)); /* Im X1 */
+      ch[3]  = SVMADD(taur, su, u0);      /* Re X2 */
+      ch[4]  = SVMUL(taui, VSUB(u1, u2)); /* Im X2 */
+      ch[5]  = VADD(v0, sv);              /* X3 */
+      cc    += 1;
+      ch    += 6;
+    }
+  }
+};
 } /* namespace */
 } /* extern "C++" */
