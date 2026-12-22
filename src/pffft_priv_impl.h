@@ -258,7 +258,7 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
 
 /*
   Two four-lane vectors per register (PF_WIDE): where the SIMD backend
-  provides them (PF_V8SF and its primitives YADD, YLOAD, ...; so far x86-64
+  provides them (PF_V8SF and its operations YADD, YLOAD, ...; so far x86-64
   with AVX2 and FMA, see simd/pf_sse1_float.h: the x86-64-v3 variant of a
   build that dispatches at run time, or a build whose own flags enable
   them), some passes of single precision hold two four-lane vectors in each
@@ -273,8 +273,8 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
 
   - Rows k and k+1 of a pass with twiddles: the same element of two rows,
     which share the twiddles. They lie ido or 4*ido vectors apart, so each
-    register is loaded as two halves (YCOMBINE; on x86 a load and a
-    vinsertf128 from memory) and stored as two (YLO, YHI; a store and a
+    register is loaded as two halves (YLOAD2; on x86 a load and a
+    vinsertf128 from memory) and stored as two (YSTORE2; a store and a
     vextractf128 to memory): no shuffles between registers. A pass with
     l1 == 1 has no second row.
   - [re | im], the two vectors of one complex element as they lie in
@@ -313,14 +313,6 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
     v8sf t_ = YMUL(ai, Wi);                                                    \
     ai = YFNMADD(ar, Wi, YMUL(ai, Wr)); ar = YFMADD(ar, Wr, t_);               \
   } while (0)
-/* [*lo | *hi], and v to *lo and *hi */
-static ALWAYS_INLINE(v8sf) yload2(const v4sf *lo, const v4sf *hi) {
-  return YCOMBINE(*lo, *hi);
-}
-static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
-  *lo = YLO(v);
-  *hi = YHI(v);
-}
 /* The row kernels step a few pointers and address the rest of their streams
    from them with a stride. Clang's loop strength reduction rewrites that into
    one base register per stream and a shared index, more than x86-64 has:

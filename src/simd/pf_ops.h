@@ -21,7 +21,12 @@
      uninterleave2(a, b, even, odd)
                             the inverse
 
-   and with four lanes
+   for float with four lanes, which the mixers (pf_mixer.cpp) use too
+
+     div(a, b), sqrt(a)
+     storeu(p, v)           to any address
+
+   with four lanes
 
      transpose4(r0, .., r3) the 4x4 matrix of these rows, in place
      set_lane0(a, s)        a with s in lane 0
@@ -35,6 +40,28 @@
                             p + st, ..., p + 7*st (st in vectors)
      store_transpose8(p, st, r0, .., r7)
                             the transposed rows to these places
+
+   Where a register holds two vectors, the wide kernels (PF_WIDE in
+   pffft_priv_impl.h) need the capability PF_V8SF and the struct Wide in the
+   backend's:
+
+     Vec, Index             the register [lo | hi] of two four-lane vectors,
+                            and the indices of permute
+     add, sub, mul(a, b)
+     madd(a, b, c), msub(a, b, c), nmadd(a, b, c)
+                            a*b + c, a*b - c, c - a*b, each rounded once
+     load1(p), set1(s)      all lanes *p, loaded from memory; all lanes s
+     load(p), store(p, v)   both vectors at p, any address
+     load2(lo, hi), store2(lo, hi, v)
+                            the vectors at two places
+     lohi(a, b), hilo(a, b), swap(a)
+                            [a.lo | b.hi], [a.hi | b.lo], [a.hi | a.lo]
+     permute(v, interleave_index())
+                            [re | im] of four complex numbers in the order
+                            of interleave2(re, im)
+     prefetchw(p)           a prefetch of the line at p for writing
+     l1_way_bytes           the bytes of one way of the L1 data cache of the
+                            cores whose 256-bit stores need it (see Cplx8)
 
    All are static and always inlined. They take vectors by value, and their
    outputs, where they have several, as references. A vector passed by value
@@ -62,20 +89,23 @@ namespace {
 using Ops = PF_OPS;
 }
 
-#define VZERO()            Ops::zero()
-#define LD_PS1(s)          Ops::set1(s)
-#define VADD(a, b)         Ops::add(a, b)
-#define VSUB(a, b)         Ops::sub(a, b)
-#define VMUL(a, b)         Ops::mul(a, b)
-#define VMADD(a, b, c)     Ops::madd(a, b, c)
-#define VMSUB(a, b, c)     Ops::nmadd(a, b, c) /* c - a*b, whatever its name says */
-#define VLOAD_ALIGNED(p)   Ops::load(p)
-#define VLOAD_UNALIGNED(p) Ops::loadu(p)
-#define VALIGNED(p)        Ops::aligned(p)
-#define VSWAPHL(a, b)      Ops::swap_hl(a, b)
-#define VSET_LANE0(a, s)   Ops::set_lane0(a, s)
-#define VREV_S(a)          Ops::reverse(a)
-#define VREV_C(a)          Ops::reverse_pairs(a)
+#define VZERO()                Ops::zero()
+#define LD_PS1(s)              Ops::set1(s)
+#define VADD(a, b)             Ops::add(a, b)
+#define VSUB(a, b)             Ops::sub(a, b)
+#define VMUL(a, b)             Ops::mul(a, b)
+#define VMADD(a, b, c)         Ops::madd(a, b, c)
+#define VMSUB(a, b, c)         Ops::nmadd(a, b, c) /* c - a*b, whatever its name says */
+#define VLOAD_ALIGNED(p)       Ops::load(p)
+#define VLOAD_UNALIGNED(p)     Ops::loadu(p)
+#define VALIGNED(p)            Ops::aligned(p)
+#define VSWAPHL(a, b)          Ops::swap_hl(a, b)
+#define VSET_LANE0(a, s)       Ops::set_lane0(a, s)
+#define VREV_S(a)              Ops::reverse(a)
+#define VREV_C(a)              Ops::reverse_pairs(a)
+#define VSTORE_UNALIGNED(p, v) Ops::storeu(p, v)
+#define VDIV(a, b)             Ops::div(a, b)
+#define VSQRT(a)               Ops::sqrt(a)
 
 #define VTRANSPOSE4(r0, r1, r2, r3) Ops::transpose4(r0, r1, r2, r3)
 
@@ -94,5 +124,26 @@ using Ops = PF_OPS;
   Ops::load_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)
 #define VSTORE_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
   Ops::store_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)
+
+#ifdef PF_V8SF
+#  define YADD(a, b)         Ops::Wide::add(a, b)
+#  define YSUB(a, b)         Ops::Wide::sub(a, b)
+#  define YMUL(a, b)         Ops::Wide::mul(a, b)
+#  define YFMADD(a, b, c)    Ops::Wide::madd(a, b, c)
+#  define YFMSUB(a, b, c)    Ops::Wide::msub(a, b, c)
+#  define YFNMADD(a, b, c)   Ops::Wide::nmadd(a, b, c)
+#  define YSET1(p)           Ops::Wide::load1(p)
+#  define YSPLAT(s)          Ops::Wide::set1(s)
+#  define YLOAD(p)           Ops::Wide::load(p)
+#  define YSTORE(p, v)       Ops::Wide::store(p, v)
+#  define YLOAD2(lo, hi)     Ops::Wide::load2(lo, hi)
+#  define YSTORE2(lo, hi, v) Ops::Wide::store2(lo, hi, v)
+#  define YLOHI(a, b)        Ops::Wide::lohi(a, b)
+#  define YHILO(a, b)        Ops::Wide::hilo(a, b)
+#  define YSWAP(a)           Ops::Wide::swap(a)
+#  define YIL_IDX            Ops::Wide::interleave_index()
+#  define YIL(v, idx)        Ops::Wide::permute(v, idx)
+#  define YPREFETCHW(p)      Ops::Wide::prefetchw(p)
+#endif
 
 #endif

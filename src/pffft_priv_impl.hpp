@@ -339,14 +339,14 @@ template <class L> struct Cplx4
         PF_PREFETCH(pf, o2 + ido, 1);
         PF_PREFETCH(pf, o3, 1);
         PF_PREFETCH(pf, o3 + ido, 1);
-        const v8sf x0r = yload2(b0, b0 + 4 * ido);
-        const v8sf x0i = yload2(b0 + 1, b0 + 4 * ido + 1);
-        const v8sf x1r = yload2(b0 + ido, b3 + 2 * ido);
-        const v8sf x1i = yload2(b0 + ido + 1, b3 + 2 * ido + 1);
-        const v8sf x2r = yload2(b0 + 2 * ido, b6);
-        const v8sf x2i = yload2(b0 + 2 * ido + 1, b6 + 1);
-        const v8sf x3r = yload2(b3, b3 + 4 * ido);
-        const v8sf x3i = yload2(b3 + 1, b3 + 4 * ido + 1);
+        const v8sf x0r = YLOAD2(b0, b0 + 4 * ido);
+        const v8sf x0i = YLOAD2(b0 + 1, b0 + 4 * ido + 1);
+        const v8sf x1r = YLOAD2(b0 + ido, b3 + 2 * ido);
+        const v8sf x1i = YLOAD2(b0 + ido + 1, b3 + 2 * ido + 1);
+        const v8sf x2r = YLOAD2(b0 + 2 * ido, b6);
+        const v8sf x2i = YLOAD2(b0 + 2 * ido + 1, b6 + 1);
+        const v8sf x3r = YLOAD2(b3, b3 + 4 * ido);
+        const v8sf x3i = YLOAD2(b3 + 1, b3 + 4 * ido + 1);
         /* as bfly */
         const v8sf tr1 = YSUB(x0r, x2r);
         const v8sf tr2 = YADD(x0r, x2r);
@@ -356,8 +356,8 @@ template <class L> struct Cplx4
         const v8sf ti4 = YSUB(x1r, x3r);
         const v8sf tr3 = YADD(x1r, x3r);
         const v8sf ti3 = YADD(x1i, x3i);
-        ystore2(o0, o0 + ido, YADD(tr2, tr3));
-        ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
+        YSTORE2(o0, o0 + ido, YADD(tr2, tr3));
+        YSTORE2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
         v8sf cr3 = YSUB(tr2, tr3);
         v8sf ci3 = YSUB(ti2, ti3);
         v8sf cr2 = YADD_FSIGN(tr1, tr4);
@@ -367,18 +367,18 @@ template <class L> struct Cplx4
         v8sf wr  = YSET1(wa1 + i);
         v8sf wi  = YSET1(wa1 + i + 1);
         YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
-        ystore2(o1, o1 + ido, cr2);
-        ystore2(o1 + 1, o1 + ido + 1, ci2);
+        YSTORE2(o1, o1 + ido, cr2);
+        YSTORE2(o1 + 1, o1 + ido + 1, ci2);
         wr = YSET1(wa2 + i);
         wi = YSET1(wa2 + i + 1);
         YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
-        ystore2(o2, o2 + ido, cr3);
-        ystore2(o2 + 1, o2 + ido + 1, ci3);
+        YSTORE2(o2, o2 + ido, cr3);
+        YSTORE2(o2 + 1, o2 + ido + 1, ci3);
         wr = YSET1(wa3 + i);
         wi = YSET1(wa3 + i + 1);
         YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
-        ystore2(o3, o3 + ido, cr4);
-        ystore2(o3 + 1, o3 + ido + 1, ci4);
+        YSTORE2(o3, o3 + ido, cr4);
+        YSTORE2(o3 + 1, o3 + ido + 1, ci4);
         Y_KEEP(b0);
         Y_KEEP(b3);
         Y_KEEP(b6);
@@ -792,7 +792,7 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
    that does not define YPREFETCHW runs the loop without them, as one
    loop. */
 #  if defined(YPREFETCHW) && !defined(PFFFT_DISABLE_PREFETCH)
-#    define Y_RI8_ALIASED(l1ido) ((size_t) (l1ido) * sizeof(v4sf) % Y_L1_WAY_BYTES == 0)
+#    define Y_RI8_ALIASED(l1ido) ((size_t) (l1ido) * sizeof(v4sf) % Ops::Wide::l1_way_bytes == 0)
 #  endif
 #endif
 /* the prefetches of the 8 output streams; written out: MSVC does not unroll
@@ -2013,38 +2013,38 @@ template <class L> struct Real4
         PF_PREFETCH(pf, r3, -1);
         PF_PREFETCH(pf, r3 + 4 * ido, -1);
         /* bflyf */
-        v8sf cr2 = yload2(b0 + l1ido, b0 + l1ido + ido);
-        v8sf ci2 = yload2(b0 + l1ido + 1, b0 + l1ido + ido + 1);
+        v8sf cr2 = YLOAD2(b0 + l1ido, b0 + l1ido + ido);
+        v8sf ci2 = YLOAD2(b0 + l1ido + 1, b0 + l1ido + ido + 1);
         v8sf wr = YSET1(wa1 + i - 2), wi = YSET1(wa1 + i - 1);
         YCPLXMULCONJ(cr2, ci2, wr, wi);
-        v8sf cr3 = yload2(b2, b2 + ido);
-        v8sf ci3 = yload2(b2 + 1, b2 + ido + 1);
+        v8sf cr3 = YLOAD2(b2, b2 + ido);
+        v8sf ci3 = YLOAD2(b2 + 1, b2 + ido + 1);
         wr       = YSET1(wa2 + i - 2);
         wi       = YSET1(wa2 + i - 1);
         YCPLXMULCONJ(cr3, ci3, wr, wi);
-        v8sf cr4 = yload2(b2 + l1ido, b2 + l1ido + ido);
-        v8sf ci4 = yload2(b2 + l1ido + 1, b2 + l1ido + ido + 1);
+        v8sf cr4 = YLOAD2(b2 + l1ido, b2 + l1ido + ido);
+        v8sf ci4 = YLOAD2(b2 + l1ido + 1, b2 + l1ido + ido + 1);
         wr       = YSET1(wa3 + i - 2);
         wi       = YSET1(wa3 + i - 1);
         YCPLXMULCONJ(cr4, ci4, wr, wi);
-        const v8sf xr0 = yload2(b0, b0 + ido);
-        const v8sf xi0 = yload2(b0 + 1, b0 + ido + 1);
+        const v8sf xr0 = YLOAD2(b0, b0 + ido);
+        const v8sf xi0 = YLOAD2(b0 + 1, b0 + ido + 1);
         const v8sf tr1 = YADD(cr2, cr4);
         const v8sf tr4 = YSUB(cr4, cr2);
         const v8sf tr2 = YADD(xr0, cr3);
         const v8sf tr3 = YSUB(xr0, cr3);
-        ystore2(f0, f0 + 4 * ido, YADD(tr1, tr2));
-        ystore2(r3, r3 + 4 * ido, YSUB(tr2, tr1));
+        YSTORE2(f0, f0 + 4 * ido, YADD(tr1, tr2));
+        YSTORE2(r3, r3 + 4 * ido, YSUB(tr2, tr1));
         const v8sf ti1 = YADD(ci2, ci4);
         const v8sf ti4 = YSUB(ci2, ci4);
-        ystore2(f2, f2 + 4 * ido, YADD(ti4, tr3));
-        ystore2(r1, r1 + 4 * ido, YSUB(tr3, ti4));
+        YSTORE2(f2, f2 + 4 * ido, YADD(ti4, tr3));
+        YSTORE2(r1, r1 + 4 * ido, YSUB(tr3, ti4));
         const v8sf ti2 = YADD(xi0, ci3);
         const v8sf ti3 = YSUB(xi0, ci3);
-        ystore2(f0 + 1, f0 + 4 * ido + 1, YADD(ti1, ti2));
-        ystore2(r3 + 1, r3 + 4 * ido + 1, YSUB(ti1, ti2));
-        ystore2(f2 + 1, f2 + 4 * ido + 1, YADD(tr4, ti3));
-        ystore2(r1 + 1, r1 + 4 * ido + 1, YSUB(tr4, ti3));
+        YSTORE2(f0 + 1, f0 + 4 * ido + 1, YADD(ti1, ti2));
+        YSTORE2(r3 + 1, r3 + 4 * ido + 1, YSUB(ti1, ti2));
+        YSTORE2(f2 + 1, f2 + 4 * ido + 1, YADD(tr4, ti3));
+        YSTORE2(r1 + 1, r1 + 4 * ido + 1, YSUB(tr4, ti3));
         Y_KEEP(b0);
         Y_KEEP(b2);
         Y_KEEP(f0);
@@ -2344,16 +2344,16 @@ template <class L> struct Real4
         PF_PREFETCH(pf, o2 + ido, 1);
         PF_PREFETCH(pf, o3, 1);
         PF_PREFETCH(pf, o3 + ido, 1);
-        const v8sf a0 = yload2(fa, fa + 4 * ido), a1 = yload2(fa + 1, fa + 4 * ido + 1);
-        const v8sf b0 = yload2(fb, fb + 4 * ido), b1 = yload2(fb + 1, fb + 4 * ido + 1);
-        const v8sf c0 = yload2(rc, rc + 4 * ido), c1 = yload2(rc + 1, rc + 4 * ido + 1);
-        const v8sf d0 = yload2(rd, rd + 4 * ido), d1 = yload2(rd + 1, rd + 4 * ido + 1);
+        const v8sf a0 = YLOAD2(fa, fa + 4 * ido), a1 = YLOAD2(fa + 1, fa + 4 * ido + 1);
+        const v8sf b0 = YLOAD2(fb, fb + 4 * ido), b1 = YLOAD2(fb + 1, fb + 4 * ido + 1);
+        const v8sf c0 = YLOAD2(rc, rc + 4 * ido), c1 = YLOAD2(rc + 1, rc + 4 * ido + 1);
+        const v8sf d0 = YLOAD2(rd, rd + 4 * ido), d1 = YLOAD2(rd + 1, rd + 4 * ido + 1);
         /* bflyb */
         const v8sf tr1 = YSUB(a0, c0);
         const v8sf tr2 = YADD(a0, c0);
         const v8sf ti4 = YSUB(b0, d0);
         const v8sf tr3 = YADD(b0, d0);
-        ystore2(o0, o0 + ido, YADD(tr2, tr3));
+        YSTORE2(o0, o0 + ido, YADD(tr2, tr3));
         v8sf       cr3 = YSUB(tr2, tr3);
         const v8sf ti3 = YSUB(b1, d1);
         const v8sf tr4 = YADD(b1, d1);
@@ -2361,24 +2361,24 @@ template <class L> struct Real4
         v8sf       cr4 = YADD(tr1, tr4);
         const v8sf ti1 = YADD(a1, c1);
         const v8sf ti2 = YSUB(a1, c1);
-        ystore2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
+        YSTORE2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
         v8sf ci3 = YSUB(ti2, ti3);
         v8sf ci2 = YADD(ti1, ti4);
         v8sf ci4 = YSUB(ti1, ti4);
         v8sf wr = YSET1(wa1 + i - 2), wi = YSET1(wa1 + i - 1);
         YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
-        ystore2(o1, o1 + ido, cr2);
-        ystore2(o1 + 1, o1 + ido + 1, ci2);
+        YSTORE2(o1, o1 + ido, cr2);
+        YSTORE2(o1 + 1, o1 + ido + 1, ci2);
         wr = YSET1(wa2 + i - 2);
         wi = YSET1(wa2 + i - 1);
         YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
-        ystore2(o2, o2 + ido, cr3);
-        ystore2(o2 + 1, o2 + ido + 1, ci3);
+        YSTORE2(o2, o2 + ido, cr3);
+        YSTORE2(o2 + 1, o2 + ido + 1, ci3);
         wr = YSET1(wa3 + i - 2);
         wi = YSET1(wa3 + i - 1);
         YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
-        ystore2(o3, o3 + ido, cr4);
-        ystore2(o3 + 1, o3 + ido + 1, ci4);
+        YSTORE2(o3, o3 + ido, cr4);
+        YSTORE2(o3 + 1, o3 + ido + 1, ci4);
         Y_KEEP(fa);
         Y_KEEP(fb);
         Y_KEEP(rc);

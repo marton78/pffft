@@ -175,12 +175,12 @@ struct OpsTest
     expect("YIL", out, "1 5 2 6 3 7 4 8");
 
     const v4sf lo = VLOAD_ALIGNED(x), hi = VLOAD_ALIGNED(x + 12);
-    YSTORE(out, yload2(&lo, &hi));
-    expect("yload2", out, "1 2 3 4 13 14 15 16");
+    YSTORE(out, YLOAD2(&lo, &hi));
+    expect("YLOAD2", out, "1 2 3 4 13 14 15 16");
     v4sf p, q;
-    ystore2(&p, &q, YLOAD(x));
-    expect("ystore2 lo", p, "1 2 3 4");
-    expect("ystore2 hi", q, "5 6 7 8");
+    YSTORE2(&p, &q, YLOAD(x));
+    expect("YSTORE2 lo", p, "1 2 3 4");
+    expect("YSTORE2 hi", q, "5 6 7 8");
   }
 #  endif
 
