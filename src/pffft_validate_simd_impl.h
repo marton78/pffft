@@ -56,6 +56,28 @@
 
 #if ( SIMD_SZ == 4 )
 
+/* The operations with several outputs, on unions. They write vectors of their
+   own first: a member of a packed union (some backends' v4sf_union) does not
+   bind to a reference. */
+static void interleave2_u(v4sf_union a, v4sf_union b, v4sf_union *lo, v4sf_union *hi)
+{
+  v4sf l, h;
+  INTERLEAVE2(a.v, b.v, l, h);
+  lo->v = l; hi->v = h;
+}
+static void uninterleave2_u(v4sf_union a, v4sf_union b, v4sf_union *even, v4sf_union *odd)
+{
+  v4sf e, o;
+  UNINTERLEAVE2(a.v, b.v, e, o);
+  even->v = e; odd->v = o;
+}
+static void transpose4_u(v4sf_union *a, v4sf_union *b, v4sf_union *c, v4sf_union *d)
+{
+  v4sf r0 = a->v, r1 = b->v, r2 = c->v, r3 = d->v;
+  VTRANSPOSE4(r0, r1, r2, r3);
+  a->v = r0; b->v = r1; c->v = r2; d->v = r3;
+}
+
 #define assertv4(v,f0,f1,f2,f3) assert(v.f[0] == (f0) && v.f[1] == (f1) && v.f[2] == (f2) && v.f[3] == (f3))
 
 /* detect bugs with the vector support macros */
@@ -76,10 +98,10 @@ extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
   t.v = VMADD(a1.v, a2.v,a0.v);
   printf("VMADD(4:7,8:11,0:3)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]); assertv4(t, 32, 46, 62, 80);
 
-  INTERLEAVE2(a1.v,a2.v,t.v,u.v);
+  interleave2_u(a1, a2, &t, &u);
   printf("INTERLEAVE2(4:7,8:11)=[%2g %2g %2g %2g] [%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3], u.f[0], u.f[1], u.f[2], u.f[3]);
   assertv4(t, 4, 8, 5, 9); assertv4(u, 6, 10, 7, 11);
-  UNINTERLEAVE2(a1.v,a2.v,t.v,u.v);
+  uninterleave2_u(a1, a2, &t, &u);
   printf("UNINTERLEAVE2(4:7,8:11)=[%2g %2g %2g %2g] [%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3], u.f[0], u.f[1], u.f[2], u.f[3]);
   assertv4(t, 4, 6, 8, 10); assertv4(u, 5, 7, 9, 11);
 
@@ -89,7 +111,7 @@ extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
   t.v = VSWAPHL(a1.v, a2.v);
   printf("VSWAPHL(4:7,8:11)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]);
   assertv4(t, 8, 9, 6, 7);
-  VTRANSPOSE4(a0.v, a1.v, a2.v, a3.v);
+  transpose4_u(&a0, &a1, &a2, &a3);
   printf("VTRANSPOSE4(0:3,4:7,8:11,12:15)=[%2g %2g %2g %2g] [%2g %2g %2g %2g] [%2g %2g %2g %2g] [%2g %2g %2g %2g]\n",
          a0.f[0], a0.f[1], a0.f[2], a0.f[3], a1.f[0], a1.f[1], a1.f[2], a1.f[3],
          a2.f[0], a2.f[1], a2.f[2], a2.f[3], a3.f[0], a3.f[1], a3.f[2], a3.f[3]);
@@ -319,7 +341,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
       fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
       fprintf(DbgOut, "}\n" );
     }
-    INTERLEAVE2(A.v, B.v, C.v, D.v);
+    interleave2_u(A, B, &C, &D);
     if (DbgOut) {
       fprintf(DbgOut, "INTERLEAVE2(A,B, => C,D) => {\n" );
       fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
@@ -346,7 +368,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
       fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
       fprintf(DbgOut, "}\n" );
     }
-    UNINTERLEAVE2(A.v, B.v, C.v, D.v);
+    uninterleave2_u(A, B, &C, &D);
     if (DbgOut) {
       fprintf(DbgOut, "UNINTERLEAVE2(A,B, => C,D) => {\n" );
       fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
@@ -375,7 +397,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
       fprintf(DbgOut, "  Inp D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3] );
       fprintf(DbgOut, "}\n" );
     }
-    VTRANSPOSE4(A.v, B.v, C.v, D.v);
+    transpose4_u(&A, &B, &C, &D);
     if (DbgOut) {
       fprintf(DbgOut, "VTRANSPOSE4(A,B,C,D) => {\n" );
       fprintf(DbgOut, "  Out A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
