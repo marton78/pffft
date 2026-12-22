@@ -46,6 +46,19 @@
 ^passb6_il_ps$=passb6_il
 ^passb4_il_ps$=passb4_il
 
+# the first pass of a split complex transform with the sweep before it:
+# SplitTop<L>::split_top<P, Mode>, P the radix, Mode the sweep
+# (SPLIT_TOP_IL = 0, SPLIT_TOP_PRE = 1, SPLIT_TOP_RPRE = 2)
+^split_top3_il_ps$=split_top<3, 0>
+^split_top3_pre_ps$=split_top<3, 1>
+^split_top3_rpre_ps$=split_top<3, 2>
+^split_top4_il_ps$=split_top<4, 0>
+^split_top4_pre_ps$=split_top<4, 1>
+^split_top4_rpre_ps$=split_top<4, 2>
+^split_top5_il_ps$=split_top<5, 0>
+^split_top5_pre_ps$=split_top<5, 1>
+^split_top5_rpre_ps$=split_top<5, 2>
+
 # real radix 2, 3 and 5: Real2<L>::radf2<F>, radb2<F>, Real3<L>::radf3<F>,
 # radb3<F>, Real5<L>::radf5<F>, radb5<F>, F the flags (PF_ALL = 1)
 ^radf2_ps$=radf2<0>

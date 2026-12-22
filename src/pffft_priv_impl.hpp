@@ -162,7 +162,7 @@ template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<PF_ALL>;
 } /* namespace */
 } /* extern "C++" */
 
-/* the radix-4 butterfly of Cplx4::body (and split_top_loop) for one element:
+/* the radix-4 butterfly of Cplx4::body (and SplitTop::bfly4) for one element:
    its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
    output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
    (the plain loops store into ch, the whole-line ones into a local block) */

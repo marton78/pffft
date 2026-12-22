@@ -397,7 +397,7 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
   declares variables at most once per block.
 */
 
-/* the radix-3 butterfly of Cplx3::body and split_top_bfly3 for one
+/* the radix-3 butterfly of Cplx3::body and SplitTop::bfly3 for one
    element: input j is (cjr, cji), the twiddles w1[k], w1[k+1] and w2[k],
    w2[k+1] (re, im), output j goes to (djr, dji) */
 #define PASSF3_BFLY(c0r, c0i, c1r, c1i, c2r, c2i, w1, w2, k,                   \
@@ -422,7 +422,7 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
   d2r = dr3;                                                                   \
   d2i = di3
 
-/* the radix-5 butterfly of Cplx5::body and split_top_bfly5 for one
+/* the radix-5 butterfly of Cplx5::body and SplitTop::bfly5 for one
    element: input j (j = 1..5) is (xjr, xji), the twiddles w1[k], w1[k+1]
    .. w4[k], w4[k+1] (re, im), output j goes to (yjr, yji); tr11, ti11,
    tr12, ti12 are the caller's constants */
@@ -1575,7 +1575,7 @@ static int split_leaf_odd(const int *ifac, int levels) {
   The 4x4 blocks of the complex finalize (after the forward passes) and
   preprocess (before the backward ones), each shared by its three loops:
   FUNC_CPLX_FINALIZE, cplx_finalize_block and split_cplx_last_block, and
-  FUNC_CPLX_PREPROCESS, cplx_reorder_preprocess and split_top_pre_group.
+  FUNC_CPLX_PREPROCESS, cplx_reorder_preprocess and SplitTop::pre_group.
   Macros, for the reason and with the rules given above PASSF3_BFLY: an
   always-inline function that took the 8 loaded vectors changed the code
   of its callers (with clang for x86-64 SSE, an inner loop of
@@ -1584,7 +1584,7 @@ static int split_leaf_odd(const int *ifac, int levels) {
   cplx_reorder_preprocess got longer). They use the caller's temporaries
   sr0, dr0, sr1, dr1, si0, di0, si1 and di1 by name. They are defined
   here, under the SIMD_SZ == 4 of the split transforms, for
-  split_top_pre_group, and also used under the later SIMD_SZ == 4 of the
+  SplitTop::pre_group, and also used under the later SIMD_SZ == 4 of the
   finalize and preprocess functions: the two conditions must stay the
   same.
 
@@ -1643,10 +1643,10 @@ static int split_leaf_odd(const int *ifac, int levels) {
   (SPLIT_TOP_IL), or the FUNC_CPLX_PREPROCESS (SPLIT_TOP_PRE) or
   cplx_reorder_preprocess (SPLIT_TOP_RPRE) of the backward one. That saves
   a sweep over the array, which out of cache made 4 to 7% of a transform.
-  The butterflies are those of passf3/4/5_loop_ps with l1 == 1, for the
-  same results bit for bit (PASSF3_BFLY, passf4_bfly_ps, PASSF5_BFLY), in
-  a loop of their own rather than a load option of those loops: that cost
-  double-precision complex transforms in cache up to 3.4% on an M2.
+  The butterflies are those of Cplx3, Cplx4 and Cplx5 with l1 == 1, for
+  the same results bit for bit (PASSF3_BFLY, passf4_bfly_ps, PASSF5_BFLY),
+  in a loop of their own rather than a load option of those loops: that
+  cost double-precision complex transforms in cache up to 3.4% on an M2.
 
   The p inputs of element m of the pass are elements m + j*M (block j) of
   what the sweep writes. The preprocess makes 4 elements, 4G to 4G+3, from
@@ -1657,6 +1657,15 @@ static int split_leaf_odd(const int *ifac, int levels) {
   made the ordered backward transform up to 12% slower than the two sweeps
   on an M2, and chunks of 2 KiB were still slower. Chunks of 64 to 512 KiB
   were about equally fast on the M2, of 16 to 256 KiB on a MediaTek MT6878.
+
+  A template of the layout L, as Cplx3 (pffft_priv_impl.hpp): body is the
+  loop for a radix p and a mode; split_top<P, Mode>, out of line, is the
+  kernel for one radix and mode, and inlines body once for each set of
+  flags that the radix has; call() and call_il() pick the kernel for p.
+  The forward mode is built for four and for eight lanes (cfftf_il_ps uses
+  it), the backward ones, those of the split transforms, for four only. A
+  further radix goes into has_radix() (and max_radix), its butterfly into
+  bfly(), and its kernels into call(), call_il() and the list of instances.
 */
 #define SPLIT_TOP_IL   0
 #define SPLIT_TOP_PRE  1
@@ -1666,190 +1675,244 @@ static int split_leaf_odd(const int *ifac, int levels) {
 #endif
 #define SPLIT_TOP_STACK_BYTES 16384 /* the chunks of all blocks, in place */
 
-#if SIMD_SZ == 4 /* the backward modes: split transforms only */
-/* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
-   FUNC_CPLX_PREPROCESS (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
-   (SPLIT_TOP_RPRE) of in; dk = Ncvec/4 */
-static ALWAYS_INLINE(void) split_top_pre_group(int mode, const v4sf *in, size_t G, size_t dk,
-                                                const v4sf *e, v4sf *x) {
-  v4sf r0, i0, r1, i1, r2, i2, r3, i3;
-  v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-  if (mode == SPLIT_TOP_PRE) {
-    const v4sf *g = in + 8*G;
-    r0 = g[0]; i0 = g[1]; r1 = g[2]; i1 = g[3];
-    r2 = g[4]; i2 = g[5]; r3 = g[6]; i3 = g[7];
-  } else {
-    const v4sf *g = in + 2*G;
-    UNINTERLEAVE2(g[0], g[1], r0, i0);
-    UNINTERLEAVE2(g[2*dk], g[2*dk+1], r1, i1);
-    UNINTERLEAVE2(g[4*dk], g[4*dk+1], r2, i2);
-    UNINTERLEAVE2(g[6*dk], g[6*dk+1], r3, i3);
+extern "C++" {
+namespace {
+template <class L> struct SplitTop
+{
+  using Vec    = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernels split_top<P, Mode> */
+  using Kernel = void(int M, const Vec *in, Vec *ch, const Scalar *wa, const Vec *e, Vec *tmp, size_t chunk,
+                      int pf);
+
+  /* the radices that have kernels */
+  static constexpr bool has_radix(int p) { return p == 3 || p == 4 || p == 5; }
+  /* the largest of them: x in body() and the chunks that
+     split_top_inplace_ps() has on the stack are made for it */
+  static constexpr int max_radix = 5;
+  /* whether the backward modes are built */
+  static constexpr bool backward = L::lanes == 4;
+
+#if SIMD_SZ == 4 /* the backward modes */
+  /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
+     FUNC_CPLX_PREPROCESS (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
+     (SPLIT_TOP_RPRE) of in; dk = Ncvec/4 */
+  static ALWAYS_INLINE(void) pre_group(int mode, const Vec *in, size_t G, size_t dk, const Vec *e, Vec *x)
+  {
+    Vec r0, i0, r1, i1, r2, i2, r3, i3;
+    Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+    if (mode == SPLIT_TOP_PRE) {
+      const Vec *g = in + 8*G;
+      r0 = g[0]; i0 = g[1]; r1 = g[2]; i1 = g[3];
+      r2 = g[4]; i2 = g[5]; r3 = g[6]; i3 = g[7];
+    } else {
+      const Vec *g = in + 2*G;
+      UNINTERLEAVE2(g[0], g[1], r0, i0);
+      UNINTERLEAVE2(g[2*dk], g[2*dk+1], r1, i1);
+      UNINTERLEAVE2(g[4*dk], g[4*dk+1], r2, i2);
+      UNINTERLEAVE2(g[6*dk], g[6*dk+1], r3, i3);
+    }
+    e += 6*G;
+    CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e[0], e[1], e[2], e[3], e[4], e[5]);
+    x[0] = r0; x[1] = i0; x[2] = r1; x[3] = i1;
+    x[4] = r2; x[5] = i2; x[6] = r3; x[7] = i3;
   }
-  e += 6*G;
-  CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e[0], e[1], e[2], e[3], e[4], e[5]);
-  x[0] = r0; x[1] = i0; x[2] = r1; x[3] = i1;
-  x[4] = r2; x[5] = i2; x[6] = r3; x[7] = i3;
-}
 #endif
 
-/* the butterflies of Cplx3::body, Cplx4::body and Cplx5::body for
-   element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
-static ALWAYS_INLINE(void) split_top_bfly3(const v4sf *x, v4sf *ch, int i, int ido,
-                                            const float *wa1, const float *wa2,
-                                            const float fsign, const int pf) {
-  static const float taur = (float)-0.5;
-  float taui = (float)0.86602540378443864676*fsign;
-  v4sf tr2, ti2, cr2, ci2, cr3, ci3, dr2, di2, dr3, di3;
-  float wr1, wi1, wr2, wi2;
-  PF_PREFETCH(pf, ch + i, 1);
-  PF_PREFETCH(pf, ch + i + ido, 1);
-  PF_PREFETCH(pf, ch + i + 2*ido, 1);
-  PASSF3_BFLY(x[0], x[1], x[2], x[3], x[4], x[5], wa1, wa2, i,
-              ch[i], ch[i+1], ch[i+ido], ch[i+ido+1], ch[i+2*ido], ch[i+2*ido+1]);
-}
-
-/* the radix-4 butterflies of split_top_loop for e elements (x[8s..8s+7]:
-   element s) at i: passf4_bfly_ps; with e = 2 each output stream gets its two
-   elements, a whole 64-byte line with 16-byte vectors, at a time */
-static ALWAYS_INLINE(void) split_top_bfly4(const v4sf *x, v4sf *ch, int i, int ido, const float *wa,
-                                            const float fsign, const int pf, const int e) {
-  v4sf o[8], q[8];
-  int j;
-  PF_PREFETCH(pf, ch + i, 1);
-  PF_PREFETCH(pf, ch + i + 1*ido, 1);
-  PF_PREFETCH(pf, ch + i + 2*ido, 1);
-  PF_PREFETCH(pf, ch + i + 3*ido, 1);
-  if (e == 1) {
-    passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2*ido + i, fsign, ch + i, ido);
-    return;
+  /* the butterflies of Cplx3::body, Cplx4::body and Cplx5::body for
+     element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
+  static ALWAYS_INLINE(void) bfly3(const Vec *x, Vec *ch, int i, int ido, const Scalar *wa1, const Scalar *wa2,
+                                   const Scalar fsign, const int pf)
+  {
+    static const Scalar taur = (Scalar)-0.5;
+    Scalar taui = (Scalar)0.86602540378443864676*fsign;
+    Vec tr2, ti2, cr2, ci2, cr3, ci3, dr2, di2, dr3, di3;
+    Scalar wr1, wi1, wr2, wi2;
+    PF_PREFETCH(pf, ch + i, 1);
+    PF_PREFETCH(pf, ch + i + ido, 1);
+    PF_PREFETCH(pf, ch + i + 2*ido, 1);
+    PASSF3_BFLY(x[0], x[1], x[2], x[3], x[4], x[5], wa1, wa2, i,
+                ch[i], ch[i+1], ch[i+ido], ch[i+ido+1], ch[i+2*ido], ch[i+2*ido+1]);
   }
-  passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2*ido + i, fsign, o, 2);
-  passf4_bfly_ps(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2*ido + i + 2, fsign, q, 2);
-  for (j = 0; j < 4; ++j) {
-    ch[i + j*ido] = o[2*j]; ch[i + j*ido + 1] = o[2*j+1]; ch[i + j*ido + 2] = q[2*j]; ch[i + j*ido + 3] = q[2*j+1];
-  }
-}
 
-static ALWAYS_INLINE(void) split_top_bfly5(const v4sf *x, v4sf *ch, int i, int ido,
-                                            const float *wa1, const float *wa2,
-                                            const float *wa3, const float *wa4, const float fsign) {
-  static const float tr11 = (float)0.30901699437494742410;
-  const float ti11 = (float)0.95105651629515357212*fsign;
-  static const float tr12 = (float)-0.80901699437494742410;
-  const float ti12 = (float)0.58778525229247312917*fsign;
-  v4sf ci2, ci3, ci4, ci5, di3, di4, di5, di2, cr2, cr3, cr5, cr4, ti2, ti3,
-    ti4, ti5, dr3, dr4, dr5, dr2, tr2, tr3, tr4, tr5;
-  float wr1, wi1, wr2, wi2, wr3, wi3, wr4, wi4;
-  /* Cplx5::body's cc_ref(i-1, j) and cc_ref(i, j) */
+  /* the radix-4 butterflies for e elements (x[8s..8s+7]: element s) at i:
+     passf4_bfly_ps; with e = 2 each output stream gets its two elements, a
+     whole 64-byte line with 16-byte vectors, at a time */
+  static ALWAYS_INLINE(void) bfly4(const Vec *x, Vec *ch, int i, int ido, const Scalar *wa, const Scalar fsign,
+                                   const int pf, const int e)
+  {
+    Vec o[8], q[8];
+    PF_PREFETCH(pf, ch + i, 1);
+    PF_PREFETCH(pf, ch + i + 1*ido, 1);
+    PF_PREFETCH(pf, ch + i + 2*ido, 1);
+    PF_PREFETCH(pf, ch + i + 3*ido, 1);
+    if (e == 1) {
+      passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2*ido + i, fsign, ch + i, ido);
+      return;
+    }
+    passf4_bfly_ps(x, 2, wa + i, wa + ido + i, wa + 2*ido + i, fsign, o, 2);
+    passf4_bfly_ps(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2*ido + i + 2, fsign, q, 2);
+    for (int j = 0; j < 4; ++j) {
+      ch[i + j*ido] = o[2*j]; ch[i + j*ido + 1] = o[2*j+1]; ch[i + j*ido + 2] = q[2*j]; ch[i + j*ido + 3] = q[2*j+1];
+    }
+  }
+
+  static ALWAYS_INLINE(void) bfly5(const Vec *x, Vec *ch, int i, int ido, const Scalar *wa1, const Scalar *wa2,
+                                   const Scalar *wa3, const Scalar *wa4, const Scalar fsign)
+  {
+    static const Scalar tr11 = (Scalar)0.30901699437494742410;
+    const Scalar ti11 = (Scalar)0.95105651629515357212*fsign;
+    static const Scalar tr12 = (Scalar)-0.80901699437494742410;
+    const Scalar ti12 = (Scalar)0.58778525229247312917*fsign;
+    Vec ci2, ci3, ci4, ci5, di3, di4, di5, di2, cr2, cr3, cr5, cr4, ti2, ti3,
+      ti4, ti5, dr3, dr4, dr5, dr2, tr2, tr3, tr4, tr5;
+    Scalar wr1, wi1, wr2, wi2, wr3, wi3, wr4, wi4;
+    /* Cplx5::body's cc_ref(i-1, j) and cc_ref(i, j) */
 #define xr(j) x[2*((j)-1)]
 #define xi(j) x[2*((j)-1)+1]
-  PASSF5_BFLY(xr(1), xi(1), xr(2), xi(2), xr(3), xi(3), xr(4), xi(4), xr(5), xi(5),
-              wa1, wa2, wa3, wa4, i,
-              ch[i], ch[i + 1], ch[i + ido], ch[i + ido + 1], ch[i + 2*ido], ch[i + 2*ido + 1],
-              ch[i + 3*ido], ch[i + 3*ido + 1], ch[i + 4*ido], ch[i + 4*ido + 1]);
+    PASSF5_BFLY(xr(1), xi(1), xr(2), xi(2), xr(3), xi(3), xr(4), xi(4), xr(5), xi(5),
+                wa1, wa2, wa3, wa4, i,
+                ch[i], ch[i + 1], ch[i + ido], ch[i + ido + 1], ch[i + 2*ido], ch[i + 2*ido + 1],
+                ch[i + 3*ido], ch[i + 3*ido + 1], ch[i + 4*ido], ch[i + 4*ido + 1]);
 #undef xr
 #undef xi
-}
-
-/* e elements at i (x[2p*s..]: element s); e > 1 only with p == 4 */
-static ALWAYS_INLINE(void) split_top_bfly(const int p, const v4sf *x, v4sf *ch, int i, int ido,
-                                           const float *wa, const float fsign, const int pf, const int e) {
-  if (p == 3) split_top_bfly3(x, ch, i, ido, wa, wa + ido, fsign, pf);
-  else if (p == 4) split_top_bfly4(x, ch, i, ido, wa, fsign, pf, e);
-  else split_top_bfly5(x, ch, i, ido, wa, wa + ido, wa + 2*ido, wa + 3*ido, fsign);
-}
-
-/* the radix-p pass with l1 == 1 over the p blocks of M elements of what the
-   sweep of mode would write from in, into ch; wa, fsign as for passfp_ps */
-static ALWAYS_INLINE(void) split_top_loop(const int p, const int mode, int M, const v4sf *in,
-                                           v4sf *ch, const float *wa, const v4sf *e, v4sf *tmp,
-                                           size_t chunk, const float fsign, const int pf) {
-  const int ido = 2*M;
-  /* elements per step: 2 with PF_LINES, p == 4 and 16-byte vectors, so that
-     each output stream gets a whole 64-byte line at a time (ido = 2M, a
-     multiple of 8: split_top_fused) */
-  const int ne = (pf & PF_LINES) && p == 4 && sizeof(v4sf) == 16 ? 2 : 1;
-  v4sf x[2*5*2];
-  int i, j, s;
-  if (mode == SPLIT_TOP_IL) {
-    for (i = 0; i < ido; i += 2*ne) {
-      for (s = 0; s < ne; ++s) {
-        for (j = 0; j < p; ++j) {
-          UNINTERLEAVE2(in[i + 2*s + j*ido], in[i + 2*s + j*ido + 1], x[2*p*s + 2*j], x[2*p*s + 2*j+1]);
-        }
-      }
-      split_top_bfly(p, x, ch, i, ido, wa, fsign, pf, ne);
-    }
   }
-#if SIMD_SZ == 4 /* the backward modes: split transforms only */
-  else {
-    /* the preprocess of SPLIT_TOP_CHUNK_BYTES of each block into tmp, then
-       the pass over them: reading the 4p streams of the reorder group by
-       group, or in chunks of 2 KiB, took more time than the sweep it saves */
-    size_t dk = (size_t)p*M/4, Mg = M/4, g0, g, gn;
-    size_t C = chunk / (8*sizeof(v4sf)); /* groups; tmp holds p*8*C vectors */
-    if (C > Mg) C = Mg;
-    if (C < 1) C = 1;
-    for (g0 = 0; g0 < Mg; g0 += gn) {
-      gn = Mg - g0 < C ? Mg - g0 : C;
-      for (j = 0; j < p; ++j) {
-        for (g = 0; g < gn; ++g) {
-          split_top_pre_group(mode, in, j*Mg + g0 + g, dk, e, tmp + 8*(j*C + g));
-        }
-      }
-      for (i = 0; i < (int)(8*gn); i += 2*ne) {
-        for (s = 0; s < ne; ++s) {
-          for (j = 0; j < p; ++j) {
-            x[2*p*s + 2*j] = tmp[8*j*C + i + 2*s]; x[2*p*s + 2*j+1] = tmp[8*j*C + i + 2*s + 1];
+
+  /* e elements at i (x[2p*s..]: element s); e > 1 only with p == 4 */
+  static ALWAYS_INLINE(void) bfly(const int p, const Vec *x, Vec *ch, int i, int ido, const Scalar *wa,
+                                  const Scalar fsign, const int pf, const int e)
+  {
+    if (p == 3) bfly3(x, ch, i, ido, wa, wa + ido, fsign, pf);
+    else if (p == 4) bfly4(x, ch, i, ido, wa, fsign, pf, e);
+    else bfly5(x, ch, i, ido, wa, wa + ido, wa + 2*ido, wa + 3*ido, fsign);
+  }
+
+  /* the radix-p pass with l1 == 1 over the p blocks of M elements of what the
+     sweep of mode would write from in, into ch; wa, fsign as for the kernels
+     of Cplx3, Cplx4 and Cplx5 */
+  static ALWAYS_INLINE(void) body(const int p, const int mode, int M, const Vec *in, Vec *ch,
+                                  const Scalar *wa, const Vec *e, Vec *tmp, size_t chunk, const Scalar fsign, const int pf)
+  {
+    const int ido = 2*M;
+    /* elements per step: 2 with PF_LINES, p == 4 and 16-byte vectors, so that
+       each output stream gets a whole 64-byte line at a time (ido = 2M, a
+       multiple of 8: split_top_fused) */
+    const int ne = (pf & PF_LINES) && p == 4 && sizeof(Vec) == 16 ? 2 : 1;
+    Vec x[2*max_radix*2];
+    if (mode == SPLIT_TOP_IL) {
+      for (int i = 0; i < ido; i += 2*ne) {
+        for (int s = 0; s < ne; ++s) {
+          for (int j = 0; j < p; ++j) {
+            UNINTERLEAVE2(in[i + 2*s + j*ido], in[i + 2*s + j*ido + 1], x[2*p*s + 2*j], x[2*p*s + 2*j+1]);
           }
         }
-        split_top_bfly(p, x, ch, (int)(8*g0) + i, ido, wa, fsign, pf, ne);
+        bfly(p, x, ch, i, ido, wa, fsign, pf, ne);
       }
     }
-  }
+#if SIMD_SZ == 4 /* the backward modes */
+    else {
+      /* the preprocess of SPLIT_TOP_CHUNK_BYTES of each block into tmp, then
+         the pass over them: reading the 4p streams of the reorder group by
+         group, or in chunks of 2 KiB, took more time than the sweep it saves */
+      size_t dk = (size_t)p*M/4, Mg = M/4, gn;
+      size_t C = chunk / (8*sizeof(Vec)); /* groups; tmp holds p*8*C vectors */
+      if (C > Mg) C = Mg;
+      if (C < 1) C = 1;
+      for (size_t g0 = 0; g0 < Mg; g0 += gn) {
+        gn = Mg - g0 < C ? Mg - g0 : C;
+        for (int j = 0; j < p; ++j) {
+          for (size_t g = 0; g < gn; ++g) {
+            pre_group(mode, in, j*Mg + g0 + g, dk, e, tmp + 8*(j*C + g));
+          }
+        }
+        for (int i = 0; i < (int)(8*gn); i += 2*ne) {
+          for (int s = 0; s < ne; ++s) {
+            for (int j = 0; j < p; ++j) {
+              x[2*p*s + 2*j] = tmp[8*j*C + i + 2*s]; x[2*p*s + 2*j+1] = tmp[8*j*C + i + 2*s + 1];
+            }
+          }
+          bfly(p, x, ch, (int)(8*g0) + i, ido, wa, fsign, pf, ne);
+        }
+      }
+    }
 #else
-  (void)e; (void)tmp; (void)chunk;
+    (void)e; (void)tmp; (void)chunk;
 #endif
-}
+  }
+
+  /* the pass for radix P and mode Mode with the flags pf: only P == 4 has a
+     PF_LINES version. One function per radix and mode: with all of them in
+     one, MSVC's x64 code generator took 388 s on it with SSE2's two-vector
+     f64 type, and hours once radix 4 had its PF_LINES versions */
+  template <int P, int Mode>
+  static NEVER_INLINE(void) split_top(int M, const Vec *in, Vec *ch, const Scalar *wa, const Vec *e,
+                                      Vec *tmp, size_t chunk, [[maybe_unused]] int pf)
+  {
+    static_assert(has_radix(P) && (Mode == SPLIT_TOP_IL || backward), "no such split top");
+    static_assert(P <= max_radix, "arrays too small for this radix");
+    constexpr Scalar fsign = Mode == SPLIT_TOP_IL ? -1 : +1;
+    if (L::Backend::prefetch && (pf & PF_ALL)) {
+      if (L::whole_lines && P == 4 && (pf & PF_LINES)) body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_ALL | PF_LINES);
+      else body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_ALL);
+    } else {
+      if (L::whole_lines && P == 4 && (pf & PF_LINES)) body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_LINES);
+      else body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, 0);
+    }
+  }
+
+  /* the kernel for radix p in mode SPLIT_TOP_IL */
+  static ALWAYS_INLINE(void) call_il(int p, int M, const Vec *in, Vec *ch, const Scalar *wa, int pf)
+  {
+    if (p == 3) split_top<3, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
+    else if (p == 4) split_top<4, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
+    else split_top<5, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
+  }
+
+#if SIMD_SZ == 4
+  /* the kernel for radix p and mode, any of the three */
+  static ALWAYS_INLINE(void) call(int p, int mode, int M, const Vec *in, Vec *ch, const Scalar *wa,
+                                  const Vec *e, Vec *tmp, size_t chunk, int pf)
+  {
+    if (p == 3) call_mode<3>(mode, M, in, ch, wa, e, tmp, chunk, pf);
+    else if (p == 4) call_mode<4>(mode, M, in, ch, wa, e, tmp, chunk, pf);
+    else call_mode<5>(mode, M, in, ch, wa, e, tmp, chunk, pf);
+  }
+
+private:
+  template <int P>
+  static ALWAYS_INLINE(void) call_mode(int mode, int M, const Vec *in, Vec *ch, const Scalar *wa,
+                                       const Vec *e, Vec *tmp, size_t chunk, int pf)
+  {
+    if (mode == SPLIT_TOP_IL) split_top<P, SPLIT_TOP_IL>(M, in, ch, wa, e, tmp, chunk, pf);
+    else if (mode == SPLIT_TOP_PRE) split_top<P, SPLIT_TOP_PRE>(M, in, ch, wa, e, tmp, chunk, pf);
+    else split_top<P, SPLIT_TOP_RPRE>(M, in, ch, wa, e, tmp, chunk, pf);
+  }
+#endif
+};
+/* the kernels, instantiated here as those of Cplx3 */
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_IL>;
+#if SIMD_SZ == 4
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_PRE>;
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_RPRE>;
+#endif
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_IL>;
+#if SIMD_SZ == 4
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_PRE>;
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_RPRE>;
+#endif
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_IL>;
+#if SIMD_SZ == 4
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_PRE>;
+template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_RPRE>;
+#endif
+} /* namespace */
+} /* extern "C++" */
 
 /* whether split_top_ps does the first pass of a split complex transform with
    p = ifac[2] of n = p*M (else the sweep and cfft_pass_ps do) */
 static int split_top_fused(int p, int M) {
-  return (p == 3 || p == 4 || p == 5) && M % 4 == 0;
+  return SplitTop<SimdLayout>::has_radix(p) && M % 4 == 0;
 }
-
-/* the pass for radix P and mode MODE (fsign FS) with the flags pf: only P == 4
-   has a PF_LINES version. One function per radix and mode: with all of them
-   in split_top_ps, MSVC's x64 code generator took 388 s on it with SSE2's
-   two-vector f64 type, and hours once radix 4 had its PF_LINES versions */
-#define SPLIT_TOP_FN(NAME, P, MODE, FS) \
-  static NEVER_INLINE(void) NAME(int M, const v4sf *in, v4sf *ch, const float *wa, const v4sf *e, \
-                                 v4sf *tmp, size_t chunk, int pf) { \
-    (void)pf; \
-    if (PF_ON && (pf & PF_ALL)) { \
-      if (LN_ON && P == 4 && (pf & PF_LINES)) split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_ALL | PF_LINES); \
-      else split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_ALL); \
-    } else { \
-      if (LN_ON && P == 4 && (pf & PF_LINES)) split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, PF_LINES); \
-      else split_top_loop(P, MODE, M, in, ch, wa, e, tmp, chunk, FS, 0); \
-    } \
-  }
-SPLIT_TOP_FN(split_top3_il_ps, 3, SPLIT_TOP_IL, -1)
-#if SIMD_SZ == 4
-SPLIT_TOP_FN(split_top3_pre_ps, 3, SPLIT_TOP_PRE, +1)
-SPLIT_TOP_FN(split_top3_rpre_ps, 3, SPLIT_TOP_RPRE, +1)
-#endif
-SPLIT_TOP_FN(split_top4_il_ps, 4, SPLIT_TOP_IL, -1)
-#if SIMD_SZ == 4
-SPLIT_TOP_FN(split_top4_pre_ps, 4, SPLIT_TOP_PRE, +1)
-SPLIT_TOP_FN(split_top4_rpre_ps, 4, SPLIT_TOP_RPRE, +1)
-#endif
-SPLIT_TOP_FN(split_top5_il_ps, 5, SPLIT_TOP_IL, -1)
-#if SIMD_SZ == 4
-SPLIT_TOP_FN(split_top5_pre_ps, 5, SPLIT_TOP_PRE, +1)
-SPLIT_TOP_FN(split_top5_rpre_ps, 5, SPLIT_TOP_RPRE, +1)
-#endif
-#undef SPLIT_TOP_FN
 
 #if SIMD_SZ == 4 /* split transforms only */
 /* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
@@ -1858,15 +1921,7 @@ SPLIT_TOP_FN(split_top5_rpre_ps, 5, SPLIT_TOP_RPRE, +1)
 static void split_top_ps(int p, int mode, int M, const v4sf *in, v4sf *ch, const float *wa,
                          const v4sf *e, v4sf *tmp, size_t chunk, int pf) {
   assert(split_top_fused(p, M) && in != ch);
-#define SPLIT_TOP_P(P) do { \
-    if (mode == SPLIT_TOP_IL) split_top##P##_il_ps(M, in, ch, wa, e, tmp, chunk, pf); \
-    else if (mode == SPLIT_TOP_PRE) split_top##P##_pre_ps(M, in, ch, wa, e, tmp, chunk, pf); \
-    else split_top##P##_rpre_ps(M, in, ch, wa, e, tmp, chunk, pf); \
-  } while (0)
-  if (p == 3) SPLIT_TOP_P(3);
-  else if (p == 4) SPLIT_TOP_P(4);
-  else SPLIT_TOP_P(5);
-#undef SPLIT_TOP_P
+  SplitTop<SimdLayout>::call(p, mode, M, in, ch, wa, e, tmp, chunk, pf);
 }
 
 /* split_top_ps in place, for the backward transform: there is no third array
@@ -1881,7 +1936,8 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
   v4sf stk[SPLIT_TOP_STACK_BYTES / sizeof(v4sf)] PF_STACK_ARRAY_ALIGN;
   size_t k;
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
-  split_top_ps(p, mode, M, y, x, wa, e, stk, SPLIT_TOP_STACK_BYTES / 5, pf);
+  split_top_ps(p, mode, M, y, x, wa, e, stk,
+               SPLIT_TOP_STACK_BYTES / SplitTop<SimdLayout>::max_radix, pf);
 }
 #endif
 
@@ -2018,11 +2074,10 @@ static NEVER_INLINE(v4sf *) cfftf_il_ps(int nf, const pass_geom *pass, const v4s
   const int isign = -1, pf = pf_mask & PF_PASS;
   v4sf *work1 = x, *work2 = y, *out = y;
   assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
-  /* the functions of split_top_ps, called directly: a call of split_top_ps
-     here changed the code that compilers made of its other modes */
-  if (p == 3) split_top3_il_ps(M, in, x, pass[0].wa, 0, 0, 0, pf);
-  else if (p == 4) split_top4_il_ps(M, in, x, pass[0].wa, 0, 0, 0, pf);
-  else split_top5_il_ps(M, in, x, pass[0].wa, 0, 0, 0, pf);
+  /* not split_top_ps: a call of it here changed the code that compilers made
+     of its other modes; nor call(), with which gcc lays out this function
+     differently */
+  SplitTop<SimdLayout>::call_il(p, M, in, x, pass[0].wa, pf);
   in = x;
   CFFT_PLAN_PASSES(1, nf - 1);
   return (v4sf*)in;
