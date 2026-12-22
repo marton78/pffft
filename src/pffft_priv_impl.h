@@ -591,6 +591,164 @@ template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<0>;
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
 #endif
 
+#define IFAC_MAX_SIZE 25 /* max number of integer factors for the decomposition, +2 */
+
+#if SIMD_SZ == 4 /* the split transforms */
+/* The position of element K of a split transform of L levels whose levels
+   below the top did not interleave (complex) or deinterleave (real) their
+   blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
+   j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
+   the length of the blocks of level l. split_pos_next steps from K to K + 1. */
+PF_LOCAL_TYPES_BEGIN
+typedef struct split_pos {
+  int L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
+  size_t M[IFAC_MAX_SIZE], off;
+} split_pos;
+PF_LOCAL_TYPES_END
+
+static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
+  int l;
+  s->L = levels; s->off = 0;
+  for (l = 0; l < levels; ++l) {
+    s->p[l] = ifac[2 + l]; s->j[l] = 0;
+    n /= s->p[l]; s->M[l] = (size_t)n;
+  }
+}
+
+static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
+  int l = 0;
+  s->off += s->M[0];
+  while (++s->j[l] == s->p[l]) {
+    s->j[l] = 0;
+    s->off -= (size_t)s->p[l]*s->M[l];
+    if (++l == s->L) { s->off += 1; return; }
+    s->off += s->M[l];
+  }
+}
+#endif
+
+/* one pass of a setup's plan (pass_plan) */
+PF_LOCAL_TYPES_BEGIN
+typedef struct {
+  const Scalar *wa; /* the pass's twiddles */
+  int ip, l1, ido;
+} pass_geom;
+PF_LOCAL_TYPES_END
+
+/* The setups of this copy. The public type (SETUP_STRUCT) is never
+   defined: the functions of the API take and return pointers to it, and
+   convert them to this type (PF_SETUP_OF) once they have handed the setups
+   of the eight-lane copy to it (PF_TO_TWIN), which reads only their head.
+   The head (pffft_setup_head.h) comes first, before the fields whose
+   layout differs between the copies. */
+#include "pffft_setup_head.h"
+#if defined(PF_LANES_FIELD)
+#  define PF_SETUP_HEAD pffft_setup_head
+#elif defined(PFFFT_DISPATCH)
+#  define PF_SETUP_HEAD pffft_variant_head
+#endif
+PF_LOCAL_TYPES_BEGIN
+typedef struct pf_setup {
+#ifdef PF_SETUP_HEAD
+  PF_SETUP_HEAD head;
+#endif
+#ifndef PF_LANES_FIELD
+  int     N;      /* in the head if it has lanes (PF_SETUP_N) */
+#endif
+  int     Ncvec;  /* nb of complex simd vectors (N/4 if PFFFT_COMPLEX, N/8 if PFFFT_REAL) */
+  /* hold the decomposition into small integers of N */
+  int ifac[IFAC_MAX_SIZE]; /* N, number of factors, factors (admitted values: 2, 3, 4, 5, 6 or 8) */
+  pffft_transform_t transform;
+  v4sf *data;     /* allocated room for twiddle coefs */
+  Scalar *e;       /* points into 'data', N/4*3 elements */
+  Scalar *twiddle; /* points into 'data', N/4 elements */
+  int split;      /* split levels (split_levels()); if not 0, cfft_split_ps /
+                     rfft?_split_ps instead of the drivers of the pass plan
+                     (cfftf1_plan_ps / rfft?1_plan_ps) */
+  int top_il;     /* a complex transform that is not split: TOP_IL_FWD if
+                     the first pass of the forward one reads the interleaved
+                     input (cfftf_il_ps), TOP_IL_BWD if the last pass of the
+                     backward one writes the interleaved output (cfftb_il_ps) */
+  int long_path;  /* split or top_il: transform_long runs the transform */
+  int nf_odd;     /* the number of passes (of the blocks if split), odd or even;
+                     flipped once per split level below the top of a composed
+                     complex transform (setup_long_path) */
+  int bwd_flip;   /* split_real_bwd_flip(): the backward real transform ends in the
+                     other array than nf_odd says */
+  int ip_compose; /* composed (thr.compose): the directions, IP_COMPOSE_FWD and
+                     IP_COMPOSE_BWD, that compose in place too; in place, the
+                     others sweep per level (thr_lv, nf_odd_lv), which ends in
+                     the output there where the composed transform would need
+                     the copy at the end (setup_long_path) */
+  int nf_odd_lv;  /* nf_odd for a sweep per level */
+  int pf;         /* pf_flags() of the arrays of the transform */
+  pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
+  pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
+#if SIMD_SZ == 4 || SIMD_SZ == 8
+  pass_geom pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
+#endif
+  /* new (p) pf_setup starts a setup's lifetime in the memory of malloc()
+     (new_setup); with only this one, no other new of it compiles. Always
+     inline: called, GCC warns that free() does not match it
+     (-Wmismatched-new-delete) */
+  static ALWAYS_INLINE(void *) operator new(std::size_t, void *p) noexcept { return p; }
+} pf_setup;
+/* what makes a pf_setup in malloc()'s memory a C-like object: no
+   constructor runs, no destructor is needed (free() releases it), malloc()
+   aligns it, and the head is at its start, where the other copies and the
+   dispatcher read it (pffft_setup_head.h) */
+static_assert(std::is_standard_layout<pf_setup>::value, "pf_setup: standard layout");
+static_assert(std::is_trivially_default_constructible<pf_setup>::value, "pf_setup: no constructor");
+static_assert(std::is_trivially_copyable<pf_setup>::value, "pf_setup: trivially copyable");
+static_assert(std::is_trivially_destructible<pf_setup>::value, "pf_setup: freed without a destructor");
+static_assert(alignof(pf_setup) <= alignof(std::max_align_t), "pf_setup: aligned by malloc()");
+#ifdef PF_SETUP_HEAD
+static_assert(offsetof(pf_setup, head) == 0, "pf_setup: the head first");
+#endif
+PF_LOCAL_TYPES_END
+#ifdef PF_LANES_FIELD
+#  define PF_SETUP_N(s) ((s)->head.N)
+#else
+#  define PF_SETUP_N(s) ((s)->N)
+#endif
+#define PF_SETUP_OF(h) ((pf_setup *)(h))
+#define PF_CSETUP_OF(h) ((const pf_setup *)(h))
+
+#ifdef PF_TWIN
+/* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.cpp), with
+   eight lanes per vector, takes the complex transforms that new_setup hands
+   it; the functions of this copy then call its functions for its setups
+   (PF_TO_TWIN). Only pointers and scalars pass between the two, whose v4sf
+   differ. Hidden, as the copy's definitions are: a direct call, no PLT. */
+#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#    pragma GCC visibility push(hidden)
+#  endif
+extern "C" {
+SETUP_STRUCT *PF_TWIN(new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
+void PF_TWIN(destroy_setup)(SETUP_STRUCT *s);
+void PF_TWIN(transform)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
+                        pffft_direction_t direction);
+void PF_TWIN(transform_ordered)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
+                                pffft_direction_t direction);
+void PF_TWIN(zreorder)(const SETUP_STRUCT *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
+void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                   Scalar scaling);
+void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling);
+void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab);
+} /* extern "C" */
+#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+#    pragma GCC visibility pop
+#  endif
+/* the start of a function of this copy: a setup s (SETUP_STRUCT *) of the
+   eight-lane copy runs that copy's function name, with args, instead. A statement of its
+   own, without a semicolon: in a copy without twin it is no code at all. */
+#  define PF_OF_TWIN(s) (((const pffft_setup_head *)(s))->lanes != SIMD_SZ)
+#  define PF_TO_TWIN(s, name, args) if (PF_OF_TWIN(s)) { PF_TWIN(name) args; return; }
+#else
+#  define PF_OF_TWIN(s) 0
+#  define PF_TO_TWIN(s, name, args)
+#endif
+
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
 static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
                                          const Scalar *wa, int pf) {
@@ -745,7 +903,6 @@ static NEVER_INLINE(v4sf *) rfftb1_ps(int n, const v4sf *input_readonly, v4sf *w
 }
 #endif /* SIMD_SZ != 8 */
 
-#define IFAC_MAX_SIZE 25 /* max number of integer factors for the decomposition, +2 */
 static int decompose(int n, int *ifac, const int *ntryh) {
   int nl = n, nf = 0, i, j = 0;
   for (j=0; ntryh[j]; ++j) {
@@ -1148,38 +1305,6 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
    below the top one do not interleave their blocks (a sweep over the array
    each); the last step of the transform (split_cplx_last_composed) reads
    every element from its leaf block instead. */
-
-/* The position of element K of a split transform of L levels whose levels
-   below the top did not interleave (complex) or deinterleave (real) their
-   blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
-   j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
-   the length of the blocks of level l. split_pos_next steps from K to K + 1. */
-PF_LOCAL_TYPES_BEGIN
-typedef struct split_pos {
-  int L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
-  size_t M[IFAC_MAX_SIZE], off;
-} split_pos;
-PF_LOCAL_TYPES_END
-
-static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
-  int l;
-  s->L = levels; s->off = 0;
-  for (l = 0; l < levels; ++l) {
-    s->p[l] = ifac[2 + l]; s->j[l] = 0;
-    n /= s->p[l]; s->M[l] = (size_t)n;
-  }
-}
-
-static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
-  int l = 0;
-  s->off += s->M[0];
-  while (++s->j[l] == s->p[l]) {
-    s->j[l] = 0;
-    s->off -= (size_t)s->p[l]*s->M[l];
-    if (++l == s->L) { s->off += 1; return; }
-    s->off += s->M[l];
-  }
-}
 
 /* The first pass and the DFTs of the blocks of cfft_split_ps: returns a or b,
    the array that holds the p results, each a block of n/p; b if the blocks'
@@ -1604,13 +1729,6 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
   directions take the same twiddles per factor (the forward offsets count
   down from n-1, and the passes' twiddles add up to n-1).
 */
-PF_LOCAL_TYPES_BEGIN
-typedef struct {
-  const Scalar *wa; /* the pass's twiddles */
-  int ip, l1, ido;
-} pass_geom;
-PF_LOCAL_TYPES_END
-
 /* the passes of the transform of length n (in vectors: n complex ones if
    cplx, else n real ones) with factors ifac and twiddles wa */
 static void pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, pass_geom *pass) {
@@ -1782,120 +1900,6 @@ static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4s
 #undef PF_PREFETCH_DIST
 #undef PF_NO_PREFETCH
 
-
-/* The setups of this copy. The public type (SETUP_STRUCT) is never
-   defined: the functions of the API take and return pointers to it, and
-   convert them to this type (PF_SETUP_OF) once they have handed the setups
-   of the eight-lane copy to it (PF_TO_TWIN), which reads only their head.
-   The head (pffft_setup_head.h) comes first, before the fields whose
-   layout differs between the copies. */
-#include "pffft_setup_head.h"
-#if defined(PF_LANES_FIELD)
-#  define PF_SETUP_HEAD pffft_setup_head
-#elif defined(PFFFT_DISPATCH)
-#  define PF_SETUP_HEAD pffft_variant_head
-#endif
-PF_LOCAL_TYPES_BEGIN
-typedef struct pf_setup {
-#ifdef PF_SETUP_HEAD
-  PF_SETUP_HEAD head;
-#endif
-#ifndef PF_LANES_FIELD
-  int     N;      /* in the head if it has lanes (PF_SETUP_N) */
-#endif
-  int     Ncvec;  /* nb of complex simd vectors (N/4 if PFFFT_COMPLEX, N/8 if PFFFT_REAL) */
-  /* hold the decomposition into small integers of N */
-  int ifac[IFAC_MAX_SIZE]; /* N, number of factors, factors (admitted values: 2, 3, 4, 5, 6 or 8) */
-  pffft_transform_t transform;
-  v4sf *data;     /* allocated room for twiddle coefs */
-  Scalar *e;       /* points into 'data', N/4*3 elements */
-  Scalar *twiddle; /* points into 'data', N/4 elements */
-  int split;      /* split levels (split_levels()); if not 0, cfft_split_ps /
-                     rfft?_split_ps instead of the drivers of the pass plan
-                     (cfftf1_plan_ps / rfft?1_plan_ps) */
-  int top_il;     /* a complex transform that is not split: TOP_IL_FWD if
-                     the first pass of the forward one reads the interleaved
-                     input (cfftf_il_ps), TOP_IL_BWD if the last pass of the
-                     backward one writes the interleaved output (cfftb_il_ps) */
-  int long_path;  /* split or top_il: transform_long runs the transform */
-  int nf_odd;     /* the number of passes (of the blocks if split), odd or even;
-                     flipped once per split level below the top of a composed
-                     complex transform (setup_long_path) */
-  int bwd_flip;   /* split_real_bwd_flip(): the backward real transform ends in the
-                     other array than nf_odd says */
-  int ip_compose; /* composed (thr.compose): the directions, IP_COMPOSE_FWD and
-                     IP_COMPOSE_BWD, that compose in place too; in place, the
-                     others sweep per level (thr_lv, nf_odd_lv), which ends in
-                     the output there where the composed transform would need
-                     the copy at the end (setup_long_path) */
-  int nf_odd_lv;  /* nf_odd for a sweep per level */
-  int pf;         /* pf_flags() of the arrays of the transform */
-  pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
-  pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
-#if SIMD_SZ == 4 || SIMD_SZ == 8
-  pass_geom pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
-#endif
-  /* new (p) pf_setup starts a setup's lifetime in the memory of malloc()
-     (new_setup); with only this one, no other new of it compiles. Always
-     inline: called, GCC warns that free() does not match it
-     (-Wmismatched-new-delete) */
-  static ALWAYS_INLINE(void *) operator new(std::size_t, void *p) noexcept { return p; }
-} pf_setup;
-/* what makes a pf_setup in malloc()'s memory a C-like object: no
-   constructor runs, no destructor is needed (free() releases it), malloc()
-   aligns it, and the head is at its start, where the other copies and the
-   dispatcher read it (pffft_setup_head.h) */
-static_assert(std::is_standard_layout<pf_setup>::value, "pf_setup: standard layout");
-static_assert(std::is_trivially_default_constructible<pf_setup>::value, "pf_setup: no constructor");
-static_assert(std::is_trivially_copyable<pf_setup>::value, "pf_setup: trivially copyable");
-static_assert(std::is_trivially_destructible<pf_setup>::value, "pf_setup: freed without a destructor");
-static_assert(alignof(pf_setup) <= alignof(std::max_align_t), "pf_setup: aligned by malloc()");
-#ifdef PF_SETUP_HEAD
-static_assert(offsetof(pf_setup, head) == 0, "pf_setup: the head first");
-#endif
-PF_LOCAL_TYPES_END
-#ifdef PF_LANES_FIELD
-#  define PF_SETUP_N(s) ((s)->head.N)
-#else
-#  define PF_SETUP_N(s) ((s)->N)
-#endif
-#define PF_SETUP_OF(h) ((pf_setup *)(h))
-#define PF_CSETUP_OF(h) ((const pf_setup *)(h))
-
-#ifdef PF_TWIN
-/* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.cpp), with
-   eight lanes per vector, takes the complex transforms that new_setup hands
-   it; the functions of this copy then call its functions for its setups
-   (PF_TO_TWIN). Only pointers and scalars pass between the two, whose v4sf
-   differ. Hidden, as the copy's definitions are: a direct call, no PLT. */
-#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
-#    pragma GCC visibility push(hidden)
-#  endif
-extern "C" {
-SETUP_STRUCT *PF_TWIN(new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
-void PF_TWIN(destroy_setup)(SETUP_STRUCT *s);
-void PF_TWIN(transform)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
-                        pffft_direction_t direction);
-void PF_TWIN(transform_ordered)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
-                                pffft_direction_t direction);
-void PF_TWIN(zreorder)(const SETUP_STRUCT *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
-void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
-                                   Scalar scaling);
-void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling);
-void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab);
-} /* extern "C" */
-#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
-#    pragma GCC visibility pop
-#  endif
-/* the start of a function of this copy: a setup s (SETUP_STRUCT *) of the
-   eight-lane copy runs that copy's function name, with args, instead. A statement of its
-   own, without a semicolon: in a copy without twin it is no code at all. */
-#  define PF_OF_TWIN(s) (((const pffft_setup_head *)(s))->lanes != SIMD_SZ)
-#  define PF_TO_TWIN(s, name, args) if (PF_OF_TWIN(s)) { PF_TWIN(name) args; return; }
-#else
-#  define PF_OF_TWIN(s) 0
-#  define PF_TO_TWIN(s, name, args)
-#endif
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
    array): split_max_* for split_levels(), prefetch_min_* and whole_lines_min_*
