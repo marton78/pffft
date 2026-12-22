@@ -2747,22 +2747,6 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
     r3 = VMADD(a_, h_, er3); i3 = VMSUB(b_, h_, ei3);                                                 \
     r7 = VMSUB(a_, h_, er3); i7 = VMADD(b_, h_, ei3);                                                 \
   }
-/* VTRANSPOSE8 of the 8 vectors at p, p + st, ..., p + 7*st, into r0..r7,
-   where the backend has no faster way */
-#ifndef VLOAD_TRANSPOSE8
-#  define VLOAD_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) {                                 \
-    r0 = (p)[0]; r1 = (p)[st]; r2 = (p)[2*(st)]; r3 = (p)[3*(st)];                                   \
-    r4 = (p)[4*(st)]; r5 = (p)[5*(st)]; r6 = (p)[6*(st)]; r7 = (p)[7*(st)];                          \
-    VTRANSPOSE8(r0, r1, r2, r3, r4, r5, r6, r7);                                                     \
-  }
-#endif
-#ifndef VSTORE_TRANSPOSE8
-#  define VSTORE_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) {                                \
-    VTRANSPOSE8(r0, r1, r2, r3, r4, r5, r6, r7);                                                     \
-    (p)[0] = r0; (p)[st] = r1; (p)[2*(st)] = r2; (p)[3*(st)] = r3;                                   \
-    (p)[4*(st)] = r4; (p)[5*(st)] = r5; (p)[6*(st)] = r6; (p)[7*(st)] = r7;                          \
-  }
-#endif
 /* the vectors of a block, for M(s), s = 0..7 */
 #define EACH8_(M) M(0) M(1) M(2) M(3) M(4) M(5) M(6) M(7)
 /* CPLX_FINALIZE_8X8: the 8x8 block of the 16 vectors at in (re and im of
