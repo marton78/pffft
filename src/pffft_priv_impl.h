@@ -2243,8 +2243,8 @@ extern "C" void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const
 }
 
 
-static ALWAYS_INLINE(void) FUNC_REAL_FINALIZE_4X4(const v4sf *in0, const v4sf *in1, const v4sf *in,
-                            const v4sf *e, v4sf *out) {
+static ALWAYS_INLINE(void) real_finalize_4x4(const v4sf *in0, const v4sf *in1, const v4sf *in,
+                                             const v4sf *e, v4sf *out) {
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
   v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
   r0 = *in0; i0 = *in1;
@@ -2300,7 +2300,7 @@ static ALWAYS_INLINE(void) FUNC_REAL_FINALIZE_4X4(const v4sf *in0, const v4sf *i
 
 }
 
-/* the 8 scalars of block 0 of the real finalize (FUNC_REAL_FINALIZE and
+/* the 8 scalars of block 0 of the real finalize (real_finalize and
    real_finalize_reorder), from cr and ci, the first and the last input
    vector, with s = 1/sqrt(2), in the caller's xr0 .. xi3:
 
@@ -2316,7 +2316,7 @@ static ALWAYS_INLINE(void) FUNC_REAL_FINALIZE_4X4(const v4sf *in0, const v4sf *i
     [Xi(3N/4)] [0   0   0   0   0  -s   1  -s]
 
    SET(j, x) puts x into lane 0 of output vector j: through memory in
-   FUNC_REAL_FINALIZE (REAL_FINALIZE_SET_MEM, which writes the caller's
+   real_finalize (REAL_FINALIZE_SET_MEM, which writes the caller's
    uout), in registers in real_finalize_reorder (REAL_FINALIZE_SET_REG, which
    sets the caller's o[]; see there why). A macro for the reason and with
    the rules given above PASSF3_BFLY: an always-inline function that
@@ -2334,7 +2334,7 @@ static ALWAYS_INLINE(void) FUNC_REAL_FINALIZE_4X4(const v4sf *in0, const v4sf *i
 #define REAL_FINALIZE_SET_MEM(j, x) uout[j].f[0] = x
 #define REAL_FINALIZE_SET_REG(j, x) o[j] = VSET_LANE0(o[j], x)
 
-static NEVER_INLINE(void) FUNC_REAL_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+static NEVER_INLINE(void) real_finalize(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
 
@@ -2345,20 +2345,20 @@ static NEVER_INLINE(void) FUNC_REAL_FINALIZE(int Ncvec, const v4sf *in, v4sf *ou
 
   cr.v = in[0]; ci.v = in[Ncvec*2-1];
   assert(in != out);
-  FUNC_REAL_FINALIZE_4X4(&zero, &zero, in+1, e, out);
+  real_finalize_4x4(&zero, &zero, in+1, e, out);
 
   REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_MEM);
 
   for (k=1; k < dk; ++k) {
     v4sf save_next = in[8*k+7];
-    FUNC_REAL_FINALIZE_4X4(&save, &in[8*k+0], in + 8*k+1,
-                           e + k*6, out + k*8);
+    real_finalize_4x4(&save, &in[8*k+0], in + 8*k+1,
+                      e + k*6, out + k*8);
     save = save_next;
   }
 
 }
 
-static ALWAYS_INLINE(void) FUNC_REAL_PREPROCESS_4X4(const v4sf *in,
+static ALWAYS_INLINE(void) real_preprocess_4x4(const v4sf *in,
                                              const v4sf *e, v4sf *out, int first) {
   v4sf r0=in[0], i0=in[1], r1=in[2], i1=in[3], r2=in[4], i2=in[5], r3=in[6], i3=in[7];
   /*
@@ -2407,7 +2407,7 @@ static ALWAYS_INLINE(void) FUNC_REAL_PREPROCESS_4X4(const v4sf *in,
   *out++ = i3;
 }
 
-/* the edges of the real preprocess (FUNC_REAL_PREPROCESS and
+/* the edges of the real preprocess (real_preprocess and
    real_reorder_preprocess), in the caller's Xr, Xi (v4sf_union) and scalars
    cr0 .. ci3. REAL_PREPROCESS_GATHER: lane 0 of vectors 2q and 2q+1 of
    block 0, src, before it is preprocessed, for q = 0..3.
@@ -2442,7 +2442,7 @@ static ALWAYS_INLINE(void) FUNC_REAL_PREPROCESS_4X4(const v4sf *in,
   ci2= 2*(Xi.f[3]-Xi.f[1]);                       uout[2*Ncvec-1].f[2] = ci2;  \
   ci3=-s*(Xr.f[1]-Xr.f[3]) - s*(Xi.f[1]+Xi.f[3]); uout[2*Ncvec-1].f[3] = ci3
 
-static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+static NEVER_INLINE(void) real_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
 
@@ -2454,10 +2454,10 @@ static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *
     REAL_PREPROCESS_GATHER(in, k);
   }
 
-  FUNC_REAL_PREPROCESS_4X4(in, e, out+1, 1); /* will write only 6 values */
+  real_preprocess_4x4(in, e, out+1, 1); /* will write only 6 values */
 
   for (k=1; k < dk; ++k) {
-    FUNC_REAL_PREPROCESS_4X4(in+8*k, e + k*6, out-1+k*8, 0);
+    real_preprocess_4x4(in+8*k, e + k*6, out-1+k*8, 0);
   }
 
   REAL_PREPROCESS_EDGE(uout, Ncvec);
@@ -2751,7 +2751,7 @@ static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const v4sf *in, v4
     fa[0] = a0; fa[1] = a1; fa += 2;
     fb[0] = b0; fb[1] = b1; fb += 2;
     for (k=1; k < dk; ++k) {
-      FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
+      real_finalize_4x4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
       INTERLEAVE2(o[0], o[1], x0, x1);
       INTERLEAVE2(o[4], o[5], y0, y1);
       INTERLEAVE2(o[2], o[3], h0, h1);
@@ -2769,13 +2769,13 @@ static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const v4sf *in, v4
   }
   /* the steps take blocks k and k+1 (k odd), the last one block dk-1 */
   for (k=1; k < dk; k += 2) {
-    FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
+    real_finalize_4x4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
     INTERLEAVE2(o[0], o[1], x0, x1);
     INTERLEAVE2(o[4], o[5], y0, y1);
     INTERLEAVE2(o[2], o[3], h0, h1);
     INTERLEAVE2(o[6], o[7], n0, n1);
     if (k + 1 < dk) {
-      FUNC_REAL_FINALIZE_4X4(&in[8*k+7], &in[8*k+8], in + 8*k+9, e + k*6+6, q);
+      real_finalize_4x4(&in[8*k+7], &in[8*k+8], in + 8*k+9, e + k*6+6, q);
       INTERLEAVE2(q[2], q[3], j0, j1);
       INTERLEAVE2(q[6], q[7], m0, m1);
     } else {
@@ -2795,7 +2795,7 @@ static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const v4sf *in, v4
 }
 #endif
 
-/* FUNC_REAL_FINALIZE, then FUNC_ZREORDER forward. The finalize writes a
+/* real_finalize, then FUNC_ZREORDER forward. The finalize writes a
    block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
    forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
    and out + N, as reversed_copy does (real_finalize_reorder_loop). lines
@@ -2811,11 +2811,11 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
   assert(in != out);
   cr.v = cr_v; ci.v = ci_v;
 
-  /* block 0, as FUNC_REAL_FINALIZE, with its lanes 0 set in registers
+  /* block 0, as real_finalize, with its lanes 0 set in registers
      (VSET_LANE0): set through memory, GCC and MSVC kept o[] there and loaded
      each vector right after the store of its lane, which store forwarding
      cannot serve, a stall of 10 to 15 cycles per vector */
-  FUNC_REAL_FINALIZE_4X4(&zero, &zero, in+1, e, o);
+  real_finalize_4x4(&zero, &zero, in+1, e, o);
   REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_REG);
 
 #if defined(VPAIRS) && !defined(VPAIRS_LOADS_ONLY)
@@ -2831,7 +2831,7 @@ static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
     store_pairs(o[6], o[7], D, D + m - 2, D + m - 4, D + m - 6);
     for (k=1; k < dk; ++k) {
       Scalar *c = C + m - 8*k, *d = D + m - 8*k;
-      FUNC_REAL_FINALIZE_4X4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
+      real_finalize_4x4(&in[8*k-1], &in[8*k+0], in + 8*k+1, e + k*6, o);
       INTERLEAVE2_TO(o[0], o[1], A + 8*k);
       INTERLEAVE2_TO(o[4], o[5], B + 8*k);
       store_pairs(o[2], o[3], c, c - 2, c - 4, c - 6);
@@ -2992,7 +2992,7 @@ static ALWAYS_INLINE(void) zreorder_backward_block(int k, int dk, const v4sf *in
 #endif
 }
 
-/* FUNC_ZREORDER backward, then FUNC_REAL_PREPROCESS. Block 0, which also
+/* FUNC_ZREORDER backward, then real_preprocess. Block 0, which also
    gives the scalars of the edges, comes before the loop, which then holds
    nothing but the other blocks. */
 static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
@@ -3006,10 +3006,10 @@ static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4s
   for (q=0; q < 4; ++q) {
     REAL_PREPROCESS_GATHER(blk, q);
   }
-  FUNC_REAL_PREPROCESS_4X4(blk, e, out+1, 1); /* will write only 6 values */
+  real_preprocess_4x4(blk, e, out+1, 1); /* will write only 6 values */
   for (k=1; k < dk; ++k) {
     zreorder_backward_block(k, dk, in, blk);
-    FUNC_REAL_PREPROCESS_4X4(blk, e + k*6, out-1+k*8, 0);
+    real_preprocess_4x4(blk, e + k*6, out-1+k*8, 0);
   }
   REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
@@ -3098,7 +3098,7 @@ static NEVER_INLINE(int) transform_long(const pf_setup *setup, const v4sf *vinpu
       ib = (rfftf_split_ps(Ncvec*2, vinput, a, b, setup->twiddle, setup->ifac, setup->split,
                             *thr) == buff[0] ? 0 : 1);
       if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
-      else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+      else real_finalize(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
     } else {
       /* the result is where the uninterleave writes if nf_odd is 0 */
       v4sf *a = buff[nf_odd], *b = buff[!nf_odd], *res;
@@ -3129,7 +3129,7 @@ static NEVER_INLINE(int) transform_long(const pf_setup *setup, const v4sf *vinpu
     }
     if (setup->transform == PFFFT_REAL) {
       if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
-      else FUNC_REAL_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
+      else real_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       ib = (rfftb_split_ps(Ncvec*2, buff[ib], buff[!ib], setup->twiddle, setup->ifac, setup->split,
                             *thr) == buff[0] ? 0 : 1);
     } else {
@@ -3194,7 +3194,7 @@ static ALWAYS_INLINE(void) transform_body(const pf_setup *setup, const Scalar *f
       ib = (rfftf1_plan_ps(setup->ifac[1], setup->pass, vinput, buff[ib], buff[!ib],
                            setup->pf) == buff[0] ? 0 : 1);
       if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
-      else FUNC_REAL_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+      else real_finalize(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
     } else
 #endif
@@ -3216,7 +3216,7 @@ static ALWAYS_INLINE(void) transform_body(const pf_setup *setup, const Scalar *f
 #if SIMD_SZ == 4
     if (setup->transform == PFFFT_REAL) {
       if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
-      else FUNC_REAL_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
+      else real_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       ib = (rfftb1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
                            setup->pf) == buff[0] ? 0 : 1);
     } else

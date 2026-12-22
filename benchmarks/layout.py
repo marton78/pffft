@@ -118,7 +118,8 @@ class Fn(NamedTuple):
 UNKNOWN = "?"
 
 # the names after the prefix of the functions that each copy of pffft_priv_impl.h
-# defines with external linkage (its FUNC_* names), and pffft[d]_zconvolve_no_accu
+# defines with external linkage (its FUNC_* names), and pffft[d]_zconvolve_no_accu;
+# the real_* ones are static, and only older revisions gave them the prefix
 FUNC_BASES = {
     "new_setup", "new_setup_tuned", "default_tuning", "destroy_setup", "transform", "transform_ordered",
     "transform_internal", "zreorder", "zconvolve_accumulate", "zconvolve", "zconvert_zp", "zconvolve_zp",
@@ -137,15 +138,21 @@ def kernel_base(name: str) -> str:
     return symbols.COLD.sub("", symbols.source_name(name))
 
 
+# static functions, by their base: older revisions gave them the prefix of
+# their copy (pffftd_real_finalize)
+UNPREFIXED = {"real_preprocess_4x4", "real_preprocess", "real_finalize_4x4", "real_finalize"}
+
+
 def plain_name(f: Fn) -> str:
     """The name of a function that two revisions share, whether each has it
     as C or as C++: demangled, without scope and parameters
-    (symbols.source_name()). The suffixes of clones and .cold stay: each is
-    code of its own."""
+    (symbols.source_name()), and for UNPREFIXED without the copy's prefix. The
+    suffixes of clones and .cold stay: each is code of its own."""
     cold = symbols.COLD.search(f.name)
     name = f.name[:cold.start()] if cold else f.name
     clone = symbols.CLONE.search(name)
-    return symbols.source_name(name) + (clone.group(0) if clone else "") + (cold.group(0) if cold else "")
+    base = f.base if f.base in UNPREFIXED else symbols.source_name(name)
+    return base + (clone.group(0) if clone else "") + (cold.group(0) if cold else "")
 
 
 def is_cold(name: str) -> bool:
@@ -378,8 +385,10 @@ def elf_functions(lib: Path) -> list:
         if copy and k >= 0:
             votes.setdefault(copy, {}).setdefault(marks[k][1], 0)
             votes[copy][marks[k][1]] += 1
+    # the copy with the most votes chooses first: a small one (eight lanes) can
+    # have most of its few in another copy's object
     obj_of, copy_of = {}, {}
-    for copy, by in votes.items():
+    for copy, by in sorted(votes.items(), key=lambda kv: -max(kv[1].values())):
         o = max(by, key=by.get)
         if 2 * by[o] > sum(by.values()) and o not in copy_of:
             obj_of[copy], copy_of[o] = o, copy

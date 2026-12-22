@@ -97,3 +97,6 @@
 ^radb8_pf_ps$=radb8<1>
 ^radb6_ps$=radb6<0>
 ^radb6_pf_ps$=radb6<1>
+
+# static functions that had the prefix of their copy
+^pffftd?_(\w+_)?(real_(?:finalize|preprocess)(?:_4x4)?)$=\2

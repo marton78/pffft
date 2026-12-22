@@ -911,7 +911,7 @@ whole float translation unit, both at `-O3 -march=armv7-a -mfpu=neon`:
 | clang 14 | 181 | 797 |
 
 GCC's bad code generation affects roughly 19 functions, including the hot ones
-(`pffft_real_finalize`, `pffft_real_preprocess`, `pffft_cplx_finalize`,
+(`real_finalize`, `real_preprocess`, `pffft_cplx_finalize`,
 `pffft_zreorder`, the radix-4 passes `passf4` and `radf4`, ...). This caveat applies to all versions
 including GCC 16.1 (newest at time of writing), so this is not about old toolchains.
 
