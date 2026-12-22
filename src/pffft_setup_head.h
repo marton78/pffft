@@ -1,6 +1,6 @@
 /* Internal: the head of a setup, the part of it that is read outside the
    copy of pffft_priv_impl.h that made it. Every copy defines the rest of
-   its setups as it likes (pf_setup, in pffft_priv_impl.h); the public type
+   its setups as it likes (Fft<L>::Setup, in pffft_priv_impl.h); the public type
    (PFFFT_Setup, PFFFTD_Setup) is never defined. The head is the first
    member of every setup that has one, and has the same definition in
    every source of a build, so that one copy may read the head of a setup

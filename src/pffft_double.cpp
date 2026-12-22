@@ -78,7 +78,24 @@
 #  define FUNC_NEW_SETUP_TUNED     pffftd_priv_new_setup_tuned
 #endif
 
+/* the code of both precisions writes its scalar type as Scalar. A float in
+   its place compiles here too and loses digits, and the tests do not notice
+   it everywhere: these warnings do */
+#if defined(__clang__)
+#  pragma clang diagnostic push
+#  pragma clang diagnostic warning "-Wimplicit-float-conversion"
+#elif defined(__GNUC__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic warning "-Wfloat-conversion"
+#endif
+
 #include "pffft_precision_impl.h"
+
+#if defined(__clang__)
+#  pragma clang diagnostic pop
+#elif defined(__GNUC__)
+#  pragma GCC diagnostic pop
+#endif
 
 /* the public functions' companions: not in the eight-lane copy */
 #if !defined(PFFFT_DISPATCH) && !defined(PFFFT_EIGHT_LANES)

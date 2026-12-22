@@ -109,6 +109,10 @@ that diff reports each as it must:
                  that its adrp names its page by that function with or
                  without an offset (AArch64 only): only the other function
                  differs
+  numbers        two functions and two arrays in the other order, and a
+                 function that uses all of them, with other numbers for
+                 its calls and other addresses (WebAssembly only):
+                 identical
   literal-pool   another double in an Arm literal pool (32-bit Arm only),
                  compared at level 2: data differs too
 
@@ -578,7 +582,7 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
             # the target goes to the data comparison; here only the kind, and
             # the instruction it fills is normalised
             if lines:
-                lines[-1] = _with_reloc(lines[-1])
+                lines[-1] = _with_reloc(lines[-1], m.group(2))
             target = ""
             if code_only:
                 t = re.match(r"(.*?)(?:([+-])(0x[0-9a-f]+|\d+))?$", m.group(3).strip())
@@ -771,7 +775,12 @@ def unpadded_targets(targets: list, lines: list, addrs: list) -> list:
     return out
 
 
-def _with_reloc(text: str) -> str:
+def _with_reloc(text: str, kind: str) -> str:
+    # WebAssembly: the operand is the number of a function or a global, or an
+    # address, all counted per object; the relocation names the target. The
+    # number of a type stays: the relocation has no name for it.
+    if kind.startswith("R_WASM_"):
+        return text if kind == "R_WASM_TYPE_INDEX_LEB" else re.sub(r"^(\S+ )-?\w+", r"\1X", text)
     # the fields that a relocation fills: no address, no symbolisation. That
     # is the whole name (a C++ name holds < and >: passf4<0>) and the offset
     # that _normalise puts after a symbol other than the function itself:
@@ -1143,6 +1152,17 @@ _PAGE = ("struct s { int v; };\n"
          "  __asm__ volatile(\".rept %d\\nadd x9, x9, #1\\n.endr\" ::: \"x9\");\n  return a.v > b.v;\n}\n"
          "extern \"C\" double f(double x) { return x * 1.2345678; }\n")
 ADRP_PAGE = (_PAGE % 750, _PAGE % 1050, "operator>: code differs")
+# two functions and two arrays in the other order: WebAssembly calls a
+# function by its number in the object and loads from an address in the
+# object's data; f uses the same ones on both sides
+NUMBERS = ("int u[4] = {1, 2, 3, 4}, v[4] = {5, 6, 7, 8};\n"
+           "__attribute__((noinline)) int p(int x) { return x * u[x & 3]; }\n"
+           "__attribute__((noinline)) int q(int x) { return x ^ v[x & 3]; }\n"
+           "int f(int x) { return p(x) + q(x + 1) + v[1]; }\n",
+           "int v[4] = {5, 6, 7, 8}, u[4] = {1, 2, 3, 4};\n"
+           "__attribute__((noinline)) int q(int x) { return x ^ v[x & 3]; }\n"
+           "__attribute__((noinline)) int p(int x) { return x * u[x & 3]; }\n"
+           "int f(int x) { return p(x) + q(x + 1) + v[1]; }\n", None)
 # a double in a literal pool of 32-bit Arm, which the code holds as .word
 # lines: at level 2, the code that differs (another operation) must not hide
 # the changed constant
@@ -1227,6 +1247,7 @@ def selftest(cc: str, objdump_args=()) -> int:
         code_only = fmt != "ELF"
         if fmt == "WebAssembly":
             del cases["padding"]  # no inline assembly
+            cases["numbers"] = NUMBERS + ("c", "c", [])
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased"):

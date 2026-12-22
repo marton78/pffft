@@ -154,6 +154,7 @@ jobs:
           --rev head=${{ needs.revisions.outputs.head }}
         python benchmarks/codegen_gate.py report gate --targets clang-cl-x64 --pairs ref:head,base:head
     - name: link checks (COFF)
+      if: ${{ !cancelled() }}
       run: |
         cmake -S . -B build_link -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl \
           -DCMAKE_CXX_COMPILER=clang-cl -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF -DPFFFT_BUILD_EXAMPLES=OFF

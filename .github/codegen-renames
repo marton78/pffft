@@ -8,6 +8,10 @@
 # is compared with the instance that replaced it. Drop a line once no
 # revision that the gate compares has the old name.
 
+# complex radix 2 and 5: Cplx2<L>::passf2, Cplx5<L>::passf5, without flags
+^passf2_ps$=passf2
+^passf5_ps$=passf5
+
 # complex radix 3: Cplx3<L>::passf3<F>, F the flags (PF_ALL = 1)
 ^passf3_ps$=passf3<0>
 ^passf3_pf_ps$=passf3<1>
@@ -24,3 +28,86 @@
 ^passf4_ri_pf_ps$=passf4<17>
 ^passf4_ri_ln_ps$=passf4<20>
 ^passf4_ri_pfln_ps$=passf4<21>
+
+# complex radix 8 and 6: Cplx8<L>::passf8<F>, Cplx6<L>::passf6<F>, F the
+# flags (PF_ALL = 1, PF_RI6 = 32, PF_RI8 = 64)
+^passf8_ps$=passf8<0>
+^passf8_pf_ps$=passf8<1>
+^passf8_ri_ps$=passf8<64>
+^passf8_ri_pf_ps$=passf8<65>
+^passf6_ps$=passf6<0>
+^passf6_pf_ps$=passf6<1>
+^passf6_ri_ps$=passf6<32>
+^passf6_ri_pf_ps$=passf6<33>
+
+# the last pass of the backward complex transform with its output
+# interleaved: Cplx8<L>::passb8_il, Cplx6<L>::passb6_il, Cplx4<L>::passb4_il
+^passb8_il_ps$=passb8_il
+^passb6_il_ps$=passb6_il
+^passb4_il_ps$=passb4_il
+
+# the first pass of a split complex transform with the sweep before it:
+# SplitTop<L>::split_top<P, Mode>, P the radix, Mode the sweep
+# (SPLIT_TOP_IL = 0, SPLIT_TOP_PRE = 1, SPLIT_TOP_RPRE = 2)
+^split_top3_il_ps$=split_top<3, 0>
+^split_top3_pre_ps$=split_top<3, 1>
+^split_top3_rpre_ps$=split_top<3, 2>
+^split_top4_il_ps$=split_top<4, 0>
+^split_top4_pre_ps$=split_top<4, 1>
+^split_top4_rpre_ps$=split_top<4, 2>
+^split_top5_il_ps$=split_top<5, 0>
+^split_top5_pre_ps$=split_top<5, 1>
+^split_top5_rpre_ps$=split_top<5, 2>
+
+# real radix 2, 3 and 5: Real2<L>::radf2<F>, radb2<F>, Real3<L>::radf3<F>,
+# radb3<F>, Real5<L>::radf5<F>, radb5<F>, F the flags (PF_ALL = 1)
+^radf2_ps$=radf2<0>
+^radf2_pf_ps$=radf2<1>
+^radb2_ps$=radb2<0>
+^radb2_pf_ps$=radb2<1>
+^radf3_ps$=radf3<0>
+^radf3_pf_ps$=radf3<1>
+^radb3_ps$=radb3<0>
+^radb3_pf_ps$=radb3<1>
+^radf5_ps$=radf5<0>
+^radf5_pf_ps$=radf5<1>
+^radb5_ps$=radb5<0>
+^radb5_pf_ps$=radb5<1>
+
+# real radix 4: Real4<L>::radf4<F>, radb4<F>, F the flags as for complex
+# radix 4
+^radf4_ps$=radf4<0>
+^radf4_pf_ps$=radf4<1>
+^radf4_ln_ps$=radf4<4>
+^radf4_pfln_ps$=radf4<5>
+^radf4_rw_ps$=radf4<8>
+^radf4_pfrw_ps$=radf4<9>
+^radb4_ps$=radb4<0>
+^radb4_pf_ps$=radb4<1>
+^radb4_ln_ps$=radb4<4>
+^radb4_pfln_ps$=radb4<5>
+^radb4_rw_ps$=radb4<8>
+^radb4_pfrw_ps$=radb4<9>
+
+# real radix 8 and 6: forward Real8<L>::radf8, Real6<L>::radf6, without flags;
+# backward Real8<L>::radb8<F>, Real6<L>::radb6<F>, F the flags (PF_ALL = 1)
+^radf8_ps$=radf8
+^radf6_ps$=radf6
+^radb8_ps$=radb8<0>
+^radb8_pf_ps$=radb8<1>
+^radb6_ps$=radb6<0>
+^radb6_pf_ps$=radb6<1>
+
+# Left out on purpose: zreorder, zconvolve, zconvolve_accumulate,
+# zconvolve_scale, zconvolve_zp, zconvert_zp and destroy_setup. Their code
+# moved from the entry points of the API into static functions with these
+# plain names, which the entry points call. Both names exist now: a rename
+# would also take the old one from the entry points in pffft_dispatch.c, the
+# variants' tables and the callers, which did not change. So the gate says
+# that the entry points' code differs and that the static functions are only
+# in the newer revision, and it does not compare their loops. To see them
+# compared, give report --renames a copy of this file whose last line lists
+# them too, and read only their lines.
+
+# static functions that had the prefix of their copy
+^pffftd?_(\w+_)?(real_(?:finalize|preprocess)(?:_4x4)?|cplx_(?:finalize|preprocess))$=\2

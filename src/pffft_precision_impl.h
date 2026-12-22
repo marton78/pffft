@@ -107,6 +107,14 @@
 #if defined(COMPILER_GCC)
 #  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
 #  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
+/* for a function with internal linkage that GCC is to compile as an external
+   one: it then expects callers that it does not see, and does not pass the
+   fields of the setup in place of the setup (.isra), for one */
+#  if defined(__clang__)
+#    define AS_EXTERNAL
+#  else
+#    define AS_EXTERNAL __attribute__ ((used))
+#  endif
 /* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
 #  define RESTRICT __restrict__
 /* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size.
@@ -128,6 +136,7 @@
 #elif defined(COMPILER_MSVC)
 #  define ALWAYS_INLINE(return_type) __forceinline return_type
 #  define NEVER_INLINE(return_type) __declspec(noinline) return_type
+#  define AS_EXTERNAL
 #  define RESTRICT __restrict
 /* _alloca aligns to 16 bytes only: AVX vectors (32 bytes) need more, and clang-cl
    loads them with instructions that fault where they are not aligned */
@@ -143,7 +152,10 @@
 /* 
    vector support macros: the rest of the code is independant of
    SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
-   vectors should be limited to these macros 
+   vectors should be limited to these macros. What the copies share
+   (pffft_priv_impl.h and the files it includes) says Scalar for the type of
+   an element (pffft_layout.hpp), never float: in the f64 copies that compiles
+   as well, and computes in single precision
 */
 /* compiled as C++, the types of the backend and of pffft_priv_impl.h are
    this copy's own (simd/pf_local_types.h) */
@@ -166,20 +178,10 @@
 #  define PF_STACK_ARRAY_ALIGN
 #endif
 
-#ifdef PFFFT_PRECISION_DOUBLE
-/* have code comparable with this definition: pffft_priv_impl.h is
-   written for float (in C++, Clang warns of a keyword's macro) */
-#  if defined(__cplusplus) && defined(__clang__)
-#    pragma clang diagnostic push
-#    pragma clang diagnostic ignored "-Wkeyword-macro"
-#  endif
-#  define float double
-#  if defined(__cplusplus) && defined(__clang__)
-#    pragma clang diagnostic pop
-#  endif
-#endif
-
-/* the names of this copy's functions (pffft_names.h) */
+/* the names of this copy's functions (pffft_names.h). Those that are not
+   static are extern "C", each where it is defined: pffft_dispatch.c,
+   pffft_common.c and the other copies call them, and tools find them, by
+   these names */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
    src/variants/<id>_f32.cpp (_f64.cpp), compiled with PFFFT_VARIANT_ID=<id>,
@@ -234,14 +236,6 @@
 #  include "pf_cpu_features.h" /* for pffft_dispatch_variant.h, with its system headers */
 #endif
 
-/* Compiled as C++, the implementation has C linkage: the functions that
-   are not static keep their names (those of the API, the eight-lane copy's,
-   the variants' and their tables, which pffft_dispatch.c and
-   pffft_common.c call). The headers of the system and of the compiler are
-   included above. */
-#ifdef __cplusplus
-extern "C" {
-#endif
 #ifdef PFFFT_EIGHT_LANES
 #  if SIMD_SZ == 8
 /* hidden, without a table: only its four-lane copy calls it */
@@ -250,7 +244,6 @@ extern "C" {
 #    endif
 #    undef PFFFT_EXPORT
 #    define PFFFT_EXPORT
-void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
 #    include "pffft_priv_impl.h"
 #    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #      pragma GCC visibility pop
@@ -264,7 +257,4 @@ typedef int PF_VNAME(no_eight_lanes);
 #  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
 #else
 #  include "pffft_priv_impl.h"
-#endif
-#ifdef __cplusplus
-}
 #endif

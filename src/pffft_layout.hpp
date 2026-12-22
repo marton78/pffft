@@ -1,5 +1,6 @@
-/* The layout of a copy of pffft_priv_impl.h as a C++ type, for the kernels
-   that are templates of it (Cplx3, Cplx4 in pffft_priv_impl.hpp).
+/* The layout of a copy of pffft_priv_impl.h as a C++ type, for what is a
+   template of it: the kernels (Cplx3 and the others in pffft_priv_impl.hpp)
+   and the drivers (Fft in pffft_priv_impl.h).
 
    A backend is the SIMD of the copy (simd/pf_float.h, simd/pf_double.h:
    the preprocessor picked one) with its physical capabilities; a layout is
@@ -22,18 +23,15 @@
 
    Everything here depends on the copy (precision, SIMD, lanes), so it is
    in an unnamed namespace, as the copy's other types are
-   (simd/pf_local_types.h), and has C++ linkage inside the extern "C" of
-   pffft_precision_impl.h. In the f64 copy, float is double here too. */
+   (simd/pf_local_types.h). */
 
-extern "C++"
-{
 namespace {
 
 /* this copy's backend: its scalar and vector, and whether it prefetches
    (PF_PREFETCH, PF_ON) */
 struct SimdBackend
 {
-  using Scalar                   = float;
+  using Scalar                   = vsfscalar;
   using Vec                      = v4sf;
   static constexpr bool prefetch = PF_ON;
   template <int Lanes> using Ops = SimdBackend;
@@ -59,5 +57,8 @@ using SimdLayout = Layout<SimdBackend, SIMD_SZ>;
 static_assert(SimdLayout::whole_lines == (LN_ON != 0),
               "whole-line stores built (LN_ON) but for the layout's");
 
+/* the scalar type of this copy, for the functions that are not templates:
+   float written there compiles in the f64 copies too, and loses precision */
+using Scalar = SimdLayout::Scalar;
+
 } /* namespace */
-} /* extern "C++" */
