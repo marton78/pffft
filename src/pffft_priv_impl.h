@@ -160,8 +160,9 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     moved single short lengths either way (EPYC 7763 with MSVC: -9.5% to
     +14% at n = 64 and 96).
   - Never on WebAssembly, where Emscripten's _mm_prefetch does nothing.
-  - Not in the eight-lane copy of double precision (AVX-512, a vector per
-    cache line): on a Xeon Platinum 8573C its complex transforms of 24 KiB
+  - Not where the backend says so (PF_NO_PREFETCH), which is the eight-lane
+    one of double precision (simd/pf_avx512_double.h), with a vector per
+    cache line: on a Xeon Platinum 8573C its complex transforms of 24 KiB
     to 1 MiB ran 1 to 32% slower with the prefetches than without (and so
     up to 24% slower than four lanes), at any distance from 128 to 512
     bytes; without them they are 1 to 67% faster than four lanes. Single
@@ -175,9 +176,6 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 /* extend this list when compilers add later Zen targets */
 #if defined(__znver1__) || defined(__znver2__) || defined(__znver3__) || \
     defined(__znver4__) || defined(__znver5__) || defined(__znver6__)
-#  define PF_NO_PREFETCH
-#endif
-#if SIMD_SZ == 8 && defined(PFFFT_PRECISION_DOUBLE)
 #  define PF_NO_PREFETCH
 #endif
 #if !defined(PFFFT_DISABLE_PREFETCH) && !defined(PF_NO_PREFETCH) && defined(PFFFT_X86_HAVE_SSE) && \
@@ -195,9 +193,9 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 #  define PF_PREFETCH(pf, p, dir) ((void)(pf))
 #  define PF_ON 0
 #endif
-/* single precision with two four-lane vectors per register, where the SIMD
-   backend provides them (PF_V8SF): see PF_WIDE below */
-#if !defined(PFFFT_PRECISION_DOUBLE) && defined(PF_V8SF)
+/* two four-lane vectors per register, where the SIMD backend provides them
+   (PF_V8SF; so far one of single precision): see PF_WIDE below */
+#ifdef PF_V8SF
 #  define PF_WIDE 1
 #else
 #  define PF_WIDE 0
