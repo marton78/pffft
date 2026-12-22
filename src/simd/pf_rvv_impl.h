@@ -77,11 +77,14 @@ PF_LOCAL_TYPES_END
 #  endif
 #endif
 #ifdef PF_RVV_HAVE_SHUFFLEVECTOR
+/* a and b without parentheses, here and in the macros that pass them on:
+ * with them, GCC warns in a template that a variable given as a or b is set
+ * but not used */
 #  define PF_RVV_SHUF4(a, b, i0, i1, i2, i3) \
-     __builtin_shufflevector((a), (b), i0, i1, i2, i3)
+     __builtin_shufflevector(a, b, i0, i1, i2, i3)
 #else
 #  define PF_RVV_SHUF4(a, b, i0, i1, i2, i3) \
-     __builtin_shuffle((a), (b), PF_RVV_VEC4(v4si, i0, i1, i2, i3))
+     __builtin_shuffle(a, b, PF_RVV_VEC4(v4si, i0, i1, i2, i3))
 #endif
 
 #  define VARCH "RVV"
@@ -132,7 +135,7 @@ static ALWAYS_INLINE(v4sf) pf_rvv_sqrt(v4sf a) {
   } while (0)
 
 /* VSWAPHL(a,b) -> {b0, b1, a2, a3} */
-#  define VSWAPHL(a, b)  PF_RVV_SHUF4((b), (a), 0, 1, 6, 7)
+#  define VSWAPHL(a, b)  PF_RVV_SHUF4(b, a, 0, 1, 6, 7)
 
 /* a with lane 0 replaced by the scalar f */
 static ALWAYS_INLINE(v4sf) pf_rvv_set_lane0(v4sf a, PF_RVV_SCALAR f) {
@@ -142,9 +145,9 @@ static ALWAYS_INLINE(v4sf) pf_rvv_set_lane0(v4sf a, PF_RVV_SCALAR f) {
 #  define VSET_LANE0(a,f) pf_rvv_set_lane0(a, f)
 
 /* reverse/flip all lanes */
-#  define VREV_S(a)      PF_RVV_SHUF4((a), (a), 3, 2, 1, 0)
+#  define VREV_S(a)      PF_RVV_SHUF4(a, a, 3, 2, 1, 0)
 /* reverse/flip complex values (swap the two pairs) */
-#  define VREV_C(a)      PF_RVV_SHUF4((a), (a), 2, 3, 0, 1)
+#  define VREV_C(a)      PF_RVV_SHUF4(a, a, 2, 3, 0, 1)
 
 /* Both load paths happen to be safe for any pointer aligned to one lane
  * (the typedef requests only aligned(PF_RVV_LANE_ALIGN)). We still report

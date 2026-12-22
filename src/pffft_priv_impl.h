@@ -360,13 +360,13 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    wide_ri4_max_complex, wide_ri6_max_complex and wide_ri8_max_complex take
    (PF_RI4, PF_RI6, PF_RI8; pffft_tuning.h has the defaults and why): the
    kernels of Cplx4, Cplx6 and Cplx8 whose flags have PF_RI4, PF_RI6 or
-   PF_RI8, and the [re | im] branch of passb8_il_ps, passb6_il_ps and
-   passb4_il_ps. */
+   PF_RI8, and the [re | im] branch of their passb4_il, passb6_il and
+   passb8_il. */
 /* [re | im] kernels: the leg (x1 - x3) times i of a radix-4 butterfly as
    passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
 #  define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))
-/* the radix-4 butterfly of passf4_ri2_ps and passb4_il_loop_ps with PF_LINES,
+/* the radix-4 butterfly of passf4_ri2_ps and Cplx4::body_il with PF_LINES,
    without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
 #  define YPASSF4_RI(c, y0, y1, y2, y3) do {                                  \
     const float *c_ = (const float *)(c);                                      \
@@ -374,9 +374,6 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
     v8sf t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
     y0 = YADD(t2_, t3_); y1 = YADD_FSIGN(t1_, t4_); y2 = YSUB(t2_, t3_); y3 = YSUB_FSIGN(t1_, t4_); \
   } while (0)
-/* store [re | im] interleaved, as INTERLEAVE2(re, im) makes them, with
-   il_ = YIL_IDX */
-#  define YST_IL_AT(p, X) YSTORE(p, YIL(X, il_))
 #endif
 
 /*
@@ -555,13 +552,14 @@ namespace {
   call() picks one. fsign goes to body as a constant: VADD_FSIGN and
   VSUB_FSIGN are then one VADD or VSUB, and each multiply by W8^1 or W8^3
   takes 2 vector multiplies instead of 4. body<true> stores the outputs
-  interleaved (PASS_ST), for passb8_il_ps.
+  interleaved (PASS_ST), for passb8_il.
 */
 template <class L> struct Cplx8 {
   using Vec = typename L::Vec;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels passf8<F> */
+  /* the types of the kernels passf8<F>, and of passb8_il */
   using Kernel = void(int ido, int l1, const Vec *cc, Vec *ch, Scalar fsign);
+  using KernelIl = void(int l1, const Vec *cc, Vec *ch, int pf);
 
   template <bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch, const Scalar fsign,
@@ -696,6 +694,14 @@ template <class L> struct Cplx8 {
     }
   }
 
+  /* the backward pass with its output interleaved, as Cplx4::passb4_il */
+  static NEVER_INLINE(void) passb8_il(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch, int pf) {
+#if PF_WIDE
+    if (pf & PF_RI8) { call_il<PF_RI8>(pf, l1, cc, ch); return; }
+#endif
+    call_il<0>(pf, l1, cc, ch);
+  }
+
   /* the [re | im] kernel if pf has PF_RI8 (PF_WIDE), else the four-lane
      one; each with the prefetches if pf has PF_ALL, where they are built */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
@@ -765,6 +771,18 @@ private:
       passf8<Base>(ido, l1, cc, ch, fsign);
     }
   }
+  /* the loop of passb8_il with the flags Base, and PF_ALL if pf has it and
+     the backend prefetches */
+  template <int Base>
+  static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec * RESTRICT cc,
+                                     Vec * RESTRICT ch) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) body<true>(l1, cc, ch, +1, Base | PF_ALL);
+      else body<true>(l1, cc, ch, +1, Base);
+    } else {
+      body<true>(l1, cc, ch, +1, Base);
+    }
+  }
 };
 
 /*
@@ -787,8 +805,9 @@ private:
 template <class L> struct Cplx6 {
   using Vec = typename L::Vec;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels passf6<F> */
+  /* the types of the kernels passf6<F>, and of passb6_il */
   using Kernel = void(int ido, int l1, const Vec *cc, Vec *ch, Scalar fsign);
+  using KernelIl = void(int l1, const Vec *cc, Vec *ch, int pf);
 
   template <bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch, const Scalar fsign,
@@ -859,6 +878,14 @@ template <class L> struct Cplx6 {
     }
   }
 
+  /* the backward pass with its output interleaved, as Cplx4::passb4_il */
+  static NEVER_INLINE(void) passb6_il(int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch, int pf) {
+#if PF_WIDE
+    if (pf & PF_RI6) { call_il<PF_RI6>(pf, l1, cc, ch); return; }
+#endif
+    call_il<0>(pf, l1, cc, ch);
+  }
+
   /* as Cplx8::call(), with PF_RI6 */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
                                   Scalar fsign) {
@@ -923,6 +950,18 @@ private:
       passf6<Base>(ido, l1, cc, ch, fsign);
     }
   }
+  /* the loop of passb6_il with the flags Base, and PF_ALL if pf has it and
+     the backend prefetches */
+  template <int Base>
+  static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec * RESTRICT cc,
+                                     Vec * RESTRICT ch) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) body<true>(l1, cc, ch, +1, Base | PF_ALL);
+      else body<true>(l1, cc, ch, +1, Base);
+    } else {
+      body<true>(l1, cc, ch, +1, Base);
+    }
+  }
 };
 } /* namespace */
 } /* extern "C++" */
@@ -959,134 +998,17 @@ template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL | PF_RI6>;
 } /* namespace */
 } /* extern "C++" */
 
-#if SIMD_SZ == 4 || SIMD_SZ == 8 /* for cfftb_il_ps */
-/*
-  The last pass of the backward complex transform (ido == 1, radix 8, 6 or
-  4, as cffti1_ps puts them last) with its output interleaved
-  (PASS_ST), for cfftb_il_ps: the INTERLEAVE2 sweep after the
-  transform, fused with the pass. The same butterflies, so the same bits.
-  pf as for the pass in cfft_pass_ps.
-*/
-/* the vectors re and im of output j, interleaved */
-#define PASS_ST_IL(j, re, im) do {                                             \
-    v4sf re_ = re, im_ = im; INTERLEAVE2(re_, im_, ch[j*l1ido + 0], ch[j*l1ido + 1]); \
-  } while (0)
-/* e elements per step: 1, or 2 with PF_LINES and 16-byte vectors, so that
-   each output stream gets a whole 64-byte line at a time, as passf4_steps_ps
-   stores them */
-static ALWAYS_INLINE(void) passb4_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf,
-                                             const int e) {
-  const float fsign = +1;
-  const int l1ido = 2*l1;
-#if PF_WIDE
-  if (pf & PF_RI4) {
-    /* passf4_ri2_ps with the outputs interleaved */
-    const v8si il_ = YIL_IDX;
-    int k, s;
-    if (e == 2) {
-      for (k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
-        v8sf y0, y1, y2, y3, z0, z1, z2, z3;
-        PF_PREFETCH(pf, ch, 1);
-        PF_PREFETCH(pf, ch + 1*l1ido, 1);
-        PF_PREFETCH(pf, ch + 2*l1ido, 1);
-        PF_PREFETCH(pf, ch + 3*l1ido, 1);
-        YPASSF4_RI(cc, y0, y1, y2, y3);
-        YPASSF4_RI(cc + 8, z0, z1, z2, z3);
-        YST_IL_AT(ch, y0);
-        YST_IL_AT(ch + 2, z0);
-        YST_IL_AT(ch + l1ido, y1);
-        YST_IL_AT(ch + l1ido + 2, z1);
-        YST_IL_AT(ch + 2*l1ido, y2);
-        YST_IL_AT(ch + 2*l1ido + 2, z2);
-        YST_IL_AT(ch + 3*l1ido, y3);
-        YST_IL_AT(ch + 3*l1ido + 2, z3);
-      }
-      return;
-    }
-    for (k = 0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
-      PF_PREFETCH(pf, ch, 1);
-      PF_PREFETCH(pf, ch + 1*l1ido, 1);
-      PF_PREFETCH(pf, ch + 2*l1ido, 1);
-      PF_PREFETCH(pf, ch + 3*l1ido, 1);
-      for (s = 0; s < e; ++s) {
-        const v4sf *c = cc + 8*s;
-        v8sf c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
-        v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
-        YST_IL_AT(ch + 2*s, YADD(t2, t3));
-        YST_IL_AT(ch + 2*s + l1ido, YADD_FSIGN(t1, t4));
-        YST_IL_AT(ch + 2*s + 2*l1ido, YSUB(t2, t3));
-        YST_IL_AT(ch + 2*s + 3*l1ido, YSUB_FSIGN(t1, t4));
-      }
-    }
-    return;
-  }
-#endif
-  v4sf o[8], q[8];
-  int k, j;
-  for (k=0; k < l1ido; k += 2*e, ch += 2*e, cc += 8*e) {
-    PF_PREFETCH(pf, ch, 1);
-    PF_PREFETCH(pf, ch + 1*l1ido, 1);
-    PF_PREFETCH(pf, ch + 2*l1ido, 1);
-    PF_PREFETCH(pf, ch + 3*l1ido, 1);
-    passf4_bfly2_ps(cc, fsign, o, 2);
-    if (e == 1) {
-      for (j = 0; j < 4; ++j) PASS_ST_IL(j, o[2*j], o[2*j+1]);
-      continue;
-    }
-    passf4_bfly2_ps(cc + 8, fsign, q, 2);
-    for (j = 0; j < 4; ++j) {
-      v4sf a0, a1, a2, a3;
-      INTERLEAVE2(o[2*j], o[2*j+1], a0, a1);
-      INTERLEAVE2(q[2*j], q[2*j+1], a2, a3);
-      ch[j*l1ido] = a0; ch[j*l1ido + 1] = a1; ch[j*l1ido + 2] = a2; ch[j*l1ido + 3] = a3;
-    }
-  }
-}
-
-/* the loops of Cplx8 and Cplx6, storing interleaved */
-static ALWAYS_INLINE(void) passb8_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
-  Cplx8<SimdLayout>::body<true>(l1, cc, ch, +1, pf);
-}
-static ALWAYS_INLINE(void) passb6_il_loop_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const int pf) {
-  Cplx6<SimdLayout>::body<true>(l1, cc, ch, +1, pf);
-}
-
-/* the loop with its flags as constants: PF_ALL where pf has it, plus the
-   rest of the arguments (and, with PF_WIDE, the [re | im] loop where pf has
-   PF_RI8, PF_RI6 or PF_RI4) */
-#define PASSB_IL_CALL(loop, ...)                                                \
-  do {                                                                         \
-    if (PF_ON && (pf & PF_ALL)) loop(l1, cc, ch, PF_ALL | __VA_ARGS__);        \
-    else loop(l1, cc, ch, __VA_ARGS__);                                        \
-  } while (0)
-static NEVER_INLINE(void) passb8_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, int pf) {
-#if PF_WIDE
-  if (pf & PF_RI8) { PASSB_IL_CALL(passb8_il_loop_ps, PF_RI8); return; }
-#endif
-  PASSB_IL_CALL(passb8_il_loop_ps, 0);
-}
-static NEVER_INLINE(void) passb6_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, int pf) {
-#if PF_WIDE
-  if (pf & PF_RI6) { PASSB_IL_CALL(passb6_il_loop_ps, PF_RI6); return; }
-#endif
-  PASSB_IL_CALL(passb6_il_loop_ps, 0);
-}
-static NEVER_INLINE(void) passb4_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, int pf) {
-  /* two elements per step (the last argument) for whole-line stores */
-#if PF_WIDE
-  if (pf & PF_RI4) {
-    if ((pf & PF_LINES) && l1 % 2 == 0) PASSB_IL_CALL(passb4_il_loop_ps, PF_RI4, 2);
-    else PASSB_IL_CALL(passb4_il_loop_ps, PF_RI4, 1);
-    return;
-  }
-#endif
-  if (LN_ON && (pf & PF_LINES) && sizeof(v4sf) == 16 && l1 % 2 == 0) PASSB_IL_CALL(passb4_il_loop_ps, 0, 2);
-  else PASSB_IL_CALL(passb4_il_loop_ps, 0, 1);
-}
-#undef PASSB_IL_CALL
+/* the backward passes with their output interleaved, for cfftb_il_ps */
+#if SIMD_SZ == 4 || SIMD_SZ == 8
+extern "C++" {
+namespace {
+template Cplx8<SimdLayout>::KernelIl Cplx8<SimdLayout>::passb8_il;
+template Cplx6<SimdLayout>::KernelIl Cplx6<SimdLayout>::passb6_il;
+template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
+} /* namespace */
+} /* extern "C++" */
 #endif
 
-#undef PASS_ST_IL
 #undef VADD_FSIGN
 #undef VSUB_FSIGN
 #undef YPASSF4_RI
@@ -2613,11 +2535,11 @@ static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4s
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 2);
   last = pass[nf - 1].ip;
-  if (last == 8) passb8_il_ps(pass[nf - 1].l1, in, out, pf);
-  else if (last == 6) passb6_il_ps(pass[nf - 1].l1, in, out, pf);
+  if (last == 8) Cplx8<SimdLayout>::passb8_il(pass[nf - 1].l1, in, out, pf);
+  else if (last == 6) Cplx6<SimdLayout>::passb6_il(pass[nf - 1].l1, in, out, pf);
   else {
     assert(last == 4); /* cffti1_ps puts 8, 6 or 4 last */
-    passb4_il_ps(pass[nf - 1].l1, in, out, pf);
+    Cplx4<SimdLayout>::passb4_il(pass[nf - 1].l1, in, out, pf);
   }
   return out;
 }

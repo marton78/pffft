@@ -40,6 +40,12 @@
 ^passf6_ri_ps$=passf6<32>
 ^passf6_ri_pf_ps$=passf6<33>
 
+# the last pass of the backward complex transform with its output
+# interleaved: Cplx8<L>::passb8_il, Cplx6<L>::passb6_il, Cplx4<L>::passb4_il
+^passb8_il_ps$=passb8_il
+^passb6_il_ps$=passb6_il
+^passb4_il_ps$=passb4_il
+
 # real radix 2, 3 and 5: Real2<L>::radf2<F>, radb2<F>, Real3<L>::radf3<F>,
 # radb3<F>, Real5<L>::radf5<F>, radb5<F>, F the flags (PF_ALL = 1)
 ^radf2_ps$=radf2<0>
