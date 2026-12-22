@@ -5,6 +5,11 @@
    types got GCC's may_alias attribute, GCC 12 to 16 concluded that pffft
    touched none of the callers' objects: it removed a caller's copy into an
    input as a dead store, and read an output's old values after the call.
+   Every backend reads and writes single lanes of the buffers through its
+   v4sf_union, which had the attribute on those backends only: without
+   it, GCC read the old values of those lanes back, from arrays of
+   std::complex too, and even after a call it did not inline (the cases
+   "lanes" in test_struct_buffers_impl.h).
 
    The library's sources are compiled into the test, without SIMD or with
    the build's backend (tests/CMakeLists.txt): with
@@ -14,6 +19,7 @@
    are wrong only in an optimised build. Both are C++ (the test as well,
    in the unity build), with pffft_common.c, which is C, on its own. */
 
+#include <complex> /* the outputs that are arrays of std::complex */
 #ifdef TEST_STRUCT_BUFFERS_UNITY
 #  include "pffft.cpp" /* pffft_double.cpp is in test_struct_buffers_double.cpp */
 #else

@@ -47,14 +47,14 @@ typedef float32x4_t v4sf;
 #  define SIMD_SZ 4
 
 PF_LOCAL_TYPES_BEGIN
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   float f[SIMD_SZ];
 } v4sf_union;
 PF_LOCAL_TYPES_END
 
 #  define VARCH "NEON"
-#  define VREQUIRES_ALIGN 0  /* usually no alignment required */
+#  define VREQUIRES_ALIGN 0  /* the buffers: VALIGNED, below */
 #  define VZERO() vdupq_n_f32(0)
 #  define VMUL(a,b) vmulq_f32(a,b)
 #  define VADD(a,b) vaddq_f32(a,b)
@@ -143,7 +143,15 @@ static ALWAYS_INLINE(v4sf) pf_neon32_sqrt(v4sf x) {
 /* reverse/flip complex floats */
 #  define VREV_C(a)    vextq_f32(a, a, 2)
 
+/* 32-bit Arm: float32x4_t is aligned to 8 bytes, and GCC and Clang load
+   and store the vectors with vld1.64/vst1.64 and an alignment hint of 64
+   bits, which faults on a buffer aligned to 4 bytes only. AArch64's ldr/str
+   take any float-aligned address. */
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
 #  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0x3) == 0)
+#else
+#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0x7) == 0)
+#endif
 
 #endif
 

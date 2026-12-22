@@ -158,7 +158,7 @@ extern "C" {
 
   /*
     buffers with the alignment that the transforms of both precisions need
-    (16 bytes for float with SSE, NEON or Altivec, 32 for double with AVX):
+    (at most 16 bytes for float and 32 for double; pffft.h, pffft_double.h):
     they are aligned to 64 bytes. pffftd_aligned_malloc() and
     pffftd_aligned_free() in pffft_double.h are the same functions.
   */

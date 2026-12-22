@@ -57,7 +57,15 @@ static int AL_FN(const char *prec, int any16, int *tested) {
     , 960, 1920, 65536, 100000, 1048576
 #endif
   };
-  int failed = 0, k, i, c, split, op, mode;
+  /* the offsets past a 64-byte boundary: 16, and on 32-bit Arm 8 for
+     float, the alignment its NEON and Helium vectors have and its contract there */
+  static const int offs[] = {16
+#if defined(__arm__) && !defined(__aarch64__)
+    , 8
+#endif
+  };
+  const int noffs = any16 ? (int)(sizeof offs / sizeof offs[0]) : 1;
+  int failed = 0, k, i, c, split, op, mode, o;
   for (k = 1; AL(variant_name)(k); k++) {
     const char *name = AL(variant_name)(k);
     pffft_tuning_t t;
@@ -97,14 +105,16 @@ static int AL_FN(const char *prec, int any16, int *tested) {
             }
           }
           AL(al16_pass)(s, n, c, 0, 0, ref);
-          /* work=NULL puts the scratch on the stack: up to 256 KiB */
-          for (mode = 0; mode < (len * (int)sizeof(AL_SCALAR) <= 262144 ? 2 : 1); mode++) {
-            AL(al16_pass)(s, n, c, 16, mode, got);
-            for (op = 0; op < NOPS; op++) {
-              if (memcmp(ref[op], got[op], (size_t)len * sizeof(AL_SCALAR)) != 0) {
-                printf("FAILED: %s %s %s n=%d%s: call %d differs on 16-byte buffers%s\n", prec, name,
-                       c ? "cplx" : "real", n, split ? " split" : "", op, mode ? " (work NULL)" : "");
-                failed++;
+          for (o = 0; o < noffs; o++) {
+            /* work=NULL puts the scratch on the stack: up to 256 KiB */
+            for (mode = 0; mode < (len * (int)sizeof(AL_SCALAR) <= 262144 ? 2 : 1); mode++) {
+              AL(al16_pass)(s, n, c, offs[o], mode, got);
+              for (op = 0; op < NOPS; op++) {
+                if (memcmp(ref[op], got[op], (size_t)len * sizeof(AL_SCALAR)) != 0) {
+                  printf("FAILED: %s %s %s n=%d%s: call %d differs on %d-byte buffers%s\n", prec, name,
+                         c ? "cplx" : "real", n, split ? " split" : "", op, offs[o], mode ? " (work NULL)" : "");
+                  failed++;
+                }
               }
             }
           }
@@ -116,7 +126,8 @@ static int AL_FN(const char *prec, int any16, int *tested) {
         }
       }
     }
-    printf("%s variant %d (%s): buffers aligned to 16 bytes give the same bits\n", prec, k, name);
+    printf("%s variant %d (%s): buffers aligned to %s bytes give the same bits\n", prec, k, name,
+           noffs > 1 ? "16 and 8" : "16");
     (*tested)++;
   }
   return failed;

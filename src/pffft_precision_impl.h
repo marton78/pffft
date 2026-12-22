@@ -99,6 +99,10 @@
 #include <stdio.h>
 #include <math.h>
 #include <assert.h>
+#ifdef __cplusplus
+#  include <cstddef>     /* std::max_align_t */
+#  include <type_traits> /* the properties of the setups (pffft_priv_impl.h) */
+#endif
 
 #if defined(COMPILER_GCC)
 #  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))

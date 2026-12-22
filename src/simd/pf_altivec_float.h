@@ -46,7 +46,7 @@ typedef __vector unsigned char pf_altivec_perm;
 #  define SIMD_SZ 4
 
 PF_LOCAL_TYPES_BEGIN
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf  v;
   float f[SIMD_SZ];
 } v4sf_union;

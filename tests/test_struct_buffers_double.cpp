@@ -1,5 +1,7 @@
 /* test_struct_buffers.cpp for double precision */
 
+/* before pffft_double.cpp, which defines float as double */
+#include <complex>
 #ifdef TEST_STRUCT_BUFFERS_UNITY
 #  include "pffft_double.cpp"
 #else

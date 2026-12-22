@@ -113,7 +113,12 @@ set(_allowed_d4 [=[  /* the same as the pffft_ functions of pffft_types.h, which
   PFFFT_EXPORT void *pffft_aligned_malloc(size_t nb_bytes);
   PFFFT_EXPORT void pffft_aligned_free(void *);
 ]=])
-set(_n_allowed 4)
+# the alignment on 32-bit ARM (float's NEON and Helium vectors; double has
+# neither backend there)
+set(_allowed_f5 [=[   powerpc CPUs, and 8 bytes on 32-bit ARM CPUs with NEON, where the
+   vector loads and stores fault on less, or with Helium.]=])
+set(_allowed_d5 [=[   powerpc CPUs.]=])
+set(_n_allowed 5)
 
 # each difference must be where the list says, once in each header (a
 # stale entry fails too); pffft_double.h's text is then replaced by pffft.h's

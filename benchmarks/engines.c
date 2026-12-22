@@ -56,8 +56,8 @@ typedef PFFFTD_Setup pf_setup;
 #error "compile engines.c with exactly one of BENCH_PREC_F32 and BENCH_PREC_F64"
 #endif
 
-/* bench_tuning spells out pffft_tuning_t (bench.h), and accuracy.c passes
-   one to the pffft linked in: their layouts must agree */
+/* bench_tuning spells out pffft_tuning_t (bench.h), and accuracy.c copies
+   one into the other with memcpy(): their layouts must agree */
 typedef char bench_tuning_layout_matches_pffft_tuning_t[
   sizeof(bench_tuning) == sizeof(pffft_tuning_t) &&
   offsetof(bench_tuning, radix6_max) == offsetof(pffft_tuning_t, radix6_max) &&

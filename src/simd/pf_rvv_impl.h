@@ -52,7 +52,7 @@ typedef PF_RVV_LANE_INT v4si __attribute__((vector_size(PF_RVV_BYTES), aligned(P
 #  define SIMD_SZ 4
 
 PF_LOCAL_TYPES_BEGIN
-typedef union v4sf_union {
+typedef union PF_MAY_ALIAS v4sf_union {
   v4sf          v;
   PF_RVV_SCALAR f[SIMD_SZ];
 } v4sf_union;
