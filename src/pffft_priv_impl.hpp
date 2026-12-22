@@ -179,6 +179,9 @@ template <class L> struct Cplx4
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
+#if PF_WIDE
+  using WideVec = typename Ops::Wide::Vec;
+#endif
   /* the types of the kernels passf4<F>, and of passb4_il */
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3, Scalar fsign);
@@ -339,33 +342,33 @@ template <class L> struct Cplx4
         PF_PREFETCH(pf, o2 + ido, 1);
         PF_PREFETCH(pf, o3, 1);
         PF_PREFETCH(pf, o3 + ido, 1);
-        const v8sf x0r = YLOAD2(b0, b0 + 4 * ido);
-        const v8sf x0i = YLOAD2(b0 + 1, b0 + 4 * ido + 1);
-        const v8sf x1r = YLOAD2(b0 + ido, b3 + 2 * ido);
-        const v8sf x1i = YLOAD2(b0 + ido + 1, b3 + 2 * ido + 1);
-        const v8sf x2r = YLOAD2(b0 + 2 * ido, b6);
-        const v8sf x2i = YLOAD2(b0 + 2 * ido + 1, b6 + 1);
-        const v8sf x3r = YLOAD2(b3, b3 + 4 * ido);
-        const v8sf x3i = YLOAD2(b3 + 1, b3 + 4 * ido + 1);
+        const WideVec x0r = YLOAD2(b0, b0 + 4 * ido);
+        const WideVec x0i = YLOAD2(b0 + 1, b0 + 4 * ido + 1);
+        const WideVec x1r = YLOAD2(b0 + ido, b3 + 2 * ido);
+        const WideVec x1i = YLOAD2(b0 + ido + 1, b3 + 2 * ido + 1);
+        const WideVec x2r = YLOAD2(b0 + 2 * ido, b6);
+        const WideVec x2i = YLOAD2(b0 + 2 * ido + 1, b6 + 1);
+        const WideVec x3r = YLOAD2(b3, b3 + 4 * ido);
+        const WideVec x3i = YLOAD2(b3 + 1, b3 + 4 * ido + 1);
         /* as bfly */
-        const v8sf tr1 = YSUB(x0r, x2r);
-        const v8sf tr2 = YADD(x0r, x2r);
-        const v8sf ti1 = YSUB(x0i, x2i);
-        const v8sf ti2 = YADD(x0i, x2i);
-        const v8sf tr4 = YSUB(x3i, x1i);
-        const v8sf ti4 = YSUB(x1r, x3r);
-        const v8sf tr3 = YADD(x1r, x3r);
-        const v8sf ti3 = YADD(x1i, x3i);
+        const WideVec tr1 = YSUB(x0r, x2r);
+        const WideVec tr2 = YADD(x0r, x2r);
+        const WideVec ti1 = YSUB(x0i, x2i);
+        const WideVec ti2 = YADD(x0i, x2i);
+        const WideVec tr4 = YSUB(x3i, x1i);
+        const WideVec ti4 = YSUB(x1r, x3r);
+        const WideVec tr3 = YADD(x1r, x3r);
+        const WideVec ti3 = YADD(x1i, x3i);
         YSTORE2(o0, o0 + ido, YADD(tr2, tr3));
         YSTORE2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
-        v8sf cr3 = YSUB(tr2, tr3);
-        v8sf ci3 = YSUB(ti2, ti3);
-        v8sf cr2 = YADD_FSIGN(tr1, tr4);
-        v8sf cr4 = YSUB_FSIGN(tr1, tr4);
-        v8sf ci2 = YADD_FSIGN(ti1, ti4);
-        v8sf ci4 = YSUB_FSIGN(ti1, ti4);
-        v8sf wr  = YSET1(wa1 + i);
-        v8sf wi  = YSET1(wa1 + i + 1);
+        WideVec cr3 = YSUB(tr2, tr3);
+        WideVec ci3 = YSUB(ti2, ti3);
+        WideVec cr2 = YADD_FSIGN(tr1, tr4);
+        WideVec cr4 = YSUB_FSIGN(tr1, tr4);
+        WideVec ci2 = YADD_FSIGN(ti1, ti4);
+        WideVec ci4 = YSUB_FSIGN(ti1, ti4);
+        WideVec wr  = YSET1(wa1 + i);
+        WideVec wi  = YSET1(wa1 + i + 1);
         YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
         YSTORE2(o1, o1 + ido, cr2);
         YSTORE2(o1 + 1, o1 + ido + 1, ci2);
@@ -400,7 +403,7 @@ template <class L> struct Cplx4
     const int l1ido = 2 * l1;
     if (e == 2) {
       for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
-        v8sf y0, y1, y2, y3, z0, z1, z2, z3;
+        WideVec y0, y1, y2, y3, z0, z1, z2, z3;
         PF_PREFETCH(pf, ch, 1);
         PF_PREFETCH(pf, ch + 1 * l1ido, 1);
         PF_PREFETCH(pf, ch + 2 * l1ido, 1);
@@ -426,8 +429,8 @@ template <class L> struct Cplx4
       for (int s = 0; s < e; ++s) {
         const Scalar* c  = (const Scalar*) (cc + 8 * s);
         Scalar*       d  = (Scalar*) (ch + 2 * s);
-        v8sf          c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
-        v8sf          t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+        WideVec       c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
+        WideVec       t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
         YSTORE(d, YADD(t2, t3));
         YSTORE(d + 4 * l1ido, YADD_FSIGN(t1, t4));
         YSTORE(d + 8 * l1ido, YSUB(t2, t3));
@@ -471,10 +474,10 @@ template <class L> struct Cplx4
 #if PF_WIDE
     if (pf & PF_RI4) {
       /* ri2() with the outputs interleaved */
-      const v8si il = YIL_IDX;
+      const typename Ops::Wide::Index il = YIL_IDX;
       if (e == 2) {
         for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
-          v8sf y0, y1, y2, y3, z0, z1, z2, z3;
+          WideVec y0, y1, y2, y3, z0, z1, z2, z3;
           PF_PREFETCH(pf, ch, 1);
           PF_PREFETCH(pf, ch + 1 * l1ido, 1);
           PF_PREFETCH(pf, ch + 2 * l1ido, 1);
@@ -498,9 +501,10 @@ template <class L> struct Cplx4
         PF_PREFETCH(pf, ch + 2 * l1ido, 1);
         PF_PREFETCH(pf, ch + 3 * l1ido, 1);
         for (int s = 0; s < e; ++s) {
-          const Vec* c  = cc + 8 * s;
-          const v8sf c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
-          const v8sf t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+          const Vec*    c  = cc + 8 * s;
+          const WideVec c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
+          const WideVec t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3),
+                        t4 = YMULI4(c1, c3);
           YSTORE(ch + 2 * s, YIL(YADD(t2, t3), il));
           YSTORE(ch + 2 * s + l1ido, YIL(YADD_FSIGN(t1, t4), il));
           YSTORE(ch + 2 * s + 2 * l1ido, YIL(YSUB(t2, t3), il));
@@ -823,6 +827,9 @@ template <class L> struct Cplx8
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
+#if PF_WIDE
+  using WideVec = typename Ops::Wide::Vec;
+#endif
   /* the types of the kernels passf8<F>, and of passb8_il */
   using Kernel   = void(int ido, int l1, const Vec* cc, Vec* ch, Scalar fsign);
   using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
@@ -999,21 +1006,21 @@ private:
                                      const Scalar fsign)
   {
     static const Scalar K8  = (Scalar) M_SQRT1_2;
-    const v8sf          yK8 = YSPLAT(K8), ynK8 = YSPLAT(-K8);
-    const v8sf          x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4), x3 = YLOAD(cc + 6);
-    const v8sf x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10), x6 = YLOAD(cc + 12), x7 = YLOAD(cc + 14);
-    const v8sf s0 = YADD(x0, x4), s1 = YADD(x1, x5), s2 = YADD(x2, x6), s3 = YADD(x3, x7);
-    v8sf       d0 = YSUB(x0, x4), d1 = YSUB(x1, x5), d2 = YSUB(x2, x6), d3 = YSUB(x3, x7);
+    const WideVec       yK8 = YSPLAT(K8), ynK8 = YSPLAT(-K8);
+    const WideVec       x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4), x3 = YLOAD(cc + 6);
+    const WideVec x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10), x6 = YLOAD(cc + 12), x7 = YLOAD(cc + 14);
+    const WideVec s0 = YADD(x0, x4), s1 = YADD(x1, x5), s2 = YADD(x2, x6), s3 = YADD(x3, x7);
+    WideVec       d0 = YSUB(x0, x4), d1 = YSUB(x1, x5), d2 = YSUB(x2, x6), d3 = YSUB(x3, x7);
     { /* d1 = [a | b] times W8^1: K8*[a + b | b - a] (fsign -1), K8*[a - b | b + a] */
-      const v8sf w = YSWAP(d1), p = YADD(d1, w), q = YSUB(d1, w);
+      const WideVec w = YSWAP(d1), p = YADD(d1, w), q = YSUB(d1, w);
       d1 = YMUL(yK8, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
     }
     { /* d3 times W8^3: -K8*[a - b | b + a] (fsign -1), -K8*[a + b | b - a] */
-      const v8sf w = YSWAP(d3), p = YADD(d3, w), q = YSUB(d3, w);
+      const WideVec w = YSWAP(d3), p = YADD(d3, w), q = YSUB(d3, w);
       d3 = YMUL(ynK8, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
     }
     { /* DFT-4 of the sums -> outputs 0, 2, 4, 6 */
-      const v8sf t1 = YSUB(s0, s2), t2 = YADD(s0, s2), t3 = YADD(s1, s3), t4 = YMULI4(s1, s3);
+      const WideVec t1 = YSUB(s0, s2), t2 = YADD(s0, s2), t3 = YADD(s1, s3), t4 = YMULI4(s1, s3);
       YPASS_ST(0, YADD(t2, t3));
       YPASS_ST(2, YADD_FSIGN(t1, t4));
       YPASS_ST(4, YSUB(t2, t3));
@@ -1021,10 +1028,10 @@ private:
     }
     { /* DFT-4 of the differences -> 1, 3, 5, 7; d2 times fsign*i:
          d0 + w = [d0r + d2i | d0i + d2r], d0 - w = [d0r - d2i | d0i - d2r] */
-      const v8sf w = YSWAP(d2), p = YADD(d0, w), q = YSUB(d0, w);
-      const v8sf t1 = fsign < 0 ? YLOHI(q, p) : YLOHI(p, q);
-      const v8sf t2 = fsign < 0 ? YLOHI(p, q) : YLOHI(q, p);
-      const v8sf t3 = YADD(d1, d3), t4 = YMULI4(d1, d3);
+      const WideVec w = YSWAP(d2), p = YADD(d0, w), q = YSUB(d0, w);
+      const WideVec t1 = fsign < 0 ? YLOHI(q, p) : YLOHI(p, q);
+      const WideVec t2 = fsign < 0 ? YLOHI(p, q) : YLOHI(q, p);
+      const WideVec t3 = YADD(d1, d3), t4 = YMULI4(d1, d3);
       YPASS_ST(1, YADD(t2, t3));
       YPASS_ST(3, YADD_FSIGN(t1, t4));
       YPASS_ST(5, YSUB(t2, t3));
@@ -1083,6 +1090,9 @@ template <class L> struct Cplx6
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
+#if PF_WIDE
+  using WideVec = typename Ops::Wide::Vec;
+#endif
   /* the types of the kernels passf6<F>, and of passb6_il */
   using Kernel   = void(int ido, int l1, const Vec* cc, Vec* ch, Scalar fsign);
   using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
@@ -1193,7 +1203,7 @@ private:
   {
     static const Scalar taur  = (Scalar) -0.5;
     static const Scalar taui  = (Scalar) 0.86602540378443864676;
-    const v8sf          ytaur = YSPLAT(taur), ytaui = YSPLAT(taui);
+    const WideVec       ytaur = YSPLAT(taur), ytaui = YSPLAT(taui);
     const int           l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
       PF_PREFETCH(pf, ch, 1);
@@ -1202,20 +1212,20 @@ private:
       PF_PREFETCH(pf, ch + 3 * l1ido, 1);
       PF_PREFETCH(pf, ch + 4 * l1ido, 1);
       PF_PREFETCH(pf, ch + 5 * l1ido, 1);
-      const v8sf x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4);
-      const v8sf x3 = YLOAD(cc + 6), x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10);
-      const v8sf s0 = YADD(x0, x3), s1 = YADD(x2, x5), s2 = YADD(x4, x1);
-      const v8sf d0 = YSUB(x0, x3), d1 = YSUB(x2, x5), d2 = YSUB(x4, x1);
+      const WideVec x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4);
+      const WideVec x3 = YLOAD(cc + 6), x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10);
+      const WideVec s0 = YADD(x0, x3), s1 = YADD(x2, x5), s2 = YADD(x4, x1);
+      const WideVec d0 = YSUB(x0, x3), d1 = YSUB(x2, x5), d2 = YSUB(x4, x1);
       { /* DFT-3 of the sums -> 0, 4, 2 */
-        const v8sf t = YADD(s1, s2), c = YFMADD(ytaur, t, s0), u = YMUL(ytaui, YSUB(s1, s2));
-        const v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
+        const WideVec t = YADD(s1, s2), c = YFMADD(ytaur, t, s0), u = YMUL(ytaui, YSUB(s1, s2));
+        const WideVec w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
         YPASS_ST(0, YADD(s0, t));
         YPASS_ST(4, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
         YPASS_ST(2, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
       }
       { /* DFT-3 of the differences -> 3, 1, 5 */
-        const v8sf t = YADD(d1, d2), c = YFMADD(ytaur, t, d0), u = YMUL(ytaui, YSUB(d1, d2));
-        const v8sf w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
+        const WideVec t = YADD(d1, d2), c = YFMADD(ytaur, t, d0), u = YMUL(ytaui, YSUB(d1, d2));
+        const WideVec w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
         YPASS_ST(3, YADD(d0, t));
         YPASS_ST(1, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
         YPASS_ST(5, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
@@ -1788,6 +1798,9 @@ template <class L> struct Real4
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
+#if PF_WIDE
+  using WideVec = typename Ops::Wide::Vec;
+#endif
   /* the type of the kernels radf4<F> and radb4<F> */
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3);
@@ -2013,34 +2026,34 @@ template <class L> struct Real4
         PF_PREFETCH(pf, r3, -1);
         PF_PREFETCH(pf, r3 + 4 * ido, -1);
         /* bflyf */
-        v8sf cr2 = YLOAD2(b0 + l1ido, b0 + l1ido + ido);
-        v8sf ci2 = YLOAD2(b0 + l1ido + 1, b0 + l1ido + ido + 1);
-        v8sf wr = YSET1(wa1 + i - 2), wi = YSET1(wa1 + i - 1);
+        WideVec cr2 = YLOAD2(b0 + l1ido, b0 + l1ido + ido);
+        WideVec ci2 = YLOAD2(b0 + l1ido + 1, b0 + l1ido + ido + 1);
+        WideVec wr = YSET1(wa1 + i - 2), wi = YSET1(wa1 + i - 1);
         YCPLXMULCONJ(cr2, ci2, wr, wi);
-        v8sf cr3 = YLOAD2(b2, b2 + ido);
-        v8sf ci3 = YLOAD2(b2 + 1, b2 + ido + 1);
-        wr       = YSET1(wa2 + i - 2);
-        wi       = YSET1(wa2 + i - 1);
+        WideVec cr3 = YLOAD2(b2, b2 + ido);
+        WideVec ci3 = YLOAD2(b2 + 1, b2 + ido + 1);
+        wr          = YSET1(wa2 + i - 2);
+        wi          = YSET1(wa2 + i - 1);
         YCPLXMULCONJ(cr3, ci3, wr, wi);
-        v8sf cr4 = YLOAD2(b2 + l1ido, b2 + l1ido + ido);
-        v8sf ci4 = YLOAD2(b2 + l1ido + 1, b2 + l1ido + ido + 1);
-        wr       = YSET1(wa3 + i - 2);
-        wi       = YSET1(wa3 + i - 1);
+        WideVec cr4 = YLOAD2(b2 + l1ido, b2 + l1ido + ido);
+        WideVec ci4 = YLOAD2(b2 + l1ido + 1, b2 + l1ido + ido + 1);
+        wr          = YSET1(wa3 + i - 2);
+        wi          = YSET1(wa3 + i - 1);
         YCPLXMULCONJ(cr4, ci4, wr, wi);
-        const v8sf xr0 = YLOAD2(b0, b0 + ido);
-        const v8sf xi0 = YLOAD2(b0 + 1, b0 + ido + 1);
-        const v8sf tr1 = YADD(cr2, cr4);
-        const v8sf tr4 = YSUB(cr4, cr2);
-        const v8sf tr2 = YADD(xr0, cr3);
-        const v8sf tr3 = YSUB(xr0, cr3);
+        const WideVec xr0 = YLOAD2(b0, b0 + ido);
+        const WideVec xi0 = YLOAD2(b0 + 1, b0 + ido + 1);
+        const WideVec tr1 = YADD(cr2, cr4);
+        const WideVec tr4 = YSUB(cr4, cr2);
+        const WideVec tr2 = YADD(xr0, cr3);
+        const WideVec tr3 = YSUB(xr0, cr3);
         YSTORE2(f0, f0 + 4 * ido, YADD(tr1, tr2));
         YSTORE2(r3, r3 + 4 * ido, YSUB(tr2, tr1));
-        const v8sf ti1 = YADD(ci2, ci4);
-        const v8sf ti4 = YSUB(ci2, ci4);
+        const WideVec ti1 = YADD(ci2, ci4);
+        const WideVec ti4 = YSUB(ci2, ci4);
         YSTORE2(f2, f2 + 4 * ido, YADD(ti4, tr3));
         YSTORE2(r1, r1 + 4 * ido, YSUB(tr3, ti4));
-        const v8sf ti2 = YADD(xi0, ci3);
-        const v8sf ti3 = YSUB(xi0, ci3);
+        const WideVec ti2 = YADD(xi0, ci3);
+        const WideVec ti3 = YSUB(xi0, ci3);
         YSTORE2(f0 + 1, f0 + 4 * ido + 1, YADD(ti1, ti2));
         YSTORE2(r3 + 1, r3 + 4 * ido + 1, YSUB(ti1, ti2));
         YSTORE2(f2 + 1, f2 + 4 * ido + 1, YADD(tr4, ti3));
@@ -2344,28 +2357,28 @@ template <class L> struct Real4
         PF_PREFETCH(pf, o2 + ido, 1);
         PF_PREFETCH(pf, o3, 1);
         PF_PREFETCH(pf, o3 + ido, 1);
-        const v8sf a0 = YLOAD2(fa, fa + 4 * ido), a1 = YLOAD2(fa + 1, fa + 4 * ido + 1);
-        const v8sf b0 = YLOAD2(fb, fb + 4 * ido), b1 = YLOAD2(fb + 1, fb + 4 * ido + 1);
-        const v8sf c0 = YLOAD2(rc, rc + 4 * ido), c1 = YLOAD2(rc + 1, rc + 4 * ido + 1);
-        const v8sf d0 = YLOAD2(rd, rd + 4 * ido), d1 = YLOAD2(rd + 1, rd + 4 * ido + 1);
+        const WideVec a0 = YLOAD2(fa, fa + 4 * ido), a1 = YLOAD2(fa + 1, fa + 4 * ido + 1);
+        const WideVec b0 = YLOAD2(fb, fb + 4 * ido), b1 = YLOAD2(fb + 1, fb + 4 * ido + 1);
+        const WideVec c0 = YLOAD2(rc, rc + 4 * ido), c1 = YLOAD2(rc + 1, rc + 4 * ido + 1);
+        const WideVec d0 = YLOAD2(rd, rd + 4 * ido), d1 = YLOAD2(rd + 1, rd + 4 * ido + 1);
         /* bflyb */
-        const v8sf tr1 = YSUB(a0, c0);
-        const v8sf tr2 = YADD(a0, c0);
-        const v8sf ti4 = YSUB(b0, d0);
-        const v8sf tr3 = YADD(b0, d0);
+        const WideVec tr1 = YSUB(a0, c0);
+        const WideVec tr2 = YADD(a0, c0);
+        const WideVec ti4 = YSUB(b0, d0);
+        const WideVec tr3 = YADD(b0, d0);
         YSTORE2(o0, o0 + ido, YADD(tr2, tr3));
-        v8sf       cr3 = YSUB(tr2, tr3);
-        const v8sf ti3 = YSUB(b1, d1);
-        const v8sf tr4 = YADD(b1, d1);
-        v8sf       cr2 = YSUB(tr1, tr4);
-        v8sf       cr4 = YADD(tr1, tr4);
-        const v8sf ti1 = YADD(a1, c1);
-        const v8sf ti2 = YSUB(a1, c1);
+        WideVec       cr3 = YSUB(tr2, tr3);
+        const WideVec ti3 = YSUB(b1, d1);
+        const WideVec tr4 = YADD(b1, d1);
+        WideVec       cr2 = YSUB(tr1, tr4);
+        WideVec       cr4 = YADD(tr1, tr4);
+        const WideVec ti1 = YADD(a1, c1);
+        const WideVec ti2 = YSUB(a1, c1);
         YSTORE2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
-        v8sf ci3 = YSUB(ti2, ti3);
-        v8sf ci2 = YADD(ti1, ti4);
-        v8sf ci4 = YSUB(ti1, ti4);
-        v8sf wr = YSET1(wa1 + i - 2), wi = YSET1(wa1 + i - 1);
+        WideVec ci3 = YSUB(ti2, ti3);
+        WideVec ci2 = YADD(ti1, ti4);
+        WideVec ci4 = YSUB(ti1, ti4);
+        WideVec wr = YSET1(wa1 + i - 2), wi = YSET1(wa1 + i - 1);
         YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
         YSTORE2(o1, o1 + ido, cr2);
         YSTORE2(o1 + 1, o1 + ido + 1, ci2);

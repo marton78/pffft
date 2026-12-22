@@ -158,10 +158,6 @@ struct SseF32x4
 } /* namespace */
 #  define PF_OPS SseF32x4
 using v4sf = SseF32x4::Vec;
-#  ifdef PF_V8SF
-using v8sf = SseF32x4::Wide::Vec;
-using v8si = SseF32x4::Wide::Index;
-#  endif
 #else
 typedef __m128 v4sf;
 #endif

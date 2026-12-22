@@ -299,9 +299,10 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
 #  define YSUB_FSIGN(a, b) (fsign < 0 ? YADD(a, b) : YSUB(a, b))
 /* VCPLXMUL(ar, ai, LD_PS1(*wr), LD_PS1(fsign * *wi)), the sign in the FMA:
    for fsign -1, ar' = ar*wr + ai*wi and ai' = ai*wr - ar*wi with ar*wr and
-   ar*wi rounded, as there */
+   ar*wi rounded, as there. WideVec is the register's type in the templates
+   that have wide kernels. */
 #  define YCPLXMUL_FSIGN(ar, ai, Wr, Wi) do {                                  \
-    v8sf t_ = YMUL(ar, Wi);                                                    \
+    WideVec t_ = YMUL(ar, Wi);                                                 \
     if (fsign < 0) {                                                           \
       ar = YFMADD(ai, Wi, YMUL(ar, Wr)); ai = YFMSUB(ai, Wr, t_);              \
     } else {                                                                   \
@@ -310,7 +311,7 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
   } while (0)
 /* VCPLXMULCONJ(ar, ai, Wr, Wi) */
 #  define YCPLXMULCONJ(ar, ai, Wr, Wi) do {                                    \
-    v8sf t_ = YMUL(ai, Wi);                                                    \
+    WideVec t_ = YMUL(ai, Wi);                                                 \
     ai = YFNMADD(ar, Wi, YMUL(ai, Wr)); ar = YFMADD(ar, Wr, t_);               \
   } while (0)
 /* The row kernels step a few pointers and address the rest of their streams
@@ -360,8 +361,8 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
    without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
 #  define YPASSF4_RI(c, y0, y1, y2, y3) do {                                  \
     const Scalar *c_ = (const Scalar *)(c);                                    \
-    v8sf c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
-    v8sf t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
+    WideVec c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
+    WideVec t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
     y0 = YADD(t2_, t3_); y1 = YADD_FSIGN(t1_, t4_); y2 = YSUB(t2_, t3_); y3 = YSUB_FSIGN(t1_, t4_); \
   } while (0)
 #endif
