@@ -20,6 +20,11 @@ addresses taken out (branch targets as FUNCTION+OFFSET, other addresses as
 ADDR): which functions differ, by how many instructions. Two pads of one
 revision must come out the same; for two revisions it shows which code
 the change touched. -v prints the differences of the functions named.
+Functions are paired by their names in the source, as the first form and
+loops print them, with their copy where the library tells it (see copies):
+rfftf1_ps [f32], whether it was compiled as C or as C++, and radf4<0> [f64]
+for an instance of a template. FUNCTION is such a name, or one without its
+copy, which stands for the function in every copy.
 
 The disassembly is llvm-objdump's (objdump on macOS is llvm-objdump; it reads
 ELF, Mach-O and the DLLs that MSVC links, for x86 and Arm alike).
@@ -70,12 +75,23 @@ class Error(Exception):
 
 
 def text_symbols(lib: Path) -> dict:
-    """{name: address} of the functions in lib, in address order."""
-    return numbered(functions(lib))
+    """{name: address} of the functions in lib, in address order, by their
+    names in the source (plain_name()) and their copies, so that a function
+    which only one copy has does not take another copy's place."""
+    return numbered(f._replace(name=plain_name(f) + (f" [{f.copy}]" if f.copy not in (None, UNKNOWN) else ""))
+                    for f in functions(lib))
+
+
+def is_named(name: str, names) -> bool:
+    """Whether names has name (of text_symbols()), or it without its number
+    or without its copy."""
+    unnumbered = name.split("#")[0]
+    return not {name, unnumbered, unnumbered.split(" [")[0]}.isdisjoint(names)
 
 
 def numbered(fns) -> dict:
-    """text_symbols() of the functions fns (functions())."""
+    """{name: address} of the functions fns (functions()), in address order;
+    a name that occurs again gets #2, #3, ..."""
     out, seen = {}, {}
     for addr, name in sorted((f.addr, f.name) for f in fns):
         seen[name] = seen.get(name, 0) + 1
@@ -119,6 +135,17 @@ def kernel_base(name: str) -> str:
     Clang's .llvm.N, and combinations; symbols.source_name()), and without
     that of the part of a function that GCC moves out of line (.cold)."""
     return symbols.COLD.sub("", symbols.source_name(name))
+
+
+def plain_name(f: Fn) -> str:
+    """The name of a function that two revisions share, whether each has it
+    as C or as C++: demangled, without scope and parameters
+    (symbols.source_name()). The suffixes of clones and .cold stay: each is
+    code of its own."""
+    cold = symbols.COLD.search(f.name)
+    name = f.name[:cold.start()] if cold else f.name
+    clone = symbols.CLONE.search(name)
+    return symbols.source_name(name) + (clone.group(0) if clone else "") + (cold.group(0) if cold else "")
 
 
 def is_cold(name: str) -> bool:
@@ -195,12 +222,7 @@ def attribute(lib: Path):
         path = find_map(lib)
         found = [(a, n, obj_stem(o) if o else None) for a, n, o in map_symbols(path, objects=True)]
         return with_copies(found), f"map file {path.name}"
-    try:
-        with open(lib, "rb") as f:
-            magic = f.read(4)
-    except OSError as e:
-        raise Error(f"{lib}: {e.strerror or e}")
-    if magic == b"\x7fELF":
+    if magic(lib) in ELF:
         return elf_functions(lib), "ELF file entries"
     syms = nm_symbols(lib, kinds=True)
     try:
@@ -255,6 +277,35 @@ def func_base(name: str, prefix) -> str:
     return (named_copy(name, {prefix: ""})[1] if prefix else None) or kernel_base(name)
 
 
+ELF = {b"\x7fELF"}
+MACH_O = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}  # 64 and 32 bits, universal
+
+
+def magic(lib: Path) -> bytes:
+    """The first bytes of lib, or of the first object in a static library, which
+    tell its format: ELF, MACH_O or neither."""
+    try:
+        with open(lib, "rb") as f:
+            head = f.read(4)
+            if head != b"!<ar":
+                return head
+            # members: a header of 60 bytes (size at 48, a name's length in
+            # "#1/N" of BSD's, which stands before the contents), then the
+            # contents, padded to an even length
+            f.seek(8)
+            while len(h := f.read(60)) == 60:
+                size, at = int(h[48:58]), f.tell()
+                if h.startswith(b"#1/"):
+                    f.seek(int(h[3:16]), 1)
+                head = f.read(4)
+                if head in ELF or head in MACH_O:
+                    return head
+                f.seek(at + size + size % 2)
+            return head
+    except OSError as e:
+        raise Error(f"{lib}: {e.strerror or e}")
+
+
 def run_nm(lib: Path, *options) -> str:
     nm = next((t for t in ("llvm-nm", "nm") if shutil.which(t)), None)
     if nm is None:
@@ -268,12 +319,12 @@ def run_nm(lib: Path, *options) -> str:
 def nm_symbols(lib: Path, kinds: bool = False) -> list:
     """[(address, name)] of the functions in lib's symbol table (with kinds:
     [(address, name, t or T)])."""
-    out = []
+    out, macho = [], magic(lib) in MACH_O
     for line in run_nm(lib, "--defined-only").splitlines():
         f = line.split()
         if len(f) == 3 and f[1] in "tT":
             name = f[2]
-            if sys.platform == "darwin" or lib.suffix == ".dylib":
+            if macho:
                 name = name.removeprefix("_")  # Mach-O C names
             out.append((int(f[0], 16), name, f[1]) if kinds else (int(f[0], 16), name))
     symbols.prime(x[1] for x in out)
@@ -306,8 +357,6 @@ def elf_functions(lib: Path) -> list:
                 obj = obj_stem(f[2])
         elif len(f) == 3 and f[1] in "tT":
             name = f[2]
-            if sys.platform == "darwin" or lib.suffix == ".dylib":
-                name = name.removeprefix("_")  # as nm_symbols() does
             if (int(f[0], 16), name) not in plain:  # nm -a only: sections (.text), Arm's $x
                 continue
             if f[1] == "t" and obj is not None:
@@ -552,6 +601,8 @@ def normalize(insns, code: dict, immediates: bool = True) -> list:
         text = re.sub(r"0x([0-9a-fA-F]+) <([^>]*)>", outside, text)
         # the disassembler's label after an address inside the functions goes: sub() names it
         text = " ".join(re.sub(r"(0x[0-9a-fA-F]+)\s*<[^>]*>", r"\1", text).split())
+        # and after a distance (adr r1, #8 <f+0x7e>), which says the same without the symbol's raw name
+        text = re.sub(r"(#-?\d+) <[^>]*>", r"\1", text)
         if text.split()[0] == "adrp":  # a page: of data, or of anything
             text = re.sub(r",\s*\S+$", ", PAGE", text)
         text = re.sub(r"-?0x[0-9a-fA-F]+\(%rip\)", "ADDR(%rip)", text)
@@ -583,7 +634,7 @@ def loops(insns) -> list:
 def cmd_loops(lib: Path, names) -> None:
     code = disassemble(lib)
     for name, insns in code.items():
-        if names and name not in names and name.split("#")[0] not in names:
+        if names and not is_named(name, names):
             continue
         start = insns[0][0]
         print(f"{name}: {start:#x} (mod 64: {start % 64}), {insns[-1][0] - start + 4} bytes")
@@ -610,7 +661,7 @@ def cmd_diff(a: Path, b: Path, verbose) -> None:
             continue
         changed = sum(1 for op in difflib.SequenceMatcher(None, na, nb, autojunk=False).get_opcodes() if op[0] != "equal")
         print(f"differs: {name}: {len(na)} -> {len(nb)} instructions, {changed} changed runs")
-        if name in verbose or name.split("#")[0] in verbose:
+        if is_named(name, verbose):
             sys.stdout.writelines(difflib.unified_diff([x + "\n" for x in na], [x + "\n" for x in nb], "A", "B", n=2))
     print(f"{same} functions the same, {imm} the same but for immediates (e.g. the low bits of data addresses on Arm)"
           + (f", {pad} the same but for alignment no-ops and data in the code (another order of the functions:"

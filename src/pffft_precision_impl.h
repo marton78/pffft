@@ -169,7 +169,10 @@
 #  define PF_STACK_ARRAY_ALIGN
 #endif
 
-/* the names of this copy's functions (pffft_names.h) */
+/* the names of this copy's functions (pffft_names.h). Those that are not
+   static are extern "C", each where it is defined: pffft_dispatch.c,
+   pffft_common.c and the other copies call them, and tools find them, by
+   these names */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
    src/variants/<id>_f32.cpp (_f64.cpp), compiled with PFFFT_VARIANT_ID=<id>,
@@ -224,14 +227,6 @@
 #  include "pf_cpu_features.h" /* for pffft_dispatch_variant.h, with its system headers */
 #endif
 
-/* Compiled as C++, the implementation has C linkage: the functions that
-   are not static keep their names (those of the API, the eight-lane copy's,
-   the variants' and their tables, which pffft_dispatch.c and
-   pffft_common.c call). The headers of the system and of the compiler are
-   included above. */
-#ifdef __cplusplus
-extern "C" {
-#endif
 #ifdef PFFFT_EIGHT_LANES
 #  if SIMD_SZ == 8
 /* hidden, without a table: only its four-lane copy calls it */
@@ -240,7 +235,7 @@ extern "C" {
 #    endif
 #    undef PFFFT_EXPORT
 #    define PFFFT_EXPORT
-void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
+extern "C" void FUNC_DESTROY(SETUP_STRUCT *s); /* new_setup() calls it before its definition */
 #    include "pffft_priv_impl.h"
 #    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #      pragma GCC visibility pop
@@ -254,7 +249,4 @@ typedef int PF_VNAME(no_eight_lanes);
 #  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
 #else
 #  include "pffft_priv_impl.h"
-#endif
-#ifdef __cplusplus
-}
 #endif

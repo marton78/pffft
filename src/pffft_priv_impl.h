@@ -76,9 +76,9 @@
 /* the eight-lane copy has none of the functions of the API that take no
    setup (PFFFT_EIGHT_LANES): the four-lane copy's answer for the library */
 #ifndef PFFFT_EIGHT_LANES
-int FUNC_SIMD_SIZE(void) { return SIMD_SZ; }
+extern "C" int FUNC_SIMD_SIZE(void) { return SIMD_SZ; }
 
-int FUNC_MIN_FFT_SIZE(pffft_transform_t transform) {
+extern "C" int FUNC_MIN_FFT_SIZE(pffft_transform_t transform) {
   /* unfortunately, the fft size must be a multiple of 16 for complex FFTs
      and 32 for real FFTs -- a lot of stuff would need to be rewritten to
      handle other cases (or maybe just switch to a scalar fft, I don't know..) */
@@ -91,7 +91,7 @@ int FUNC_MIN_FFT_SIZE(pffft_transform_t transform) {
     return 1;
 }
 
-int FUNC_IS_VALID_SIZE(int N, pffft_transform_t cplx) {
+extern "C" int FUNC_IS_VALID_SIZE(int N, pffft_transform_t cplx) {
   const int N_min = FUNC_MIN_FFT_SIZE(cplx);
   int R = N;
   while (R >= 5*N_min && (R % 5) == 0)  R /= 5;
@@ -100,7 +100,7 @@ int FUNC_IS_VALID_SIZE(int N, pffft_transform_t cplx) {
   return (R == N_min) ? 1 : 0;
 }
 
-int FUNC_NEAREST_SIZE(int N, pffft_transform_t cplx, int higher) {
+extern "C" int FUNC_NEAREST_SIZE(int N, pffft_transform_t cplx, int higher) {
   int d;
   const int N_min = FUNC_MIN_FFT_SIZE(cplx);
   if (N < N_min)
@@ -116,7 +116,7 @@ int FUNC_NEAREST_SIZE(int N, pffft_transform_t cplx, int higher) {
       return N;
 }
 
-const char * FUNC_SIMD_ARCH(void) { return VARCH; }
+extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 #endif /* PFFFT_EIGHT_LANES */
 
 
@@ -475,8 +475,6 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
 /* complex radix 8 and 6: Cplx8 and Cplx6 (pffft_priv_impl.hpp),
    instantiated here for their place in the object (see the top of that
    file) */
-extern "C++" {
-namespace {
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<0>;
 #if PF_ON
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL>;
@@ -499,18 +497,12 @@ template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_RI6>;
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL | PF_RI6>;
 #  endif
 #endif
-} /* namespace */
-} /* extern "C++" */
 
 /* the backward passes with their output interleaved, for cfftb_il_ps */
 #if SIMD_SZ == 4 || SIMD_SZ == 8
-extern "C++" {
-namespace {
 template Cplx8<SimdLayout>::KernelIl Cplx8<SimdLayout>::passb8_il;
 template Cplx6<SimdLayout>::KernelIl Cplx6<SimdLayout>::passb6_il;
 template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
-} /* namespace */
-} /* extern "C++" */
 #endif
 
 #undef VADD_FSIGN
@@ -520,8 +512,6 @@ template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
 
 /* real radix 2: Real2 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
-extern "C++" {
-namespace {
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<0>;
 #if PF_ON
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<PF_ALL>;
@@ -530,13 +520,9 @@ template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<0>;
 #if PF_ON
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<PF_ALL>;
 #endif
-} /* namespace */
-} /* extern "C++" */
 
 /* real radix 3: Real3 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
-extern "C++" {
-namespace {
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<0>;
 #if PF_ON
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<PF_ALL>;
@@ -545,13 +531,9 @@ template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<0>;
 #if PF_ON
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<PF_ALL>;
 #endif
-} /* namespace */
-} /* extern "C++" */
 
 /* real radix 4: Real4 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
-extern "C++" {
-namespace {
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<0>;
 #if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL>;
@@ -584,13 +566,9 @@ template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ROWS>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_ROWS>;
 #  endif
 #endif
-} /* namespace */
-} /* extern "C++" */
 
 /* real radix 5: Real5 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
-extern "C++" {
-namespace {
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<0>;
 #if PF_ON
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<PF_ALL>;
@@ -599,13 +577,9 @@ template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<0>;
 #if PF_ON
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<PF_ALL>;
 #endif
-} /* namespace */
-} /* extern "C++" */
 
 /* real radix 8 and 6 (pffft_priv_impl.hpp), instantiated here for their
    place in the object (see the top of that file) */
-extern "C++" {
-namespace {
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radf8;
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<0>;
 #if PF_ON
@@ -616,8 +590,6 @@ template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<0>;
 #if PF_ON
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
 #endif
-} /* namespace */
-} /* extern "C++" */
 
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
 static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in, v4sf *out,
@@ -1572,8 +1544,6 @@ static int split_leaf_odd(const int *ifac, int levels) {
 /* the first pass of a split complex transform, fused with the sweep before it:
    SplitTop (pffft_priv_impl.hpp), its kernels instantiated here for their place
    in the object (see the top of that file) */
-extern "C++" {
-namespace {
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_IL>;
 #if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_PRE>;
@@ -1589,8 +1559,6 @@ template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_T
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_RPRE>;
 #endif
-} /* namespace */
-} /* extern "C++" */
 
 /* whether split_top_ps does the first pass of a split complex transform with
    p = ifac[2] of n = p*M (else the sweep and cfft_pass_ps do) */
@@ -1903,6 +1871,7 @@ PF_LOCAL_TYPES_END
 #  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #    pragma GCC visibility push(hidden)
 #  endif
+extern "C" {
 SETUP_STRUCT *PF_TWIN(new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
 void PF_TWIN(destroy_setup)(SETUP_STRUCT *s);
 void PF_TWIN(transform)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
@@ -1914,6 +1883,7 @@ void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const Scalar *a, const
                                    Scalar scaling);
 void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling);
 void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab);
+} /* extern "C" */
 #  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #    pragma GCC visibility pop
 #  endif
@@ -1928,14 +1898,14 @@ void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b,
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
    array): split_max_* for split_levels(), prefetch_min_* and whole_lines_min_*
    for pf_flags(), radix6_max for rffti1_ps. */
-void pffft_priv_cpu_tuning(pffft_tuning_t *t); /* pffft_common.c */
+extern "C" void pffft_priv_cpu_tuning(pffft_tuning_t *t); /* pffft_common.c */
 
 static void default_tuning(pffft_tuning_t *t) {
   pffft_priv_cpu_tuning(t);
 }
 
 #ifndef PFFFT_EIGHT_LANES
-void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
+extern "C" void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
   pffft_tuning_t t;
   if (size < sizeof t.size) return;
   default_tuning(&t);
@@ -2103,14 +2073,14 @@ static pf_setup *new_setup(int N, pffft_transform_t transform, const pffft_tunin
 }
 
 #ifndef PFFFT_EIGHT_LANES /* the four-lane copy hands it its setups, tuned */
-SETUP_STRUCT *FUNC_NEW_SETUP(int N, pffft_transform_t transform) {
+extern "C" SETUP_STRUCT *FUNC_NEW_SETUP(int N, pffft_transform_t transform) {
   pffft_tuning_t t;
   default_tuning(&t);
   return (SETUP_STRUCT *)new_setup(N, transform, &t);
 }
 #endif
 
-SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
+extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
   pffft_tuning_t t;
   default_tuning(&t);
   if (tuning) {
@@ -2144,7 +2114,7 @@ SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pff
 }
 
 
-void FUNC_DESTROY(SETUP_STRUCT *s) {
+extern "C" void FUNC_DESTROY(SETUP_STRUCT *s) {
   if (!s)
     return;
   PF_TO_TWIN(s, destroy_setup, (s))
@@ -2190,7 +2160,7 @@ static void unreversed_copy(int N, const v4sf *in, v4sf *out, int out_stride) {
 }
 #endif /* SIMD_SZ == 4 */
 
-void FUNC_ZREORDER(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_direction_t direction) {
+extern "C" void FUNC_ZREORDER(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_direction_t direction) {
   const pf_setup *setup = PF_CSETUP_OF(h);
   int k, N, Ncvec;
   const v4sf *vin = (const v4sf*)in;
@@ -2237,7 +2207,8 @@ void FUNC_ZREORDER(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_d
 }
 
 #if SIMD_SZ == 4
-void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+/* extern "C": see the declarations after the scalar build's functions */
+extern "C" void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
   v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
@@ -2254,7 +2225,7 @@ void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   }
 }
 
-void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+extern "C" void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
   v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
@@ -2581,7 +2552,8 @@ static NEVER_INLINE(void) FUNC_REAL_PREPROCESS(int Ncvec, const v4sf *in, v4sf *
 #define STORE8_(s) out[16*k + 2*s] = r##s; out[16*k + 2*s + 1] = i##s;
 #define LOAD8_(s) r##s = in[16*k + 2*s]; i##s = in[16*k + 2*s + 1];
 
-void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+/* extern "C": see the declarations after the scalar build's functions */
+extern "C" void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
   BLOCK8_VARS_;
   assert(in != out);
@@ -2591,7 +2563,7 @@ void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   }
 }
 
-void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+extern "C" void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
   BLOCK8_VARS_;
   assert(in != out);
@@ -3287,8 +3259,9 @@ static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const Scalar
   transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
 
-void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *finput, Scalar *foutput, v4sf *scratch,
-                             pffft_direction_t direction, int ordered) {
+/* extern "C": see the declarations after the scalar build's functions */
+extern "C" void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *finput, Scalar *foutput, v4sf *scratch,
+                                        pffft_direction_t direction, int ordered) {
   if (!scratch) transform_on_stack(setup, finput, foutput, direction, ordered);
   else transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
@@ -3317,7 +3290,8 @@ void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *finput, Scalar
 #define ZCONV_SCALE(j, x) vab[j] = VMUL(x, vscal)
 #define ZCONV_PLAIN(j, x) vab[j] = x
 
-void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
+extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
+                                          Scalar *ab, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int Ncvec;
   const v4sf *va = (const v4sf*)a;
@@ -3348,7 +3322,8 @@ void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a, const Sca
   }
 }
 
-void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
+extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
+                                     Scalar *ab, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   v4sf vscal = LD_PS1(scaling);
   const v4sf *va = (const v4sf*)a;
@@ -3377,7 +3352,7 @@ void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *
 }
 
 
-void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Scalar *ab) {
+extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Scalar *ab) {
   const pf_setup *s = PF_CSETUP_OF(h);
   const v4sf *va = (const v4sf*)a;
   const v4sf *vb = (const v4sf*)b;
@@ -3413,7 +3388,7 @@ void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b, Sca
 /* real transforms only: none in the eight-lane copy, and -1 for its setups
    (complex) here */
 #ifndef PFFFT_EIGHT_LANES
-int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scalar scaling) {
+extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int j, nv;  /* number of simd vectors: alternating real/imag vector pairs */
   /* no RESTRICT: in may alias out by contract */
@@ -3458,7 +3433,7 @@ int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scala
   return 0;
 }
 
-int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp, Scalar *ab) {
+extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp, Scalar *ab) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int j, np;  /* number of real/imag vector pairs */
   /* no RESTRICT: any pair of pointers may alias by contract */
@@ -3502,8 +3477,7 @@ int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp,
 
 /* standard routine using scalar floats, without SIMD stuff. */
 
-#define pffft_zreorder_nosimd FUNC_ZREORDER
-void pffft_zreorder_nosimd(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_direction_t direction) {
+extern "C" void FUNC_ZREORDER(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, pffft_direction_t direction) {
   const pf_setup *setup = PF_CSETUP_OF(h);
   int k, N = PF_SETUP_N(setup);
   if (setup->transform == PFFFT_COMPLEX) {
@@ -3523,19 +3497,18 @@ void pffft_zreorder_nosimd(const SETUP_STRUCT *h, const Scalar *in, Scalar *out,
   }
 }
 
-#define pffft_transform_internal_nosimd FUNC_TRANSFORM_INTERNAL
-void pffft_transform_internal_nosimd(const pf_setup *setup, const Scalar *input, Scalar *output, Scalar *scratch,
-                                    pffft_direction_t direction, int ordered);
+extern "C" void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *input, Scalar *output, Scalar *scratch,
+                                        pffft_direction_t direction, int ordered);
 
 /* as the transform_on_stack of the SIMD build */
 static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const Scalar *input, Scalar *output,
                                              pffft_direction_t direction, int ordered) {
   VLA_ARRAY_ON_STACK(v4sf, scratch, setup->Ncvec*2);
-  pffft_transform_internal_nosimd(setup, input, output, scratch, direction, ordered);
+  FUNC_TRANSFORM_INTERNAL(setup, input, output, scratch, direction, ordered);
 }
 
-void pffft_transform_internal_nosimd(const pf_setup *setup, const Scalar *input, Scalar *output, Scalar *scratch,
-                                    pffft_direction_t direction, int ordered) {
+extern "C" void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *input, Scalar *output, Scalar *scratch,
+                                        pffft_direction_t direction, int ordered) {
   int Ncvec   = setup->Ncvec;
   int nf_odd = (setup->ifac[1] & 1);
   Scalar *buff[2];
@@ -3589,9 +3562,8 @@ void pffft_transform_internal_nosimd(const pf_setup *setup, const Scalar *input,
   assert(buff[ib] == output);
 }
 
-#define pffft_zconvolve_accumulate_nosimd FUNC_ZCONVOLVE_ACCUMULATE
-void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
-                                       Scalar *ab, Scalar scaling) {
+extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
+                                          Scalar *ab, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
@@ -3612,9 +3584,8 @@ void pffft_zconvolve_accumulate_nosimd(const SETUP_STRUCT *h, const Scalar *a, c
   }
 }
 
-#define pffft_zconvolve_scale_nosimd FUNC_ZCONVOLVE_SCALE
-void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
-                                    Scalar *ab, Scalar scaling) {
+extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
+                                     Scalar *ab, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
@@ -3636,9 +3607,8 @@ void pffft_zconvolve_scale_nosimd(const SETUP_STRUCT *h, const Scalar *a, const 
 }
 
 
-#define pffft_zconvolve_nosimd FUNC_ZCONVOLVE
-void pffft_zconvolve_nosimd(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
-                            Scalar *ab) {
+extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *h, const Scalar *a, const Scalar *b,
+                               Scalar *ab) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
   int k; /* was i -- but always used "2*i" - except at for() */
@@ -3660,8 +3630,7 @@ void pffft_zconvolve_nosimd(const SETUP_STRUCT *h, const Scalar *a, const Scalar
 }
 
 
-#define pffft_zconvert_zp_nosimd FUNC_ZCONVERT_ZP
-int pffft_zconvert_zp_nosimd(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scalar scaling) {
+extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *h, const Scalar *in, Scalar *out, Scalar scaling) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int k, N2 = s->Ncvec * 2;
   Scalar nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
@@ -3675,8 +3644,7 @@ int pffft_zconvert_zp_nosimd(const SETUP_STRUCT *h, const Scalar *in, Scalar *ou
   return 0;
 }
 
-#define pffft_zconvolve_zp_nosimd FUNC_ZCONVOLVE_ZP
-int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp, Scalar *ab) {
+extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *h, const Scalar *x, const Scalar *hzp, Scalar *ab) {
   const pf_setup *s = PF_CSETUP_OF(h);
   int k, N2 = s->Ncvec * 2;
   if (s->transform != PFFFT_REAL) return -1;
@@ -3692,18 +3660,35 @@ int pffft_zconvolve_zp_nosimd(const SETUP_STRUCT *h, const Scalar *x, const Scal
 
 #endif /* #if SIMD_SZ == 4 || SIMD_SZ == 8    * !defined(PFFFT_SIMD_DISABLE) */
 
+/* Only this copy calls these three, but they stay external: with them
+   static, GCC compiles other functions differently (split_cplx_last in
+   double precision with SSE2 gets more stack accesses), and
+   benchmarks/layout.py finds the copies by transform_internal. Defined
+   without extern "C", a function with a parameter of a type of this copy
+   (pf_setup, and v4sf where it is a struct) is as good as static, and no
+   compiler warns. With these declarations it is an error. */
+extern "C" {
+void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *input, Scalar *output, v4sf *scratch,
+                             pffft_direction_t direction, int ordered);
+#if SIMD_SZ == 4 || SIMD_SZ == 8
+void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e);
+void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e);
+#endif
+} /* extern "C" */
 
 /* the caller's work array must be aligned as VALIGNED asks; the one on the
    stack (transform_on_stack) is aligned as stack arrays of vectors are
    (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
    build of double precision is less */
-void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work, pffft_direction_t direction) {
+extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
+                                       pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 0);
 }
 
-void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work, pffft_direction_t direction) {
+extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
+                                       pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform_ordered, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 1);

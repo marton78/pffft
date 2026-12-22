@@ -22,11 +22,8 @@
 
    Everything here depends on the copy (precision, SIMD, lanes), so it is
    in an unnamed namespace, as the copy's other types are
-   (simd/pf_local_types.h), and has C++ linkage inside the extern "C" of
-   pffft_precision_impl.h. */
+   (simd/pf_local_types.h). */
 
-extern "C++"
-{
 namespace {
 
 /* this copy's backend: its scalar and vector, and whether it prefetches
@@ -64,4 +61,3 @@ static_assert(SimdLayout::whole_lines == (LN_ON != 0),
 using Scalar = SimdLayout::Scalar;
 
 } /* namespace */
-} /* extern "C++" */

@@ -11,8 +11,6 @@
    templates of it */
 #include "pffft_layout.hpp"
 
-extern "C++"
-{
 namespace {
 /*
   The complex radix-2 pass, forward (fsign = -1) and backward (+1), a
@@ -58,7 +56,6 @@ template <class L> struct Cplx2
 /* instantiated here for its place in the object (see the top of this file) */
 template Cplx2<SimdLayout>::Kernel Cplx2<SimdLayout>::passf2;
 } /* namespace */
-} /* extern "C++" */
 
 /*
   passf3 and passb3 has been merged here (Cplx3), fsign = -1 for passf3, +1 for passb3
@@ -72,8 +69,6 @@ template Cplx2<SimdLayout>::Kernel Cplx2<SimdLayout>::passf2;
   SIMD_SZ == 1 (cffti1_ps). The loop then runs once per k, with the
   twiddles 1 and 0 that cffti1_ps writes for the first element of each leg.
 */
-extern "C++"
-{
 namespace {
 /*
   The complex radix-3 pass, a template of the layout L (pffft_layout.hpp):
@@ -158,7 +153,6 @@ template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<0>;
 template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<PF_ALL>;
 #endif
 } /* namespace */
-} /* extern "C++" */
 
 /* the radix-4 butterfly of Cplx4::body (and SplitTop::bfly4) for one element:
    its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
@@ -415,8 +409,6 @@ static ALWAYS_INLINE(void) passf4_ri2_ps(int l1, const v4sf* RESTRICT cc, v4sf* 
 }
 #endif
 
-extern "C++"
-{
 namespace {
 /*
   The complex radix-4 pass, a template of the layout L, as Cplx3: body
@@ -672,10 +664,7 @@ template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_LINES |
 #  endif
 #endif
 } /* namespace */
-} /* extern "C++" */
 
-extern "C++"
-{
 namespace {
 /*
   The complex radix-5 pass, forward (fsign = -1) and backward (+1), a
@@ -742,7 +731,6 @@ template <class L> struct Cplx5
 /* instantiated here for its place in the object (see the top of this file) */
 template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
 } /* namespace */
-} /* extern "C++" */
 
 /* Store output j of a last pass (ido == 1): the vector re of real and the
    vector im of imaginary parts as two vectors, or, if the loop's template
@@ -819,8 +807,6 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
     PF_PREFETCH(pf, ch + 6 * l1ido, 1); \
     PF_PREFETCH(pf, ch + 7 * l1ido, 1); \
   } while (0)
-extern "C++"
-{
 namespace {
 /*
   The complex radix-8 pass (above), a template of the layout L, as Cplx3:
@@ -1262,14 +1248,11 @@ private:
   }
 };
 } /* namespace */
-} /* extern "C++" */
 #undef PASS_ST
 #undef YPASS_ST
 #undef PF_PREFETCH8
 #undef Y_RI8_ALIASED
 
-extern "C++"
-{
 namespace {
 /*
   The real radix-2 passes, forward and backward, a template of the layout
@@ -1392,7 +1375,6 @@ template <class L> struct Real2
   }
 };
 } /* namespace */
-} /* extern "C++" */
 
 /* the real radix-3 forward butterfly of Real3::rowsf and of the ido == 3
    path of Real3::bodyf for one pair (i-1, i), after its twiddle
@@ -1439,8 +1421,6 @@ template <class L> struct Real2
   d2r = dr3;                                                                                       \
   d2i = di3
 
-extern "C++"
-{
 namespace {
 /*
   The real radix-3 passes, forward and backward, a template of the layout
@@ -1667,7 +1647,6 @@ template <class L> struct Real3
   }
 };
 } /* namespace */
-} /* extern "C++" */
 #undef RADF3_BFLY
 #undef RADB3_BFLY
 
@@ -1782,8 +1761,6 @@ template <class L> struct Real3
   o2  = VADD(ti2, ti2);                            \
   o3  = SVMUL(minus_sqrt2, VADD(ti1, tr1))
 
-extern "C++"
-{
 namespace {
 /*
   The real radix-4 passes, forward and backward, a template of the layout
@@ -2574,10 +2551,7 @@ private:
   }
 };
 } /* namespace */
-} /* extern "C++" */
 
-extern "C++"
-{
 namespace {
 /*
   The real radix-5 passes, forward and backward, a template of the layout
@@ -3117,7 +3091,6 @@ template <class L> struct Real6
   }
 };
 } /* namespace */
-} /* extern "C++" */
 
 /*
   The 4x4 blocks of the complex finalize (after the forward passes) and
@@ -3235,8 +3208,6 @@ template <class L> struct Real6
 #endif
 #define SPLIT_TOP_STACK_BYTES 16384 /* the chunks of all blocks, in place */
 
-extern "C++"
-{
 namespace {
 template <class L> struct SplitTop
 {
@@ -3475,4 +3446,3 @@ private:
 #endif
 };
 } /* namespace */
-} /* extern "C++" */
