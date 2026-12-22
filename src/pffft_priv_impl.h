@@ -627,14 +627,6 @@ static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
 }
 #endif
 
-/* one pass of a setup's plan (pass_plan) */
-PF_LOCAL_TYPES_BEGIN
-typedef struct {
-  const Scalar *wa; /* the pass's twiddles */
-  int ip, l1, ido;
-} pass_geom;
-PF_LOCAL_TYPES_END
-
 /* the start of a setup (Fft<L>::Setup) */
 #include "pffft_setup_head.h"
 #if defined(PF_LANES_FIELD)
@@ -664,6 +656,12 @@ struct Fft {
   using Vec    = typename L::Vec;
   using Scalar = typename L::Scalar;
   static constexpr int lanes = L::lanes;
+
+  /* one pass of a setup's plan (pass_plan) */
+  struct Pass {
+    const Scalar *wa; /* the pass's twiddles */
+    int ip, l1, ido;
+  };
 
   /* A setup. The public type (SETUP_STRUCT) is never defined: the
      functions of the API take and return pointers to it, and convert them
@@ -708,7 +706,7 @@ struct Fft {
     pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
     pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
 #if SIMD_SZ == 4 || SIMD_SZ == 8
-    pass_geom pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
+    Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
 #endif
     /* new (p) Setup starts a setup's lifetime in the memory of malloc()
        (new_setup); with only this one, no other new of it compiles. Always
@@ -733,6 +731,63 @@ struct Fft {
   static NEVER_INLINE(void) setup_long_path(Setup *s, size_t level_sweeps_min);
   static NEVER_INLINE(void) destroy_setup(Setup *s);
   static Setup *new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t);
+
+  /* the split transforms: their blocks one after the other */
+#if SIMD_SZ == 4
+  static int split_levels(int n, const int *ifac, size_t vec_per_elem, size_t split_max);
+  static NEVER_INLINE(void) split_interleave(int p, int M, int e, const Vec *src, Vec *dst);
+  static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const Vec *src, Vec *dst);
+  static Vec *cfft_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
+                            pf_thresholds thr);
+  static Vec *cfft_split_sub_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
+                                pf_thresholds thr);
+  static Vec *cfft_split_blocks_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
+                                   pf_thresholds thr);
+  static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int levels, int r,
+                                                     const Vec * RESTRICT in, Vec * RESTRICT dst);
+  static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int levels, int r,
+                                                      const Vec * RESTRICT src, Vec * RESTRICT out);
+  static NEVER_INLINE(Vec *) rfftf1_from2_ps(int n, Vec *in, Vec *work1, Vec *work2, const Scalar *wa,
+                                             const int *ifac, int pf_mask);
+  static NEVER_INLINE(Vec *) rfftb1_but_last_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2,
+                                                const Scalar *wa, const int *ifac, int pf_mask);
+  static Vec *rfftf_split_up_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
+                                pf_thresholds thr);
+  static Vec *rfftb_split_down_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
+                                  pf_thresholds thr);
+  static Vec *rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels,
+                             pf_thresholds thr);
+  static Vec *rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels, pf_thresholds thr);
+#endif
+
+  /* the first pass of a split complex transform, fused with the sweep before it */
+#if SIMD_SZ != 1
+  static int split_top_fused(int p, int M);
+#endif
+#if SIMD_SZ == 4
+  static void split_top_ps(int p, int mode, int M, const Vec *in, Vec *ch, const Scalar *wa, const Vec *e, Vec *tmp,
+                           size_t chunk, int pf);
+  static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const Scalar *wa,
+                                                 const Vec *e, int pf);
+#endif
+
+  /* the passes of a setup that is not split, by its plan */
+#if SIMD_SZ != 1
+  static void pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, Pass *pass);
+  static NEVER_INLINE(Vec *) cfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
+                                            Vec *work2, int isign, int pf_mask);
+  static NEVER_INLINE(Vec *) cfftf_il_ps(int nf, const Pass *pass, const Vec *in, Vec *x, Vec *y, int pf_mask);
+  static NEVER_INLINE(Vec *) cfftb_il_ps(int nf, const Pass *pass, const Vec *input, Vec *work1, Vec *work2,
+                                         int pf_mask);
+#endif
+#if SIMD_SZ == 4
+  static NEVER_INLINE(Vec *) rfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
+                                            Vec *work2, int pf_mask);
+  static ALWAYS_INLINE(void) rfftb1_plan_passes(int first, int last, const Pass *pass, int pf, Vec **in, Vec **out,
+                                                Vec *work1, Vec *work2);
+  static NEVER_INLINE(Vec *) rfftb1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
+                                            Vec *work2, int pf_mask);
+#endif
 
   /* between the order of the passes and the canonical one */
 #if SIMD_SZ == 1 /* inlined into the transforms */
@@ -1367,15 +1422,17 @@ static void split_sub_ifac(const int *ifac, int *sub) {
    have two passes or more. All blocks of a level have the same length and
    factors, so the setup stores the number and the transforms count it down
    (levels). */
-static int split_levels(int n, const int *ifac, size_t vec_per_elem, size_t split_max) {
+template <class L>
+int Fft<L>::split_levels(int n, const int *ifac, size_t vec_per_elem, size_t split_max) {
   int sub[IFAC_MAX_SIZE];
-  if (ifac[1] <= 2 || (size_t)n*vec_per_elem*sizeof(v4sf) <= split_max) return 0;
+  if (ifac[1] <= 2 || (size_t)n*vec_per_elem*sizeof(Vec) <= split_max) return 0;
   split_sub_ifac(ifac, sub);
   return 1 + split_levels(sub[0], sub, vec_per_elem, split_max);
 }
 
 /* x[p*m + j] = blk_j[m]: p blocks of M elements of e vectors (e = 1 or 2) */
-static NEVER_INLINE(void) split_interleave(int p, int M, int e, const v4sf *src, v4sf *dst) {
+template <class L>
+void Fft<L>::split_interleave(int p, int M, int e, const Vec *src, Vec *dst) {
   int m, j;
   if (e == 2) {
     for (m = 0; m < M; ++m) {
@@ -1395,7 +1452,8 @@ static NEVER_INLINE(void) split_interleave(int p, int M, int e, const v4sf *src,
 }
 
 /* blk_j[m] = x[p*m + j] */
-static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *src, v4sf *dst) {
+template <class L>
+void Fft<L>::split_deinterleave(int p, int M, int e, const Vec *src, Vec *dst) {
   int m, j;
   if (e == 2) {
     for (m = 0; m < M; ++m) {
@@ -1405,10 +1463,10 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
         src += 2;
       }
     }
-  } else if (sizeof(v4sf) >= 16 && M % (int)(64/sizeof(v4sf)) == 0) {
+  } else if (sizeof(Vec) >= 16 && M % (int)(64/sizeof(Vec)) == 0) {
     /* vpl consecutive m of a block at a time: a whole 64-byte line of it,
        which cores that read a line before a partial write of it do not read */
-    const int vpl = (int)(64/sizeof(v4sf));
+    const int vpl = (int)(64/sizeof(Vec));
     for (m = 0; m < M; m += vpl) {
       for (j = 0; j < p; ++j) {
         int k;
@@ -1434,24 +1492,17 @@ static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const v4sf *sr
    each); the last step of the transform (split_cplx_last_composed) reads
    every element from its leaf block instead. */
 
-/* The first pass and the DFTs of the blocks of cfft_split_ps: returns a or b,
-   the array that holds the p results, each a block of n/p; b if the blocks'
-   DFTs, cfftf1_ps calls, have an even number of passes. levels > 0. With
-   thr.compose the levels below do not interleave, and each of them flips
-   that array. */
-static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac,
-                                  int isign, int levels, pf_thresholds thr);
-
 /* The complex DFT of length n of a, into a or b (the returned one): a if the
    blocks' DFTs have an even number of passes, as cfftf1_ps(n, a, a, b, ...)
    would. ifac and wa as for cfftf1_ps. With thr.compose and levels > 0 it
    does not interleave: it returns the blocks where cfft_split_blocks_ps
    left them. */
-static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac, int isign,
-                           int levels, pf_thresholds thr) {
-  v4sf *res;
+template <class L>
+typename Fft<L>::Vec *Fft<L>::cfft_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign,
+                                            int levels, pf_thresholds thr) {
+  Vec *res;
   int p, M;
-  if (!levels) return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2*(size_t)n*sizeof(v4sf), thr));
+  if (!levels) return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2*(size_t)n*sizeof(Vec), thr));
   p = ifac[2];
   M = n / p;
   res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr);
@@ -1464,11 +1515,12 @@ static v4sf *cfft_split_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int 
 
 /* the DFTs of the p blocks of b, the output of the first pass of
    cfft_split_blocks_ps: returns a or b, as that */
-static v4sf *cfft_split_sub_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac,
-                               int isign, int levels, pf_thresholds thr) {
+template <class L>
+typename Fft<L>::Vec *Fft<L>::cfft_split_sub_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign,
+                                                int levels, pf_thresholds thr) {
   int p = ifac[2], M = n / p, j;
   int sub[IFAC_MAX_SIZE];
-  v4sf *res = 0;
+  Vec *res = 0;
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = cfft_split_ps(M, b + 2*(size_t)j*M, a + 2*(size_t)j*M, wa + (p - 1)*2*M, sub, isign,
@@ -1478,10 +1530,16 @@ static v4sf *cfft_split_sub_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const 
   return (res == b + 2*(size_t)(p - 1)*M) ? b : a;
 }
 
-static v4sf *cfft_split_blocks_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac,
-                                  int isign, int levels, pf_thresholds thr) {
+/* The first pass and the DFTs of the blocks of cfft_split_ps: returns a or b,
+   the array that holds the p results, each a block of n/p; b if the blocks'
+   DFTs, cfftf1_ps calls, have an even number of passes. levels > 0. With
+   thr.compose the levels below do not interleave, and each of them flips
+   that array. */
+template <class L>
+typename Fft<L>::Vec *Fft<L>::cfft_split_blocks_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac,
+                                                   int isign, int levels, pf_thresholds thr) {
   cfft_pass_ps(ifac[2], n / ifac[2], 1, a, b, wa, isign,
-               pf_flags(2*(size_t)n*sizeof(v4sf), thr) & PF_PASS);
+               pf_flags(2*(size_t)n*sizeof(Vec), thr) & PF_PASS);
   return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr);
 }
 
@@ -1537,8 +1595,9 @@ static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels
 
 /* forward: the leaf blocks of the n elements of in into dst, through the
    leaves' first pass, of radix r (8 or 4: Real8::radf8, Real4::radf4 of ido == 1) */
-static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int levels, int r,
-                                                   const v4sf * RESTRICT in, v4sf * RESTRICT dst) {
+template <class L>
+void Fft<L>::split_real_dein_composed(int n, const int *ifac, int levels, int r, const Vec * RESTRICT in,
+                                      Vec * RESTRICT dst) {
   static const Scalar minus_hsqt2 = (Scalar)-M_SQRT1_2;
   const int p1 = ifac[2];
   const size_t M1 = (size_t)(n / p1);
@@ -1548,14 +1607,14 @@ static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int l
   if (r == 8) {
     const int l1 = n / P / 8;
     const size_t ls = (size_t)P*l1; /* the legs' stride */
-    SPLIT_REAL_WALK(1, const v4sf *cc = in + (size_t)P*k, cc, v4sf *ch = dst + hi.off, ch, {
-      v4sf x0 = cc[0],    x1 = cc[1*ls], x2 = cc[2*ls], x3 = cc[3*ls];
-      v4sf x4 = cc[4*ls], x5 = cc[5*ls], x6 = cc[6*ls], x7 = cc[7*ls];
-      v4sf a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
-      v4sf b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
-      v4sf s02 = VADD(a0, a2), s13 = VADD(a1, a3);
-      v4sf t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
-      v4sf t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
+    SPLIT_REAL_WALK(1, const Vec *cc = in + (size_t)P*k, cc, Vec *ch = dst + hi.off, ch, {
+      Vec x0 = cc[0],    x1 = cc[1*ls], x2 = cc[2*ls], x3 = cc[3*ls];
+      Vec x4 = cc[4*ls], x5 = cc[5*ls], x6 = cc[6*ls], x7 = cc[7*ls];
+      Vec a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
+      Vec b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
+      Vec s02 = VADD(a0, a2), s13 = VADD(a1, a3);
+      Vec t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
+      Vec t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
       ch[0] = VADD(s02, s13);
       ch[1] = VADD(b0, t1);
       ch[2] = VSUB(t2, b2);
@@ -1571,7 +1630,7 @@ static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int l
     const int l1 = n / P / 4;
     const size_t ls = (size_t)P*l1;
     assert(r == 4 && l1 % 2 == 0);
-    SPLIT_REAL_WALK(2, const v4sf *cc = in + (size_t)P*k, cc, v4sf *ch = dst + hi.off, ch, {
+    SPLIT_REAL_WALK(2, const Vec *cc = in + (size_t)P*k, cc, Vec *ch = dst + hi.off, ch, {
       { RADF4_FIRST(cc[0], cc[ls], cc[2*ls], cc[3*ls], ch[0], ch[1], ch[2], ch[3]); }
       { RADF4_FIRST(cc[P], cc[P + ls], cc[P + 2*ls], cc[P + 3*ls], ch[4], ch[5], ch[6], ch[7]); }
     })
@@ -1580,8 +1639,9 @@ static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int l
 
 /* backward: the n elements of out from the leaf blocks in src, through the
    leaves' last pass, of radix r (8 or 4: Real8::radb8, Real4::radb4 of ido == 1) */
-static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int levels, int r,
-                                                    const v4sf * RESTRICT src, v4sf * RESTRICT out) {
+template <class L>
+void Fft<L>::split_real_inter_composed(int n, const int *ifac, int levels, int r, const Vec * RESTRICT src,
+                                       Vec * RESTRICT out) {
   static const Scalar two = 2.f;
   static const Scalar sqrt2 = (Scalar)M_SQRT2;
   const int p1 = ifac[2];
@@ -1592,18 +1652,18 @@ static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int 
   if (r == 8) {
     const int l1 = n / P / 8;
     const size_t ls = (size_t)P*l1;
-    SPLIT_REAL_WALK(1, v4sf *ch = out + (size_t)P*k, ch, const v4sf *cc = src + hi.off, cc, {
-      v4sf x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
-      v4sf i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
-      v4sf s = VADD(x0, x4), d = VSUB(x0, x4);
-      v4sf r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
-      v4sf e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
-      v4sf e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
-      v4sf pp = VSUB(r1, r3), qq = VADD(i1, i3);
-      v4sf o0 = SVMUL(two, VADD(r1, r3));
-      v4sf o2 = SVMUL(two, VSUB(i3, i1));
-      v4sf o1 = SVMUL(sqrt2, VSUB(pp, qq));
-      v4sf o3 = SVMUL(sqrt2, VADD(pp, qq));
+    SPLIT_REAL_WALK(1, Vec *ch = out + (size_t)P*k, ch, const Vec *cc = src + hi.off, cc, {
+      Vec x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
+      Vec i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
+      Vec s = VADD(x0, x4), d = VSUB(x0, x4);
+      Vec r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
+      Vec e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
+      Vec e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
+      Vec pp = VSUB(r1, r3), qq = VADD(i1, i3);
+      Vec o0 = SVMUL(two, VADD(r1, r3));
+      Vec o2 = SVMUL(two, VSUB(i3, i1));
+      Vec o1 = SVMUL(sqrt2, VSUB(pp, qq));
+      Vec o3 = SVMUL(sqrt2, VADD(pp, qq));
       ch[0*ls] = VADD(e0, o0);
       ch[4*ls] = VSUB(e0, o0);
       ch[1*ls] = VADD(e1, o1);
@@ -1616,9 +1676,9 @@ static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int 
   } else {
     const int l1 = n / P / 4;
     const size_t ls = (size_t)P*l1;
-    v4sf tr1, tr2, tr3, tr4;
+    Vec tr1, tr2, tr3, tr4;
     assert(r == 4 && l1 % 2 == 0);
-    SPLIT_REAL_WALK(2, v4sf *ch = out + (size_t)P*k, ch, const v4sf *cc = src + hi.off, cc, {
+    SPLIT_REAL_WALK(2, Vec *ch = out + (size_t)P*k, ch, const Vec *cc = src + hi.off, cc, {
       { RADB4_FIRST(cc[0], cc[3], cc[2], cc[1], ch[0], ch[ls], ch[2*ls], ch[3*ls]); }
       { RADB4_FIRST(cc[4], cc[7], cc[6], cc[5], ch[P], ch[P + ls], ch[P + 2*ls], ch[P + 3*ls]); }
     })
@@ -1628,9 +1688,10 @@ static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int 
 
 /* rfftf1_ps from its second pass on, the first one (radix ifac[nf+1],
    ido == 1) done: in holds its output */
-static NEVER_INLINE(v4sf *) rfftf1_from2_ps(int n, v4sf *in, v4sf *work1, v4sf *work2,
-                                            const Scalar *wa, const int *ifac, int pf_mask) {
-  v4sf *out = work2;
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftf1_from2_ps(int n, Vec *in, Vec *work1, Vec *work2, const Scalar *wa,
+                                              const int *ifac, int pf_mask) {
+  Vec *out = work2;
   int nf = ifac[1], k1;
   int l2 = n / ifac[nf + 1];
   int iw = n-1 - (ifac[nf + 1] - 1);
@@ -1655,10 +1716,11 @@ static NEVER_INLINE(v4sf *) rfftf1_from2_ps(int n, v4sf *in, v4sf *work1, v4sf *
 }
 
 /* rfftb1_ps without its last pass (radix ifac[nf+1], ido == 1) */
-static NEVER_INLINE(v4sf *) rfftb1_but_last_ps(int n, const v4sf *input_readonly, v4sf *work1, v4sf *work2,
-                                               const Scalar *wa, const int *ifac, int pf_mask) {
-  v4sf *in  = (v4sf*)input_readonly;
-  v4sf *out = work2;
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftb1_but_last_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2,
+                                                 const Scalar *wa, const int *ifac, int pf_mask) {
+  Vec *in  = (Vec*)input_readonly;
+  Vec *out = work2;
   int last = ifac[1] - 1;
   int l1 = 1;
   int iw = 0;
@@ -1678,11 +1740,12 @@ static NEVER_INLINE(v4sf *) rfftb1_but_last_ps(int n, const v4sf *input_readonly
 /* the composed forward after the sweep: the FFTs of the leaf blocks in x
    (their first pass done) and the passes of the levels above; returns
    x or y, the one with the result */
-static v4sf *rfftf_split_up_ps(int n, v4sf *x, v4sf *y, const Scalar *wa, const int *ifac, int levels,
-                               pf_thresholds thr) {
-  int p, M, j, pf = pf_flags((size_t)n*sizeof(v4sf), thr);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftf_split_up_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
+                                                pf_thresholds thr) {
+  int p, M, j, pf = pf_flags((size_t)n*sizeof(Vec), thr);
   int sub[IFAC_MAX_SIZE];
-  v4sf *res = 0;
+  Vec *res = 0;
   if (!levels) return rfftf1_from2_ps(n, x, x, y, wa, ifac, pf);
   p = ifac[2];
   M = n / p;
@@ -1697,11 +1760,12 @@ static v4sf *rfftf_split_up_ps(int n, v4sf *x, v4sf *y, const Scalar *wa, const 
 /* the composed backward before the sweep: the passes of the levels and the
    FFTs of the leaf blocks (without their last pass) of x; returns x or
    y, the one with the leaf blocks */
-static v4sf *rfftb_split_down_ps(int n, v4sf *x, v4sf *y, const Scalar *wa, const int *ifac, int levels,
-                                 pf_thresholds thr) {
-  int p, M, j, pf = pf_flags((size_t)n*sizeof(v4sf), thr);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftb_split_down_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac,
+                                                  int levels, pf_thresholds thr) {
+  int p, M, j, pf = pf_flags((size_t)n*sizeof(Vec), thr);
   int sub[IFAC_MAX_SIZE];
-  v4sf *res = 0;
+  Vec *res = 0;
   if (!levels) return rfftb1_but_last_ps(n, x, x, y, wa, ifac, pf);
   p = ifac[2];
   M = n / p;
@@ -1724,20 +1788,21 @@ static int split_real_bwd_flip(int composed, int levels) {
    the blocks' FFTs have an odd number of passes; composed (thr.compose), the
    other one where the sweep would otherwise write over in (in place). in is
    not written unless it is a or b. Uncomposed, in is not a. */
-static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const Scalar *wa,
-                            const int *ifac, int levels, pf_thresholds thr) {
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *b, const Scalar *wa, const int *ifac,
+                                             int levels, pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
-  const v4sf *res = 0;
-  pf = pf_flags((size_t)n*sizeof(v4sf), thr);
+  const Vec *res = 0;
+  pf = pf_flags((size_t)n*sizeof(Vec), thr);
   if (!levels) return rfftf1_ps(n, in, a, b, wa, ifac, pf);
   if (thr.compose) {
     /* the sweep, the leaves' passes (one fewer) and one per level
        move the data: the sweep writes x so that the result ends where the
        uncomposed transform has it, but not over in */
     int r = split_real_fused(ifac, levels), nfl = ifac[1] - levels;
-    v4sf *want = (nfl & 1) ? a : b;
-    v4sf *x = ((nfl + levels) & 1) ? want : (want == a ? b : a);
+    Vec *want = (nfl & 1) ? a : b;
+    Vec *x = ((nfl + levels) & 1) ? want : (want == a ? b : a);
     if (x == in) x = (x == a ? b : a); /* in place: the result ends in the other one */
     split_real_dein_composed(n, ifac, levels, r, in, x);
     return rfftf_split_up_ps(n, x, x == a ? b : a, wa, ifac, levels, thr);
@@ -1758,16 +1823,17 @@ static v4sf *rfftf_split_ps(int n, const v4sf *in, v4sf *a, v4sf *b, const Scala
 /* The real backward FFT of length n of a, into a or b (the returned one): a if
    the blocks' FFTs have an even number of passes, uncomposed; composed, the
    other one where split_real_bwd_flip. */
-static v4sf *rfftb_split_ps(int n, v4sf *a, v4sf *b, const Scalar *wa, const int *ifac, int levels,
-                            pf_thresholds thr) {
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels,
+                                             pf_thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
-  v4sf *res = 0;
-  pf = pf_flags((size_t)n*sizeof(v4sf), thr);
+  Vec *res = 0;
+  pf = pf_flags((size_t)n*sizeof(Vec), thr);
   if (!levels) return rfftb1_ps(n, a, a, b, wa, ifac, pf);
   if (thr.compose) {
     int r = split_real_fused(ifac, levels);
-    v4sf *out;
+    Vec *out;
     res = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
     out = res == a ? b : a;
     split_real_inter_composed(n, ifac, levels, r, res, out);
@@ -1815,18 +1881,20 @@ template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_T
 
 /* whether split_top_ps does the first pass of a split complex transform with
    p = ifac[2] of n = p*M (else the sweep and cfft_pass_ps do) */
-static int split_top_fused(int p, int M) {
-  return SplitTop<SimdLayout>::has_radix(p) && M % 4 == 0;
+template <class L>
+int Fft<L>::split_top_fused(int p, int M) {
+  return SplitTop<L>::has_radix(p) && M % 4 == 0;
 }
 
 #if SIMD_SZ == 4 /* split transforms only */
 /* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
    backward: they preprocess chunk bytes of each block at a time into tmp
    (p*chunk bytes, or 2*p*M vectors), which is neither in nor ch */
-static void split_top_ps(int p, int mode, int M, const v4sf *in, v4sf *ch, const Scalar *wa,
-                         const v4sf *e, v4sf *tmp, size_t chunk, int pf) {
+template <class L>
+void Fft<L>::split_top_ps(int p, int mode, int M, const Vec *in, Vec *ch, const Scalar *wa, const Vec *e, Vec *tmp,
+                          size_t chunk, int pf) {
   assert(split_top_fused(p, M) && in != ch);
-  SplitTop<SimdLayout>::call(p, mode, M, in, ch, wa, e, tmp, chunk, pf);
+  SplitTop<L>::call(p, mode, M, in, ch, wa, e, tmp, chunk, pf);
 }
 
 /* split_top_ps in place, for the backward transform: there is no third array
@@ -1836,13 +1904,13 @@ static void split_top_ps(int p, int mode, int M, const v4sf *in, v4sf *ch, const
    the results would differ in place). Out of line, so that the stack array is
    not in the frame of every transform (a probe per call, which cost the
    shortest transforms on x86 up to 19%). */
-static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, v4sf *y,
-                                                const Scalar *wa, const v4sf *e, int pf) {
-  v4sf stk[SPLIT_TOP_STACK_BYTES / sizeof(v4sf)] PF_STACK_ARRAY_ALIGN;
+template <class L>
+void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const Scalar *wa, const Vec *e, int pf) {
+  Vec stk[SPLIT_TOP_STACK_BYTES / sizeof(Vec)] PF_STACK_ARRAY_ALIGN;
   size_t k;
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk,
-               SPLIT_TOP_STACK_BYTES / SplitTop<SimdLayout>::max_radix, pf);
+               SPLIT_TOP_STACK_BYTES / SplitTop<L>::max_radix, pf);
 }
 #endif
 
@@ -1859,7 +1927,8 @@ static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, v4sf *x, 
 */
 /* the passes of the transform of length n (in vectors: n complex ones if
    cplx, else n real ones) with factors ifac and twiddles wa */
-static void pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, pass_geom *pass) {
+template <class L>
+void Fft<L>::pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, Pass *pass) {
   int k, nf = ifac[1], l1 = 1, iw = 0;
   for (k = 0; k < nf; ++k) {
     int ip = ifac[k + 2], ido = n / (ip*l1);
@@ -1874,10 +1943,11 @@ static void pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, pass_g
 
 #if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* rfftf1_ps with the nf passes of pass */
-static NEVER_INLINE(v4sf *) rfftf1_plan_ps(int nf, const pass_geom *pass, const v4sf *input_readonly,
-                                           v4sf *work1, v4sf *work2, int pf_mask) {
-  v4sf *in  = (v4sf*)input_readonly;
-  v4sf *out = (in == work2 ? work1 : work2);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
+                                             Vec *work2, int pf_mask) {
+  Vec *in  = (Vec*)input_readonly;
+  Vec *out = (in == work2 ? work1 : work2);
   int k;
   const int pf = pf_mask & PF_PASS; /* the same for every pass */
   (void)pf;
@@ -1895,8 +1965,9 @@ static NEVER_INLINE(v4sf *) rfftf1_plan_ps(int nf, const pass_geom *pass, const 
 
 /* the passes first .. last (0 to nf-1) of rfftb1_plan_ps, all with the
    prefetching pf */
-static ALWAYS_INLINE(void) rfftb1_plan_passes(int first, int last, const pass_geom *pass, int pf,
-                                              v4sf **in, v4sf **out, v4sf *work1, v4sf *work2) {
+template <class L>
+void Fft<L>::rfftb1_plan_passes(int first, int last, const Pass *pass, int pf, Vec **in, Vec **out, Vec *work1,
+                                Vec *work2) {
   int k;
   for (k = first; k <= last; k++) {
     rfftb_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, *in, *out, pass[k].wa, pf);
@@ -1909,10 +1980,11 @@ static ALWAYS_INLINE(void) rfftb1_plan_passes(int first, int last, const pass_ge
 }
 
 /* rfftb1_ps with the nf passes of pass */
-static NEVER_INLINE(v4sf *) rfftb1_plan_ps(int nf, const pass_geom *pass, const v4sf *input_readonly,
-                                           v4sf *work1, v4sf *work2, int pf_mask) {
-  v4sf *in  = (v4sf*)input_readonly;
-  v4sf *out = (in == work2 ? work1 : work2);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::rfftb1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
+                                             Vec *work2, int pf_mask) {
+  Vec *in  = (Vec*)input_readonly;
+  Vec *out = (in == work2 ? work1 : work2);
   const int pf = pf_mask & PF_PASS;
   /* as in rfftb1_ps */
   const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
@@ -1946,10 +2018,11 @@ static NEVER_INLINE(v4sf *) rfftb1_plan_ps(int nf, const pass_geom *pass, const 
   }
 
 /* cfftf1_ps with the nf passes of pass */
-static NEVER_INLINE(v4sf *) cfftf1_plan_ps(int nf, const pass_geom *pass, const v4sf *input_readonly,
-                                           v4sf *work1, v4sf *work2, int isign, int pf_mask) {
-  v4sf *in  = (v4sf*)input_readonly;
-  v4sf *out = (in == work2 ? work1 : work2);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::cfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
+                                             Vec *work2, int isign, int pf_mask) {
+  Vec *in  = (Vec*)input_readonly;
+  Vec *out = (in == work2 ? work1 : work2);
   int k;
   const int pf = pf_mask & PF_PASS; /* the same for every pass */
   (void)pf;
@@ -1966,39 +2039,40 @@ static NEVER_INLINE(v4sf *) cfftf1_plan_ps(int nf, const pass_geom *pass, const 
    result: y if the number of passes, nf, is even. pf_mask as for cfftf1_ps.
    in is not x; it may be y (in place, with an odd number of passes), which
    the second pass writes only after the first one has read all of in. */
-static NEVER_INLINE(v4sf *) cfftf_il_ps(int nf, const pass_geom *pass, const v4sf *in, v4sf *x, v4sf *y,
-                                        int pf_mask) {
+template <class L>
+typename Fft<L>::Vec *Fft<L>::cfftf_il_ps(int nf, const Pass *pass, const Vec *in, Vec *x, Vec *y, int pf_mask) {
   int p = pass[0].ip, M = pass[0].ido, k;
   const int isign = -1, pf = pf_mask & PF_PASS;
-  v4sf *work1 = x, *work2 = y, *out = y;
+  Vec *work1 = x, *work2 = y, *out = y;
   assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
   /* not split_top_ps: a call of it here changed the code that compilers made
      of its other modes; nor call(), with which gcc lays out this function
      differently */
-  SplitTop<SimdLayout>::call_il(p, M, in, x, pass[0].wa, pf);
+  SplitTop<L>::call_il(p, M, in, x, pass[0].wa, pf);
   in = x;
   CFFT_PLAN_PASSES(1, nf - 1);
-  return (v4sf*)in;
+  return (Vec*)in;
 }
 
 /* The backward complex transform of a setup that is not split: as
    cfftf1_plan_ps(nf, pass, input, work1, work2, +1, pf_mask) followed by
    the INTERLEAVE2 sweep over its result, but the last pass writes its
    output interleaved. Returns work1 or work2, the one with the result. */
-static NEVER_INLINE(v4sf *) cfftb_il_ps(int nf, const pass_geom *pass, const v4sf *input, v4sf *work1,
-                                        v4sf *work2, int pf_mask) {
-  const v4sf *in = input;
-  v4sf *out = (in == work2 ? work1 : work2);
+template <class L>
+typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *input, Vec *work1, Vec *work2,
+                                          int pf_mask) {
+  const Vec *in = input;
+  Vec *out = (in == work2 ? work1 : work2);
   int k, last;
   const int isign = +1, pf = pf_mask & PF_PASS;
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 2);
   last = pass[nf - 1].ip;
-  if (last == 8) Cplx8<SimdLayout>::passb8_il(pass[nf - 1].l1, in, out, pf);
-  else if (last == 6) Cplx6<SimdLayout>::passb6_il(pass[nf - 1].l1, in, out, pf);
+  if (last == 8) Cplx8<L>::passb8_il(pass[nf - 1].l1, in, out, pf);
+  else if (last == 6) Cplx6<L>::passb6_il(pass[nf - 1].l1, in, out, pf);
   else {
     assert(last == 4); /* cffti1_ps puts 8, 6 or 4 last */
-    Cplx4<SimdLayout>::passb4_il(pass[nf - 1].l1, in, out, pf);
+    Cplx4<L>::passb4_il(pass[nf - 1].l1, in, out, pf);
   }
   return out;
 }
