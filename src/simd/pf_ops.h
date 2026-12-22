@@ -73,6 +73,11 @@
    A backend may have more functions, with macros in its own header (the
    pairs of pf_avx_double.h).
 
+   A backend that defines PF_OPS_OUT_LAST gets the addresses of the outputs of
+   interleave2 and uninterleave2 evaluated after the operation, and the first
+   output written first. Which order gives the shorter loops depends on the
+   backend and the compiler.
+
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
 
@@ -125,12 +130,24 @@ using Ops = PF_OPS;
 
 /* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
    call from right to left; the first load comes first there too. */
-#define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
-  do {                                           \
-    const typename Ops::Vec in_order_a = (a);    \
-    const typename Ops::Vec in_order_b = (b);    \
-    Ops::op(in_order_a, in_order_b, out0, out1); \
-  } while (0)
+#ifndef PF_OPS_OUT_LAST
+#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
+    do {                                           \
+      const typename Ops::Vec in_order_a = (a);    \
+      const typename Ops::Vec in_order_b = (b);    \
+      Ops::op(in_order_a, in_order_b, out0, out1); \
+    } while (0)
+#else
+#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
+    do {                                                       \
+      const typename Ops::Vec in_order_a = (a);                \
+      const typename Ops::Vec in_order_b = (b);                \
+      typename Ops::Vec       out_last_0, out_last_1;          \
+      Ops::op(in_order_a, in_order_b, out_last_0, out_last_1); \
+      out0 = out_last_0;                                       \
+      out1 = out_last_1;                                       \
+    } while (0)
+#endif
 #define INTERLEAVE2(a, b, lo, hi)      PF_OPS_IN_ORDER(interleave2, a, b, lo, hi)
 #define UNINTERLEAVE2(a, b, even, odd) PF_OPS_IN_ORDER(uninterleave2, a, b, even, odd)
 
