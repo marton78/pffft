@@ -146,10 +146,11 @@ const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     prefetch_min_complex bytes (pffft_tuning_t, half the L1 data cache on
     Intel, 24 KiB on its Xeons) mostly stay in L1, where the
     prefetches cost 0.5-5%. All passes of a transform write the same
-    number of vectors, so the transform picks the kernels once (PF_CALL):
-    f_pf_ps with the prefetches or f_ps without, both from one f_loop_ps
-    that takes pf as a constant. Deciding in each kernel instead cost up to
-    4% at small n.
+    number of vectors, so the transform picks the kernels once, with the
+    prefetches or without, both from one loop that takes pf as a constant:
+    f_pf_ps or f_ps (PF_CALL), or of a pass that is a template of the layout
+    f<PF_ALL> or f<0> (its call(), callf() or callb()). Deciding in each
+    kernel instead cost up to 4% at small n.
   - Not in Cplx5, where they cost more than they gave (see there).
   - AMD Zen cores did not gain (up to 6% slower with gcc and 14% with MSVC
     at single lengths), so their prefetch thresholds are "never"
@@ -426,13 +427,8 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    constants, e.g. REAL4_WRAPPER(radf4_pf_ps, radf4_loop_ps, PF_ALL). The
    complex ones also make fsign a constant. One macro per parameter list
    (REALn and CPLXn: n - 1 twiddle arrays); the wrapper's name is written
-   out in full where the macro is used. Complex radix 2 to 5 are templates
-   of the layout instead (Cplx2 to Cplx5). */
-#define REAL2_WRAPPER(name, loop, flags)                                      \
-  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
-                                 const float *wa1) {                         \
-    loop(ido, l1, cc, ch, wa1, flags);                                        \
-  }
+   out in full where the macro is used. Complex radix 2 to 5 and real
+   radix 2 are templates of the layout instead (Cplx2 to Cplx5, Real2). */
 #define REAL3_WRAPPER(name, loop, flags)                                      \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
                                  const float *wa1, const float *wa2) {       \
@@ -1102,85 +1098,134 @@ static NEVER_INLINE(void) passb4_il_ps(int l1, const v4sf * RESTRICT cc, v4sf * 
 #undef YPASSF6_LOOP
 
 
-static ALWAYS_INLINE(void) radf2_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float *wa1,
-                                         const int pf) {
-  static const float minus_one = -1.f;
-  int i, k, l1ido = l1*ido;
-  for (k=0; k < l1ido; k += ido) {
-    v4sf a = cc[k], b = cc[k + l1ido];
-    ch[2*k] = VADD(a, b);
-    ch[2*(k+ido)-1] = VSUB(a, b);
-  }
-  if (ido < 2) return;
-  if (ido != 2) {
-    for (k=0; k < l1ido; k += ido) {
-      for (i=2; i<ido; i+=2) {
-        v4sf tr2, ti2, br, bi;
-        PF_PREFETCH(pf, ch + i - 1 + 2*k, 1);
-        PF_PREFETCH(pf, ch + 2*(k+ido) - i - 1, -1);
-        tr2 = cc[i - 1 + k + l1ido]; ti2 = cc[i + k + l1ido];
-        br = cc[i - 1 + k]; bi = cc[i + k];
-        VCPLXMULCONJ(tr2, ti2, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
-        ch[i + 2*k] = VADD(bi, ti2);
-        ch[2*(k+ido) - i] = VSUB(ti2, bi);
-        ch[i - 1 + 2*k] = VADD(br, tr2);
-        ch[2*(k+ido) - i -1] = VSUB(br, tr2);
-      }
+extern "C++" {
+namespace {
+/*
+  The real radix-2 passes, forward and backward, a template of the layout
+  L, as Cplx3: bodyf and bodyb are their loops, which take the flags pf of
+  the pass (PF_ALL: the prefetches); radf2<F> and radb2<F>, out of line, are
+  the kernels that a pass calls, which inline them with the flags F as a
+  constant; callf() and callb() pick the kernel for the flags pf of the
+  pass.
+*/
+template <class L> struct Real2
+{
+  using Vec = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernels radf2<F> and radb2<F> */
+  using Kernel = void(int ido, int l1, const Vec *cc, Vec *ch, const Scalar *wa1);
+
+  static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const int pf) {
+    static const Scalar minus_one = -1;
+    const int l1ido = l1*ido;
+    for (int k = 0; k < l1ido; k += ido) {
+      const Vec a = cc[k], b = cc[k + l1ido];
+      ch[2*k] = VADD(a, b);
+      ch[2*(k+ido)-1] = VSUB(a, b);
     }
-    if (ido % 2 == 1) return;
-  }
-  for (k=0; k < l1ido; k += ido) {
-    ch[2*k + ido] = SVMUL(minus_one, cc[ido-1 + k + l1ido]);
-    ch[2*k + ido-1] = cc[k + ido-1];
-  }
-}
-
-REAL2_WRAPPER(radf2_ps, radf2_loop_ps, 0)
-#if PF_ON
-REAL2_WRAPPER(radf2_pf_ps, radf2_loop_ps, 1)
-#endif
-
-
-static ALWAYS_INLINE(void) radb2_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, const float *wa1,
-                                         const int pf) {
-  static const float minus_two=-2;
-  int i, k, l1ido = l1*ido;
-  v4sf a,b,c,d, tr2, ti2;
-  for (k=0; k < l1ido; k += ido) {
-    a = cc[2*k]; b = cc[2*(k+ido) - 1];
-    ch[k] = VADD(a, b);
-    ch[k + l1ido] =VSUB(a, b);
-  }
-  if (ido < 2) return;
-  if (ido != 2) {
-    for (k = 0; k < l1ido; k += ido) {
-      for (i = 2; i < ido; i += 2) {
-        PF_PREFETCH(pf, ch + i - 1 + k, 1);
-        PF_PREFETCH(pf, ch + i - 1 + k + l1ido, 1);
-        a = cc[i-1 + 2*k]; b = cc[2*(k + ido) - i - 1];
-        c = cc[i+0 + 2*k]; d = cc[2*(k + ido) - i + 0];
-        ch[i-1 + k] = VADD(a, b);
-        tr2 = VSUB(a, b);
-        ch[i+0 + k] = VSUB(c, d);
-        ti2 = VADD(c, d);
-        VCPLXMUL(tr2, ti2, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
-        ch[i-1 + k + l1ido] = tr2;
-        ch[i+0 + k + l1ido] = ti2;
+    if (ido < 2) return;
+    if (ido != 2) {
+      for (int k = 0; k < l1ido; k += ido) {
+        for (int i = 2; i < ido; i += 2) {
+          PF_PREFETCH(pf, ch + i - 1 + 2*k, 1);
+          PF_PREFETCH(pf, ch + 2*(k+ido) - i - 1, -1);
+          Vec tr2 = cc[i - 1 + k + l1ido], ti2 = cc[i + k + l1ido];
+          const Vec br = cc[i - 1 + k], bi = cc[i + k];
+          VCPLXMULCONJ(tr2, ti2, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
+          ch[i + 2*k] = VADD(bi, ti2);
+          ch[2*(k+ido) - i] = VSUB(ti2, bi);
+          ch[i - 1 + 2*k] = VADD(br, tr2);
+          ch[2*(k+ido) - i - 1] = VSUB(br, tr2);
+        }
       }
+      if (ido % 2 == 1) return;
     }
-    if (ido % 2 == 1) return;
+    for (int k = 0; k < l1ido; k += ido) {
+      ch[2*k + ido] = SVMUL(minus_one, cc[ido-1 + k + l1ido]);
+      ch[2*k + ido-1] = cc[k + ido-1];
+    }
   }
-  for (k = 0; k < l1ido; k += ido) {
-    a = cc[2*k + ido-1]; b = cc[2*k + ido];
-    ch[k + ido-1] = VADD(a,a);
-    ch[k + ido-1 + l1ido] = SVMUL(minus_two, b);
-  }
-}
 
-REAL2_WRAPPER(radb2_ps, radb2_loop_ps, 0)
+  static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const int pf) {
+    static const Scalar minus_two = -2;
+    const int l1ido = l1*ido;
+    for (int k = 0; k < l1ido; k += ido) {
+      const Vec a = cc[2*k], b = cc[2*(k+ido) - 1];
+      ch[k] = VADD(a, b);
+      ch[k + l1ido] = VSUB(a, b);
+    }
+    if (ido < 2) return;
+    if (ido != 2) {
+      for (int k = 0; k < l1ido; k += ido) {
+        for (int i = 2; i < ido; i += 2) {
+          PF_PREFETCH(pf, ch + i - 1 + k, 1);
+          PF_PREFETCH(pf, ch + i - 1 + k + l1ido, 1);
+          const Vec a = cc[i-1 + 2*k], b = cc[2*(k + ido) - i - 1];
+          const Vec c = cc[i+0 + 2*k], d = cc[2*(k + ido) - i + 0];
+          ch[i-1 + k] = VADD(a, b);
+          Vec tr2 = VSUB(a, b);
+          ch[i+0 + k] = VSUB(c, d);
+          Vec ti2 = VADD(c, d);
+          VCPLXMUL(tr2, ti2, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
+          ch[i-1 + k + l1ido] = tr2;
+          ch[i+0 + k + l1ido] = ti2;
+        }
+      }
+      if (ido % 2 == 1) return;
+    }
+    for (int k = 0; k < l1ido; k += ido) {
+      const Vec a = cc[2*k + ido-1], b = cc[2*k + ido];
+      ch[k + ido-1] = VADD(a, a);
+      ch[k + ido-1 + l1ido] = SVMUL(minus_two, b);
+    }
+  }
+
+  template <int F>
+  static NEVER_INLINE(void) radf2(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar *wa1) {
+    bodyf(ido, l1, cc, ch, wa1, F);
+  }
+  template <int F>
+  static NEVER_INLINE(void) radb2(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar *wa1) {
+    bodyb(ido, l1, cc, ch, wa1, F);
+  }
+
+  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the backend
+     prefetches, else <0> */
+  static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec * RESTRICT cc,
+                                   Vec * RESTRICT ch, const Scalar *wa1) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) radf2<PF_ALL>(ido, l1, cc, ch, wa1);
+      else radf2<0>(ido, l1, cc, ch, wa1);
+    } else {
+      radf2<0>(ido, l1, cc, ch, wa1);
+    }
+  }
+  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec * RESTRICT cc,
+                                   Vec * RESTRICT ch, const Scalar *wa1) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) radb2<PF_ALL>(ido, l1, cc, ch, wa1);
+      else radb2<0>(ido, l1, cc, ch, wa1);
+    } else {
+      radb2<0>(ido, l1, cc, ch, wa1);
+    }
+  }
+};
+/* instantiated where the functions they replace stood, as the kernels of
+   Cplx3 (pffft_priv_impl.hpp) */
+template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<0>;
 #if PF_ON
-REAL2_WRAPPER(radb2_pf_ps, radb2_loop_ps, 1)
+template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<PF_ALL>;
 #endif
+template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<0>;
+#if PF_ON
+template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<PF_ALL>;
+#endif
+} /* namespace */
+} /* extern "C++" */
 
 /* the real radix-3 forward butterfly of radf3_rows_ps and of the ido == 3
    path of radf3_loop_ps for one pair (i-1, i), after its twiddle
@@ -2544,7 +2589,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
       PF_CALL(pf, radf3, (ido, l1, in, out, &wa[0], &wa[ix2]));
     } break;
     case 2:
-      PF_CALL(pf, radf2, (ido, l1, in, out, &wa[0]));
+      Real2<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0]);
       break;
     default:
       assert(0);
@@ -2581,7 +2626,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
       PF_CALL(pf, radb3, (ido, l1, in, out, &wa[0], &wa[ix2]));
     } break;
     case 2:
-      PF_CALL(pf, radb2, (ido, l1, in, out, &wa[0]));
+      Real2<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0]);
       break;
     default:
       assert(0);
