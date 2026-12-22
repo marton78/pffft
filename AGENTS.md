@@ -132,8 +132,8 @@ left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out, and
 `PFFFT_DISABLE_WIDE`, which leaves out the 256-bit kernels of single precision
 on x86-64 (AVX2 and FMA). Those kernels are generic code in
 `src/pffft_priv_impl.h` (`PF_WIDE`); the x86 intrinsics they use are
-primitives of the backend, `src/simd/pf_sse1_float.h` (`PF_V8SF`, `YADD`,
-`YLOAD`, ...), which another backend can provide too. Which arrays run them
+operations of the backend, `src/simd/pf_sse1_float.h` (`PF_V8SF`,
+`SseF32x4::Wide`), which another backend can provide too. Which arrays run them
 is tuning too (`wide_rows_*` for the row kernels, `wide_ri_min_complex` and
 `wide_ri*_max_complex` for the [re | im] kernels of the last complex pass).
 One more macro of `src/pffft_priv_impl.h` is for experiments, not an option:
@@ -520,6 +520,9 @@ void pffft_transform(...);
 - Code is platform-independent via SIMD abstraction macros
 - Use `V4SF`, `V2DF` or similar vector types from SIMD headers
 - Never write intrinsics directly in main code - use macros
+- The macros name the operations of the backend's struct
+  (`src/simd/pf_ops.h` says what it has); some backends still define the
+  macros themselves
 - SIMD size is retrieved via `pffft_simd_size()` (returns 4 or 1)
 - Always align buffers to the SIMD vector size: 16 bytes for float, 32 for double on x86
 
