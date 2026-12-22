@@ -428,19 +428,13 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    complex ones also make fsign a constant. One macro per parameter list
    (REALn and CPLXn: n - 1 twiddle arrays); the wrapper's name is written
    out in full where the macro is used. Complex radix 2 to 5 and real
-   radix 2 and 3 are templates of the layout instead (Cplx2 to Cplx5,
-   Real2, Real3). */
+   radix 2, 3 and 5 are templates of the layout instead (Cplx2 to Cplx5,
+   Real2, Real3, Real5). */
 #define REAL4_WRAPPER(name, loop, flags)                                      \
   static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
                                  const float * RESTRICT wa1, const float * RESTRICT wa2, \
                                  const float * RESTRICT wa3) {               \
     loop(ido, l1, cc, ch, wa1, wa2, wa3, flags);                              \
-  }
-#define REAL5_WRAPPER(name, loop, flags)                                      \
-  static NEVER_INLINE(void) name(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch, \
-                                 const float *wa1, const float *wa2,         \
-                                 const float *wa3, const float *wa4) {       \
-    loop(ido, l1, cc, ch, wa1, wa2, wa3, wa4, flags);                         \
   }
 /* radix 8 and 6, real backward: only ido == 1, no twiddles */
 #define REAL_IDO1_WRAPPER(name, loop, flags)                                  \
@@ -2188,324 +2182,330 @@ REAL4_WRAPPER(radb4_pfrw_ps, radb4_loop_ps, PF_ALL | PF_ROWS)
 #  endif
 #endif
 
-/* the i-loop of radf5_loop_ps over all k; with even (ido even), each k
-   ends with its Nyquist terms, while its blocks are still in cache.
-   even is a constant, as pf is, so the odd-ido loop compiles as if
-   the tail were not there. */
-static ALWAYS_INLINE(void) radf5_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                       const float *wa1, const float *wa2,
-                                       const float *wa3, const float *wa4,
-                                       const int pf, const int even)
+extern "C++" {
+namespace {
+/*
+  The real radix-5 passes, forward and backward, a template of the layout
+  L, as Real3: bodyf and bodyb with their i-loops rowsf and rowsb, the
+  kernels radf5<F> and radb5<F> that a pass calls, and callf() and callb(),
+  which pick them.
+*/
+template <class L> struct Real5
 {
-  static const float tr11 = (float)0.30901699437494742410;   /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-  static const float ti11 = (float)0.95105651629515357212;   /* sin(2*pi/5) */
-  static const float tr12 = (float)-0.80901699437494742410;  /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-  static const float ti12 = (float)0.58778525229247312917;   /* sin(4*pi/5) */
-  static const float minus_ti11 = (float)-0.95105651629515357212;
+  using Vec = typename L::Vec;
+  using Scalar = typename L::Scalar;
+  /* the type of the kernels radf5<F> and radb5<F> */
+  using Kernel = void(int ido, int l1, const Vec *cc, Vec *ch, const Scalar *wa1, const Scalar *wa2,
+                      const Scalar *wa3, const Scalar *wa4);
 
-  /* System generated locals */
-  int cc_offset, ch_offset;
-
-  /* Local variables */
-  int i, k, ic;
-  v4sf ci2, di2, ci4, ci5, di3, di4, di5, ci3, cr2, cr3, dr2, dr3, dr4, dr5,
-    cr5, cr4, ti2, ti3, ti5, ti4, tr2, tr3, tr4, tr5;
-  int idp2;
-
+  static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2, const Scalar *wa3,
+                                   const Scalar *wa4, const int pf, const int even) {
+    static const Scalar tr11 = (Scalar)0.30901699437494742410;   /* cos(2*pi/5) = (sqrt(5)-1)/4 */
+    static const Scalar ti11 = (Scalar)0.95105651629515357212;   /* sin(2*pi/5) */
+    static const Scalar tr12 = (Scalar)-0.80901699437494742410;  /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
+    static const Scalar ti12 = (Scalar)0.58778525229247312917;   /* sin(4*pi/5) */
+    static const Scalar minus_ti11 = (Scalar)-0.95105651629515357212;
 
 #define cc_ref(a_1,a_2,a_3) cc[((a_3)*l1 + (a_2))*ido + a_1]
 #define ch_ref(a_1,a_2,a_3) ch[((a_3)*5 + (a_2))*ido + a_1]
 
-  /* Parameter adjustments */
-  ch_offset = 1 + ido * 6;
-  ch -= ch_offset;
-  cc_offset = 1 + ido * (1 + l1);
-  cc -= cc_offset;
+    /* cc_ref and ch_ref count from 1 */
+    const int ch_offset = 1 + ido * 6;
+    ch -= ch_offset;
+    const int cc_offset = 1 + ido * (1 + l1);
+    cc -= cc_offset;
 
-  idp2 = ido + 2;
-  for (k = 1; k <= l1; ++k) {
-    for (i = 3; i <= ido; i += 2) {
-      ic = idp2 - i;
-      PF_PREFETCH(pf, &ch_ref(i - 1, 1, k), 1);
-      PF_PREFETCH(pf, &ch_ref(i - 1, 3, k), 1);
-      PF_PREFETCH(pf, &ch_ref(i - 1, 5, k), 1);
-      PF_PREFETCH(pf, &ch_ref(ic - 1, 2, k), -1);
-      PF_PREFETCH(pf, &ch_ref(ic - 1, 4, k), -1);
-      dr2 = LD_PS1(wa1[i-3]); di2 = LD_PS1(wa1[i-2]);
-      dr3 = LD_PS1(wa2[i-3]); di3 = LD_PS1(wa2[i-2]);
-      dr4 = LD_PS1(wa3[i-3]); di4 = LD_PS1(wa3[i-2]);
-      dr5 = LD_PS1(wa4[i-3]); di5 = LD_PS1(wa4[i-2]);
-      VCPLXMULCONJ(dr2, di2, cc_ref(i-1, k, 2), cc_ref(i, k, 2));
-      VCPLXMULCONJ(dr3, di3, cc_ref(i-1, k, 3), cc_ref(i, k, 3));
-      VCPLXMULCONJ(dr4, di4, cc_ref(i-1, k, 4), cc_ref(i, k, 4));
-      VCPLXMULCONJ(dr5, di5, cc_ref(i-1, k, 5), cc_ref(i, k, 5));
-      cr2 = VADD(dr2, dr5);
-      ci5 = VSUB(dr5, dr2);
-      cr5 = VSUB(di2, di5);
-      ci2 = VADD(di2, di5);
-      cr3 = VADD(dr3, dr4);
-      ci4 = VSUB(dr4, dr3);
-      cr4 = VSUB(di3, di4);
-      ci3 = VADD(di3, di4);
-      ch_ref(i - 1, 1, k) = VADD(cc_ref(i - 1, k, 1), VADD(cr2, cr3));
-      ch_ref(i, 1, k) = VSUB(cc_ref(i, k, 1), VADD(ci2, ci3));
-      tr2 = VADD(cc_ref(i - 1, k, 1), SVMADD(tr11, cr2, SVMUL(tr12, cr3)));
-      ti2 = VSUB(cc_ref(i, k, 1), SVMADD(tr11, ci2, SVMUL(tr12, ci3)));
-      tr3 = VADD(cc_ref(i - 1, k, 1), SVMADD(tr12, cr2, SVMUL(tr11, cr3)));
-      ti3 = VSUB(cc_ref(i, k, 1), SVMADD(tr12, ci2, SVMUL(tr11, ci3)));
-      tr5 = SVMADD(ti11, cr5, SVMUL(ti12, cr4));
-      ti5 = SVMADD(ti11, ci5, SVMUL(ti12, ci4));
-      tr4 = SVMSUB(ti11, cr4, SVMUL(ti12, cr5));
-      ti4 = SVMSUB(ti11, ci4, SVMUL(ti12, ci5));
-      ch_ref(i - 1, 3, k) = VSUB(tr2, tr5);
-      ch_ref(ic - 1, 2, k) = VADD(tr2, tr5);
-      ch_ref(i, 3, k) = VADD(ti2, ti5);
-      ch_ref(ic, 2, k) = VSUB(ti5, ti2);
-      ch_ref(i - 1, 5, k) = VSUB(tr3, tr4);
-      ch_ref(ic - 1, 4, k) = VADD(tr3, tr4);
-      ch_ref(i, 5, k) = VADD(ti3, ti4);
-      ch_ref(ic, 4, k) = VSUB(ti4, ti3);
+    const int idp2 = ido + 2;
+    int i; /* as in Real3::rowsf */
+    for (int k = 1; k <= l1; ++k) {
+      for (i = 3; i <= ido; i += 2) {
+        const int ic = idp2 - i;
+        PF_PREFETCH(pf, &ch_ref(i - 1, 1, k), 1);
+        PF_PREFETCH(pf, &ch_ref(i - 1, 3, k), 1);
+        PF_PREFETCH(pf, &ch_ref(i - 1, 5, k), 1);
+        PF_PREFETCH(pf, &ch_ref(ic - 1, 2, k), -1);
+        PF_PREFETCH(pf, &ch_ref(ic - 1, 4, k), -1);
+        Vec dr2 = LD_PS1(wa1[i-3]), di2 = LD_PS1(wa1[i-2]);
+        Vec dr3 = LD_PS1(wa2[i-3]), di3 = LD_PS1(wa2[i-2]);
+        Vec dr4 = LD_PS1(wa3[i-3]), di4 = LD_PS1(wa3[i-2]);
+        Vec dr5 = LD_PS1(wa4[i-3]), di5 = LD_PS1(wa4[i-2]);
+        VCPLXMULCONJ(dr2, di2, cc_ref(i-1, k, 2), cc_ref(i, k, 2));
+        VCPLXMULCONJ(dr3, di3, cc_ref(i-1, k, 3), cc_ref(i, k, 3));
+        VCPLXMULCONJ(dr4, di4, cc_ref(i-1, k, 4), cc_ref(i, k, 4));
+        VCPLXMULCONJ(dr5, di5, cc_ref(i-1, k, 5), cc_ref(i, k, 5));
+        const Vec cr2 = VADD(dr2, dr5);
+        const Vec ci5 = VSUB(dr5, dr2);
+        const Vec cr5 = VSUB(di2, di5);
+        const Vec ci2 = VADD(di2, di5);
+        const Vec cr3 = VADD(dr3, dr4);
+        const Vec ci4 = VSUB(dr4, dr3);
+        const Vec cr4 = VSUB(di3, di4);
+        const Vec ci3 = VADD(di3, di4);
+        ch_ref(i - 1, 1, k) = VADD(cc_ref(i - 1, k, 1), VADD(cr2, cr3));
+        ch_ref(i, 1, k) = VSUB(cc_ref(i, k, 1), VADD(ci2, ci3));
+        const Vec tr2 = VADD(cc_ref(i - 1, k, 1), SVMADD(tr11, cr2, SVMUL(tr12, cr3)));
+        const Vec ti2 = VSUB(cc_ref(i, k, 1), SVMADD(tr11, ci2, SVMUL(tr12, ci3)));
+        const Vec tr3 = VADD(cc_ref(i - 1, k, 1), SVMADD(tr12, cr2, SVMUL(tr11, cr3)));
+        const Vec ti3 = VSUB(cc_ref(i, k, 1), SVMADD(tr12, ci2, SVMUL(tr11, ci3)));
+        const Vec tr5 = SVMADD(ti11, cr5, SVMUL(ti12, cr4));
+        const Vec ti5 = SVMADD(ti11, ci5, SVMUL(ti12, ci4));
+        const Vec tr4 = SVMSUB(ti11, cr4, SVMUL(ti12, cr5));
+        const Vec ti4 = SVMSUB(ti11, ci4, SVMUL(ti12, ci5));
+        ch_ref(i - 1, 3, k) = VSUB(tr2, tr5);
+        ch_ref(ic - 1, 2, k) = VADD(tr2, tr5);
+        ch_ref(i, 3, k) = VADD(ti2, ti5);
+        ch_ref(ic, 2, k) = VSUB(ti5, ti2);
+        ch_ref(i - 1, 5, k) = VSUB(tr3, tr4);
+        ch_ref(ic - 1, 4, k) = VADD(tr3, tr4);
+        ch_ref(i, 5, k) = VADD(ti3, ti4);
+        ch_ref(ic, 4, k) = VSUB(ti4, ti3);
+      }
+      if (even) {
+        /* the Nyquist terms x_j (see Real3): with
+           W = exp(-i*pi/5), X0 = sum_j x_j W^j and X1 = sum_j x_j W^(3j) are
+             Re X0 = x0 - cos(pi/5) (x4 - x1) + cos(2*pi/5) (x2 - x3),
+             Im X0 = -sin(pi/5) (x1 + x4) - sin(2*pi/5) (x2 + x3),
+             Re X1 = x0 + cos(2*pi/5) (x4 - x1) - cos(pi/5) (x2 - x3),
+             Im X1 = sin(pi/5) (x2 + x3) - sin(2*pi/5) (x1 + x4),
+           and X2 = x0 - x1 + x2 - x3 + x4. cos(pi/5) = -tr12, sin(pi/5) = ti12. */
+        const Vec x0 = cc_ref(ido, k, 1);
+        const Vec a = VSUB(cc_ref(ido, k, 5), cc_ref(ido, k, 2));   /* x4 - x1 */
+        const Vec b = VSUB(cc_ref(ido, k, 3), cc_ref(ido, k, 4));   /* x2 - x3 */
+        const Vec c = VADD(cc_ref(ido, k, 2), cc_ref(ido, k, 5));   /* x1 + x4 */
+        const Vec d = VADD(cc_ref(ido, k, 3), cc_ref(ido, k, 4));   /* x2 + x3 */
+        ch_ref(ido, 1, k) = VADD(x0, SVMADD(tr12, a, SVMUL(tr11, b)));
+        ch_ref(1, 2, k) = SVMSUB(ti12, c, SVMUL(minus_ti11, d));
+        ch_ref(ido, 3, k) = VADD(x0, SVMADD(tr11, a, SVMUL(tr12, b)));
+        ch_ref(1, 4, k) = SVMSUB(ti11, c, SVMUL(ti12, d));
+        ch_ref(ido, 5, k) = VADD(x0, VADD(a, b));
+      }
     }
-    if (even) {
-      /* the Nyquist terms x_j (see Real3): with
-         W = exp(-i*pi/5), X0 = sum_j x_j W^j and X1 = sum_j x_j W^(3j) are
-           Re X0 = x0 - cos(pi/5) (x4 - x1) + cos(2*pi/5) (x2 - x3),
-           Im X0 = -sin(pi/5) (x1 + x4) - sin(2*pi/5) (x2 + x3),
-           Re X1 = x0 + cos(2*pi/5) (x4 - x1) - cos(pi/5) (x2 - x3),
-           Im X1 = sin(pi/5) (x2 + x3) - sin(2*pi/5) (x1 + x4),
-         and X2 = x0 - x1 + x2 - x3 + x4. cos(pi/5) = -tr12, sin(pi/5) = ti12. */
-      v4sf x0 = cc_ref(ido, k, 1);
-      v4sf a = VSUB(cc_ref(ido, k, 5), cc_ref(ido, k, 2));   /* x4 - x1 */
-      v4sf b = VSUB(cc_ref(ido, k, 3), cc_ref(ido, k, 4));   /* x2 - x3 */
-      v4sf c = VADD(cc_ref(ido, k, 2), cc_ref(ido, k, 5));   /* x1 + x4 */
-      v4sf d = VADD(cc_ref(ido, k, 3), cc_ref(ido, k, 4));   /* x2 + x3 */
-      ch_ref(ido, 1, k) = VADD(x0, SVMADD(tr12, a, SVMUL(tr11, b)));
-      ch_ref(1, 2, k) = SVMSUB(ti12, c, SVMUL(minus_ti11, d));
-      ch_ref(ido, 3, k) = VADD(x0, SVMADD(tr11, a, SVMUL(tr12, b)));
-      ch_ref(1, 4, k) = SVMSUB(ti11, c, SVMUL(ti12, d));
-      ch_ref(ido, 5, k) = VADD(x0, VADD(a, b));
-    }
-  }
 #undef cc_ref
 #undef ch_ref
-}
+  }
 
-static ALWAYS_INLINE(void) radf5_loop_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                     const float *wa1, const float *wa2, const float *wa3, const float *wa4,
-                     const int pf)
-{
-  static const float tr11 = (float)0.30901699437494742410;   /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-  static const float ti11 = (float)0.95105651629515357212;   /* sin(2*pi/5) */
-  static const float tr12 = (float)-0.80901699437494742410;  /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-  static const float ti12 = (float)0.58778525229247312917;   /* sin(4*pi/5) */
-
-  /* System generated locals */
-  int cc_offset, ch_offset;
-
-  /* Local variables */
-  int k;
-  v4sf ci4, ci5, cr2, cr3;
-
+  static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2, const Scalar *wa3,
+                                   const Scalar *wa4, const int pf) {
+    static const Scalar tr11 = (Scalar)0.30901699437494742410;   /* cos(2*pi/5) = (sqrt(5)-1)/4 */
+    static const Scalar ti11 = (Scalar)0.95105651629515357212;   /* sin(2*pi/5) */
+    static const Scalar tr12 = (Scalar)-0.80901699437494742410;  /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
+    static const Scalar ti12 = (Scalar)0.58778525229247312917;   /* sin(4*pi/5) */
 
 #define cc_ref(a_1,a_2,a_3) cc[((a_3)*l1 + (a_2))*ido + a_1]
 #define ch_ref(a_1,a_2,a_3) ch[((a_3)*5 + (a_2))*ido + a_1]
 
-  /* Parameter adjustments */
-  ch_offset = 1 + ido * 6;
-  ch -= ch_offset;
-  cc_offset = 1 + ido * (1 + l1);
-  cc -= cc_offset;
+    /* cc_ref and ch_ref count from 1 */
+    const int ch_offset = 1 + ido * 6;
+    ch -= ch_offset;
+    const int cc_offset = 1 + ido * (1 + l1);
+    cc -= cc_offset;
 
-  /* Function Body */
-  for (k = 1; k <= l1; ++k) {
-    cr2 = VADD(cc_ref(1, k, 5), cc_ref(1, k, 2));
-    ci5 = VSUB(cc_ref(1, k, 5), cc_ref(1, k, 2));
-    cr3 = VADD(cc_ref(1, k, 4), cc_ref(1, k, 3));
-    ci4 = VSUB(cc_ref(1, k, 4), cc_ref(1, k, 3));
-    ch_ref(1, 1, k) = VADD(cc_ref(1, k, 1), VADD(cr2, cr3));
-    ch_ref(ido, 2, k) = VADD(cc_ref(1, k, 1), SVMADD(tr11, cr2, SVMUL(tr12, cr3)));
-    ch_ref(1, 3, k) = SVMADD(ti11, ci5, SVMUL(ti12, ci4));
-    ch_ref(ido, 4, k) = VADD(cc_ref(1, k, 1), SVMADD(tr12, cr2, SVMUL(tr11, cr3)));
-    ch_ref(1, 5, k) = SVMSUB(ti11, ci4, SVMUL(ti12, ci5));
-    /* printf("pffft: radf5, k=%d ch_ref=%f, ci4=%f\n", k, ch_ref(1, 5, k), ci4); */
-  }
-  if (ido == 1) {
-    return;
-  }
-  if (ido & 1) {
-    radf5_rows_ps(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 0);
-  } else {
-    radf5_rows_ps(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 1);
-  }
+    int k; /* as i in Real3::rowsf */
+    for (k = 1; k <= l1; ++k) {
+      const Vec cr2 = VADD(cc_ref(1, k, 5), cc_ref(1, k, 2));
+      const Vec ci5 = VSUB(cc_ref(1, k, 5), cc_ref(1, k, 2));
+      const Vec cr3 = VADD(cc_ref(1, k, 4), cc_ref(1, k, 3));
+      const Vec ci4 = VSUB(cc_ref(1, k, 4), cc_ref(1, k, 3));
+      ch_ref(1, 1, k) = VADD(cc_ref(1, k, 1), VADD(cr2, cr3));
+      ch_ref(ido, 2, k) = VADD(cc_ref(1, k, 1), SVMADD(tr11, cr2, SVMUL(tr12, cr3)));
+      ch_ref(1, 3, k) = SVMADD(ti11, ci5, SVMUL(ti12, ci4));
+      ch_ref(ido, 4, k) = VADD(cc_ref(1, k, 1), SVMADD(tr12, cr2, SVMUL(tr11, cr3)));
+      ch_ref(1, 5, k) = SVMSUB(ti11, ci4, SVMUL(ti12, ci5));
+    }
+    if (ido == 1) return;
+    if (ido & 1) {
+      rowsf(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 0);
+    } else {
+      rowsf(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 1);
+    }
 #undef cc_ref
 #undef ch_ref
-}
+  }
 
-REAL5_WRAPPER(radf5_ps, radf5_loop_ps, 0)
-#if PF_ON
-REAL5_WRAPPER(radf5_pf_ps, radf5_loop_ps, 1)
-#endif
-
-/* the i-loop of radb5_loop_ps over all k; with even (ido even), each k
-   ends with its Nyquist terms, while its blocks are still in cache.
-   even is a constant, as pf is, so the odd-ido loop compiles as if
-   the tail were not there. */
-static ALWAYS_INLINE(void) radb5_rows_ps(int ido, int l1, const v4sf * RESTRICT cc, v4sf * RESTRICT ch,
-                                       const float *wa1, const float *wa2,
-                                       const float *wa3, const float *wa4,
-                                       const int pf, const int even)
-{
-  static const float tr11 = (float)0.30901699437494742410;   /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-  static const float ti11 = (float)0.95105651629515357212;   /* sin(2*pi/5) */
-  static const float tr12 = (float)-0.80901699437494742410;  /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-  static const float ti12 = (float)0.58778525229247312917;   /* sin(4*pi/5) */
-  static const float minus_ti11 = (float)-0.95105651629515357212;
-
-  int cc_offset, ch_offset;
-
-  /* Local variables */
-  int i, k, ic;
-  v4sf ci2, ci3, ci4, ci5, di3, di4, di5, di2, cr2, cr3, cr5, cr4, ti2, ti3,
-    ti4, ti5, dr3, dr4, dr5, dr2, tr2, tr3, tr4, tr5;
-  int idp2;
+  static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2, const Scalar *wa3,
+                                   const Scalar *wa4, const int pf, const int even) {
+    static const Scalar tr11 = (Scalar)0.30901699437494742410;   /* cos(2*pi/5) = (sqrt(5)-1)/4 */
+    static const Scalar ti11 = (Scalar)0.95105651629515357212;   /* sin(2*pi/5) */
+    static const Scalar tr12 = (Scalar)-0.80901699437494742410;  /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
+    static const Scalar ti12 = (Scalar)0.58778525229247312917;   /* sin(4*pi/5) */
+    static const Scalar minus_ti11 = (Scalar)-0.95105651629515357212;
 
 #define cc_ref(a_1,a_2,a_3) cc[((a_3)*5 + (a_2))*ido + a_1]
 #define ch_ref(a_1,a_2,a_3) ch[((a_3)*l1 + (a_2))*ido + a_1]
 
-  /* Parameter adjustments */
-  ch_offset = 1 + ido * (1 + l1);
-  ch -= ch_offset;
-  cc_offset = 1 + ido * 6;
-  cc -= cc_offset;
+    /* cc_ref and ch_ref count from 1 */
+    const int ch_offset = 1 + ido * (1 + l1);
+    ch -= ch_offset;
+    const int cc_offset = 1 + ido * 6;
+    cc -= cc_offset;
 
-  idp2 = ido + 2;
-  for (k = 1; k <= l1; ++k) {
-    for (i = 3; i <= ido; i += 2) {
-      ic = idp2 - i;
-      PF_PREFETCH(pf, &ch_ref(i - 1, k, 1), 1);
-      PF_PREFETCH(pf, &ch_ref(i - 1, k, 2), 1);
-      PF_PREFETCH(pf, &ch_ref(i - 1, k, 3), 1);
-      PF_PREFETCH(pf, &ch_ref(i - 1, k, 4), 1);
-      PF_PREFETCH(pf, &ch_ref(i - 1, k, 5), 1);
-      ti5 = VADD(cc_ref(i  , 3, k), cc_ref(ic  , 2, k));
-      ti2 = VSUB(cc_ref(i  , 3, k), cc_ref(ic  , 2, k));
-      ti4 = VADD(cc_ref(i  , 5, k), cc_ref(ic  , 4, k));
-      ti3 = VSUB(cc_ref(i  , 5, k), cc_ref(ic  , 4, k));
-      tr5 = VSUB(cc_ref(i-1, 3, k), cc_ref(ic-1, 2, k));
-      tr2 = VADD(cc_ref(i-1, 3, k), cc_ref(ic-1, 2, k));
-      tr4 = VSUB(cc_ref(i-1, 5, k), cc_ref(ic-1, 4, k));
-      tr3 = VADD(cc_ref(i-1, 5, k), cc_ref(ic-1, 4, k));
-      ch_ref(i - 1, k, 1) = VADD(cc_ref(i-1, 1, k), VADD(tr2, tr3));
-      ch_ref(i, k, 1) = VADD(cc_ref(i, 1, k), VADD(ti2, ti3));
-      cr2 = VADD(cc_ref(i-1, 1, k), SVMADD(tr11, tr2, SVMUL(tr12, tr3)));
-      ci2 = VADD(cc_ref(i  , 1, k), SVMADD(tr11, ti2, SVMUL(tr12, ti3)));
-      cr3 = VADD(cc_ref(i-1, 1, k), SVMADD(tr12, tr2, SVMUL(tr11, tr3)));
-      ci3 = VADD(cc_ref(i  , 1, k), SVMADD(tr12, ti2, SVMUL(tr11, ti3)));
-      cr5 = SVMADD(ti11, tr5, SVMUL(ti12, tr4));
-      ci5 = SVMADD(ti11, ti5, SVMUL(ti12, ti4));
-      cr4 = SVMSUB(ti11, tr4, SVMUL(ti12, tr5));
-      ci4 = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));
-      dr3 = VSUB(cr3, ci4);
-      dr4 = VADD(cr3, ci4);
-      di3 = VADD(ci3, cr4);
-      di4 = VSUB(ci3, cr4);
-      dr5 = VADD(cr2, ci5);
-      dr2 = VSUB(cr2, ci5);
-      di5 = VSUB(ci2, cr5);
-      di2 = VADD(ci2, cr5);
-      VCPLXMUL(dr2, di2, LD_PS1(wa1[i-3]), LD_PS1(wa1[i-2]));
-      VCPLXMUL(dr3, di3, LD_PS1(wa2[i-3]), LD_PS1(wa2[i-2]));
-      VCPLXMUL(dr4, di4, LD_PS1(wa3[i-3]), LD_PS1(wa3[i-2]));
-      VCPLXMUL(dr5, di5, LD_PS1(wa4[i-3]), LD_PS1(wa4[i-2]));
+    const int idp2 = ido + 2;
+    int i; /* as in Real3::rowsf */
+    for (int k = 1; k <= l1; ++k) {
+      for (i = 3; i <= ido; i += 2) {
+        const int ic = idp2 - i;
+        PF_PREFETCH(pf, &ch_ref(i - 1, k, 1), 1);
+        PF_PREFETCH(pf, &ch_ref(i - 1, k, 2), 1);
+        PF_PREFETCH(pf, &ch_ref(i - 1, k, 3), 1);
+        PF_PREFETCH(pf, &ch_ref(i - 1, k, 4), 1);
+        PF_PREFETCH(pf, &ch_ref(i - 1, k, 5), 1);
+        const Vec ti5 = VADD(cc_ref(i  , 3, k), cc_ref(ic  , 2, k));
+        const Vec ti2 = VSUB(cc_ref(i  , 3, k), cc_ref(ic  , 2, k));
+        const Vec ti4 = VADD(cc_ref(i  , 5, k), cc_ref(ic  , 4, k));
+        const Vec ti3 = VSUB(cc_ref(i  , 5, k), cc_ref(ic  , 4, k));
+        const Vec tr5 = VSUB(cc_ref(i-1, 3, k), cc_ref(ic-1, 2, k));
+        const Vec tr2 = VADD(cc_ref(i-1, 3, k), cc_ref(ic-1, 2, k));
+        const Vec tr4 = VSUB(cc_ref(i-1, 5, k), cc_ref(ic-1, 4, k));
+        const Vec tr3 = VADD(cc_ref(i-1, 5, k), cc_ref(ic-1, 4, k));
+        ch_ref(i - 1, k, 1) = VADD(cc_ref(i-1, 1, k), VADD(tr2, tr3));
+        ch_ref(i, k, 1) = VADD(cc_ref(i, 1, k), VADD(ti2, ti3));
+        const Vec cr2 = VADD(cc_ref(i-1, 1, k), SVMADD(tr11, tr2, SVMUL(tr12, tr3)));
+        const Vec ci2 = VADD(cc_ref(i  , 1, k), SVMADD(tr11, ti2, SVMUL(tr12, ti3)));
+        const Vec cr3 = VADD(cc_ref(i-1, 1, k), SVMADD(tr12, tr2, SVMUL(tr11, tr3)));
+        const Vec ci3 = VADD(cc_ref(i  , 1, k), SVMADD(tr12, ti2, SVMUL(tr11, ti3)));
+        const Vec cr5 = SVMADD(ti11, tr5, SVMUL(ti12, tr4));
+        const Vec ci5 = SVMADD(ti11, ti5, SVMUL(ti12, ti4));
+        const Vec cr4 = SVMSUB(ti11, tr4, SVMUL(ti12, tr5));
+        const Vec ci4 = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));
+        Vec dr3 = VSUB(cr3, ci4);
+        Vec dr4 = VADD(cr3, ci4);
+        Vec di3 = VADD(ci3, cr4);
+        Vec di4 = VSUB(ci3, cr4);
+        Vec dr5 = VADD(cr2, ci5);
+        Vec dr2 = VSUB(cr2, ci5);
+        Vec di5 = VSUB(ci2, cr5);
+        Vec di2 = VADD(ci2, cr5);
+        VCPLXMUL(dr2, di2, LD_PS1(wa1[i-3]), LD_PS1(wa1[i-2]));
+        VCPLXMUL(dr3, di3, LD_PS1(wa2[i-3]), LD_PS1(wa2[i-2]));
+        VCPLXMUL(dr4, di4, LD_PS1(wa3[i-3]), LD_PS1(wa3[i-2]));
+        VCPLXMUL(dr5, di5, LD_PS1(wa4[i-3]), LD_PS1(wa4[i-2]));
 
-      ch_ref(i-1, k, 2) = dr2; ch_ref(i, k, 2) = di2;
-      ch_ref(i-1, k, 3) = dr3; ch_ref(i, k, 3) = di3;
-      ch_ref(i-1, k, 4) = dr4; ch_ref(i, k, 4) = di4;
-      ch_ref(i-1, k, 5) = dr5; ch_ref(i, k, 5) = di5;
+        ch_ref(i-1, k, 2) = dr2; ch_ref(i, k, 2) = di2;
+        ch_ref(i-1, k, 3) = dr3; ch_ref(i, k, 3) = di3;
+        ch_ref(i-1, k, 4) = dr4; ch_ref(i, k, 4) = di4;
+        ch_ref(i-1, k, 5) = dr5; ch_ref(i, k, 5) = di5;
+      }
+      if (even) {
+        /* the Nyquist terms, from X0, X1 and X2 (see Real3):
+             x0 = 2 Re X0 + 2 Re X1 + X2,
+             x1, x4 = -+(X2 - 2 cos(pi/5) Re X0 + 2 cos(2*pi/5) Re X1)
+                      - 2 sin(pi/5) Im X0 - 2 sin(2*pi/5) Im X1,
+             x2, x3 = +-(X2 + 2 cos(2*pi/5) Re X0 - 2 cos(pi/5) Re X1)
+                      - 2 sin(2*pi/5) Im X0 + 2 sin(pi/5) Im X1 */
+        const Vec q  = cc_ref(ido, 5, k);
+        const Vec r0 = VADD(cc_ref(ido, 1, k), cc_ref(ido, 1, k));
+        const Vec i0 = VADD(cc_ref(1, 2, k), cc_ref(1, 2, k));
+        const Vec r1 = VADD(cc_ref(ido, 3, k), cc_ref(ido, 3, k));
+        const Vec i1 = VADD(cc_ref(1, 4, k), cc_ref(1, 4, k));
+        const Vec p1 = VADD(q, SVMADD(tr12, r0, SVMUL(tr11, r1)));
+        const Vec p2 = VADD(q, SVMADD(tr11, r0, SVMUL(tr12, r1)));
+        const Vec s1 = SVMSUB(ti12, i0, SVMUL(minus_ti11, i1));
+        const Vec s2 = SVMSUB(ti11, i0, SVMUL(ti12, i1));
+        ch_ref(ido, k, 1) = VADD(q, VADD(r0, r1));
+        ch_ref(ido, k, 2) = VSUB(s1, p1);
+        ch_ref(ido, k, 3) = VADD(s2, p2);
+        ch_ref(ido, k, 4) = VSUB(s2, p2);
+        ch_ref(ido, k, 5) = VADD(s1, p1);
+      }
     }
-    if (even) {
-      /* the Nyquist terms, from X0, X1 and X2 (see Real3):
-           x0 = 2 Re X0 + 2 Re X1 + X2,
-           x1, x4 = -+(X2 - 2 cos(pi/5) Re X0 + 2 cos(2*pi/5) Re X1)
-                    - 2 sin(pi/5) Im X0 - 2 sin(2*pi/5) Im X1,
-           x2, x3 = +-(X2 + 2 cos(2*pi/5) Re X0 - 2 cos(pi/5) Re X1)
-                    - 2 sin(2*pi/5) Im X0 + 2 sin(pi/5) Im X1 */
-      v4sf q  = cc_ref(ido, 5, k);
-      v4sf r0 = VADD(cc_ref(ido, 1, k), cc_ref(ido, 1, k));
-      v4sf i0 = VADD(cc_ref(1, 2, k), cc_ref(1, 2, k));
-      v4sf r1 = VADD(cc_ref(ido, 3, k), cc_ref(ido, 3, k));
-      v4sf i1 = VADD(cc_ref(1, 4, k), cc_ref(1, 4, k));
-      v4sf p1 = VADD(q, SVMADD(tr12, r0, SVMUL(tr11, r1)));
-      v4sf p2 = VADD(q, SVMADD(tr11, r0, SVMUL(tr12, r1)));
-      v4sf s1 = SVMSUB(ti12, i0, SVMUL(minus_ti11, i1));
-      v4sf s2 = SVMSUB(ti11, i0, SVMUL(ti12, i1));
-      ch_ref(ido, k, 1) = VADD(q, VADD(r0, r1));
-      ch_ref(ido, k, 2) = VSUB(s1, p1);
-      ch_ref(ido, k, 3) = VADD(s2, p2);
-      ch_ref(ido, k, 4) = VSUB(s2, p2);
-      ch_ref(ido, k, 5) = VADD(s1, p1);
-    }
-  }
 #undef cc_ref
 #undef ch_ref
-}
+  }
 
-static ALWAYS_INLINE(void) radb5_loop_ps(int ido, int l1, const v4sf *RESTRICT cc, v4sf *RESTRICT ch,
-                  const float *wa1, const float *wa2, const float *wa3, const float *wa4,
-                  const int pf)
-{
-  static const float tr11 = (float)0.30901699437494742410;   /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-  static const float ti11 = (float)0.95105651629515357212;   /* sin(2*pi/5) */
-  static const float tr12 = (float)-0.80901699437494742410;  /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-  static const float ti12 = (float)0.58778525229247312917;   /* sin(4*pi/5) */
-
-  int cc_offset, ch_offset;
-
-  /* Local variables */
-  int k;
-  v4sf ci4, ci5, cr2, cr3, ti4, ti5, tr2, tr3;
+  static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                   const Scalar *wa1, const Scalar *wa2, const Scalar *wa3,
+                                   const Scalar *wa4, const int pf) {
+    static const Scalar tr11 = (Scalar)0.30901699437494742410;   /* cos(2*pi/5) = (sqrt(5)-1)/4 */
+    static const Scalar ti11 = (Scalar)0.95105651629515357212;   /* sin(2*pi/5) */
+    static const Scalar tr12 = (Scalar)-0.80901699437494742410;  /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
+    static const Scalar ti12 = (Scalar)0.58778525229247312917;   /* sin(4*pi/5) */
 
 #define cc_ref(a_1,a_2,a_3) cc[((a_3)*5 + (a_2))*ido + a_1]
 #define ch_ref(a_1,a_2,a_3) ch[((a_3)*l1 + (a_2))*ido + a_1]
 
-  /* Parameter adjustments */
-  ch_offset = 1 + ido * (1 + l1);
-  ch -= ch_offset;
-  cc_offset = 1 + ido * 6;
-  cc -= cc_offset;
+    /* cc_ref and ch_ref count from 1 */
+    const int ch_offset = 1 + ido * (1 + l1);
+    ch -= ch_offset;
+    const int cc_offset = 1 + ido * 6;
+    cc -= cc_offset;
 
-  /* Function Body */
-  for (k = 1; k <= l1; ++k) {
-    ti5 = VADD(cc_ref(1, 3, k), cc_ref(1, 3, k));
-    ti4 = VADD(cc_ref(1, 5, k), cc_ref(1, 5, k));
-    tr2 = VADD(cc_ref(ido, 2, k), cc_ref(ido, 2, k));
-    tr3 = VADD(cc_ref(ido, 4, k), cc_ref(ido, 4, k));
-    ch_ref(1, k, 1) = VADD(cc_ref(1, 1, k), VADD(tr2, tr3));
-    cr2 = VADD(cc_ref(1, 1, k), SVMADD(tr11, tr2, SVMUL(tr12, tr3)));
-    cr3 = VADD(cc_ref(1, 1, k), SVMADD(tr12, tr2, SVMUL(tr11, tr3)));
-    ci5 = SVMADD(ti11, ti5, SVMUL(ti12, ti4));
-    ci4 = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));
-    ch_ref(1, k, 2) = VSUB(cr2, ci5);
-    ch_ref(1, k, 3) = VSUB(cr3, ci4);
-    ch_ref(1, k, 4) = VADD(cr3, ci4);
-    ch_ref(1, k, 5) = VADD(cr2, ci5);
-  }
-  if (ido == 1) {
-    return;
-  }
-  if (ido & 1) {
-    radb5_rows_ps(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 0);
-  } else {
-    radb5_rows_ps(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 1);
-  }
+    int k; /* as i in Real3::rowsf */
+    for (k = 1; k <= l1; ++k) {
+      const Vec ti5 = VADD(cc_ref(1, 3, k), cc_ref(1, 3, k));
+      const Vec ti4 = VADD(cc_ref(1, 5, k), cc_ref(1, 5, k));
+      const Vec tr2 = VADD(cc_ref(ido, 2, k), cc_ref(ido, 2, k));
+      const Vec tr3 = VADD(cc_ref(ido, 4, k), cc_ref(ido, 4, k));
+      ch_ref(1, k, 1) = VADD(cc_ref(1, 1, k), VADD(tr2, tr3));
+      const Vec cr2 = VADD(cc_ref(1, 1, k), SVMADD(tr11, tr2, SVMUL(tr12, tr3)));
+      const Vec cr3 = VADD(cc_ref(1, 1, k), SVMADD(tr12, tr2, SVMUL(tr11, tr3)));
+      const Vec ci5 = SVMADD(ti11, ti5, SVMUL(ti12, ti4));
+      const Vec ci4 = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));
+      ch_ref(1, k, 2) = VSUB(cr2, ci5);
+      ch_ref(1, k, 3) = VSUB(cr3, ci4);
+      ch_ref(1, k, 4) = VADD(cr3, ci4);
+      ch_ref(1, k, 5) = VADD(cr2, ci5);
+    }
+    if (ido == 1) return;
+    if (ido & 1) {
+      rowsb(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 0);
+    } else {
+      rowsb(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 1);
+    }
 #undef cc_ref
 #undef ch_ref
-}
+  }
 
-REAL5_WRAPPER(radb5_ps, radb5_loop_ps, 0)
+  template <int F>
+  static NEVER_INLINE(void) radf5(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar *wa1, const Scalar *wa2, const Scalar *wa3,
+                                  const Scalar *wa4) {
+    bodyf(ido, l1, cc, ch, wa1, wa2, wa3, wa4, F);
+  }
+  template <int F>
+  static NEVER_INLINE(void) radb5(int ido, int l1, const Vec * RESTRICT cc, Vec * RESTRICT ch,
+                                  const Scalar *wa1, const Scalar *wa2, const Scalar *wa3,
+                                  const Scalar *wa4) {
+    bodyb(ido, l1, cc, ch, wa1, wa2, wa3, wa4, F);
+  }
+
+  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the backend
+     prefetches, else <0> */
+  static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec * RESTRICT cc,
+                                   Vec * RESTRICT ch, const Scalar *wa1, const Scalar *wa2,
+                                   const Scalar *wa3, const Scalar *wa4) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) radf5<PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+      else radf5<0>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+    } else {
+      radf5<0>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+    }
+  }
+  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec * RESTRICT cc,
+                                   Vec * RESTRICT ch, const Scalar *wa1, const Scalar *wa2,
+                                   const Scalar *wa3, const Scalar *wa4) {
+    if constexpr (L::Backend::prefetch) {
+      if (pf & PF_ALL) radb5<PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+      else radb5<0>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+    } else {
+      radb5<0>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+    }
+  }
+};
+/* instantiated where the functions they replace stood, as the kernels of
+   Cplx3 (pffft_priv_impl.hpp) */
+template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<0>;
 #if PF_ON
-REAL5_WRAPPER(radb5_pf_ps, radb5_loop_ps, 1)
+template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<PF_ALL>;
 #endif
+template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<0>;
+#if PF_ON
+template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<PF_ALL>;
+#endif
+} /* namespace */
+} /* extern "C++" */
 
 /* real radix 8, forward: Real8 (pffft_priv_impl.hpp, whose comment is on
    the backward pass too), instantiated where the function it replaces
@@ -2613,7 +2613,7 @@ static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const v4sf *in
       int ix2 = ido;
       int ix3 = ix2 + ido;
       int ix4 = ix3 + ido;
-      PF_CALL(pf, radf5, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4]));
+      Real5<SimdLayout>::callf(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4]);
     } break;
     case 8:
       assert(ido == 1);
@@ -2650,7 +2650,7 @@ static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const v4sf *in
       int ix2 = ido;
       int ix3 = ix2 + ido;
       int ix4 = ix3 + ido;
-      PF_CALL(pf, radb5, (ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4]));
+      Real5<SimdLayout>::callb(pf, ido, l1, in, out, &wa[0], &wa[ix2], &wa[ix3], &wa[ix4]);
     } break;
     case 8:
       assert(ido == 1);
