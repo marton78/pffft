@@ -119,7 +119,8 @@ UNKNOWN = "?"
 
 # the names after the prefix of the functions that each copy of pffft_priv_impl.h
 # defines with external linkage (its FUNC_* names), and pffft[d]_zconvolve_no_accu;
-# the real_* ones are static, and only older revisions gave them the prefix
+# the real_* and cplx_* ones are static, and only older revisions gave them
+# the prefix
 FUNC_BASES = {
     "new_setup", "new_setup_tuned", "default_tuning", "destroy_setup", "transform", "transform_ordered",
     "transform_internal", "zreorder", "zconvolve_accumulate", "zconvolve", "zconvert_zp", "zconvolve_zp",
@@ -140,7 +141,8 @@ def kernel_base(name: str) -> str:
 
 # static functions, by their base: older revisions gave them the prefix of
 # their copy (pffftd_real_finalize)
-UNPREFIXED = {"real_preprocess_4x4", "real_preprocess", "real_finalize_4x4", "real_finalize"}
+UNPREFIXED = {"real_preprocess_4x4", "real_preprocess", "real_finalize_4x4", "real_finalize", "cplx_preprocess",
+              "cplx_finalize"}
 
 
 def plain_name(f: Fn) -> str:

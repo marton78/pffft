@@ -2202,8 +2202,7 @@ static AS_EXTERNAL NEVER_INLINE(void) zreorder(const pf_setup *setup, const Scal
 }
 
 #if SIMD_SZ == 4
-/* extern "C": see the declarations after the scalar build's functions */
-extern "C" void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+static void cplx_finalize(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
   v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
@@ -2220,7 +2219,7 @@ extern "C" void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v
   }
 }
 
-extern "C" void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+static void cplx_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
   v4sf sr0, dr0, sr1, dr1, si0, di0, si1, di1;
@@ -2462,8 +2461,8 @@ static NEVER_INLINE(void) real_preprocess(int Ncvec, const v4sf *in, v4sf *out, 
 
 /*
   The 8x8 blocks of the complex finalize and preprocess of the eight-lane
-  copy, each shared by its two loops (FUNC_CPLX_FINALIZE and
-  cplx_finalize_reorder, FUNC_CPLX_PREPROCESS and cplx_reorder_preprocess).
+  copy, each shared by its two loops (cplx_finalize and
+  cplx_finalize_reorder, cplx_preprocess and cplx_reorder_preprocess).
   Macros on the caller's named vectors r0..r7 and i0..i7, as the 4x4 blocks
   are: with arrays of vectors (and functions that took them), Clang kept
   the block on the stack, 66 to 100 stack accesses per block.
@@ -2547,8 +2546,7 @@ static NEVER_INLINE(void) real_preprocess(int Ncvec, const v4sf *in, v4sf *out, 
 #define STORE8_(s) out[16*k + 2*s] = r##s; out[16*k + 2*s + 1] = i##s;
 #define LOAD8_(s) r##s = in[16*k + 2*s]; i##s = in[16*k + 2*s + 1];
 
-/* extern "C": see the declarations after the scalar build's functions */
-extern "C" void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+static void cplx_finalize(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
   BLOCK8_VARS_;
   assert(in != out);
@@ -2558,7 +2556,7 @@ extern "C" void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v
   }
 }
 
-extern "C" void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
+static void cplx_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
   BLOCK8_VARS_;
   assert(in != out);
@@ -2572,7 +2570,7 @@ extern "C" void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const
 
 
 /*
-  The ordered transforms: FUNC_ZREORDER fused with the step before it
+  The ordered transforms: zreorder fused with the step before it
   (forward) or after it (backward), which saves a sweep over the data. Each
   4x4 block of the finalize or preprocess step is reordered right away.
 */
@@ -2650,7 +2648,7 @@ static ALWAYS_INLINE(void) cplx_finalize_reorder_loop(int dk, const v4sf *in, v4
   }
 }
 
-/* FUNC_CPLX_FINALIZE, then FUNC_ZREORDER forward. lines (PF_LINES): with
+/* cplx_finalize, then zreorder forward. lines (PF_LINES): with
    16-byte vectors, two blocks per step, so that each of the 4 streams gets
    a whole 64-byte line (4 vectors) at a time rather than half of one */
 static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e,
@@ -2661,7 +2659,7 @@ static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
   else cplx_finalize_reorder_loop(dk, in, out, e, 1);
 }
 
-/* FUNC_ZREORDER backward, then FUNC_CPLX_PREPROCESS */
+/* zreorder backward, then cplx_preprocess */
 static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 4x4 matrix blocks */
   v4sf r0, i0, r1, i1, r2, i2, r3, i3;
@@ -2682,7 +2680,7 @@ static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4s
 
 #else /* SIMD_SZ == 8 */
 
-/* FUNC_CPLX_FINALIZE, then FUNC_ZREORDER forward: element 8k+q + s*Ncvec to
+/* cplx_finalize, then zreorder forward: element 8k+q + s*Ncvec to
    pair k + s*dk (stream s) */
 #define INTERLEAVE8_(s) INTERLEAVE2(r##s, i##s, out[2*(k + s*dk)], out[2*(k + s*dk) + 1]);
 static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e,
@@ -2697,7 +2695,7 @@ static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const v4sf *in, v4sf 
   }
 }
 
-/* FUNC_ZREORDER backward, then FUNC_CPLX_PREPROCESS */
+/* zreorder backward, then cplx_preprocess */
 #define UNINTERLEAVE8_(s) UNINTERLEAVE2(in[2*(k + s*dk)], in[2*(k + s*dk) + 1], r##s, i##s);
 static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
   int k, dk = Ncvec/SIMD_SZ; /* number of 8x8 blocks */
@@ -2790,7 +2788,7 @@ static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const v4sf *in, v4
 }
 #endif
 
-/* real_finalize, then FUNC_ZREORDER forward. The finalize writes a
+/* real_finalize, then zreorder forward. The finalize writes a
    block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
    forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
    and out + N, as reversed_copy does (real_finalize_reorder_loop). lines
@@ -2857,8 +2855,8 @@ static ALWAYS_INLINE(void) split_cplx_last_block(int p, int M, const v4sf *src, 
 }
 
 /* The last step of a split complex transform (cfft_split_blocks_ps): the
-   interleave of its p blocks of M, fused with FUNC_CPLX_FINALIZE (forward,
-   reorder == 0), with that and FUNC_ZREORDER (forward, reorder == 1), or with
+   interleave of its p blocks of M, fused with cplx_finalize (forward,
+   reorder == 0), with that and zreorder (forward, reorder == 1), or with
    the INTERLEAVE2 that ends a backward transform (backward == 1). Element K of
    the DFT is element K / p of block K % p. */
 /* the forward loop of split_cplx_last, nb blocks per step (a constant) */
@@ -2966,7 +2964,7 @@ static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const v4sf *in, v4sf *
 }
 #endif
 
-/* block k of what FUNC_ZREORDER backward writes from in, which holds dk
+/* block k of what zreorder backward writes from in, which holds dk
    4x4 blocks */
 static ALWAYS_INLINE(void) zreorder_backward_block(int k, int dk, const v4sf *in, v4sf *blk) {
 #ifdef VPAIRS
@@ -2987,7 +2985,7 @@ static ALWAYS_INLINE(void) zreorder_backward_block(int k, int dk, const v4sf *in
 #endif
 }
 
-/* FUNC_ZREORDER backward, then real_preprocess. Block 0, which also
+/* zreorder backward, then real_preprocess. Block 0, which also
    gives the scalars of the edges, comes before the loop, which then holds
    nothing but the other blocks. */
 static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e) {
@@ -3050,14 +3048,14 @@ static NEVER_INLINE(int) transform_top_il(const pf_setup *setup, const v4sf *vin
             == buff[0] ? 0 : 1);
     }
     if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
-    else FUNC_CPLX_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+    else cplx_finalize(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
     return !ib;
   }
   if (vinput == buff[ib]) {
     ib = !ib; /* may happen when finput == foutput */
   }
   if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
-  else FUNC_CPLX_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
+  else cplx_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
   return cfftb_il_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1], setup->pf) == buff[0] ? 0 : 1;
 }
 
@@ -3144,7 +3142,7 @@ static NEVER_INLINE(int) transform_long(const pf_setup *setup, const v4sf *vinpu
       } else {
         if (vinput == a) { a = b; b = buff[nf_odd]; } /* in place: the copy at the end is needed */
         if (ordered) cplx_reorder_preprocess(Ncvec, vinput, a, (v4sf*)setup->e);
-        else FUNC_CPLX_PREPROCESS(Ncvec, vinput, a, (v4sf*)setup->e);
+        else cplx_preprocess(Ncvec, vinput, a, (v4sf*)setup->e);
         res = cfft_split_blocks_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, *thr);
       }
       if (thr->compose && setup->split >= 2) /* always 2 or more where composed */
@@ -3201,7 +3199,7 @@ static ALWAYS_INLINE(void) transform_body(const pf_setup *setup, const Scalar *f
       ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[!ib], buff[ib],
                            -1, setup->pf) == buff[0] ? 0 : 1);
       if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e, setup->pf & PF_LINES);
-      else FUNC_CPLX_FINALIZE(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
+      else cplx_finalize(Ncvec, buff[ib], buff[!ib], (v4sf*)setup->e);
       ib = !ib;
     }
   } else {
@@ -3218,7 +3216,7 @@ static ALWAYS_INLINE(void) transform_body(const pf_setup *setup, const Scalar *f
 #endif
     {
       if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
-      else FUNC_CPLX_PREPROCESS(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
+      else cplx_preprocess(Ncvec, vinput, buff[ib], (v4sf*)setup->e);
       ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
                            +1, setup->pf) == buff[0] ? 0 : 1);
       for (k=0; k < Ncvec; ++k) {
@@ -3254,7 +3252,7 @@ static NEVER_INLINE(void) transform_on_stack(const pf_setup *setup, const Scalar
   transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
 
-/* extern "C": see the declarations after the scalar build's functions */
+/* extern "C": see the declaration after the scalar build's functions */
 extern "C" void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *finput, Scalar *foutput, v4sf *scratch,
                                         pffft_direction_t direction, int ordered) {
   if (!scratch) transform_on_stack(setup, finput, foutput, direction, ordered);
@@ -3629,21 +3627,13 @@ static AS_EXTERNAL NEVER_INLINE(int) zconvolve_zp(const pf_setup *s, const Scala
 
 #endif /* #if SIMD_SZ == 4 || SIMD_SZ == 8    * !defined(PFFFT_SIMD_DISABLE) */
 
-/* Only this copy calls these three, but they stay external: with them
-   static, GCC compiles other functions differently (split_cplx_last in
-   double precision with SSE2 gets more stack accesses), and
-   benchmarks/layout.py finds the copies by transform_internal. Defined
-   without extern "C", a function with a parameter of a type of this copy
-   (pf_setup, and v4sf where it is a struct) is as good as static, and no
-   compiler warns. With these declarations it is an error. */
-extern "C" {
-void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *input, Scalar *output, v4sf *scratch,
-                             pffft_direction_t direction, int ordered);
-#if SIMD_SZ == 4 || SIMD_SZ == 8
-void FUNC_CPLX_FINALIZE(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e);
-void FUNC_CPLX_PREPROCESS(int Ncvec, const v4sf *in, v4sf *out, const v4sf *e);
-#endif
-} /* extern "C" */
+/* Only this copy calls it, but it stays external: benchmarks/layout.py
+   finds the copies by it. Defined without extern "C", a function with a
+   parameter of a type of this copy (pf_setup, and v4sf where it is a
+   struct) is as good as static, and no compiler warns. With this
+   declaration it is an error. */
+extern "C" void FUNC_TRANSFORM_INTERNAL(const pf_setup *setup, const Scalar *input, Scalar *output, v4sf *scratch,
+                                        pffft_direction_t direction, int ordered);
 
 /* the caller's work array must be aligned as VALIGNED asks; the one on the
    stack (transform_on_stack) is aligned as stack arrays of vectors are

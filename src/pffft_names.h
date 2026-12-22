@@ -34,6 +34,4 @@
 #define FUNC_SIMD_ARCH             PF_VNAME(simd_arch)
 #define FUNC_VALIDATE_SIMD_A       PF_VCAT3(validate_, PFFFT_PREFIX, simd)
 #define FUNC_VALIDATE_SIMD_EX      PF_VCAT3(validate_, PFFFT_PREFIX, simd_ex)
-#define FUNC_CPLX_FINALIZE         PF_VNAME(cplx_finalize)
-#define FUNC_CPLX_PREPROCESS       PF_VNAME(cplx_preprocess)
 #define FUNC_TRANSFORM_INTERNAL    PF_VNAME(transform_internal)

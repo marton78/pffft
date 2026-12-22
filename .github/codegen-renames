@@ -110,4 +110,4 @@
 # them too, and read only their lines.
 
 # static functions that had the prefix of their copy
-^pffftd?_(\w+_)?(real_(?:finalize|preprocess)(?:_4x4)?)$=\2
+^pffftd?_(\w+_)?(real_(?:finalize|preprocess)(?:_4x4)?|cplx_(?:finalize|preprocess))$=\2

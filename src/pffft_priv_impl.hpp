@@ -3095,8 +3095,8 @@ template <class L> struct Real6
 /*
   The 4x4 blocks of the complex finalize (after the forward passes) and
   preprocess (before the backward ones), each shared by its three loops:
-  FUNC_CPLX_FINALIZE, cplx_finalize_block and split_cplx_last_block, and
-  FUNC_CPLX_PREPROCESS, cplx_reorder_preprocess and SplitTop::pre_group.
+  cplx_finalize, cplx_finalize_block and split_cplx_last_block, and
+  cplx_preprocess, cplx_reorder_preprocess and SplitTop::pre_group.
   Macros, for the reason and with the rules given above PASSF3_BFLY: an
   always-inline function that took the 8 loaded vectors changed the code
   of its callers (with clang for x86-64 SSE, an inner loop of
@@ -3173,7 +3173,7 @@ template <class L> struct Real6
 /*
   The first pass of a split complex transform (cfft_split_blocks_ps) fused
   with the sweep before it: the UNINTERLEAVE2 of the forward transform
-  (SPLIT_TOP_IL), or the FUNC_CPLX_PREPROCESS (SPLIT_TOP_PRE) or
+  (SPLIT_TOP_IL), or the cplx_preprocess (SPLIT_TOP_PRE) or
   cplx_reorder_preprocess (SPLIT_TOP_RPRE) of the backward one. That saves
   a sweep over the array, which out of cache made 4 to 7% of a transform.
   The butterflies are those of Cplx3, Cplx4 and Cplx5 with l1 == 1, for
@@ -3227,7 +3227,7 @@ template <class L> struct SplitTop
 
 #if SIMD_SZ == 4 /* the backward modes */
   /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
-     FUNC_CPLX_PREPROCESS (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
+     cplx_preprocess (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
      (SPLIT_TOP_RPRE) of in; dk = Ncvec/4 */
   static ALWAYS_INLINE(void) pre_group(int mode, const Vec* in, size_t G, size_t dk, const Vec* e,
                                        Vec* x)
