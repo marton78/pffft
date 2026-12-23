@@ -3875,21 +3875,21 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
   else SimdFft::transform_body(setup, input, output, scratch, direction, ordered);
 }
 
-/* the caller's work array must be aligned as VALIGNED asks; the one on the
+/* the caller's work array must be aligned as Ops::aligned() asks; the one on the
    stack (transform_on_stack) is aligned as stack arrays of vectors are
    (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
    build of double precision is less */
 extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
-  assert(!work || VALIGNED(work));
+  assert(!work || SimdFft::Ops::aligned(work));
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (SimdFft::Vec*)work, direction, 0);
 }
 
 extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform_ordered, (setup, input, output, work, direction))
-  assert(!work || VALIGNED(work));
+  assert(!work || SimdFft::Ops::aligned(work));
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (SimdFft::Vec*)work, direction, 1);
 }
 

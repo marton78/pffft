@@ -14,7 +14,7 @@
    the struct that the backend's header defines (PF_OPS).
    Kernels take the layout, and reach the backend through it; the macros of
    the operations (VADD) use the Ops in scope, so each template of the
-   layout has a member Ops.
+   layout has a member Ops; there is no other.
 
    The vector type comes only from the member types (L::Vec), never from
    a deduced template argument: deduction drops attributes of the type,

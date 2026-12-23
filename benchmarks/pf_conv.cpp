@@ -33,6 +33,9 @@
 #  endif
 #endif
 #include "simd/pf_float.h"
+namespace {
+using Ops = PF_OPS; /* for the macros of the operations */
+}
 
 #define PP_STRINGIFY(X) #X
 #define PP_TOSTRING(X)  PP_STRINGIFY(X)

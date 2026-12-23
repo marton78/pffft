@@ -145,8 +145,12 @@
    evaluates its arguments counts; there functions of whole vectors make
    some loops longer. PF_OPS_ARITHMETIC and PF_OPS_SHUFFLES are macros of
    the file, not members of the struct, for the same reason: choosing by the
-   struct would put a function between the macro and the operation. Ops is
-   the struct above, or, in a template of the layout L, its member L::Ops. */
+   struct would put a function between the macro and the operation.
+
+   The macros use the Ops in scope: a template of the layout L has L::Ops as
+   its member Ops, other code says using Ops = PF_OPS. There is none at file
+   scope, so that a template without the member does not compile, instead of
+   taking the file's. */
 #ifndef PF_OPS_H
 #define PF_OPS_H
 
@@ -165,9 +169,6 @@
 #  define PF_OPS_SHUFFLES PF_SHUFFLES_IN_ORDER
 #endif
 
-namespace {
-using Ops = PF_OPS;
-}
 static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
 
 /* the types by their old names, for code that is not a template of a layout

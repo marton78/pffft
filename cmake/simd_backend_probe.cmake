@@ -92,7 +92,7 @@ function(_pffft_probe_simd_arch target header out_var)
     endforeach()
     string(APPEND _sig ";${CMAKE_CXX_FLAGS};${_config};${CMAKE_CXX_FLAGS_${_config_upper}};${_flags};${header}")
     # and the probe itself, as it has changed between versions of pffft
-    string(APPEND _sig ";probe 3;${CMAKE_OBJDUMP}")
+    string(APPEND _sig ";probe 4;${CMAKE_OBJDUMP}")
     # and the headers themselves, e.g. after updating pffft in a build tree
     file(GLOB _simd_headers "${CMAKE_CURRENT_SOURCE_DIR}/src/simd/*.h")
     foreach(_h IN LISTS _simd_headers)
@@ -118,6 +118,7 @@ function(_pffft_probe_simd_arch target header out_var)
         "#include \"simd/${header}\"\n"
         "extern const char pffft_simd_probe[] = \"PFFFT_SIMD_ARCH[\" VARCH \"]\";\n"
         "#if defined(__riscv)\n"
+        "using Ops = PF_OPS;\n"
         "v4sf pffft_simd_probe_fn(v4sf a, v4sf b) { return VMADD(a, b, a); }\n"
         "#endif\n")
 

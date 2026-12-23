@@ -138,6 +138,9 @@ static float next_phase(float p, int n, float w)
 #if SIMD_SZ != 4
 #  error "pf_mixer.cpp needs SIMD vectors of 4 floats (simd/pf_float.h)"
 #endif
+namespace {
+using Ops = PF_OPS; /* for the macros of the operations */
+}
 
 /* GCC with the four-lane scalar code: the _sse_ loops without contraction.
    With it, GCC (13 to 15 for x86-64-v3, 15 for arm64, 14 for Cortex-M55
