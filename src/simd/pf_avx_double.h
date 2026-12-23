@@ -66,9 +66,6 @@ struct AvxF64x4
 #ifdef PFFFT_X86_HAVE_FMA
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm256_fmadd_pd(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_pd(a, b, c); }
-#else
-  static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return add(mul(a, b), c); }
-  static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return sub(c, mul(a, b)); }
 #endif
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm256_load_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_pd(p); }
@@ -144,6 +141,9 @@ struct AvxF64x4
 };
 } /* namespace */
 #  define PF_OPS AvxF64x4
+#  ifndef PFFFT_X86_HAVE_FMA
+#    define PF_OPS_NO_MADD 1
+#  endif
 
 /* 4 doubles by simd vector */
 #  define SIMD_SZ 4
