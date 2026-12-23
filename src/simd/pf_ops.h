@@ -79,6 +79,12 @@
    a*b + c, often a product or a load itself, would come before a*b; Clang
    keeps the order, and with SSE some loops of radix 5 get longer.
 
+   A backend whose Vec has the operators + - * / of the compiler can define
+   PF_OPS_OPERATORS and leave out add, sub, mul, madd, nmadd and div: the
+   macros are expressions of these operators then, for vectors of any number
+   of lanes. The compiler decides which products it fuses with an add, by the
+   expression that they stand in (see the end of this comment).
+
    A backend whose Vec is a pair of registers {lo, hi} can define
    PF_OPS_HALVES. In place of zero, set1, add, sub, mul, madd and nmadd it has
    half_set1, half_add, half_sub, half_mul, half_madd and half_nmadd then,
@@ -147,17 +153,27 @@ using Ops = PF_OPS;
 #  define VMSUB(a, b, c) \
     PF_OPS_PAIR(Ops::half_nmadd((a).lo, (b).lo, (c).lo), Ops::half_nmadd((a).hi, (b).hi, (c).hi))
 #else
-#  define VZERO()    Ops::zero()
-#  define LD_PS1(s)  Ops::set1(s)
-#  define VADD(a, b) Ops::add(a, b)
-#  define VSUB(a, b) Ops::sub(a, b)
-#  define VMUL(a, b) Ops::mul(a, b)
-#  ifdef PF_OPS_NO_MADD
-#    define VMADD(a, b, c) Ops::add(Ops::mul(a, b), c)
-#    define VMSUB(a, b, c) Ops::sub(c, Ops::mul(a, b))
+#  define VZERO()   Ops::zero()
+#  define LD_PS1(s) Ops::set1(s)
+#  ifdef PF_OPS_OPERATORS
+#    define VADD(a, b)     ((a) + (b))
+#    define VSUB(a, b)     ((a) - (b))
+#    define VMUL(a, b)     ((a) * (b))
+#    define VDIV(a, b)     ((a) / (b))
+#    define VMADD(a, b, c) ((a) * (b) + (c))
+#    define VMSUB(a, b, c) ((c) - (a) * (b))
 #  else
-#    define VMADD(a, b, c) Ops::madd(a, b, c)
-#    define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#    define VADD(a, b) Ops::add(a, b)
+#    define VSUB(a, b) Ops::sub(a, b)
+#    define VMUL(a, b) Ops::mul(a, b)
+#    define VDIV(a, b) Ops::div(a, b)
+#    ifdef PF_OPS_NO_MADD
+#      define VMADD(a, b, c) Ops::add(Ops::mul(a, b), c)
+#      define VMSUB(a, b, c) Ops::sub(c, Ops::mul(a, b))
+#    else
+#      define VMADD(a, b, c) Ops::madd(a, b, c)
+#      define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#    endif
 #  endif
 #endif
 
@@ -169,7 +185,6 @@ using Ops = PF_OPS;
 #define VREV_S(a)              Ops::reverse(a)
 #define VREV_C(a)              Ops::reverse_pairs(a)
 #define VSTORE_UNALIGNED(p, v) Ops::storeu(p, v)
-#define VDIV(a, b)             Ops::div(a, b)
 #define VSQRT(a)               Ops::sqrt(a)
 
 #if PF_OPS_SHUFFLES != PF_SHUFFLES_OWN
