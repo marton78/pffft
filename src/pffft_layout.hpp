@@ -28,8 +28,8 @@
 
 namespace {
 
-/* this copy's backend: its scalar, its operations, and whether it prefetches
-   (PF_PREFETCH, PF_ON) */
+/* this copy's backend: its scalar, its operations, and whether its passes can
+   prefetch (PF_PREFETCH, PF_ON) */
 struct SimdBackend
 {
   using Scalar                   = vsfscalar;
@@ -37,26 +37,36 @@ struct SimdBackend
   template <int Lanes> using Ops = PF_OPS;
 };
 
+/* whether a backend's struct has wide registers (its struct Wide) */
+template <class OpsT, class = void> struct HasWide : std::false_type
+{};
+template <class OpsT>
+struct HasWide<OpsT, std::void_t<typename OpsT::Wide>> : std::true_type
+{};
+
 template <class BackendT, int Lanes>
 struct Layout
 {
-  using Backend = BackendT;
-  using Ops     = typename BackendT::template Ops<Lanes>;
-  using Scalar  = typename BackendT::Scalar;
-  using Vec     = typename Ops::Vec;
-  using Union   = typename Ops::Union;
-  /* whole 64-byte lines per store (PF_LINES, LN_ON): 4 vectors of 16
-     bytes or 2 of 32 */
+  using Backend              = BackendT;
+  using Ops                  = typename BackendT::template Ops<Lanes>;
+  using Scalar               = typename BackendT::Scalar;
+  using Vec                  = typename Ops::Vec;
+  using Union                = typename Ops::Union;
+  static constexpr int lanes = Lanes;
+  /* the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
+     vectors of 16 bytes or 2 of 32 */
   static constexpr bool whole_lines = (Lanes == 4);
-  static constexpr int  lanes       = Lanes;
+  /* they have kernels that prefetch their output (PF_ALL); not with a vector
+     per cache line (PF_PREFETCH says why) */
+  static constexpr bool prefetch = BackendT::prefetch && sizeof(Vec) < 64;
+  /* they have kernels with two vectors per register (PF_ROWS and PF_RI*) */
+  static constexpr bool wide = HasWide<Ops>::value;
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
 };
 
 /* the layout of this copy */
 using SimdLayout = Layout<SimdBackend, PF_OPS::lanes>;
-static_assert(SimdLayout::whole_lines == (LN_ON != 0),
-              "whole-line stores built (LN_ON) but for the layout's");
 
 /* the scalar type of this copy, for the functions that are not templates:
    float written there compiles in the f64 copies too, and loses precision */

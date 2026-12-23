@@ -138,7 +138,7 @@ template <class L> struct Cplx3
                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
                                   Scalar fsign)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) passf3<PF_ALL>(ido, l1, cc, ch, wa1, wa2, fsign);
       else passf3<0>(ido, l1, cc, ch, wa1, wa2, fsign);
     } else {
@@ -165,7 +165,7 @@ namespace {
   pick, instantiated after the struct:
 
     passf4<0>                    the plain loop
-    passf4<PF_ALL>               with the prefetches (Backend::prefetch)
+    passf4<PF_ALL>               with the prefetches (L::prefetch)
     passf4<PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
     passf4<PF_ROWS>, + PF_ALL    the row kernels (PF_WIDE)
     passf4<PF_RI4>, + PF_ALL, + PF_LINES, + both
@@ -603,7 +603,7 @@ private:
                                      const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa1,
                                      const Scalar* wa2, const Scalar* wa3, Scalar fsign)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) passf4<Base | PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3, fsign);
       else passf4<Base>(ido, l1, cc, ch, wa1, wa2, wa3, fsign);
     } else {
@@ -630,7 +630,7 @@ private:
   static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch, const int e)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) body_il(l1, cc, ch, Base | PF_ALL, e);
       else body_il(l1, cc, ch, Base, e);
     } else {
@@ -1032,7 +1032,7 @@ private:
   static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
                                      const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) passf8<Base | PF_ALL>(ido, l1, cc, ch, fsign);
       else passf8<Base>(ido, l1, cc, ch, fsign);
     } else {
@@ -1045,7 +1045,7 @@ private:
   static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) body<true>(l1, cc, ch, +1, Base | PF_ALL);
       else body<true>(l1, cc, ch, +1, Base);
     } else {
@@ -1226,7 +1226,7 @@ private:
   static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
                                      const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) passf6<Base | PF_ALL>(ido, l1, cc, ch, fsign);
       else passf6<Base>(ido, l1, cc, ch, fsign);
     } else {
@@ -1239,7 +1239,7 @@ private:
   static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) body<true>(l1, cc, ch, +1, Base | PF_ALL);
       else body<true>(l1, cc, ch, +1, Base);
     } else {
@@ -1357,7 +1357,7 @@ template <class L> struct Real2
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) radf2<PF_ALL>(ido, l1, cc, ch, wa1);
       else radf2<0>(ido, l1, cc, ch, wa1);
     } else {
@@ -1367,7 +1367,7 @@ template <class L> struct Real2
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) radb2<PF_ALL>(ido, l1, cc, ch, wa1);
       else radb2<0>(ido, l1, cc, ch, wa1);
     } else {
@@ -1630,7 +1630,7 @@ template <class L> struct Real3
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) radf3<PF_ALL>(ido, l1, cc, ch, wa1, wa2);
       else radf3<0>(ido, l1, cc, ch, wa1, wa2);
     } else {
@@ -1640,7 +1640,7 @@ template <class L> struct Real3
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) radb3<PF_ALL>(ido, l1, cc, ch, wa1, wa2);
       else radb3<0>(ido, l1, cc, ch, wa1, wa2);
     } else {
@@ -1774,7 +1774,7 @@ namespace {
 
     <0>                    the plain loops, or for short rows the row-by-row
                            ones (rowsf, rowsb; see RADIX4_ROWS)
-    <PF_ALL>               with the prefetches (Backend::prefetch)
+    <PF_ALL>               with the prefetches (L::prefetch)
     <PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
     <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; PF_WIDE
                            and PFFFT_WIDE_REAL_ROWS)
@@ -2540,7 +2540,7 @@ private:
                                      const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa1,
                                      const Scalar* wa2, const Scalar* wa3)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) run<Forward, Base | PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3);
       else run<Forward, Base>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else {
@@ -2863,7 +2863,7 @@ template <class L> struct Real5
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
                                    const Scalar* wa3, const Scalar* wa4)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) radf5<PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
       else radf5<0>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     } else {
@@ -2874,7 +2874,7 @@ template <class L> struct Real5
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
                                    const Scalar* wa3, const Scalar* wa4)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) radb5<PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
       else radb5<0>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     } else {
@@ -2989,7 +2989,7 @@ template <class L> struct Real8
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) radb8<PF_ALL>(l1, cc, ch);
       else radb8<0>(l1, cc, ch);
     } else {
@@ -3091,7 +3091,7 @@ template <class L> struct Real6
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch)
   {
-    if constexpr (L::Backend::prefetch) {
+    if constexpr (L::prefetch) {
       if (pf & PF_ALL) radb6<PF_ALL>(l1, cc, ch);
       else radb6<0>(l1, cc, ch);
     } else {
@@ -3415,7 +3415,7 @@ template <class L> struct SplitTop
     static_assert(has_radix(P) && (Mode == SPLIT_TOP_IL || backward), "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
     constexpr Scalar fsign = Mode == SPLIT_TOP_IL ? -1 : +1;
-    if (L::Backend::prefetch && (pf & PF_ALL)) {
+    if (L::prefetch && (pf & PF_ALL)) {
       if (L::whole_lines && P == 4 && (pf & PF_LINES))
         body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_ALL | PF_LINES);
       else body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_ALL);

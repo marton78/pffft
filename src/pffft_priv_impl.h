@@ -160,8 +160,7 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     moved single short lengths either way (EPYC 7763 with MSVC: -9.5% to
     +14% at n = 64 and 96).
   - Never on WebAssembly, where Emscripten's _mm_prefetch does nothing.
-  - Not where the backend says so (PF_NO_PREFETCH), which is the eight-lane
-    one of double precision (simd/pf_avx512_double.h), with a vector per
+  - Not in the eight-lane copy of double precision, with a vector per
     cache line: on a Xeon Platinum 8573C its complex transforms of 24 KiB
     to 1 MiB ran 1 to 32% slower with the prefetches than without (and so
     up to 24% slower than four lanes), at any distance from 128 to 512
@@ -186,8 +185,8 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
       integer arithmetic, which cost clang an instruction per prefetch and up
       to 5% on a Core i7-8700B) lets the compiler fold the offset into the
       instruction. */
-#  define PF_PREFETCH(pf, p, dir) do { if ((pf) & PF_ALL) \
-     _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } while (0)
+#  define PF_PREFETCH(pf, p, dir) do { if constexpr (L::prefetch) { if ((pf) & PF_ALL) \
+     _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } else (void)(pf); } while (0)
 #  define PF_ON 1
 #else
 #  define PF_PREFETCH(pf, p, dir) ((void)(pf))
@@ -200,61 +199,45 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 #else
 #  define PF_WIDE 0
 #endif
-/* whole-line stores (PF_LINES, see pf_flags()): built where the vectors are
-   16 or 32 bytes, so that 4 or 2 of them make a 64-byte line */
-#if SIMD_SZ == 4
-#  define LN_ON 1
-#else
-#  define LN_ON 0
-#endif
-/* The passes of a transform whose arrays take `bytes` prefetch, from the
-   setup's prefetch threshold pf_min (bytes per array; every pass writes a
-   whole array): PF_ALL in every pass from pf_min on, PF_FIRST in the first
-   pass of rfftb1_ps from pf_min/2 on (see there). From its threshold ln_min
+/* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
+   arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
+   (bytes per array; every pass writes a whole array): PF_ALL in every pass
+   from pf_min on, PF_FIRST in the first pass of rfftb1_ps from pf_min/2 on
+   (see there). From its threshold ln_min
    on, PF_LINES: the passes that can store whole 64-byte lines at a time
-   do. With PF_WIDE, from rows_min up to rows_max, PF_ROWS: the radix-4
+   do. With L::wide, from rows_min up to rows_max, PF_ROWS: the radix-4
    passes with twiddles hold two rows per 256-bit register where they can
    and do not store whole lines; from ri_min up to ri4_max, ri6_max and
    ri8_max, PF_RI4, PF_RI6 and PF_RI8: the last complex pass of that radix
    holds each element [re | im] in a 256-bit register (the [re | im]
-   kernels). The flags of a pass are its pf_flags() & PF_PASS. */
+   kernels). The flags of a pass are its pf_flags() & Fft::pass_flags. */
 #define PF_ALL   1
 #define PF_FIRST 2
 #define PF_LINES 4
-#define PF_PASS  (PF_ALL | PF_LINES)
-#if PF_WIDE
-#  define PF_ROWS 8
-#  define PF_RI4  16
-#  define PF_RI6  32
-#  define PF_RI8  64
-#  undef PF_PASS
-#  define PF_PASS (PF_ALL | PF_LINES | PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8)
-#endif
+#define PF_ROWS  8
+#define PF_RI4   16
+#define PF_RI6   32
+#define PF_RI8   64
 /* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
-   PF_WIDE, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
+   L::wide, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
    wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
 namespace {
-typedef struct pf_thresholds {
+template <bool Wide>
+struct PassThresholds {
   size_t pf_min, ln_min;
-#if PF_WIDE
-  size_t rows_min, rows_max;
-  size_t ri_min, ri4_max, ri6_max, ri8_max;
-#endif
   int compose; /* the split transform moves its data in one sweep over all
                   levels (split_level_sweeps_min_*; setup_long_path) */
-} pf_thresholds;
+};
+/* written out, not derived from the other: the setup stays a type of
+   standard layout */
+template <>
+struct PassThresholds<true> {
+  size_t pf_min, ln_min;
+  size_t rows_min, rows_max;
+  size_t ri_min, ri4_max, ri6_max, ri8_max;
+  int compose;
+};
 } /* namespace */
-static int pf_flags(size_t bytes, pf_thresholds t) {
-  int f = 0;
-  if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
-  if (LN_ON && bytes >= t.ln_min) f |= PF_LINES;
-#if PF_WIDE
-  if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
-  if (bytes >= t.ri_min) f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
-                              (bytes <= t.ri8_max ? PF_RI8 : 0);
-#endif
-  return f;
-}
 
 /*
   Two four-lane vectors per register (PF_WIDE): where the SIMD backend
@@ -610,7 +593,11 @@ struct Fft {
   using Vec    = typename L::Vec;
   using Union  = typename L::Union;
   using Scalar = typename L::Scalar;
+  using Thresholds = PassThresholds<L::wide>;
   static constexpr int lanes = L::lanes;
+  /* those of the flags of pf_flags() that the passes take */
+  static constexpr int pass_flags =
+      PF_ALL | PF_LINES | (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
 
   /* one pass of a setup's plan (pass_plan) */
   struct Pass {
@@ -658,8 +645,8 @@ struct Fft {
                        the copy at the end (setup_long_path) */
     int nf_odd_lv;  /* nf_odd for a sweep per level */
     int pf;         /* pf_flags() of the arrays of the transform */
-    pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
-    pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
+    Thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
+    Thresholds thr_lv; /* thr for a sweep per level (compose 0) */
 #if SIMD_SZ == 4 || SIMD_SZ == 8
     Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
 #endif
@@ -681,6 +668,19 @@ struct Fft {
 #ifdef PF_SETUP_HEAD
   static_assert(offsetof(Setup, head) == 0, "Setup: the head first");
 #endif
+
+  /* the flags of the passes over arrays of `bytes` */
+  static int pf_flags(size_t bytes, Thresholds t) {
+    int f = 0;
+    if (L::prefetch) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
+    if (L::whole_lines && bytes >= t.ln_min) f |= PF_LINES;
+    if constexpr (L::wide) {
+      if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
+      if (bytes >= t.ri_min) f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
+                                  (bytes <= t.ri8_max ? PF_RI8 : 0);
+    }
+    return f;
+  }
 
   /* the setup */
   static NEVER_INLINE(void) setup_long_path(Setup *s, size_t level_sweeps_min);
@@ -716,11 +716,11 @@ struct Fft {
   static NEVER_INLINE(void) split_interleave(int p, int M, int e, const Vec *src, Vec *dst);
   static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const Vec *src, Vec *dst);
   static Vec *cfft_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
-                            pf_thresholds thr);
+                            Thresholds thr);
   static Vec *cfft_split_sub_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
-                                pf_thresholds thr);
+                                Thresholds thr);
   static Vec *cfft_split_blocks_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
-                                   pf_thresholds thr);
+                                   Thresholds thr);
   static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int levels, int r,
                                                      const Vec * RESTRICT in, Vec * RESTRICT dst);
   static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int levels, int r,
@@ -730,12 +730,12 @@ struct Fft {
   static NEVER_INLINE(Vec *) rfftb1_but_last_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2,
                                                 const Scalar *wa, const int *ifac, int pf_mask);
   static Vec *rfftf_split_up_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
-                                pf_thresholds thr);
+                                Thresholds thr);
   static Vec *rfftb_split_down_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
-                                  pf_thresholds thr);
+                                  Thresholds thr);
   static Vec *rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels,
-                             pf_thresholds thr);
-  static Vec *rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels, pf_thresholds thr);
+                             Thresholds thr);
+  static Vec *rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels, Thresholds thr);
 #endif
 
   /* the first pass of a split complex transform, fused with the sweep before it */
@@ -986,7 +986,7 @@ void Fft<L>::rfftb_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, con
 }
 
 #if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
-/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
+/* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
                                         const int *ifac, int pf_mask) {
@@ -995,7 +995,7 @@ typename Fft<L>::Vec *Fft<L>::rfftf1_ps(int n, const Vec *input_readonly, Vec *w
   int nf = ifac[1], k1;
   int l2 = n;
   int iw = n-1;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k1 = 1; k1 <= nf; ++k1) {
@@ -1045,25 +1045,25 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_ps(int n, const Vec *input_readonly, Vec *w
   int nf = ifac[1];
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   /* the first pass writes a buffer this transform has not touched yet,
      often out of L1: its stores stall without prefetches already from half
      of the prefetch threshold on (f64 real 1920 to 2560 on Xeons: 2 to 9%) */
   const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   (void)pf; (void)pf_first;
   assert(in != out);
-#if PF_ON
-  /* The first pass on its own, the others in a loop. Chosen per pass in
-     one loop (k1 == 1 ? pf_first : pf), short real transforms ran 3 to 8%
-     slower on a Core i7-8700B with Clang (f32 and f64, n = 64 to 160), at
-     every code layout: Clang no longer peeled the first pass, as it had
-     while pf_first came from the length. Without prefetching (PF_ON 0)
-     pf_first does not matter: one loop, as before. */
-  rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
-  rfftb1_passes(2, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
-#else
-  rfftb1_passes(1, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
-#endif
+  if constexpr (L::prefetch) {
+    /* The first pass on its own, the others in a loop. Chosen per pass in
+       one loop (k1 == 1 ? pf_first : pf), short real transforms ran 3 to 8%
+       slower on a Core i7-8700B with Clang (f32 and f64, n = 64 to 160), at
+       every code layout: Clang no longer peeled the first pass, as it had
+       while pf_first came from the length. Without L::prefetch, pf_first
+       does not matter: one loop, as before. */
+    rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
+    rfftb1_passes(2, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+  } else {
+    rfftb1_passes(1, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+  }
   return in; /* this is in fact the output .. */
 }
 #endif /* SIMD_SZ != 8 */
@@ -1323,7 +1323,7 @@ void Fft<L>::cfft_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, cons
 }
 
 #if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
-/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here.
+/* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here.
    Not inlined: the split transforms call it for their blocks, out of line
    as when the transforms that are not split called it too. */
 template <class L>
@@ -1334,7 +1334,7 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_ps(int n, const Vec *input_readonly, Vec *w
   int nf = ifac[1], k1;
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k1=2; k1<=nf+1; k1++) {
@@ -1483,7 +1483,7 @@ void Fft<L>::split_deinterleave(int p, int M, int e, const Vec *src, Vec *dst) {
    left them. */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::cfft_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign,
-                                            int levels, pf_thresholds thr) {
+                                            int levels, Thresholds thr) {
   Vec *res;
   int p, M;
   if (!levels) return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2*(size_t)n*sizeof(Vec), thr));
@@ -1501,7 +1501,7 @@ typename Fft<L>::Vec *Fft<L>::cfft_split_ps(int n, Vec *a, Vec *b, const Scalar 
    cfft_split_blocks_ps: returns a or b, as that */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::cfft_split_sub_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign,
-                                                int levels, pf_thresholds thr) {
+                                                int levels, Thresholds thr) {
   int p = ifac[2], M = n / p, j;
   int sub[IFAC_MAX_SIZE];
   Vec *res = 0;
@@ -1521,9 +1521,9 @@ typename Fft<L>::Vec *Fft<L>::cfft_split_sub_ps(int n, Vec *a, Vec *b, const Sca
    that array. */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::cfft_split_blocks_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac,
-                                                   int isign, int levels, pf_thresholds thr) {
+                                                   int isign, int levels, Thresholds thr) {
   cfft_pass_ps(ifac[2], n / ifac[2], 1, a, b, wa, isign,
-               pf_flags(2*(size_t)n*sizeof(Vec), thr) & PF_PASS);
+               pf_flags(2*(size_t)n*sizeof(Vec), thr) & pass_flags);
   return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr);
 }
 
@@ -1679,7 +1679,7 @@ typename Fft<L>::Vec *Fft<L>::rfftf1_from2_ps(int n, Vec *in, Vec *work1, Vec *w
   int nf = ifac[1], k1;
   int l2 = n / ifac[nf + 1];
   int iw = n-1 - (ifac[nf + 1] - 1);
-  const int pf = pf_mask & PF_PASS;
+  const int pf = pf_mask & pass_flags;
   (void)pf;
   assert(in == work1 && nf >= 2); /* a split's leaves have 2 passes or more */
   for (k1 = 2; k1 <= nf; ++k1) {
@@ -1708,16 +1708,16 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_but_last_ps(int n, const Vec *input_readonl
   int last = ifac[1] - 1;
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_PASS;
+  const int pf = pf_mask & pass_flags;
   const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   (void)pf; (void)pf_first;
   assert(in == work1 && last >= 1); /* a split's leaves have 2 passes or more */
-#if PF_ON
-  rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
-  rfftb1_passes(2, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
-#else
-  rfftb1_passes(1, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
-#endif
+  if constexpr (L::prefetch) {
+    rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
+    rfftb1_passes(2, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+  } else {
+    rfftb1_passes(1, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+  }
   return in;
 }
 
@@ -1726,7 +1726,7 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_but_last_ps(int n, const Vec *input_readonl
    x or y, the one with the result */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf_split_up_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
-                                                pf_thresholds thr) {
+                                                Thresholds thr) {
   int p, M, j, pf = pf_flags((size_t)n*sizeof(Vec), thr);
   int sub[IFAC_MAX_SIZE];
   Vec *res = 0;
@@ -1737,8 +1737,8 @@ typename Fft<L>::Vec *Fft<L>::rfftf_split_up_ps(int n, Vec *x, Vec *y, const Sca
   for (j = 0; j < p; ++j) {
     res = rfftf_split_up_ps(M, x + (size_t)j*M, y + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
   }
-  if (res == y + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, y, x, wa, pf & PF_PASS); return x; }
-  rfftf_pass_ps(p, M, 1, x, y, wa, pf & PF_PASS); return y;
+  if (res == y + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, y, x, wa, pf & pass_flags); return x; }
+  rfftf_pass_ps(p, M, 1, x, y, wa, pf & pass_flags); return y;
 }
 
 /* the composed backward before the sweep: the passes of the levels and the
@@ -1746,14 +1746,14 @@ typename Fft<L>::Vec *Fft<L>::rfftf_split_up_ps(int n, Vec *x, Vec *y, const Sca
    y, the one with the leaf blocks */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftb_split_down_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac,
-                                                  int levels, pf_thresholds thr) {
+                                                  int levels, Thresholds thr) {
   int p, M, j, pf = pf_flags((size_t)n*sizeof(Vec), thr);
   int sub[IFAC_MAX_SIZE];
   Vec *res = 0;
   if (!levels) return rfftb1_but_last_ps(n, x, x, y, wa, ifac, pf);
   p = ifac[2];
   M = n / p;
-  rfftb_pass_ps(p, M, 1, x, y, wa, pf & PF_PASS);
+  rfftb_pass_ps(p, M, 1, x, y, wa, pf & pass_flags);
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = rfftb_split_down_ps(M, y + (size_t)j*M, x + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
@@ -1774,7 +1774,7 @@ static int split_real_bwd_flip(int composed, int levels) {
    not written unless it is a or b. Uncomposed, in is not a. */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *b, const Scalar *wa, const int *ifac,
-                                             int levels, pf_thresholds thr) {
+                                             int levels, Thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   const Vec *res = 0;
@@ -1800,8 +1800,8 @@ typename Fft<L>::Vec *Fft<L>::rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *
     res = rfftf_split_ps(M, a + (size_t)j*M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M,
                          sub, levels - 1, thr);
   }
-  if (res == b + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, b, a, wa, pf & PF_PASS); return a; }
-  rfftf_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS); return b;
+  if (res == b + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, b, a, wa, pf & pass_flags); return a; }
+  rfftf_pass_ps(p, M, 1, a, b, wa, pf & pass_flags); return b;
 }
 
 /* The real backward FFT of length n of a, into a or b (the returned one): a if
@@ -1809,7 +1809,7 @@ typename Fft<L>::Vec *Fft<L>::rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *
    other one where split_real_bwd_flip. */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels,
-                                             pf_thresholds thr) {
+                                             Thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   Vec *res = 0;
@@ -1825,7 +1825,7 @@ typename Fft<L>::Vec *Fft<L>::rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar
   }
   p = ifac[2];
   M = n / p;
-  rfftb_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS);
+  rfftb_pass_ps(p, M, 1, a, b, wa, pf & pass_flags);
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = rfftb_split_ps(M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
@@ -1933,7 +1933,7 @@ typename Fft<L>::Vec *Fft<L>::rfftf1_plan_ps(int nf, const Pass *pass, const Vec
   Vec *in  = (Vec*)input_readonly;
   Vec *out = (in == work2 ? work1 : work2);
   int k;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k = nf - 1; k >= 0; --k) {
@@ -1969,18 +1969,18 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_plan_ps(int nf, const Pass *pass, const Vec
                                              Vec *work2, int pf_mask) {
   Vec *in  = (Vec*)input_readonly;
   Vec *out = (in == work2 ? work1 : work2);
-  const int pf = pf_mask & PF_PASS;
+  const int pf = pf_mask & pass_flags;
   /* as in rfftb1_ps */
   const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   (void)pf; (void)pf_first;
   assert(in != out);
-#if PF_ON
-  /* the first pass on its own, as in rfftb1_ps */
-  rfftb1_plan_passes(0, 0, pass, pf_first, &in, &out, work1, work2);
-  rfftb1_plan_passes(1, nf - 1, pass, pf, &in, &out, work1, work2);
-#else
-  rfftb1_plan_passes(0, nf - 1, pass, pf, &in, &out, work1, work2);
-#endif
+  if constexpr (L::prefetch) {
+    /* the first pass on its own, as in rfftb1_ps */
+    rfftb1_plan_passes(0, 0, pass, pf_first, &in, &out, work1, work2);
+    rfftb1_plan_passes(1, nf - 1, pass, pf, &in, &out, work1, work2);
+  } else {
+    rfftb1_plan_passes(0, nf - 1, pass, pf, &in, &out, work1, work2);
+  }
   return in;
 }
 #endif /* SIMD_SZ != 8 */
@@ -2008,7 +2008,7 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_plan_ps(int nf, const Pass *pass, const Vec
   Vec *in  = (Vec*)input_readonly;
   Vec *out = (in == work2 ? work1 : work2);
   int k;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 1);
@@ -2026,7 +2026,7 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_plan_ps(int nf, const Pass *pass, const Vec
 template <class L>
 typename Fft<L>::Vec *Fft<L>::cfftf_il_ps(int nf, const Pass *pass, const Vec *in, Vec *x, Vec *y, int pf_mask) {
   int p = pass[0].ip, M = pass[0].ido, k;
-  const int isign = -1, pf = pf_mask & PF_PASS;
+  const int isign = -1, pf = pf_mask & pass_flags;
   Vec *work1 = x, *work2 = y, *out = y;
   assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
   /* not split_top_ps: a call of it here changed the code that compilers made
@@ -2048,7 +2048,7 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
   const Vec *in = input;
   Vec *out = (in == work2 ? work1 : work2);
   int k, last;
-  const int isign = +1, pf = pf_mask & PF_PASS;
+  const int isign = +1, pf = pf_mask & pass_flags;
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 2);
   last = pass[nf - 1].ip;
@@ -2238,15 +2238,15 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
   s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
   s->thr.compose = 0; /* setup_long_path sets it; pf_flags() copies thr before */
-#if PF_WIDE
-  s->thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
-  s->thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
-  /* real transforms have no [re | im] kernels */
-  s->thr.ri_min = transform == PFFFT_REAL ? (size_t)-1 : t->wide_ri_min_complex;
-  s->thr.ri4_max = t->wide_ri4_max_complex;
-  s->thr.ri6_max = t->wide_ri6_max_complex;
-  s->thr.ri8_max = t->wide_ri8_max_complex;
-#endif
+  if constexpr (L::wide) {
+    s->thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
+    s->thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
+    /* real transforms have no [re | im] kernels */
+    s->thr.ri_min = transform == PFFFT_REAL ? (size_t)-1 : t->wide_ri_min_complex;
+    s->thr.ri4_max = t->wide_ri4_max_complex;
+    s->thr.ri6_max = t->wide_ri6_max_complex;
+    s->thr.ri8_max = t->wide_ri8_max_complex;
+  }
   s->pf = pf_flags(array_bytes, s->thr);
   s->split = 0;
   s->nf_odd = s->ifac[1] & 1;
@@ -3269,7 +3269,7 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
                            pffft_direction_t direction, int ordered) {
   int k, Ncvec = setup->Ncvec, nf_odd = setup->nf_odd;
   Vec *buff[2];
-  const pf_thresholds *thr = &setup->thr;
+  const Thresholds *thr = &setup->thr;
   if (!setup->split) return transform_top_il(setup, vinput, buff0, buff1, ib, direction, ordered);
   buff[0] = buff0;
   buff[1] = buff1;
@@ -3297,7 +3297,7 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
       int p = setup->ifac[2];
       if (split_top_fused(p, Ncvec/p)) {
         if (vinput == b) { b = a; a = buff[!nf_odd]; } /* in place: the copy at the end is needed */
-        split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & PF_PASS);
+        split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & pass_flags);
         res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, *thr);
       } else {
         for (k=0; k < Ncvec; ++k) {
@@ -3332,10 +3332,10 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
         int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
         if (vinput != a && vinput != b) {
           split_top_ps(p, mode, Ncvec/p, vinput, b, setup->twiddle, (Vec*)setup->e, a,
-                       SPLIT_TOP_CHUNK_BYTES, setup->pf & PF_PASS);
+                       SPLIT_TOP_CHUNK_BYTES, setup->pf & pass_flags);
         } else {
           if (vinput == a) { a = b; b = buff[nf_odd]; } /* b is vinput */
-          split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (Vec*)setup->e, setup->pf & PF_PASS);
+          split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (Vec*)setup->e, setup->pf & pass_flags);
         }
         res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, *thr);
       } else {

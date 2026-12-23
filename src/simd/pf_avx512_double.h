@@ -168,9 +168,6 @@ private:
 
 /* 8 doubles by simd vector */
 #  define SIMD_SZ 8
-/* a vector per cache line: the passes are slower with prefetches than
-   without (PF_PREFETCH in pffft_priv_impl.h) */
-#  define PF_NO_PREFETCH
 
 #  define VARCH "AVX512"
 
