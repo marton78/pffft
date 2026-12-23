@@ -36,9 +36,7 @@ template <class L> struct OpsTest
 #ifdef VPAIRS
     pairs();
 #endif
-#if PF_WIDE
-    wide();
-#endif
+    if constexpr (L::wide) wide();
     return numErrs;
   }
 
@@ -141,7 +139,6 @@ template <class L> struct OpsTest
   }
 #endif
 
-#if PF_WIDE
   void wide()
   {
     const Scalar *const a = x, *const b = x + 8, *const c = x + 16;
@@ -180,7 +177,6 @@ template <class L> struct OpsTest
     expect("YSTORE2 lo", p, "1 2 3 4");
     expect("YSTORE2 hi", q, "5 6 7 8");
   }
-#endif
 
   int numErrs = 0;
   alignas(64) Scalar x[8 * L::lanes]; /* 1, 2, 3, .. */

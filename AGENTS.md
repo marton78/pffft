@@ -131,10 +131,10 @@ program can pass its own to `pffft_new_setup_tuned()`. Two build options are
 left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out, and
 `PFFFT_DISABLE_WIDE`, which leaves out the 256-bit kernels of single precision
 on x86-64 (AVX2 and FMA). Those kernels are generic code in
-`src/pffft_priv_impl.h` (`PF_WIDE`); the x86 intrinsics they use are
-operations of the backend, `src/simd/pf_sse1_float.h` (`PF_V8SF`,
-`SseF32x4::Wide`), which another backend can provide too. Which arrays run them
-is tuning too (`wide_rows_*` for the row kernels, `wide_ri_min_complex` and
+`src/pffft_priv_impl.hpp` (`L::wide`); the x86 intrinsics they use are
+operations of the backend, `src/simd/pf_sse1_float.h` (`SseF32x4::Wide`),
+which another backend can provide too. Which arrays run them is tuning too
+(`wide_rows_*` for the row kernels, `wide_ri_min_complex` and
 `wide_ri*_max_complex` for the [re | im] kernels of the last complex pass).
 One more macro of `src/pffft_priv_impl.h` is for experiments, not an option:
 `PFFFT_WIDE_REAL_ROWS` (0: no row kernels for real transforms; the default

@@ -42,7 +42,7 @@
 #ifdef PFFFT_X86_HAVE_FMA
 #  include <immintrin.h>
 /*
-  Two four-lane vectors in one register (PF_V8SF; see PF_WIDE in
+  Two four-lane vectors in one register (PF_V8SF; see L::wide in
   pffft_priv_impl.h, which holds the kernels): single precision on x86-64
   where the compiler targets AVX2 and FMA, a 256-bit register of two
   vectors, SseF32x4::Wide. 32-bit x86 does not get them: with 8 vector

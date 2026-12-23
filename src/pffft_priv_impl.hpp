@@ -167,19 +167,17 @@ namespace {
     passf4<0>                    the plain loop
     passf4<PF_ALL>               with the prefetches (L::prefetch)
     passf4<PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
-    passf4<PF_ROWS>, + PF_ALL    the row kernels (PF_WIDE)
+    passf4<PF_ROWS>, + PF_ALL    the row kernels (L::wide)
     passf4<PF_RI4>, + PF_ALL, + PF_LINES, + both
                                  the [re | im] kernels of the last pass
-                                 (ido == 2; PF_WIDE)
+                                 (ido == 2; L::wide)
 */
 template <class L> struct Cplx4
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Scalar = typename L::Scalar;
-#if PF_WIDE
-  using WideVec = typename Ops::Wide::Vec;
-#endif
+  using Ops     = typename L::Ops;
+  using Vec     = typename L::Vec;
+  using Scalar  = typename L::Scalar;
+  using WideVec = typename L::WideVec;
   /* the types of the kernels passf4<F>, and of passb4_il */
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3, Scalar fsign);
@@ -309,9 +307,8 @@ template <class L> struct Cplx4
     }
   }
 
-#if PF_WIDE
   /* Cplx4::body for ido > 2 and an even l1: rows k and k+1 in each register
-     (see PF_WIDE). Input j of element i/2 of row k is cc[i + j*ido], of row
+     (see L::wide). Input j of element i/2 of row k is cc[i + j*ido], of row
      k+1 cc[i + (j+4)*ido]; output j goes to ch[i + j*l1ido], of row k+1 to
      ch[i + j*l1ido + ido]. Three input and four output pointers, stepped
      together, keep the sixteen streams in registers with gcc and MSVC. */
@@ -392,7 +389,7 @@ template <class L> struct Cplx4
   }
 
   /* Cplx4::body for ido == 2 (no twiddles): each element as [re | im] in one
-     register (see PF_WIDE), e of them per step: 2 with PF_LINES, so that each
+     register (see L::wide), e of them per step: 2 with PF_LINES, so that each
      output stream gets a whole 64-byte line, its two halves stored one after
      the other, as steps() stores its four vectors. */
   static ALWAYS_INLINE(void) ri2(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
@@ -436,25 +433,24 @@ template <class L> struct Cplx4
       }
     }
   }
-#endif
 
   static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   const Scalar fsign, const int pf)
   {
     /* fsign == -1 for forward transform and +1 for backward transform */
-#if PF_WIDE
-    if (pf & PF_RI4) {
-      assert(ido == 2);
-      if ((pf & PF_LINES) && l1 % 2 == 0) ri2(l1, cc, ch, fsign, pf, 2);
-      else ri2(l1, cc, ch, fsign, pf, 1);
-      return;
+    if constexpr (L::wide) {
+      if (pf & PF_RI4) {
+        assert(ido == 2);
+        if ((pf & PF_LINES) && l1 % 2 == 0) ri2(l1, cc, ch, fsign, pf, 2);
+        else ri2(l1, cc, ch, fsign, pf, 1);
+        return;
+      }
+      if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
+        rows2(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
+        return;
+      }
     }
-    if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
-      rows2(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
-      return;
-    }
-#endif
     if ((pf & PF_LINES) && sizeof(Vec) == 16 && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0))
       steps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 2);
     else steps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 1);
@@ -469,49 +465,49 @@ template <class L> struct Cplx4
   {
     const Scalar fsign = +1;
     const int    l1ido = 2 * l1;
-#if PF_WIDE
-    if (pf & PF_RI4) {
-      /* ri2() with the outputs interleaved */
-      const typename Ops::Wide::Index il = YIL_IDX;
-      if (e == 2) {
-        for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
-          WideVec y0, y1, y2, y3, z0, z1, z2, z3;
+    if constexpr (L::wide) {
+      if (pf & PF_RI4) {
+        /* ri2() with the outputs interleaved */
+        const typename Ops::Wide::Index il = YIL_IDX;
+        if (e == 2) {
+          for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
+            WideVec y0, y1, y2, y3, z0, z1, z2, z3;
+            PF_PREFETCH(pf, ch, 1);
+            PF_PREFETCH(pf, ch + 1 * l1ido, 1);
+            PF_PREFETCH(pf, ch + 2 * l1ido, 1);
+            PF_PREFETCH(pf, ch + 3 * l1ido, 1);
+            YPASSF4_RI(cc, y0, y1, y2, y3);
+            YPASSF4_RI(cc + 8, z0, z1, z2, z3);
+            YSTORE(ch, YIL(y0, il));
+            YSTORE(ch + 2, YIL(z0, il));
+            YSTORE(ch + l1ido, YIL(y1, il));
+            YSTORE(ch + l1ido + 2, YIL(z1, il));
+            YSTORE(ch + 2 * l1ido, YIL(y2, il));
+            YSTORE(ch + 2 * l1ido + 2, YIL(z2, il));
+            YSTORE(ch + 3 * l1ido, YIL(y3, il));
+            YSTORE(ch + 3 * l1ido + 2, YIL(z3, il));
+          }
+          return;
+        }
+        for (int k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
           PF_PREFETCH(pf, ch, 1);
           PF_PREFETCH(pf, ch + 1 * l1ido, 1);
           PF_PREFETCH(pf, ch + 2 * l1ido, 1);
           PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-          YPASSF4_RI(cc, y0, y1, y2, y3);
-          YPASSF4_RI(cc + 8, z0, z1, z2, z3);
-          YSTORE(ch, YIL(y0, il));
-          YSTORE(ch + 2, YIL(z0, il));
-          YSTORE(ch + l1ido, YIL(y1, il));
-          YSTORE(ch + l1ido + 2, YIL(z1, il));
-          YSTORE(ch + 2 * l1ido, YIL(y2, il));
-          YSTORE(ch + 2 * l1ido + 2, YIL(z2, il));
-          YSTORE(ch + 3 * l1ido, YIL(y3, il));
-          YSTORE(ch + 3 * l1ido + 2, YIL(z3, il));
+          for (int s = 0; s < e; ++s) {
+            const Vec*    c  = cc + 8 * s;
+            const WideVec c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
+            const WideVec t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3),
+                          t4 = YMULI4(c1, c3);
+            YSTORE(ch + 2 * s, YIL(YADD(t2, t3), il));
+            YSTORE(ch + 2 * s + l1ido, YIL(YADD_FSIGN(t1, t4), il));
+            YSTORE(ch + 2 * s + 2 * l1ido, YIL(YSUB(t2, t3), il));
+            YSTORE(ch + 2 * s + 3 * l1ido, YIL(YSUB_FSIGN(t1, t4), il));
+          }
         }
         return;
       }
-      for (int k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
-        PF_PREFETCH(pf, ch, 1);
-        PF_PREFETCH(pf, ch + 1 * l1ido, 1);
-        PF_PREFETCH(pf, ch + 2 * l1ido, 1);
-        PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-        for (int s = 0; s < e; ++s) {
-          const Vec*    c  = cc + 8 * s;
-          const WideVec c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
-          const WideVec t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3),
-                        t4 = YMULI4(c1, c3);
-          YSTORE(ch + 2 * s, YIL(YADD(t2, t3), il));
-          YSTORE(ch + 2 * s + l1ido, YIL(YADD_FSIGN(t1, t4), il));
-          YSTORE(ch + 2 * s + 2 * l1ido, YIL(YSUB(t2, t3), il));
-          YSTORE(ch + 2 * s + 3 * l1ido, YIL(YSUB_FSIGN(t1, t4), il));
-        }
-      }
-      return;
     }
-#endif
     Vec o[8], q[8];
     for (int k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
       PF_PREFETCH(pf, ch, 1);
@@ -559,13 +555,13 @@ template <class L> struct Cplx4
   static NEVER_INLINE(void) passb4_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
     /* two elements per step (the last argument) for whole-line stores */
-#if PF_WIDE
-    if (pf & PF_RI4) {
-      if ((pf & PF_LINES) && l1 % 2 == 0) call_il<PF_RI4>(pf, l1, cc, ch, 2);
-      else call_il<PF_RI4>(pf, l1, cc, ch, 1);
-      return;
+    if constexpr (L::wide) {
+      if (pf & PF_RI4) {
+        if ((pf & PF_LINES) && l1 % 2 == 0) call_il<PF_RI4>(pf, l1, cc, ch, 2);
+        else call_il<PF_RI4>(pf, l1, cc, ch, 1);
+        return;
+      }
     }
-#endif
     if (L::whole_lines && (pf & PF_LINES) && sizeof(Vec) == 16 && l1 % 2 == 0)
       call_il<0>(pf, l1, cc, ch, 2);
     else call_il<0>(pf, l1, cc, ch, 1);
@@ -582,17 +578,17 @@ template <class L> struct Cplx4
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   Scalar fsign)
   {
-#if PF_WIDE
-    if (ido == 2 && (pf & PF_RI4)) {
-      call_ln<PF_RI4>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-    } else if ((pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido > 2 && l1 % 2 == 0) {
-      call_pf<PF_ROWS>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
+    if constexpr (L::wide) {
+      if (ido == 2 && (pf & PF_RI4)) {
+        call_ln<PF_RI4>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
+      } else if ((pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido > 2 && l1 % 2 == 0) {
+        call_pf<PF_ROWS>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
+      } else {
+        call_ln<0>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
+      }
     } else {
       call_ln<0>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
     }
-#else
-    call_ln<0>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-#endif
   }
 
 private:
@@ -643,7 +639,6 @@ template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<0>;
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL>;
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_LINES>;
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_LINES>;
-#if PF_WIDE
 /* the row kernels (PF_ROWS), with and without the prefetches */
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ROWS>;
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_ROWS>;
@@ -653,7 +648,6 @@ template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_RI4>;
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_RI4>;
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_LINES | PF_RI4>;
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_LINES | PF_RI4>;
-#endif
 } /* namespace */
 
 namespace {
@@ -728,7 +722,7 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
    vector im of imaginary parts as two vectors, or, if the loop's template
    argument Interleaved is true, interleaved, as the INTERLEAVE2 sweep after
    the backward complex transform makes them (for cfftb_il_ps). YPASS_ST: the
-   same of an output [re | im] (PF_WIDE). Macros, so that re is stored before
+   same of an output [re | im] (L::wide). Macros, so that re is stored before
    im is computed: with a function, which gets both, the compilers make other
    code of the loops. */
 #define PASS_ST(j, re, im)                                         \
@@ -759,7 +753,6 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
   and the twiddles are all 1, as in the ido == 2 branch of Cplx4. So
   this pass takes no twiddles, and the strides are constants.
 */
-#if PF_WIDE
 /* The radix-8 [re | im] loop writes 8 output streams l1ido vectors apart.
    Where that is a multiple of the size of one way of the L1 data cache
    (Y_RI8_ALIASED), the 8 lines it writes in a step fall into one set, and
@@ -778,12 +771,9 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
    the 7763 +0.5 to +1.6%, the 9V45 and 6975P-C as without, the 8573C up to
    2 points more. PFFFT_DISABLE_PREFETCH leaves these prefetches out too; a
    build that targets Zen keeps them (PF_NO_PREFETCH is about the output
-   prefetches of the other passes, and Zen 4 is where these pay). A backend
-   that does not define YPREFETCHW runs the loop without them, as one
-   loop. */
-#  if defined(YPREFETCHW) && !defined(PFFFT_DISABLE_PREFETCH)
-#    define Y_RI8_ALIASED(l1ido) ((size_t) (l1ido) * sizeof(Vec) % Ops::Wide::l1_way_bytes == 0)
-#  endif
+   prefetches of the other passes, and Zen 4 is where these pay). */
+#ifndef PFFFT_DISABLE_PREFETCH
+#  define Y_RI8_ALIASED(l1ido) ((size_t) (l1ido) * sizeof(Vec) % Ops::Wide::l1_way_bytes == 0)
 #endif
 /* the prefetches of the 8 output streams; written out: MSVC does not unroll
    a loop of these. A macro: with a function, Clang makes other code of the
@@ -810,12 +800,10 @@ namespace {
 */
 template <class L> struct Cplx8
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Scalar = typename L::Scalar;
-#if PF_WIDE
-  using WideVec = typename Ops::Wide::Vec;
-#endif
+  using Ops     = typename L::Ops;
+  using Vec     = typename L::Vec;
+  using Scalar  = typename L::Scalar;
+  using WideVec = typename L::WideVec;
   /* the types of the kernels passf8<F>, and of passb8_il */
   using Kernel   = void(int ido, int l1, const Vec* cc, Vec* ch, Scalar fsign);
   using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
@@ -825,34 +813,34 @@ template <class L> struct Cplx8
                                   const Scalar fsign, const int pf)
   {
     const int l1ido = 2 * l1;
-#if PF_WIDE
-    if (pf & PF_RI8) {
-      /* here, not in a function of their own, where GCC makes other code of
-         the loops */
-#  ifdef Y_RI8_ALIASED
-      if (Y_RI8_ALIASED(l1ido)) {
+    if constexpr (L::wide) {
+      if (pf & PF_RI8) {
+        /* here, not in a function of their own, where GCC makes other code of
+           the loops */
+#ifdef Y_RI8_ALIASED
+        if (Y_RI8_ALIASED(l1ido)) {
+          for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
+            PF_PREFETCH8;
+            YPREFETCHW(ch + 4);
+            YPREFETCHW(ch + 1 * l1ido + 4);
+            YPREFETCHW(ch + 2 * l1ido + 4);
+            YPREFETCHW(ch + 3 * l1ido + 4);
+            YPREFETCHW(ch + 4 * l1ido + 4);
+            YPREFETCHW(ch + 5 * l1ido + 4);
+            YPREFETCHW(ch + 6 * l1ido + 4);
+            YPREFETCHW(ch + 7 * l1ido + 4);
+            bfly_ri<Interleaved>(cc, ch, l1ido, fsign);
+          }
+          return;
+        }
+#endif
         for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
           PF_PREFETCH8;
-          YPREFETCHW(ch + 4);
-          YPREFETCHW(ch + 1 * l1ido + 4);
-          YPREFETCHW(ch + 2 * l1ido + 4);
-          YPREFETCHW(ch + 3 * l1ido + 4);
-          YPREFETCHW(ch + 4 * l1ido + 4);
-          YPREFETCHW(ch + 5 * l1ido + 4);
-          YPREFETCHW(ch + 6 * l1ido + 4);
-          YPREFETCHW(ch + 7 * l1ido + 4);
           bfly_ri<Interleaved>(cc, ch, l1ido, fsign);
         }
         return;
       }
-#  endif
-      for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
-        PF_PREFETCH8;
-        bfly_ri<Interleaved>(cc, ch, l1ido, fsign);
-      }
-      return;
     }
-#endif
     static const Scalar           K8  = (Scalar) M_SQRT1_2; /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */
     [[maybe_unused]] const Scalar nK8 = -K8;
     for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
@@ -958,31 +946,30 @@ template <class L> struct Cplx8
   /* the backward pass with its output interleaved, as Cplx4::passb4_il */
   static NEVER_INLINE(void) passb8_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
-#if PF_WIDE
-    if (pf & PF_RI8) {
-      call_il<PF_RI8>(pf, l1, cc, ch);
-      return;
+    if constexpr (L::wide) {
+      if (pf & PF_RI8) {
+        call_il<PF_RI8>(pf, l1, cc, ch);
+        return;
+      }
     }
-#endif
     call_il<0>(pf, l1, cc, ch);
   }
 
-  /* the [re | im] kernel if pf has PF_RI8 (PF_WIDE), else the four-lane
+  /* the [re | im] kernel if pf has PF_RI8 (L::wide), else the four-lane
      one; each with the prefetches if pf has PF_ALL, where they are built */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   Scalar fsign)
   {
-#if PF_WIDE
-    if (pf & PF_RI8) call_pf<PF_RI8>(pf, ido, l1, cc, ch, fsign);
-    else call_pf<0>(pf, ido, l1, cc, ch, fsign);
-#else
-    call_pf<0>(pf, ido, l1, cc, ch, fsign);
-#endif
+    if constexpr (L::wide) {
+      if (pf & PF_RI8) call_pf<PF_RI8>(pf, ido, l1, cc, ch, fsign);
+      else call_pf<0>(pf, ido, l1, cc, ch, fsign);
+    } else {
+      call_pf<0>(pf, ido, l1, cc, ch, fsign);
+    }
   }
 
 private:
-#if PF_WIDE
-  /* one step of the [re | im] loops (see PF_WIDE): each element in one
+  /* one step of the [re | im] loops (see L::wide): each element in one
      register, the same operations per element. A pair of results with
      opposite signs, such as K8*(a + b) and K8*(b - a), takes one half of
      the sum and one of the difference of the element and its halves swapped
@@ -1024,7 +1011,6 @@ private:
       YPASS_ST(7, YSUB_FSIGN(t1, t4));
     }
   }
-#endif
 
   /* passf8<Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
      else passf8<Base> */
@@ -1073,12 +1059,10 @@ private:
 */
 template <class L> struct Cplx6
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Scalar = typename L::Scalar;
-#if PF_WIDE
-  using WideVec = typename Ops::Wide::Vec;
-#endif
+  using Ops     = typename L::Ops;
+  using Vec     = typename L::Vec;
+  using Scalar  = typename L::Scalar;
+  using WideVec = typename L::WideVec;
   /* the types of the kernels passf6<F>, and of passb6_il */
   using Kernel   = void(int ido, int l1, const Vec* cc, Vec* ch, Scalar fsign);
   using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
@@ -1087,12 +1071,12 @@ template <class L> struct Cplx6
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar fsign, const int pf)
   {
-#if PF_WIDE
-    if (pf & PF_RI6) {
-      body_ri<Interleaved>(l1, cc, ch, fsign, pf);
-      return;
+    if constexpr (L::wide) {
+      if (pf & PF_RI6) {
+        body_ri<Interleaved>(l1, cc, ch, fsign, pf);
+        return;
+      }
     }
-#endif
     static const Scalar taur  = (Scalar) -0.5;                   /* cos(2*pi/3) */
     static const Scalar taui  = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
     const int           l1ido = 2 * l1;
@@ -1157,12 +1141,12 @@ template <class L> struct Cplx6
   /* the backward pass with its output interleaved, as Cplx4::passb4_il */
   static NEVER_INLINE(void) passb6_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
-#if PF_WIDE
-    if (pf & PF_RI6) {
-      call_il<PF_RI6>(pf, l1, cc, ch);
-      return;
+    if constexpr (L::wide) {
+      if (pf & PF_RI6) {
+        call_il<PF_RI6>(pf, l1, cc, ch);
+        return;
+      }
     }
-#endif
     call_il<0>(pf, l1, cc, ch);
   }
 
@@ -1170,16 +1154,15 @@ template <class L> struct Cplx6
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   Scalar fsign)
   {
-#if PF_WIDE
-    if (pf & PF_RI6) call_pf<PF_RI6>(pf, ido, l1, cc, ch, fsign);
-    else call_pf<0>(pf, ido, l1, cc, ch, fsign);
-#else
-    call_pf<0>(pf, ido, l1, cc, ch, fsign);
-#endif
+    if constexpr (L::wide) {
+      if (pf & PF_RI6) call_pf<PF_RI6>(pf, ido, l1, cc, ch, fsign);
+      else call_pf<0>(pf, ido, l1, cc, ch, fsign);
+    } else {
+      call_pf<0>(pf, ido, l1, cc, ch, fsign);
+    }
   }
 
 private:
-#if PF_WIDE
   /* body on [re | im], as Cplx8::bfly_ri: of a DFT-3, with c and u as in
      body and w = u with its halves swapped, c + w = [cr + ui | ci + ur] and
      c - w = [cr - ui | ci - ur] give Y1 and Y2 */
@@ -1218,7 +1201,6 @@ private:
       }
     }
   }
-#endif
 
   /* passf6<Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
      else passf6<Base> */
@@ -1776,17 +1758,17 @@ namespace {
                            ones (rowsf, rowsb; see RADIX4_ROWS)
     <PF_ALL>               with the prefetches (L::prefetch)
     <PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
-    <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; PF_WIDE
+    <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; L::wide
                            and PFFFT_WIDE_REAL_ROWS)
 */
 template <class L> struct Real4
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Scalar = typename L::Scalar;
-#if PF_WIDE
-  using WideVec = typename Ops::Wide::Vec;
-#endif
+  using Ops     = typename L::Ops;
+  using Vec     = typename L::Vec;
+  using Scalar  = typename L::Scalar;
+  using WideVec = typename L::WideVec;
+  /* whether the row kernels are built */
+  static constexpr bool wide_rows = L::wide && PFFFT_WIDE_REAL_ROWS;
   /* the type of the kernels radf4<F> and radb4<F> */
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3);
@@ -1976,9 +1958,8 @@ template <class L> struct Real4
     }
   }
 
-#if PF_WIDE
   /* bodyf for an even ido > 2 and an even l1: rows k and k+1 at a time,
-     the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
+     the pairs (i-1, i) of both in each register (see L::wide), the first and
      the last element of each row four-lane, with RADF4_FIRST and RADF4_LAST as
      rowsf does them. Row k+1 lies ido vectors after row k in cc and
      4*ido after it in ch. */
@@ -2059,7 +2040,6 @@ template <class L> struct Real4
       }
     }
   }
-#endif
 
   static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
@@ -2067,12 +2047,12 @@ template <class L> struct Real4
   {
     static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
     const int           l1ido       = l1 * ido;
-#if PF_WIDE
-    if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
-      rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
-      return;
+    if constexpr (wide_rows) {
+      if ((pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+        rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+        return;
+      }
     }
-#endif
     if (ido % 2 == 0 && (pf & PF_LINES)) {
       if (sizeof(Vec) == 16 && ido % 4 == 0) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
       else if (sizeof(Vec) == 32) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
@@ -2302,9 +2282,8 @@ template <class L> struct Real4
     }
   }
 
-#if PF_WIDE
   /* bodyb for an even ido > 2 and an even l1: rows k and k+1 at a time,
-     the pairs (i-1, i) of both in each register (see PF_WIDE), the first and
+     the pairs (i-1, i) of both in each register (see L::wide), the first and
      the last element of each row four-lane, with RADB4_FIRST and RADB4_LAST as
      rowsb does them. Row k+1 lies 4*ido vectors after row k in cc and
      ido after it in ch. */
@@ -2396,7 +2375,6 @@ template <class L> struct Real4
       }
     }
   }
-#endif
 
   static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
@@ -2405,12 +2383,12 @@ template <class L> struct Real4
     static const Scalar minus_sqrt2 = (Scalar) -M_SQRT2; /* -2*sin(pi/4) = -sqrt(2) */
     static const Scalar two         = 2;
     const int           l1ido       = l1 * ido;
-#if PF_WIDE
-    if (PFFFT_WIDE_REAL_ROWS && (pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
-      rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
-      return;
+    if constexpr (wide_rows) {
+      if ((pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+        rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+        return;
+      }
     }
-#endif
     if (ido % 2 == 0 && (pf & PF_LINES)) {
       if (sizeof(Vec) == 16 && ido % 4 == 0) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
       else if (sizeof(Vec) == 32) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
@@ -2509,15 +2487,15 @@ private:
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
   {
-#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
-    if ((pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
-      call_pf<Forward, PF_ROWS>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+    if constexpr (wide_rows) {
+      if ((pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+        call_pf<Forward, PF_ROWS>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+      } else {
+        call_ln<Forward>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+      }
     } else {
       call_ln<Forward>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
     }
-#else
-    call_ln<Forward>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
-#endif
   }
   /* with whole-line stores if pf has PF_LINES and the layout stores whole
      lines */

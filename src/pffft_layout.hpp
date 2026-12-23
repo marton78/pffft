@@ -26,6 +26,8 @@
    Everything here depends on the copy (precision, SIMD, lanes), so it is
    in an unnamed namespace, as the copy's other types are. */
 
+#include <type_traits>
+
 namespace {
 
 /* this copy's backend: its scalar, its operations, and whether its passes can
@@ -37,12 +39,17 @@ struct SimdBackend
   template <int Lanes> using Ops = PF_OPS;
 };
 
-/* whether a backend's struct has wide registers (its struct Wide) */
-template <class OpsT, class = void> struct HasWide : std::false_type
-{};
-template <class OpsT>
-struct HasWide<OpsT, std::void_t<typename OpsT::Wide>> : std::true_type
-{};
+/* the struct Wide of a backend's struct (simd/pf_ops.h), or for a backend
+   that has none a type for the declarations, with which nothing is built */
+template <class OpsT, class = void> struct WideOf
+{
+  static constexpr bool built = false;
+  struct Vec;
+};
+template <class OpsT> struct WideOf<OpsT, std::void_t<typename OpsT::Wide>> : OpsT::Wide
+{
+  static constexpr bool built = true;
+};
 
 template <class BackendT, int Lanes>
 struct Layout
@@ -52,6 +59,7 @@ struct Layout
   using Scalar               = typename BackendT::Scalar;
   using Vec                  = typename Ops::Vec;
   using Union                = typename Ops::Union;
+  using WideVec              = typename WideOf<Ops>::Vec;
   static constexpr int lanes = Lanes;
   /* the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
      vectors of 16 bytes or 2 of 32 */
@@ -60,7 +68,7 @@ struct Layout
      per cache line (PF_PREFETCH says why) */
   static constexpr bool prefetch = BackendT::prefetch && sizeof(Vec) < 64;
   /* they have kernels with two vectors per register (PF_ROWS and PF_RI*) */
-  static constexpr bool wide = HasWide<Ops>::value;
+  static constexpr bool wide = WideOf<Ops>::built;
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
 };

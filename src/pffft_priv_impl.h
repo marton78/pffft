@@ -192,13 +192,6 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 #  define PF_PREFETCH(pf, p, dir) ((void)(pf))
 #  define PF_ON 0
 #endif
-/* two four-lane vectors per register, where the SIMD backend provides them
-   (PF_V8SF; so far one of single precision): see PF_WIDE below */
-#ifdef PF_V8SF
-#  define PF_WIDE 1
-#else
-#  define PF_WIDE 0
-#endif
 /* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
    arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
    (bytes per array; every pass writes a whole array): PF_ALL in every pass
@@ -240,19 +233,18 @@ struct PassThresholds<true> {
 } /* namespace */
 
 /*
-  Two four-lane vectors per register (PF_WIDE): where the SIMD backend
-  provides them (PF_V8SF and its operations YADD, YLOAD, ...; so far x86-64
-  with AVX2 and FMA, see simd/pf_sse1_float.h: the x86-64-v3 variant of a
-  build that dispatches at run time, or a build whose own flags enable
-  them), some passes of single precision hold two four-lane vectors in each
-  256-bit register. The data layout stays the
-  four-lane one (SIMD_SZ 4), and each kernel does the operations of the loop
-  it replaces, element by element, so the results are the same bits as
-  there. That holds with contraction within one expression (this project's
-  build: -ffp-contract=on): with gcc's -ffp-contract=fast, gcc fuses
-  other products into FMAs in the four-lane loops of radix 6 than in their
-  [re | im] kernel, and the bits differ where that pass runs. Two ways to
-  pair the vectors:
+  Two four-lane vectors per register (L::wide): where the SIMD backend
+  provides them (its struct Wide with the operations YADD, YLOAD, ...; so
+  far x86-64 with AVX2 and FMA, see simd/pf_sse1_float.h: the x86-64-v3
+  variant of a build that dispatches at run time, or a build whose own flags
+  enable them), some passes of single precision hold two four-lane vectors
+  in each 256-bit register. The data layout stays the four-lane one, and
+  each kernel does the operations of the loop it replaces, element by
+  element, so the results are the same bits as there. That holds with
+  contraction within one expression (this project's build:
+  -ffp-contract=on): with gcc's -ffp-contract=fast, gcc fuses other products into
+  FMAs in the four-lane loops of radix 6 than in their [re | im] kernel, and
+  the bits differ where that pass runs. Two ways to pair the vectors:
 
   - Rows k and k+1 of a pass with twiddles: the same element of two rows,
     which share the twiddles. They lie ido or 4*ido vectors apart, so each
@@ -277,14 +269,13 @@ struct PassThresholds<true> {
   the bits.
   PFFFT_DISABLE_WIDE builds without these kernels.
 */
-#if PF_WIDE
-#  define YADD_FSIGN(a, b) (fsign < 0 ? YSUB(a, b) : YADD(a, b))
-#  define YSUB_FSIGN(a, b) (fsign < 0 ? YADD(a, b) : YSUB(a, b))
+#define YADD_FSIGN(a, b) (fsign < 0 ? YSUB(a, b) : YADD(a, b))
+#define YSUB_FSIGN(a, b) (fsign < 0 ? YADD(a, b) : YSUB(a, b))
 /* VCPLXMUL(ar, ai, LD_PS1(*wr), LD_PS1(fsign * *wi)), the sign in the FMA:
    for fsign -1, ar' = ar*wr + ai*wi and ai' = ai*wr - ar*wi with ar*wr and
    ar*wi rounded, as there. WideVec is the register's type in the templates
    that have wide kernels. */
-#  define YCPLXMUL_FSIGN(ar, ai, Wr, Wi) do {                                  \
+#define YCPLXMUL_FSIGN(ar, ai, Wr, Wi) do {                                    \
     WideVec t_ = YMUL(ar, Wi);                                                 \
     if (fsign < 0) {                                                           \
       ar = YFMADD(ai, Wi, YMUL(ar, Wr)); ai = YFMSUB(ai, Wr, t_);              \
@@ -293,7 +284,7 @@ struct PassThresholds<true> {
     }                                                                          \
   } while (0)
 /* VCPLXMULCONJ(ar, ai, Wr, Wi) */
-#  define YCPLXMULCONJ(ar, ai, Wr, Wi) do {                                    \
+#define YCPLXMULCONJ(ar, ai, Wr, Wi) do {                                      \
     WideVec t_ = YMUL(ai, Wi);                                                 \
     ai = YFNMADD(ar, Wi, YMUL(ai, Wr)); ar = YFMADD(ar, Wr, t_);               \
   } while (0)
@@ -303,11 +294,11 @@ struct PassThresholds<true> {
    it then reloads bases from the stack and rotates them through 20 moves per
    step. An empty asm that takes the stepped pointers as inputs and outputs
    keeps them (gcc and MSVC keep them anyway). */
-#  if defined(__clang__)
-#    define Y_KEEP(p) __asm__("" : "+r"(p))
-#  else
-#    define Y_KEEP(p) ((void)0)
-#  endif
+#if defined(__clang__)
+#  define Y_KEEP(p) __asm__("" : "+r"(p))
+#else
+#  define Y_KEEP(p) ((void)0)
+#endif
 /* The row kernels run in the transforms whose arrays the setup's
    wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
    the defaults and why): passf4<F> of Cplx4 and radf4<F> and radb4<F> of
@@ -322,13 +313,13 @@ struct PassThresholds<true> {
    an EPYC 7763. gcc's complex row kernels win, and stay. Without them
    (PFFFT_WIDE_REAL_ROWS 0) radf4 and radb4 have no row variants, and
    wide_rows_min_real and wide_rows_max_real do nothing. */
-#  ifndef PFFFT_WIDE_REAL_ROWS
-#    if defined(__GNUC__) && !defined(__clang__)
-#      define PFFFT_WIDE_REAL_ROWS 0
-#    else
-#      define PFFFT_WIDE_REAL_ROWS 1
-#    endif
+#ifndef PFFFT_WIDE_REAL_ROWS
+#  if defined(__GNUC__) && !defined(__clang__)
+#    define PFFFT_WIDE_REAL_ROWS 0
+#  else
+#    define PFFFT_WIDE_REAL_ROWS 1
 #  endif
+#endif
 /* The [re | im] kernels (the last complex pass) run in the complex
    transforms whose arrays the setup's wide_ri_min_complex and
    wide_ri4_max_complex, wide_ri6_max_complex and wide_ri8_max_complex take
@@ -339,16 +330,15 @@ struct PassThresholds<true> {
 /* [re | im] kernels: the leg (x1 - x3) times i of a radix-4 butterfly as
    Cplx4::bfly2 computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
-#  define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))
+#define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))
 /* the radix-4 butterfly of Cplx4::ri2 and Cplx4::body_il with PF_LINES,
    without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
-#  define YPASSF4_RI(c, y0, y1, y2, y3) do {                                  \
+#define YPASSF4_RI(c, y0, y1, y2, y3) do {                                    \
     const Scalar *c_ = (const Scalar *)(c);                                    \
     WideVec c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
     WideVec t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
     y0 = YADD(t2_, t3_); y1 = YADD_FSIGN(t1_, t4_); y2 = YSUB(t2_, t3_); y3 = YSUB_FSIGN(t1_, t4_); \
   } while (0)
-#endif
 
 /*
   Butterfly macros. Where two loops compute the same butterfly (a pass
@@ -453,18 +443,14 @@ struct PassThresholds<true> {
    file) */
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<0>;
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL>;
-#if PF_WIDE
 /* the [re | im] kernel (PF_RI8), with and without the prefetches */
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_RI8>;
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL | PF_RI8>;
-#endif
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<0>;
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL>;
-#if PF_WIDE
 /* the [re | im] kernel (PF_RI6), with and without the prefetches */
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_RI6>;
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL | PF_RI6>;
-#endif
 
 /* the backward passes with their output interleaved, for cfftb_il_ps */
 #if SIMD_SZ == 4 || SIMD_SZ == 8
@@ -498,18 +484,14 @@ template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<0>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_LINES>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL | PF_LINES>;
-#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ROWS>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL | PF_ROWS>;
-#endif
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<0>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_LINES>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_LINES>;
-#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ROWS>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_ROWS>;
-#endif
 
 /* real radix 5: Real5 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
