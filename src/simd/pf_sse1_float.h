@@ -33,7 +33,7 @@
 #ifndef PF_SSE1_FLT_H
 #define PF_SSE1_FLT_H
 
-/* SSE, float, 4 lanes: with FMA as a struct (pf_ops.h), without as macros */
+/* SSE, float, 4 lanes */
 #include "pf_fma_x86.h" /* PFFFT_X86_HAVE_SSE */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE)
 
@@ -52,6 +52,7 @@
 #  if defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && (defined(__x86_64__) || defined(_M_X64))
 #    define PF_V8SF 1
 #  endif
+#endif
 
 namespace {
 struct SseF32x4
@@ -66,15 +67,18 @@ struct SseF32x4
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return _mm_mul_ps(a, b); }
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b) { return _mm_div_ps(a, b); }
   static ALWAYS_INLINE(Vec) sqrt(Vec a) { return _mm_sqrt_ps(a); }
+#  ifdef PFFFT_X86_HAVE_FMA
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm_fmadd_ps(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm_fnmadd_ps(a, b, c); }
+#  endif
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm_load_ps(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm_loadu_ps(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { _mm_storeu_ps(p, v); }
   static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
 
   /* The second output is written first, here and in uninterleave2: in the
-     other order Clang's loop of cplx_finalize_reorder is 6% longer. */
+     other order Clang's loops get longer, with FMA that of
+     cplx_finalize_reorder by 6%. */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const Vec l = _mm_unpacklo_ps(a, b);
@@ -157,10 +161,10 @@ struct SseF32x4
 };
 } /* namespace */
 #  define PF_OPS SseF32x4
+#  ifndef PFFFT_X86_HAVE_FMA
+#    define PF_OPS_NO_MADD 1
+#  endif
 using v4sf = SseF32x4::Vec;
-#else
-typedef __m128 v4sf;
-#endif
 
 /* 4 floats by simd vector -- this is pretty much hardcoded in the preprocess/finalize functions
  *  anyway so you will have to work if you want to enable AVX with its 256-bit vectors. */
@@ -175,36 +179,6 @@ PF_LOCAL_TYPES_END
 
 #  define VARCH "SSE1"
 #  define VREQUIRES_ALIGN 1
-
-#ifndef PF_OPS
-#  define VZERO() _mm_setzero_ps()
-#  define VMUL(a,b) _mm_mul_ps(a,b)
-#  define VADD(a,b) _mm_add_ps(a,b)
-#  define VMADD(a,b,c) _mm_add_ps(_mm_mul_ps(a,b), c)
-#  define VMSUB(a,b,c) _mm_sub_ps(c, _mm_mul_ps(a,b))
-#  define VSUB(a,b) _mm_sub_ps(a,b)
-#  define LD_PS1(p) _mm_set1_ps(p)
-#  define VLOAD_UNALIGNED(ptr)  _mm_loadu_ps(ptr)
-#  define VLOAD_ALIGNED(ptr)    _mm_load_ps(ptr)
-#  define VSTORE_UNALIGNED(ptr, v) _mm_storeu_ps(ptr, v)
-#  define VDIV(a,b) _mm_div_ps(a,b)
-#  define VSQRT(a) _mm_sqrt_ps(a)
-
-#  define INTERLEAVE2(in1, in2, out1, out2) { v4sf tmp__ = _mm_unpacklo_ps(in1, in2); out2 = _mm_unpackhi_ps(in1, in2); out1 = tmp__; }
-#  define UNINTERLEAVE2(in1, in2, out1, out2) { v4sf tmp__ = _mm_shuffle_ps(in1, in2, _MM_SHUFFLE(2,0,2,0)); out2 = _mm_shuffle_ps(in1, in2, _MM_SHUFFLE(3,1,3,1)); out1 = tmp__; }
-#  define VTRANSPOSE4(x0,x1,x2,x3) _MM_TRANSPOSE4_PS(x0,x1,x2,x3)
-#  define VSWAPHL(a,b) _mm_shuffle_ps(b, a, _MM_SHUFFLE(3,2,1,0))
-
-/* a with lane 0 replaced by the scalar f */
-#  define VSET_LANE0(a,f) _mm_move_ss(a, _mm_set_ss(f))
-
-/* reverse/flip all floats */
-#  define VREV_S(a)    _mm_shuffle_ps(a, a, _MM_SHUFFLE(0,1,2,3))
-/* reverse/flip complex floats */
-#  define VREV_C(a)    _mm_shuffle_ps(a, a, _MM_SHUFFLE(1,0,3,2))
-
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0xF) == 0)
-#endif
 
 #endif
 
