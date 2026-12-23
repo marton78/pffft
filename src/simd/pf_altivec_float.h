@@ -33,15 +33,113 @@
 #ifndef PF_ALTIVEC_FLT_H
 #define PF_ALTIVEC_FLT_H
 
-/*
-   Altivec support macros
-*/
+/* AltiVec, float, 4 lanes, big- and little-endian, with or without VSX: the
+   operations as pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && (defined(__ppc__) || defined(__ppc64__) || defined(__powerpc__) || defined(__powerpc64__)) \
     && (defined(__VEC__) || defined(__ALTIVEC__))
-#include <altivec.h>
-typedef __vector float v4sf;
-/* the control of vec_perm, one name for PF_LITERAL */
-typedef __vector unsigned char pf_altivec_perm;
+#  include <altivec.h>
+namespace {
+struct AltivecF32x4
+{
+  using Scalar = float;
+  using Vec    = __vector float;
+  using Perm   = __vector unsigned char; /* the control of vec_perm */
+
+  static ALWAYS_INLINE(Vec) zero() { return (Vec) vec_splat_u8(0); }
+  static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return vec_add(a, b); }
+  static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return vec_sub(a, b); }
+  static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return vec_madd(a, b, zero()); }
+  static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return vec_madd(a, b, c); }
+  static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vec_nmsub(a, b, c); }
+
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return vec_ld(0, p); }
+  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
+/* VSX (POWER7 and later, so every ppc64le) loads from any address; there,
+   vec_lvsl is deprecated for little endian. AltiVec alone (G4, G5) loads
+   aligned vectors only, so an unaligned load is two aligned ones and a
+   permute. Its set1 loads the scalar, hence the reference: by value, every
+   twiddle would be copied to the stack first. */
+#  if defined(__VSX__)
+  static ALWAYS_INLINE(Vec) set1(const Scalar& s) { return vec_splats(s); }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return vec_xl(0, p); }
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vec_xst(v, 0, p); }
+  static ALWAYS_INLINE(Vec) div(Vec a, Vec b) { return vec_div(a, b); }
+  static ALWAYS_INLINE(Vec) sqrt(Vec a) { return vec_sqrt(a); }
+#  else
+  static ALWAYS_INLINE(Vec) set1(const Scalar& s)
+  {
+    const Vec v = vec_lde(0, &s);
+    return vec_splat(vec_perm(v, v, vec_lvsl(0, &s)), 0);
+  }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p)
+  {
+    return vec_perm(vec_ld(0, p), vec_ld(15, p), vec_lvsl(0, p));
+  }
+  /* AltiVec has no unaligned store (vec_st ignores the low bits of the
+     address), no vector division and no square root, only estimates of the
+     reciprocal (vec_re) and of the reciprocal square root (vec_rsqrte) of
+     about 12 bits. Two Newton steps each give nearly float precision. sqrt
+     needs a > 0: at 0 the estimate is infinite and the result NaN. */
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { memcpy(p, &v, sizeof v); }
+  static ALWAYS_INLINE(Vec) div(Vec a, Vec b)
+  {
+    const Vec one = vec_splats(1.0f);
+    Vec       r   = vec_re(b);
+    r             = vec_madd(r, vec_nmsub(b, r, one), r);
+    r             = vec_madd(r, vec_nmsub(b, r, one), r);
+    return mul(a, r);
+  }
+  static ALWAYS_INLINE(Vec) sqrt(Vec a)
+  {
+    const Vec half = vec_splats(0.5f), one = vec_splats(1.0f);
+    Vec       e = vec_rsqrte(a);
+    e           = vec_madd(mul(e, half), vec_nmsub(a, mul(e, e), one), e);
+    e           = vec_madd(mul(e, half), vec_nmsub(a, mul(e, e), one), e);
+    return mul(a, e);
+  }
+#  endif
+
+  static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
+  {
+    const Vec l = vec_mergeh(a, b);
+    hi          = vec_mergel(a, b);
+    lo          = l;
+  }
+  static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
+  {
+    const Vec e = vec_perm(a, b, Perm{0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27});
+    odd  = vec_perm(a, b, Perm{4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31});
+    even = e;
+  }
+  static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
+  {
+    const Vec t0 = vec_mergeh(r0, r2);
+    const Vec t1 = vec_mergel(r0, r2);
+    const Vec t2 = vec_mergeh(r1, r3);
+    const Vec t3 = vec_mergel(r1, r3);
+    r0           = vec_mergeh(t0, t2);
+    r1           = vec_mergel(t0, t2);
+    r2           = vec_mergeh(t1, t3);
+    r3           = vec_mergel(t1, t3);
+  }
+
+  static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b)
+  {
+    return vec_perm(a, b, Perm{16, 17, 18, 19, 20, 21, 22, 23, 8, 9, 10, 11, 12, 13, 14, 15});
+  }
+  static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s) { return vec_insert(s, a, 0); }
+  static ALWAYS_INLINE(Vec) reverse(Vec a)
+  {
+    return vec_perm(a, a, Perm{12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3});
+  }
+  static ALWAYS_INLINE(Vec) reverse_pairs(Vec a)
+  {
+    return vec_perm(a, a, Perm{8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7});
+  }
+};
+} /* namespace */
+#  define PF_OPS AltivecF32x4
+using v4sf = AltivecF32x4::Vec;
 
 #  define SIMD_SZ 4
 
@@ -52,85 +150,9 @@ typedef union PF_MAY_ALIAS v4sf_union {
 } v4sf_union;
 PF_LOCAL_TYPES_END
 
-#  define VREQUIRES_ALIGN 1  /* not sure, if really required */
 #  define VARCH "ALTIVEC"
-#  define VZERO() ((__vector float) vec_splat_u8(0))
-#  define VMUL(a,b) vec_madd(a,b, VZERO())
-#  define VADD(a,b) vec_add(a,b)
-#  define VMADD(a,b,c) vec_madd(a,b,c)
-#  define VMSUB(a,b,c) vec_nmsub(a,b,c)
-#  define VSUB(a,b) vec_sub(a,b)
-/* VSX (POWER7 and later, so every ppc64le) loads from any address; there,
- * vec_lvsl is deprecated for little endian. AltiVec alone (G4, G5) loads
- * aligned vectors only, so an unaligned load is two aligned ones and a
- * permute. */
-#if defined(__VSX__)
-static inline v4sf ld_ps1(const float *p) { return vec_splats(*p); }
-#  define VLOAD_UNALIGNED(ptr)  vec_xl(0, (const float *)(ptr))
-#else
-static inline v4sf ld_ps1(const float *p) { v4sf v=vec_lde(0,p); return vec_splat(vec_perm(v, v, vec_lvsl(0, p)), 0); }
-#  define VLOAD_UNALIGNED(ptr)  vec_perm(vec_ld(0, ptr), vec_ld(15, ptr), vec_lvsl(0, ptr))
-#endif
-#  define LD_PS1(p) ld_ps1(&p)
-#  define VLOAD_ALIGNED(ptr)    vec_ld(0, ptr)
-#if defined(__VSX__)
-#  define VSTORE_UNALIGNED(ptr, v) vec_xst(v, 0, (float *)(ptr))
-#  define VDIV(a,b) vec_div(a,b)
-#  define VSQRT(a) vec_sqrt(a)
-#else
-/* AltiVec has no unaligned store (vec_st ignores the low bits of the
-   address), no vector division and no square root, only estimates of the
-   reciprocal (vec_re) and of the reciprocal square root (vec_rsqrte) of
-   about 12 bits. Two Newton steps each give nearly float precision. VSQRT
-   needs x > 0: at 0 the estimate is infinite and the result NaN. */
-static inline void pf_altivec_storeu(float *p, v4sf v) { memcpy(p, &v, sizeof v); }
-static inline v4sf pf_altivec_div(v4sf a, v4sf b) {
-  const v4sf one = vec_splats(1.0f);
-  v4sf r = vec_re(b);
-  r = vec_madd(r, vec_nmsub(b, r, one), r);
-  r = vec_madd(r, vec_nmsub(b, r, one), r);
-  return VMUL(a, r);
-}
-static inline v4sf pf_altivec_sqrt(v4sf x) {
-  const v4sf half = vec_splats(0.5f), one = vec_splats(1.0f);
-  v4sf e = vec_rsqrte(x);
-  e = vec_madd(VMUL(e, half), vec_nmsub(x, VMUL(e, e), one), e);
-  e = vec_madd(VMUL(e, half), vec_nmsub(x, VMUL(e, e), one), e);
-  return VMUL(x, e);
-}
-#  define VSTORE_UNALIGNED(ptr, v) pf_altivec_storeu((float *)(ptr), v)
-#  define VDIV(a,b) pf_altivec_div(a,b)
-#  define VSQRT(a) pf_altivec_sqrt(a)
-#endif
-#  define INTERLEAVE2(in1, in2, out1, out2) { v4sf tmp__ = vec_mergeh(in1, in2); out2 = vec_mergel(in1, in2); out1 = tmp__; }
-#  define UNINTERLEAVE2(in1, in2, out1, out2) {                           \
-    __vector unsigned char vperm1 = {0,1,2,3,8,9,10,11,16,17,18,19,24,25,26,27}; \
-    __vector unsigned char vperm2 = {4,5,6,7,12,13,14,15,20,21,22,23,28,29,30,31}; \
-    v4sf tmp__ = vec_perm(in1, in2, vperm1); out2 = vec_perm(in1, in2, vperm2); out1 = tmp__; \
-  }
-#  define VTRANSPOSE4(x0,x1,x2,x3) {              \
-    v4sf y0 = vec_mergeh(x0, x2);               \
-    v4sf y1 = vec_mergel(x0, x2);               \
-    v4sf y2 = vec_mergeh(x1, x3);               \
-    v4sf y3 = vec_mergel(x1, x3);               \
-    x0 = vec_mergeh(y0, y2);                    \
-    x1 = vec_mergel(y0, y2);                    \
-    x2 = vec_mergeh(y1, y3);                    \
-    x3 = vec_mergel(y1, y3);                    \
-  }
-#  define VSWAPHL(a,b) vec_perm(a,b, PF_LITERAL(pf_altivec_perm){16,17,18,19,20,21,22,23,8,9,10,11,12,13,14,15})
-
-/* a with lane 0 replaced by the scalar f */
-#  define VSET_LANE0(a,f) vec_insert(f, a, 0)
-
-/* reverse/flip all floats */
-#  define VREV_S(a)    vec_perm(a,a, PF_LITERAL(pf_altivec_perm){12,13,14,15,8,9,10,11,4,5,6,7,0,1,2,3})
-/* reverse/flip complex floats */
-#  define VREV_C(a)    vec_perm(a,a, PF_LITERAL(pf_altivec_perm){8,9,10,11,12,13,14,15,0,1,2,3,4,5,6,7})
-
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0xF) == 0)
+#  define VREQUIRES_ALIGN 1  /* not sure, if really required */
 
 #endif
 
-#endif /* PF_SSE1_FLT_H */
-
+#endif /* PF_ALTIVEC_FLT_H */
