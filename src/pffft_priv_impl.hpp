@@ -148,12 +148,10 @@ template <class L> struct Cplx3
 };
 /* the kernels, instantiated where the functions they replace stood: as
    instances made at the end of the file, gcc folds and clones them
-   otherwise than it did those functions. A kernel that call() picks and
-   that is not listed here is still made, there: the list follows call() */
+   otherwise than it did those functions. The list has every kernel that a
+   call() can pick; one that it does not pick in this copy leaves no code */
 template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<0>;
-#if PF_ON
 template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<PF_ALL>;
-#endif
 } /* namespace */
 
 namespace {
@@ -642,31 +640,19 @@ private:
 };
 /* the kernels, instantiated here as those of Cplx3 */
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<0>;
-#if PF_ON
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL>;
-#endif
-#if LN_ON
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_LINES>;
-#endif
-#if PF_ON && LN_ON
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_LINES>;
-#endif
 #if PF_WIDE
 /* the row kernels (PF_ROWS), with and without the prefetches */
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ROWS>;
-#  if PF_ON
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_ROWS>;
-#  endif
 /* the [re | im] kernel of the last pass (PF_RI4; ido == 2), with and
    without the prefetches and whole-line stores */
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_RI4>;
-#  if PF_ON
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_RI4>;
-#  endif
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_LINES | PF_RI4>;
-#  if PF_ON
 template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_LINES | PF_RI4>;
-#  endif
 #endif
 } /* namespace */
 

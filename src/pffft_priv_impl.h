@@ -469,26 +469,18 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
    instantiated here for their place in the object (see the top of that
    file) */
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<0>;
-#if PF_ON
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL>;
-#endif
 #if PF_WIDE
 /* the [re | im] kernel (PF_RI8), with and without the prefetches */
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_RI8>;
-#  if PF_ON
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL | PF_RI8>;
-#  endif
 #endif
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<0>;
-#if PF_ON
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL>;
-#endif
 #if PF_WIDE
 /* the [re | im] kernel (PF_RI6), with and without the prefetches */
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_RI6>;
-#  if PF_ON
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL | PF_RI6>;
-#  endif
 #endif
 
 /* the backward passes with their output interleaved, for cfftb_il_ps */
@@ -506,83 +498,51 @@ template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
 /* real radix 2: Real2 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<0>;
-#if PF_ON
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<PF_ALL>;
-#endif
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<0>;
-#if PF_ON
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<PF_ALL>;
-#endif
 
 /* real radix 3: Real3 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<0>;
-#if PF_ON
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<PF_ALL>;
-#endif
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<0>;
-#if PF_ON
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<PF_ALL>;
-#endif
 
 /* real radix 4: Real4 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<0>;
-#if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL>;
-#endif
-#if LN_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_LINES>;
-#endif
-#if PF_ON && LN_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL | PF_LINES>;
-#endif
 #if PF_WIDE && PFFFT_WIDE_REAL_ROWS
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ROWS>;
-#  if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL | PF_ROWS>;
-#  endif
 #endif
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<0>;
-#if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL>;
-#endif
-#if LN_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_LINES>;
-#endif
-#if PF_ON && LN_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_LINES>;
-#endif
 #if PF_WIDE && PFFFT_WIDE_REAL_ROWS
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ROWS>;
-#  if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_ROWS>;
-#  endif
 #endif
 
 /* real radix 5: Real5 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<0>;
-#if PF_ON
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<PF_ALL>;
-#endif
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<0>;
-#if PF_ON
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<PF_ALL>;
-#endif
 
 /* real radix 8 and 6 (pffft_priv_impl.hpp), instantiated here for their
    place in the object (see the top of that file) */
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radf8;
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<0>;
-#if PF_ON
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<PF_ALL>;
-#endif
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radf6;
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<0>;
-#if PF_ON
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
-#endif
 
 #define IFAC_MAX_SIZE 25 /* max number of integer factors for the decomposition, +2 */
 
