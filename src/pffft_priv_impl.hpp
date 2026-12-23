@@ -808,6 +808,11 @@ template <class L> struct Cplx8
   using Kernel   = void(int ido, int l1, const Vec* cc, Vec* ch, Scalar fsign);
   using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
 
+  /* With eight lanes (whose backends have FMA) the K8 products are fused
+     into the additions of Step 4, as in DFT8_FWD: one rounding fewer per odd
+     output, which keeps double precision as accurate as four lanes at the
+     powers of 4, where eight lanes take a radix-8 pass and four lanes none. */
+  static constexpr bool fused = L::lanes == 8;
   template <bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar fsign, const int pf)
@@ -870,20 +875,18 @@ template <class L> struct Cplx8
       /* d1 *= W8^1 = K8*(1 + fsign*j) */
       /* d2 *= W8^2 = fsign*j: in Step 4 */
       /* d3 *= W8^3 = K8*(-1 + fsign*j) */
-#if SIMD_SZ == 8
-      /* Eight lanes (whose backends have FMA): the K8 products fused into
-         the additions of Step 4, as in DFT8_FWD: one rounding fewer per
-         odd output, which keeps double precision as accurate as four lanes
-         at the powers of 4, where eight lanes take a radix-8 pass and four
-         lanes none. u1 and u3 are d1 and d3 before their K8. */
-      const Vec u1r = VSUB_FSIGN(d1r, d1i), u1i = VADD_FSIGN(d1i, d1r);
-      const Vec u3r = VADD_FSIGN(d3r, d3i), u3i = VSUB_FSIGN(d3i, d3r);
-#else
-      const Vec e1r = VMUL(LD_PS1(K8), VSUB_FSIGN(d1r, d1i));
-      const Vec e1i = VMUL(LD_PS1(K8), VADD_FSIGN(d1i, d1r));
-      const Vec e3r = VMUL(LD_PS1(nK8), VADD_FSIGN(d3r, d3i));
-      const Vec e3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(d3i, d3r));
-#endif
+      Vec e1r, e1i, e3r, e3i;
+      if constexpr (fused) { /* Step 4 multiplies */
+        e1r = VSUB_FSIGN(d1r, d1i);
+        e1i = VADD_FSIGN(d1i, d1r);
+        e3r = VADD_FSIGN(d3r, d3i);
+        e3i = VSUB_FSIGN(d3i, d3r);
+      } else {
+        e1r = VMUL(LD_PS1(K8), VSUB_FSIGN(d1r, d1i));
+        e1i = VMUL(LD_PS1(K8), VADD_FSIGN(d1i, d1r));
+        e3r = VMUL(LD_PS1(nK8), VADD_FSIGN(d3r, d3i));
+        e3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(d3i, d3r));
+      }
 
       /* Step 3: DFT-4 on sums -> even outputs (0,2,4,6) */
       {
@@ -904,29 +907,30 @@ template <class L> struct Cplx8
         /* d2 times fsign*j: d2r' = -fsign*d2i, d2i' = fsign*d2r */
         const Vec t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);
         const Vec t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);
-#if SIMD_SZ == 8
-        const Vec k_ = LD_PS1(K8);
-        const Vec er = VSUB(u1r, u3r), ei = VSUB(u1i, u3i); /* t3 = K8*e */
-        const Vec ar = VADD(u1r, u3r), ai = VADD(u1i, u3i); /* t4 = K8*(-ai, ar) */
-        PASS_ST(1, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
-        PASS_ST(5, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));
-        if (fsign < 0) {
-          PASS_ST(3, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
-          PASS_ST(7, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+        if constexpr (fused) {
+          /* the K8 of e1 and the -K8 of e3, left out in Step 2 */
+          const Vec k_ = LD_PS1(K8);
+          const Vec er = VSUB(e1r, e3r), ei = VSUB(e1i, e3i); /* t3 = K8*e */
+          const Vec ar = VADD(e1r, e3r), ai = VADD(e1i, e3i); /* t4 = K8*(-ai, ar) */
+          PASS_ST(1, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
+          PASS_ST(5, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));
+          if (fsign < 0) {
+            PASS_ST(3, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+            PASS_ST(7, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+          } else {
+            PASS_ST(3, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+            PASS_ST(7, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+          }
         } else {
-          PASS_ST(3, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
-          PASS_ST(7, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
-        }
-#else
-        const Vec t4i = VSUB(e1r, e3r); /* times fsign below */
-        const Vec t4r = VSUB(e3i, e1i);
-        const Vec t3r = VADD(e1r, e3r), t3i = VADD(e1i, e3i);
+          const Vec t4i = VSUB(e1r, e3r); /* times fsign below */
+          const Vec t4r = VSUB(e3i, e1i);
+          const Vec t3r = VADD(e1r, e3r), t3i = VADD(e1i, e3i);
 
-        PASS_ST(1, VADD(t2r, t3r), VADD(t2i, t3i));
-        PASS_ST(3, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));
-        PASS_ST(5, VSUB(t2r, t3r), VSUB(t2i, t3i));
-        PASS_ST(7, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));
-#endif
+          PASS_ST(1, VADD(t2r, t3r), VADD(t2i, t3i));
+          PASS_ST(3, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));
+          PASS_ST(5, VSUB(t2r, t3r), VSUB(t2i, t3i));
+          PASS_ST(7, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));
+        }
       }
     }
   }
@@ -3210,10 +3214,9 @@ template <class L> struct SplitTop
   /* the largest of them: x in body() and the chunks that
      split_top_inplace_ps() has on the stack are made for it */
   static constexpr int max_radix = 5;
-  /* whether the backward modes are built */
+  /* whether the layout has the backward modes */
   static constexpr bool backward = L::lanes == 4;
 
-#if SIMD_SZ == 4 /* the backward modes */
   /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
      cplx_preprocess (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
      (SPLIT_TOP_RPRE) of in; dk = Ncvec/4 */
@@ -3250,7 +3253,6 @@ template <class L> struct SplitTop
     x[6] = r3;
     x[7] = i3;
   }
-#endif
 
   /* the butterflies of Cplx3::body, Cplx4::body and Cplx5::body for
      element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
@@ -3328,7 +3330,8 @@ template <class L> struct SplitTop
      sweep of mode would write from in, into ch; wa, fsign as for the kernels
      of Cplx3, Cplx4 and Cplx5 */
   static ALWAYS_INLINE(void) body(const int p, const int mode, int M, const Vec* in, Vec* ch,
-                                  const Scalar* wa, const Vec* e, Vec* tmp, size_t chunk,
+                                  const Scalar* wa, [[maybe_unused]] const Vec* e,
+                                  [[maybe_unused]] Vec* tmp, [[maybe_unused]] size_t chunk,
                                   const Scalar fsign, const int pf)
   {
     const int ido = 2 * M;
@@ -3347,9 +3350,7 @@ template <class L> struct SplitTop
         }
         bfly(p, x, ch, i, ido, wa, fsign, pf, ne);
       }
-    }
-#if SIMD_SZ == 4 /* the backward modes */
-    else {
+    } else if constexpr (backward) {
       /* the preprocess of SPLIT_TOP_CHUNK_BYTES of each block into tmp, then
          the pass over them: reading the 4p streams of the reorder group by
          group, or in chunks of 2 KiB, took more time than the sweep it saves */
@@ -3375,11 +3376,6 @@ template <class L> struct SplitTop
         }
       }
     }
-#else
-    (void) e;
-    (void) tmp;
-    (void) chunk;
-#endif
   }
 
   /* the pass for radix P and mode Mode with the flags pf: only P == 4 has a
@@ -3412,7 +3408,6 @@ template <class L> struct SplitTop
     else split_top<5, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
   }
 
-#if SIMD_SZ == 4
   /* the kernel for radix p and mode, any of the three */
   static ALWAYS_INLINE(void) call(int p, int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
                                   const Vec* e, Vec* tmp, size_t chunk, int pf)
@@ -3431,6 +3426,5 @@ private:
     else if (mode == SPLIT_TOP_PRE) split_top<P, SPLIT_TOP_PRE>(M, in, ch, wa, e, tmp, chunk, pf);
     else split_top<P, SPLIT_TOP_RPRE>(M, in, ch, wa, e, tmp, chunk, pf);
   }
-#endif
 };
 } /* namespace */
