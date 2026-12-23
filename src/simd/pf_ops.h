@@ -10,7 +10,7 @@
      zero(), set1(s)        all lanes 0, all lanes s
      add, sub, mul(a, b)
      madd(a, b, c)          a*b + c, rounded once where the target has FMA
-     nmadd(a, b, c)         c - a*b, likewise
+     nmadd(a, b, c)         c - a*b, likewise (but see PF_OPS_NO_MADD below)
      load(p), loadu(p)      from an address aligned as aligned() says, from
                             any address
      aligned(p)             whether the transforms take a buffer at p
@@ -73,6 +73,12 @@
    A backend may have more functions, with macros in its own header (the
    pairs of pf_avx_double.h).
 
+   A backend without FMA can leave out madd and nmadd and define
+   PF_OPS_NO_MADD: VMADD and VMSUB are an add or sub of a mul then. The
+   arguments of a function are computed before its body, so with madd the c of
+   a*b + c, often a product or a load itself, would come before a*b; Clang
+   keeps the order, and with SSE some loops of radix 5 get longer.
+
    How the macros of interleave2 and uninterleave2 call the functions is the
    backend's choice too, whichever gives the shorter loops: PF_OPS_SHUFFLES is
 
@@ -116,13 +122,21 @@ namespace {
 using Ops = PF_OPS;
 }
 
-#define VZERO()                Ops::zero()
-#define LD_PS1(s)              Ops::set1(s)
-#define VADD(a, b)             Ops::add(a, b)
-#define VSUB(a, b)             Ops::sub(a, b)
-#define VMUL(a, b)             Ops::mul(a, b)
-#define VMADD(a, b, c)         Ops::madd(a, b, c)
-#define VMSUB(a, b, c)         Ops::nmadd(a, b, c) /* c - a*b, whatever its name says */
+#define VZERO()    Ops::zero()
+#define LD_PS1(s)  Ops::set1(s)
+#define VADD(a, b) Ops::add(a, b)
+#define VSUB(a, b) Ops::sub(a, b)
+#define VMUL(a, b) Ops::mul(a, b)
+
+/* VMSUB is c - a*b, whatever its name says */
+#ifdef PF_OPS_NO_MADD
+#  define VMADD(a, b, c) Ops::add(Ops::mul(a, b), c)
+#  define VMSUB(a, b, c) Ops::sub(c, Ops::mul(a, b))
+#else
+#  define VMADD(a, b, c) Ops::madd(a, b, c)
+#  define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#endif
+
 #define VLOAD_ALIGNED(p)       Ops::load(p)
 #define VLOAD_UNALIGNED(p)     Ops::loadu(p)
 #define VALIGNED(p)            Ops::aligned(p)
