@@ -152,7 +152,7 @@ struct HeliumF32x4
 #  define PF_OPS HeliumF32x4
 /* else GCC's loops with an uninterleave2 of two loads are up to 13
    instructions longer */
-#  define PF_OPS_IN_DIRECT 1
+#  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
 using v4sf = HeliumF32x4::Vec;
 
 #  define SIMD_SZ 4

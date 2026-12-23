@@ -168,7 +168,7 @@ struct NeonF32x4
 } /* namespace */
 #  define PF_OPS NeonF32x4
 /* else Clang's loop of passb8_il is 4 to 5% longer */
-#  define PF_OPS_OUT_LAST 1
+#  define PF_OPS_SHUFFLES PF_SHUFFLES_OUT_LAST
 using v4sf = NeonF32x4::Vec;
 
 #  define SIMD_SZ 4

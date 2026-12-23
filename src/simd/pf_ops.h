@@ -64,7 +64,7 @@
                             cores whose 256-bit stores need it (see Cplx8)
 
    All are static and always inlined. They take vectors by value (but see
-   PF_OPS_IN_DIRECT below), and their outputs, where they have several, as
+   PF_OPS_SHUFFLES below), and their outputs, where they have several, as
    references. A vector passed by value may come from the place of an output;
    load_transpose8 reads memory, which its outputs must not be in. set1 takes
    the scalar as the backend's compilers do best with, by value or, where it
@@ -73,21 +73,24 @@
    A backend may have more functions, with macros in its own header (the
    pairs of pf_avx_double.h).
 
-   A backend that defines PF_OPS_OUT_LAST gets the addresses of the outputs of
-   interleave2 and uninterleave2 evaluated after the operation, and the first
-   output written first. Which order gives the shorter loops depends on the
-   backend and the compiler.
+   How the macros of interleave2 and uninterleave2 call the functions is the
+   backend's choice too, whichever gives the shorter loops: PF_OPS_SHUFFLES is
 
-   A backend whose interleave2 and uninterleave2 go through memory defines
-   PF_OPS_IN_DIRECT and takes their inputs as const references: the macros
-   pass these on as they are written then, so that a vector in memory is
-   loaded just before the function stores it, not both before the first
-   store. The function may write an output only after it has read both.
-
-   A backend that compiles to better code without functions for interleave2,
-   uninterleave2 and transpose4 defines PF_OPS_OWN_SHUFFLES and the macros
-   INTERLEAVE2, UNINTERLEAVE2 and VTRANSPOSE4 instead, as the four-lane scalar
-   code does.
+     PF_SHUFFLES_IN_ORDER   (if not defined) both inputs are evaluated first, a
+                            before b; the function writes the outputs in place
+     PF_SHUFFLES_OUT_LAST   the same, but the addresses of the outputs are
+                            evaluated after the operation, and the first
+                            output is written first
+     PF_SHUFFLES_DIRECT     the inputs are passed on as they are written, to
+                            functions that take const references. For shuffles
+                            that go through memory: a vector in memory is loaded
+                            just before it is stored there, not both before the
+                            first store. The function may write an output only
+                            after it has read both inputs
+     PF_SHUFFLES_OWN        the backend has no functions for these two and
+                            transpose4, but macros of its own, INTERLEAVE2,
+                            UNINTERLEAVE2 and VTRANSPOSE4 (the four-lane scalar
+                            code)
 
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
@@ -100,6 +103,14 @@
    the layout L, its member L::Ops. */
 #ifndef PF_OPS_H
 #define PF_OPS_H
+
+#define PF_SHUFFLES_IN_ORDER 1
+#define PF_SHUFFLES_OUT_LAST 2
+#define PF_SHUFFLES_DIRECT   3
+#define PF_SHUFFLES_OWN      4
+#ifndef PF_OPS_SHUFFLES
+#  define PF_OPS_SHUFFLES PF_SHUFFLES_IN_ORDER
+#endif
 
 namespace {
 using Ops = PF_OPS;
@@ -123,7 +134,7 @@ using Ops = PF_OPS;
 #define VDIV(a, b)             Ops::div(a, b)
 #define VSQRT(a)               Ops::sqrt(a)
 
-#if !PF_OPS_OWN_SHUFFLES
+#if PF_OPS_SHUFFLES != PF_SHUFFLES_OWN
 /* The function gets vectors of the macro's own: where the rows are elements
    of an array and it gets their addresses, GCC keeps more of the array on the
    stack. */
@@ -141,17 +152,18 @@ using Ops = PF_OPS;
     } while (0)
 
 /* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
-   call from right to left; the first load comes first there too. */
-#  if PF_OPS_IN_DIRECT
+   call from right to left; except with PF_SHUFFLES_DIRECT, the first load
+   comes first there too. */
+#  if PF_OPS_SHUFFLES == PF_SHUFFLES_DIRECT
 #    define PF_OPS_IN_ORDER(op, a, b, out0, out1) Ops::op(a, b, out0, out1)
-#  elif !PF_OPS_OUT_LAST
+#  elif PF_OPS_SHUFFLES == PF_SHUFFLES_IN_ORDER
 #    define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
       do {                                           \
         const typename Ops::Vec in_order_a = (a);    \
         const typename Ops::Vec in_order_b = (b);    \
         Ops::op(in_order_a, in_order_b, out0, out1); \
       } while (0)
-#  else
+#  elif PF_OPS_SHUFFLES == PF_SHUFFLES_OUT_LAST
 #    define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
       do {                                                       \
         const typename Ops::Vec in_order_a = (a);                \
@@ -161,6 +173,8 @@ using Ops = PF_OPS;
         out0 = out_last_0;                                       \
         out1 = out_last_1;                                       \
       } while (0)
+#  else
+#    error "PF_OPS_SHUFFLES has none of the four values"
 #  endif
 #  define INTERLEAVE2(a, b, lo, hi)      PF_OPS_IN_ORDER(interleave2, a, b, lo, hi)
 #  define UNINTERLEAVE2(a, b, even, odd) PF_OPS_IN_ORDER(uninterleave2, a, b, even, odd)
