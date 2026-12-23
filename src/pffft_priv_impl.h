@@ -452,8 +452,9 @@ template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL>;
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_RI6>;
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL | PF_RI6>;
 
-/* the backward passes with their output interleaved, for cfftb_il_ps */
-#if SIMD_SZ == 4 || SIMD_SZ == 8
+/* the backward passes with their output interleaved, for cfftb_il_ps; one
+   lane has no interleaved vectors */
+#if SIMD_SZ != 1
 template Cplx8<SimdLayout>::KernelIl Cplx8<SimdLayout>::passb8_il;
 template Cplx6<SimdLayout>::KernelIl Cplx6<SimdLayout>::passb6_il;
 template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
@@ -933,7 +934,6 @@ void Fft<L>::rfftb_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, con
   }
 }
 
-#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
@@ -1014,7 +1014,6 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_ps(int n, const Vec *input_readonly, Vec *w
   }
   return in; /* this is in fact the output .. */
 }
-#endif /* SIMD_SZ != 8 */
 
 static int decompose(int n, int *ifac, const int *ntryh) {
   int nl = n, nf = 0, i, j = 0;
@@ -1270,7 +1269,6 @@ void Fft<L>::cfft_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, cons
   }
 }
 
-#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here.
    Not inlined: the split transforms call it for their blocks, out of line
    as when the transforms that are not split called it too. */
@@ -1301,7 +1299,6 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_ps(int n, const Vec *input_readonly, Vec *w
 
   return in; /* this is in fact the output .. */
 }
-#endif /* SIMD_SZ != 8 */
 
 /*
   Long transforms (issue #130).
@@ -1340,10 +1337,8 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_ps(int n, const Vec *input_readonly, Vec *w
   behind them.
 */
 
-#if SIMD_SZ == 4 || SIMD_SZ == 8 /* 8: the eight-lane copy, whose transforms are not split */
-#if SIMD_SZ == 4 /* the split transforms need split_cplx_last */
 /* the factors of the DFTs of the blocks: ifac without its first factor */
-static void split_sub_ifac(const int *ifac, int *sub) {
+[[maybe_unused]] static void split_sub_ifac(const int *ifac, int *sub) {
   int k, nf = ifac[1];
   sub[0] = ifac[0] / ifac[2]; sub[1] = nf - 1;
   for (k = 2; k <= nf; ++k) sub[k] = ifac[k + 1];
@@ -1488,7 +1483,7 @@ typename Fft<L>::Vec *Fft<L>::cfft_split_blocks_ps(int n, Vec *a, Vec *b, const 
 */
 
 /* the radix of the leaves' pass the sweeps do, 0 for none */
-static int split_real_fused(const int *ifac, int levels) {
+[[maybe_unused]] static int split_real_fused(const int *ifac, int levels) {
   int r = ifac[ifac[1] + 1];
   return levels && (r == 8 || r == 4) ? r : 0;
 }
@@ -1498,7 +1493,7 @@ static int split_real_fused(const int *ifac, int levels) {
    hi the J' of the levels below (split_pos of the blocks of the top level;
    none with one level). hi.off is the offset of J' plus the element in the
    block (m) that the walker advances by one per row of J'. */
-static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels, int *P) {
+[[maybe_unused]] static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels, int *P) {
   int sub[IFAC_MAX_SIZE], l;
   *P = ifac[2];
   split_sub_ifac(ifac, sub);
@@ -1712,7 +1707,7 @@ typename Fft<L>::Vec *Fft<L>::rfftb_split_down_ps(int n, Vec *x, Vec *y, const S
 /* whether the composed backward real transform ends in the other array than
    the uncomposed one: it moves the data levels + 1 + (the leaves' passes,
    one fewer) times, that one 2*levels + (the leaves' passes) */
-static int split_real_bwd_flip(int composed, int levels) {
+[[maybe_unused]] static int split_real_bwd_flip(int composed, int levels) {
   return composed && (levels & 1);
 }
 
@@ -1784,31 +1779,35 @@ typename Fft<L>::Vec *Fft<L>::rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar
 
 /* the number of passes of the blocks' FFTs after levels split levels, odd or
    even */
-static int split_leaf_odd(const int *ifac, int levels) {
+[[maybe_unused]] static int split_leaf_odd(const int *ifac, int levels) {
   int sub[IFAC_MAX_SIZE];
   if (!levels) return ifac[1] & 1;
   split_sub_ifac(ifac, sub);
   return split_leaf_odd(sub, levels - 1);
 }
-#endif /* SIMD_SZ == 4 */
 
 /* the first pass of a split complex transform, fused with the sweep before it:
    SplitTop (pffft_priv_impl.hpp), its kernels instantiated here for their place
-   in the object (see the top of that file) */
+   in the object (see the top of that file). An instance of this list is
+   compiled even where nothing uses it, so the list has only those that the
+   lanes of the file have: one lane has no fused first pass, eight only the
+   forward one. */
+#if SIMD_SZ != 1
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_IL>;
-#if SIMD_SZ == 4
+#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_RPRE>;
-#endif
+#  endif
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_IL>;
-#if SIMD_SZ == 4
+#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_RPRE>;
-#endif
+#  endif
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_IL>;
-#if SIMD_SZ == 4
+#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_RPRE>;
+#  endif
 #endif
 
 /* whether split_top_ps does the first pass of a split complex transform with
@@ -1818,7 +1817,6 @@ int Fft<L>::split_top_fused(int p, int M) {
   return SplitTop<L>::has_radix(p) && M % 4 == 0;
 }
 
-#if SIMD_SZ == 4 /* split transforms only */
 /* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
    backward: they preprocess chunk bytes of each block at a time into tmp
    (p*chunk bytes, or 2*p*M vectors), which is neither in nor ch */
@@ -1844,7 +1842,6 @@ void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const 
   split_top_ps(p, mode, M, y, x, wa, e, stk,
                SPLIT_TOP_STACK_BYTES / SplitTop<L>::max_radix, pf);
 }
-#endif
 
 /*
   The pass plan of a setup that is not split: for each pass, its radix, l1,
@@ -1873,7 +1870,6 @@ void Fft<L>::pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, Pass 
   }
 }
 
-#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* rfftf1_ps with the nf passes of pass */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
@@ -1931,7 +1927,6 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_plan_ps(int nf, const Pass *pass, const Vec
   }
   return in;
 }
-#endif /* SIMD_SZ != 8 */
 
 /* the complex passes K1 to KL of pass (0 to nf-1: all of them), with the
    caller's in, out, work1, work2, k, isign and pf by name. A macro, as the
@@ -2019,8 +2014,6 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
 #ifndef PFFFT_TOP_IL_MIN_N
 #  define PFFFT_TOP_IL_MIN_N 48
 #endif
-
-#endif /* SIMD_SZ == 4 || SIMD_SZ == 8 */
 
 #undef CFFT_PLAN_PASSES
 #undef PASSF3_BFLY
@@ -2264,7 +2257,6 @@ extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform
 
 #if SIMD_SZ == 4 || SIMD_SZ == 8 /* !defined(PFFFT_SIMD_DISABLE); 8: the eight-lane copy */
 
-#if SIMD_SZ == 4 /* real transforms */
 /* [0 0 1 2 3 4 5 6 7 8] -> [0 8 7 6 5 4 3 2 1] */
 template <class L>
 void Fft<L>::reversed_copy(int N, const Vec *in, int in_stride, Vec *out) {
@@ -2300,7 +2292,6 @@ void Fft<L>::unreversed_copy(int N, const Vec *in, Vec *out, int out_stride) {
   h0 = VSWAPHL(h0, h1);
   UNINTERLEAVE2(h0, g1, out[0], out[1]);
 }
-#endif /* SIMD_SZ == 4 */
 
 template <class L>
 void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
@@ -2467,7 +2458,6 @@ void Fft<L>::cplx_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   }
 }
 
-#if SIMD_SZ == 4 /* real transforms */
 template <class L>
 void Fft<L>::real_finalize_4x4(const Vec *in0, const Vec *in1, const Vec *in, const Vec *e, Vec *out) {
   Vec r0, i0, r1, i1, r2, i2, r3, i3;
@@ -2689,7 +2679,6 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
 
   REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
-#endif /* SIMD_SZ == 4 */
 
 
 /*
@@ -2833,7 +2822,6 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const V
 #undef DFT8_FWD
 #undef DFT4_FWD_
 
-#if SIMD_SZ == 4 /* real and split transforms */
 #if !defined(VPAIRS) || defined(VPAIRS_LOADS_ONLY)
 /* the loop of real_finalize_reorder, nb blocks per step (a constant); o:
    block 0, which the caller has computed. Each stream gets its vectors in
@@ -3127,7 +3115,6 @@ void Fft<L>::real_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const V
   }
   REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
-#endif /* SIMD_SZ == 4 */
 
 #undef CPLX_FINALIZE_4X4
 #undef CPLX_PREPROCESS_4X4
@@ -3187,7 +3174,6 @@ int Fft<L>::transform_top_il(const Setup *setup, const Vec *vinput, Vec *buff0, 
    that path is a large part of the cost of short transforms. buff0 is the
    output, buff1 the work array; ib as in FUNC_TRANSFORM_INTERNAL. Returns
    the index of the array that holds the result. */
-#if SIMD_SZ == 4
 template <class L>
 int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Vec *buff1, int ib,
                            pffft_direction_t direction, int ordered) {
@@ -3279,7 +3265,6 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
   }
   return ib;
 }
-#endif
 
 /* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL) */
 template <class L>
@@ -3488,8 +3473,9 @@ void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar 
 #undef ZCONV_SCALE
 #undef ZCONV_PLAIN
 
-/* real transforms only: none in the eight-lane copy, and -1 for its setups
-   (complex) here */
+/* real transforms only: -1 for the setups of complex ones. Not in the
+   eight-lane copy, which has none: nothing calls them there, but GCC would
+   compile them all the same (AS_EXTERNAL) */
 #ifndef PFFFT_EIGHT_LANES
 template <class L>
 int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
@@ -3568,7 +3554,7 @@ int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Sca
   }
   return 0;
 }
-#endif /* PFFFT_EIGHT_LANES */
+#endif
 
 #else  /* #if SIMD_SZ == 4 || SIMD_SZ == 8   * !defined(PFFFT_SIMD_DISABLE) */
 
