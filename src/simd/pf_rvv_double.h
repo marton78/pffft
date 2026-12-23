@@ -45,7 +45,6 @@
 */
 #if defined(__riscv_vector) && (__riscv_v_elen >= 64)
 #  define PF_RVV_SCALAR      double
-#  define PF_RVV_LANE_INT    long int
 #  define PF_RVV_BYTES       32
 #  define PF_RVV_LANE_ALIGN  8
 #  define PF_RVV_ALIGN_MASK  0x1F

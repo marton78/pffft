@@ -38,7 +38,6 @@
   The body of pf_rvv_float.h and pf_rvv_double.h, which include it once.
   They define, for their precision:
     PF_RVV_SCALAR      the type of a lane (float, double)
-    PF_RVV_LANE_INT    an integer type of the same size, for shuffle masks
     PF_RVV_BYTES       the size of a vector, four lanes
     PF_RVV_LANE_ALIGN  the alignment of a vector: that of one lane
     PF_RVV_ALIGN_MASK  PF_RVV_BYTES - 1, for VALIGNED()
@@ -47,7 +46,6 @@
 */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__riscv_vector)
 typedef PF_RVV_SCALAR   v4sf __attribute__((vector_size(PF_RVV_BYTES), aligned(PF_RVV_LANE_ALIGN)));
-typedef PF_RVV_LANE_INT v4si __attribute__((vector_size(PF_RVV_BYTES), aligned(PF_RVV_LANE_ALIGN)));
 
 #  define SIMD_SZ 4
 
@@ -58,44 +56,24 @@ typedef union PF_MAY_ALIAS v4sf_union {
 } v4sf_union;
 PF_LOCAL_TYPES_END
 
-/* a vector from its lanes: a compound literal in C; C++ has none (only as
- * an extension, which -pedantic warns about), but initializes vector types
- * from a list */
-#ifdef __cplusplus
-#  define PF_RVV_VEC4(type, a, b, c, d)  (type{(a), (b), (c), (d)})
-#else
-#  define PF_RVV_VEC4(type, a, b, c, d)  (PF_LITERAL(type){(a), (b), (c), (d)})
-#endif
+/* a vector from its lanes; C++ initializes vector types from a list */
+#  define PF_RVV_VEC4(a, b, c, d)  (v4sf{(a), (b), (c), (d)})
 
-/* Both clang and recent GCC accept __builtin_shufflevector; older GCC
- * only ships __builtin_shuffle. Pick whichever is available. GCC < 10 has
- * no __has_builtin at all, so it must not appear in the same #if as the
- * defined() check. */
-#if defined(__has_builtin)
-#  if __has_builtin(__builtin_shufflevector)
-#    define PF_RVV_HAVE_SHUFFLEVECTOR 1
-#  endif
-#endif
-#ifdef PF_RVV_HAVE_SHUFFLEVECTOR
 /* a and b without parentheses, here and in the macros that pass them on:
  * with them, GCC warns in a template that a variable given as a or b is set
  * but not used */
 #  define PF_RVV_SHUF4(a, b, i0, i1, i2, i3) \
      __builtin_shufflevector(a, b, i0, i1, i2, i3)
-#else
-#  define PF_RVV_SHUF4(a, b, i0, i1, i2, i3) \
-     __builtin_shuffle(a, b, PF_RVV_VEC4(v4si, i0, i1, i2, i3))
-#endif
 
 #  define VARCH "RVV"
 #  define VREQUIRES_ALIGN 0
-#  define VZERO()       PF_RVV_VEC4(v4sf, PF_RVV_ZERO, PF_RVV_ZERO, PF_RVV_ZERO, PF_RVV_ZERO)
+#  define VZERO()       PF_RVV_VEC4(PF_RVV_ZERO, PF_RVV_ZERO, PF_RVV_ZERO, PF_RVV_ZERO)
 #  define VMUL(a,b)     ((a) * (b))
 #  define VADD(a,b)     ((a) + (b))
 #  define VSUB(a,b)     ((a) - (b))
 #  define VMADD(a,b,c)  ((a) * (b) + (c))
 #  define VMSUB(a,b,c)  ((c) - (a) * (b))
-#  define LD_PS1(p)     PF_RVV_VEC4(v4sf, (p), (p), (p), (p))
+#  define LD_PS1(p)     PF_RVV_VEC4((p), (p), (p), (p))
 #  define VLOAD_UNALIGNED(ptr)  (*(const v4sf *)(ptr))
 #  define VLOAD_ALIGNED(ptr)    (*(const v4sf *)(ptr))
 #  define VSTORE_UNALIGNED(ptr, v)  (*(v4sf *)(ptr) = (v))

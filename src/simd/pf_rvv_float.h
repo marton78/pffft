@@ -43,7 +43,6 @@
 */
 #if defined(__riscv_vector)
 #  define PF_RVV_SCALAR      float
-#  define PF_RVV_LANE_INT    int
 #  define PF_RVV_BYTES       16
 #  define PF_RVV_LANE_ALIGN  4
 #  define PF_RVV_ALIGN_MASK  0xF

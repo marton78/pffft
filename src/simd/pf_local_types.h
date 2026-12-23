@@ -13,13 +13,4 @@
 #  define PF_LOCAL_TYPES_END
 #endif
 
-/* PF_LITERAL(T){ ... }: a value of the struct or vector type T, a compound
-   literal in C, a list initialisation in C++ (which has no compound
-   literals; GCC and Clang warn of theirs). The same code with Clang. */
-#ifdef __cplusplus
-#  define PF_LITERAL(T) T
-#else
-#  define PF_LITERAL(T) (T)
-#endif
-
 #endif
