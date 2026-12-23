@@ -116,6 +116,9 @@
                             UNINTERLEAVE2 and VTRANSPOSE4 (the four-lane scalar
                             code)
 
+   A backend that defines VTRANSPOSE4 in its header has no transpose4, whatever
+   PF_OPS_SHUFFLES is.
+
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
 
@@ -187,7 +190,7 @@ using Ops = PF_OPS;
 #define VSTORE_UNALIGNED(p, v) Ops::storeu(p, v)
 #define VSQRT(a)               Ops::sqrt(a)
 
-#if PF_OPS_SHUFFLES != PF_SHUFFLES_OWN
+#ifndef VTRANSPOSE4
 /* The function gets vectors of the macro's own: where the rows are elements
    of an array and it gets their addresses, GCC keeps more of the array on the
    stack. */
@@ -203,7 +206,9 @@ using Ops = PF_OPS;
       r2 = row_2;                                  \
       r3 = row_3;                                  \
     } while (0)
+#endif
 
+#if PF_OPS_SHUFFLES != PF_SHUFFLES_OWN
 /* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
    call from right to left; except with PF_SHUFFLES_DIRECT, the first load
    comes first there too. */
