@@ -78,6 +78,11 @@
    output written first. Which order gives the shorter loops depends on the
    backend and the compiler.
 
+   A backend that compiles to better code without functions for interleave2,
+   uninterleave2 and transpose4 defines PF_OPS_OWN_SHUFFLES and the macros
+   INTERLEAVE2, UNINTERLEAVE2 and VTRANSPOSE4 instead, as the four-lane scalar
+   code does.
+
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
 
@@ -112,44 +117,46 @@ using Ops = PF_OPS;
 #define VDIV(a, b)             Ops::div(a, b)
 #define VSQRT(a)               Ops::sqrt(a)
 
+#if !PF_OPS_OWN_SHUFFLES
 /* The function gets vectors of the macro's own: where the rows are elements
    of an array and it gets their addresses, GCC keeps more of the array on the
    stack. */
-#define VTRANSPOSE4(r0, r1, r2, r3)              \
-  do {                                           \
-    typename Ops::Vec row_0 = (r0);              \
-    typename Ops::Vec row_1 = (r1);              \
-    typename Ops::Vec row_2 = (r2);              \
-    typename Ops::Vec row_3 = (r3);              \
-    Ops::transpose4(row_0, row_1, row_2, row_3); \
-    r0 = row_0;                                  \
-    r1 = row_1;                                  \
-    r2 = row_2;                                  \
-    r3 = row_3;                                  \
-  } while (0)
+#  define VTRANSPOSE4(r0, r1, r2, r3)              \
+    do {                                           \
+      typename Ops::Vec row_0 = (r0);              \
+      typename Ops::Vec row_1 = (r1);              \
+      typename Ops::Vec row_2 = (r2);              \
+      typename Ops::Vec row_3 = (r3);              \
+      Ops::transpose4(row_0, row_1, row_2, row_3); \
+      r0 = row_0;                                  \
+      r1 = row_1;                                  \
+      r2 = row_2;                                  \
+      r3 = row_3;                                  \
+    } while (0)
 
 /* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
    call from right to left; the first load comes first there too. */
-#ifndef PF_OPS_OUT_LAST
-#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
-    do {                                           \
-      const typename Ops::Vec in_order_a = (a);    \
-      const typename Ops::Vec in_order_b = (b);    \
-      Ops::op(in_order_a, in_order_b, out0, out1); \
-    } while (0)
-#else
-#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
-    do {                                                       \
-      const typename Ops::Vec in_order_a = (a);                \
-      const typename Ops::Vec in_order_b = (b);                \
-      typename Ops::Vec       out_last_0, out_last_1;          \
-      Ops::op(in_order_a, in_order_b, out_last_0, out_last_1); \
-      out0 = out_last_0;                                       \
-      out1 = out_last_1;                                       \
-    } while (0)
+#  ifndef PF_OPS_OUT_LAST
+#    define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
+      do {                                           \
+        const typename Ops::Vec in_order_a = (a);    \
+        const typename Ops::Vec in_order_b = (b);    \
+        Ops::op(in_order_a, in_order_b, out0, out1); \
+      } while (0)
+#  else
+#    define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
+      do {                                                       \
+        const typename Ops::Vec in_order_a = (a);                \
+        const typename Ops::Vec in_order_b = (b);                \
+        typename Ops::Vec       out_last_0, out_last_1;          \
+        Ops::op(in_order_a, in_order_b, out_last_0, out_last_1); \
+        out0 = out_last_0;                                       \
+        out1 = out_last_1;                                       \
+      } while (0)
+#  endif
+#  define INTERLEAVE2(a, b, lo, hi)      PF_OPS_IN_ORDER(interleave2, a, b, lo, hi)
+#  define UNINTERLEAVE2(a, b, even, odd) PF_OPS_IN_ORDER(uninterleave2, a, b, even, odd)
 #endif
-#define INTERLEAVE2(a, b, lo, hi)      PF_OPS_IN_ORDER(interleave2, a, b, lo, hi)
-#define UNINTERLEAVE2(a, b, even, odd) PF_OPS_IN_ORDER(uninterleave2, a, b, even, odd)
 
 #define VLOAD_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
   Ops::load_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)

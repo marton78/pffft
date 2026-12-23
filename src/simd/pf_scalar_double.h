@@ -37,6 +37,7 @@
 /* the scalar backends (4xScalar and Scalar) in double precision */
 #define PF_SCALAR_ZERO 0.0
 #define PF_SCALAR_SQRT sqrt
+#define PF_SCALAR_OPS  ScalarF64x4
 #include "pf_scalar_impl.h"
 
 #endif /* PF_SCAL_DBL_H */
