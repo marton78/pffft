@@ -63,12 +63,12 @@
      l1_way_bytes           the bytes of one way of the L1 data cache of the
                             cores whose 256-bit stores need it (see Cplx8)
 
-   All are static and always inlined. They take vectors by value, and their
-   outputs, where they have several, as references. A vector passed by value
-   may come from the place of an output; load_transpose8 reads memory, which
-   its outputs must not be in. set1 takes the scalar as the backend's
-   compilers do best with, by value or, where it is a load that fills all
-   lanes, by reference.
+   All are static and always inlined. They take vectors by value (but see
+   PF_OPS_IN_DIRECT below), and their outputs, where they have several, as
+   references. A vector passed by value may come from the place of an output;
+   load_transpose8 reads memory, which its outputs must not be in. set1 takes
+   the scalar as the backend's compilers do best with, by value or, where it
+   is a load that fills all lanes, by reference.
 
    A backend may have more functions, with macros in its own header (the
    pairs of pf_avx_double.h).
@@ -77,6 +77,12 @@
    interleave2 and uninterleave2 evaluated after the operation, and the first
    output written first. Which order gives the shorter loops depends on the
    backend and the compiler.
+
+   A backend whose interleave2 and uninterleave2 go through memory defines
+   PF_OPS_IN_DIRECT and takes their inputs as const references: the macros
+   pass these on as they are written then, so that a vector in memory is
+   loaded just before the function stores it, not both before the first
+   store. The function may write an output only after it has read both.
 
    A backend that compiles to better code without functions for interleave2,
    uninterleave2 and transpose4 defines PF_OPS_OWN_SHUFFLES and the macros
@@ -136,7 +142,9 @@ using Ops = PF_OPS;
 
 /* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
    call from right to left; the first load comes first there too. */
-#  ifndef PF_OPS_OUT_LAST
+#  if PF_OPS_IN_DIRECT
+#    define PF_OPS_IN_ORDER(op, a, b, out0, out1) Ops::op(a, b, out0, out1)
+#  elif !PF_OPS_OUT_LAST
 #    define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
       do {                                           \
         const typename Ops::Vec in_order_a = (a);    \
