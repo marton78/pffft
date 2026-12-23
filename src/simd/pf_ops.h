@@ -89,10 +89,12 @@
                             output is written first
      PF_SHUFFLES_DIRECT     the inputs are passed on as they are written, to
                             functions that take const references. For shuffles
-                            that go through memory: a vector in memory is loaded
+                            that go through memory, or that load a pair of
+                            registers half by half: a vector in memory is loaded
                             just before it is stored there, not both before the
-                            first store. The function may write an output only
-                            after it has read both inputs
+                            first store, and the function chooses the order of
+                            the halves. It may write an output only after it has
+                            read both inputs
      PF_SHUFFLES_OWN        the backend has no functions for these two and
                             transpose4, but macros of its own, INTERLEAVE2,
                             UNINTERLEAVE2 and VTRANSPOSE4 (the four-lane scalar
