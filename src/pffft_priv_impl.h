@@ -565,8 +565,8 @@ typedef struct split_pos {
 
   What a copy has depends on its lanes: four, all transforms; eight, the
   complex transforms, which are not split; one (the build without SIMD),
-  simpler versions of the functions after the passes. The rest is declared
-  all the same: a member of a template that nothing uses is not compiled.
+  simpler versions of the functions after the passes. All is declared for
+  every copy: a member of a template that nothing uses is not compiled.
 */
 namespace {
 template <class L>
@@ -743,7 +743,7 @@ struct Fft {
                                             Vec *work2, int pf_mask);
 
   /* between the order of the passes and the canonical one */
-#if SIMD_SZ == 1 /* inlined into the transforms */
+#if SIMD_SZ == 1 /* inlined into the transforms. An attribute cannot depend on L */
   static AS_EXTERNAL void zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
 #else
   static AS_EXTERNAL NEVER_INLINE(void) zreorder(const Setup *setup, const Scalar *in, Scalar *out,
@@ -792,6 +792,10 @@ struct Fft {
   static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
 
   /* the transforms */
+  static ALWAYS_INLINE(void) transform_body_1(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
+                                              pffft_direction_t direction, int ordered);
+  static ALWAYS_INLINE(void) transform_body_n(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
+                                              pffft_direction_t direction, int ordered);
   static ALWAYS_INLINE(void) transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
                                             pffft_direction_t direction, int ordered);
   static NEVER_INLINE(void) transform_on_stack(const Setup *setup, const Scalar *finput, Scalar *foutput,
@@ -1170,7 +1174,7 @@ void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
      [2, 5.., 3, 3.., 4..] -> [5.., 3.., 4.., 6]. The radix-2 and a
      radix-3 pass with twiddles go away, and all the 4s stay. The other
      factors keep their order. Without a 4, which is only possible with
-     SIMD_SZ == 1, the last pass is a 3 or a 5 at ido == 1 (idot == 2),
+     one lane, the last pass is a 3 or a 5 at ido == 1 (idot == 2),
      and a lone 2 with only 5s stays a radix-2 pass. The loop
      below writes the 6 (ido == 1) only trivial twiddles, which passf6
      does not read, as for the 8; the twiddles of all passes still take
@@ -2253,8 +2257,6 @@ extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform
 }
 
 
-#if SIMD_SZ == 4 || SIMD_SZ == 8 /* !defined(PFFFT_SIMD_DISABLE); 8: the eight-lane copy */
-
 /* [0 0 1 2 3 4 5 6 7 8] -> [0 8 7 6 5 4 3 2 1] */
 template <class L>
 void Fft<L>::reversed_copy(int N, const Vec *in, int in_stride, Vec *out) {
@@ -2293,40 +2295,59 @@ void Fft<L>::unreversed_copy(int N, const Vec *in, Vec *out, int out_stride) {
 
 template <class L>
 void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
-  int k, Ncvec = setup->Ncvec;
-  [[maybe_unused]] const int N = PF_SETUP_N(setup);
-  const Vec *vin = (const Vec*)in;
-  Vec *vout = (Vec*)out;
-  assert(in != out && VALIGNED(in) && VALIGNED(out));
-  if (has_real && setup->transform == PFFFT_REAL) {
-    if constexpr (has_real) {
-      int dk = N/32;
-      if (direction == PFFFT_FORWARD) {
-        for (k=0; k < dk; ++k) {
-          INTERLEAVE2(vin[k*8 + 0], vin[k*8 + 1], vout[2*(0*dk + k) + 0], vout[2*(0*dk + k) + 1]);
-          INTERLEAVE2(vin[k*8 + 4], vin[k*8 + 5], vout[2*(2*dk + k) + 0], vout[2*(2*dk + k) + 1]);
-        }
-        reversed_copy(dk, vin+2, 8, (Vec*)(out + N/2));
-        reversed_copy(dk, vin+6, 8, (Vec*)(out + N));
-      } else {
-        for (k=0; k < dk; ++k) {
-          UNINTERLEAVE2(vin[2*(0*dk + k) + 0], vin[2*(0*dk + k) + 1], vout[k*8 + 0], vout[k*8 + 1]);
-          UNINTERLEAVE2(vin[2*(2*dk + k) + 0], vin[2*(2*dk + k) + 1], vout[k*8 + 4], vout[k*8 + 5]);
-        }
-        unreversed_copy(dk, (Vec*)(in + N/4), (Vec*)(out + N - 6*lanes), -8);
-        unreversed_copy(dk, (Vec*)(in + 3*N/4), (Vec*)(out + N - 2*lanes), -8);
-      }
+  if constexpr (lanes == 1) {
+    int k, N = PF_SETUP_N(setup);
+    if (setup->transform == PFFFT_COMPLEX) {
+      for (k=0; k < 2*N; ++k) out[k] = in[k];
+      return;
+    }
+    else if (direction == PFFFT_FORWARD) {
+      Scalar x_N = in[N-1];
+      for (k=N-1; k > 1; --k) out[k] = in[k-1];
+      out[0] = in[0];
+      out[1] = x_N;
+    } else {
+      Scalar x_N = in[1];
+      for (k=1; k < N-1; ++k) out[k] = in[k+1];
+      out[0] = in[0];
+      out[N-1] = x_N;
     }
   } else {
-    if (direction == PFFFT_FORWARD) {
-      for (k=0; k < Ncvec; ++k) {
-        int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
-        INTERLEAVE2(vin[k*2], vin[k*2+1], vout[kk*2], vout[kk*2+1]);
+    int k, Ncvec = setup->Ncvec;
+    [[maybe_unused]] const int N = PF_SETUP_N(setup);
+    const Vec *vin = (const Vec*)in;
+    Vec *vout = (Vec*)out;
+    assert(in != out && VALIGNED(in) && VALIGNED(out));
+    if (has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (has_real) {
+        int dk = N/32;
+        if (direction == PFFFT_FORWARD) {
+          for (k=0; k < dk; ++k) {
+            INTERLEAVE2(vin[k*8 + 0], vin[k*8 + 1], vout[2*(0*dk + k) + 0], vout[2*(0*dk + k) + 1]);
+            INTERLEAVE2(vin[k*8 + 4], vin[k*8 + 5], vout[2*(2*dk + k) + 0], vout[2*(2*dk + k) + 1]);
+          }
+          reversed_copy(dk, vin+2, 8, (Vec*)(out + N/2));
+          reversed_copy(dk, vin+6, 8, (Vec*)(out + N));
+        } else {
+          for (k=0; k < dk; ++k) {
+            UNINTERLEAVE2(vin[2*(0*dk + k) + 0], vin[2*(0*dk + k) + 1], vout[k*8 + 0], vout[k*8 + 1]);
+            UNINTERLEAVE2(vin[2*(2*dk + k) + 0], vin[2*(2*dk + k) + 1], vout[k*8 + 4], vout[k*8 + 5]);
+          }
+          unreversed_copy(dk, (Vec*)(in + N/4), (Vec*)(out + N - 6*lanes), -8);
+          unreversed_copy(dk, (Vec*)(in + 3*N/4), (Vec*)(out + N - 2*lanes), -8);
+        }
       }
     } else {
-      for (k=0; k < Ncvec; ++k) {
-        int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
-        UNINTERLEAVE2(vin[kk*2], vin[kk*2+1], vout[k*2], vout[k*2+1]);
+      if (direction == PFFFT_FORWARD) {
+        for (k=0; k < Ncvec; ++k) {
+          int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
+          INTERLEAVE2(vin[k*2], vin[k*2+1], vout[kk*2], vout[kk*2+1]);
+        }
+      } else {
+        for (k=0; k < Ncvec; ++k) {
+          int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
+          UNINTERLEAVE2(vin[kk*2], vin[kk*2+1], vout[k*2], vout[k*2+1]);
+        }
       }
     }
   }
@@ -3262,10 +3283,65 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
   return ib;
 }
 
-/* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL) */
+/* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL): with one lane,
+   transform_body_1, with more, transform_body_n. They share little: one lane
+   has no vectors to interleave and no finalize or preprocess step, and its
+   reordering is a step of its own. */
 template <class L>
-void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
-                            pffft_direction_t direction, int ordered) {
+void Fft<L>::transform_body_1(const Setup *setup, const Scalar *input, Scalar *output, Vec *scratch,
+                              pffft_direction_t direction, int ordered) {
+  int Ncvec   = setup->Ncvec;
+  int nf_odd = (setup->ifac[1] & 1);
+  Scalar *buff[2];
+  int ib;
+  buff[0] = output; buff[1] = scratch;
+
+  if (setup->transform == PFFFT_COMPLEX) ordered = 0; /* it is always ordered. */
+  ib = (nf_odd ^ ordered ? 1 : 0);
+
+  if (direction == PFFFT_FORWARD) {
+    if (setup->transform == PFFFT_REAL) {
+      ib = (rfftf1_ps(Ncvec*2, input, buff[ib], buff[!ib],
+                      setup->twiddle, &setup->ifac[0], setup->pf) == buff[0] ? 0 : 1);
+    } else {
+      ib = (cfftf1_ps(Ncvec, input, buff[ib], buff[!ib],
+                      setup->twiddle, &setup->ifac[0], -1, setup->pf) == buff[0] ? 0 : 1);
+    }
+    if (ordered) {
+      zreorder(setup, buff[ib], buff[!ib], PFFFT_FORWARD); ib = !ib;
+    }
+  } else {
+    if (input == buff[ib]) {
+      ib = !ib; /* may happen when finput == foutput */
+    }
+    if (ordered) {
+      zreorder(setup, input, buff[!ib], PFFFT_BACKWARD);
+      input = buff[!ib];
+    }
+    if (setup->transform == PFFFT_REAL) {
+      ib = (rfftb1_ps(Ncvec*2, input, buff[ib], buff[!ib],
+                      setup->twiddle, &setup->ifac[0], setup->pf) == buff[0] ? 0 : 1);
+    } else {
+      ib = (cfftf1_ps(Ncvec, input, buff[ib], buff[!ib],
+                      setup->twiddle, &setup->ifac[0], +1, setup->pf) == buff[0] ? 0 : 1);
+    }
+  }
+  if (buff[ib] != output) {
+    int k;
+    /* extra copy required -- this situation should happens only when finput == foutput */
+    assert(input==output);
+    for (k=0; k < Ncvec; ++k) {
+      Scalar a = buff[ib][2*k], b = buff[ib][2*k+1];
+      output[2*k] = a; output[2*k+1] = b;
+    }
+    ib = !ib;
+  }
+  assert(buff[ib] == output);
+}
+
+template <class L>
+void Fft<L>::transform_body_n(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
+                              pffft_direction_t direction, int ordered) {
   int k, Ncvec   = setup->Ncvec;
   int nf_odd = setup->nf_odd;
   const Vec *vinput = (const Vec*)finput;
@@ -3338,20 +3414,28 @@ void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *fo
   assert(buff[ib] == voutput);
 }
 
+template <class L>
+void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
+                            pffft_direction_t direction, int ordered) {
+  if constexpr (lanes == 1) transform_body_1(setup, finput, foutput, scratch, direction, ordered);
+  else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
+}
+
 /* FUNC_TRANSFORM_INTERNAL without a work array (scratch NULL): with one on
-   the stack, and a copy of transform_body of its own. Out of line, so that
-   the transform with the caller's work array allocates nothing on the
-   stack at run time: the array in its frame, even of one vector, cost a
-   call of ___chkstk_darwin on Apple's platforms, stack-clash probes with
-   Ubuntu's gcc, __chkstk with MSVC, and a frame pointer on every call. With
-   a call of FUNC_TRANSFORM_INTERNAL here instead of the copy, the
-   transforms without a work array lost up to 11% on an M2 (f32 real
-   32). */
+   the stack, and a copy of transform_body of its own (not with one lane, where
+   GCC would compile the complex passes twice). Out of line, so that the
+   transform with the caller's work array allocates nothing on the stack at
+   run time: the array in its frame, even of one vector, cost a call of
+   ___chkstk_darwin on Apple's platforms, stack-clash probes with Ubuntu's
+   gcc, __chkstk with MSVC, and a frame pointer on every call. With a call of
+   FUNC_TRANSFORM_INTERNAL here instead of the copy, the transforms without a
+   work array lost up to 11% on an M2 (f32 real 32). */
 template <class L>
 void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *finput, Scalar *foutput,
                                 pffft_direction_t direction, int ordered) {
   VLA_ARRAY_ON_STACK(Vec, scratch, setup->Ncvec*2);
-  transform_body(setup, finput, foutput, scratch, direction, ordered);
+  if constexpr (lanes == 1) FUNC_TRANSFORM_INTERNAL(setup, finput, foutput, scratch, direction, ordered);
+  else transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
 
 /* one step of the loop of the three convolutions below: two complex
@@ -3380,84 +3464,144 @@ void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *finput, Scalar
 
 template <class L>
 void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
-  int Ncvec = s->Ncvec;
-  const Vec *va = (const Vec*)a;
-  const Vec *vb = (const Vec*)b;
-  Vec *vab = (Vec*)ab;
+  if constexpr (lanes == 1) {
+    int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
+    int k; /* was i -- but always used "2*i" - except at for() */
 
-  Scalar ar0, ai0, br0, bi0, abr0, abi0;
-  Vec vscal = LD_PS1(scaling);
-  int i;
+    if (s->transform == PFFFT_REAL) {
+      /* take care of the fftpack ordering */
+      ab[0] += a[0]*b[0]*scaling;
+      ab[NcvecMulTwo-1] += a[NcvecMulTwo-1]*b[NcvecMulTwo-1]*scaling;
+      ++ab; ++a; ++b; NcvecMulTwo -= 2;
+    }
+    for (k=0; k < NcvecMulTwo; k += 2) {
+      Scalar ar, ai, br, bi;
+      ar = a[k+0]; ai = a[k+1];
+      br = b[k+0]; bi = b[k+1];
+      VCPLXMUL(ar, ai, br, bi);
+      ab[k+0] += ar*scaling;
+      ab[k+1] += ai*scaling;
+    }
+  } else {
+    int Ncvec = s->Ncvec;
+    const Vec *va = (const Vec*)a;
+    const Vec *vb = (const Vec*)b;
+    Vec *vab = (Vec*)ab;
 
-  assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  ar0 = ((Union*)va)[0].f[0];
-  ai0 = ((Union*)va)[1].f[0];
-  br0 = ((Union*)vb)[0].f[0];
-  bi0 = ((Union*)vb)[1].f[0];
-  abr0 = ((Union*)vab)[0].f[0];
-  abi0 = ((Union*)vab)[1].f[0];
+    Scalar ar0, ai0, br0, bi0, abr0, abi0;
+    Vec vscal = LD_PS1(scaling);
+    int i;
 
-  for (i=0; i < Ncvec; i += 2) {
-    Vec ar, ai, br, bi;
-    ZCONV_STEP(2*i, ar, ai, br, bi, ZCONV_ACCUMULATE);
-  }
-  if (s->transform == PFFFT_REAL) {
-    ((Union*)vab)[0].f[0] = abr0 + ar0*br0*scaling;
-    ((Union*)vab)[1].f[0] = abi0 + ai0*bi0*scaling;
+    assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
+    ar0 = ((Union*)va)[0].f[0];
+    ai0 = ((Union*)va)[1].f[0];
+    br0 = ((Union*)vb)[0].f[0];
+    bi0 = ((Union*)vb)[1].f[0];
+    abr0 = ((Union*)vab)[0].f[0];
+    abi0 = ((Union*)vab)[1].f[0];
+
+    for (i=0; i < Ncvec; i += 2) {
+      Vec ar, ai, br, bi;
+      ZCONV_STEP(2*i, ar, ai, br, bi, ZCONV_ACCUMULATE);
+    }
+    if (s->transform == PFFFT_REAL) {
+      ((Union*)vab)[0].f[0] = abr0 + ar0*br0*scaling;
+      ((Union*)vab)[1].f[0] = abi0 + ai0*bi0*scaling;
+    }
   }
 }
 
 template <class L>
 void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
-  Vec vscal = LD_PS1(scaling);
-  const Vec *va = (const Vec*)a;
-  const Vec *vb = (const Vec*)b;
-  Vec *vab = (Vec*)ab;
-  Scalar sar, sai, sbr, sbi;
-  int k; /* was i -- but always used "2*i" - except at for() */
-  const int NcvecMulTwo = 2*s->Ncvec;
+  if constexpr (lanes == 1) {
+    int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
+    int k; /* was i -- but always used "2*i" - except at for() */
 
-  assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  sar = ((Union*)va)[0].f[0];
-  sai = ((Union*)va)[1].f[0];
-  sbr = ((Union*)vb)[0].f[0];
-  sbi = ((Union*)vb)[1].f[0];
+    if (s->transform == PFFFT_REAL) {
+      /* take care of the fftpack ordering */
+      ab[0] = a[0]*b[0]*scaling;
+      ab[NcvecMulTwo-1] = a[NcvecMulTwo-1]*b[NcvecMulTwo-1]*scaling;
+      ++ab; ++a; ++b; NcvecMulTwo -= 2;
+    }
+    for (k=0; k < NcvecMulTwo; k += 2) {
+      Scalar ar, ai, br, bi;
+      ar = a[k+0]; ai = a[k+1];
+      br = b[k+0]; bi = b[k+1];
+      VCPLXMUL(ar, ai, br, bi);
+      ab[k+0] = ar*scaling;
+      ab[k+1] = ai*scaling;
+    }
+  } else {
+    Vec vscal = LD_PS1(scaling);
+    const Vec *va = (const Vec*)a;
+    const Vec *vb = (const Vec*)b;
+    Vec *vab = (Vec*)ab;
+    Scalar sar, sai, sbr, sbi;
+    int k; /* was i -- but always used "2*i" - except at for() */
+    const int NcvecMulTwo = 2*s->Ncvec;
 
-  for (k=0; k < NcvecMulTwo; k += 4) {
-    Vec var, vai, vbr, vbi;
-    ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_SCALE);
-  }
+    assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
+    sar = ((Union*)va)[0].f[0];
+    sai = ((Union*)va)[1].f[0];
+    sbr = ((Union*)vb)[0].f[0];
+    sbi = ((Union*)vb)[1].f[0];
 
-  if (s->transform == PFFFT_REAL) {
-    ((Union*)vab)[0].f[0] = sar*sbr*scaling;
-    ((Union*)vab)[1].f[0] = sai*sbi*scaling;
+    for (k=0; k < NcvecMulTwo; k += 4) {
+      Vec var, vai, vbr, vbi;
+      ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_SCALE);
+    }
+
+    if (s->transform == PFFFT_REAL) {
+      ((Union*)vab)[0].f[0] = sar*sbr*scaling;
+      ((Union*)vab)[1].f[0] = sai*sbi*scaling;
+    }
   }
 }
 
 
 template <class L>
 void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab) {
-  const Vec *va = (const Vec*)a;
-  const Vec *vb = (const Vec*)b;
-  Vec *vab = (Vec*)ab;
-  Scalar sar, sai, sbr, sbi;
-  int k; /* was i -- but always used "2*i" - except at for() */
-  const int NcvecMulTwo = 2*s->Ncvec;
+  if constexpr (lanes == 1) {
+    int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
+    int k; /* was i -- but always used "2*i" - except at for() */
 
-  assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  sar = ((Union*)va)[0].f[0];
-  sai = ((Union*)va)[1].f[0];
-  sbr = ((Union*)vb)[0].f[0];
-  sbi = ((Union*)vb)[1].f[0];
+    if (s->transform == PFFFT_REAL) {
+      /* take care of the fftpack ordering */
+      ab[0] = a[0]*b[0];
+      ab[NcvecMulTwo-1] = a[NcvecMulTwo-1]*b[NcvecMulTwo-1];
+      ++ab; ++a; ++b; NcvecMulTwo -= 2;
+    }
+    for (k=0; k < NcvecMulTwo; k += 2) {
+      Scalar ar, ai, br, bi;
+      ar = a[k+0]; ai = a[k+1];
+      br = b[k+0]; bi = b[k+1];
+      VCPLXMUL(ar, ai, br, bi);
+      ab[k+0] = ar;
+      ab[k+1] = ai;
+    }
+  } else {
+    const Vec *va = (const Vec*)a;
+    const Vec *vb = (const Vec*)b;
+    Vec *vab = (Vec*)ab;
+    Scalar sar, sai, sbr, sbi;
+    int k; /* was i -- but always used "2*i" - except at for() */
+    const int NcvecMulTwo = 2*s->Ncvec;
 
-  for (k=0; k < NcvecMulTwo; k += 4) {
-    Vec var, vai, vbr, vbi;
-    ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_PLAIN);
-  }
+    assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
+    sar = ((Union*)va)[0].f[0];
+    sai = ((Union*)va)[1].f[0];
+    sbr = ((Union*)vb)[0].f[0];
+    sbi = ((Union*)vb)[1].f[0];
 
-  if (s->transform == PFFFT_REAL) {
-    ((Union*)vab)[0].f[0] = sar*sbr;
-    ((Union*)vab)[1].f[0] = sai*sbi;
+    for (k=0; k < NcvecMulTwo; k += 4) {
+      Vec var, vai, vbr, vbi;
+      ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_PLAIN);
+    }
+
+    if (s->transform == PFFFT_REAL) {
+      ((Union*)vab)[0].f[0] = sar*sbr;
+      ((Union*)vab)[1].f[0] = sai*sbi;
+    }
   }
 }
 
@@ -3473,264 +3617,108 @@ void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar 
 #ifndef PFFFT_EIGHT_LANES
 template <class L>
 int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
-  int j, nv;  /* number of simd vectors: alternating real/imag vector pairs */
-  /* no RESTRICT: in may alias out by contract */
-  const Vec *vin = (const Vec*)in;
-  Vec *vout = (Vec*)out;
-  Scalar nscaling;
-  Vec vs;
-  nv = s->Ncvec * 2;
-  nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
-  vs = LD_PS1(nscaling);
-  if (s->transform != PFFFT_REAL) return -1;
-  assert(VALIGNED(in) && VALIGNED(out));
-  /*
-    unordered forward REAL layout: even-indexed vectors hold the real
-    parts of 4 coefficients each, odd-indexed vectors their imaginary
-    parts -- except the very first odd lane, which packs the real
-    Nyquist coefficient F(N/2) next to F(0) in vector 0 (same packing
-    that pffft_zconvolve_accumulate() treats component-wise).
-    Zero-phase form: keep/scale the real vectors, zero the imag
-    vectors, keep/scale the Nyquist lane.
-
-    The conversion applies a 1/N factor (times 'scaling'): with
-    scaling == 1, transform(x, FORWARD) -> zconvolve_zp() ->
-    transform(.., BACKWARD) yields the circular convolution of x
-    with the filter at unit gain. */
-  vout[0] = VMUL(vin[0], vs);
-  {
-    /* latch the scaled Nyquist coefficient before zeroing: with
-       in == out the vector store below would destroy vin[1].f[0] */
-    const Scalar nyquist = ((const Union*)vin)[1].f[0] * nscaling;
-    const Vec vz = VZERO();
-    vout[1] = vz;
-    ((Union*)vout)[1].f[0] = nyquist;
-    for (j = 2; j < nv; j += 2) {
-      vout[j] = VMUL(vin[j], vs);
-      vout[j+1] = vz;
+  if constexpr (lanes == 1) {
+    int k, N2 = s->Ncvec * 2;
+    Scalar nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
+    if (s->transform != PFFFT_REAL) return -1;
+    out[0] = in[0] * nscaling;
+    out[N2-1] = in[N2-1] * nscaling;
+    for (k = 1; k < N2-1; k += 2) {
+      out[k] = in[k] * nscaling;
+      out[k+1] = 0.f;
     }
+    return 0;
+  } else {
+    int j, nv;  /* number of simd vectors: alternating real/imag vector pairs */
+    /* no RESTRICT: in may alias out by contract */
+    const Vec *vin = (const Vec*)in;
+    Vec *vout = (Vec*)out;
+    Scalar nscaling;
+    Vec vs;
+    nv = s->Ncvec * 2;
+    nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
+    vs = LD_PS1(nscaling);
+    if (s->transform != PFFFT_REAL) return -1;
+    assert(VALIGNED(in) && VALIGNED(out));
+    /*
+      unordered forward REAL layout: even-indexed vectors hold the real
+      parts of 4 coefficients each, odd-indexed vectors their imaginary
+      parts -- except the very first odd lane, which packs the real
+      Nyquist coefficient F(N/2) next to F(0) in vector 0 (same packing
+      that pffft_zconvolve_accumulate() treats component-wise).
+      Zero-phase form: keep/scale the real vectors, zero the imag
+      vectors, keep/scale the Nyquist lane.
+
+      The conversion applies a 1/N factor (times 'scaling'): with
+      scaling == 1, transform(x, FORWARD) -> zconvolve_zp() ->
+      transform(.., BACKWARD) yields the circular convolution of x
+      with the filter at unit gain. */
+    vout[0] = VMUL(vin[0], vs);
+    {
+      /* latch the scaled Nyquist coefficient before zeroing: with
+         in == out the vector store below would destroy vin[1].f[0] */
+      const Scalar nyquist = ((const Union*)vin)[1].f[0] * nscaling;
+      const Vec vz = VZERO();
+      vout[1] = vz;
+      ((Union*)vout)[1].f[0] = nyquist;
+      for (j = 2; j < nv; j += 2) {
+        vout[j] = VMUL(vin[j], vs);
+        vout[j+1] = vz;
+      }
+    }
+    return 0;
   }
-  return 0;
 }
 
 template <class L>
 int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab) {
-  int j, np;  /* number of real/imag vector pairs */
-  /* no RESTRICT: any pair of pointers may alias by contract */
-  const Vec *vx = (const Vec*)x;
-  const Vec *vh = (const Vec*)hzp;
-  Vec *vab = (Vec*)ab;
-  np = s->Ncvec;
-  if (s->transform != PFFFT_REAL) return -1;
-  assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
-  /*
-    with a zero-phase filter (imag vectors all zero):
-    Y_re = X_re * H_re   and   Y_im = X_im * H_re.
-    The first two vectors additionally carry the real DC and Nyquist
-    coefficients in their f[0] lanes (see zconvert_zp), so that
-    pair is finished scalar-wise, component-wise, exactly like
-    zconvolve_accumulate() does. */
-  {
-    /* note: the Nyquist product reads hv1.f[0], not hv0.f[0] */
-    Union xv1, hv0, hv1;
-    xv1.v = vx[1];
-    hv0.v = vh[0]; hv1.v = vh[1];
-    vab[0] = VMUL(vx[0], vh[0]);
-    ((Union*)vab)[1].f[0] = xv1.f[0] * hv1.f[0];
-    ((Union*)vab)[1].f[1] = xv1.f[1] * hv0.f[1];
-    ((Union*)vab)[1].f[2] = xv1.f[2] * hv0.f[2];
-    ((Union*)vab)[1].f[3] = xv1.f[3] * hv0.f[3];
+  if constexpr (lanes == 1) {
+    int k, N2 = s->Ncvec * 2;
+    if (s->transform != PFFFT_REAL) return -1;
+    ab[0] = x[0] * hzp[0];
+    ab[N2-1] = x[N2-1] * hzp[N2-1];
+    for (k = 1; k < N2-1; k += 2) {
+      Scalar hr = hzp[k];
+      ab[k] = x[k] * hr;
+      ab[k+1] = x[k+1] * hr;
+    }
+    return 0;
+  } else {
+    int j, np;  /* number of real/imag vector pairs */
+    /* no RESTRICT: any pair of pointers may alias by contract */
+    const Vec *vx = (const Vec*)x;
+    const Vec *vh = (const Vec*)hzp;
+    Vec *vab = (Vec*)ab;
+    np = s->Ncvec;
+    if (s->transform != PFFFT_REAL) return -1;
+    assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
+    /*
+      with a zero-phase filter (imag vectors all zero):
+      Y_re = X_re * H_re   and   Y_im = X_im * H_re.
+      The first two vectors additionally carry the real DC and Nyquist
+      coefficients in their f[0] lanes (see zconvert_zp), so that
+      pair is finished scalar-wise, component-wise, exactly like
+      zconvolve_accumulate() does. */
+    {
+      /* note: the Nyquist product reads hv1.f[0], not hv0.f[0] */
+      Union xv1, hv0, hv1;
+      xv1.v = vx[1];
+      hv0.v = vh[0]; hv1.v = vh[1];
+      vab[0] = VMUL(vx[0], vh[0]);
+      ((Union*)vab)[1].f[0] = xv1.f[0] * hv1.f[0];
+      ((Union*)vab)[1].f[1] = xv1.f[1] * hv0.f[1];
+      ((Union*)vab)[1].f[2] = xv1.f[2] * hv0.f[2];
+      ((Union*)vab)[1].f[3] = xv1.f[3] * hv0.f[3];
+    }
+    for (j = 1; j < np; ++j) {
+      Vec hr = vh[2*j];
+      vab[2*j] = VMUL(vx[2*j], hr);
+      vab[2*j+1] = VMUL(vx[2*j+1], hr);
+    }
+    return 0;
   }
-  for (j = 1; j < np; ++j) {
-    Vec hr = vh[2*j];
-    vab[2*j] = VMUL(vx[2*j], hr);
-    vab[2*j+1] = VMUL(vx[2*j+1], hr);
-  }
-  return 0;
 }
 #endif
-
-#else  /* #if SIMD_SZ == 4 || SIMD_SZ == 8   * !defined(PFFFT_SIMD_DISABLE) */
-
-/* standard routine using scalar floats, without SIMD stuff. */
-
-template <class L>
-void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
-  int k, N = PF_SETUP_N(setup);
-  if (setup->transform == PFFFT_COMPLEX) {
-    for (k=0; k < 2*N; ++k) out[k] = in[k];
-    return;
-  }
-  else if (direction == PFFFT_FORWARD) {
-    Scalar x_N = in[N-1];
-    for (k=N-1; k > 1; --k) out[k] = in[k-1];
-    out[0] = in[0];
-    out[1] = x_N;
-  } else {
-    Scalar x_N = in[1];
-    for (k=1; k < N-1; ++k) out[k] = in[k+1];
-    out[0] = in[0];
-    out[N-1] = x_N;
-  }
-}
-
-/* FUNC_TRANSFORM_INTERNAL without a work array. Unlike the SIMD build's, it
-   calls that function for the transform: with a copy of transform_body in
-   it, GCC compiles the complex passes twice. */
-template <class L>
-void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *input, Scalar *output, pffft_direction_t direction,
-                                int ordered) {
-  VLA_ARRAY_ON_STACK(Vec, scratch, setup->Ncvec*2);
-  FUNC_TRANSFORM_INTERNAL(setup, input, output, scratch, direction, ordered);
-}
-
-template <class L>
-void Fft<L>::transform_body(const Setup *setup, const Scalar *input, Scalar *output, Vec *scratch,
-                            pffft_direction_t direction, int ordered) {
-  int Ncvec   = setup->Ncvec;
-  int nf_odd = (setup->ifac[1] & 1);
-  Scalar *buff[2];
-  int ib;
-  buff[0] = output; buff[1] = scratch;
-
-  if (setup->transform == PFFFT_COMPLEX) ordered = 0; /* it is always ordered. */
-  ib = (nf_odd ^ ordered ? 1 : 0);
-
-  if (direction == PFFFT_FORWARD) {
-    if (setup->transform == PFFFT_REAL) {
-      ib = (rfftf1_ps(Ncvec*2, input, buff[ib], buff[!ib],
-                      setup->twiddle, &setup->ifac[0], setup->pf) == buff[0] ? 0 : 1);
-    } else {
-      ib = (cfftf1_ps(Ncvec, input, buff[ib], buff[!ib],
-                      setup->twiddle, &setup->ifac[0], -1, setup->pf) == buff[0] ? 0 : 1);
-    }
-    if (ordered) {
-      zreorder(setup, buff[ib], buff[!ib], PFFFT_FORWARD); ib = !ib;
-    }
-  } else {
-    if (input == buff[ib]) {
-      ib = !ib; /* may happen when finput == foutput */
-    }
-    if (ordered) {
-      zreorder(setup, input, buff[!ib], PFFFT_BACKWARD);
-      input = buff[!ib];
-    }
-    if (setup->transform == PFFFT_REAL) {
-      ib = (rfftb1_ps(Ncvec*2, input, buff[ib], buff[!ib],
-                      setup->twiddle, &setup->ifac[0], setup->pf) == buff[0] ? 0 : 1);
-    } else {
-      ib = (cfftf1_ps(Ncvec, input, buff[ib], buff[!ib],
-                      setup->twiddle, &setup->ifac[0], +1, setup->pf) == buff[0] ? 0 : 1);
-    }
-  }
-  if (buff[ib] != output) {
-    int k;
-    /* extra copy required -- this situation should happens only when finput == foutput */
-    assert(input==output);
-    for (k=0; k < Ncvec; ++k) {
-      Scalar a = buff[ib][2*k], b = buff[ib][2*k+1];
-      output[2*k] = a; output[2*k+1] = b;
-    }
-    ib = !ib;
-  }
-  assert(buff[ib] == output);
-}
-
-template <class L>
-void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
-  int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
-  int k; /* was i -- but always used "2*i" - except at for() */
-
-  if (s->transform == PFFFT_REAL) {
-    /* take care of the fftpack ordering */
-    ab[0] += a[0]*b[0]*scaling;
-    ab[NcvecMulTwo-1] += a[NcvecMulTwo-1]*b[NcvecMulTwo-1]*scaling;
-    ++ab; ++a; ++b; NcvecMulTwo -= 2;
-  }
-  for (k=0; k < NcvecMulTwo; k += 2) {
-    Scalar ar, ai, br, bi;
-    ar = a[k+0]; ai = a[k+1];
-    br = b[k+0]; bi = b[k+1];
-    VCPLXMUL(ar, ai, br, bi);
-    ab[k+0] += ar*scaling;
-    ab[k+1] += ai*scaling;
-  }
-}
-
-template <class L>
-void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
-  int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
-  int k; /* was i -- but always used "2*i" - except at for() */
-
-  if (s->transform == PFFFT_REAL) {
-    /* take care of the fftpack ordering */
-    ab[0] = a[0]*b[0]*scaling;
-    ab[NcvecMulTwo-1] = a[NcvecMulTwo-1]*b[NcvecMulTwo-1]*scaling;
-    ++ab; ++a; ++b; NcvecMulTwo -= 2;
-  }
-  for (k=0; k < NcvecMulTwo; k += 2) {
-    Scalar ar, ai, br, bi;
-    ar = a[k+0]; ai = a[k+1];
-    br = b[k+0]; bi = b[k+1];
-    VCPLXMUL(ar, ai, br, bi);
-    ab[k+0] = ar*scaling;
-    ab[k+1] = ai*scaling;
-  }
-}
-
-
-template <class L>
-void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab) {
-  int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
-  int k; /* was i -- but always used "2*i" - except at for() */
-
-  if (s->transform == PFFFT_REAL) {
-    /* take care of the fftpack ordering */
-    ab[0] = a[0]*b[0];
-    ab[NcvecMulTwo-1] = a[NcvecMulTwo-1]*b[NcvecMulTwo-1];
-    ++ab; ++a; ++b; NcvecMulTwo -= 2;
-  }
-  for (k=0; k < NcvecMulTwo; k += 2) {
-    Scalar ar, ai, br, bi;
-    ar = a[k+0]; ai = a[k+1];
-    br = b[k+0]; bi = b[k+1];
-    VCPLXMUL(ar, ai, br, bi);
-    ab[k+0] = ar;
-    ab[k+1] = ai;
-  }
-}
-
-
-template <class L>
-int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
-  int k, N2 = s->Ncvec * 2;
-  Scalar nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
-  if (s->transform != PFFFT_REAL) return -1;
-  out[0] = in[0] * nscaling;
-  out[N2-1] = in[N2-1] * nscaling;
-  for (k = 1; k < N2-1; k += 2) {
-    out[k] = in[k] * nscaling;
-    out[k+1] = 0.f;
-  }
-  return 0;
-}
-
-template <class L>
-int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab) {
-  int k, N2 = s->Ncvec * 2;
-  if (s->transform != PFFFT_REAL) return -1;
-  ab[0] = x[0] * hzp[0];
-  ab[N2-1] = x[N2-1] * hzp[N2-1];
-  for (k = 1; k < N2-1; k += 2) {
-    Scalar hr = hzp[k];
-    ab[k] = x[k] * hr;
-    ab[k+1] = x[k+1] * hr;
-  }
-  return 0;
-}
-
-#endif /* #if SIMD_SZ == 4 || SIMD_SZ == 8    * !defined(PFFFT_SIMD_DISABLE) */
-
 
 /* scratch: the work array, or NULL for one on the stack */
 extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output,
