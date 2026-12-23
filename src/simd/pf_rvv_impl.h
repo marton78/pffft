@@ -31,21 +31,115 @@
 */
 
 /*
-  RISC-V Vector (RVV 1.0) support macros: four lanes of GCC's vector types
-  (vector_size), which the compiler lowers to RVV instructions
-  (vfadd.vv/vfmul.vv/vfmadd.vv/...).
+  RISC-V Vector (RVV 1.0): four lanes of GCC's vector types (vector_size),
+  which the compiler lowers to RVV instructions (vfadd.vv/vfmul.vv/
+  vfmadd.vv/...), and the operations on them as pf_ops.h describes them.
 
   The body of pf_rvv_float.h and pf_rvv_double.h, which include it once.
   They define, for their precision:
-    PF_RVV_SCALAR      the type of a lane (float, double)
-    PF_RVV_BYTES       the size of a vector, four lanes
-    PF_RVV_LANE_ALIGN  the alignment of a vector: that of one lane
-    PF_RVV_ALIGN_MASK  PF_RVV_BYTES - 1, for VALIGNED()
-    PF_RVV_ZERO        the zero literal
-    PF_RVV_SQRT        the square root of a lane (a GCC/Clang builtin)
+    PF_RVV_OPS     the name of the struct
+    PF_RVV_SCALAR  the type of a lane (float, double)
+    PF_RVV_SQRT    the square root of a lane (a GCC/Clang builtin)
 */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__riscv_vector)
-typedef PF_RVV_SCALAR   v4sf __attribute__((vector_size(PF_RVV_BYTES), aligned(PF_RVV_LANE_ALIGN)));
+namespace {
+struct PF_RVV_OPS
+{
+  using Scalar = PF_RVV_SCALAR;
+  /* aligned like one lane. The attribute has to stand here: after the type,
+     Clang ignores the alignment. */
+  using Vec __attribute__((vector_size(4 * sizeof(Scalar)), aligned(alignof(Scalar)))) = Scalar;
+  static_assert(alignof(Vec) == alignof(Scalar), "the vector type has another alignment");
+
+  static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
+  /* not Vec{s, s, s, s}: with it, GCC 14 makes some loops for double much
+     longer (radb4: 280 -> 485 instructions), though most get shorter */
+  static ALWAYS_INLINE(Vec) set1(Scalar s)
+  {
+    const Vec v = {s};
+    return __builtin_shufflevector(v, v, 0, 0, 0, 0);
+  }
+  /* no operator for the square root: lane by lane */
+  static ALWAYS_INLINE(Vec) sqrt(Vec a)
+  {
+    a[0] = PF_RVV_SQRT(a[0]);
+    a[1] = PF_RVV_SQRT(a[1]);
+    a[2] = PF_RVV_SQRT(a[2]);
+    a[3] = PF_RVV_SQRT(a[3]);
+    return a;
+  }
+
+  /* Both loads are safe for any pointer aligned to one lane. aligned() asks
+     for the alignment of a whole vector all the same, so that the self-test
+     (--test-simd) sees a mix of aligned and unaligned addresses, as with
+     SSE and AVX. */
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *(const Vec*) p; }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *(const Vec*) p; }
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *(Vec*) p = v; }
+  static ALWAYS_INLINE(bool) aligned(const void* p)
+  {
+    return ((uintptr_t) p & (sizeof(Vec) - 1)) == 0;
+  }
+
+  /* both results before the first output: with each written right away,
+     GCC 14 makes the loops of zreorder longer for double. In uninterleave2
+     it is the other way round: with both results first, the loop of
+     real_reorder_preprocess grows from 350 to 447 instructions at -O2. */
+  static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
+  {
+    const Vec l = __builtin_shufflevector(a, b, 0, 4, 1, 5);
+    const Vec h = __builtin_shufflevector(a, b, 2, 6, 3, 7);
+    lo          = l;
+    hi          = h;
+  }
+  static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
+  {
+    even = __builtin_shufflevector(a, b, 0, 2, 4, 6);
+    odd  = __builtin_shufflevector(a, b, 1, 3, 5, 7);
+  }
+
+  static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b)
+  {
+    return __builtin_shufflevector(b, a, 0, 1, 6, 7);
+  }
+  static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s)
+  {
+    a[0] = s;
+    return a;
+  }
+  static ALWAYS_INLINE(Vec) reverse(Vec a) { return __builtin_shufflevector(a, a, 3, 2, 1, 0); }
+  static ALWAYS_INLINE(Vec) reverse_pairs(Vec a)
+  {
+    return __builtin_shufflevector(a, a, 2, 3, 0, 1);
+  }
+};
+} /* namespace */
+#  define PF_OPS PF_RVV_OPS
+using v4sf = PF_RVV_OPS::Vec;
+
+/* The arithmetic is the operators of Vec, in the expressions that pf_ops.h
+   writes: functions would fuse other products and change the results. */
+#  define PF_OPS_OPERATORS
+
+/* A macro, not a function of the struct: with a function, in any form,
+   Clang 18 computes the rows in another order, and the loop of
+   real_reorder_preprocess grows from 193 to 222 instructions for double.
+   Clang 21 to 23 do as well with a function. */
+#  define VTRANSPOSE4(r0, r1, r2, r3)                                                    \
+    do {                                                                                 \
+      const typename Ops::Vec row_0 = (r0);                                              \
+      const typename Ops::Vec row_1 = (r1);                                              \
+      const typename Ops::Vec row_2 = (r2);                                              \
+      const typename Ops::Vec row_3 = (r3);                                              \
+      const typename Ops::Vec lo_01 = __builtin_shufflevector(row_0, row_1, 0, 4, 1, 5); \
+      const typename Ops::Vec hi_01 = __builtin_shufflevector(row_0, row_1, 2, 6, 3, 7); \
+      const typename Ops::Vec lo_23 = __builtin_shufflevector(row_2, row_3, 0, 4, 1, 5); \
+      const typename Ops::Vec hi_23 = __builtin_shufflevector(row_2, row_3, 2, 6, 3, 7); \
+      r0                            = __builtin_shufflevector(lo_01, lo_23, 0, 1, 4, 5); \
+      r1                            = __builtin_shufflevector(lo_01, lo_23, 2, 3, 6, 7); \
+      r2                            = __builtin_shufflevector(hi_01, hi_23, 0, 1, 4, 5); \
+      r3                            = __builtin_shufflevector(hi_01, hi_23, 2, 3, 6, 7); \
+    } while (0)
 
 #  define SIMD_SZ 4
 
@@ -56,81 +150,7 @@ typedef union PF_MAY_ALIAS v4sf_union {
 } v4sf_union;
 PF_LOCAL_TYPES_END
 
-/* a vector from its lanes; C++ initializes vector types from a list */
-#  define PF_RVV_VEC4(a, b, c, d)  (v4sf{(a), (b), (c), (d)})
-
-/* a and b without parentheses, here and in the macros that pass them on:
- * with them, GCC warns in a template that a variable given as a or b is set
- * but not used */
-#  define PF_RVV_SHUF4(a, b, i0, i1, i2, i3) \
-     __builtin_shufflevector(a, b, i0, i1, i2, i3)
-
 #  define VARCH "RVV"
 #  define VREQUIRES_ALIGN 0
-#  define VZERO()       PF_RVV_VEC4(PF_RVV_ZERO, PF_RVV_ZERO, PF_RVV_ZERO, PF_RVV_ZERO)
-#  define VMUL(a,b)     ((a) * (b))
-#  define VADD(a,b)     ((a) + (b))
-#  define VSUB(a,b)     ((a) - (b))
-#  define VMADD(a,b,c)  ((a) * (b) + (c))
-#  define VMSUB(a,b,c)  ((c) - (a) * (b))
-#  define LD_PS1(p)     PF_RVV_VEC4((p), (p), (p), (p))
-#  define VLOAD_UNALIGNED(ptr)  (*(const v4sf *)(ptr))
-#  define VLOAD_ALIGNED(ptr)    (*(const v4sf *)(ptr))
-#  define VSTORE_UNALIGNED(ptr, v)  (*(v4sf *)(ptr) = (v))
-#  define VDIV(a,b)     ((a) / (b))
-/* no operator for the square root: lane by lane */
-static ALWAYS_INLINE(v4sf) pf_rvv_sqrt(v4sf a) {
-  a[0] = PF_RVV_SQRT(a[0]); a[1] = PF_RVV_SQRT(a[1]);
-  a[2] = PF_RVV_SQRT(a[2]); a[3] = PF_RVV_SQRT(a[3]);
-  return a;
-}
-#  define VSQRT(a)      pf_rvv_sqrt(a)
-
-/* INTERLEAVE2: {a0,a1,a2,a3},{b0,b1,b2,b3} -> {a0,b0,a1,b1},{a2,b2,a3,b3} */
-#  define INTERLEAVE2(in1, in2, out1, out2) do {                        \
-    v4sf in1__ = (in1), in2__ = (in2);                                  \
-    out1 = PF_RVV_SHUF4(in1__, in2__, 0, 4, 1, 5);                      \
-    out2 = PF_RVV_SHUF4(in1__, in2__, 2, 6, 3, 7);                      \
-  } while (0)
-
-/* UNINTERLEAVE2: {a0,a1,a2,a3},{b0,b1,b2,b3} -> {a0,a2,b0,b2},{a1,a3,b1,b3} */
-#  define UNINTERLEAVE2(in1, in2, out1, out2) do {                      \
-    v4sf in1__ = (in1), in2__ = (in2);                                  \
-    out1 = PF_RVV_SHUF4(in1__, in2__, 0, 2, 4, 6);                      \
-    out2 = PF_RVV_SHUF4(in1__, in2__, 1, 3, 5, 7);                      \
-  } while (0)
-
-#  define VTRANSPOSE4(x0, x1, x2, x3) do {                              \
-    v4sf r0__ = (x0), r1__ = (x1), r2__ = (x2), r3__ = (x3);            \
-    v4sf t0__ = PF_RVV_SHUF4(r0__, r1__, 0, 4, 1, 5);                   \
-    v4sf t1__ = PF_RVV_SHUF4(r0__, r1__, 2, 6, 3, 7);                   \
-    v4sf t2__ = PF_RVV_SHUF4(r2__, r3__, 0, 4, 1, 5);                   \
-    v4sf t3__ = PF_RVV_SHUF4(r2__, r3__, 2, 6, 3, 7);                   \
-    x0 = PF_RVV_SHUF4(t0__, t2__, 0, 1, 4, 5);                          \
-    x1 = PF_RVV_SHUF4(t0__, t2__, 2, 3, 6, 7);                          \
-    x2 = PF_RVV_SHUF4(t1__, t3__, 0, 1, 4, 5);                          \
-    x3 = PF_RVV_SHUF4(t1__, t3__, 2, 3, 6, 7);                          \
-  } while (0)
-
-/* VSWAPHL(a,b) -> {b0, b1, a2, a3} */
-#  define VSWAPHL(a, b)  PF_RVV_SHUF4(b, a, 0, 1, 6, 7)
-
-/* a with lane 0 replaced by the scalar f */
-static ALWAYS_INLINE(v4sf) pf_rvv_set_lane0(v4sf a, PF_RVV_SCALAR f) {
-  a[0] = f;
-  return a;
-}
-#  define VSET_LANE0(a,f) pf_rvv_set_lane0(a, f)
-
-/* reverse/flip all lanes */
-#  define VREV_S(a)      PF_RVV_SHUF4(a, a, 3, 2, 1, 0)
-/* reverse/flip complex values (swap the two pairs) */
-#  define VREV_C(a)      PF_RVV_SHUF4(a, a, 2, 3, 0, 1)
-
-/* Both load paths happen to be safe for any pointer aligned to one lane
- * (the typedef requests only aligned(PF_RVV_LANE_ALIGN)). We still report
- * v4sf-sized alignment here so the --test-simd self-test sees a mix of
- * aligned and unaligned addresses, matching the SSE/AVX convention. */
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & PF_RVV_ALIGN_MASK) == 0)
 
 #endif

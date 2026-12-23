@@ -34,7 +34,7 @@
 #define PF_RVV_FLT_H
 
 /*
-  RISC-V Vector (RVV 1.0) support macros (pf_rvv_impl.h).
+  RISC-V Vector (RVV 1.0), single precision (pf_rvv_impl.h).
 
   pffft hard-codes SIMD_SZ=4 for single precision, so we use 128-bit
   fixed-length vectors via GCC's vector_size attribute. The compiler
@@ -42,12 +42,9 @@
   with VL=4, e32, m1 — which works for any VLEN >= 128.
 */
 #if defined(__riscv_vector)
-#  define PF_RVV_SCALAR      float
-#  define PF_RVV_BYTES       16
-#  define PF_RVV_LANE_ALIGN  4
-#  define PF_RVV_ALIGN_MASK  0xF
-#  define PF_RVV_ZERO        0.f
-#  define PF_RVV_SQRT        __builtin_sqrtf
+#  define PF_RVV_OPS    RvvF32x4
+#  define PF_RVV_SCALAR float
+#  define PF_RVV_SQRT   __builtin_sqrtf
 #  include "pf_rvv_impl.h"
 #endif
 

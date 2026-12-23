@@ -34,8 +34,7 @@
 #define PF_RVV_DBL_H
 
 /*
-  RISC-V Vector (RVV 1.0) support macros for double precision
-  (pf_rvv_impl.h).
+  RISC-V Vector (RVV 1.0), double precision (pf_rvv_impl.h).
 
   pffft hard-codes SIMD_SZ=4 for double precision, matching AVX 256-bit
   vectors. We use 256-bit fixed-length vectors via GCC's vector_size
@@ -44,12 +43,9 @@
   VLEN=128 it splits each operation in two. The lanes need ELEN >= 64.
 */
 #if defined(__riscv_vector) && (__riscv_v_elen >= 64)
-#  define PF_RVV_SCALAR      double
-#  define PF_RVV_BYTES       32
-#  define PF_RVV_LANE_ALIGN  8
-#  define PF_RVV_ALIGN_MASK  0x1F
-#  define PF_RVV_ZERO        0.0
-#  define PF_RVV_SQRT        __builtin_sqrt
+#  define PF_RVV_OPS    RvvF64x4
+#  define PF_RVV_SCALAR double
+#  define PF_RVV_SQRT   __builtin_sqrt
 #  include "pf_rvv_impl.h"
 #endif
 
