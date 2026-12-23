@@ -577,6 +577,13 @@ struct Fft {
   using Scalar = typename L::Scalar;
   using Thresholds = PassThresholds<L::wide>;
   static constexpr int lanes = L::lanes;
+  /* the transforms besides the complex ones that are not split. Where the
+     real ones are one branch of an if, it reads
+       if (has_real && transform == PFFFT_REAL) { if constexpr (has_real) ... }
+     so that the else stays one: the first has_real drops the test, the second
+     the code. */
+  static constexpr bool has_real  = lanes != 8;
+  static constexpr bool has_split = lanes == 4;
   /* those of the flags of pf_flags() that the passes take */
   static constexpr int pass_flags =
       PF_ALL | PF_LINES | (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
@@ -1168,26 +1175,26 @@ void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
      below writes the 6 (ido == 1) only trivial twiddles, which passf6
      does not read, as for the 8; the twiddles of all passes still take
      2*n scalars, as sum (ip-1)*ido = n-1 for any order of the factors. */
-#if SIMD_SZ == 8
-  /* Eight lanes, where n has a 3 but no lone 2 (an even power of 2: N/8 =
-     3*4^a*5^b...): one 4 becomes 2*2, a 2 to merge with the 3 below and a
-     radix-2 pass, [5.., 3.., 4.., 4] -> [2, 5.., 3.., 4.., 2] ->
-     [5.., 4.., 2, 6], as many passes. The radix-3 pass with twiddles that it
-     replaces made those lengths up to 6% less accurate than four lanes (f64
-     complex 1920). Four lanes keep their factors, and their bits. */
-  if (nf >= 2 && ifac[2] != 2 && ifac[nf+1] == 4) {
-    int k3 = 0;
-    for (k1 = 2; k1 <= nf+1; ++k1)
-      if (ifac[k1] == 3) k3 = k1;
-    if (k3) {
-      assert(nf + 3 <= IFAC_MAX_SIZE);
-      for (k1 = nf+1; k1 >= 2; --k1) ifac[k1+1] = ifac[k1];
-      ifac[2] = 2;
-      ifac[nf+2] = 2;
-      ifac[1] = ++nf;
+  if constexpr (lanes == 8) {
+    /* Eight lanes, where n has a 3 but no lone 2 (an even power of 2: N/8 =
+       3*4^a*5^b...): one 4 becomes 2*2, a 2 to merge with the 3 below and a
+       radix-2 pass, [5.., 3.., 4.., 4] -> [2, 5.., 3.., 4.., 2] ->
+       [5.., 4.., 2, 6], as many passes. The radix-3 pass with twiddles that it
+       replaces made those lengths up to 6% less accurate than four lanes (f64
+       complex 1920). Four lanes keep their factors, and their bits. */
+    if (nf >= 2 && ifac[2] != 2 && ifac[nf+1] == 4) {
+      int k3 = 0;
+      for (k1 = 2; k1 <= nf+1; ++k1)
+        if (ifac[k1] == 3) k3 = k1;
+      if (k3) {
+        assert(nf + 3 <= IFAC_MAX_SIZE);
+        for (k1 = nf+1; k1 >= 2; --k1) ifac[k1+1] = ifac[k1];
+        ifac[2] = 2;
+        ifac[nf+2] = 2;
+        ifac[1] = ++nf;
+      }
     }
   }
-#endif
   if (nf >= 2 && ifac[2] == 2) {
     int k3 = 0;
     for (k1 = 3; k1 <= nf+1; ++k1)
@@ -2056,46 +2063,41 @@ extern "C" void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
 #define IP_COMPOSE_BWD 2
 
 template <class L>
-void Fft<L>::setup_long_path(Setup *s, size_t level_sweeps_min) {
-  size_t leaves = 1;
-  int l;
+void Fft<L>::setup_long_path(Setup *s, [[maybe_unused]] size_t level_sweeps_min) {
   s->top_il = 0;
   s->bwd_flip = 0;
   s->ip_compose = 0;
   s->thr.compose = 0;
   s->nf_odd_lv = s->nf_odd;
-#if SIMD_SZ == 4
-  for (l = 0; l < s->split; ++l) leaves *= (size_t)s->ifac[2 + l];
-  /* composed: complex transforms from 2 levels on (with one, there is
-     nothing to compose), real ones where the sweeps can do the leaves'
-     first pass (split_real_fused) */
-  if (s->split && leaves < level_sweeps_min)
-    s->thr.compose = s->transform == PFFFT_COMPLEX ? s->split >= 2 : split_real_fused(s->ifac, s->split) != 0;
-  /* In place, with nf_odd the leaves' passes, odd or even: the per-level
-     transform needs the copy at the end where nf_odd is even (real, both
-     directions; complex backward) or odd (complex forward, with the fused
-     top pass), the composed one where its own parity says so: complex
-     transforms flip nf_odd once per level below the top (each leaves its
-     result in the other array), real ones once per level. A direction
-     composes in place where that adds no copy. */
-  if (s->thr.compose && s->transform == PFFFT_COMPLEX) {
-    if (!((s->split - 1) & 1)) s->ip_compose = IP_COMPOSE_FWD | IP_COMPOSE_BWD;
-    else if (s->nf_odd || !split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2])) s->ip_compose = IP_COMPOSE_FWD;
-    else s->ip_compose = IP_COMPOSE_BWD;
-    s->nf_odd ^= (s->split - 1) & 1;
+  if constexpr (has_split) {
+    size_t leaves = 1;
+    for (int l = 0; l < s->split; ++l) leaves *= (size_t)s->ifac[2 + l];
+    /* composed: complex transforms from 2 levels on (with one, there is
+       nothing to compose), real ones where the sweeps can do the leaves'
+       first pass (split_real_fused) */
+    if (s->split && leaves < level_sweeps_min)
+      s->thr.compose = s->transform == PFFFT_COMPLEX ? s->split >= 2 : split_real_fused(s->ifac, s->split) != 0;
+    /* In place, with nf_odd the leaves' passes, odd or even: the per-level
+       transform needs the copy at the end where nf_odd is even (real, both
+       directions; complex backward) or odd (complex forward, with the fused
+       top pass), the composed one where its own parity says so: complex
+       transforms flip nf_odd once per level below the top (each leaves its
+       result in the other array), real ones once per level. A direction
+       composes in place where that adds no copy. */
+    if (s->thr.compose && s->transform == PFFFT_COMPLEX) {
+      if (!((s->split - 1) & 1)) s->ip_compose = IP_COMPOSE_FWD | IP_COMPOSE_BWD;
+      else if (s->nf_odd || !split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2])) s->ip_compose = IP_COMPOSE_FWD;
+      else s->ip_compose = IP_COMPOSE_BWD;
+      s->nf_odd ^= (s->split - 1) & 1;
+    }
+    if (s->thr.compose && s->transform == PFFFT_REAL)
+      s->ip_compose = (s->split & 1) && s->nf_odd ? 0 : IP_COMPOSE_FWD | IP_COMPOSE_BWD;
+    if (s->transform == PFFFT_REAL) s->bwd_flip = split_real_bwd_flip(s->thr.compose, s->split);
   }
-  if (s->thr.compose && s->transform == PFFFT_REAL)
-    s->ip_compose = (s->split & 1) && s->nf_odd ? 0 : IP_COMPOSE_FWD | IP_COMPOSE_BWD;
-  if (s->transform == PFFFT_REAL) s->bwd_flip = split_real_bwd_flip(s->thr.compose, s->split);
-  if (s->transform == PFFFT_COMPLEX && !s->split && s->Ncvec*lanes >= PFFFT_TOP_IL_MIN_N)
-    s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
-#elif SIMD_SZ == 8
-  (void)level_sweeps_min; (void)leaves; (void)l;
-  if (s->transform == PFFFT_COMPLEX && s->Ncvec*lanes >= PFFFT_TOP_IL_MIN_N)
-    s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
-#else
-  (void)level_sweeps_min; (void)leaves; (void)l;
-#endif
+  if constexpr (lanes != 1) {
+    if (s->transform == PFFFT_COMPLEX && (!has_split || !s->split) && s->Ncvec*lanes >= PFFFT_TOP_IL_MIN_N)
+      s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
+  }
   s->thr_lv = s->thr;
   s->thr_lv.compose = 0;
   s->long_path = s->split || s->top_il;
@@ -2126,9 +2128,7 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
      handle other cases (or maybe just switch to a scalar fft, I don't know..) */
   if (transform == PFFFT_REAL)    { if ((N%(2*lanes*lanes)) || N<=0) return s; }
   if (transform == PFFFT_COMPLEX) { if ((N%(  lanes*lanes)) || N<=0) return s; }
-#if SIMD_SZ == 8 /* the eight-lane copy has complex transforms only */
-  if (transform == PFFFT_REAL) return s;
-#endif
+  if (!has_real && transform == PFFFT_REAL) return s;
 #ifdef PF_TWIN
   /* complex transforms whose length is a multiple of 64 (8*8), of arrays up
      to eight_lanes_max_complex bytes and not split: the eight-lane copy, if
@@ -2191,17 +2191,15 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   s->pf = pf_flags(array_bytes, s->thr);
   s->split = 0;
   s->nf_odd = s->ifac[1] & 1;
-#if SIMD_SZ == 4 /* the split transforms need SIMD_SZ == 4 (split_cplx_last) */
-  {
+  if constexpr (has_split) {
     int vec_per_elem = (transform == PFFFT_REAL ? 1 : 2), n = 2*s->Ncvec/vec_per_elem;
     s->split = split_levels(n, s->ifac, vec_per_elem,
                             transform == PFFFT_REAL ? t->split_max_real : t->split_max_complex);
     s->nf_odd = split_leaf_odd(s->ifac, s->split);
     pass_plan(n, s->ifac, s->twiddle, transform == PFFFT_COMPLEX, s->pass);
+  } else if constexpr (lanes != 1) { /* complex */
+    pass_plan(s->Ncvec, s->ifac, s->twiddle, 1, s->pass);
   }
-#elif SIMD_SZ == 8 /* not split */
-  pass_plan(s->Ncvec, s->ifac, s->twiddle, 1, s->pass);
-#endif
   setup_long_path(s, transform == PFFFT_REAL ? t->split_level_sweeps_min_real : t->split_level_sweeps_min_complex);
 
   /* check that N is decomposable with allowed prime factors */
@@ -2295,33 +2293,31 @@ void Fft<L>::unreversed_copy(int N, const Vec *in, Vec *out, int out_stride) {
 
 template <class L>
 void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
-  int k, N = PF_SETUP_N(setup), Ncvec = setup->Ncvec;
+  int k, Ncvec = setup->Ncvec;
+  [[maybe_unused]] const int N = PF_SETUP_N(setup);
   const Vec *vin = (const Vec*)in;
   Vec *vout = (Vec*)out;
   assert(in != out && VALIGNED(in) && VALIGNED(out));
-#if SIMD_SZ == 4 /* the eight-lane copy has complex transforms only */
-  if (setup->transform == PFFFT_REAL) {
-    int dk = N/32;
-    if (direction == PFFFT_FORWARD) {
-      for (k=0; k < dk; ++k) {
-        INTERLEAVE2(vin[k*8 + 0], vin[k*8 + 1], vout[2*(0*dk + k) + 0], vout[2*(0*dk + k) + 1]);
-        INTERLEAVE2(vin[k*8 + 4], vin[k*8 + 5], vout[2*(2*dk + k) + 0], vout[2*(2*dk + k) + 1]);
+  if (has_real && setup->transform == PFFFT_REAL) {
+    if constexpr (has_real) {
+      int dk = N/32;
+      if (direction == PFFFT_FORWARD) {
+        for (k=0; k < dk; ++k) {
+          INTERLEAVE2(vin[k*8 + 0], vin[k*8 + 1], vout[2*(0*dk + k) + 0], vout[2*(0*dk + k) + 1]);
+          INTERLEAVE2(vin[k*8 + 4], vin[k*8 + 5], vout[2*(2*dk + k) + 0], vout[2*(2*dk + k) + 1]);
+        }
+        reversed_copy(dk, vin+2, 8, (Vec*)(out + N/2));
+        reversed_copy(dk, vin+6, 8, (Vec*)(out + N));
+      } else {
+        for (k=0; k < dk; ++k) {
+          UNINTERLEAVE2(vin[2*(0*dk + k) + 0], vin[2*(0*dk + k) + 1], vout[k*8 + 0], vout[k*8 + 1]);
+          UNINTERLEAVE2(vin[2*(2*dk + k) + 0], vin[2*(2*dk + k) + 1], vout[k*8 + 4], vout[k*8 + 5]);
+        }
+        unreversed_copy(dk, (Vec*)(in + N/4), (Vec*)(out + N - 6*lanes), -8);
+        unreversed_copy(dk, (Vec*)(in + 3*N/4), (Vec*)(out + N - 2*lanes), -8);
       }
-      reversed_copy(dk, vin+2, 8, (Vec*)(out + N/2));
-      reversed_copy(dk, vin+6, 8, (Vec*)(out + N));
-    } else {
-      for (k=0; k < dk; ++k) {
-        UNINTERLEAVE2(vin[2*(0*dk + k) + 0], vin[2*(0*dk + k) + 1], vout[k*8 + 0], vout[k*8 + 1]);
-        UNINTERLEAVE2(vin[2*(2*dk + k) + 0], vin[2*(2*dk + k) + 1], vout[k*8 + 4], vout[k*8 + 5]);
-      }
-      unreversed_copy(dk, (Vec*)(in + N/4), (Vec*)(out + N - 6*lanes), -8);
-      unreversed_copy(dk, (Vec*)(in + 3*N/4), (Vec*)(out + N - 2*lanes), -8);
     }
-  } else
-#else
-  (void)N;
-#endif
-  {
+  } else {
     if (direction == PFFFT_FORWARD) {
       for (k=0; k < Ncvec; ++k) {
         int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
@@ -3285,20 +3281,19 @@ void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *fo
 
   /* assert(finput != foutput); */
   if (setup->long_path) {
-    if constexpr (lanes == 4) ib = transform_long(setup, vinput, buff[0], buff[1], ib, direction, ordered);
-    else ib = transform_top_il(setup, vinput, buff[0], buff[1], ib, direction, ordered); /* no split */
+    if constexpr (has_split) ib = transform_long(setup, vinput, buff[0], buff[1], ib, direction, ordered);
+    else ib = transform_top_il(setup, vinput, buff[0], buff[1], ib, direction, ordered);
   } else if (direction == PFFFT_FORWARD) {
     ib = !ib;
-#if SIMD_SZ == 4 /* the eight-lane copy has complex transforms only */
-    if (setup->transform == PFFFT_REAL) {
-      ib = (rfftf1_plan_ps(setup->ifac[1], setup->pass, vinput, buff[ib], buff[!ib],
-                           setup->pf) == buff[0] ? 0 : 1);
-      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e, setup->pf & PF_LINES);
-      else real_finalize(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e);
-      ib = !ib;
-    } else
-#endif
-    {
+    if (has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (has_real) {
+        ib = (rfftf1_plan_ps(setup->ifac[1], setup->pass, vinput, buff[ib], buff[!ib],
+                             setup->pf) == buff[0] ? 0 : 1);
+        if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e, setup->pf & PF_LINES);
+        else real_finalize(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e);
+        ib = !ib;
+      }
+    } else {
       Vec *tmp = buff[ib];
       for (k=0; k < Ncvec; ++k) {
         UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
@@ -3313,15 +3308,14 @@ void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *fo
     if (vinput == buff[ib]) {
       ib = !ib; /* may happen when finput == foutput */
     }
-#if SIMD_SZ == 4
-    if (setup->transform == PFFFT_REAL) {
-      if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
-      else real_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
-      ib = (rfftb1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
-                           setup->pf) == buff[0] ? 0 : 1);
-    } else
-#endif
-    {
+    if (has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (has_real) {
+        if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
+        else real_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
+        ib = (rfftb1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
+                             setup->pf) == buff[0] ? 0 : 1);
+      }
+    } else {
       if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
       else cplx_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
       ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
