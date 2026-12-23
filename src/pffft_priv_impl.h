@@ -511,7 +511,6 @@ template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
 
 #define IFAC_MAX_SIZE 25 /* max number of integer factors for the decomposition, +2 */
 
-#if SIMD_SZ == 4 /* the split transforms */
 /* The position of element K of a split transform of L levels whose levels
    below the top did not interleave (complex) or deinterleave (real) their
    blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
@@ -524,7 +523,7 @@ typedef struct split_pos {
 } split_pos;
 } /* namespace */
 
-static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
+[[maybe_unused]] static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
   int l;
   s->L = levels; s->off = 0;
   for (l = 0; l < levels; ++l) {
@@ -533,7 +532,7 @@ static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
   }
 }
 
-static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
+[[maybe_unused]] static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
   int l = 0;
   s->off += s->M[0];
   while (++s->j[l] == s->p[l]) {
@@ -543,7 +542,6 @@ static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
     s->off += s->M[l];
   }
 }
-#endif
 
 /* the start of a setup (Fft<L>::Setup) */
 #include "pffft_setup_head.h"
@@ -564,9 +562,10 @@ static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
   something has used the class before (a parameter of type SimdFft::Setup
   is enough), and no compiler warns.
 
-  What a copy has depends on its lanes (SIMD_SZ): four, all transforms;
-  eight, the complex transforms, which are not split; one (the build
-  without SIMD), simpler versions of the functions after the passes.
+  What a copy has depends on its lanes: four, all transforms; eight, the
+  complex transforms, which are not split; one (the build without SIMD),
+  simpler versions of the functions after the passes. The rest is declared
+  all the same: a member of a template that nothing uses is not compiled.
 */
 namespace {
 template <class L>
@@ -629,9 +628,7 @@ struct Fft {
     int pf;         /* pf_flags() of the arrays of the transform */
     Thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
     Thresholds thr_lv; /* thr for a sweep per level (compose 0) */
-#if SIMD_SZ == 4 || SIMD_SZ == 8
     Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
-#endif
     /* new (p) Setup starts a setup's lifetime in the memory of malloc()
        (new_setup); with only this one, no other new of it compiles. Always
        inline: called, GCC warns that free() does not match it
@@ -681,7 +678,6 @@ struct Fft {
                                            int pf);
   static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa,
                                           int isign, int pf);
-#if SIMD_SZ != 8
   static NEVER_INLINE(Vec *) rfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
                                        const int *ifac, int pf_mask);
   static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const Scalar *wa, const int *ifac, int pf,
@@ -690,10 +686,8 @@ struct Fft {
                                        const int *ifac, int pf_mask);
   static NEVER_INLINE(Vec *) cfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
                                        const int *ifac, int isign, int pf_mask);
-#endif
 
   /* the split transforms: their blocks one after the other */
-#if SIMD_SZ == 4
   static int split_levels(int n, const int *ifac, size_t vec_per_elem, size_t split_max);
   static NEVER_INLINE(void) split_interleave(int p, int M, int e, const Vec *src, Vec *dst);
   static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const Vec *src, Vec *dst);
@@ -718,36 +712,27 @@ struct Fft {
   static Vec *rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels,
                              Thresholds thr);
   static Vec *rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels, Thresholds thr);
-#endif
 
   /* the first pass of a split complex transform, fused with the sweep before it */
-#if SIMD_SZ != 1
   static int split_top_fused(int p, int M);
-#endif
-#if SIMD_SZ == 4
   static void split_top_ps(int p, int mode, int M, const Vec *in, Vec *ch, const Scalar *wa, const Vec *e, Vec *tmp,
                            size_t chunk, int pf);
   static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const Scalar *wa,
                                                  const Vec *e, int pf);
-#endif
 
   /* the passes of a setup that is not split, by its plan */
-#if SIMD_SZ != 1
   static void pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, Pass *pass);
   static NEVER_INLINE(Vec *) cfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
                                             Vec *work2, int isign, int pf_mask);
   static NEVER_INLINE(Vec *) cfftf_il_ps(int nf, const Pass *pass, const Vec *in, Vec *x, Vec *y, int pf_mask);
   static NEVER_INLINE(Vec *) cfftb_il_ps(int nf, const Pass *pass, const Vec *input, Vec *work1, Vec *work2,
                                          int pf_mask);
-#endif
-#if SIMD_SZ == 4
   static NEVER_INLINE(Vec *) rfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
                                             Vec *work2, int pf_mask);
   static ALWAYS_INLINE(void) rfftb1_plan_passes(int first, int last, const Pass *pass, int pf, Vec **in, Vec **out,
                                                 Vec *work1, Vec *work2);
   static NEVER_INLINE(Vec *) rfftb1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
                                             Vec *work2, int pf_mask);
-#endif
 
   /* between the order of the passes and the canonical one */
 #if SIMD_SZ == 1 /* inlined into the transforms */
@@ -756,42 +741,31 @@ struct Fft {
   static AS_EXTERNAL NEVER_INLINE(void) zreorder(const Setup *setup, const Scalar *in, Scalar *out,
                                                  pffft_direction_t direction);
 #endif
-#if SIMD_SZ == 4
   static void reversed_copy(int N, const Vec *in, int in_stride, Vec *out);
   static void unreversed_copy(int N, const Vec *in, Vec *out, int out_stride);
-#endif
 
   /* the step after the forward passes (finalize) and before the backward ones
      (preprocess) */
-#if SIMD_SZ != 1
   static void cplx_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e);
   static void cplx_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
-#endif
-#if SIMD_SZ == 4
   static ALWAYS_INLINE(void) real_finalize_4x4(const Vec *in0, const Vec *in1, const Vec *in, const Vec *e, Vec *out);
   static NEVER_INLINE(void) real_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e);
   static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec *in, const Vec *e, Vec *out, int first);
   static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
-#endif
 
   /* the same fused with the reordering */
-#if SIMD_SZ != 1
   static ALWAYS_INLINE(void) store_pairs(Vec a, Vec b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3);
   static ALWAYS_INLINE(void) load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, const Scalar *p3,
                                         Vec *a, Vec *b);
   static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, int lines);
   static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
-#endif
-#if SIMD_SZ == 4
   static ALWAYS_INLINE(void) cplx_finalize_block(const Vec *in, const Vec *e, int k, Vec *x);
   static ALWAYS_INLINE(void) cplx_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const Vec *e, const int nb);
   static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const Vec *e, Vec *o,
                                                         const int nb);
   static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, int lines);
-#endif
 
   /* the last pass of a split complex transform, fused with the step after it */
-#if SIMD_SZ == 4
   static ALWAYS_INLINE(void) split_cplx_last_block(int p, int M, const Vec *src, const Vec *e, int k, int *j, int *m,
                                                    Vec *x);
   static ALWAYS_INLINE(void) split_cplx_last_loop(int p, int M, const Vec *src, Vec *out, const Vec *e, int reorder,
@@ -803,27 +777,21 @@ struct Fft {
                                                    int reorder, const int nb);
   static NEVER_INLINE(void) split_cplx_last_composed(int Ncvec, const int *ifac, int levels, const Vec *src, Vec *out,
                                                      const Vec *e, int backward, int reorder, int lines);
-#endif
 
   /* the reordering fused with the step after it, for real transforms */
-#if SIMD_SZ == 4
   static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const Vec *in, Vec *o0, Vec *o1);
   static ALWAYS_INLINE(void) zreorder_backward_block(int k, int dk, const Vec *in, Vec *blk);
   static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
-#endif
 
   /* the transforms */
   static ALWAYS_INLINE(void) transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
                                             pffft_direction_t direction, int ordered);
   static NEVER_INLINE(void) transform_on_stack(const Setup *setup, const Scalar *finput, Scalar *foutput,
                                                pffft_direction_t direction, int ordered);
-#if SIMD_SZ != 1
   static NEVER_INLINE(int) transform_top_il(const Setup *setup, const Vec *vinput, Vec *buff0, Vec *buff1, int ib,
                                             pffft_direction_t direction, int ordered);
-  /* four lanes only; declared for eight as well, as transform_body names it */
   static NEVER_INLINE(int) transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Vec *buff1, int ib,
                                           pffft_direction_t direction, int ordered);
-#endif
 
   /* the products of two transforms */
   static AS_EXTERNAL NEVER_INLINE(void) zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b,
@@ -831,10 +799,8 @@ struct Fft {
   static AS_EXTERNAL NEVER_INLINE(void) zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab,
                                                         Scalar scaling);
   static AS_EXTERNAL NEVER_INLINE(void) zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab);
-#if SIMD_SZ != 8
   static AS_EXTERNAL NEVER_INLINE(int) zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling);
   static AS_EXTERNAL NEVER_INLINE(int) zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab);
-#endif
 };
 using SimdFft = Fft<SimdLayout>;
 } /* namespace */
