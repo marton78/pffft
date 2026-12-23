@@ -796,7 +796,7 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
    that does not define YPREFETCHW runs the loop without them, as one
    loop. */
 #  if defined(YPREFETCHW) && !defined(PFFFT_DISABLE_PREFETCH)
-#    define Y_RI8_ALIASED(l1ido) ((size_t) (l1ido) * sizeof(v4sf) % Ops::Wide::l1_way_bytes == 0)
+#    define Y_RI8_ALIASED(l1ido) ((size_t) (l1ido) * sizeof(Vec) % Ops::Wide::l1_way_bytes == 0)
 #  endif
 #endif
 /* the prefetches of the 8 output streams; written out: MSVC does not unroll
@@ -1705,12 +1705,12 @@ template <class L> struct Real3
    without the size test, which gcc's -Wtype-limits flags as always true */
 #if RADIX4_ROWS_MIN_BYTES > 0
 #  define RADIX4_ROWS_LARGE(ido, l1) \
-    ((size_t) 4 * (l1) * (ido) * sizeof(v4sf) >= RADIX4_ROWS_MIN_BYTES)
+    ((size_t) 4 * (l1) * (ido) * sizeof(Vec) >= RADIX4_ROWS_MIN_BYTES)
 #else
 #  define RADIX4_ROWS_LARGE(ido, l1) 1
 #endif
-#define RADIX4_ROWS(ido, l1)                                                   \
-  ((ido) % 2 == 0 && (size_t) (ido) * sizeof(v4sf) <= RADIX4_ROWS_MAX_BYTES && \
+#define RADIX4_ROWS(ido, l1)                                                  \
+  ((ido) % 2 == 0 && (size_t) (ido) * sizeof(Vec) <= RADIX4_ROWS_MAX_BYTES && \
    RADIX4_ROWS_LARGE(ido, l1))
 
 /* the radf4 butterfly of element i = 0 of a row (Real4::rowsf and the

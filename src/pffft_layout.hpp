@@ -44,16 +44,17 @@ struct Layout
   using Ops     = typename BackendT::template Ops<Lanes>;
   using Scalar  = typename BackendT::Scalar;
   using Vec     = typename Ops::Vec;
+  using Union   = typename Ops::Union;
   /* whole 64-byte lines per store (PF_LINES, LN_ON): 4 vectors of 16
      bytes or 2 of 32 */
   static constexpr bool whole_lines = (Lanes == 4);
   static constexpr int  lanes       = Lanes;
-  static_assert(sizeof(Vec) == Lanes * sizeof(Scalar),
+  static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
 };
 
 /* the layout of this copy */
-using SimdLayout = Layout<SimdBackend, SIMD_SZ>;
+using SimdLayout = Layout<SimdBackend, PF_OPS::lanes>;
 static_assert(SimdLayout::whole_lines == (LN_ON != 0),
               "whole-line stores built (LN_ON) but for the layout's");
 

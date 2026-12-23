@@ -76,7 +76,7 @@
 /* the eight-lane copy has none of the functions of the API that take no
    setup (PFFFT_EIGHT_LANES): the four-lane copy's answer for the library */
 #ifndef PFFFT_EIGHT_LANES
-extern "C" int FUNC_SIMD_SIZE(void) { return SIMD_SZ; }
+extern "C" int FUNC_SIMD_SIZE(void) { return PF_OPS::lanes; }
 
 extern "C" int FUNC_MIN_FFT_SIZE(pffft_transform_t transform) {
   /* unfortunately, the fft size must be a multiple of 16 for complex FFTs
@@ -648,6 +648,7 @@ template <class L>
 struct Fft {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
+  using Union  = typename L::Union;
   using Scalar = typename L::Scalar;
   static constexpr int lanes = L::lanes;
 
@@ -904,11 +905,11 @@ using SimdFft = Fft<SimdLayout>;
 
 /* Only this copy calls it, but it stays external: benchmarks/layout.py
    finds the copies by it. Without extern "C", a function with a parameter
-   of a type of this copy (SimdFft::Setup, and v4sf where it is a struct)
+   of a type of this copy (SimdFft::Setup, and Vec where it is a struct)
    is as good as static, and no compiler warns. This declaration gives the
    definition C linkage whether or not it says so itself. */
-extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output, v4sf *scratch,
-                                        pffft_direction_t direction, int ordered);
+extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output,
+                                        SimdFft::Vec *scratch, pffft_direction_t direction, int ordered);
 
 #define PF_SETUP_OF(h) ((SimdFft::Setup *)(h))
 #define PF_CSETUP_OF(h) ((const SimdFft::Setup *)(h))
@@ -917,7 +918,7 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
 /* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.cpp), with
    eight lanes per vector, takes the complex transforms that new_setup hands
    it; the functions of this copy then call its functions for its setups
-   (PF_TO_TWIN). Only pointers and scalars pass between the two, whose v4sf
+   (PF_TO_TWIN). Only pointers and scalars pass between the two, whose Vec
    differ. Hidden, as the copy's definitions are: a direct call, no PLT. */
 #  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #    pragma GCC visibility push(hidden)
@@ -943,7 +944,7 @@ int PF_TWIN(validate_simd_ops)(void);
    eight-lane copy runs that copy's function name, with args, instead. A
    statement of its own, without a semicolon: in a copy without twin it is
    no code at all. */
-#  define PF_OF_TWIN(s) (((const pffft_setup_head *)(s))->lanes != SIMD_SZ)
+#  define PF_OF_TWIN(s) (((const pffft_setup_head *)(s))->lanes != SimdFft::lanes)
 #  define PF_TO_TWIN(s, name, args) if (PF_OF_TWIN(s)) { PF_TWIN(name) args; return; }
 #else
 #  define PF_OF_TWIN(s) 0
@@ -2570,7 +2571,7 @@ void Fft<L>::real_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   int k, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
 
-  v4sf_union cr, ci, *uout = (v4sf_union*)out;
+  Union cr, ci, *uout = (Union*)out;
   Vec save = in[7], zero=VZERO();
   Scalar xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
   static const Scalar s = (Scalar)(M_SQRT1_2);
@@ -2640,7 +2641,7 @@ void Fft<L>::real_preprocess_4x4(const Vec *in, const Vec *e, Vec *out, int firs
 }
 
 /* the edges of the real preprocess (real_preprocess and
-   real_reorder_preprocess), in the caller's Xr, Xi (v4sf_union) and scalars
+   real_reorder_preprocess), in the caller's Xr, Xi (Union) and scalars
    cr0 .. ci3. REAL_PREPROCESS_GATHER: lane 0 of vectors 2q and 2q+1 of
    block 0, src, before it is preprocessed, for q = 0..3.
    REAL_PREPROCESS_EDGE: from those, with s = sqrt(2), the 4 lanes of the
@@ -2679,7 +2680,7 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   int k, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
 
-  v4sf_union Xr, Xi, *uout = (v4sf_union*)out;
+  Union Xr, Xi, *uout = (Union*)out;
   Scalar cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
   static const Scalar s = (Scalar)M_SQRT2;
   assert(in != out);
@@ -3028,7 +3029,7 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec
   Vec o[8];
   Vec cr_v = in[0], ci_v = in[Ncvec*2-1], zero = VZERO();
   Scalar xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
-  v4sf_union cr, ci;
+  Union cr, ci;
   static const Scalar s = (Scalar)(M_SQRT1_2);
   assert(in != out);
   cr.v = cr_v; ci.v = ci_v;
@@ -3226,7 +3227,7 @@ void Fft<L>::zreorder_backward_block(int k, int dk, const Vec *in, Vec *blk) {
 template <class L>
 void Fft<L>::real_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   int k, q, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
-  v4sf_union Xr, Xi, *uout = (v4sf_union*)out;
+  Union Xr, Xi, *uout = (Union*)out;
   Vec blk[8];
   Scalar cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
   static const Scalar s = (Scalar)M_SQRT2;
@@ -3526,20 +3527,20 @@ void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar 
   int i;
 
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  ar0 = ((v4sf_union*)va)[0].f[0];
-  ai0 = ((v4sf_union*)va)[1].f[0];
-  br0 = ((v4sf_union*)vb)[0].f[0];
-  bi0 = ((v4sf_union*)vb)[1].f[0];
-  abr0 = ((v4sf_union*)vab)[0].f[0];
-  abi0 = ((v4sf_union*)vab)[1].f[0];
+  ar0 = ((Union*)va)[0].f[0];
+  ai0 = ((Union*)va)[1].f[0];
+  br0 = ((Union*)vb)[0].f[0];
+  bi0 = ((Union*)vb)[1].f[0];
+  abr0 = ((Union*)vab)[0].f[0];
+  abi0 = ((Union*)vab)[1].f[0];
 
   for (i=0; i < Ncvec; i += 2) {
     Vec ar, ai, br, bi;
     ZCONV_STEP(2*i, ar, ai, br, bi, ZCONV_ACCUMULATE);
   }
   if (s->transform == PFFFT_REAL) {
-    ((v4sf_union*)vab)[0].f[0] = abr0 + ar0*br0*scaling;
-    ((v4sf_union*)vab)[1].f[0] = abi0 + ai0*bi0*scaling;
+    ((Union*)vab)[0].f[0] = abr0 + ar0*br0*scaling;
+    ((Union*)vab)[1].f[0] = abi0 + ai0*bi0*scaling;
   }
 }
 
@@ -3554,10 +3555,10 @@ void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, S
   const int NcvecMulTwo = 2*s->Ncvec;
 
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  sar = ((v4sf_union*)va)[0].f[0];
-  sai = ((v4sf_union*)va)[1].f[0];
-  sbr = ((v4sf_union*)vb)[0].f[0];
-  sbi = ((v4sf_union*)vb)[1].f[0];
+  sar = ((Union*)va)[0].f[0];
+  sai = ((Union*)va)[1].f[0];
+  sbr = ((Union*)vb)[0].f[0];
+  sbi = ((Union*)vb)[1].f[0];
 
   for (k=0; k < NcvecMulTwo; k += 4) {
     Vec var, vai, vbr, vbi;
@@ -3565,8 +3566,8 @@ void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, S
   }
 
   if (s->transform == PFFFT_REAL) {
-    ((v4sf_union*)vab)[0].f[0] = sar*sbr*scaling;
-    ((v4sf_union*)vab)[1].f[0] = sai*sbi*scaling;
+    ((Union*)vab)[0].f[0] = sar*sbr*scaling;
+    ((Union*)vab)[1].f[0] = sai*sbi*scaling;
   }
 }
 
@@ -3581,10 +3582,10 @@ void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar 
   const int NcvecMulTwo = 2*s->Ncvec;
 
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  sar = ((v4sf_union*)va)[0].f[0];
-  sai = ((v4sf_union*)va)[1].f[0];
-  sbr = ((v4sf_union*)vb)[0].f[0];
-  sbi = ((v4sf_union*)vb)[1].f[0];
+  sar = ((Union*)va)[0].f[0];
+  sai = ((Union*)va)[1].f[0];
+  sbr = ((Union*)vb)[0].f[0];
+  sbi = ((Union*)vb)[1].f[0];
 
   for (k=0; k < NcvecMulTwo; k += 4) {
     Vec var, vai, vbr, vbi;
@@ -3592,8 +3593,8 @@ void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar 
   }
 
   if (s->transform == PFFFT_REAL) {
-    ((v4sf_union*)vab)[0].f[0] = sar*sbr;
-    ((v4sf_union*)vab)[1].f[0] = sai*sbi;
+    ((Union*)vab)[0].f[0] = sar*sbr;
+    ((Union*)vab)[1].f[0] = sai*sbi;
   }
 }
 
@@ -3636,10 +3637,10 @@ int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar sc
   {
     /* latch the scaled Nyquist coefficient before zeroing: with
        in == out the vector store below would destroy vin[1].f[0] */
-    const Scalar nyquist = ((const v4sf_union*)vin)[1].f[0] * nscaling;
+    const Scalar nyquist = ((const Union*)vin)[1].f[0] * nscaling;
     const Vec vz = VZERO();
     vout[1] = vz;
-    ((v4sf_union*)vout)[1].f[0] = nyquist;
+    ((Union*)vout)[1].f[0] = nyquist;
     for (j = 2; j < nv; j += 2) {
       vout[j] = VMUL(vin[j], vs);
       vout[j+1] = vz;
@@ -3667,14 +3668,14 @@ int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Sca
     zconvolve_accumulate() does. */
   {
     /* note: the Nyquist product reads hv1.f[0], not hv0.f[0] */
-    v4sf_union xv1, hv0, hv1;
+    Union xv1, hv0, hv1;
     xv1.v = vx[1];
     hv0.v = vh[0]; hv1.v = vh[1];
     vab[0] = VMUL(vx[0], vh[0]);
-    ((v4sf_union*)vab)[1].f[0] = xv1.f[0] * hv1.f[0];
-    ((v4sf_union*)vab)[1].f[1] = xv1.f[1] * hv0.f[1];
-    ((v4sf_union*)vab)[1].f[2] = xv1.f[2] * hv0.f[2];
-    ((v4sf_union*)vab)[1].f[3] = xv1.f[3] * hv0.f[3];
+    ((Union*)vab)[1].f[0] = xv1.f[0] * hv1.f[0];
+    ((Union*)vab)[1].f[1] = xv1.f[1] * hv0.f[1];
+    ((Union*)vab)[1].f[2] = xv1.f[2] * hv0.f[2];
+    ((Union*)vab)[1].f[3] = xv1.f[3] * hv0.f[3];
   }
   for (j = 1; j < np; ++j) {
     Vec hr = vh[2*j];
@@ -3868,8 +3869,8 @@ int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Sca
 
 
 /* scratch: the work array, or NULL for one on the stack */
-extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output, v4sf *scratch,
-                                        pffft_direction_t direction, int ordered) {
+extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output,
+                                        SimdFft::Vec *scratch, pffft_direction_t direction, int ordered) {
   if (!scratch) SimdFft::transform_on_stack(setup, input, output, direction, ordered);
   else SimdFft::transform_body(setup, input, output, scratch, direction, ordered);
 }
@@ -3882,14 +3883,14 @@ extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
-  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 0);
+  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (SimdFft::Vec*)work, direction, 0);
 }
 
 extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform_ordered, (setup, input, output, work, direction))
   assert(!work || VALIGNED(work));
-  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 1);
+  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (SimdFft::Vec*)work, direction, 1);
 }
 
 /* The other functions of the API hand the setups of the eight-lane copy to
