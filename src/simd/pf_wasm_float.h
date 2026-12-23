@@ -36,12 +36,68 @@
 #ifndef PF_WASM_FLT_H
 #define PF_WASM_FLT_H
 
-/*
-  WebAssembly SIMD 128-bit support macros (4x float32)
-*/
+/* WebAssembly SIMD, float, 4 lanes: the operations as pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__wasm_simd128__)
 #  include <wasm_simd128.h>
-typedef v128_t v4sf;
+namespace {
+struct WasmF32x4
+{
+  using Scalar = float;
+  using Vec    = v128_t;
+
+  static ALWAYS_INLINE(Vec) zero() { return wasm_f32x4_splat(0); }
+  static ALWAYS_INLINE(Vec) set1(Scalar s) { return wasm_f32x4_splat(s); }
+  static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return wasm_f32x4_add(a, b); }
+  static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return wasm_f32x4_sub(a, b); }
+  static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return wasm_f32x4_mul(a, b); }
+/* Use relaxed FMA when available, otherwise emulate with mul+add/sub */
+#  ifdef __wasm_relaxed_simd__
+  static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return wasm_f32x4_relaxed_madd(a, b, c); }
+  static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return wasm_f32x4_relaxed_nmadd(a, b, c); }
+#  else
+  static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return add(c, mul(a, b)); }
+  static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return sub(c, mul(a, b)); }
+#  endif
+  static ALWAYS_INLINE(Vec) div(Vec a, Vec b) { return wasm_f32x4_div(a, b); }
+  static ALWAYS_INLINE(Vec) sqrt(Vec a) { return wasm_f32x4_sqrt(a); }
+
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return wasm_v128_load(p); }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return wasm_v128_load(p); }
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { wasm_v128_store(p, v); }
+  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x3) == 0; }
+
+  static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
+  {
+    lo = wasm_i32x4_shuffle(a, b, 0, 4, 1, 5);
+    hi = wasm_i32x4_shuffle(a, b, 2, 6, 3, 7);
+  }
+  static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
+  {
+    even = wasm_i32x4_shuffle(a, b, 0, 2, 4, 6);
+    odd  = wasm_i32x4_shuffle(a, b, 1, 3, 5, 7);
+  }
+  static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
+  {
+    const Vec t0lo = wasm_i32x4_shuffle(r0, r2, 0, 4, 1, 5);
+    const Vec t0hi = wasm_i32x4_shuffle(r0, r2, 2, 6, 3, 7);
+    const Vec t1lo = wasm_i32x4_shuffle(r1, r3, 0, 4, 1, 5);
+    const Vec t1hi = wasm_i32x4_shuffle(r1, r3, 2, 6, 3, 7);
+    r0             = wasm_i32x4_shuffle(t0lo, t1lo, 0, 4, 1, 5);
+    r1             = wasm_i32x4_shuffle(t0lo, t1lo, 2, 6, 3, 7);
+    r2             = wasm_i32x4_shuffle(t0hi, t1hi, 0, 4, 1, 5);
+    r3             = wasm_i32x4_shuffle(t0hi, t1hi, 2, 6, 3, 7);
+  }
+
+  /* not wasm_i32x4_shuffle, an intrinsic that Clang does not optimise: it
+     then unrolls loops of zreorder, 813 instructions instead of 657 */
+  static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return __builtin_shufflevector(b, a, 0, 1, 6, 7); }
+  static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s) { return wasm_f32x4_replace_lane(a, 0, s); }
+  static ALWAYS_INLINE(Vec) reverse(Vec a) { return wasm_i32x4_shuffle(a, a, 3, 2, 1, 0); }
+  static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return wasm_i64x2_shuffle(a, a, 1, 0); }
+};
+} /* namespace */
+#  define PF_OPS WasmF32x4
+using v4sf = WasmF32x4::Vec;
 
 #  define SIMD_SZ 4
 
@@ -54,58 +110,6 @@ PF_LOCAL_TYPES_END
 
 #  define VARCH "WASM-SIMD"
 #  define VREQUIRES_ALIGN 0
-#  define VZERO() wasm_f32x4_splat(0)
-#  define VMUL(a,b) wasm_f32x4_mul(a,b)
-#  define VADD(a,b) wasm_f32x4_add(a,b)
-#  define VSUB(a,b) wasm_f32x4_sub(a,b)
-/* Use relaxed FMA when available, otherwise emulate with mul+add/sub */
-#ifdef __wasm_relaxed_simd__
-#  define VMADD(a,b,c) wasm_f32x4_relaxed_madd(a,b,c)
-#  define VMSUB(a,b,c) wasm_f32x4_relaxed_nmadd(a,b,c)
-#else
-#  define VMADD(a,b,c) wasm_f32x4_add(c, wasm_f32x4_mul(a,b))
-#  define VMSUB(a,b,c) wasm_f32x4_sub(c, wasm_f32x4_mul(a,b))
-#endif
-#  define LD_PS1(p) wasm_f32x4_splat(p)
-#  define VLOAD_UNALIGNED(ptr)  wasm_v128_load((const float*)(ptr))
-#  define VLOAD_ALIGNED(ptr)    wasm_v128_load((const float*)(ptr))
-#  define VSTORE_UNALIGNED(ptr, v) wasm_v128_store((float*)(ptr), v)
-#  define VDIV(a,b) wasm_f32x4_div(a,b)
-#  define VSQRT(a) wasm_f32x4_sqrt(a)
-
-#  define INTERLEAVE2(in1, in2, out1, out2) {              \
-    v128_t t1__ = wasm_i32x4_shuffle(in1, in2, 0, 4, 1, 5); \
-    v128_t t2__ = wasm_i32x4_shuffle(in1, in2, 2, 6, 3, 7); \
-    out1 = t1__; out2 = t2__;                                \
-  }
-#  define UNINTERLEAVE2(in1, in2, out1, out2) {              \
-    v128_t t1__ = wasm_i32x4_shuffle(in1, in2, 0, 2, 4, 6); \
-    v128_t t2__ = wasm_i32x4_shuffle(in1, in2, 1, 3, 5, 7); \
-    out1 = t1__; out2 = t2__;                                \
-  }
-
-#  define VTRANSPOSE4(x0, x1, x2, x3) {                         \
-    v128_t t0lo_ = wasm_i32x4_shuffle(x0, x2, 0, 4, 1, 5);     \
-    v128_t t0hi_ = wasm_i32x4_shuffle(x0, x2, 2, 6, 3, 7);     \
-    v128_t t1lo_ = wasm_i32x4_shuffle(x1, x3, 0, 4, 1, 5);     \
-    v128_t t1hi_ = wasm_i32x4_shuffle(x1, x3, 2, 6, 3, 7);     \
-    x0 = wasm_i32x4_shuffle(t0lo_, t1lo_, 0, 4, 1, 5);         \
-    x1 = wasm_i32x4_shuffle(t0lo_, t1lo_, 2, 6, 3, 7);         \
-    x2 = wasm_i32x4_shuffle(t0hi_, t1hi_, 0, 4, 1, 5);         \
-    x3 = wasm_i32x4_shuffle(t0hi_, t1hi_, 2, 6, 3, 7);         \
-  }
-
-#  define VSWAPHL(a,b) __builtin_shufflevector((b), (a), 0, 1, 6, 7)
-
-/* a with lane 0 replaced by the scalar f */
-#  define VSET_LANE0(a,f) wasm_f32x4_replace_lane(a, 0, f)
-
-/* reverse/flip all floats: [0,1,2,3] -> [3,2,1,0] */
-#  define VREV_S(a) wasm_i32x4_shuffle(a, a, 3, 2, 1, 0)
-/* reverse/flip complex floats: [0,1,2,3] -> [2,3,0,1] */
-#  define VREV_C(a) wasm_i64x2_shuffle(a, a, 1, 0)
-
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0x3) == 0)
 
 #endif
 
