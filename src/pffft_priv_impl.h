@@ -233,7 +233,7 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
 /* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
    PF_WIDE, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
    wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
-PF_LOCAL_TYPES_BEGIN
+namespace {
 typedef struct pf_thresholds {
   size_t pf_min, ln_min;
 #if PF_WIDE
@@ -243,7 +243,7 @@ typedef struct pf_thresholds {
   int compose; /* the split transform moves its data in one sweep over all
                   levels (split_level_sweeps_min_*; setup_long_path) */
 } pf_thresholds;
-PF_LOCAL_TYPES_END
+} /* namespace */
 static int pf_flags(size_t bytes, pf_thresholds t) {
   int f = 0;
   if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
@@ -592,12 +592,12 @@ template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
    blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
    j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
    the length of the blocks of level l. split_pos_next steps from K to K + 1. */
-PF_LOCAL_TYPES_BEGIN
+namespace {
 typedef struct split_pos {
   int L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
   size_t M[IFAC_MAX_SIZE], off;
 } split_pos;
-PF_LOCAL_TYPES_END
+} /* namespace */
 
 static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
   int l;

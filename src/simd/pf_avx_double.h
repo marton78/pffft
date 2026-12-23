@@ -49,6 +49,9 @@
 namespace {
 struct AvxF64x4
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = true;
+
   using Scalar = double;
 #if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
   using Vec __attribute__((aligned(16))) = __m256d;
@@ -56,6 +59,18 @@ struct AvxF64x4
 #else
   using Vec = __m256d;
 #endif
+  /* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as Microsoft's
+     ABI does, where the union would keep the 32 bytes of __m256d whatever Vec
+     says; packed and aligned to 16 it has 16 in both layouts */
+#if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
+  union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
+#else
+  union PF_MAY_ALIAS Union
+#endif
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return _mm256_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_pd(s); }
@@ -148,23 +163,7 @@ struct AvxF64x4
 /* 4 doubles by simd vector */
 #  define SIMD_SZ 4
 
-PF_LOCAL_TYPES_BEGIN
-using v4sf = AvxF64x4::Vec;
-/* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as Microsoft's ABI does,
-   where the union would keep the 32 bytes of __m256d whatever v4sf says;
-   packed and aligned to 16 it has 16 in both layouts */
-#if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
-typedef union __attribute__((packed, aligned(16))) PF_MAY_ALIAS v4sf_union {
-#else
-typedef union PF_MAY_ALIAS v4sf_union {
-#endif
-  v4sf  v;
-  double f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "AVX"
-#  define VREQUIRES_ALIGN 1
 
 /* the pairs, which only this backend has. VPAIRS_LOADS_ONLY: the stores take
    whole vectors, the loads pairs. clang with AVX-512 keeps the pairs of the

@@ -42,8 +42,16 @@
 namespace {
 struct WasmF32x4
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = false;
+
   using Scalar = float;
   using Vec    = v128_t;
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return wasm_f32x4_splat(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return wasm_f32x4_splat(s); }
@@ -97,19 +105,10 @@ struct WasmF32x4
 };
 } /* namespace */
 #  define PF_OPS WasmF32x4
-using v4sf = WasmF32x4::Vec;
 
 #  define SIMD_SZ 4
 
-PF_LOCAL_TYPES_BEGIN
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  float f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "WASM-SIMD"
-#  define VREQUIRES_ALIGN 0
 
 #endif
 

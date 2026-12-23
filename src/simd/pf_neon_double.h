@@ -45,10 +45,18 @@
 namespace {
 struct NeonF64x4
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = false;
+
   using Scalar = double;
   struct PF_MAY_ALIAS Vec
   {
     float64x2_t lo, hi;
+  };
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
   };
 
   /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
@@ -115,21 +123,10 @@ struct NeonF64x4
 } /* namespace */
 #  define PF_OPS NeonF64x4
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_HALVES
-using v4sf = NeonF64x4::Vec;
 
 #  define SIMD_SZ 4
 
-/* in the unnamed namespace in every file, not only where PF_LOCAL_TYPES_BEGIN
-   opens it: the type of v is in one */
-namespace {
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf   v;
-  double f[SIMD_SZ];
-} v4sf_union;
-} /* namespace */
-
 #  define VARCH "NEON"
-#  define VREQUIRES_ALIGN 0
 
 #endif
 

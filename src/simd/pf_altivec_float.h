@@ -41,9 +41,17 @@
 namespace {
 struct AltivecF32x4
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = true; /* not sure, if really required */
+
   using Scalar = float;
   using Vec    = __vector float;
   using Perm   = __vector unsigned char; /* the control of vec_perm */
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return (Vec) vec_splat_u8(0); }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return vec_add(a, b); }
@@ -139,19 +147,10 @@ struct AltivecF32x4
 };
 } /* namespace */
 #  define PF_OPS AltivecF32x4
-using v4sf = AltivecF32x4::Vec;
 
 #  define SIMD_SZ 4
 
-PF_LOCAL_TYPES_BEGIN
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  float f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "ALTIVEC"
-#  define VREQUIRES_ALIGN 1  /* not sure, if really required */
 
 #endif
 

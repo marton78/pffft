@@ -57,8 +57,16 @@
 namespace {
 struct SseF32x4
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = true;
+
   using Scalar = float;
   using Vec    = __m128;
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return _mm_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm_set1_ps(s); }
@@ -164,21 +172,12 @@ struct SseF32x4
 #  ifndef PFFFT_X86_HAVE_FMA
 #    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
-using v4sf = SseF32x4::Vec;
 
 /* 4 floats by simd vector -- this is pretty much hardcoded in the preprocess/finalize functions
  *  anyway so you will have to work if you want to enable AVX with its 256-bit vectors. */
 #  define SIMD_SZ 4
 
-PF_LOCAL_TYPES_BEGIN
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  float f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "SSE1"
-#  define VREQUIRES_ALIGN 1
 
 #endif
 

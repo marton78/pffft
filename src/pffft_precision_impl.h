@@ -158,12 +158,6 @@
    an element (pffft_layout.hpp), never float: in the f64 copies that compiles
    as well, and computes in single precision
 */
-/* compiled as C++, the types of the backend and of pffft_priv_impl.h are
-   this copy's own (simd/pf_local_types.h) */
-#ifdef __cplusplus
-#  define PF_LOCAL_TYPES_BEGIN namespace {
-#  define PF_LOCAL_TYPES_END }
-#endif
 #ifdef PFFFT_PRECISION_DOUBLE
 #  if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
 /* a variant above the baseline of a build that dispatches at run time: its

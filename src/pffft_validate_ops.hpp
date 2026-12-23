@@ -24,7 +24,7 @@ struct OpsTest
     for (int k = 1; k < 8 * SIMD_SZ; ++k) x[k] = x[k - 1] + one;
     /* No backend takes a buffer at an odd address, and one that needs aligned
        vectors none that is only a scalar further. */
-    if (!VALIGNED(x) || VALIGNED((const char*) x + 1) || (VREQUIRES_ALIGN && VALIGNED(x + 1))) {
+    if (!VALIGNED(x) || VALIGNED((const char*) x + 1) || (Ops::requires_align && VALIGNED(x + 1))) {
       fprintf(stderr, "VALIGNED is wrong\n");
       ++numErrs;
     }

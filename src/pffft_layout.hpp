@@ -24,8 +24,7 @@
    instructions that need 32 bytes.
 
    Everything here depends on the copy (precision, SIMD, lanes), so it is
-   in an unnamed namespace, as the copy's other types are
-   (simd/pf_local_types.h). */
+   in an unnamed namespace, as the copy's other types are. */
 
 namespace {
 

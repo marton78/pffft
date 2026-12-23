@@ -43,7 +43,7 @@
 
 #include <math.h>
 
-/* PF_MAY_ALIAS on the structs and unions below. The one-lane v4sf is the
+/* PF_MAY_ALIAS on the structs and unions below. The one-lane Vec is the
    scalar type itself, which may access the floats of any object already. */
 #include "pf_may_alias.h"
 
@@ -55,10 +55,18 @@
 namespace {
 struct PF_SCALAR_OPS
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = false;
+
   using Scalar = vsfscalar;
   struct PF_MAY_ALIAS Vec
   {
     Scalar a, b, c, d;
+  };
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
   };
 
   static ALWAYS_INLINE(Vec) zero() { return {0, 0, 0, 0}; }
@@ -116,7 +124,6 @@ struct PF_SCALAR_OPS
 };
 } /* namespace */
 #  define PF_OPS PF_SCALAR_OPS
-using v4sf = PF_SCALAR_OPS::Vec;
 
 /* The operations with several outputs are macros here, not functions of the
    struct: the lanes are read where the arguments are, often in memory, one by
@@ -151,17 +158,7 @@ using v4sf = PF_SCALAR_OPS::Vec;
 
 #  define SIMD_SZ 4
 
-/* in the unnamed namespace in every file, not only where PF_LOCAL_TYPES_BEGIN
-   opens it: the type of v is in one */
-namespace {
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf      v;
-  vsfscalar f[SIMD_SZ];
-} v4sf_union;
-} /* namespace */
-
 #  define VARCH "4xScalar"
-#  define VREQUIRES_ALIGN 0
 
 #endif
 
@@ -174,8 +171,16 @@ typedef union PF_MAY_ALIAS v4sf_union {
 namespace {
 struct PF_SCALAR_OPS_1
 {
+  static constexpr int  lanes          = 1;
+  static constexpr bool requires_align = false;
+
   using Scalar = vsfscalar;
   using Vec    = Scalar;
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return PF_SCALAR_ZERO; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return s; }
@@ -191,18 +196,9 @@ struct PF_SCALAR_OPS_1
 } /* namespace */
 #  define PF_OPS PF_SCALAR_OPS_1
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_OPERATORS
-using v4sf = PF_SCALAR_OPS_1::Vec;
 
 #  define SIMD_SZ 1
 
-PF_LOCAL_TYPES_BEGIN
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  vsfscalar f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "Scalar"
-#  define VREQUIRES_ALIGN 0
 
 #endif

@@ -45,10 +45,18 @@
 namespace {
 struct Sse2F64x4
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = true;
+
   using Scalar = double;
   struct PF_MAY_ALIAS Vec
   {
     __m128d lo, hi;
+  };
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
   };
 
   /* The vectors by value: by reference, with their halves loaded one by one,
@@ -119,21 +127,10 @@ struct Sse2F64x4
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 /* so that the shuffles load the lower halves of both inputs before the upper */
 #  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
-using v4sf = Sse2F64x4::Vec;
 
 #  define SIMD_SZ 4
 
-/* in the unnamed namespace in every file, not only where PF_LOCAL_TYPES_BEGIN
-   opens it: the type of v is in one */
-namespace {
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf   v;
-  double f[SIMD_SZ];
-} v4sf_union;
-} /* namespace */
-
 #  define VARCH "SSE2"
-#  define VREQUIRES_ALIGN 1
 
 #endif
 #endif

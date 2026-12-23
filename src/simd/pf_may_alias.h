@@ -1,10 +1,10 @@
 /* PF_MAY_ALIAS: GCC's and Clang's may_alias attribute, for the vector
    types of the backends that are structs (the four-lane scalar code, and
    double precision with SSE2, NEON and WebAssembly SIMD) and for every
-   backend's v4sf_union.
+   backend's Union.
 
-   pffft reads and writes its callers' buffers through pointers to v4sf
-   and, for single lanes, to v4sf_union. Where these are structs or unions,
+   pffft reads and writes its callers' buffers through pointers to Vec
+   and, for single lanes, to Union. Where these are structs or unions,
    C's and C++'s aliasing rules let a compiler assume that such an access
    touches no object of another aggregate type, such as a caller's struct
    holding the buffer or an array of std::complex<float>, float _Complex or

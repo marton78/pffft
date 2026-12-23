@@ -57,6 +57,9 @@
 namespace {
 struct AvxF32x8
 {
+  static constexpr int  lanes          = 8;
+  static constexpr bool requires_align = true;
+
   using Scalar = float;
 #  if defined(__GNUC__) || defined(__clang__)
   using Vec __attribute__((aligned(16))) = __m256;
@@ -64,6 +67,15 @@ struct AvxF32x8
 #  else
   using Vec = __m256;
 #  endif
+#  if defined(__GNUC__) || defined(__clang__)
+  union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
+#  else
+  union PF_MAY_ALIAS Union
+#  endif
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return _mm256_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_ps(s); }
@@ -174,20 +186,7 @@ private:
 /* 8 floats by simd vector */
 #  define SIMD_SZ 8
 
-PF_LOCAL_TYPES_BEGIN
-using v4sf = AvxF32x8::Vec;
-#if defined(__GNUC__) || defined(__clang__)
-typedef union __attribute__((packed, aligned(16))) PF_MAY_ALIAS v4sf_union {
-#else
-typedef union PF_MAY_ALIAS v4sf_union {
-#endif
-  v4sf  v;
-  float f[8];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "AVX2"
-#  define VREQUIRES_ALIGN 1
 
 #endif
 

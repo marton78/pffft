@@ -45,11 +45,19 @@
 namespace {
 struct PF_RVV_OPS
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = false;
+
   using Scalar = PF_RVV_SCALAR;
   /* aligned like one lane. The attribute has to stand here: after the type,
      Clang ignores the alignment. */
   using Vec __attribute__((vector_size(4 * sizeof(Scalar)), aligned(alignof(Scalar)))) = Scalar;
   static_assert(alignof(Vec) == alignof(Scalar), "the vector type has another alignment");
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
   /* not Vec{s, s, s, s}: with it, GCC 14 makes some loops for double much
@@ -115,7 +123,6 @@ struct PF_RVV_OPS
 };
 } /* namespace */
 #  define PF_OPS PF_RVV_OPS
-using v4sf = PF_RVV_OPS::Vec;
 
 /* The arithmetic is the operators of Vec, in the expressions that pf_ops.h
    writes: functions would fuse other products and change the results. */
@@ -143,14 +150,6 @@ using v4sf = PF_RVV_OPS::Vec;
 
 #  define SIMD_SZ 4
 
-PF_LOCAL_TYPES_BEGIN
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf          v;
-  PF_RVV_SCALAR f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "RVV"
-#  define VREQUIRES_ALIGN 0
 
 #endif

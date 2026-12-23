@@ -43,8 +43,16 @@
 namespace {
 struct NeonF32x4
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = false; /* the buffers: aligned(), above */
+
   using Scalar = float;
   using Vec    = float32x4_t;
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return vdupq_n_f32(0); }
   /* a load that fills all lanes, so by reference: GCC for 32-bit Arm moves a
@@ -169,19 +177,10 @@ struct NeonF32x4
 #  define PF_OPS NeonF32x4
 /* else Clang's loop of passb8_il is 4 to 5% longer */
 #  define PF_OPS_SHUFFLES PF_SHUFFLES_OUT_LAST
-using v4sf = NeonF32x4::Vec;
 
 #  define SIMD_SZ 4
 
-PF_LOCAL_TYPES_BEGIN
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  float f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "NEON"
-#  define VREQUIRES_ALIGN 0  /* the buffers: aligned(), above */
 
 #endif
 

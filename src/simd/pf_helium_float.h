@@ -53,8 +53,16 @@
 namespace {
 struct HeliumF32x4
 {
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = false; /* the buffers: aligned(), above */
+
   using Scalar = float;
   using Vec    = float32x4_t;
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return vdupq_n_f32(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return vdupq_n_f32(s); }
@@ -153,19 +161,10 @@ struct HeliumF32x4
 /* else GCC's loops with an uninterleave2 of two loads are up to 13
    instructions longer */
 #  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
-using v4sf = HeliumF32x4::Vec;
 
 #  define SIMD_SZ 4
 
-PF_LOCAL_TYPES_BEGIN
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  float f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "Helium"
-#  define VREQUIRES_ALIGN 0  /* the buffers: aligned(), above */
 
 #endif
 

@@ -7,6 +7,12 @@
      Scalar, Vec            the types; code that is a template of the layout
                             names the vector type as a member and never
                             deduces it (pffft_layout.hpp says why)
+     Union                  a vector v and its lanes f[lanes], for access to
+                            single lanes (PF_MAY_ALIAS)
+     lanes                  the number of lanes; the header has it in SIMD_SZ
+                            too, for the preprocessor
+     requires_align         whether aligned() refuses a buffer that is aligned
+                            as a scalar only
      zero(), set1(s)        all lanes 0, all lanes s
      add, sub, mul(a, b)
      madd(a, b, c)          a*b + c, rounded once where the target has FMA
@@ -162,6 +168,12 @@
 namespace {
 using Ops = PF_OPS;
 }
+static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
+
+/* the types by their old names, for code that is not a template of a layout
+   (pf_mixer.cpp) */
+using v4sf       = PF_OPS::Vec;
+using v4sf_union = PF_OPS::Union;
 
 /* VMSUB is c - a*b, whatever its name says */
 #if PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES

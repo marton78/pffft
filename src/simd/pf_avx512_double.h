@@ -56,6 +56,9 @@
 namespace {
 struct Avx512F64x8
 {
+  static constexpr int  lanes          = 8;
+  static constexpr bool requires_align = true;
+
   using Scalar = double;
 #  if defined(__GNUC__) || defined(__clang__)
   using Vec __attribute__((aligned(16))) = __m512d;
@@ -63,6 +66,15 @@ struct Avx512F64x8
 #  else
   using Vec = __m512d;
 #  endif
+#  if defined(__GNUC__) || defined(__clang__)
+  union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
+#  else
+  union PF_MAY_ALIAS Union
+#  endif
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
   static ALWAYS_INLINE(Vec) zero() { return _mm512_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm512_set1_pd(s); }
@@ -160,20 +172,7 @@ private:
    without (PF_PREFETCH in pffft_priv_impl.h) */
 #  define PF_NO_PREFETCH
 
-PF_LOCAL_TYPES_BEGIN
-using v4sf = Avx512F64x8::Vec;
-#if defined(__GNUC__) || defined(__clang__)
-typedef union __attribute__((packed, aligned(16))) PF_MAY_ALIAS v4sf_union {
-#else
-typedef union PF_MAY_ALIAS v4sf_union {
-#endif
-  v4sf  v;
-  double f[8];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "AVX512"
-#  define VREQUIRES_ALIGN 1
 
 #endif
 
