@@ -123,7 +123,6 @@ using v4sf = PF_SCALAR_OPS::Vec;
    one in the order below. With uninterleave2 as a function, in any form, Clang
    keeps other lanes in registers: on arm64 macOS a loop of split_top<3, 2>
    with doubles grows from 150 to 182 instructions. */
-#  define PF_OPS_SHUFFLES PF_SHUFFLES_OWN
 #  define INTERLEAVE2(x, y, lo, hi)                         \
     do {                                                    \
       typename Ops::Vec lo_ = {(x).a, (y).a, (x).b, (y).b}; \

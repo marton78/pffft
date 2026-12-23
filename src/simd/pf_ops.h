@@ -121,13 +121,11 @@
                             first store, and the function chooses the order of
                             the halves. It may write an output only after it has
                             read both inputs
-     PF_SHUFFLES_OWN        the backend has no functions for these two and
-                            transpose4, but macros of its own, INTERLEAVE2,
-                            UNINTERLEAVE2 and VTRANSPOSE4 (the four-lane scalar
-                            code)
 
-   A backend that defines VTRANSPOSE4 in its header has no transpose4, whatever
-   PF_OPS_SHUFFLES is.
+   A backend can also keep a macro of its own for interleave2, uninterleave2
+   or transpose4, where every form of the function makes a loop longer: its
+   header defines INTERLEAVE2, UNINTERLEAVE2 or VTRANSPOSE4, and the struct
+   does not have that function.
 
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
@@ -152,7 +150,6 @@
 #define PF_SHUFFLES_IN_ORDER 1
 #define PF_SHUFFLES_OUT_LAST 2
 #define PF_SHUFFLES_DIRECT   3
-#define PF_SHUFFLES_OWN      4
 #ifndef PF_OPS_SHUFFLES
 #  define PF_OPS_SHUFFLES PF_SHUFFLES_IN_ORDER
 #endif
@@ -210,6 +207,7 @@ using Ops = PF_OPS;
 #define VSTORE_UNALIGNED(p, v) Ops::storeu(p, v)
 #define VSQRT(a)               Ops::sqrt(a)
 
+/* the operations with several outputs, where the backend has no macro */
 #ifndef VTRANSPOSE4
 /* The function gets vectors of the macro's own: where the rows are elements
    of an array and it gets their addresses, GCC keeps more of the array on the
@@ -228,33 +226,35 @@ using Ops = PF_OPS;
     } while (0)
 #endif
 
-#if PF_OPS_SHUFFLES != PF_SHUFFLES_OWN
 /* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
    call from right to left; except with PF_SHUFFLES_DIRECT, the first load
    comes first there too. */
-#  if PF_OPS_SHUFFLES == PF_SHUFFLES_DIRECT
-#    define PF_OPS_IN_ORDER(op, a, b, out0, out1) Ops::op(a, b, out0, out1)
-#  elif PF_OPS_SHUFFLES == PF_SHUFFLES_IN_ORDER
-#    define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
-      do {                                           \
-        const typename Ops::Vec in_order_a = (a);    \
-        const typename Ops::Vec in_order_b = (b);    \
-        Ops::op(in_order_a, in_order_b, out0, out1); \
-      } while (0)
-#  elif PF_OPS_SHUFFLES == PF_SHUFFLES_OUT_LAST
-#    define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
-      do {                                                       \
-        const typename Ops::Vec in_order_a = (a);                \
-        const typename Ops::Vec in_order_b = (b);                \
-        typename Ops::Vec       out_last_0, out_last_1;          \
-        Ops::op(in_order_a, in_order_b, out_last_0, out_last_1); \
-        out0 = out_last_0;                                       \
-        out1 = out_last_1;                                       \
-      } while (0)
-#  else
-#    error "PF_OPS_SHUFFLES has none of the four values"
-#  endif
-#  define INTERLEAVE2(a, b, lo, hi)      PF_OPS_IN_ORDER(interleave2, a, b, lo, hi)
+#if PF_OPS_SHUFFLES == PF_SHUFFLES_DIRECT
+#  define PF_OPS_IN_ORDER(op, a, b, out0, out1) Ops::op(a, b, out0, out1)
+#elif PF_OPS_SHUFFLES == PF_SHUFFLES_IN_ORDER
+#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
+    do {                                           \
+      const typename Ops::Vec in_order_a = (a);    \
+      const typename Ops::Vec in_order_b = (b);    \
+      Ops::op(in_order_a, in_order_b, out0, out1); \
+    } while (0)
+#elif PF_OPS_SHUFFLES == PF_SHUFFLES_OUT_LAST
+#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
+    do {                                                       \
+      const typename Ops::Vec in_order_a = (a);                \
+      const typename Ops::Vec in_order_b = (b);                \
+      typename Ops::Vec       out_last_0, out_last_1;          \
+      Ops::op(in_order_a, in_order_b, out_last_0, out_last_1); \
+      out0 = out_last_0;                                       \
+      out1 = out_last_1;                                       \
+    } while (0)
+#else
+#  error "PF_OPS_SHUFFLES has none of the three values"
+#endif
+#ifndef INTERLEAVE2
+#  define INTERLEAVE2(a, b, lo, hi) PF_OPS_IN_ORDER(interleave2, a, b, lo, hi)
+#endif
+#ifndef UNINTERLEAVE2
 #  define UNINTERLEAVE2(a, b, even, odd) PF_OPS_IN_ORDER(uninterleave2, a, b, even, odd)
 #endif
 
