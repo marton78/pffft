@@ -162,7 +162,7 @@ struct SseF32x4
 } /* namespace */
 #  define PF_OPS SseF32x4
 #  ifndef PFFFT_X86_HAVE_FMA
-#    define PF_OPS_NO_MADD 1
+#    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
 using v4sf = SseF32x4::Vec;
 

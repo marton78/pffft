@@ -116,7 +116,7 @@ struct Sse2F64x4
 };
 } /* namespace */
 #  define PF_OPS Sse2F64x4
-#  define PF_OPS_NO_MADD 1
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 /* so that the shuffles load the lower halves of both inputs before the upper */
 #  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
 using v4sf = Sse2F64x4::Vec;

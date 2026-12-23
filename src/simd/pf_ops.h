@@ -10,7 +10,7 @@
      zero(), set1(s)        all lanes 0, all lanes s
      add, sub, mul(a, b)
      madd(a, b, c)          a*b + c, rounded once where the target has FMA
-     nmadd(a, b, c)         c - a*b, likewise (but see PF_OPS_NO_MADD below)
+     nmadd(a, b, c)         c - a*b, likewise (but see PF_OPS_ARITHMETIC below)
      load(p), loadu(p)      from an address aligned as aligned() says, from
                             any address
      aligned(p)             whether the transforms take a buffer at p
@@ -73,27 +73,37 @@
    A backend may have more functions, with macros in its own header (the
    pairs of pf_avx_double.h).
 
-   A backend without FMA can leave out madd and nmadd and define
-   PF_OPS_NO_MADD: VMADD and VMSUB are an add or sub of a mul then. The
-   arguments of a function are computed before its body, so with madd the c of
-   a*b + c, often a product or a load itself, would come before a*b; Clang
-   keeps the order, and with SSE some loops of radix 5 get longer.
+   How the macros of the arithmetic (VZERO, LD_PS1, VADD, VSUB, VMUL, VDIV,
+   VMADD, VMSUB) use the struct is the backend's choice, whichever keeps the
+   results and gives the shorter loops: PF_OPS_ARITHMETIC is
 
-   A backend whose Vec has the operators + - * / of the compiler can define
-   PF_OPS_OPERATORS and leave out add, sub, mul, madd, nmadd and div: the
-   macros are expressions of these operators then, for vectors of any number
-   of lanes. The compiler decides which products it fuses with an add, by the
-   expression that they stand in (see the end of this comment).
-
-   A backend whose Vec is a pair of registers {lo, hi} can define
-   PF_OPS_HALVES. In place of zero, set1, add, sub, mul, madd and nmadd it has
-   half_set1, half_add, half_sub, half_mul, half_madd and half_nmadd then,
-   the same for one register, and a macro makes the vector of two calls. So
-   an expression of several operations is computed for lo first, then for hi,
-   and the result is stored half by half. With functions of whole vectors
-   GCC addresses the arrays of the real kernels in another way, and some
-   loops get up to 11% longer. The macros write their arguments twice, so
-   these must not have side effects.
+     PF_ARITHMETIC_CALLS     (if not defined) calls of the functions above
+     PF_ARITHMETIC_NO_MADD   the same, but for backends without FMA: there is
+                             no madd and no nmadd, VMADD and VMSUB are an add
+                             or sub of a mul. The arguments of a function are
+                             computed before its body, so madd would have the c
+                             of a*b + c, often a product or a load itself,
+                             before a*b; Clang keeps the order, and with SSE
+                             some loops of radix 5 get longer
+     PF_ARITHMETIC_HALVES    for a Vec of two registers, {lo, hi}: in place of
+                             zero, set1, add, sub, mul, madd and nmadd there
+                             are half_set1, half_add, half_sub, half_mul,
+                             half_madd and half_nmadd for one register, and a
+                             macro makes the vector of two calls (there is no
+                             VDIV). So an expression of several operations is
+                             computed for lo first, then for hi, and the result
+                             is stored half by half. With functions of whole
+                             vectors GCC addresses the arrays of the real
+                             kernels in another way, and some loops get up to
+                             11% longer. The macros write their arguments
+                             twice, so these must not have side effects
+     PF_ARITHMETIC_OPERATORS for a Vec with the operators + - * / of the
+                             compiler: the macros are expressions of these,
+                             for any number of lanes, and of the arithmetic
+                             above only zero and set1 are functions. The
+                             compiler decides which products it fuses with an
+                             add, by the expression that they stand in, so
+                             functions would give other results
 
    How the macros of interleave2 and uninterleave2 call the functions is the
    backend's choice too, whichever gives the shorter loops: PF_OPS_SHUFFLES is
@@ -131,6 +141,14 @@
 #ifndef PF_OPS_H
 #define PF_OPS_H
 
+#define PF_ARITHMETIC_CALLS     1
+#define PF_ARITHMETIC_NO_MADD   2
+#define PF_ARITHMETIC_HALVES    3
+#define PF_ARITHMETIC_OPERATORS 4
+#ifndef PF_OPS_ARITHMETIC
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_CALLS
+#endif
+
 #define PF_SHUFFLES_IN_ORDER 1
 #define PF_SHUFFLES_OUT_LAST 2
 #define PF_SHUFFLES_DIRECT   3
@@ -144,7 +162,7 @@ using Ops = PF_OPS;
 }
 
 /* VMSUB is c - a*b, whatever its name says */
-#ifdef PF_OPS_HALVES
+#if PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES
 #  define PF_OPS_PAIR(lo, hi) (typename Ops::Vec{lo, hi})
 #  define VZERO()             PF_OPS_PAIR(Ops::half_set1(0), Ops::half_set1(0))
 #  define LD_PS1(s)           PF_OPS_PAIR(Ops::half_set1(s), Ops::half_set1(s))
@@ -158,7 +176,7 @@ using Ops = PF_OPS;
 #else
 #  define VZERO()   Ops::zero()
 #  define LD_PS1(s) Ops::set1(s)
-#  ifdef PF_OPS_OPERATORS
+#  if PF_OPS_ARITHMETIC == PF_ARITHMETIC_OPERATORS
 #    define VADD(a, b)     ((a) + (b))
 #    define VSUB(a, b)     ((a) - (b))
 #    define VMUL(a, b)     ((a) * (b))
@@ -170,12 +188,14 @@ using Ops = PF_OPS;
 #    define VSUB(a, b) Ops::sub(a, b)
 #    define VMUL(a, b) Ops::mul(a, b)
 #    define VDIV(a, b) Ops::div(a, b)
-#    ifdef PF_OPS_NO_MADD
+#    if PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS
+#      define VMADD(a, b, c) Ops::madd(a, b, c)
+#      define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#    elif PF_OPS_ARITHMETIC == PF_ARITHMETIC_NO_MADD
 #      define VMADD(a, b, c) Ops::add(Ops::mul(a, b), c)
 #      define VMSUB(a, b, c) Ops::sub(c, Ops::mul(a, b))
 #    else
-#      define VMADD(a, b, c) Ops::madd(a, b, c)
-#      define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#      error "PF_OPS_ARITHMETIC has none of the four values"
 #    endif
 #  endif
 #endif

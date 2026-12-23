@@ -119,7 +119,7 @@ using v4sf = PF_RVV_OPS::Vec;
 
 /* The arithmetic is the operators of Vec, in the expressions that pf_ops.h
    writes: functions would fuse other products and change the results. */
-#  define PF_OPS_OPERATORS
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_OPERATORS
 
 /* A macro, not a function of the struct: with a function, in any form,
    Clang 18 computes the rows in another order, and the loop of

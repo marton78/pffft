@@ -50,7 +50,7 @@ struct WasmF64x4
     v128_t lo, hi;
   };
 
-  /* the arithmetic of one half: see PF_OPS_HALVES */
+  /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
   static ALWAYS_INLINE(v128_t) half_set1(Scalar s) { return wasm_f64x2_splat(s); }
   static ALWAYS_INLINE(v128_t) half_add(v128_t a, v128_t b) { return wasm_f64x2_add(a, b); }
   static ALWAYS_INLINE(v128_t) half_sub(v128_t a, v128_t b) { return wasm_f64x2_sub(a, b); }
@@ -114,7 +114,7 @@ struct WasmF64x4
 };
 } /* namespace */
 #  define PF_OPS WasmF64x4
-#  define PF_OPS_HALVES 1
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_HALVES
 using v4sf = WasmF64x4::Vec;
 
 #  define SIMD_SZ 4

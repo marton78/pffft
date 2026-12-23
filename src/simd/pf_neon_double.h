@@ -51,7 +51,7 @@ struct NeonF64x4
     float64x2_t lo, hi;
   };
 
-  /* the arithmetic of one half: see PF_OPS_HALVES */
+  /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
   static ALWAYS_INLINE(float64x2_t) half_set1(Scalar s) { return vdupq_n_f64(s); }
   static ALWAYS_INLINE(float64x2_t) half_add(float64x2_t a, float64x2_t b)
   {
@@ -114,7 +114,7 @@ struct NeonF64x4
 };
 } /* namespace */
 #  define PF_OPS NeonF64x4
-#  define PF_OPS_HALVES 1
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_HALVES
 using v4sf = NeonF64x4::Vec;
 
 #  define SIMD_SZ 4
