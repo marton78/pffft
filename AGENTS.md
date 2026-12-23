@@ -521,8 +521,8 @@ void pffft_transform(...);
 - Use `V4SF`, `V2DF` or similar vector types from SIMD headers
 - Never write intrinsics directly in main code - use macros
 - The macros name the operations of the backend's struct
-  (`src/simd/pf_ops.h` says what it has); some backends still define the
-  macros themselves
+  (`src/simd/pf_ops.h` says what it has, and why the shared code writes the
+  macros)
 - SIMD size is retrieved via `pffft_simd_size()` (returns 4 or 1)
 - Always align buffers to the SIMD vector size: 16 bytes for float, 32 for double on x86
 

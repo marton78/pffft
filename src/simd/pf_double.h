@@ -78,9 +78,7 @@ typedef double vsfscalar;
 
 #include "pf_scalar_double.h"
 
-#ifdef PF_OPS /* the backend is a struct */
-#  include "pf_ops.h"
-#endif
+#include "pf_ops.h" /* the macros of the operations, on the struct of the backend above */
 
 /* shortcuts for complex multiplcations */
 #define VCPLXMUL(ar,ai,br,bi) { v4sf tmp; tmp=VMUL(ar,bi); ar=VMSUB(ai,bi,VMUL(ar,br)); ai=VMADD(ai,br,tmp); }

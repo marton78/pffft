@@ -11,8 +11,7 @@
    (SSE, NEON f32), two (SSE2 and NEON f64) or four scalars, and the
    eight-lane copies (pffft_eight.cpp) use another layout altogether. A
    copy has the operations of one layout so far: Ops ignores Lanes, and is
-   the struct that the backend's header defines (PF_OPS), or, where the
-   operations are still macros, the backend itself with the vector type.
+   the struct that the backend's header defines (PF_OPS).
    Kernels take the layout, and reach the backend through it; the macros of
    the operations (VADD) use the Ops in scope, so each template of the
    layout has a member Ops.
@@ -36,12 +35,7 @@ struct SimdBackend
 {
   using Scalar                   = vsfscalar;
   static constexpr bool prefetch = PF_ON;
-#ifdef PF_OPS
   template <int Lanes> using Ops = PF_OPS;
-#else
-  using Vec                      = v4sf;
-  template <int Lanes> using Ops = SimdBackend;
-#endif
 };
 
 template <class BackendT, int Lanes>

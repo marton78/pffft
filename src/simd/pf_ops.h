@@ -130,12 +130,17 @@
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
 
-   The code shared by the backends writes the macros below, not the
-   functions, because the one-lane scalar code (pf_scalar_impl.h) has to
-   define them as expressions: Clang fuses a multiply and an add that stand
-   in one expression, but not across a function's boundary, so functions
-   would change its results. Ops is the struct above, or, in a template of
-   the layout L, its member L::Ops. */
+   The code shared by the backends writes the macros below (VADD(a, b)), not
+   the functions (Ops::add(a, b)), because add is not the same thing for all
+   of them. With one lane and on RISC-V it is an operator, which must stand
+   in one expression with the multiply for the compiler to fuse the two, so
+   a function would change the results. Where a vector is two registers it is
+   two operations in one expression, and without FMA the order in which madd
+   evaluates its arguments counts; there functions of whole vectors make
+   some loops longer. PF_OPS_ARITHMETIC and PF_OPS_SHUFFLES are macros of
+   the file, not members of the struct, for the same reason: choosing by the
+   struct would put a function between the macro and the operation. Ops is
+   the struct above, or, in a template of the layout L, its member L::Ops. */
 #ifndef PF_OPS_H
 #define PF_OPS_H
 

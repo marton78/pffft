@@ -36,9 +36,9 @@
 
   The body of pf_scalar_float.h and pf_scalar_double.h, which include it
   once. They define PF_SCALAR_ZERO, the zero literal of their precision,
-  PF_SCALAR_SQRT, its square root function (math.h), and PF_SCALAR_OPS, the
-  name of the struct with the operations on four lanes; pf_float.h and
-  pf_double.h define vsfscalar, the scalar type.
+  PF_SCALAR_SQRT, its square root function (math.h), and PF_SCALAR_OPS and
+  PF_SCALAR_OPS_1, the names of the structs with the operations on four lanes
+  and on one; pf_float.h and pf_double.h define vsfscalar, the scalar type.
 */
 
 #include <math.h>
@@ -166,8 +166,32 @@ typedef union PF_MAY_ALIAS v4sf_union {
 #endif
 
 
+/* One lane: the vector is the scalar. The arithmetic is that of the scalars,
+   written by pf_ops.h as expressions: the compiler fuses a multiply and an
+   add that stand in one expression, but not across functions, so add and mul
+   as functions would give other results. */
 #if !defined(SIMD_SZ)
-typedef vsfscalar v4sf;
+namespace {
+struct PF_SCALAR_OPS_1
+{
+  using Scalar = vsfscalar;
+  using Vec    = Scalar;
+
+  static ALWAYS_INLINE(Vec) zero() { return PF_SCALAR_ZERO; }
+  static ALWAYS_INLINE(Vec) set1(Scalar s) { return s; }
+  static ALWAYS_INLINE(Vec) sqrt(Vec x) { return ::PF_SCALAR_SQRT(x); }
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *p; }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *p; }
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *p = v; }
+  static ALWAYS_INLINE(bool) aligned(const void* p)
+  {
+    return ((uintptr_t) p & (sizeof(Vec) - 1)) == 0;
+  }
+};
+} /* namespace */
+#  define PF_OPS PF_SCALAR_OPS_1
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_OPERATORS
+using v4sf = PF_SCALAR_OPS_1::Vec;
 
 #  define SIMD_SZ 1
 
@@ -180,19 +204,5 @@ PF_LOCAL_TYPES_END
 
 #  define VARCH "Scalar"
 #  define VREQUIRES_ALIGN 0
-#  define VZERO() PF_SCALAR_ZERO
-#  define VMUL(a,b) ((a)*(b))
-#  define VADD(a,b) ((a)+(b))
-#  define VMADD(a,b,c) ((a)*(b)+(c))
-#  define VMSUB(a,b,c) ((c)-(a)*(b))
-#  define VSUB(a,b) ((a)-(b))
-#  define LD_PS1(p) (p)
-#  define VLOAD_UNALIGNED(ptr)  (*(ptr))
-#  define VLOAD_ALIGNED(ptr)    (*(ptr))
-#  define VSTORE_UNALIGNED(ptr, v) (*(ptr) = (v))
-#  define VDIV(a,b) ((a)/(b))
-#  define VSQRT(a) PF_SCALAR_SQRT(a)
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & (sizeof(vsfscalar)-1) ) == 0)
 
 #endif
-
