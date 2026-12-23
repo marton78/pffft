@@ -79,6 +79,16 @@
    a*b + c, often a product or a load itself, would come before a*b; Clang
    keeps the order, and with SSE some loops of radix 5 get longer.
 
+   A backend whose Vec is a pair of registers {lo, hi} can define
+   PF_OPS_HALVES. In place of zero, set1, add, sub, mul, madd and nmadd it has
+   half_set1, half_add, half_sub, half_mul, half_madd and half_nmadd then,
+   the same for one register, and a macro makes the vector of two calls. So
+   an expression of several operations is computed for lo first, then for hi,
+   and the result is stored half by half. With functions of whole vectors
+   GCC addresses the arrays of the real kernels in another way, and some
+   loops get up to 11% longer. The macros write their arguments twice, so
+   these must not have side effects.
+
    How the macros of interleave2 and uninterleave2 call the functions is the
    backend's choice too, whichever gives the shorter loops: PF_OPS_SHUFFLES is
 
@@ -124,19 +134,31 @@ namespace {
 using Ops = PF_OPS;
 }
 
-#define VZERO()    Ops::zero()
-#define LD_PS1(s)  Ops::set1(s)
-#define VADD(a, b) Ops::add(a, b)
-#define VSUB(a, b) Ops::sub(a, b)
-#define VMUL(a, b) Ops::mul(a, b)
-
 /* VMSUB is c - a*b, whatever its name says */
-#ifdef PF_OPS_NO_MADD
-#  define VMADD(a, b, c) Ops::add(Ops::mul(a, b), c)
-#  define VMSUB(a, b, c) Ops::sub(c, Ops::mul(a, b))
+#ifdef PF_OPS_HALVES
+#  define PF_OPS_PAIR(lo, hi) (typename Ops::Vec{lo, hi})
+#  define VZERO()             PF_OPS_PAIR(Ops::half_set1(0), Ops::half_set1(0))
+#  define LD_PS1(s)           PF_OPS_PAIR(Ops::half_set1(s), Ops::half_set1(s))
+#  define VADD(a, b) PF_OPS_PAIR(Ops::half_add((a).lo, (b).lo), Ops::half_add((a).hi, (b).hi))
+#  define VSUB(a, b) PF_OPS_PAIR(Ops::half_sub((a).lo, (b).lo), Ops::half_sub((a).hi, (b).hi))
+#  define VMUL(a, b) PF_OPS_PAIR(Ops::half_mul((a).lo, (b).lo), Ops::half_mul((a).hi, (b).hi))
+#  define VMADD(a, b, c) \
+    PF_OPS_PAIR(Ops::half_madd((a).lo, (b).lo, (c).lo), Ops::half_madd((a).hi, (b).hi, (c).hi))
+#  define VMSUB(a, b, c) \
+    PF_OPS_PAIR(Ops::half_nmadd((a).lo, (b).lo, (c).lo), Ops::half_nmadd((a).hi, (b).hi, (c).hi))
 #else
-#  define VMADD(a, b, c) Ops::madd(a, b, c)
-#  define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#  define VZERO()    Ops::zero()
+#  define LD_PS1(s)  Ops::set1(s)
+#  define VADD(a, b) Ops::add(a, b)
+#  define VSUB(a, b) Ops::sub(a, b)
+#  define VMUL(a, b) Ops::mul(a, b)
+#  ifdef PF_OPS_NO_MADD
+#    define VMADD(a, b, c) Ops::add(Ops::mul(a, b), c)
+#    define VMSUB(a, b, c) Ops::sub(c, Ops::mul(a, b))
+#  else
+#    define VMADD(a, b, c) Ops::madd(a, b, c)
+#    define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#  endif
 #endif
 
 #define VLOAD_ALIGNED(p)       Ops::load(p)
