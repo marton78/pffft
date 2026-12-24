@@ -777,16 +777,16 @@ static int test_tuning(void)
 /* Complex setups with and without eight lanes (eight_lanes_max_complex;
    x86-64 builds for AVX2 and FMA, or AVX-512F and FMA for double): the same
    ordered transform up to rounding, both directions, for lengths that are
-   multiples of 64 (with the factors 3 and 5 of the radix-6 plan), and the setup with
-   eight lanes consistent with itself: transform + zreorder gives the bits of
-   the ordered transform, and the unordered round trip gives x times N.
-   Elsewhere both setups run four lanes and agree exactly. Returns 1 on
-   failure. */
+   multiples of 64 (with the factors 3 and 5 of the radix-6 plan). The setup
+   with eight lanes is consistent with itself: transform + zreorder gives the
+   bits of the ordered transform, the unordered round trip gives x times N, and
+   the three convolutions agree with those of four lanes. Elsewhere both setups
+   run four lanes and agree exactly. Returns 1 on failure. */
 static int test_eight_lanes(void)
 {
   static const int sizes[] = {64, 128, 192, 320, 960, 1536, 1920, 4096, 15360, 65536};
   const double tol = sizeof(pffft_scalar) == 4 ? 1e-5 : 1e-13;
-  int i, k, d, ret = 0;
+  int i, four_lanes, k, d, ret = 0;
   for (i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); ++i) {
     const int N = sizes[i], len = 2 * N;
     pffft_tuning_t eight, four;
@@ -844,6 +844,29 @@ static int test_eight_lanes(void)
           ref += (double)x[k] * x[k];
         }
         if (err > tol * tol * ref) { printf("complex %d: the unordered round trip is off by %g\n", N, sqrt(err / ref)); ret = 1; }
+      }
+      /* x convolved with itself: zconvolve_scale, zconvolve and
+         zconvolve_accumulate */
+      for (d = 0; d < 3; ++d) {
+        double err = 0, ref = 0;
+        for (four_lanes = 0; four_lanes < 2; ++four_lanes) {
+          setup_t *s = four_lanes ? s4 : s8;
+          PF(transform)(s, x, u, w, PFFFT_FORWARD);
+          /* not 0: zconvolve_accumulate adds to it, the others overwrite it */
+          memcpy(w, u, (size_t)len * sizeof *x);
+          if (d == 0) PF(zconvolve_scale)(s, u, u, w, (pffft_scalar)0.5);
+          else if (d == 1) PF(zconvolve)(s, u, u, w);
+          else PF(zconvolve_accumulate)(s, u, u, w, (pffft_scalar)0.5);
+          PF(transform)(s, w, four_lanes ? y4 : y8, u, PFFFT_BACKWARD);
+        }
+        for (k = 0; k < len; ++k) {
+          err += ((double)y8[k] - y4[k]) * ((double)y8[k] - y4[k]);
+          ref += (double)y4[k] * y4[k];
+        }
+        if (err > tol * tol * ref) {
+          printf("complex %d: convolution %d with eight lanes differs from four by %g (relative)\n", N, d, sqrt(err / ref));
+          ret = 1;
+        }
       }
     }
     PF(aligned_free)(x); PF(aligned_free)(y8); PF(aligned_free)(y4); PF(aligned_free)(u); PF(aligned_free)(w);
