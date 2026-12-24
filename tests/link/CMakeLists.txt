@@ -11,10 +11,11 @@
 #   the C runtime's allowlist of the platform. Fixture: a library with an
 #   object that calls operator new.
 # * check_exports_pffft (a shared library, ELF or Mach-O): the library
-#   exports the functions that the public headers declare with
-#   PFFFT_EXPORT, and the self-tests of the SIMD macros, and nothing else. Fixture: a shared library without the
-#   hidden visibility preset, which exports a name its header does not
-#   declare.
+#   exports every function that the public headers of its precisions declare
+#   with PFFFT_EXPORT, and the self-tests of the SIMD macros, and nothing
+#   else. Fixture: a shared library that exports a name its header does not
+#   declare, as it is built without the hidden visibility preset, and lacks
+#   a function that the header declares.
 # * check_lto_odr_pffft (GCC, link-time optimisation): the library's
 #   objects (every variant, both precisions, the eight-lane copies) link
 #   with -Werror=odr -Werror=lto-type-mismatch in either order, with a
@@ -166,16 +167,34 @@ if (NOT BUILD_SHARED_LIBS AND NOT _link_asan)
     PASS_REGULAR_EXPRESSION "C\\+\\+ runtime \\(new or delete\\)")
 endif()
 
-# --- a shared library exports what the public headers declare, no more
+# --- a shared library exports what the public headers declare, no more, no less
 get_property(_link_shared GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS)
 if (_link_shared AND _link_format MATCHES "^(ELF|MACHO)$" AND NOT _link_asan)
   set(_exports_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_exports.cmake")
   if (BUILD_SHARED_LIBS)
     set(_inc "${PFFFT_SOURCE_DIR}/include/pffft")
+    set(_exports_headers "${_inc}/pffft_types.h")
+    set(_exports_other "")
+    set(_exports_also "")
+    foreach (_p FLOAT DOUBLE)
+      if (_p STREQUAL "FLOAT")
+        set(_h pffft.h)
+        set(_v validate_pffft)
+      else()
+        set(_h pffft_double.h)
+        set(_v validate_pffftd)
+      endif()
+      if (PFFFT_USE_TYPE_${_p})
+        string(APPEND _exports_headers ",${_inc}/${_h}")
+        string(APPEND _exports_also ",${_v}_simd,${_v}_simd_ex,${_v}_simd_variant_ex")
+      else()
+        set(_exports_other "${_inc}/${_h}")
+      endif()
+    endforeach()
     add_test(NAME check_exports_pffft
       COMMAND ${CMAKE_COMMAND} "-DNM=${CMAKE_NM}" -DFORMAT=${_link_format} "-DLIB=$<TARGET_FILE:PFFFT>"
-              -DMACRO=PFFFT_EXPORT "-DHEADERS=${_inc}/pffft_types.h,${_inc}/pffft.h,${_inc}/pffft_double.h"
-              "-DALSO=validate_pffftd?_simd(_ex|_variant_ex)?" -P "${_exports_script}")
+              -DMACRO=PFFFT_EXPORT "-DHEADERS=${_exports_headers}" "-DOTHER_HEADERS=${_exports_other}"
+              "-DALSO=${_exports_also}" -P "${_exports_script}")
     set_tests_properties(check_exports_pffft PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
   endif()
   add_library(pffft_fixture_exports SHARED fixture_exports.c)
@@ -187,7 +206,7 @@ if (_link_shared AND _link_format MATCHES "^(ELF|MACHO)$" AND NOT _link_asan)
             "-DHEADERS=${CMAKE_CURRENT_SOURCE_DIR}/fixture_exports.h" -P "${_exports_script}")
   set_tests_properties(check_exports_fixture PROPERTIES
     SKIP_REGULAR_EXPRESSION "SKIPPED:"
-    PASS_REGULAR_EXPRESSION "FIXTURE_EXPORT:[ \n]+pffft_fixture_undeclared")
+    PASS_REGULAR_EXPRESSION "FIXTURE_EXPORT:[ \n]+pffft_fixture_undeclared[ \n]+functions that[ \n].*[ \n]pffft_fixture_missing")
 endif()
 
 # --- GCC: -Werror=odr -Werror=lto-type-mismatch in both object orders
