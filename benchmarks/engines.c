@@ -56,8 +56,9 @@ typedef PFFFTD_Setup pf_setup;
 #error "compile engines.c with exactly one of BENCH_PREC_F32 and BENCH_PREC_F64"
 #endif
 
-/* bench_tuning spells out pffft_tuning_t (bench.h), and accuracy.c copies
-   one into the other with memcpy(): their layouts must agree */
+/* bench_tuning spells out pffft_tuning_t (bench.h), and accuracy.c and
+   create_lib() copy one into the other with memcpy(): their layouts must
+   agree */
 typedef char bench_tuning_layout_matches_pffft_tuning_t[
   sizeof(bench_tuning) == sizeof(pffft_tuning_t) &&
   offsetof(bench_tuning, radix6_max) == offsetof(pffft_tuning_t, radix6_max) &&
@@ -232,35 +233,35 @@ static void destroy_pffft(bench_instance *inst)
  * "pffft-cv@label", one block of a fast convolution: pffft_transform()
  * forward, pffft_zconvolve() with a filter's spectrum and pffft_transform()
  * backward (both only when --engines names them; pffft-cv@ only from a
- * library with pffft_zconvolve()). The library may be of any revision, so no header describes
- * it: its functions are called through pointers that spell setups and arrays
- * as void * and enums as int.
+ * library with pffft_zconvolve()). The library may be of any revision. The
+ * types of its functions are those of this tree's headers, as in accuracy.c;
+ * functions that a revision lacks are NULL.
  * ---------------------------------------------------------------------- */
 
-typedef void *(*lib_new_setup_fn)(int n, int transform);
-typedef void *(*lib_new_setup_tuned_fn)(int n, int transform, const bench_tuning *tuning);
-typedef void (*lib_default_tuning_fn)(bench_tuning *tuning, size_t size);
-typedef int (*lib_is_valid_size_fn)(int n, int transform);
-typedef void (*lib_destroy_setup_fn)(void *setup);
-typedef void (*lib_transform_fn)(const void *setup, const void *in, void *out, void *work,
-                                 int direction);
-typedef void (*lib_zconvolve_fn)(const void *setup, const void *a, const void *b, void *ab);
+typedef pf_setup *(*lib_new_setup_fn)(int n, pffft_transform_t transform);
+typedef pf_setup *(*lib_new_setup_tuned_fn)(int n, pffft_transform_t transform, const pffft_tuning_t *tuning);
+typedef void (*lib_default_tuning_fn)(pffft_tuning_t *tuning, size_t size);
+typedef int (*lib_is_valid_size_fn)(int n, pffft_transform_t transform);
+typedef void (*lib_destroy_setup_fn)(pf_setup *setup);
+typedef void (*lib_transform_fn)(const pf_setup *setup, const scalar *in, scalar *out, scalar *work,
+                                 pffft_direction_t direction);
+typedef void (*lib_zconvolve_fn)(const pf_setup *setup, const scalar *a, const scalar *b, scalar *ab);
 
 typedef struct state_lib {
-  void *setup;
+  pf_setup *setup;
   lib_transform_fn transform; /* ordered, or for pffft-un@ and pffft-cv@ unordered */
   lib_zconvolve_fn zconvolve; /* pffft-cv@ */
-  void *filter; /* pffft-cv@: the spectrum of the filter, or NULL */
+  scalar *filter; /* pffft-cv@: the spectrum of the filter, or NULL */
   lib_destroy_setup_fn destroy_setup;
   bench_bufs bufs;
 } state_lib;
 
-/* Sets *fn, a function pointer of any type, to a function of the library, or
- * to NULL if the library lacks it. The bits are copied because ISO C does not
- * convert the object pointer of a symbol lookup to a function pointer. */
 /* pffft-nw@label: the largest work array the transform may put on the stack */
 #define NW_MAX_BYTES (256 * 1024)
 
+/* Sets *fn, a function pointer of any type, to a function of the library, or
+ * to NULL if the library lacks it. The bits are copied because ISO C does not
+ * convert the object pointer of a symbol lookup to a function pointer. */
 static void lib_function(void *lib, const char *symbol, void *fn)
 {
   void *address = bench_dl_sym(lib, symbol);
@@ -270,7 +271,7 @@ static void lib_function(void *lib, const char *symbol, void *fn)
 static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *bufs,
                       bench_instance *inst)
 {
-  const int kind = cplx ? 1 : 0; /* PFFFT_REAL is 0, PFFFT_COMPLEX is 1 */
+  const pffft_transform_t kind = cplx ? PFFFT_COMPLEX : PFFFT_REAL;
   lib_new_setup_fn new_setup;
   lib_new_setup_tuned_fn new_setup_tuned = NULL;
   lib_default_tuning_fn default_tuning = NULL;
@@ -293,10 +294,13 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
   s = malloc(sizeof *s);
   if (!s) return 1;
   if (new_setup_tuned && default_tuning) {
-    bench_tuning t;
+    pffft_tuning_t t;
+    bench_tuning b;
     memset(&t, 0, sizeof t);
     default_tuning(&t, sizeof t);
-    bench_tune_apply(e->tune, &t);
+    memcpy(&b, &t, sizeof b);
+    bench_tune_apply(e->tune, &b);
+    memcpy(&t, &b, sizeof t);
     s->setup = new_setup_tuned(n, kind, &t);
   } else if (!BENCH_TUNE_FORCED_VARIANT(e->tune)) { /* bench_variant_check() refused the forced one */
     s->setup = new_setup(n, kind);
@@ -328,7 +332,7 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
     }
     for (i = 0; i < len; i++) impulse[i] = 0;
     impulse[0] = 1;
-    s->transform(s->setup, impulse, s->filter, bufs->buf[3], 0); /* PFFFT_FORWARD */
+    s->transform(s->setup, impulse, s->filter, bufs->buf[3], PFFFT_FORWARD);
   }
   inst->variant = bench_variant_in_use(e->lib, BENCH_IS_F64, s->setup);
   return instance_ready(inst, s, bufs, e->variant == 1 ? IN_PLACE : OUT_OF_PLACE, n, cplx, (double)n);
@@ -340,8 +344,8 @@ static void run_lib(const bench_instance *inst, int pairs)
   void *x = s->bufs.buf[0], *y = s->bufs.buf[1], *z = s->bufs.buf[2], *work = s->bufs.buf[3];
   int i;
   for (i = 0; i < pairs; i++) {
-    s->transform(s->setup, x, y, work, 0); /* PFFFT_FORWARD */
-    s->transform(s->setup, y, z, work, 1); /* PFFFT_BACKWARD */
+    s->transform(s->setup, x, y, work, PFFFT_FORWARD);
+    s->transform(s->setup, y, z, work, PFFFT_BACKWARD);
   }
 }
 
@@ -352,8 +356,8 @@ static void run_lib_ip(const bench_instance *inst, int pairs)
   void *x = s->bufs.buf[0], *work = s->bufs.buf[3];
   int i;
   for (i = 0; i < pairs; i++) {
-    s->transform(s->setup, x, x, work, 0); /* PFFFT_FORWARD */
-    s->transform(s->setup, x, x, work, 1); /* PFFFT_BACKWARD */
+    s->transform(s->setup, x, x, work, PFFFT_FORWARD);
+    s->transform(s->setup, x, x, work, PFFFT_BACKWARD);
   }
 }
 
@@ -364,8 +368,8 @@ static void run_lib_nw(const bench_instance *inst, int pairs)
   void *x = s->bufs.buf[0], *y = s->bufs.buf[1], *z = s->bufs.buf[2];
   int i;
   for (i = 0; i < pairs; i++) {
-    s->transform(s->setup, x, y, NULL, 0); /* PFFFT_FORWARD */
-    s->transform(s->setup, y, z, NULL, 1); /* PFFFT_BACKWARD */
+    s->transform(s->setup, x, y, NULL, PFFFT_FORWARD);
+    s->transform(s->setup, y, z, NULL, PFFFT_BACKWARD);
   }
 }
 
@@ -378,9 +382,9 @@ static void run_lib_cv(const bench_instance *inst, int pairs)
   void *x = s->bufs.buf[0], *y = s->bufs.buf[1], *z = s->bufs.buf[2], *work = s->bufs.buf[3];
   int i;
   for (i = 0; i < pairs; i++) {
-    s->transform(s->setup, x, z, work, 0); /* PFFFT_FORWARD */
+    s->transform(s->setup, x, z, work, PFFFT_FORWARD);
     s->zconvolve(s->setup, z, s->filter, y);
-    s->transform(s->setup, y, z, work, 1); /* PFFFT_BACKWARD */
+    s->transform(s->setup, y, z, work, PFFFT_BACKWARD);
   }
 }
 
