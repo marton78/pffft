@@ -46,7 +46,7 @@ namespace {
 struct PF_RVV_OPS
 {
   static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = false;
+  static constexpr bool requires_align = true;
 
   using Scalar = PF_RVV_SCALAR;
   /* aligned like one lane. The attribute has to stand here: after the type,

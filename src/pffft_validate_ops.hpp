@@ -25,9 +25,9 @@ template <class L> struct OpsTest
     const volatile Scalar one = 1;
     x[0]                      = one;
     for (int k = 1; k < 8 * L::lanes; ++k) x[k] = x[k - 1] + one;
-    /* No backend takes a buffer at an odd address, and one that needs aligned
-       vectors none that is only a scalar further. */
-    if (!VALIGNED(x) || VALIGNED((const char*) x + 1) || (Ops::requires_align && VALIGNED(x + 1))) {
+    /* No backend takes a buffer at an odd address, and those that need more
+       than an aligned scalar, and only those, none that is a scalar further. */
+    if (!VALIGNED(x) || VALIGNED((const char*) x + 1) || VALIGNED(x + 1) == Ops::requires_align) {
       fprintf(stderr, "VALIGNED is wrong\n");
       ++numErrs;
     }

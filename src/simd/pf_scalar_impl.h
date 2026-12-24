@@ -56,7 +56,7 @@ namespace {
 struct PF_SCALAR_OPS
 {
   static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = false;
+  static constexpr bool requires_align = true;
 
   using Scalar = vsfscalar;
   struct PF_MAY_ALIAS Vec

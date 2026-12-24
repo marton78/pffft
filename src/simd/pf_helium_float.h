@@ -54,7 +54,7 @@ namespace {
 struct HeliumF32x4
 {
   static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = false; /* the buffers: aligned(), above */
+  static constexpr bool requires_align = true;
 
   using Scalar = float;
   using Vec    = float32x4_t;

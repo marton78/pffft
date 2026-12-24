@@ -45,7 +45,7 @@ namespace {
 struct WasmF64x4
 {
   static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = false;
+  static constexpr bool requires_align = true;
 
   using Scalar = double;
   struct PF_MAY_ALIAS Vec

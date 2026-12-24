@@ -44,7 +44,11 @@ namespace {
 struct NeonF32x4
 {
   static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = false; /* the buffers: aligned(), above */
+#  if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+  static constexpr bool requires_align = false;
+#  else
+  static constexpr bool requires_align = true;
+#  endif
 
   using Scalar = float;
   using Vec    = float32x4_t;
