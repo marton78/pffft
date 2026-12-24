@@ -749,12 +749,7 @@ struct Fft {
                                             Vec *work2, int pf_mask);
 
   /* between the order of the passes and the canonical one */
-#if SIMD_SZ == 1 /* inlined into the transforms. An attribute cannot depend on L */
-  static AS_EXTERNAL void zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
-#else
-  static AS_EXTERNAL NEVER_INLINE(void) zreorder(const Setup *setup, const Scalar *in, Scalar *out,
-                                                 pffft_direction_t direction);
-#endif
+  static ALWAYS_INLINE(void) zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
   static void reversed_copy(int N, const Vec *in, int in_stride, Vec *out);
   static void unreversed_copy(int N, const Vec *in, Vec *out, int out_stride);
 
@@ -811,14 +806,16 @@ struct Fft {
   static NEVER_INLINE(int) transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Vec *buff1, int ib,
                                           pffft_direction_t direction, int ordered);
 
-  /* the products of two transforms */
-  static AS_EXTERNAL NEVER_INLINE(void) zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b,
-                                                             Scalar *ab, Scalar scaling);
-  static AS_EXTERNAL NEVER_INLINE(void) zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab,
-                                                        Scalar scaling);
-  static AS_EXTERNAL NEVER_INLINE(void) zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab);
-  static AS_EXTERNAL NEVER_INLINE(int) zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling);
-  static AS_EXTERNAL NEVER_INLINE(int) zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab);
+  /* The products of two transforms. zconvolve_accumulate and zconvolve_scale take the factor by reference: the NEON
+     backend reads the factor through a pointer, and GCC's stack protector guards a function that takes the address of
+     a local variable. A parameter by value would become such a variable when the function is inlined. */
+  static ALWAYS_INLINE(void) zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                                  const Scalar &scaling);
+  static ALWAYS_INLINE(void) zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                             const Scalar &scaling);
+  static ALWAYS_INLINE(void) zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab);
+  static ALWAYS_INLINE(int) zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling);
+  static ALWAYS_INLINE(int) zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab);
 };
 using SimdFft = Fft<SimdLayout>;
 } /* namespace */
@@ -3501,7 +3498,7 @@ void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *finput, Scalar
 #define ZCONV_PLAIN(j, x) vab[j] = x
 
 template <class L>
-void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
+void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, const Scalar &scaling) {
   if constexpr (lanes == 1) {
     int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
     int k; /* was i -- but always used "2*i" - except at for() */
@@ -3550,7 +3547,7 @@ void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar 
 }
 
 template <class L>
-void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
+void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, const Scalar &scaling) {
   if constexpr (lanes == 1) {
     int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
     int k; /* was i -- but always used "2*i" - except at for() */
@@ -3649,10 +3646,8 @@ void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar 
 #undef ZCONV_SCALE
 #undef ZCONV_PLAIN
 
-/* real transforms only: -1 for the setups of complex ones. Not in the
-   eight-lane copy, which has none: nothing calls them there, but GCC would
-   compile them all the same (AS_EXTERNAL) */
-#ifndef PFFFT_EIGHT_LANES
+/* zconvert_zp and zconvolve_zp are for real transforms only, and return -1 for
+   the setups of complex ones. */
 template <class L>
 int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
   if constexpr (lanes == 1) {
@@ -3661,9 +3656,9 @@ int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar sc
     if (s->transform != PFFFT_REAL) return -1;
     out[0] = in[0] * nscaling;
     out[N2-1] = in[N2-1] * nscaling;
-    for (k = 1; k < N2-1; k += 2) {
-      out[k] = in[k] * nscaling;
-      out[k+1] = 0.f;
+    for (k = 1; k < s->Ncvec; ++k) {
+      out[2*k-1] = in[2*k-1] * nscaling;
+      out[2*k] = 0.f;
     }
     return 0;
   } else {
@@ -3756,7 +3751,6 @@ int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Sca
     return 0;
   }
 }
-#endif
 
 /* scratch: the work array, or NULL for one on the stack */
 extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output,
@@ -3783,9 +3777,8 @@ extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *
 }
 
 /* The other functions of the API hand the setups of the eight-lane copy to
-   it (PF_TO_TWIN), and call the function of this copy for the others. That
-   is not inlined: inlined, zconvolve_accumulate got a third longer with GCC
-   for 32-bit Arm. */
+   that copy (PF_TO_TWIN). For the other setups they run the code of this copy,
+   which is inlined here. */
 extern "C" void FUNC_DESTROY(SETUP_STRUCT *s) {
   if (!s) return;
   PF_TO_TWIN(s, destroy_setup, (s))
@@ -3811,7 +3804,12 @@ extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const Scalar *a, con
 
 extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab) {
   PF_TO_TWIN(s, zconvolve, (s, a, b, ab))
-  SimdFft::zconvolve(PF_CSETUP_OF(s), a, b, ab);
+  /* Keep the converted pointer in a variable of its own. If the call below
+     converts the pointer, GCC 14 vectorizes only half of the loop in the
+     four-lane scalar code for double. The loop then has 90 instructions
+     instead of 49 on PowerPC, and 47 instead of 33 on 64-bit Arm. */
+  const SimdFft::Setup *setup = PF_CSETUP_OF(s);
+  SimdFft::zconvolve(setup, a, b, ab);
 }
 
 /* real transforms only: none in the eight-lane copy, and -1 for its setups
