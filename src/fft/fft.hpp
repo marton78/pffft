@@ -22,14 +22,14 @@ constexpr int IFAC_MAX_SIZE = 25;
    j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
    the length of the blocks of level l. split_pos_next steps from K to K + 1. */
 namespace {
-typedef struct split_pos
+struct SplitPos
 {
   int    L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
   size_t M[IFAC_MAX_SIZE], off;
-} split_pos;
+};
 } /* namespace */
 
-[[maybe_unused]] static void split_pos_init(split_pos* s, int n, const int* ifac, int levels)
+[[maybe_unused]] static void split_pos_init(SplitPos* s, int n, const int* ifac, int levels)
 {
   int l;
   s->L   = levels;
@@ -42,7 +42,7 @@ typedef struct split_pos
   }
 }
 
-[[maybe_unused]] static ALWAYS_INLINE(void) split_pos_next(split_pos* s)
+[[maybe_unused]] static ALWAYS_INLINE(void) split_pos_next(SplitPos* s)
 {
   int l   = 0;
   s->off += s->M[0];
@@ -318,9 +318,9 @@ struct Fft
   static NEVER_INLINE(void)  split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e,
                                              int backward, int reorder, int lines);
   static ALWAYS_INLINE(void) split_cplx_last_cblock(const Vec* src, const Vec* e, int k,
-                                                    split_pos* pos, Vec* x);
+                                                    SplitPos* pos, Vec* x);
   static ALWAYS_INLINE(void) split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out,
-                                                   const Vec* e, split_pos* pos, int reorder,
+                                                   const Vec* e, SplitPos* pos, int reorder,
                                                    const int nb);
   static NEVER_INLINE(void)  split_cplx_last_composed(int Ncvec, const int* ifac, int levels,
                                                       const Vec* src, Vec* out, const Vec* e,

@@ -5,7 +5,7 @@
    layouts with four lanes split. split_top_fused says whether SplitTop can do the first pass.
    Its scratch array comes from the caller, or in place from the stack.
 
-   Needs: Fft, split_pos (fft.hpp), passes.hpp for the blocks, SplitTop, RADF4_FIRST and
+   Needs: Fft, SplitPos (fft.hpp), passes.hpp for the blocks, SplitTop, RADF4_FIRST and
    RADB4_FIRST (real_radix4.hpp), the flags (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -200,7 +200,7 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
   forward transform deinterleaves once, straight into the leaf blocks (the
   blocks that are not split further): leaf block
   J = j_1 + p_1*(j_2 + p_2*(...)) (j_l its block at level l; P = p_1*...*p_L
-  leaf blocks) gets the elements x[J + P*m] at split_pos's offset of
+  leaf blocks) gets the elements x[J + P*m] at SplitPos's offset of
   J + P*m. The backward transform interleaves once, from them. The sweeps
   also do the leaves' first forward pass (their last backward one, ido ==
   1), of radix 8 or 4; where it has another radix the split is not
@@ -216,10 +216,10 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
 
 /* The leaf blocks of the composed sweeps, J = j_1 + p_1*J' in the order of
    the elements: the inner loop takes j_1 (p_1 blocks M_1 apart), the walker
-   hi the J' of the levels below (split_pos of the blocks of the top level;
+   hi the J' of the levels below (SplitPos of the blocks of the top level;
    none with one level). hi.off is the offset of J' plus the element in the
    block (m) that the walker advances by one per row of J'. */
-[[maybe_unused]] static void split_real_hi_init(split_pos* hi, int n, const int* ifac, int levels,
+[[maybe_unused]] static void split_real_hi_init(SplitPos* hi, int n, const int* ifac, int levels,
                                                 int* P)
 {
   int sub[IFAC_MAX_SIZE], l;
@@ -257,7 +257,7 @@ void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, int r,
   static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2;
   const int           p1          = ifac[2];
   const size_t        M1          = (size_t) (n / p1);
-  split_pos           hi;
+  SplitPos            hi;
   int                 P, k, Jh, j;
   split_real_hi_init(&hi, n, ifac, levels, &P);
   if (r == 8) {
@@ -306,7 +306,7 @@ void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, int r
   static const Scalar sqrt2 = (Scalar) M_SQRT2;
   const int           p1    = ifac[2];
   const size_t        M1    = (size_t) (n / p1);
-  split_pos           hi;
+  SplitPos            hi;
   int                 P, k, Jh, j;
   split_real_hi_init(&hi, n, ifac, levels, &P);
   if (r == 8) {

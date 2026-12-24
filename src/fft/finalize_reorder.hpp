@@ -4,7 +4,7 @@
    Contract: A function computes what the two steps compute one after the other. The input and
    the output are different arrays.
 
-   Needs: Fft, finalize_blocks.hpp, the macros of finalize.hpp, split_pos (fft.hpp).
+   Needs: Fft, finalize_blocks.hpp, the macros of finalize.hpp, SplitPos (fft.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -411,7 +411,7 @@ void Fft<L>::split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* 
 
 /* block k of the forward split_cplx_last_composed, as split_cplx_last_block */
 template <class L>
-void Fft<L>::split_cplx_last_cblock(const Vec* src, const Vec* e, int k, split_pos* pos, Vec* x)
+void Fft<L>::split_cplx_last_cblock(const Vec* src, const Vec* e, int k, SplitPos* pos, Vec* x)
 {
   Reg r[4], i[4];
   Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
@@ -427,8 +427,8 @@ void Fft<L>::split_cplx_last_cblock(const Vec* src, const Vec* e, int k, split_p
 }
 
 template <class L>
-void Fft<L>::split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out, const Vec* e,
-                                   split_pos* pos, int reorder, const int nb)
+void Fft<L>::split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out, const Vec* e, SplitPos* pos,
+                                   int reorder, const int nb)
 {
   int  k, q, s, dk = Ncvec / lanes;
   Reg  x[2][8];
@@ -455,8 +455,8 @@ template <class L>
 void Fft<L>::split_cplx_last_composed(int Ncvec, const int* ifac, int levels, const Vec* src,
                                       Vec* out, const Vec* e, int backward, int reorder, int lines)
 {
-  split_pos pos;
-  int       k, dk = Ncvec / lanes;
+  SplitPos pos;
+  int      k, dk = Ncvec / lanes;
   assert(src != out);
   split_pos_init(&pos, Ncvec, ifac, levels);
   if (backward) {
