@@ -33,8 +33,11 @@ Two things are compared, each on its own:
          that holds each;
   data   what each relocation in a function resolves to (ELF): a named
          symbol by name, a local constant by its bytes and the alignment of
-         its section, and a table of pointers by the bytes that its own
-         relocations point to, in turn. Two functions can have the same
+         its section, a table of pointers by the bytes that its own
+         relocations point to, in turn, and code by the function and the
+         number of the instruction there, not counting no-ops (a table of
+         functions, the jump table of a switch, a branch of RISC-V); inside
+         a function whose code differs, by the function alone. Two functions can have the same
          instructions and load other constants; a table can hold the same
          bytes and relocations that differ only in their addends. Named
          data objects are compared the same way. What is near a target but
@@ -100,6 +103,12 @@ that diff reports each as it must:
   addend         another offset from a symbol: other data, or other code
   encoding       one instruction encoded in two ways, which llvm-objdump
                  prints the same (x86-64 only): code differs
+  function-table two static functions trade places in a table: the table
+                 differs
+  jump-table     two labels of a function trade places in a table: other
+                 data, or other code (Clang orders the code by the table)
+  branch         another target of a branch inside a function (but in
+                 WebAssembly): differs
   missing        a function that B lacks: only in A
   empty          two objects without functions: no function compared
   order          two functions in the other order: identical, or other
@@ -132,6 +141,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import functools
 import os
 import re
 import shutil
@@ -222,9 +232,9 @@ class Elf:
         end = self.data.index(b"\0", o)
         return self.data[o:end].decode("utf-8", "replace")
 
-    def function_sizes(self) -> dict:
-        """symbol -> the bytes of code of each function."""
-        return {s["name"]: s["size"] for s in self.symbols
+    def functions(self) -> dict:
+        """name -> symbol of the functions defined here."""
+        return {s["name"]: s for s in self.symbols
                 if s["type"] in (2, 10) and s["name"] and 0 < s["shndx"] < len(self.sections)}
 
     def section_bytes(self, idx: int) -> bytes:
@@ -234,10 +244,13 @@ class Elf:
         return self.data[s["off"]:s["off"] + s["size"]]
 
 
-# x86 PC-relative relocations: the field is 4 bytes before the end of the
-# instruction (but for an immediate after it), so the addend is the
-# target's offset minus 4
-_PCREL_X86 = {(62, 2), (62, 4), (62, 9), (62, 41), (62, 42), (3, 2), (3, 4)}  # (machine, type)
+# x86's PC-relative relocations, (machine, type): the addend counts from the
+# field, the instruction from its own end
+_PCREL_X86 = {(62, 2), (62, 4), (62, 9), (62, 41), (62, 42), (3, 2), (3, 4), (3, 10)}
+# relocations of a data word that is a distance from the word, (machine,
+# type): in a table of distances from its start (a jump table), the addend
+# holds how far the entry is from the start too
+_PCREL_DATA = {(62, 2), (62, 24), (3, 2), (183, 260), (183, 261), (40, 3), (20, 26), (21, 26), (21, 44), (243, 57)}
 # ARM ABS32, REL32; 386 32, PC32, GOT32, PLT32, GOTOFF, GOTPC, GOT32X
 _REL_WORD = {(40, 2), (40, 3), *((3, t) for t in (1, 2, 3, 4, 9, 10, 43))}
 _WINDOW = 64  # bytes compared at a target whose size is unknown
@@ -252,9 +265,11 @@ class Resolver:
     """What the relocations of an ELF object point to, as text that does not
     depend on where the linker or assembler put anything."""
 
-    def __init__(self, elf: Elf):
+    def __init__(self, elf: Elf, funcs: dict):
         self.elf = elf
+        self.funcs, self.where = funcs, CodeMap(funcs)
         self._digests = {}
+        self._offsets = {k: [r[0] for r in v] for k, v in elf.relocs.items()}  # to bisect
         self.by_section = {}  # section index -> sorted symbol (value, size, name, type)
         for s in elf.symbols:
             if 0 < s["shndx"] < len(elf.sections) and s["type"] in (0, 1, 2) and s["name"] \
@@ -323,61 +338,62 @@ class Resolver:
             # not this one (halfwords that only look like the ldr): go on
         return a
 
-    def describe(self, symidx: int, add: int, typ: int, depth: int, seen: set, soft=None) -> str:
-        """What a relocation points to. soft: a list, for a relocation in a
-        function, that gets what is near the target but may not be part of
-        it (the bytes after a target of unknown size), compared apart."""
+    def describe(self, symidx: int, add: int, depth: int, seen: dict, soft=None, loose: bool = False) -> str:
+        """What a relocation points to: add bytes after a symbol. soft: a
+        list, for a relocation in a function, that gets what is near the
+        target but may not be part of it (the bytes after a target of
+        unknown size), compared apart. loose: a target in the code as
+        such, in a digest that must not change with the names of functions."""
         e = self.elf
         sym = e.symbols[symidx] if symidx < len(e.symbols) else None
         if sym is None or symidx == 0:
             return f"abs+{add}"
         shndx = sym["shndx"]
-        if (e.machine, typ) in _PCREL_X86:
-            add += 4
-            # an immediate after the displacement (shufps $i, .LC0(%rip))
-            # moves the field's end: the target rounded up to 4 bytes, so
-            # that the forms load the same constant by the same description
-            if 0 < shndx < len(e.sections) and e.sections[shndx]["align"] >= 4 and sym["type"] != 2:
-                add += -(sym["value"] + add) % 4
         named = sym["type"] in (1, 2) and sym["name"]  # object, function
         name = _name(sym["name"]) if sym["name"] else ""
         if sym["shndx"] == 0:  # undefined: an external symbol
             return f"{name}+{add}"
         if not (0 < shndx < len(e.sections)):
             return f"{name or '?'}+{add}"
-        if sym["type"] == 2 or (sym["bind"] != 0 and named):  # a function, a global object: by name
-            return f"{name}+{add}"
         sec = e.sections[shndx]
-        if sec["flags"] & 4:  # SHF_EXECINSTR: a label in code (RISC-V keeps them for relaxation)
-            return "code"
+        if sec["flags"] & 4:  # SHF_EXECINSTR: a function, a label in one, or the section and an offset
+            if loose:
+                return "code"
+            where = self.where.name(shndx, sym["value"] + add)
+            if not where:
+                return f"code({name or sec['name']}+{add} in no function)"
+            return f"code({where})"
+        if sym["bind"] != 0 and named:  # a global object: by name
+            return f"{name}+{add}"
         name = _LOCAL_STATIC.sub("", name)
         if sym["type"] == 1 and sym["size"]:
             # a local data object: all of it, and the addend apart (it can
             # hold a bias of the instruction, as Arm's PC-relative REL32 does)
-            data = self.data(shndx, sym["value"], sym["size"], depth, seen)
+            data = self.data(shndx, sym["value"], sym["size"], depth, seen, loose)
             return f"{name}+{add}/align{sec['align']}:{data}" + self._reltable(sym, depth, seen)
         start = sym["value"] + add
         if not 0 <= start < max(1, sec["size"]):
             # not located (an addend with a bias that _thumb_pic did not
-            # find): all of the section
-            return f"{name or '?'}?/align{sec['align']}:{self.data(shndx, 0, sec['size'], depth, seen)}"
+            # find, or a negative one with an index): all of the section
+            return f"{name or '?'}?+{add}/align{sec['align']}:{self.data(shndx, 0, sec['size'], depth, seen, True)}"
         # a data object that holds the target (a section anchor's offset)
         obj = next((o for o in self.by_section.get(shndx, []) if o["type"] == 1 and o["size"]
                     and o["value"] <= start < o["value"] + o["size"]), None)
         if obj is not None:
             oname = _LOCAL_STATIC.sub("", symbols.source_name(obj["name"]))
-            data = self.data(shndx, obj["value"], obj["size"], depth, seen)
+            data = self.data(shndx, obj["value"], obj["size"], depth, seen, loose)
             return f"{oname}+{start - obj['value']}/align{sec['align']}:{data}" + self._reltable(obj, depth, seen)
         # a section symbol by its section's kind (.rodata.cst16 and
         # .rodata.cst16._ZN... are both .rodata.cst16)
         label = re.sub(r"^(\.[a-z]+(?:\.[a-z]+\d*)?).*", r"\1", sec["name"]) \
             if sym["type"] == 3 or not sym["name"] or sym["name"].startswith(".L") else name
-        size, near = self._size(shndx, start)
+        table = 0 if loose else self._jump_table(shndx, start)
+        size, near = (table, table) if table else self._size(shndx, start)
         if soft is not None and near > size:
             soft.append(self.data(shndx, start, near, depth, seen))
-        return f"{label}/align{sec['align']}:{self.data(shndx, start, size, depth, seen)}"
+        return f"{label}/align{sec['align']}:{self.data(shndx, start, size, depth, seen, loose)}"
 
-    def _reltable(self, obj: dict, depth: int, seen: set) -> str:
+    def _reltable(self, obj: dict, depth: int, seen: dict) -> str:
         """What the entries of LLVM's relative lookup table point to: 32-bit
         offsets from the table's start, resolved by the assembler where the
         targets are in the same section (no relocation tells them)."""
@@ -414,24 +430,62 @@ class Resolver:
             end = min(nxt)
         return max(0, end - start), max(0, min(sec["size"], start + _WINDOW) - start)
 
-    def data(self, shndx: int, start: int, size: int, depth: int = 0, seen=None) -> str:
+    def _relocs(self, shndx: int, start: int, end: int) -> list:
+        """The relocations of a section from start up to end."""
+        at = self._offsets.get(shndx, [])
+        return self.elf.relocs.get(shndx, [])[bisect.bisect_left(at, start):bisect.bisect_left(at, end)]
+
+    def _jump_table(self, shndx: int, start: int) -> int:
+        """The bytes of the table of targets inside one function that starts
+        here: all of a switch's, not only the first ones. 0: none."""
+        func, at, step = None, start, 0
+        for off, typ, symidx, add in self._relocs(shndx, start, self.elf.sections[shndx]["size"]):
+            if off < at:
+                continue  # another relocation of the same entry (RISC-V: ADD32, SUB32)
+            if off > at and (step or off not in (at + 4, at + 8)):
+                break
+            sym = self.elf.symbols[symidx]
+            if not (0 < sym["shndx"] < len(self.elf.sections) and self.elf.sections[sym["shndx"]]["flags"] & 4):
+                break
+            a = self.addend(shndx, off, typ, add, symidx) - self._distance(typ, off - start)
+            to = self.where.name(sym["shndx"], sym["value"] + a)
+            if "@" not in to or func not in (None, to.split("@")[0]):
+                break
+            func = to.split("@")[0]
+            step = 8 if (self.elf.machine, typ) in ((62, 1), (183, 257), (21, 38), (243, 2)) else 4
+            at = off + step
+        return at - start if func else 0
+
+    def _distance(self, typ: int, off: int) -> int:
+        return off if (self.elf.machine, typ) in _PCREL_DATA else 0
+
+    def data(self, shndx: int, start: int, size: int, depth: int = 0, seen=None, loose: bool = False) -> str:
         """The bytes [start, start + size) of a section, with what the
-        relocations among them point to."""
-        seen = set() if seen is None else seen
+        relocations among them point to. loose (describe): a stretch that
+        need not be the start of an object, whose distances then have no
+        known target."""
+        seen = {} if seen is None else seen  # the stretches being described, the outermost first
         key = (shndx, start, size)
-        b = self.elf.section_bytes(shndx)[start:start + size]
-        if key in seen or depth > 4:
-            return b.hex()
-        seen.add(key)
+        b = bytearray(self.elf.section_bytes(shndx)[start:start + size])
+        relocs = self._relocs(shndx, start, start + size)
+        for off, typ, _, add in relocs:
+            if add is None and (self.elf.machine, typ) in _REL_WORD:  # the word is the addend, part of the target
+                b[off - start:off - start + 4] = bytes(len(b[off - start:off - start + 4]))
+        if key in seen:  # inside its own description: how many steps up
+            return f"^{len(seen) - list(seen).index(key)}"
+        if depth > 8:  # a chain too long to follow: the targets by name
+            names = [f"@{r[0] - start}={self.elf.symbols[r[2]]['name']}+{self.addend(shndx, *r[:2], r[3], r[2])}" for r in relocs]
+            return b.hex() + ("{" + ",".join(names) + "}" if names else "")
+        seen[key] = True
         parts = []
-        for off, typ, symidx, add in self.elf.relocs.get(shndx, []):
-            if start <= off < start + size:
-                a = self.addend(shndx, off, typ, add, symidx)
-                parts.append(f"@{off - start}=[{self.describe(symidx, a, typ, depth + 1, seen)}]")
-        seen.discard(key)
+        for off, typ, symidx, add in relocs:
+            a = self.addend(shndx, off, typ, add, symidx) - self._distance(typ, 0 if loose else off - start)
+            target = self.describe(symidx, a, depth + 1, seen, loose=loose)
+            parts.append(f"@{off - start}=[{target}]")
+        del seen[key]
         return b.hex() + ("{" + ",".join(parts) + "}" if parts else "")
 
-    def function_targets(self, shndx: int, value: int, size: int) -> list:
+    def function_targets(self, shndx: int, value: int, size: int, insns: Function) -> list:
         """What each relocation in a function points to, as
         OFFSET:TYPE:TARGET~NEAR. TARGET is the constant, table or object
         itself; NEAR what may be reached from it but need not be (the bytes
@@ -442,16 +496,21 @@ class Resolver:
         other data; another NEAR alone may be another order of functions
         or a constant changed elsewhere, for review (codegen_gate.py)."""
         out = []
-        for off, typ, symidx, add in self.elf.relocs.get(shndx, []):
-            if value <= off < value + size:
-                a = self.addend(shndx, off, typ, add, symidx)
-                near = []
-                desc = self.describe(symidx, a, typ, 0, set(), near)
-                sym = self.elf.symbols[symidx] if 0 < symidx < len(self.elf.symbols) else None
-                if sym and 0 < sym["shndx"] < len(self.elf.sections) and sym["type"] != 2 \
-                        and not (sym["bind"] != 0 and sym["type"] == 1):
-                    near.append(self.digest(sym["shndx"]))
-                out.append(f"{off - value}:{typ}:{desc}" + ("~" + "|".join(near) if near else ""))
+        ends = [i.addr + len(i.enc) for i in insns]
+        for off, typ, symidx, add in self._relocs(shndx, value, value + size):
+            a = self.addend(shndx, off, typ, add, symidx)
+            if (self.elf.machine, typ) in _PCREL_X86:
+                # from the end of the instruction, which an immediate can be
+                # after the field (shufps $i, .LC0(%rip))
+                a += ends[bisect.bisect_right(ends, off)] - off
+            near = []
+            desc = self.describe(symidx, a, 0, {}, near)
+            sym = self.elf.symbols[symidx] if 0 < symidx < len(self.elf.symbols) else None
+            if sym and 0 < sym["shndx"] < len(self.elf.sections) and sym["type"] != 2 \
+                    and not self.elf.sections[sym["shndx"]]["flags"] & 4 \
+                    and not (sym["bind"] != 0 and sym["type"] == 1):
+                near.append(self.digest(sym["shndx"]))
+            out.append(f"{off - value}:{typ}:{desc}" + ("~" + "|".join(near) if near else ""))
         pool = self.pool(shndx, value, size)
         if pool:
             out.append("pool:" + pool)
@@ -470,7 +529,7 @@ class Resolver:
             return ""
         raw = self.elf.section_bytes(shndx)
         b = bytearray(raw)
-        for off, _typ, _sym, _add in self.elf.relocs.get(shndx, []):
+        for off, _typ, _sym, _add in self._relocs(shndx, value, value + size):
             b[off:off + 4] = b"\xff\xff\xff\xfe"[:len(b[off:off + 4])]
         words = []
         for k, (at, m) in enumerate(maps):
@@ -492,12 +551,9 @@ class Resolver:
         if shndx not in self._digests:
             import hashlib
             sec = self.elf.sections[shndx]
-            if sec["flags"] & 4:  # SHF_EXECINSTR: code (Arm's literal pools), compared as code
-                self._digests[shndx] = "code"
-            else:
-                self._digests[shndx] = "?"  # a cycle
-                text = self.data(shndx, 0, sec["size"], 1)
-                self._digests[shndx] = hashlib.sha1(text.encode()).hexdigest()[:12]
+            self._digests[shndx] = "?"  # a cycle
+            text = self.data(shndx, 0, sec["size"], 1, loose=True)
+            self._digests[shndx] = hashlib.sha1(text.encode()).hexdigest()[:12]
         return self._digests[shndx]
 
     def objects(self) -> dict:
@@ -524,11 +580,8 @@ class Resolver:
 
     def functions(self) -> dict:
         """symbol -> what the relocations of the function point to."""
-        out = {}
-        for s in self.elf.symbols:
-            if s["type"] == 2 and s["name"] and 0 < s["shndx"] < len(self.elf.sections):
-                out[s["name"]] = self.function_targets(s["shndx"], s["value"], s["size"])
-        return out
+        return {name: self.function_targets(s["shndx"], s["value"], s["size"], self.funcs[name])
+                for name, s in self.elf.functions().items() if name in self.funcs}
 
 
 def keys(syms, rename=()) -> dict:
@@ -552,6 +605,38 @@ def keys(syms, rename=()) -> dict:
 _MACHO_NAMES = False  # set while reading a Mach-O object: C names have a leading _
 
 
+class CodeMap:
+    """Which instruction of which function an address in the code is, so that
+    a target in the code can be named: K, the function K itself, or K@7,
+    its instruction 7. The no-ops that pad a function do not count: its
+    padding does not change the names."""
+
+    def __init__(self, funcs: dict):
+        self.by_section = {}  # section -> [(start, end, name)]
+        self.funcs, self._kept = funcs, {}
+        for name, f in funcs.items():
+            end = max([f.start, *(i.addr + len(i.enc) for i in f)])
+            self.by_section.setdefault(f.section, []).append((f.start, end, name))
+        for v in self.by_section.values():
+            v.sort()
+
+    def name(self, section, addr: int) -> str:
+        """The name of an address, or '' if it is in no function."""
+        v = self.by_section.get(section, [])
+        k = bisect.bisect_right(v, (addr, float("inf"), "")) - 1
+        if k < 0 or addr > v[k][1]:
+            return ""
+        start, _, name = v[k]
+        if addr == start:
+            return _name(name)
+        if name not in self._kept:
+            f = self.funcs[name]
+            self._kept[name] = ([i.addr for i in f if not _INNER_PAD.match(_plain(i.text))], {i.addr for i in f})
+        kept, every = self._kept[name]
+        inside = "" if addr in every or addr == v[k][1] else f"+{addr - start}"  # in the middle of an instruction
+        return f"{_name(name)}@{bisect.bisect_left(kept, addr)}{inside}"
+
+
 # ---- disassembly ----
 
 def objdump_tool() -> str:
@@ -568,7 +653,7 @@ def objdump_tool() -> str:
 _HEADER = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 _INSN = re.compile(r"^\s*([0-9a-f]+):((?: [0-9a-f]{2,8})+) *\t(.*)$")
 _RELOC = re.compile(r"^\s*([0-9a-f]+):\s+(R_\S+|ARM64_RELOC_\S+|X86_64_RELOC_\S+|IMAGE_REL_\S+)\s*(.*)$")
-_TARGET = re.compile(r"(?:0x)?[0-9a-f]+ <([^>+]+)(\+0x[0-9a-f]+)?>")
+_TARGET = re.compile(r"\b0x([0-9a-f]+) <[^>]*>")
 _SKIP_HEADER = re.compile(r"^(ltmp\d+|\$[a-z].*|\.L.*|L.*)$")
 
 
@@ -583,12 +668,11 @@ class Insn:
 
 
 class Function(list):
-    """The [Insn] of a function, the address where it starts and the name
-    that llvm-objdump gives it."""
+    """The [Insn] of a function, the address where it starts and its section."""
 
-    def __init__(self, head: str, start: int):
+    def __init__(self, start: int, section: int):
         super().__init__()
-        self.head, self.start = head, start
+        self.start, self.section = start, section
 
 
 def _encoding(words: str) -> bytes:
@@ -609,8 +693,8 @@ def read_code(obj: Path, tool: str, elf=None, objdump_args=()) -> dict:
     if p.returncode != 0:
         raise Error(f"{tool} -d {obj}: {p.stderr.strip()}")
     symbols.prime(re.findall(r"<([^>+]+)", p.stdout) + re.findall(r"(?m)^\s*[0-9a-f]+:\s+[RI]\S+\s+([^\s+-]+)", p.stdout))
-    sizes = elf.function_sizes() if elf else {}
-    funcs, cur = {}, None
+    sizes = {k: s["size"] for k, s in elf.functions().items()} if elf else {}
+    funcs, cur, section = {}, None, 0
     for line in p.stdout.splitlines():
         m = _HEADER.match(line)
         if m:
@@ -619,7 +703,7 @@ def read_code(obj: Path, tool: str, elf=None, objdump_args=()) -> dict:
                 continue  # a label inside the function
             if name in funcs:
                 raise Error(f"{obj}: two functions {name}")
-            cur = funcs[name] = Function(name, int(m.group(1), 16))
+            cur = funcs[name] = Function(int(m.group(1), 16), section)
             continue
         if cur is None:
             continue
@@ -632,7 +716,7 @@ def read_code(obj: Path, tool: str, elf=None, objdump_args=()) -> dict:
         if m:
             cur.append(Insn(int(m.group(1), 16), _encoding(m.group(2)), m.group(3)))
         elif line.startswith("Disassembly of section"):
-            cur = None
+            cur, section = None, section + 1
         elif line.strip().startswith(".local "):  # WebAssembly: the function's variables
             cur.append(Insn(cur.start, b"", line.strip()))
         elif line.strip() and not line.strip().startswith("#"):  # WebAssembly's comments
@@ -674,6 +758,9 @@ def read_code(obj: Path, tool: str, elf=None, objdump_args=()) -> dict:
     if unknown and not ppc:
         raise Error(f"{obj}: llvm-objdump does not decode {unknown} instructions (give it the CPU, "
                     "e.g. --objdump-arg=--mcpu=cortex-m55)")
+    for k, v in funcs.items():
+        if k in sizes:
+            v.section = elf.functions()[k]["shndx"]  # as the relocations have it
     lost = set(sizes) - set(funcs) - set(_ALIAS)
     if lost:
         raise Error(f"{obj}: llvm-objdump shows no code of {', '.join(sorted(lost))}")
@@ -689,6 +776,7 @@ def normalised(funcs: dict, code_only: bool = False, elf=None, addrs: dict | Non
     symbol -> the bytes of each instruction that names no address, None for
     the others, whose bytes depend on where things lie."""
     big = elf is not None and elf.end == ">"
+    where = CodeMap(funcs)
     out = {}
     for name, insns in funcs.items():
         lines, at, enc = out.setdefault(name, []), [], []
@@ -696,9 +784,9 @@ def normalised(funcs: dict, code_only: bool = False, elf=None, addrs: dict | Non
             if i.text.startswith("<unknown>"):
                 lines.append("<unknown> " + i.enc.hex())  # PowerPC: data
             elif i.relocs:
-                lines.append(_with_reloc(_normalise(i.text, insns.head), i, big))
+                lines.append(_with_reloc(_plain(i.text), i, big))
             else:
-                lines.append(_normalise(i.text, insns.head))
+                lines.append(_normalise(i, insns, where))
             at.append(i.addr)
             enc.append(None if i.relocs or "<" in i.text or "[pc" in i.text else i.enc)
             for _, kind, sym in i.relocs:
@@ -770,17 +858,27 @@ def _plain(text: str) -> str:
     return re.sub(r"\s+", " ", re.split(r"//|\s#\s", text)[0].strip())
 
 
-def _normalise(text: str, func: str) -> str:
-    text = _plain(text)
+def _normalise(i: Insn, func: Function, where: CodeMap) -> str:
+    """The text of an instruction without relocations: an address that
+    llvm-objdump names, the target of a branch or of an address relative to
+    the instruction, as <SELF+OFFSET> inside the function, else by the
+    function and instruction there (CodeMap)."""
+    text = _plain(i.text)
 
     def sub(m):
-        name, off = m.group(1), m.group(2) or ""
-        if name == func:
-            return f"<SELF{off}>"
-        if name.startswith(".L"):  # a local label (RISC-V keeps them), numbered per file
-            return "<label>"
-        return f"<{_name(name)}>" + (off if off else "")
-    return _TARGET.sub(sub, text)
+        addr = int(m.group(1), 16)
+        end = func[-1].addr + len(func[-1].enc)
+        if func.start <= addr < end:
+            return "<SELF" + (f"+0x{addr - func.start:x}>" if addr > func.start else ">")
+        return f"<{where.name(func.section, addr) or hex(addr)}>"
+    text = _TARGET.sub(sub, text)
+    if "(%rip)" in text:  # x86: the target is in the comment
+        m = _TARGET.search(i.text)
+        text = re.sub(r"(-?0x[0-9a-f]+)?\(%rip\)", sub(m) + "(%rip)", text) if m else text
+    elif re.search(r"<(?!SELF)[^>]*>", _TARGET.sub("", i.text)):
+        # a name without an address (RISC-V's jalr after an auipc): the bytes instead
+        text = re.sub(r"<.*>", "", text) + f" [{i.enc.hex()}]"
+    return text
 
 
 # a no-op that a compiler or assembler puts inside a function to align what
@@ -917,12 +1015,9 @@ def _with_reloc(text: str, insn: Insn, big: bool = False) -> str:
         for k in range(size):
             if 0 <= at + k < len(enc):
                 enc[at + k] &= ~(mask >> 8 * (size - 1 - k if big else k)) & 0xFF
-    # no address, no symbolisation: that is the whole name (a C++ name holds
-    # < and >: passf4<0>) and the offset that _normalise puts after a symbol
-    # other than the function itself: AArch64's adrp names its page by the
-    # symbol it falls in, the function or the one before it, depending on
-    # where the function lies.
-    text = re.sub(r"<.*>(\+0x[0-9a-f]+)?", "", text)
+    # no address and no name (AArch64's adrp names its page by the symbol
+    # that it falls in, which depends on where the function lies)
+    text = re.sub(r"<.*>", "", text)
     return re.sub(r"0x[0-9a-f]+|(?<=#)-?\d+", "X", text) + f" [{enc.hex()}]"
 
 
@@ -1062,7 +1157,7 @@ class ObjInfo:
             self.targets, self.objects, self.resolver = None, None, None
             self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
             if self.format == "ELF":
-                r = self.resolver = Resolver(elf)
+                r = self.resolver = Resolver(elf, self.raw)
                 t = r.functions()
                 self.targets = {k: t.get(sym, []) for k, sym in self.sym.items()}
                 self.objects = r.objects()
@@ -1113,23 +1208,29 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
             ia = ObjInfo(oa[s], tool, code_only, rename, objdump_args)
             ib = ObjInfo(ob[s], tool, code_only, (), objdump_args)
             formats |= {ia.format, ib.format}
+            verdict, encodings = {}, {}  # function -> the same code, padded (the same but for padding), or other
+            for f in set(ia.code) & set(ib.code):
+                verdict[f] = "same" if ia.code[f] == ib.code[f] else \
+                    "padded" if unpadded(ia.code[f], ia.addrs[f]) == unpadded(ib.code[f], ib.addrs[f]) else "other"
+                encodings[f] = _encoded(ia, ib, f) if verdict[f] != "other" else ""
+                if encodings[f]:
+                    verdict[f] = "other"
+            # a target inside a function whose code differs has another number
+            # there: only its function counts (the function is reported itself)
+            unplaced = functools.partial(_unplaced, changed={f for f, v in verdict.items() if v == "other"})
             for f in sorted(set(ia.code) | set(ib.code)):
                 if f not in ia.code or f not in ib.code:
                     one_side("function", f, ia if f in ia.code else ib, None, level)
                     continue
                 ca, cb = ia.code[f], ib.code[f]
-                ta = ia.targets.get(f, []) if ia.targets is not None else []
-                tb = ib.targets.get(f, []) if ib.targets is not None else []
-                same = ca == cb
-                if not same and unpadded(ca, ia.addrs[f]) == unpadded(cb, ib.addrs[f]):
-                    # the same code but for the padding inside it
-                    same = True
+                ta = [unplaced(t) for t in ia.targets.get(f, [])] if ia.targets is not None else []
+                tb = [unplaced(t) for t in ib.targets.get(f, [])] if ib.targets is not None else []
+                same, encoded = verdict[f] != "other", encodings[f]
+                if verdict[f] == "padded":
                     counts["padding"] += 1
                     ta = unpadded_targets(ta, ca, ia.addrs[f])
                     tb = unpadded_targets(tb, cb, ib.addrs[f])
                     print(f"identical but for padding: {s}: {f}", file=out)
-                encoded = _encoded(ia, ib, f) if same else ""
-                same = same and not encoded
                 if same and ta == tb:
                     counts["identical"] += 1
                     continue
@@ -1169,9 +1270,9 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 for name in sorted(set(ia.objects) | set(ib.objects)):
                     if name not in ia.objects or name not in ib.objects:
                         one_side("data object", name, ia if name in ia.objects else ib, None, level)
-                    elif ia.objects[name] != ib.objects[name]:
+                    elif unplaced(ia.objects[name]) != unplaced(ib.objects[name]):
                         failures.append(f"{s}: data object {name}: differs: "
-                                        + _first_diff([ia.objects[name]], [ib.objects[name]]))
+                                        + _first_diff([unplaced(ia.objects[name])], [unplaced(ib.objects[name])]))
                         counts["objects"] += 1
         compared = sum(counts[k] for k in ("identical", "level2", "code", "near", "data"))
         if compared == 0:
@@ -1194,15 +1295,24 @@ SUMMARY = re.compile(r"functions: (\d+) identical, (\d+) accepted at level 2, (\
 _PIECE = re.compile(r"(\.cold(\.\d+)?|#\d+)$")
 
 
+def _unplaced(text: str, changed: set) -> str:
+    """A description (Resolver.describe) without the numbers of the
+    instructions that it names in the functions changed."""
+    return re.sub(r"\bcode\(((?:(?!\bcode\().)*?)@\d+(?:\+\d+)?\)",
+                  lambda m: f"code({m.group(1)}@)" if m.group(1) in changed else m.group(0), text)
+
+
 def _hard(t: list) -> list:
     """The relocation targets of a function without what is near them."""
     return [x.split("~", 1)[0] for x in t]
 
 
 def _targets(t: list, near: bool = False) -> set:
-    """What the relocations of a function point to, without their offsets
-    and types (other instructions take other relocation types), and
-    without what is near the targets unless near."""
+    """What the relocations of a function whose code differs point to,
+    without their offsets and types (other instructions take other
+    relocation types), without what is near the targets unless near, and
+    without the jump tables into that code, which are part of it."""
+    t = [x for x in t if not re.search(r"^\d+:\d+:\..*=\[code\(.*@\)\]", x)]
     return {x if x.startswith("pool:") else x.split(":", 2)[2] if near else x.split(":", 2)[2].split("~", 1)[0]
             for x in t}
 
@@ -1224,6 +1334,10 @@ def _print_diff(ca, cb, out):
 
 # ---- self-test ----
 
+JUMP_TABLE = ("extern int e(int);\nint f(int i, int x) {\n"
+              "  static const void *const t[] = {&&a, &&b, &&c, &&d, &&e, &&f, %s};\n  goto *t[i & 7];\n"
+              "a: return e(x + 1) * 3;\nb: return e(x + 5) - 1;\nc: return e(x ^ 9) + 7;\nd: return e(x * 3) ^ 1;\n"
+              "e: return e(x - 4) * 5;\nf: return e(x + 8) - 9;\ng: return e(x | 6) + 3;\nh: return e(x & 7) ^ 5;\n}\n")
 # name: (source A, source B, what a FAIL line must say, or None: identical)
 FIXTURES = {
     "same": ("static const double one = 1.0, two = 2.0;\n"
@@ -1258,6 +1372,17 @@ FIXTURES = {
     # the bits that the relocation fills
     "addend": ("extern int y[8];\nint *f(void) { return &y[3]; }\n",
                "extern int y[8];\nint *f(void) { return &y[4]; }\n", "fix: f: "),
+    # two functions trade places in a table of pointers, which the compiler
+    # addresses by their section: their order and code stay
+    "function-table": ("__attribute__((noinline)) static int p(void) { return 1; }\n"
+                       "__attribute__((noinline)) static int q(void) { return 2; }\n"
+                       "int r(void) { return p() + 2 * q(); }\nint (*const tab[2])(void) = {p, q};\n",
+                       "__attribute__((noinline)) static int p(void) { return 1; }\n"
+                       "__attribute__((noinline)) static int q(void) { return 2; }\n"
+                       "int r(void) { return p() + 2 * q(); }\nint (*const tab[2])(void) = {q, p};\n",
+                       "data object tab: differs"),
+    # the last two targets of a table of labels, as a switch has, trade places
+    "jump-table": (JUMP_TABLE % "&&g, &&h", JUMP_TABLE % "&&h, &&g", "fix: f: "),
     # a function that only A has
     "missing": ("int p(int x) { return x + 1; }\nint q(int x) { return x * 3; }\n",
                 "int p(int x) { return x + 1; }\n", "function q: only in A"),
@@ -1274,6 +1399,13 @@ VECTOR_ALIGN = ("typedef float v __attribute__((vector_size(32), aligned(16)));\
 # one instruction of x86 encoded in two ways, which llvm-objdump prints the same
 ENCODING = ("void f(void) { __asm__ volatile(\".byte 0x89, 0xc3\" ::: \"ebx\"); }\n",
             "void f(void) { __asm__ volatile(\".byte 0x8b, 0xd8\" ::: \"ebx\"); }\n", "the same text, other bytes")
+# another target of a branch inside a function (on RISC-V, each branch has a
+# relocation): the machine's macro, a branch, an instruction
+BRANCH = ("int f(int x) {\n  __asm__ volatile(\"%s 1f\\n%s\\n1: %s\\n2:\" : \"+r\"(x) :: \"cc\");\n  return x;\n}\n",
+          "int f(int x) {\n  __asm__ volatile(\"%s 2f\\n%s\\n1: %s\\n2:\" : \"+r\"(x) :: \"cc\");\n  return x;\n}\n")
+BRANCHES = {"__x86_64__": ("jz", "incl %0"), "__aarch64__": ("cbz %w0,", "add %w0, %w0, #1"),
+            "__arm__": ("beq", "adds %0, %0, #1"), "__powerpc64__": ("beq 0,", "addi %0, %0, 1"),
+            "__riscv": ("beqz %0,", "addi %0, %0, 1")}
 # two functions in the other order: their constants move within their
 # section, none changes: for review, not other data
 ORDER = ("double f(double x) { return x * 1.5; }\ndouble g(double x) { return x + 2.0; }\n",
@@ -1392,6 +1524,9 @@ def selftest(cc: str, objdump_args=()) -> int:
     cases["loop"] = LOOP + ("c", "c", ["-fno-tree-vectorize"])
     cases["order"] = ORDER + ("c", "c", [])
     cases["padding"] = PADDING + ("c", "c", ["-fno-tree-vectorize"])
+    for macro, (branch, insn) in BRANCHES.items():
+        if f"#define {macro} " in probe.stdout:
+            cases["branch"] = tuple(t % (branch, insn, insn) for t in BRANCH) + ("fix: f: ", "c", "c", [])
     if "__powerpc64__" in probe.stdout:
         cases["toc"] = TOC + ("c", "c", [])
     if "__aarch64__" in probe.stdout:
@@ -1414,7 +1549,7 @@ def selftest(cc: str, objdump_args=()) -> int:
             cases["other-array"] = OTHER_ARRAY + ("c", "c", [])
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
-            for k in ("constant", "table", "alignment", "callee", "aliased"):
+            for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table"):
                 del cases[k]
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
