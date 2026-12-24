@@ -43,10 +43,28 @@
                             NEON on 64-bit Arm and with WebAssembly)
      zero(), set1(s)        all lanes 0, all lanes s
      add, sub, mul(a, b)
-     madd(a, b, c)          a*b + c, rounded once where the target has FMA
-     nmadd(a, b, c)         c - a*b, likewise (but see PF_OPS_ARITHMETIC below)
-     load(p), loadu(p)      from an address aligned as aligned() says, from
-                            any address
+     madd(a, b, c)          a*b + c. How often the result is rounded depends on
+                            the backend:
+                            - once, if the backend calls an FMA instruction by
+                              its intrinsic (x86 with FMA, 64-bit Arm, 32-bit
+                              Arm with VFPv4, Helium, AltiVec);
+                            - twice, if there is no FMA instruction (x86
+                              without FMA, 32-bit Arm without VFPv4,
+                              WebAssembly);
+                            - as the engine chooses, with WebAssembly's relaxed
+                              SIMD;
+                            - as the compiler chooses, by its target and its
+                              mode of contraction (-ffp-contract), if the
+                              backend writes the expression a*b + c. The
+                              scalar and the RISC-V backends do.
+                            Some backends have no madd and nmadd (see
+                            PF_OPS_ARITHMETIC below). In these backends, the
+                            list describes VMADD and VMSUB.
+                            tests/test_fused_rounding.c tests the first case
+     nmadd(a, b, c)         c - a*b, rounded like madd
+     load(p), loadu(p)      from the lanes at p. p must be aligned
+                            - for load, as aligned() asks;
+                            - for loadu, as a scalar only
      aligned(p)             whether the transforms take a buffer at p
      swap_hl(a, b)          the lower half of b and the upper half of a
      interleave2(a, b, lo, hi)
@@ -58,7 +76,8 @@
    for float with four lanes, which the mixers (pf_mixer.cpp) use too
 
      div(a, b), sqrt(a)
-     storeu(p, v)           to any address
+     storeu(p, v)           to the lanes at p, which must be aligned as a scalar
+                            only
 
    with four lanes
 
@@ -84,7 +103,8 @@
      madd(a, b, c), msub(a, b, c), nmadd(a, b, c)
                             a*b + c, a*b - c, c - a*b, each rounded once
      load1(p), set1(s)      all lanes *p, loaded from memory; all lanes s
-     load(p), store(p, v)   both vectors at p, any address
+     load(p), store(p, v)   both vectors at p, which must be aligned as a scalar
+                            only
      load2(lo, hi), store2(lo, hi, v)
                             the vectors at two places
      lohi(a, b), hilo(a, b), swap(a)
