@@ -84,7 +84,8 @@ says nothing of what the code does, or comes from the assembler:
     function, if the object has one k. Where it has several, their order
     pairs them, and other code tells a wrong pair;
   - in a function whose code differs, where a branch or a jump table goes
-    to, and the order and number of the constants.
+    to, the order and number of the constants, and the order and number of the
+    calls of functions that the object does not define.
 Not seen, and nothing in pffft has it:
   - COFF: the function that stands in for a weak one that nobody defines, the
     size of a common symbol, and an int3 at the end of a function
@@ -133,8 +134,8 @@ order), and the data inside the function (Arm's literal pools, not a
 Thumb tbb/tbh table) as its words. The set has the functions of the object
 that the code calls, also those without a relocation. So a call to another
 function fails at level 2 too. Another number of calls of a function is for
-review there. Every difference is a FAIL line and
-makes the exit status 1; the summary line counts apart what a gate fails
+review there, and so is another order of the calls. Every difference is a FAIL
+line and makes the exit status 1; the summary line counts apart what a gate fails
 on (codegen_gate.py: other data, a global function or data object or an
 object on one side only, nothing compared) and what it leaves for review
 (other code, other data only near a function's own, a local function or
@@ -156,7 +157,6 @@ from __future__ import annotations
 
 import argparse
 import bisect
-import collections
 import contextlib
 import functools
 import os
@@ -1918,7 +1918,8 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 # other relocations, or once rather than twice: what the
                 # relocations point to is compared as a set
                 da, db = _targets(ta), _targets(tb)
-                ra, rb = _reached(ca), _reached(cb)
+                na, ra = _calls(ca, ia.addrs[f], ta)
+                nb, rb = _calls(cb, ib.addrs[f], tb)
                 # A local function comes and goes with the code (a helper that
                 # is inlined on one side). It is reported itself. The function
                 # that calls it is for review
@@ -1943,12 +1944,11 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                     continue
                 if moved or set(_near(ta)) != set(_near(tb)):
                     desc += "; other data near it"
-                # another number of calls of a function: one can stand for another
-                na, nb = ra + _related(ta), rb + _related(tb)
-                calls = [k for k in sorted(na.keys() | nb.keys()) if na[k] != nb[k]]
-                if calls and not helpers:
-                    desc += f"; calls of {calls[0]}: {na[calls[0]]} -> {nb[calls[0]]}"
-                if level >= 2 and not moved and not helpers and not calls and la == lb and sa["stack"] == sb["stack"]:
+                # another number or order of calls: one function can stand for another
+                if na != nb and not helpers:
+                    k = next((k for k in sorted({*na, *nb}) if na.count(k) != nb.count(k)), None)
+                    desc += f"; calls of {k}: {na.count(k)} -> {nb.count(k)}" if k else "; the same calls in another order"
+                if level >= 2 and not moved and not helpers and na == nb and la == lb and sa["stack"] == sb["stack"]:
                     counts["level2"] += 1
                     print("accepted at level 2: " + desc, file=out)
                 else:
@@ -2078,25 +2078,24 @@ def _targets(t: list) -> dict:
     return {_ALIGN.sub("", x): x for x in sorted(t)}
 
 
-def _reached(code: list) -> collections.Counter:
-    """How often the code of a function calls or points to each function of the
-    object without a relocation: the assembler resolves those in the same
-    section. The functions go by their keys. Without GCC's .cold parts, which
-    come and go with the code."""
-    names = []
-    for line in code:
-        m = None if line.startswith("  reloc ") else re.search(r"<(?!SELF)(.+)>", line)
+def _calls(code: list, addrs: list, t: list) -> tuple:
+    """(the functions of the object that a function calls or points to, in the
+    order of its code; the set of those that it reaches without a relocation,
+    which the assembler resolves in the same section). The functions go by
+    their keys. Targets inside a function do not count: branches of RISC-V, and
+    jumps from a .cold part back into its function. Nor do GCC's .cold parts,
+    which come and go with the code."""
+    found = []
+    for line, a in zip(code, addrs):
+        m = a is not None and re.search(r"<(?!SELF)(.+)>", line)
         if m:
-            names.append(re.sub(r"@\d+(\+\d+)?$", "", m.group(1)))
-    return collections.Counter(n for n in names if not n.startswith("0x") and ".cold" not in n)
-
-
-def _related(t: list) -> collections.Counter:
-    """How often the relocations of a function point to each function of the
-    object, as _reached() has it. Targets inside a function do not count:
-    branches of RISC-V, and jumps from a .cold part back into its function."""
-    names = [m.group(1) for m in (re.match(r"\d+:\w+:code\(([^@]*)\)$", x) for x in _hard(t)) if m]
-    return collections.Counter(n for n in names if ".cold" not in n)
+            found.append((a - addrs[0], re.sub(r"@\d+(\+\d+)?$", "", m.group(1)), True))
+    for x in _hard(t):
+        m = re.match(r"(\d+):\w+:code\(([^@]*)\)$", x)
+        if m:
+            found.append((int(m.group(1)), m.group(2), False))
+    found = [x for x in sorted(found) if not x[1].startswith("0x") and ".cold" not in x[1]]
+    return [k for _, k, _ in found], {k for _, k, direct in found if direct}
 
 
 def _first_diff(ta: list, tb: list) -> str:

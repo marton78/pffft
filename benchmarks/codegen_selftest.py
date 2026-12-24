@@ -215,6 +215,9 @@ OTHER_CALL = (_CALLS % "k", _CALLS % "l", "f: ")
 # differs also in a number: for review
 _CALLS_BOTH = _CALLS.replace("%s(x) + 8", "k(x) + (l(x + 1) ^ %s(x + %d))")
 OTHER_CALL_OF_TWO = (_CALLS_BOTH % ("k", 2), _CALLS_BOTH % ("l", 3), "calls of k: 2 -> 1")
+# two calls exchanged, and the code differs also in a number: for review
+_CALL_ORDER = _CALLS.replace("%s(x) + 8", "%s(x) + (%s(x + 1) ^ %d)")
+CALL_ORDER = (_CALL_ORDER % ("k", "l", 2), _CALL_ORDER % ("l", "k", 3), "the same calls in another order")
 # a local function that is inlined on one side: for review, no other data, where
 # the assembler resolves the call
 _HELPER = "%s static int k(int x) { return x * 3 + 1; }\nint f(int x) { return k(x) ^ 8; }\n"
@@ -383,7 +386,7 @@ EIGHT_OF_C = {"passf8_ps": "passf8<0>/8", "pffft_eight_cplx_finalize": "cplx_fin
 
 
 # the cases compared at level 2
-AT_LEVEL_2 = ("literal-pool", "loop", "lanes-call", "other-call", "other-call-of-two", "helper")
+AT_LEVEL_2 = ("literal-pool", "loop", "lanes-call", "other-call", "other-call-of-two", "call-order", "helper")
 
 
 def selftest(cc: str, objdump_args=()) -> int:
@@ -409,6 +412,7 @@ def selftest(cc: str, objdump_args=()) -> int:
         cases["lanes-call"] = LANES_CALL + ("cpp", "cpp", [])
     cases["other-call"] = OTHER_CALL + ("c", "c", [])
     cases["other-call-of-two"] = OTHER_CALL_OF_TWO + ("c", "c", [])
+    cases["call-order"] = CALL_ORDER + ("c", "c", [])
     if any(f"#define {m} " in probe.stdout for m in ("__x86_64__", "__aarch64__")):
         cases["helper"] = HELPER + ("c", "c", [])
     if any(f"#define {m} " in probe.stdout for m in ("__x86_64__", "__aarch64__", "__powerpc64__")):
@@ -473,7 +477,7 @@ def selftest(cc: str, objdump_args=()) -> int:
             print(f"{fmt}: code only; the fixtures of data and names do not apply")
             for k in ("constant", "table", "alignment", "callee", "callee-align", "aliased", "function-table",
                       "jump-table", "lanes", "lanes-mixed", "lanes-lost", "lanes-call", "other-call",
-                      "other-call-of-two", "helper", *PLACES, "statics", "unrelated", "unrelated-gone",
+                      "other-call-of-two", "call-order", "helper", *PLACES, "statics", "unrelated", "unrelated-gone",
                       "string-table", "string-global", "shared", "shared-half", "insert", "wide", "wide-last",
                       "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
                 cases.pop(k, None)
@@ -521,7 +525,7 @@ def selftest(cc: str, objdump_args=()) -> int:
             if name in ("lanes-call", "other-call"):  # a failure for a gate
                 n = SUMMARY.search(text)
                 ok = ok and int(n.group(5)) == 1 and int(n.group(6)) == 0
-            if name == "other-call-of-two":  # for review
+            if name in ("other-call-of-two", "call-order"):  # for review
                 n = SUMMARY.search(text)
                 ok = ok and [int(n.group(k)) for k in (2, 3, 5)] == [0, 1, 0]
             if name == "helper":  # for review

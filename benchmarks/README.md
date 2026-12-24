@@ -324,22 +324,22 @@ review), tables of pointers by what the pointers point to, Arm's literal pools
 inside a function by their words. Where the code differs, the data is compared
 as the set of what the relocations point to. This set includes the functions
 of the object that the code calls, also without a relocation. So a call to
-another function fails at level 2 too. Another number of calls of a function
-is for review. What is only near the data a function loads (a digest of its
-section) is compared apart, as another order of the functions moves it. A
-loop's length is counted on the whole function, from the target of a backward
-branch to the branch (from the relocation where it gives the target, as on
-RISC-V). An instruction that llvm-objdump does not decode is an error
-(Cortex-M55's FP64 needs `--objdump-arg=--mcpu=cortex-m55`), but on PowerPC,
-whose traceback and jump tables inside the code read as such. The names are
-compared as well: each function and data object, and each second name of a
-function, with its binding, its visibility and the flags of its section. The
-comparison reads ELF, COFF (clang-cl) and WebAssembly; Mach-O needs
-`--code-only`, which sees no change of a table, a constant or an alignment.
-What the comparison leaves out on purpose (where things are placed, no-ops,
-unwinding tables, ...) is listed at the top of `codegen.py`. The self-test
-compiles pairs of small sources. The comparison must report each pair for the
-pair's own reason, or as the same.
+another function fails at level 2 too. Another number of calls of a function,
+or another order of the calls, is for review. What is only near the data a
+function loads (a digest of its section) is compared apart, as another order of
+the functions moves it. A loop's length is counted on the whole function, from
+the target of a backward branch to the branch (from the relocation where it
+gives the target, as on RISC-V). An instruction that llvm-objdump does not
+decode is an error (Cortex-M55's FP64 needs `--objdump-arg=--mcpu=cortex-m55`),
+but on PowerPC, whose traceback and jump tables inside the code read as such.
+The names are compared as well: each function and data object, and each second
+name of a function, with its binding, its visibility and the flags of its
+section. The comparison reads ELF, COFF (clang-cl) and WebAssembly; Mach-O
+needs `--code-only`, which sees no change of a table, a constant or an
+alignment. What the comparison leaves out on purpose (where things are placed,
+no-ops, unwinding tables, ...) is listed at the top of `codegen.py`. The
+self-test compiles pairs of small sources. The comparison must report each pair
+for the pair's own reason, or as the same.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
 and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3
