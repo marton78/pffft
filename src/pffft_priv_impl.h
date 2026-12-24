@@ -3298,6 +3298,14 @@ void Fft<L>::transform_body_1(const Setup *setup, const Scalar *input, Scalar *o
   int ib;
   buff[0] = output; buff[1] = scratch;
 
+  /* length 1: no pass writes the output. Marked unlikely, or GCC compiles
+     this function a second time into transform_on_stack */
+  if (__builtin_expect(setup->ifac[1] == 0, 0)) {
+    Scalar re = input[0], im = input[1];
+    output[0] = re; output[1] = im;
+    return;
+  }
+
   if (setup->transform == PFFFT_COMPLEX) ordered = 0; /* it is always ordered. */
   ib = (nf_odd ^ ordered ? 1 : 0);
 
