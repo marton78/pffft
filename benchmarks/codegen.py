@@ -53,7 +53,8 @@ Two things are compared, each on its own:
 Apart from both: the names of all functions and data objects, a second name
 of a function (an alias) too, each with its binding, its visibility and the
 flags of its section (write, execute, ...; in WebAssembly, a function's
-type), and the functions that run before main (.init_array).
+type; on AArch64 and RISC-V, whether it keeps other registers than usual for
+its caller), and the functions that run before main (.init_array).
 
 ELF, COFF for x86-64 (clang-cl) and WebAssembly are compared this way. Mach-O
 fails unless --code-only is given; then each relocation's target goes into
@@ -197,6 +198,11 @@ class Elf:
                     self.symbols.append(dict(name=self.cstr(names["off"] + nm), value=value, size=size,
                                              type=info & 15, bind=info >> 4, shndx=shndx,
                                              visibility=other & 3))
+                    if other & 0x80 and self.machine in (183, 243):
+                        # .variant_pcs of AArch64, .variant_cc of RISC-V: the
+                        # function keeps other registers for its caller. The
+                        # bits of other machines follow from the code
+                        self.symbols[-1]["more"] = "variant call"
         for idx, s in enumerate(self.sections):
             if s["type"] in (4, 9):  # SHT_RELA, SHT_REL
                 rela = s["type"] == 4
@@ -707,7 +713,8 @@ class Resolver:
         named = sym["type"] in (1, 2) and sym["name"]  # object, function
         name = _name(sym["name"]) if sym["shndx"] == 0 or sym["name"] in _KEY else sym["name"]
         if sym["shndx"] == 0:  # undefined: an external symbol
-            return ("weak " if sym["bind"] == 2 else "") + f"{name}+{add}"
+            return ("weak " if sym["bind"] == 2 else "") \
+                + (f"{sym['more']} " if sym.get("more") == "variant call" else "") + f"{name}+{add}"
         if not (0 < shndx < len(e.sections)):
             return f"{name or '?'}+{add}"
         sec = e.sections[shndx]
@@ -1319,7 +1326,7 @@ def symbol_facts(elf: Elf, rename=()) -> dict:
                 facts += f" {s['size']} bytes"
         else:  # a number (SHN_ABS), or zeros that the linker makes room for (SHN_COMMON)
             facts += f" section {s['shndx']:#x} value {s['value']} size {s['size']}"
-        facts += f" {s['more']}" if "more" in s else ""  # WebAssembly
+        facts += f" {s['more']}" if "more" in s else ""  # a variant call, WebAssembly's type
         out[key] = (facts, _name(s["name"]) if s["type"] in (2, 10) else "")
     return out
 
@@ -2013,6 +2020,11 @@ _PLACES = "%s int t%s, %s%s, %s%s;\nint f(void) { return t * 3 + %s; }\n"
 PLACES = {name: (_PLACES % (tls, one, "u", two, "v", two, "u"), _PLACES % (tls, one, "v", two, "u", two, "v"), "f: ")
           for name, tls, one, two in (("places", "", "", ""), ("places-data", "", " = 1", " = 2"),
                                       ("places-tls", "__thread", " = 1", " = 2"))}
+# a function that keeps other registers than usual for its caller, against one
+# that does not: c is called, d is defined, both with the same code
+_VARIANT = ("void c(void);\nvoid d(void) { __asm__ volatile(\"nop\"); }\nvoid f(void) { c(); c(); }\n"
+            "__asm__(\"%s %s\");\n")
+VARIANTS = {"__aarch64__": ".variant_pcs", "__riscv": ".variant_cc"}
 # one more static function, with a table, a switch and strings of its own. The
 # others stay what they were, though it moves their constants, gives the
 # compiler's constants other numbers and raises the alignment of a section.
@@ -2213,6 +2225,11 @@ def selftest(cc: str, objdump_args=()) -> int:
     for macro, (branch, insn) in BRANCHES.items():
         if f"#define {macro} " in probe.stdout:
             cases["branch"] = tuple(t % (branch, insn, insn) for t in BRANCH) + ("fix: f: ", "c", "c", [])
+    for macro, directive in VARIANTS.items():
+        if f"#define {macro} " in probe.stdout:
+            for name, sym, want in (("variant-call", "c", "f: same code, other data"),
+                                    ("variant-function", "d", "name d: ")):
+                cases[name] = (_VARIANT % ("", ""), _VARIANT % (directive, sym), want, "c", "c", [])
     if "__powerpc64__" in probe.stdout:
         cases["toc"] = TOC + ("c", "c", [])
     if "__aarch64__" in probe.stdout:
@@ -2228,8 +2245,9 @@ def selftest(cc: str, objdump_args=()) -> int:
         subprocess.run([*cc.split(), "-x", "c", "-c", *pic, "probe.c", "-o", "probe.o"], cwd=t, check=True)
         fmt = object_format((t / "probe.o").read_bytes())
         code_only = fmt not in COMPARED
-        if fmt != "ELF":
-            del cases["relative-table"]  # assembly for ELF
+        if fmt != "ELF":  # assembly for ELF
+            for name in ("relative-table", "variant-call", "variant-function"):
+                cases.pop(name, None)
         if fmt == "COFF":  # a weak function is on one side: its code has another name, .weak.k.default
             del cases["weak"], cases["weak-call"]
         if fmt == "WebAssembly":
