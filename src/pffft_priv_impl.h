@@ -612,13 +612,13 @@ struct Fft {
 #ifndef PF_LANES_FIELD
     int     N;      /* in the head if it has lanes (PF_SETUP_N) */
 #endif
-    int     Ncvec;  /* nb of complex simd vectors (N/4 if PFFFT_COMPLEX, N/8 if PFFFT_REAL) */
-    /* hold the decomposition into small integers of N */
-    int ifac[IFAC_MAX_SIZE]; /* N, number of factors, factors (admitted values: 2, 3, 4, 5, 6 or 8) */
+    /* The array of a transform has S scalars: S = N for a real transform, S = 2*N for a complex one. */
+    int     Ncvec;  /* the number of complex vectors in the array, S/(2*lanes) */
+    int ifac[IFAC_MAX_SIZE]; /* N/lanes, the number of its factors, and the factors (2, 3, 4, 5, 6 or 8) */
     pffft_transform_t transform;
-    Vec *data;     /* allocated room for twiddle coefs */
-    Scalar *e;       /* points into 'data', N/4*3 elements */
-    Scalar *twiddle; /* points into 'data', N/4 elements */
+    Vec *data;       /* the memory for all twiddles, S scalars (2*Ncvec vectors); 'e' and 'twiddle' point into it */
+    Scalar *e;       /* the first S - S/lanes scalars: the twiddles between the lanes (none with one lane) */
+    Scalar *twiddle; /* the last S/lanes scalars: the twiddles of the passes */
     int split;      /* split levels (split_levels()); if not 0, cfft_split_ps /
                        rfft?_split_ps instead of the drivers of the pass plan
                        (cfftf1_plan_ps / rfft?1_plan_ps) */
@@ -2551,16 +2551,20 @@ void Fft<L>::real_finalize_4x4(const Vec *in0, const Vec *in1, const Vec *in, co
    real_finalize_reorder), from cr and ci, the first and the last input
    vector, with s = 1/sqrt(2), in the caller's xr0 .. xi3:
 
-    [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
+                       [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
 
-    [Xr(1)]  ] [1   1   1   1   0   0   0   0]
-    [Xr(N/4) ] [0   0   0   0   1   s   0  -s]
-    [Xr(N/2) ] [1   0  -1   0   0   0   0   0]
-    [Xr(3N/4)] [0   0   0   0   1  -s   0   s]
-    [Xi(1)   ] [1  -1   1  -1   0   0   0   0]
-    [Xi(N/4) ] [0   0   0   0   0  -s  -1  -s]
-    [Xi(N/2) ] [0  -1   0   1   0   0   0   0]
-    [Xi(3N/4)] [0   0   0   0   0  -s   1  -s]
+    [xr0 = X(0)      ] [1   1   1   1   0   0   0   0]
+    [xr1 = Re X(N/8) ] [0   0   0   0   1   s   0  -s]
+    [xr2 = Re X(N/4) ] [1   0  -1   0   0   0   0   0]
+    [xr3 = Re X(3N/8)] [0   0   0   0   1  -s   0   s]
+    [xi0 = X(N/2)    ] [1  -1   1  -1   0   0   0   0]
+    [xi1 = Im X(N/8) ] [0   0   0   0   0  -s  -1  -s]
+    [xi2 = Im X(N/4) ] [0  -1   0   1   0   0   0   0]
+    [xi3 = Im X(3N/8)] [0   0   0   0   0  -s   1  -s]
+
+   X(k) is coefficient k of the real transform of length N. X(0) and the
+   Nyquist coefficient X(N/2) are real, so they share one complex element: xi0
+   holds X(N/2), not an imaginary part.
 
    SET(j, x) puts x into lane 0 of output vector j: through memory in
    real_finalize (REAL_FINALIZE_SET_MEM, which writes the caller's
@@ -2661,9 +2665,11 @@ void Fft<L>::real_preprocess_4x4(const Vec *in, const Vec *e, Vec *out, int firs
    block 0, src, before it is preprocessed, for q = 0..3.
    REAL_PREPROCESS_EDGE: from those, with s = sqrt(2), the 4 lanes of the
    first output vector (cr0..cr3) and of the last (ci0..ci3), uout[0] and
-   uout[2*Ncvec-1]:
+   uout[2*Ncvec-1]. The columns are the values that REAL_FINALIZE_EDGE writes:
+   Xr0 = X(0), Xi0 = X(N/2), and Xrq and Xiq are the real and the imaginary part
+   of X(q*N/8) for q = 1..3.
 
-    [Xr0 Xr1 Xr2 Xr3 Xi0 Xi1 Xi2 Xi3]
+          [Xr0 Xr1 Xr2 Xr3 Xi0 Xi1 Xi2 Xi3]
 
     [cr0] [1   0   2   0   1   0   0   0]
     [cr1] [1   0   0   0  -1   0  -2   0]
@@ -3686,13 +3692,16 @@ int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar sc
     if (s->transform != PFFFT_REAL) return -1;
     assert(VALIGNED(in) && VALIGNED(out));
     /*
-      unordered forward REAL layout: even-indexed vectors hold the real
-      parts of 4 coefficients each, odd-indexed vectors their imaginary
-      parts -- except the very first odd lane, which packs the real
-      Nyquist coefficient F(N/2) next to F(0) in vector 0 (same packing
-      that pffft_zconvolve_accumulate() treats component-wise).
-      Zero-phase form: keep/scale the real vectors, zero the imag
-      vectors, keep/scale the Nyquist lane.
+      The unordered result of a forward real transform: the vectors with
+      even indices hold the real parts of 4 coefficients each, and those with
+      odd indices the imaginary parts. The first complex element is the
+      exception. F(0) and the Nyquist coefficient F(N/2) are real and share
+      this element:
+      - lane 0 of vector 0 holds F(0);
+      - lane 0 of vector 1 holds F(N/2).
+      pffft_zconvolve_accumulate() multiplies these two separately, too.
+      The zero-phase form has the real vectors and F(N/2), scaled, and zeros
+      in place of the imaginary parts.
 
       The conversion applies a 1/N factor (times 'scaling'): with
       scaling == 1, transform(x, FORWARD) -> zconvolve_zp() ->
