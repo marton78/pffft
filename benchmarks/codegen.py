@@ -62,8 +62,8 @@ a table or a lost alignment is not seen.
 
 What is left out, on purpose, because it follows the order of the functions,
 says nothing of what the code does, or comes from the assembler:
-  - where a function or a data object is placed, the alignment of functions
-    and of their sections, and the order of the variables in .bss;
+  - where a function or a constant is placed, the alignment of functions and
+    of their sections, and the order of the static variables;
   - the no-ops between and inside functions, how each is encoded, and
     whether a branch goes to a no-op or to the instruction after it;
   - the bytes between two data objects; the zeros at the end of a data
@@ -80,7 +80,11 @@ says nothing of what the code does, or comes from the assembler:
 Seen, but only as other data near a function's own, for review:
   - the alignment that one table of several in a section has lost, as long
     as the section keeps its own;
-  - more alignment of a section.
+  - the order of the global variables, where a function does not name each
+    (GCC reaches several from one address);
+  - more alignment of a section;
+  - a table without a name that GCC for Arm, AArch64 or RISC-V reaches by its
+    distance from another constant: no relocation leads to it.
 These can fail though the function is as good as before:
   - where the size of a load is not known (32-bit Arm, RISC-V, WebAssembly, an
     address in a register) and a compiler shares one constant between two
@@ -936,12 +940,18 @@ class Resolver:
         return ",".join(sorted(words))
 
     def digest(self, shndx: int) -> str:
-        """A digest of a section's bytes and of what its relocations point to."""
+        """A digest of a section's bytes and of what its relocations point to.
+        In a writable section, the places of the global variables too: GCC
+        reaches one by its distance from another, and two that trade places
+        can hold the same bytes."""
         if shndx not in self._digests:
             import hashlib
             sec = self.elf.sections[shndx]
             self._digests[shndx] = "?"  # a cycle
             text = self.data(shndx, 0, sec["size"], 1, loose=True)
+            if sec["flags"] & 1:
+                text += "".join(sorted(f"|{s['value']}:{_name(s['name'])}" for s in self.elf.symbols
+                                       if s["shndx"] == shndx and s["bind"] != 0 and s["type"] in (1, 6)))
             self._digests[shndx] = hashlib.sha1(text.encode()).hexdigest()[:12]
         return self._digests[shndx]
 
@@ -1997,6 +2007,12 @@ _HALF = ("typedef double v __attribute__((vector_size(16)));\ntypedef double w _
          "void f(v *x) { *x = *x * (v){3, 4}; }\n%s")
 SHARED_HALF = (_HALF % "", _HALF % "__attribute__((noinline, used)) static void more(w *x) { *x = *x * (w){1, 2, 3, 4}; }\n",
                None)
+# a function takes another global variable, which GCC reaches by the same
+# distance from the first one: for review
+_PLACES = "%s int t%s, %s%s, %s%s;\nint f(void) { return t * 3 + %s; }\n"
+PLACES = {name: (_PLACES % (tls, one, "u", two, "v", two, "u"), _PLACES % (tls, one, "v", two, "u", two, "v"), "f: ")
+          for name, tls, one, two in (("places", "", "", ""), ("places-data", "", " = 1", " = 2"),
+                                      ("places-tls", "__thread", " = 1", " = 2"))}
 # one more static function, with a table, a switch and strings of its own. The
 # others stay what they were, though it moves their constants, gives the
 # compiler's constants other numbers and raises the alignment of a section.
@@ -2173,6 +2189,8 @@ def selftest(cc: str, objdump_args=()) -> int:
         cases["shared-half"] = SHARED_HALF + ("c", "c", ["-mavx"])
     if any(f"#define {m} " in probe.stdout for m in ("__x86_64__", "__aarch64__", "__powerpc64__")):
         cases["shared"] = SHARED + ("c", "c", [])
+    for name, case in PLACES.items():
+        cases[name] = case + ("c", "c", ["-fno-common"])
     cases["unrelated"] = UNRELATED + ("c", "c", [])
     cases["unrelated-gone"] = UNRELATED_GONE + ("c", "c", [])
     cases["string-table"] = STRING_TABLE + ("c", "c", [])
@@ -2222,7 +2240,7 @@ def selftest(cc: str, objdump_args=()) -> int:
         if code_only:
             print(f"{fmt}: code only; the fixtures of data and names do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table",
-                      "unrelated", "unrelated-gone", "string-table", "string-global", "shared", "shared-half", "wide",
+                      *PLACES, "unrelated", "unrelated-gone", "string-table", "string-global", "shared", "shared-half", "wide",
                       "wide-last", "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
                 cases.pop(k, None)
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
