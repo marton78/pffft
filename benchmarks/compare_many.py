@@ -39,8 +39,9 @@ iOS.
 --workload unordered times pffft_transform() instead, the spectrum in
 pffft's internal order, as pffft-un@LABEL; --workload convolve one block of
 a fast convolution, as pffft-cv@LABEL: pffft_transform() forward,
-pffft_zconvolve() with a filter's spectrum and pffft_transform() backward (revisions without pffft_zconvolve() have no row). The default is
-ordered (pffft@LABEL). Not with --in-place, --no-work, --pads or --orders.
+pffft_zconvolve() with a filter's spectrum and pffft_transform() backward
+(revisions without pffft_zconvolve() have no row). The default is ordered
+(pffft@LABEL). Not with --in-place, --no-work, --pads or --orders.
 
 --cmake LABEL="ARGS" builds the library of LABEL with these CMake arguments
 added, e.g. --cmake out="-DPFFFT_DISABLE_PREFETCH=ON"; --cmake "*=ARGS" adds
@@ -585,9 +586,9 @@ def copy_kernels(entry, copy) -> dict:
     """{kernel: address} of the kernels (KERNELS, by layout.kernel_base())
     of copy in a layout entry of format 2, in the order of the addresses; a
     kernel by its base, as it is called now (symbols.current_name(): a pass
-    of C and the template instance since are one kernel), or by its name where the copy has its base twice
-    (GCC's clones: .constprop.0 and .1). Not GCC's .cold parts: they lie
-    away from the kernel."""
+    of C and the template instance since are one kernel), or by its name
+    where the copy has its base twice (GCC's clones: .constprop.0 and .1).
+    Not GCC's .cold parts: they lie away from the kernel."""
     fns = [f for f in entry.get("functions", []) if f[3] == copy and is_kernel(f)]
     count = {}
     for f in fns:

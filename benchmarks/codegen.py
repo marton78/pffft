@@ -67,8 +67,10 @@ says nothing of what the code does, or comes from the assembler:
     of their sections, and the order of the static variables;
   - the no-ops between and inside functions, how each is encoded, and
     whether a branch goes to a no-op or to the instruction after it;
-  - the bytes between two data objects; the zeros at the end of a data
-    object in COFF, which has no sizes of symbols;
+  - the bytes between two data objects or two strings; the zeros at the end of
+    a data object in COFF, which has no sizes of symbols;
+  - for a constant whose load has a known size, the section that holds it,
+    unless it is writable, and for a scalar (8 bytes at most) the alignment;
   - what no symbol and no relocation leads to: .comment, .note.*, unwinding
     tables (.eh_frame, .ARM.exidx, .pdata, .xdata), attributes of the target
     (.ARM.attributes, .riscv.attributes, WebAssembly's target_features),
@@ -78,6 +80,14 @@ says nothing of what the code does, or comes from the assembler:
     pairs them, and other code tells a wrong pair;
   - in a function whose code differs, where a branch or a jump table goes
     to, and the order and number of the constants.
+Not seen, and nothing in pffft has it:
+  - COFF: the function that stands in for a weak one that nobody defines, the
+    size of a common symbol, and an int3 at the end of a function
+    (__debugbreak), which reads as padding;
+  - WebAssembly: another import_name of an undefined function;
+  - ELF: the visibility of a symbol that the object does not define;
+  - PowerPC: a missing nop after a bl, which counts as padding. The linker
+    puts the instruction there that restores the TOC.
 Seen, but only as other data near a function's own, for review:
   - the alignment that one table of several in a section has lost, as long
     as the section keeps its own;
@@ -246,9 +256,14 @@ class Elf:
         """name -> symbol of the data objects defined here. Not the constants
         that the compiler numbers (.L.str.7): one more in the source gives
         them other numbers, and what points to them compares their bytes."""
-        return {s["name"]: s for s in self.symbols
-                if s["type"] in (1, 6) and s["name"] and not s["name"].startswith(".L")
-                and 0 < s["shndx"] < len(self.sections) and s["size"]}
+        out = {}
+        for s in self.symbols:
+            if s["type"] in (1, 6) and s["name"] and not s["name"].startswith(".L") \
+                    and 0 < s["shndx"] < len(self.sections) and s["size"]:
+                if s["name"] in out:
+                    raise Error(f"two data objects {s['name']}")
+                out[s["name"]] = s
+        return out
 
     def section_bytes(self, idx: int) -> bytes:
         s = self.sections[idx]
@@ -1633,7 +1648,10 @@ class ObjInfo:
             self.raw = read_code(path, tool, elf, objdump_args)
             _KEY = {_ALIAS.get(sym, sym): key for key, sym in keys(self.raw).items()}
             if elf:
-                _KEY.update({sym: key for key, sym in object_keys(elf).items()})
+                try:
+                    _KEY.update({sym: key for key, sym in object_keys(elf).items()})
+                except Error as e:
+                    raise Error(f"{path}: {e}")
             code = normalised(self.raw, elf is None, elf, addrs, encs)
             self.sym = keys(code)  # key -> symbol, renamed (_RENAME)
             self.code = {k: code[sym] for k, sym in self.sym.items()}

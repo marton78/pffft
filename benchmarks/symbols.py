@@ -12,12 +12,13 @@ compiled as C or as C++ and whether the compiler cloned it.
     current_name("radf4_ps")                                  radf4<0>
 
 A C++ name is demangled (llvm-cxxfilt, or GNU's c++filt; llvm-undname for
-those of clang-cl), once per process for all names asked, then its
-parameters, return type and the namespaces and classes around it are dropped; a template's arguments stay, as they tell
-its instances apart. The suffixes of compiler clones go: GCC's .isra.N,
-.constprop.N, .part.N, .lto_priv.N, .localalias, and Clang's .llvm.N and
-.specialized.N. A part that GCC moved out of a function keeps its .cold:
-it is code of its own, elsewhere.
+those of clang-cl), once per process for all names asked. Then its
+parameters, its return type and the namespaces and classes around it are
+dropped. A template's arguments stay, as they tell its instances apart. The
+suffixes of compiler clones go: GCC's .isra.N, .constprop.N, .part.N,
+.lto_priv.N, .localalias, and Clang's .llvm.N and .specialized.N. A part
+that GCC moved out of a function keeps its .cold: it is code of its own,
+elsewhere.
 
 current_name() is the name that a function of an older revision has since
 .github/codegen-renames (a kernel that became a template instance), so that
