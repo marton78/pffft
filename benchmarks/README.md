@@ -300,23 +300,38 @@ instance has another name: `.github/codegen-renames` maps its old name to
 the instance's (`^passf4_ps$=passf4<0>`), and the report renames the older
 side of each pair with it, the functions and the targets of their calls
 and relocations, so that the instance is compared with the kernel it
-replaced and its callers stay the same. A function with two names (GCC's
-identical code folding makes one of `passf4_ps` and `passf4_ln_ps` where
-whole-line stores do not apply) goes by the one that comes first renamed,
-whichever llvm-objdump shows. It compares the code (llvm-objdump,
-addresses taken out) and, apart from it, what every relocation resolves to:
-constants by all their bytes and the alignment of their section (less than
-the constant may need fails, any other change is for review), tables of
-pointers by what the pointers point to, Arm's literal pools inside a
-function by their words; where the code differs, the data is compared as
-the set of what the relocations point to; what is only near the data a
-function loads (a digest of its section) is compared
-apart, as another order of the functions moves it. A loop's length is counted on
-the whole function, from the target of a backward branch to the branch
-(from the relocation where it gives the target, as on RISC-V). An
-instruction that llvm-objdump does not decode is an error (Cortex-M55's
-FP64 needs `--objdump-arg=--mcpu=cortex-m55`), but on PowerPC, whose
-traceback and jump tables inside the code read as such. The names are
+replaced and its callers stay the same.
+
+An x86-64 object can hold a function for four and for eight lanes. The name of
+the one for eight lanes ends in `/8` (`passf8<0>/8`), so the two never pair
+with each other. The report fails if an object has functions for eight lanes
+on one side only. Older revisions compiled a second file for eight lanes
+(`pffft_eight.cpp`). The tools read its object as part of the first one
+(`pffft`) and give its functions the same names. Two older files against one
+new file show some differences that are no change of the kernels: the
+functions through which the first file called the second are local now
+(`EightApi`) or gone, their callers call other functions, and most functions
+have other data near their own. All rules for these names are in `symbols.py`.
+The renames see a name without its `/8`.
+
+A function with two names (GCC's identical code folding makes one of
+`passf4_ps` and `passf4_ln_ps` where whole-line stores do not apply) goes by
+the one that comes first renamed, whichever llvm-objdump shows. It compares
+the code (llvm-objdump, addresses taken out) and, apart from it, what every
+relocation resolves to: constants by all their bytes and the alignment of
+their section (less than the constant may need fails, any other change is for
+review), tables of pointers by what the pointers point to, Arm's literal pools
+inside a function by their words. Where the code differs, the data is compared
+as the set of what the relocations point to. This set includes the functions
+of the object that the code calls, also without a relocation. So a call to
+another function fails at level 2 too. Another number of calls of a function
+is for review. What is only near the data a function loads (a digest of its
+section) is compared apart, as another order of the functions moves it. A
+loop's length is counted on the whole function, from the target of a backward
+branch to the branch (from the relocation where it gives the target, as on
+RISC-V). An instruction that llvm-objdump does not decode is an error
+(Cortex-M55's FP64 needs `--objdump-arg=--mcpu=cortex-m55`), but on PowerPC,
+whose traceback and jump tables inside the code read as such. The names are
 compared as well: each function and data object, and each second name of a
 function, with its binding, its visibility and the flags of its section. The
 comparison reads ELF, COFF (clang-cl) and WebAssembly; Mach-O needs

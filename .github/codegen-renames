@@ -5,8 +5,9 @@
 # parameters and clone suffixes), NEW its name since. The gate
 # (benchmarks/codegen_gate.py report) renames the older side of each pair
 # with them, its functions and the targets of its calls, so that a kernel
-# is compared with the instance that replaced it. Drop a line once no
-# revision that the gate compares has the old name.
+# is compared with the instance that replaced it. A name here has no /8 (the
+# mark of a function for eight lanes): a line applies to four and to eight
+# lanes. Drop a line once no revision that the gate compares has the old name.
 
 # complex radix 2 and 5: Cplx2<L>::passf2, Cplx5<L>::passf5, without flags
 ^passf2_ps$=passf2

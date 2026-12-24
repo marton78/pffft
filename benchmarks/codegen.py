@@ -21,6 +21,11 @@ functions whose name matches the regular expression OLD before pairing, and
 the targets of A's calls and relocations with them (a function that became a
 template instance: --rename '^passf4_ps$=passf4<0>').
 
+A function for eight lanes is named so (passf8<0>/8), as an object can have
+it for four lanes too. Older revisions had a second object for eight lanes
+(pffft_eight). It is read as part of the first one, and a call from one to the
+other as a call within one object. Names and objects of both are in symbols.py.
+
 Two things are compared, each on its own:
 
   code   each function's instructions, disassembled by llvm-objdump (or
@@ -106,7 +111,11 @@ These can fail though the function is as good as before:
   - a table without a name that holds distances from its start (Clang's, of
     strings and of a switch): what lies between moves the targets;
   - where GCC reaches a table by its distance from the first one of a section:
-    another table can come first while the distance stays the same.
+    another table can come first while the distance stays the same;
+  - where A has a file each for four and for eight lanes and B has one file for
+    both: the functions of the interface for eight lanes are local in B or
+    gone, and their callers call other functions. Most functions have other data
+    near their own, as one section of B has the constants of both.
 
 A function that differs in its code gets a summary: instructions, loops
 (their lengths in instructions, from the target of each backward branch
@@ -121,7 +130,10 @@ another table that GCC reaches by its distance from the first one.
 Where the code differs, the data is compared as the set of what the
 relocations point to (other code may load the same constants in another
 order), and the data inside the function (Arm's literal pools, not a
-Thumb tbb/tbh table) as its words. Every difference is a FAIL line and
+Thumb tbb/tbh table) as its words. The set has the functions of the object
+that the code calls, also those without a relocation. So a call to another
+function fails at level 2 too. Another number of calls of a function is for
+review there. Every difference is a FAIL line and
 makes the exit status 1; the summary line counts apart what a gate fails
 on (codegen_gate.py: other data, a global function or data object or an
 object on one side only, nothing compared) and what it leaves for review
@@ -144,6 +156,8 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import collections
+import contextlib
 import functools
 import os
 import re
@@ -278,8 +292,6 @@ class Elf:
 # COFF for x86-64 and WebAssembly, read into the terms of ELF: the machine is
 # a name, the sections have ELF's flags, and Resolver reads all three alike
 
-_VALUE_NAME = re.compile(r"__(real|[xyz]mm)@|\?\?_C@")  # clang-cl's floats, vectors, strings
-
 
 class Coff(Elf):
     """An object of COFF for x86-64. Its symbols have no size: a data object
@@ -329,7 +341,7 @@ class Coff(Elf):
                 self.sections[sec]["pick"] = data[symptr + 18 * (k + 1) + 14]
             self.symbols.append(dict(name=name, value=value, size=0, visibility=0,
                                      # a constant that clang-cl names by its value is as good as local
-                                     bind=0 if _VALUE_NAME.match(name) else {2: 1, 105: 2}.get(cls, 0),
+                                     bind=0 if symbols.VALUE_NAME.match(name) else {2: 1, 105: 2}.get(cls, 0),
                                      type=3 if section else 2 if typ == 0x20 else 1 if sec > 0 and cls in (2, 3) else 0,
                                      shndx=sec if sec >= 0 else {-1: 0xFFF1, -2: 0}[sec]))
         starts = {}
@@ -736,6 +748,8 @@ class Resolver:
         shndx = sym["shndx"]
         named = sym["type"] in (1, 2) and sym["name"]  # object, function
         name = _name(sym["name"]) if sym["shndx"] == 0 or sym["name"] in _KEY else sym["name"]
+        if sym["shndx"] == 0 and sym["name"] in _KEY:  # a function of the other part of the object
+            return f"code({name}" + (f"+{add})" if add else ")")
         if sym["shndx"] == 0:  # undefined: an external symbol
             return ("weak " if sym["bind"] == 2 else "") \
                 + (f"{sym['more']} " if sym.get("more") == "variant call" else "") + f"{name}+{add}"
@@ -1048,16 +1062,17 @@ def _order(sym: str) -> list:
     return [(int(p), "") if p.isdigit() else (-1, p) for p in re.split(r"(\d+)", sym)]
 
 
-def keys(syms, rename=()) -> dict:
+def keys(syms, rename=(), eight=False) -> dict:
     """{key: symbol} of the symbols syms: the key is the source name
     (symbols.py), renamed by rename ([(regex, replacement)]); a name that
     two symbols share (two clones of one function) gets #2, #3, ... in the
     order of the symbols' names (of a function with more than one name,
-    that of the name it goes by: aliases())."""
+    that of the name it goes by: aliases()). eight: the object is one for
+    eight lanes alone, outside ObjInfo (symbols.whole_object())."""
     symbols.prime(syms)
     out = {}
     for sym in sorted(syms, key=lambda s: (_order(_ALIAS.get(s, s)), _order(s))):
-        name = symbols.renamed(_source(sym), rename)
+        name = symbols.renamed(_source(sym, eight), rename)
         k, key = 1, name
         while key in out:
             k += 1
@@ -1124,11 +1139,13 @@ _SKIP_HEADER = re.compile(r"^(ltmp\d+|\$[a-z].*|\.L.*|L.*)$")
 class Insn:
     """An instruction (or a word of data inside a function): its address,
     its bytes in the order of the memory, its text, its relocations
-    [(offset in the section, type, target as llvm-objdump prints it)]."""
-    __slots__ = ("addr", "enc", "text", "relocs")
+    [(offset in the section, type, target as llvm-objdump prints it)], and
+    for a call that join_calls() resolved, the function called."""
+    __slots__ = ("addr", "enc", "text", "relocs", "callee")
 
     def __init__(self, addr, enc, text):
         self.addr, self.enc, self.text, self.relocs = addr, enc, text, []
+        self.callee = ""  # join_calls()
 
 
 class Function(list):
@@ -1233,6 +1250,24 @@ def read_code(obj: Path, tool: str, elf=None, objdump_args=()) -> dict:
     return funcs
 
 
+_X86_CALL = re.compile(r"^(call|j)[a-z]* ")
+
+
+def join_calls(funcs: dict, elf, others: dict) -> None:
+    """Resolve the calls and jumps of x86-64 that go to a function of another
+    part of the object (Parts; others: symbol -> key), as an assembler does
+    where one file has both: no relocation, the target by its name. In ELF:
+    COFF keeps the relocation (Resolver.describe)."""
+    for f in funcs.values():
+        for i in f:
+            if len(i.relocs) != 1 or not _X86_CALL.match(_plain(i.text)):
+                continue
+            off, kind, target = i.relocs[0]
+            if kind in ("R_X86_64_PLT32", "R_X86_64_PC32") and target.endswith("-0x4") and target[:-4] in others:
+                i.callee, i.relocs = others[target[:-4]], []
+                elf.relocs[f.section] = [x for x in elf.relocs[f.section] if x[0] != off]
+
+
 def normalised(funcs: dict, code_only: bool = False, elf=None, addrs: dict | None = None,
                encs: dict | None = None) -> dict:
     """symbol -> list of normalised instructions, of the functions funcs
@@ -1249,12 +1284,14 @@ def normalised(funcs: dict, code_only: bool = False, elf=None, addrs: dict | Non
         for i in insns:
             if i.text.startswith("<unknown>"):
                 lines.append("<unknown> " + i.enc.hex())  # PowerPC: data
+            elif i.callee:
+                lines.append(f"{i.text.split()[0]} <{i.callee}>")
             elif i.relocs:
                 lines.append(_with_reloc(_plain(i.text), i, big))
             else:
                 lines.append(_normalise(i, insns, where))
             at.append(i.addr)
-            enc.append(None if i.relocs or "<" in i.text or "[pc" in i.text else i.enc)
+            enc.append(None if i.relocs or i.callee or "<" in i.text or "[pc" in i.text else i.enc)
             for _, kind, sym in i.relocs:
                 # the target goes to the data comparison; here only the kind
                 target = ""
@@ -1287,6 +1324,8 @@ _ALIAS = {}
 # key (keys()), so that a call and a pointer name the one of two functions of
 # the same name that they go to (X::k is k, Y::k is k#2)
 _KEY = {}
+# whether the object being read is one for eight lanes alone
+_EIGHT = False
 
 
 def _name(sym: str) -> str:
@@ -1300,13 +1339,15 @@ def _name(sym: str) -> str:
     if sym.startswith("?"):  # clang-cl: as it is, but for the hash of the file in an unnamed namespace
         return "extern " + re.sub(r"\?A0x[0-9A-F]+@", "?A@", sym)
     full = symbols.demangle([sym]).get(sym, sym)
-    return "extern " + (full if full != sym else _source(sym))
+    # (not _source(): a function of another object has none of this one's lanes)
+    return "extern " + (full if full != sym else symbols.renamed(
+        symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym), _RENAME))
 
 
-def _source(sym: str) -> str:
+def _source(sym: str, eight: bool = False) -> str:
     """The function of the source that a symbol belongs to, renamed."""
     sym = _ALIAS.get(sym, sym)
-    return symbols.renamed(symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym), _RENAME)
+    return symbols.renamed(symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym, eight or _EIGHT), _RENAME)
 
 
 def aliases(elf, rename=None) -> dict:
@@ -1344,7 +1385,8 @@ def symbol_facts(elf: Elf, rename=()) -> dict:
             or s["type"] in (1, 6) and s["shndx"] < len(elf.sections) and elf.sections[s["shndx"]]["flags"] & 1)]
     symbols.prime(s["name"] for s in syms)
     for s in sorted(syms, key=lambda s: _order(s["name"])):
-        name = _LOCAL_STATIC.sub("", symbols.renamed(symbols.source_name(s["name"]), rename))
+        name = symbols.renamed(symbols.renamed(symbols.source_name(s["name"], _EIGHT), rename),
+                               ((_LOCAL_STATIC.pattern, ""),))
         k, key = 1, name
         while key in out:
             k += 1
@@ -1623,6 +1665,17 @@ def objects(path: Path, tmp: Path) -> dict:
     return res
 
 
+def parts(objs: dict) -> dict:
+    """{object: [(path, whether it is the part with eight lanes)]} of
+    objects(): the files of older revisions that one file replaced
+    (symbols.whole_object()) are one object, the file for four lanes first."""
+    out = {}
+    for s, p in objs.items():
+        whole, eight = symbols.whole_object(s)
+        out.setdefault(whole, []).append((p, eight))
+    return {s: sorted(ps, key=lambda x: x[1]) for s, ps in out.items()}
+
+
 def object_format(data: bytes) -> str:
     if data[:4] == b"\x7fELF":
         return "ELF"
@@ -1638,31 +1691,69 @@ def object_format(data: bytes) -> str:
 COMPARED = ("ELF", "COFF", "WebAssembly")  # the formats whose data is compared
 
 
+def parsed(path: Path, data: bytes):
+    """The symbols, sections and relocations of an object, or None if its
+    format is not compared."""
+    fmt = object_format(data)
+    if fmt not in COMPARED:
+        return None
+    try:
+        return {"ELF": Elf, "COFF": Coff, "WebAssembly": Wasm}[fmt](data)
+    except (struct.error, IndexError, KeyError, ValueError, StopIteration) as e:
+        raise Error(f"{path}: not a {fmt} object that can be read: {e!r}")
+
+
+@contextlib.contextmanager
+def naming(macho: bool, rename, eight: bool):
+    """The module's variables for the names of the object being read. They are
+    reset at the end."""
+    global _MACHO_NAMES, _RENAME, _ALIAS, _KEY, _EIGHT
+    try:
+        _MACHO_NAMES, _RENAME, _EIGHT = macho, tuple(rename), eight
+        yield
+    finally:
+        _MACHO_NAMES, _RENAME, _ALIAS, _KEY, _EIGHT = False, (), {}, {}, False
+
+
+def global_functions(path: Path, rename, eight: bool) -> dict:
+    """{symbol: key} of the functions of an object that others can call, from
+    its symbol table alone. The keys are those of ObjInfo."""
+    global _ALIAS
+    elf = parsed(path, path.read_bytes())
+    if elf is None:
+        return {}
+    with naming(False, rename, eight):
+        _ALIAS = aliases(elf)
+        funcs = elf.functions()
+        key = {sym: k for k, sym in keys({_ALIAS.get(s, s) for s in funcs}).items()}
+        return {s: key[_ALIAS.get(s, s)] for s, x in funcs.items() if x["bind"]}
+
+
 class ObjInfo:
     """An object's functions (code, and for ELF data) and named data objects,
     keyed by source name (keys())."""
 
-    def __init__(self, path: Path, tool: str, code_only: bool, rename, objdump_args=()):
-        global _MACHO_NAMES, _RENAME, _ALIAS, _KEY
+    def __init__(self, path: Path, tool: str, code_only: bool, rename, objdump_args=(), eight=False, others=None):
+        """eight: the object is the part of another one with eight lanes
+        (parts()). others: {symbol: key} of the functions of its other part
+        that it can call."""
+        global _ALIAS, _KEY
         self.path = path
         data = path.read_bytes()
         self.format = object_format(data)
         if self.format not in COMPARED and not code_only:
             raise Error(f"{path}: {self.format}: constants and relocation targets are compared only in objects of "
                         f"{', '.join(COMPARED)} (--code-only compares the code alone)")
-        try:
-            _MACHO_NAMES = self.format == "Mach-O"
-            _RENAME = tuple(rename)
-            try:
-                elf = {"ELF": Elf, "COFF": Coff, "WebAssembly": Wasm}[self.format](data) \
-                    if self.format in COMPARED else None
-            except (struct.error, IndexError, KeyError, ValueError, StopIteration) as e:
-                raise Error(f"{path}: not a {self.format} object that can be read: {e!r}")
+        elf = parsed(path, data)
+        with naming(self.format == "Mach-O", rename, eight):
             _ALIAS = aliases(elf) if elf else {}
             addrs, encs = {}, {}
             self.raw = read_code(path, tool, elf, objdump_args)
             _KEY = {_ALIAS.get(sym, sym): key for key, sym in keys(self.raw).items()}
             if elf:
+                others = {sym: key for sym, key in (others or {}).items() if sym not in _KEY}
+                join_calls(self.raw, elf, others)
+                _KEY.update(others)
                 try:
                     _KEY.update({sym: key for key, sym in object_keys(elf).items()})
                 except Error as e:
@@ -1673,7 +1764,8 @@ class ObjInfo:
             self.addrs = {k: addrs[sym] for k, sym in self.sym.items()}
             self.encs = {k: encs[sym] for k, sym in self.sym.items()}
             self.targets, self.objects, self.resolver, self.names = None, None, None, None
-            self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
+            self.local, self.local_objects, self.local_constants = None, set(), set()  # keys of local symbols (ELF)
+            self.multiple = {}
             if elf:
                 r = self.resolver = Resolver(elf, self.raw)
                 t = r.functions()
@@ -1684,15 +1776,60 @@ class ObjInfo:
                 self.local_constants = r.local_constants
                 loc = r.local_functions()
                 self.local = {k for k, sym in self.sym.items() if sym in loc}
-        finally:
-            _MACHO_NAMES = False
-            _RENAME = ()
-            _ALIAS = {}
-            _KEY = {}
 
     def loops(self, key: str) -> list:
         sym = self.sym[key]
         return loop_lengths(self.raw.get(sym, []), self.resolver.labels(sym) if self.resolver else {})
+
+
+class Parts:
+    """An object that two files made (parts()), with what ObjInfo has of
+    each. The names tell the parts apart: those of the one end in /8."""
+
+    def __init__(self, infos: list):
+        self.infos, self.format = infos, infos[0].format
+        if len({i.format for i in infos}) > 1:
+            raise Error(f"{infos[0].path}, {infos[1].path}: objects of two formats")
+        for name in ("code", "addrs", "encs", "targets", "names"):
+            got = [getattr(i, name) for i in infos]
+            if None in got:  # not compared in this format
+                setattr(self, name, None)
+                continue
+            twice = set(got[0]) & set(got[1])
+            if twice:
+                raise Error(f"{infos[0].path}, {infos[1].path}: both have {', '.join(sorted(twice))}")
+            setattr(self, name, {**got[0], **got[1]})
+        self.local = None if infos[0].local is None else infos[0].local | infos[1].local
+        self.objects = None if infos[0].objects is None else {}
+        self.local_objects, self.local_constants, self.multiple = set(), set(), {}
+        for i in infos:
+            for k, v in (i.objects or {}).items():
+                key, n = k, 1
+                if k.startswith("[") and self.objects.get(k, v) != v:
+                    v = f"{self.objects[k]}, {v}"  # what no symbol leads to ([.init_array]), of both parts
+                while not k.startswith("[") and self.objects.get(key, v) != v:
+                    if k not in i.local_constants:
+                        raise Error(f"{infos[0].path}, {infos[1].path}: two data objects {k}")
+                    n += 1  # as keys() does
+                    key = re.sub(r"#\d+$", "", k) + f"#{n}"
+                self.objects[key] = v
+                if k in i.multiple:
+                    self.multiple[key] = min(i.multiple[k], self.multiple.get(key, 64))
+                for mine, all_ in ((i.local_objects, self.local_objects), (i.local_constants, self.local_constants)):
+                    if k in mine:
+                        all_.add(key)
+
+    def loops(self, key: str) -> list:
+        return next(i for i in self.infos if key in i.code).loops(key)
+
+
+def read_object(files: list, tool: str, code_only: bool, rename, objdump_args=()):
+    """The ObjInfo of an object of parts(), or its Parts."""
+    names = [global_functions(path, rename, eight) if len(files) > 1 else {} for path, eight in files]
+    infos = [ObjInfo(path, tool, code_only, rename, objdump_args, eight,
+                     {s: k for j, other in enumerate(names) if j != i for s, k in other.items()})
+             for i, (path, eight) in enumerate(files)]
+    return infos[0] if len(infos) == 1 else Parts(infos)
 
 
 def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sys.stdout,
@@ -1703,7 +1840,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
     which is for review."""
     tool = objdump_tool()
     with tempfile.TemporaryDirectory() as td:
-        oa, ob = objects(a, Path(td) / "a"), objects(b, Path(td) / "b")
+        oa, ob = parts(objects(a, Path(td) / "a")), parts(objects(b, Path(td) / "b"))
         failures = []
         counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0, names=0, padding=0)
         formats = set()
@@ -1726,9 +1863,15 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 failures.append(f"object {s}: only in {'B' if s in ob else 'A'}")
                 counts["missing"] += 1
                 continue
-            ia = ObjInfo(oa[s], tool, code_only, rename, objdump_args)
-            ib = ObjInfo(ob[s], tool, code_only, (), objdump_args)
+            ia = read_object(oa[s], tool, code_only, rename, objdump_args)
+            ib = read_object(ob[s], tool, code_only, (), objdump_args)
             formats |= {ia.format, ib.format}
+            # the functions for eight lanes may all be local: without them, a
+            # library is another one all the same
+            ea, eb = (any(symbols.has_eight(f) for f in i.code) for i in (ia, ib))
+            if ea != eb:
+                failures.append(f"{s}: eight lanes: only in {'B' if eb else 'A'}")
+                counts["missing"] += 1
             verdict, encodings = {}, {}  # function -> the same code, padded (the same but for padding), or other
             for f in set(ia.code) & set(ib.code):
                 verdict[f] = "same" if ia.code[f] == ib.code[f] else \
@@ -1775,6 +1918,16 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 # other relocations, or once rather than twice: what the
                 # relocations point to is compared as a set
                 da, db = _targets(ta), _targets(tb)
+                ra, rb = _reached(ca), _reached(cb)
+                # A local function comes and goes with the code (a helper that
+                # is inlined on one side). It is reported itself. The function
+                # that calls it is for review
+                helpers = sorted({k for r, i, other in ((ra, ia, ib), (rb, ib, ia))
+                                  for k in r if k not in other.code and i.local and k in i.local})
+                for d, reached in ((da, ra), (db, rb)):
+                    d.update((f"code({k})", f"code({k})") for k in reached if k not in helpers)
+                if helpers:
+                    desc += "; it calls " + ", ".join(helpers) + ", only on one side"
                 # GCC reaches several objects from the first one of a
                 # section. Another one comes first where one was added: for
                 # review, as each object is compared as such too
@@ -1790,7 +1943,12 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                     continue
                 if moved or set(_near(ta)) != set(_near(tb)):
                     desc += "; other data near it"
-                if level >= 2 and not moved and la == lb and sa["stack"] == sb["stack"]:
+                # another number of calls of a function: one can stand for another
+                na, nb = ra + _related(ta), rb + _related(tb)
+                calls = [k for k in sorted(na.keys() | nb.keys()) if na[k] != nb[k]]
+                if calls and not helpers:
+                    desc += f"; calls of {calls[0]}: {na[calls[0]]} -> {nb[calls[0]]}"
+                if level >= 2 and not moved and not helpers and not calls and la == lb and sa["stack"] == sb["stack"]:
                     counts["level2"] += 1
                     print("accepted at level 2: " + desc, file=out)
                 else:
@@ -1918,6 +2076,27 @@ def _targets(t: list) -> dict:
     t = [x for x in _hard(t) if not re.search(r"^\d+:\d+:\..*=\[code\(.*@\)\]", x)]
     t = [x if x.startswith("pool:") else x.split(":", 2)[2] for x in t]
     return {_ALIGN.sub("", x): x for x in sorted(t)}
+
+
+def _reached(code: list) -> collections.Counter:
+    """How often the code of a function calls or points to each function of the
+    object without a relocation: the assembler resolves those in the same
+    section. The functions go by their keys. Without GCC's .cold parts, which
+    come and go with the code."""
+    names = []
+    for line in code:
+        m = None if line.startswith("  reloc ") else re.search(r"<(?!SELF)(.+)>", line)
+        if m:
+            names.append(re.sub(r"@\d+(\+\d+)?$", "", m.group(1)))
+    return collections.Counter(n for n in names if not n.startswith("0x") and ".cold" not in n)
+
+
+def _related(t: list) -> collections.Counter:
+    """How often the relocations of a function point to each function of the
+    object, as _reached() has it. Targets inside a function do not count:
+    branches of RISC-V, and jumps from a .cold part back into its function."""
+    names = [m.group(1) for m in (re.match(r"\d+:\w+:code\(([^@]*)\)$", x) for x in _hard(t)) if m]
+    return collections.Counter(n for n in names if ".cold" not in n)
 
 
 def _first_diff(ta: list, tb: list) -> str:
@@ -2099,6 +2278,51 @@ UNRELATED_GONE = (_UNRELATED % _MORE % "", _UNRELATED % "", None)
 # one instruction of x86 encoded in two ways, which llvm-objdump prints the same
 ENCODING = ("void f(void) { __asm__ volatile(\".byte 0x89, 0xc3\" ::: \"ebx\"); }\n",
             "void f(void) { __asm__ volatile(\".byte 0x8b, 0xd8\" ::: \"ebx\"); }\n", "the same text, other bytes")
+# four and eight lanes (x86-64 alone has eight). LANES[0]: two files, as
+# before, with the interface's function in the one for four lanes, which calls
+# the other one's. LANES[1]: the same in one file. The function called is
+# local there. Nothing else may differ
+_LANES = ("namespace {\nstruct SimdBackend {};\ntemplate <class B, int N> struct Layout {};\n"
+          "template <class L> struct Cplx;\ntemplate <int N> struct Cplx<Layout<SimdBackend, N>> {\n"
+          "  template <int F> __attribute__((noinline)) static int k(int x) { return (x ^ F) * (N + 5) + N; }\n"
+          "};\ntemplate <int N> using Lanes = Cplx<Layout<SimdBackend, N>>;\n}\n")
+_LANES_API = ("extern \"C\" int pffft_zreorder(int x) { return %s(x + 4); }\n"
+              "extern \"C\" int pffft_transform(int x) { return Lanes<4>::k<0>(x) + 4; }\n")
+_LANES_USE = "extern \"C\" int f(int x) { return %s; }\n"
+_LANES_ONE = ("namespace { struct EightApi {\n"
+              "  __attribute__((noinline, used)) static int zreorder(int x) { return Lanes<%d>::k<0>(x) + 8; } }; }\n")
+LANES = ({"fix.cpp": _LANES + "extern \"C\" __attribute__((visibility(\"hidden\"))) int pffft_eight_zreorder(int);\n"
+          + _LANES_API % "pffft_eight_zreorder",
+          "fix_eight.cpp": _LANES + "extern \"C\" __attribute__((visibility(\"hidden\"))) int pffft_eight_zreorder(int x) {\n"
+          "  return Lanes<8>::k<0>(x) + 8; }\n"},
+         _LANES + _LANES_ONE % 8 + _LANES_API % "EightApi::zreorder", "name EightApi::zreorder: global")
+# the same, but a function for eight lanes calls the kernel for four
+LANES_MIXED = (LANES[0], _LANES + _LANES_ONE % 4 + _LANES_API % "EightApi::zreorder"
+               + _LANES_USE % "Lanes<8>::k<0>(x)",
+               "EightApi::zreorder: ")
+# a kernel for four lanes goes: the one for eight must not take its place
+_LANES_BOTH = _LANES + _LANES_USE % "Lanes<4>::k<0>(x) ^ Lanes<8>::k<0>(x + 1)"
+LANES_FOUR = (_LANES_BOTH, _LANES + _LANES_USE % "Lanes<8>::k<0>(x + 1) + 3", "function k<0>: only in A")
+# a function for eight lanes calls the kernel for four. At level 2: the code has
+# as many instructions, and the assembler resolves the call without a relocation
+_LANES_CALL = _LANES + ("extern \"C\" int f(int x) { return Lanes<%d>::k<0>(x) + 8; }\n"
+                        "extern \"C\" int g(int x) { return Lanes<4>::k<0>(x) ^ Lanes<8>::k<0>(x + 1); }\n")
+LANES_CALL = (_LANES_CALL % 8, _LANES_CALL % 4, "f: ")
+# all functions for eight lanes go, and all are local
+LANES_LOST = (_LANES_BOTH, _LANES + _LANES_USE % "Lanes<4>::k<0>(x) + 3", "eight lanes: only in A")
+# a call to another function of the object, at level 2 too
+_CALLS = ("__attribute__((noinline, used)) static int k(int x) { return x * 3 + 1; }\n"
+          "__attribute__((noinline, used)) static int l(int x) { return (x ^ 5) - 2; }\n"
+          "int f(int x) { return %s(x) + 8; }\n")
+OTHER_CALL = (_CALLS % "k", _CALLS % "l", "f: ")
+# the same where the function calls both of them on both sides, and its code
+# differs also in a number: for review
+_CALLS_BOTH = _CALLS.replace("%s(x) + 8", "k(x) + (l(x + 1) ^ %s(x + %d))")
+OTHER_CALL_OF_TWO = (_CALLS_BOTH % ("k", 2), _CALLS_BOTH % ("l", 3), "calls of k: 2 -> 1")
+# a local function that is inlined on one side: for review, no other data, where
+# the assembler resolves the call
+_HELPER = "%s static int k(int x) { return x * 3 + 1; }\nint f(int x) { return k(x) ^ 8; }\n"
+HELPER = (_HELPER % "__attribute__((noinline))", _HELPER % "inline", "it calls k, only on one side")
 # another target of a branch inside a function (on RISC-V, each branch has a
 # relocation): the machine's macro, a branch, an instruction
 BRANCH = ("int f(int x) {\n  __asm__ volatile(\"%s 1f\\n%s\\n1: %s\\n2:\" : \"+r\"(x) :: \"cc\");\n  return x;\n}\n",
@@ -2224,10 +2448,46 @@ NAMES = {
     "_ZN1A1fEv.llvm.12345": "f",
     "_ZN12_GLOBAL__N_15Cplx3INS_6LayoutINS_11SimdBackendELi4EEEE6passf3ILi0EEEviiPK19__simd128_float32_tPS6_PKfSB_f":
         "passf3<0>",
+    # with eight lanes: the class tells it, not a parameter or the type returned
+    "_ZN12_GLOBAL__N_15Cplx3INS_6LayoutINS_11SimdBackendELi8EEEE6passf3ILi0EEEviiPKDv8_fPS6_PKfSB_f": "passf3<0>/8",
+    "_ZN12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE15setup_long_pathEPNS4_5SetupEm.isra.0": "setup_long_path/8",
+    "_ZN12_GLOBAL__N_14pickEPNS_3FftINS_6LayoutINS_11SimdBackendELi8EEEE5SetupE": "pick",
+    "_ZN12_GLOBAL__N_14castILi1EEEPNS_3FftINS_6LayoutINS_11SimdBackendELi8EEEE5SetupEv": "cast<1>",
+    "_ZZN12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE9cffti1_psEiPfPiE5ntryh": "ntryh/8",
+    # a class in it, a lambda in its function, a class with more arguments
+    "_ZNK12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE5Setup5bytesEi": "bytes/8",
+    "_ZZN12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE9new_setupEiENKUliE_clEi": "operator()/8",
+    "_ZN12_GLOBAL__N_13TopINS_6LayoutINS_11SimdBackendELi8EEELi3EE3runEi": "run/8",
+    "_ZN12_GLOBAL__N_18EightApi8zreorderEPK11PFFFT_SetupPKfPf17pffft_direction_t": "EightApi::zreorder",
+    "??$passf4@$00@?$Cplx4@U?$Layout@USimdBackend@?A0xB59947A7@@$07@?A0xB59947A7@@@?A0xB59947A7@@"
+    "SAXHHPEIBT__m256@@PEIAT1@PEBM22M@Z": "passf4<1>/8",
+    "??$passf4@$07@?$Cplx4@U?$Layout@USimdBackend@?A0xB59947A7@@$03@?A0xB59947A7@@@?A0xB59947A7@@"
+    "SAXHHPEIBT__m128@@PEIAT1@PEBM22M@Z": "passf4<8>",
+    "?destroy_setup@?$Fft@U?$Layout@USimdBackend@?A0xB59947A7@@$07@?A0xB59947A7@@@?A0xB59947A7@@"
+    "SAXPEAUSetup@1?A0xB59947A7@@@Z": "destroy_setup/8",
+    "?ntryh@?1??cffti1_ps@?$Fft@U?$Layout@USimdBackend@?A0xB59947A7@@$07@?A0xB59947A7@@@?A0xB59947A7@@"
+    "SAXHPEAMPEAH@Z@4QBHB": "ntryh/8",
+    "?zconvolve@EightApi@?A0xB59947A7@@SAXPEBUPFFFT_Setup@@PEBM1PEAM@Z": "EightApi::zconvolve",
+    # the functions of a file for eight lanes, called by the one for four
+    "pffft_x86_64_v3_eight_zconvolve_scale": "EightApi::zconvolve_scale",
+    "pffftd_eight_transform_internal": "EightApi::transform",
+    "pffft_eight_new_setup_tuned": "new_setup/8",
+    "pffft_transform_internal": "pffft_transform_internal",
     # a static variable of an instance's function, by its own name
     "_ZZN12_GLOBAL__N_15Cplx3INS_6LayoutINS_11SimdBackendELi4EEEE4bodyEiiPK19__simd128_float32_tPS5_PKfSA_fiE4taur":
         "taur",
 }
+# the objects of the files for eight lanes, and what a function of theirs is
+# called now, whose symbol does not tell the lanes
+OBJECTS = {"pffft_eight": ("pffft", True), "x86_64_v3_f32_eight.c.o": ("x86_64_v3_f32.c.o", True),
+           "pffft_double": ("pffft_double", False), "pffft_double.cpp.obj": ("pffft_double.cpp.obj", False)}
+EIGHT_OF_C = {"passf8_ps": "passf8<0>/8", "pffft_eight_cplx_finalize": "cplx_finalize/8",
+              "passf4_pf_ps.constprop.0": "passf4<1>/8", "cfftf1_plan_ps": "cfftf1_plan_ps/8",
+              "__real@3f800000": "__real@3f800000", "CSWTCH.7": "CSWTCH.7"}  # constants of no function
+
+
+# the cases compared at level 2
+AT_LEVEL_2 = ("literal-pool", "loop", "lanes-call", "other-call", "other-call-of-two", "helper")
 
 
 def selftest(cc: str, objdump_args=()) -> int:
@@ -2247,6 +2507,15 @@ def selftest(cc: str, objdump_args=()) -> int:
         cases["wide-last"] = WIDE_LAST + ("c", "c", ["-mavx512f"])
         cases["shared-half"] = SHARED_HALF + ("c", "c", ["-mavx"])
         cases["insert"] = INSERT + ("c", "c", ["-mavx"])
+        cases["lanes"] = LANES + ("cpp", "cpp", [])
+        cases["lanes-mixed"] = LANES_MIXED + ("cpp", "cpp", [])
+        cases["lanes-four"] = LANES_FOUR + ("cpp", "cpp", [])
+        cases["lanes-lost"] = LANES_LOST + ("cpp", "cpp", [])
+        cases["lanes-call"] = LANES_CALL + ("cpp", "cpp", [])
+    cases["other-call"] = OTHER_CALL + ("c", "c", [])
+    cases["other-call-of-two"] = OTHER_CALL_OF_TWO + ("c", "c", [])
+    if any(f"#define {m} " in probe.stdout for m in ("__x86_64__", "__aarch64__")):
+        cases["helper"] = HELPER + ("c", "c", [])
     if any(f"#define {m} " in probe.stdout for m in ("__x86_64__", "__aarch64__", "__powerpc64__")):
         cases["shared"] = SHARED + ("c", "c", [])
     for name, case in PLACES.items():
@@ -2299,6 +2568,7 @@ def selftest(cc: str, objdump_args=()) -> int:
                 cases.pop(name, None)
         if fmt == "COFF":  # a weak function is on one side: its code has another name, .weak.k.default
             del cases["weak"], cases["weak-call"]
+            cases.pop("helper", None)  # a call to a local function has a relocation, and so is data
         if fmt == "WebAssembly":
             del cases["padding"]  # no inline assembly
             cases["numbers"] = NUMBERS + ("c", "c", [])
@@ -2307,9 +2577,10 @@ def selftest(cc: str, objdump_args=()) -> int:
         if code_only:
             print(f"{fmt}: code only; the fixtures of data and names do not apply")
             for k in ("constant", "table", "alignment", "callee", "callee-align", "aliased", "function-table",
-                      "jump-table", *PLACES, "statics", "unrelated", "unrelated-gone", "string-table",
-                      "string-global", "shared", "shared-half", "insert", "wide", "wide-last", "second-name",
-                      "other-aliased", "weak", "weak-call", "init", "own-alignment"):
+                      "jump-table", "lanes", "lanes-mixed", "lanes-lost", "lanes-call", "other-call",
+                      "other-call-of-two", "helper", *PLACES, "statics", "unrelated", "unrelated-gone",
+                      "string-table", "string-global", "shared", "shared-half", "insert", "wide", "wide-last",
+                      "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
                 cases.pop(k, None)
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
@@ -2325,14 +2596,15 @@ def selftest(cc: str, objdump_args=()) -> int:
             for side, src, ext in (("a", src_a, ext_a), ("b", src_b, ext_b)):
                 d = t / name / side
                 d.mkdir(parents=True)
-                (d / f"fix.{ext}").write_text(src)
                 lang = ["-x", "c++"] if ext == "cpp" else ["-x", "c"]
-                subprocess.run([*cc.split(), *lang, "-O2", "-c", *pic, *extra, f"fix.{ext}", "-o", f"fix.{ext}.o"],
-                               cwd=d, check=True)
+                for file, text in (src if isinstance(src, dict) else {f"fix.{ext}": src}).items():
+                    (d / file).write_text(text)
+                    subprocess.run([*cc.split(), *lang, "-O2", "-c", *pic, *extra, file, "-o", f"{file}.o"],
+                                   cwd=d, check=True)
                 dirs.append(d)
             buf = io.StringIO()
             rc = compare(dirs[0], dirs[1], out=buf, code_only=code_only,
-                         level=2 if name in ("literal-pool", "loop") else 1,
+                         level=2 if name in AT_LEVEL_2 else 1,
                          rename=RENAMED if name == "renamed" else (), objdump_args=objdump_args)
             text = buf.getvalue()
             fails = [l for l in text.splitlines() if l.startswith("FAIL ")]
@@ -2344,6 +2616,25 @@ def selftest(cc: str, objdump_args=()) -> int:
                      and not (name in ("shared", "wide", "wide-last") and "other data near it" in l)
                      and not (name == "statics" and re.search(r"fix: [ghs]: ", l))]
             ok = (rc == 0 and not fails) if want is None else (rc == 1 and bool(mine) and not other)
+            if name == "lanes":
+                ok = ok and "functions: 5 identical" in text
+            if name == "lanes-mixed":  # f is new, to have the kernel for eight lanes, and only a name differs besides
+                ok = any("code differs" in l or "other data" in l for l in mine) and \
+                    all(re.search("name EightApi|name f:|function f:", l) for l in other)
+            if name == "lanes-four":  # their caller differs, but no kernel
+                ok = bool(mine) and not any("k<0>/8" in l for l in fails)
+            if name in ("lanes-call", "other-call"):  # a failure for a gate
+                n = SUMMARY.search(text)
+                ok = ok and int(n.group(5)) == 1 and int(n.group(6)) == 0
+            if name == "other-call-of-two":  # for review
+                n = SUMMARY.search(text)
+                ok = ok and [int(n.group(k)) for k in (2, 3, 5)] == [0, 1, 0]
+            if name == "helper":  # for review
+                n = SUMMARY.search(text)
+                ok = bool(mine) and [int(n.group(k)) for k in (3, 5, 6, 7)] == [1, 0, 0, 1]
+            if name == "lanes-lost":
+                n = SUMMARY.search(text)
+                ok = bool(mine) and int(n.group(6)) == 1 and int(n.group(7)) == 1
             if name == "not-renamed":
                 # without the renames, the two functions are on one side each
                 # (and the caller's calls differ): the pairing is the renames'
@@ -2375,6 +2666,24 @@ def selftest(cc: str, objdump_args=()) -> int:
         if got != want:
             print(f"FAILED: name {sym}: {got}, not {want}")
             names_ok = False
+    # clang-cl's again as without llvm-undname, which Visual Studio's LLVM lacks
+    msvc, which = [n for n in NAMES if n.startswith("?")], symbols.shutil.which
+    symbols._cache.clear()
+    symbols.shutil.which = lambda tool: None if tool == "llvm-undname" else which(tool)
+    try:
+        wrong = [f"{n} without llvm-undname: {symbols.source_name(n)}, not {NAMES[n]}" for n in msvc
+                 if symbols.source_name(n) != NAMES[n]]
+    finally:
+        symbols.shutil.which = which
+        symbols._cache.clear()
+    wrong += [f"object {n}: {symbols.whole_object(n)}" for n, want in OBJECTS.items() if symbols.whole_object(n) != want]
+    for n, want in EIGHT_OF_C.items():
+        got = symbols.current_name(symbols.source_name(n, eight=True))
+        if got != want:
+            wrong.append(f"{n} of a file for eight lanes: {got}, not {want}")
+    for line in wrong:
+        print("FAILED: name " + line)
+        names_ok = False
     print(f"{'ok' if names_ok else 'FAILED'}: names of {len(NAMES)} C++ and cloned symbols"
           + ("" if symbols._demangler() else " (no demangler: llvm-cxxfilt or GNU c++filt)"))
     failed |= not names_ok

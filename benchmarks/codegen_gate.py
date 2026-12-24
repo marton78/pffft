@@ -48,7 +48,8 @@ stay the same):
            across statements, in float and in double (probed by build, in
            OUT/NAME/TARGET/contraction, a line per source): a change fails,
            and so does a source that could not be probed; a source that one
-           side lacks is for review;
+           side lacks is for review (but a file for eight lanes that B lacks
+           is compared with the file that has its functions now);
   bits     with accuracy.csv on both sides, the hashes of every case of
            test_accuracy (hashes below): a difference fails.
 
@@ -541,14 +542,17 @@ def policy_text(p: dict) -> str:
 
 
 def compare_policy(a: dict, b: dict) -> tuple:
-    """(the report's cell, whether it fails, whether it is for review)."""
-    both = {k: (a[k], b[k]) for k in sorted(set(a) & set(b))}
+    """(the report's cell, whether it fails, whether it is for review). A
+    source for eight lanes that B lacks is compared with the source that has its
+    functions now (symbols.whole_object())."""
+    now = {k: k if k in b else symbols.whole_object(k)[0] for k in a}
+    both = {k: (a[k], b[now[k]]) for k in sorted(a) if now[k] in b}
     failed = [f"{k}: {x}" + (f" → {y}" if x != y else "") for k, (x, y) in both.items()
               if x != y or "not probed" in x + y]
     failed += [f"{k}: {v}" for k, v in sorted({**a, **b}.items()) if k not in both and "not probed" in v]
     if failed or not both:
         return "❌ " + ("; ".join(failed) or "no source on both sides"), True, False
-    one = [f"{k} only in {'B' if k in b else 'A'}" for k in sorted(set(a) ^ set(b))]
+    one = [f"{k} only in {'B' if k in b else 'A'}" for k in sorted((set(a) - set(both)) | (set(b) - set(a)))]
     return policy_text(b) + (f"; ⚠️ {', '.join(one)}" if one else ""), False, bool(one)
 
 
@@ -674,7 +678,8 @@ def library_facts(lib: Path, tmp: Path, public: set, rename=()) -> dict | None:
     text bytes and the order of the functions per object of a static
     library of ELF objects; None for another format."""
     exports, text, order = set(), 0, {}
-    for stem, obj in codegen.objects(lib, tmp).items():
+    objects = codegen.parts(codegen.objects(lib, tmp))
+    for stem, obj, eight in ((s, *part) for s, files in objects.items() for part in files):
         data = obj.read_bytes()
         if codegen.object_format(data) != "ELF":
             return None
@@ -690,8 +695,8 @@ def library_facts(lib: Path, tmp: Path, public: set, rename=()) -> dict | None:
                 exports.add(sym["name"])
             if defined and sym["type"] == 2 and sym["name"] and alias.get(sym["name"], sym["name"]) == sym["name"]:
                 funcs.append((sym["shndx"], sym["value"], sym["name"]))
-        names = {sym: key for key, sym in codegen.keys([f[2] for f in funcs], rename).items()}
-        order[stem] = [names[f[2]] for f in sorted(funcs)]
+        names = {sym: key for key, sym in codegen.keys([f[2] for f in funcs], rename, eight).items()}
+        order.setdefault(stem, []).extend(names[f[2]] for f in sorted(funcs))
     return dict(exports=exports, text=text, order=order)
 
 
@@ -1015,6 +1020,21 @@ def selftest_accuracy(tmp: Path) -> bool:
     return ok
 
 
+def selftest_facts(tmp: Path, cc: str) -> bool:
+    """The objects of two files for four and eight lanes are one, with the
+    lanes in the names of their functions."""
+    ar = [*AR, str(tmp / "libpffft.a")]
+    for stem in ("pffft", "pffft_eight"):
+        (tmp / f"{stem}.c").write_text(f"__attribute__((noinline, used)) static int passf8_ps(int x) {{ return x * 3; }}\n"
+                                       f"int {stem}_f(int x) {{ return passf8_ps(x) + 1; }}\n")
+        subprocess.run([*shlex.split(cc), "-O2", "-c", f"{stem}.c", "-o", f"{stem}.c.o"], cwd=tmp, check=True)
+        subprocess.run([*ar, str(tmp / f"{stem}.c.o")], check=True)
+    facts = library_facts(tmp / "libpffft.a", tmp / "x", set(), (("^passf8_ps$", "passf8<0>"),))
+    order = facts["order"]
+    return check(order == {"pffft": ["passf8<0>", "pffft_f", "passf8<0>/8", "pffft_eight_f/8"]},
+                 f"facts: two objects are one ({order})")
+
+
 def tree(d: Path) -> dict:
     return {str(p.relative_to(d)): p.read_bytes() for p in d.rglob("*") if p.is_file()}
 
@@ -1117,8 +1137,8 @@ def selftest_policy(tmp: Path, cc: str) -> bool:
     # flags that make each compiler fuse, or not, whatever the target's default is
     p = run([*shlex.split(cc), "-dM", "-E", "-x", "c", os.devnull])
     fma = ["-mfma"] if "__x86_64__" in p.stdout else []
-    sources = ["pffft.cpp", "pffft_double.cpp", "pffft_eight.cpp", "pffft_double_eight.cpp",
-               "variants/x86_64_v3_f32.cpp", "pffft_common.c", "pf_mixer.cpp", "pffastconv.c"]
+    sources = ["pffft.cpp", "pffft_double.cpp", "variants/x86_64_v3_f32.cpp", "variants/x86_64_v4_f64.cpp",
+               "pffft_common.c", "pf_mixer.cpp", "pffastconv.c"]
 
     def database(off: str, more=()) -> dict:
         """The policy with every source fused but one, and what else is in
@@ -1150,6 +1170,13 @@ def selftest_policy(tmp: Path, cc: str) -> bool:
     ok &= check(compare_policy(lost, lost)[1] and compare_policy({}, {})[1], "policy: a source that was not probed")
     less = {k: v for k, v in all_on.items() if k != "pffft"}
     ok &= check(compare_policy(all_on, less)[1:] == (False, True), "policy: a source on one side only")
+    # a file for eight lanes that one file for four and eight replaced
+    two = {**all_on, "pffft_eight": all_on["pffft"]}
+    ok &= check(compare_policy(two, all_on)[1:] == (False, False), "policy: one source for two")
+    two["pffft_eight"] = "e:separate s:separate"
+    cell, failed, _ = compare_policy(two, all_on)
+    ok &= check(failed and "pffft_eight: e:separate s:separate → e:fused s:fused" in cell,
+                "policy: one source for two, with other flags than one of them")
     return ok
 
 
@@ -1272,7 +1299,7 @@ def cmd_selftest(args) -> int:
                         "them with --cc 'cc --target=aarch64-linux-gnu'")
     ok = True
     for part in (selftest_accuracy, selftest_directories, lambda tmp: selftest_policy(tmp, args.cc),
-                 lambda tmp: selftest_report(tmp, args.cc)):
+                 lambda tmp: selftest_facts(tmp, args.cc), lambda tmp: selftest_report(tmp, args.cc)):
         with tempfile.TemporaryDirectory() as tmp:
             ok &= part(Path(tmp))
     return 0 if ok else 1
