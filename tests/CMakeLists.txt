@@ -201,6 +201,33 @@ if (PFFFT_USE_SIMD)
   pffft_struct_buffers_test(test_struct_buffers_simd ON ${_struct_buffers_simd_defs})
 endif()
 
+# the array on the stack of the transforms without a work array
+# (src/pf_stack_array.h), with the vectors of each precision's backend: the
+# library's flags and options (in a build that dispatches at run time, the
+# baseline's)
+foreach (_prec float double)
+  string(TOUPPER "${_prec}" _PREC)
+  if (PFFFT_USE_TYPE_${_PREC})
+    add_executable(test_stack_array_${_prec} test_stack_array.cpp)
+    pffft_kernel_cxx_flags(test_stack_array_${_prec})
+    target_activate_cxx_compiler_warnings(test_stack_array_${_prec})
+    target_set_c_arch_flags(test_stack_array_${_prec})
+    target_include_directories(test_stack_array_${_prec} PRIVATE ${PFFFT_SOURCE_DIR}/src)
+    target_compile_definitions(test_stack_array_${_prec} PRIVATE PFFFT_ENABLE_${_PREC})
+    if (NOT PFFFT_USE_SIMD)
+      target_compile_definitions(test_stack_array_${_prec} PRIVATE PFFFT_SIMD_DISABLE=1)
+    endif()
+    if (PFFFT_USE_SCALAR_VECT)
+      target_compile_definitions(test_stack_array_${_prec} PRIVATE PFFFT_SCALVEC_ENABLED=1)
+    endif()
+    if (PFFFT_USE_DEBUG_ASAN)
+      target_compile_options(test_stack_array_${_prec} PRIVATE "-fsanitize=address")
+    endif()
+    target_link_libraries(test_stack_array_${_prec} ${ASANLIB})
+    add_test(NAME test_stack_array_${_prec} COMMAND test_stack_array_${_prec})
+  endif()
+endforeach()
+
 ######################################################
 
 if (PFFFT_USE_TYPE_FLOAT)

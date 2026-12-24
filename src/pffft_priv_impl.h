@@ -585,6 +585,7 @@ struct Fft {
      the code. */
   static constexpr bool has_real  = lanes != 8;
   static constexpr bool has_split = lanes == 4;
+  static constexpr int max_length = 1 << 26; /* of a transform: see new_setup */
   /* those of the flags of pf_flags() that the passes take */
   static constexpr int pass_flags =
       PF_ALL | PF_LINES | (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
@@ -1068,7 +1069,7 @@ static int decompose(int n, int *ifac, const int *ntryh) {
   the setup, so it adds up over the passes rather than averaging out, and
   it was most of the error of the f64 transforms (complex 98304: 7.0e-16
   against an exact transform, 2.7e-16 with these twiddles).
-  0 <= m, 0 < n, and 4*m must not overflow (n <= 2^26 in FUNC_NEW_SETUP).
+  0 <= m, 0 < n, and 4*m must not overflow (n <= max_length).
 */
 template <class L>
 void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
@@ -2124,7 +2125,7 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   if (N < 0) {
     return s;
   }
-  if (N > (1<<26)) {
+  if (N > max_length) {
     /* higher values of N will make you enter in the integer overflow world... */
     assert(0);
     return s;
@@ -3443,7 +3444,7 @@ void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *fo
 template <class L>
 void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *finput, Scalar *foutput,
                                 pffft_direction_t direction, int ordered) {
-  VLA_ARRAY_ON_STACK(Vec, scratch, setup->Ncvec*2);
+  PF_STACK_ARRAY(Vec, scratch, setup->Ncvec*2, max_length/lanes*2, Ops::stack_align);
   if constexpr (lanes == 1) FUNC_TRANSFORM_INTERNAL(setup, finput, foutput, scratch, direction, ordered);
   else transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
@@ -3738,8 +3739,8 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
 }
 
 /* the caller's work array must be aligned as Ops::aligned() asks; the one on the
-   stack (transform_on_stack) is aligned to Ops::stack_align (64 bytes with
-   MSVC), which in the four-lane scalar build and on RISC-V is less */
+   stack (transform_on_stack) is aligned to Ops::stack_align, which is less in
+   some backends (SSE2 and four scalars for double, RISC-V, ...) */
 extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
