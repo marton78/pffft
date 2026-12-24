@@ -153,11 +153,16 @@ The drivers that call them are members of the class template `Fft` in
 the copy f32, `pffft_double.cpp` the copy f64, and the same kernel
 (`radf4<0>`) is in both. The two files differ only in their names and
 precision; what they share, from the compiler macros to the names of the
-copy's functions, is `pffft_precision_impl.h`. A build with SIMD variants has one copy per variant and
-precision; every copy's external functions have the prefix `pffft_TAG_` or
-`pffftd_TAG_`, where TAG is the variant's id (`x86_64_v3`:
-`pffft_x86_64_v3_`, the copy `f32 x86_64_v3`; the baseline's is `baseline`). `layout.py copies LIB` lists a library's copies, the object
-each came from and how many functions it has. The object of each function
+copy's functions, is `pffft_precision_impl.h`. A build with SIMD variants has
+one copy per variant and precision; every copy's external functions have the
+prefix `pffft_TAG_` or `pffftd_TAG_`, where TAG is the variant's id
+(`x86_64_v3`: `pffft_x86_64_v3_`, the copy `f32 x86_64_v3`; the baseline's is
+`baseline`). A copy for x86-64 can have complex kernels for four and for eight
+lanes. The name of a function for eight lanes ends in `/8` (`passf8<0>/8`), as
+the names are otherwise the same. `layout.py copies LIB` lists a library's
+copies, the object each came from and how many functions it has. Older
+revisions compiled the functions for eight lanes in files of their own, so a
+copy has two objects there (`pffft, pffft_eight`). The object of each function
 comes from the map with MSVC and clang-cl, from the symbol table with ELF
 (each object's static functions follow the name of its source there), and on
 macOS from the map that the pads make the linker write. A Mach-O library
@@ -301,7 +306,11 @@ are `plain` (the ordinary build), `identity`, `reverse`, `seed:N` and
 `file:PATH`; `spread` is plain and four seeds. A seed sorts the functions by
 a hash of the seed and each function's name, so that the functions two
 revisions share keep the same order relative to each other in both. A kernel
-that was renamed counts by its new name (`.github/codegen-renames`).
+that was renamed counts by its new name (`.github/codegen-renames`). The
+functions for eight lanes come after all others, as in older revisions, which
+compiled them in a file of their own. A line with `/8` (`passf8<0>/8`) in an
+order from a file puts one elsewhere. Without such lines they take the order of
+the lines for four lanes.
 
 `benchmarks/function_order.py` does it as the compiler launcher of C and C++,
 for GCC and Clang: each source is compiled to assembly, its functions are

@@ -24,8 +24,9 @@ the change touched. -v prints the differences of the functions named.
 Functions are paired by their names in the source, as the first form and
 loops print them, with their copy where the library tells it (see copies):
 rfftf1_ps [f32], whether it was compiled as C or as C++, and radf4<0> [f64]
-for an instance of a template. A kernel of an older revision goes by its
-present name (.github/codegen-renames: radf4<0> for radf4_ps). FUNCTION
+for an instance of a template. A function for eight lanes ends in /8
+(passf8<0>/8 [f32]). A kernel of an older revision goes by its present name
+(.github/codegen-renames: radf4<0> for radf4_ps). FUNCTION
 is such a name, or one without its copy, which stands for the function in
 every copy. diff compares linked libraries, and code alone: a changed constant
 or table is not seen, nor a call through the PLT that goes elsewhere. On Arm
@@ -45,7 +46,8 @@ pffft_x86_64_v3_, the copy f32 x86_64_v3; the baseline's is baseline; in
 libraries from before the variants were checked in, the variant's name in
 lower case with every other character turned into _: SSE1+FMA, sse1_fma). The object that holds a copy's *_transform_internal is
 that copy, and every function of the object, static ones included, is part
-of it.
+of it. Older revisions compiled the functions for eight lanes in a file of
+their own (pffft_eight.cpp): a copy then has two objects.
 
 The addresses come from nm (llvm-nm or GNU nm: ELF and Mach-O), or, for a
 library linked by MSVC or lld-link (clang-cl), from the map file that
@@ -137,6 +139,8 @@ FUNC_BASES = {
 
 # pffft_transform_internal, pffftd_x86_64_v3_transform_internal: one per copy
 COPY_ANCHOR = re.compile(r"^(pffftd?)(?:_(\w+?))?_transform_internal$")
+
+
 def kernel_base(name: str) -> str:
     """The function of the source that name belongs to: a C++ name
     demangled and without its scope and parameters, without the suffixes of
@@ -152,15 +156,22 @@ UNPREFIXED = {"real_preprocess_4x4", "real_preprocess", "real_finalize_4x4", "re
               "cplx_finalize"}
 
 
+def c_name(name: str) -> str:
+    """A name with C linkage without the suffixes of clones and .cold."""
+    return symbols.CLONE.sub("", symbols.COLD.sub("", name))
+
+
 def plain_name(f: Fn) -> str:
     """The name of a function that two revisions share, whether each has it
     as C or as C++: demangled, without scope and parameters
     (symbols.source_name()), and for UNPREFIXED without the copy's prefix. The
-    suffixes of clones and .cold stay: each is code of its own."""
+    suffixes of clones and .cold stay: each is code of its own. A function for
+    eight lanes ends in /8, or is one of EightApi."""
     cold = symbols.COLD.search(f.name)
     name = f.name[:cold.start()] if cold else f.name
     clone = symbols.CLONE.search(name)
-    base = f.base if f.base in UNPREFIXED else symbols.source_name(name)
+    base, lanes = symbols.without_lanes(f.base)
+    base = base + lanes if base in UNPREFIXED else symbols.source_name(name, eight=bool(lanes))
     return base + (clone.group(0) if clone else "") + (cold.group(0) if cold else "")
 
 
@@ -193,7 +204,7 @@ def copy_prefixes(names) -> dict:
     names: pffft_ -> f32, pffftd_x86_64_v3_ -> f64 x86_64_v3."""
     out = {}
     for name in names:
-        m = COPY_ANCHOR.match(kernel_base(name))
+        m = COPY_ANCHOR.match(c_name(name))
         if m:
             tag = m.group(2) or ""
             out[f"{m.group(1)}_{tag + '_' if tag else ''}"] = copy_name("f64" if m.group(1) == "pffftd" else "f32", tag)
@@ -206,7 +217,7 @@ def named_copy(name: str, prefixes: dict):
     f64 x86_64_v3, transform), or validate_PREFIXsimd[_ex]; else (None,
     None). In a build without variants, pffft_common.c's functions have the
     prefix too (pffft_aligned_malloc), but not a FUNC base."""
-    base = kernel_base(name)
+    base = c_name(name)
     for prefix in sorted(prefixes, key=len, reverse=True):  # the longest first: pffft_sse1_fma_ before pffft_sse1_
         if base.startswith(prefix) and base[len(prefix):] in FUNC_BASES:
             return prefixes[prefix], base[len(prefix):]
@@ -224,6 +235,21 @@ def obj_stem(path: str) -> str:
     return stem
 
 
+def one_copy(fns: list) -> list:
+    """[Fn] with one copy for four and eight lanes. A library of an older
+    revision has two, as it had two files (symbols.whole_object()). Its
+    copies f32 and "f32 eight" are the copy f32 here, and the base of a
+    function for eight lanes ends in /8."""
+    out = []
+    for f in fns:
+        copy, eight = symbols.whole_object((f.copy or "").replace(" ", "_"))
+        if eight:
+            base = f.base if symbols.has_eight(f.base) else f.base + symbols.EIGHT
+            f = f._replace(copy=copy.replace("_", " ", 1), base=base)
+        out.append(f)
+    return out
+
+
 def functions(lib: Path) -> list:
     """The functions of lib (static ones included), each with the object
     and the copy it came from: [Fn], in no particular order."""
@@ -233,6 +259,12 @@ def functions(lib: Path) -> list:
 def attribute(lib: Path):
     """(functions(lib), where their objects came from: "map file NAME",
     "ld64 map file NAME", "ELF file entries", or "names only (...)")."""
+    fns, source = library_functions(lib)
+    return one_copy(fns), source
+
+
+def library_functions(lib: Path):
+    """attribute(), with a copy per file (one_copy())."""
     lib = Path(lib)
     if lib.suffix.lower() == ".dll":
         path = find_map(lib)
@@ -400,6 +432,14 @@ def elf_functions(lib: Path) -> list:
     for copy, by in sorted(votes.items(), key=lambda kv: -max(kv[1].values())):
         o = max(by, key=by.get)
         if 2 * by[o] > sum(by.values()) and o not in copy_of:
+            obj_of[copy], copy_of[o] = o, copy
+    # An object for eight lanes can be left without a copy. It then belongs to the
+    # copy of the object next to it
+    for o in {o for _, _, o in grouped} - set(copy_of):
+        whole, eight = symbols.whole_object(o)
+        copy = copy_of.get(whole) if eight else None
+        if copy:
+            copy += "_eight" if " " in copy else " eight"
             obj_of[copy], copy_of[o] = o, copy
     prefix_of = {c: p for p, c in prefixes.items()}
     out = [Fn(a, n, o, copy_of.get(o), func_base(n, prefix_of.get(copy_of.get(o)))) for a, n, o in grouped]
@@ -707,6 +747,23 @@ def diff_lines(code_a: dict, code_b: dict, verbose):
                         " functions: compare_many.py --orders)" if pad else "") + "\n")
 
 
+def selftest_eight_object() -> bool:
+    """elf_functions() of what nm prints of a library with a file for eight
+    lanes. No function with a name of its copy lies in the code of that file."""
+    global run_nm, nm_symbols
+    text = ("0 a pffft.cpp\n10 t passf8_ps\n0 a pffft_eight.cpp\n20 t passf8_ps\n0 a\n"
+            "18 t pffft_transform_internal\n1c t pffft_eight_transform_internal\n")
+    kept = run_nm, nm_symbols
+    run_nm = lambda lib, *options: text
+    nm_symbols = lambda lib: [(int(f[0], 16), f[2]) for f in map(str.split, text.splitlines()) if f[1] == "t"]
+    try:
+        fns = elf_functions(Path("libpffft.so"))
+    finally:
+        run_nm, nm_symbols = kept
+    return [(f.obj, f.copy) for f in fns] == [("pffft", "f32"), ("pffft_eight", "f32 eight"), ("pffft", "f32"),
+                                              ("pffft_eight", "f32 eight")]
+
+
 def selftest() -> int:
     """diff takes out addresses, and nothing else."""
     def lib(at: int, *texts) -> dict:
@@ -739,6 +796,26 @@ def selftest() -> int:
     ok = "1 functions the same" in "".join(diff_lines(old, new, []))
     failed += not ok
     print(f"{'ok' if ok else 'FAILED'}: a renamed kernel")
+    # four and eight lanes from two files of C, and from one file
+    cplx8 = "_ZN12_GLOBAL__N_15Cplx8INS_6LayoutINS_11SimdBackendELi%dEEEE6passf8ILi0EEEvv"
+    two = with_copies([(1, "passf8_ps", "pffft"), (2, "passf8_ps", "pffft_eight"), (3, "pffft_transform_internal", "pffft"),
+                       (4, "pffft_eight_transform_internal", "pffft_eight"), (5, "pffft_eight_cplx_finalize", "pffft_eight"),
+                       (6, "pffft_x_eight_zreorder", "x_eight"), (7, "pffft_x_eight_transform_internal", "x_eight")])
+    one = with_copies([(1, cplx8 % 4, "pffft"), (2, cplx8 % 8, "pffft"), (3, "pffft_transform_internal", "pffft"),
+                       (4, "_ZN12_GLOBAL__N_18EightApi9transformEv", "pffft"),
+                       (5, "_ZN12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE13cplx_finalizeEv", "pffft"),
+                       (6, "_ZN12_GLOBAL__N_18EightApi8zreorderEv", "x"), (7, "_ZN12_GLOBAL__N_18EightApi9transformEv", "x"),
+                       (8, "pffft_x_transform_internal", "x")])
+    names = [[current(f"{plain_name(f)} [{f.copy}]") for f in one_copy(fns)] for fns in (two, one)]
+    ok = names[0] == names[1][:7] == ["passf8<0> [f32]", "passf8<0>/8 [f32]", "pffft_transform_internal [f32]",
+                                      "EightApi::transform [f32]", "cplx_finalize/8 [f32]", "EightApi::zreorder [f32 x]",
+                                      "EightApi::transform [f32 x]"]
+    ok = ok and list(copies(one_copy(two))) == list(copies(one_copy(one))) == ["f32", "f32 x"]
+    failed += not ok
+    print(f"{'ok' if ok else 'FAILED'}: four and eight lanes from two files and from one" + ("" if ok else f": {names}"))
+    ok = selftest_eight_object()
+    failed += not ok
+    print(f"{'ok' if ok else 'FAILED'}: the object for eight lanes, with its hidden function in the other object's code")
     return 1 if failed else 0
 
 
@@ -775,7 +852,8 @@ def loose(insns, code: dict, immediates: bool) -> list:
 def copies(fns) -> dict:
     """{copy: {prec, tag, obj, functions}} of [Fn], in the order of their
     names: the copies of pffft_priv_impl.h in a library, the object each
-    came from and how many functions it has."""
+    came from (two for a copy that had a file for eight lanes) and how many
+    functions it has."""
     out = {}
     for f in fns:
         if f.copy in (None, UNKNOWN):
@@ -783,8 +861,8 @@ def copies(fns) -> dict:
         prec, _, tag = f.copy.partition(" ")
         c = out.setdefault(f.copy, {"prec": prec, "tag": tag, "obj": f.obj, "functions": 0})
         c["functions"] += 1
-        if c["obj"] is None:
-            c["obj"] = f.obj
+        if f.obj is not None and f.obj not in (c["obj"] or "").split(", "):
+            c["obj"] = ", ".join(sorted([o for o in (c["obj"], f.obj) if o]))
     return dict(sorted(out.items()))
 
 
@@ -792,12 +870,12 @@ def cmd_copies(lib: Path) -> None:
     fns, source = attribute(lib)
     print(f"{lib}: objects from the {source}")
     for copy, c in copies(fns).items():
-        print(f"  {copy:<16} {c['obj'] or '-':<16} {c['functions']:4d} functions")
+        print(f"  {copy:<16} {c['obj'] or '-':<36} {c['functions']:4d} functions")
     none = sum(1 for f in fns if f.copy is None)
     unknown = sum(1 for f in fns if f.copy == UNKNOWN)
-    print(f"  {'no copy':<16} {'':<16} {none:4d} functions")
+    print(f"  {'no copy':<16} {'':<36} {none:4d} functions")
     if unknown:
-        print(f"  {'copy unknown':<16} {'':<16} {unknown:4d} functions (the library does not tell their object)")
+        print(f"  {'copy unknown':<16} {'':<36} {unknown:4d} functions (the library does not tell their object)")
 
 
 def main() -> None:
