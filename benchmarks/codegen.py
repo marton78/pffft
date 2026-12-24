@@ -13,7 +13,10 @@ pffft), their functions and data objects by the function of the source they
 belong to (symbols.py): a C++ name demangled, without its scope and
 parameters, and without the suffixes of compiler clones, so that a function
 compiled as C pairs with the same function compiled as C++ in an unnamed
-namespace. --rename OLD=NEW renames A's functions whose name matches the
+namespace. Where two functions of an object then have the same name (X::k
+and Y::k, two clones), the second is k#2, in the order of their symbols, and
+so are the calls of it and the pointers to it. A function that the object
+does not define goes by its whole C++ name. --rename OLD=NEW renames A's functions whose name matches the
 regular expression OLD before pairing, and the targets of A's calls and
 relocations with them (a function that became a template instance:
 --rename '^passf4_ps$=passf4<0>').
@@ -94,6 +97,10 @@ that diff reports each as it must:
                  (x86-64 only; vmovups becomes vmovaps): code differs
   c-and-c++      a static C function against the same function compiled as
                  C++ in an unnamed namespace: identical (pairing)
+  scopes         a call of Y::k in place of X::k, both in the object and with
+                 other code: the caller differs; the same with static
+                 functions (scopes-static) and with functions of another
+                 object (scopes-extern)
   renamed        two C functions and their caller against the template
                  instances that replace them, with renames: identical
   not-renamed    the same without the renames: the functions on one side each
@@ -239,6 +246,11 @@ class Elf:
         return {s["name"]: s for s in self.symbols
                 if s["type"] in (2, 10) and s["name"] and 0 < s["shndx"] < len(self.sections)}
 
+    def objects(self) -> dict:
+        """name -> symbol of the data objects defined here."""
+        return {s["name"]: s for s in self.symbols
+                if s["type"] in (1, 6) and s["name"] and 0 < s["shndx"] < len(self.sections) and s["size"]}
+
     def section_bytes(self, idx: int) -> bytes:
         s = self.sections[idx]
         if s["type"] == 8:  # SHT_NOBITS
@@ -352,7 +364,7 @@ class Resolver:
             return f"abs+{add}"
         shndx = sym["shndx"]
         named = sym["type"] in (1, 2) and sym["name"]  # object, function
-        name = _name(sym["name"]) if sym["name"] else ""
+        name = _name(sym["name"]) if sym["shndx"] == 0 or sym["name"] in _KEY else sym["name"]
         if sym["shndx"] == 0:  # undefined: an external symbol
             return f"{name}+{add}"
         if not (0 < shndx < len(e.sections)):
@@ -367,12 +379,11 @@ class Resolver:
             return f"code({where})"
         if sym["bind"] != 0 and named:  # a global object: by name
             return f"{name}+{add}"
-        name = _LOCAL_STATIC.sub("", name)
         if sym["type"] == 1 and sym["size"]:
             # a local data object: all of it, and the addend apart (it can
             # hold a bias of the instruction, as Arm's PC-relative REL32 does)
             data = self.data(shndx, sym["value"], sym["size"], depth, seen, loose)
-            return f"{name}+{add}/align{sec['align']}:{data}" + self._reltable(sym, depth, seen)
+            return f"{self._object(sym)}+{add}/align{sec['align']}:{data}" + self._reltable(sym, depth, seen)
         start = sym["value"] + add
         if not 0 <= start < max(1, sec["size"]):
             # not located (an addend with a bias that _thumb_pic did not
@@ -382,9 +393,8 @@ class Resolver:
         obj = next((o for o in self.by_section.get(shndx, []) if o["type"] == 1 and o["size"]
                     and o["value"] <= start < o["value"] + o["size"]), None)
         if obj is not None:
-            oname = _LOCAL_STATIC.sub("", symbols.source_name(obj["name"]))
             data = self.data(shndx, obj["value"], obj["size"], depth, seen, loose)
-            return f"{oname}+{start - obj['value']}/align{sec['align']}:{data}" + self._reltable(obj, depth, seen)
+            return f"{self._object(obj)}+{start - obj['value']}/align{sec['align']}:{data}" + self._reltable(obj, depth, seen)
         # a section symbol by its section's kind (.rodata.cst16 and
         # .rodata.cst16._ZN... are both .rodata.cst16)
         label = re.sub(r"^(\.[a-z]+(?:\.[a-z]+\d*)?).*", r"\1", sec["name"]) \
@@ -394,6 +404,13 @@ class Resolver:
         if soft is not None and near > size:
             soft.append(self.data(shndx, start, near, depth, seen))
         return f"{label}/align{sec['align']}:{self.data(shndx, start, size, depth, seen, loose)}"
+
+    def _object(self, sym: dict) -> str:
+        """The name of a data object whose bytes are compared with it: a
+        constant by its plain name, as another one of the same name and
+        bytes is as good; a variable by its key."""
+        name = _name(sym["name"])
+        return name if self.elf.sections[sym["shndx"]]["flags"] & 1 else re.sub(r"#\d+$", "", name)
 
     def _reltable(self, obj: dict, depth: int, seen: dict) -> str:
         """What the entries of LLVM's relative lookup table point to: 32-bit
@@ -565,16 +582,14 @@ class Resolver:
     def objects(self) -> dict:
         """The named data objects: source name -> the alignment of their
         section, their bytes and what they point to."""
-        out, local = {}, set()
-        for s in self.elf.symbols:
-            if s["type"] == 1 and s["name"] and 0 < s["shndx"] < len(self.elf.sections) and s["size"]:
-                align = self.elf.sections[s["shndx"]]["align"]
-                out[s["name"]] = f"align{align}:" + self.data(s["shndx"], s["value"], s["size"])
-                if s["bind"] == 0:
-                    local.add(s["name"])
-        k = keys(out, ((_LOCAL_STATIC.pattern, ""),))
-        self.local_objects = {key for key, sym in k.items() if sym in local}
-        return {key: out[sym] for key, sym in k.items()}
+        out, objs = {}, self.elf.objects()
+        k = object_keys(self.elf)
+        self.local_objects = {key for key, sym in k.items() if objs[sym]["bind"] == 0}
+        for key, sym in k.items():
+            s = objs[sym]
+            align = self.elf.sections[s["shndx"]]["align"]
+            out[key] = f"align{align}:" + self.data(s["shndx"], s["value"], s["size"])
+        return out
 
     def local_functions(self) -> set:
         return {s["name"] for s in self.elf.symbols if s["type"] == 2 and s["bind"] == 0}
@@ -590,6 +605,11 @@ class Resolver:
                 for name, s in self.elf.functions().items() if name in self.funcs}
 
 
+def object_keys(elf: Elf) -> dict:
+    """{key: symbol} of the named data objects."""
+    return keys(elf.objects(), ((_LOCAL_STATIC.pattern, ""),))
+
+
 def keys(syms, rename=()) -> dict:
     """{key: symbol} of the symbols syms: the key is the source name
     (symbols.py), renamed by rename ([(regex, replacement)]); a name that
@@ -598,8 +618,11 @@ def keys(syms, rename=()) -> dict:
     that of the name it goes by: aliases())."""
     symbols.prime(syms)
     out = {}
-    for sym in sorted(syms, key=lambda s: (_ALIAS.get(s, s), s)):
-        name = _renamed(_name(sym), rename)
+
+    def order(sym):  # x.9 before x.10
+        return [(int(p), "") if p.isdigit() else (-1, p) for p in re.split(r"(\d+)", sym)]
+    for sym in sorted(syms, key=lambda s: (order(_ALIAS.get(s, s)), order(s))):
+        name = _renamed(_source(sym), rename)
         k, key = 1, name
         while key in out:
             k += 1
@@ -823,6 +846,10 @@ _RENAME = ()
 # the functions of the object being read that have more than one name:
 # symbol -> the name it goes by (aliases())
 _ALIAS = {}
+# the functions and data objects defined in the object being read: symbol ->
+# key (keys()), so that a call and a pointer name the one of two functions of
+# the same name that they go to (X::k is k, Y::k is k#2)
+_KEY = {}
 
 
 def _renamed(name: str, rename) -> str:
@@ -835,6 +862,19 @@ def _renamed(name: str, rename) -> str:
 
 
 def _name(sym: str) -> str:
+    """The name of a symbol for a call or a pointer to it: its key if it is
+    defined in the object, else extern and all that the symbol tells: a C++
+    name with its scope and parameters, as nothing else tells X::k and Y::k
+    apart."""
+    sym = _ALIAS.get(sym, sym)
+    if sym in _KEY or not sym:
+        return _KEY.get(sym, "")
+    full = symbols.demangle([sym]).get(sym, sym)
+    return "extern " + (full if full != sym else _source(sym))
+
+
+def _source(sym: str) -> str:
+    """The function of the source that a symbol belongs to, renamed."""
     sym = _ALIAS.get(sym, sym)
     return _renamed(symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym), _RENAME)
 
@@ -1141,7 +1181,7 @@ class ObjInfo:
     keyed by source name (keys())."""
 
     def __init__(self, path: Path, tool: str, code_only: bool, rename, objdump_args=()):
-        global _MACHO_NAMES, _RENAME, _ALIAS
+        global _MACHO_NAMES, _RENAME, _ALIAS, _KEY
         self.path = path
         data = path.read_bytes()
         self.format = object_format(data)
@@ -1155,6 +1195,9 @@ class ObjInfo:
             _ALIAS = aliases(elf) if elf else {}
             addrs, encs = {}, {}
             self.raw = read_code(path, tool, elf, objdump_args)
+            _KEY = {_ALIAS.get(sym, sym): key for key, sym in keys(self.raw).items()}
+            if elf:
+                _KEY.update({sym: key for key, sym in object_keys(elf).items()})
             code = normalised(self.raw, code_only or self.format != "ELF", elf, addrs, encs)
             self.sym = keys(code)  # key -> symbol, renamed (_RENAME)
             self.code = {k: code[sym] for k, sym in self.sym.items()}
@@ -1174,6 +1217,7 @@ class ObjInfo:
             _MACHO_NAMES = False
             _RENAME = ()
             _ALIAS = {}
+            _KEY = {}
 
     def loops(self, key: str) -> list:
         sym = self.sym[key]
@@ -1480,6 +1524,17 @@ CXX_C = ("__attribute__((noinline)) static float k(float x) { return x * 3.0f + 
          "float f(float x) { return k(x) * k(x + 1.0f); }\n")
 CXX_CPP = ("namespace { __attribute__((noinline)) float k(float x) { return x * 3.0f + 1.0f; } }\n"
            "extern \"C\" float f(float x) { return k(x) * k(x + 1.0f); }\n")
+# two functions of one name in two scopes, and a caller that goes to the other
+# one: functions that other objects can call (the call has a relocation),
+# functions of this object alone (it has none), and functions of others
+_SCOPES = ("namespace X { __attribute__((noinline)) %s int k(int x) { return x * 3; } }\n"
+           "namespace Y { __attribute__((noinline)) %s int k(int x) { return x ^ 9; } }\n"
+           "extern \"C\" int f(int x) { return %s::k(x + 1); }\n"
+           "extern \"C\" int g(int x) { return X::k(x) + Y::k(x + 1); }\n")
+SCOPES = (_SCOPES % ("", "", "X"), _SCOPES % ("", "", "Y"), "fix: f: ")
+SCOPES_STATIC = (_SCOPES % ("static", "static", "X"), _SCOPES % ("static", "static", "Y"), "fix: f: ")
+SCOPES_EXTERN = ("namespace X { int k(int); }\nextern \"C\" int f(int x) { return X::k(x + 1); }\n",
+                 "namespace Y { int k(int); }\nextern \"C\" int f(int x) { return Y::k(x + 1); }\n", "fix: f: ")
 # a function that became a template instance, and its callers: the same
 # code with RENAMED applied to A (codegen_gate.py: .github/codegen-renames)
 RENAMED_C = ("__attribute__((noinline)) static float k_ps(float x) { return x * 3.0f + 1.0f; }\n"
@@ -1533,6 +1588,9 @@ def selftest(cc: str, objdump_args=()) -> int:
         cases["vector-align"] = VECTOR_ALIGN + ("c", "c", ["-mavx2"])
         cases["encoding"] = ENCODING + ("c", "c", [])
     cases["c-and-c++"] = (CXX_C, CXX_CPP, None, "c", "cpp", [])
+    cases["scopes"] = SCOPES + ("cpp", "cpp", [])
+    cases["scopes-static"] = SCOPES_STATIC + ("cpp", "cpp", [])
+    cases["scopes-extern"] = SCOPES_EXTERN + ("cpp", "cpp", [])
     cases["renamed"] = (RENAMED_C, RENAMED_CPP, None, "c", "cpp", [])
     cases["not-renamed"] = (RENAMED_C, RENAMED_CPP, "only in", "c", "cpp", [])
     cases["aliased"] = (ALIASED_A, ALIASED_B, None, "c", "c", [])
