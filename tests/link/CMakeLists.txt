@@ -8,8 +8,8 @@
 #   baseline and the variant both instantiate, in a library of either
 #   member order; a function that both define.
 # * check_runtime_refs: no reference to the C++ runtime, nothing outside
-#   the C runtime's allowlist of the platform. Fixture: a library with an
-#   object that calls operator new.
+#   the C runtime's allowlist of the platform. Fixtures: a library with an
+#   object that calls operator new, on macOS also for two architectures.
 # * check_exports_pffft (a shared library, ELF or Mach-O): the library
 #   exports every function that the public headers of its precisions declare
 #   with PFFFT_EXPORT, and the self-tests of the SIMD macros, and nothing
@@ -165,6 +165,18 @@ if (NOT BUILD_SHARED_LIBS AND NOT _link_asan)
   set_tests_properties(check_runtime_refs_fixture PROPERTIES
     SKIP_REGULAR_EXPRESSION "SKIPPED:"
     PASS_REGULAR_EXPRESSION "C\\+\\+ runtime \\(new or delete\\)")
+  # the same library for two architectures: the check must fail for each,
+  # though nm reads the host's alone (not with machine options in the flags,
+  # which one of the two would refuse)
+  if (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}" MATCHES "(^| )-(m|arch|-?target)")
+    pffft_link_fixture(pffft_fixture_cxx_universal fixture_c_object.c fixture_cxx_runtime.cpp)
+    set_target_properties(pffft_fixture_cxx_universal PROPERTIES OSX_ARCHITECTURES "arm64;x86_64")
+    add_test(NAME check_runtime_refs_fixture_universal
+      COMMAND ${CMAKE_COMMAND} ${_runtime_args} "-DLIBS=$<TARGET_FILE:pffft_fixture_cxx_universal>"
+              -P "${_runtime_script}")
+    set_tests_properties(check_runtime_refs_fixture_universal PROPERTIES
+      PASS_REGULAR_EXPRESSION "\\(new or delete\\).*\\(new or delete\\).*failed for [^ ]+ and ")
+  endif()
 endif()
 
 # --- a shared library exports what the public headers declare, no more, no less

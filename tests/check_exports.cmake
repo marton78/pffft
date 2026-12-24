@@ -15,7 +15,10 @@
 #
 # It reads the dynamic symbols (ELF) or the external ones (Mach-O) that
 # the library defines; names that the linker defines are allowed.
+# A universal library of macOS is read once per architecture
+# (macho_slices.cmake).
 cmake_minimum_required(VERSION 3.10)
+include("${CMAKE_CURRENT_LIST_DIR}/macho_slices.cmake")
 foreach (_v FORMAT LIB MACRO HEADERS)
   if (NOT ${_v})
     message(FATAL_ERROR "check_exports: -D${_v}= missing")
@@ -25,6 +28,7 @@ if (NOT NM)
   message("SKIPPED: no nm to read the symbols found")
   return()
 endif()
+check_each_slice("${LIB}")
 
 # the names that the headers declare with MACRO: the identifier before the
 # parenthesis of each declaration, without comments and preprocessor lines
@@ -63,7 +67,7 @@ else()
   message("SKIPPED: format ${FORMAT}: exports are not read here")
   return()
 endif()
-execute_process(COMMAND "${NM}" ${args} "${LIB}" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+execute_process(COMMAND "${NM}" ${args} ${NM_ARCH} "${LIB}" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
 if (NOT rc EQUAL 0)
   message(FATAL_ERROR "${NM} ${args} ${LIB} failed: ${err}")
 endif()
