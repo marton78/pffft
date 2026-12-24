@@ -1749,8 +1749,7 @@ template <class L> struct Real3
    and the plain loop of Real4::bodyb): a_ and b_ are cc(0) of input blocks
    1 and 3, c_ and d_ cc(ido-1) of blocks 0 and 2; o0..o3 get ch(ido-1) of
    output blocks 0..3. It declares a, b, c and d in the caller's block, sets
-   its tr1, tr2, ti1 and ti2 (as RADB4_FIRST does) and uses its
-   minus_sqrt2. */
+   its tr1, tr2, ti1 and ti2 and uses its minus_sqrt2. */
 #define RADB4_LAST(a_, b_, c_, d_, o0, o1, o2, o3) \
   Reg c = c_, d = d_;                              \
   Reg a = a_, b = b_;                              \
