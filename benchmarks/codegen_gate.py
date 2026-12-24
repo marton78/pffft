@@ -114,6 +114,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import codegen  # noqa: E402
+import symbols  # noqa: E402
 
 COMMON = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
           "-DPFFFT_BUILD_BENCHMARKS=OFF", "-DPFFFT_BUILD_EXAMPLES=OFF",
@@ -663,29 +664,6 @@ def public_names(include: Path) -> set:
     return names
 
 
-def read_renames(path: Path) -> list:
-    """[(OLD, NEW)] of a file of renames (.github/codegen-renames): a line
-    OLD=NEW per function, OLD a regular expression for its name in an older
-    revision (symbols.py), NEW its name since; # starts a comment. Two
-    lines with one NEW fail: their functions would pair with each other's."""
-    out, seen = [], {}
-    if not path.exists():
-        return out
-    for n, line in enumerate(path.read_text().splitlines(), 1):
-        line = line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        old, sep, new = line.partition("=")
-        if not sep or not old.strip() or not new.strip():
-            raise Error(f"{path}:{n}: not OLD=NEW: {line}")
-        re.compile(old.strip())
-        if new.strip() in seen:
-            raise Error(f"{path}:{n}: {new.strip()} already at line {seen[new.strip()]}")
-        seen[new.strip()] = n
-        out.append((old.strip(), new.strip()))
-    return out
-
-
 def library_facts(lib: Path, tmp: Path, public: set, rename=()) -> dict | None:
     """exports (the public names that the library defines as global
     symbols; a static library's are hidden, the build's visibility preset),
@@ -756,7 +734,7 @@ def cmd_report(args) -> int:
     names = targets_arg(args.targets)
     if not explicit:  # those that a build was asked for
         names = [n for n in names if any(read_result(out / r / n) for p in pairs for r in p)]
-    rename = read_renames(Path(args.renames))
+    rename = symbols.read_renames(args.renames)
     lines = ["# Codegen gate", ""]
     for rname in sorted({r for p in pairs for r in p}):
         c = out / rname / "commit"
@@ -1293,7 +1271,7 @@ def main() -> None:
     try:
         sys.exit(dict(targets=cmd_targets, build=cmd_build, report=cmd_report, hashes=cmd_hashes,
                       selftest=cmd_selftest)[args.cmd](args))
-    except (Error, codegen.Error, OSError, subprocess.CalledProcessError) as e:
+    except (Error, codegen.Error, ValueError, OSError, subprocess.CalledProcessError) as e:
         print(f"codegen_gate.py: {e}", file=sys.stderr)
         sys.exit(2)
 

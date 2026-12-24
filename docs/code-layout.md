@@ -300,7 +300,9 @@ for pads; `aa` is the A/A, the same libraries loaded as copies). The orders
 are `plain` (the ordinary build), `identity`, `reverse`, `seed:N` and
 `file:PATH`; `spread` is plain and four seeds. A seed sorts the functions by
 a hash of the seed and each function's name, so that the functions two
-revisions share keep the same order relative to each other in both.
+revisions share keep the same order relative to each other in both. A kernel
+that has another name since counts by its new name
+(`.github/codegen-renames`).
 
 `benchmarks/function_order.py` does it as the compiler launcher of C and C++,
 for GCC and Clang: each source is compiled to assembly, its functions are

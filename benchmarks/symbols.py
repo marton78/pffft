@@ -9,16 +9,23 @@ compiled as C or as C++ and whether the compiler cloned it.
     source_name("_ZN5pffft6detail6passf4INS_3SseEEEviiPKfPf")  passf4<pffft::Sse>
     source_name("radf4_ps.cold")                              radf4_ps.cold
 
+    current_name("radf4_ps")                                  radf4<0>
+
 A C++ name is demangled (llvm-cxxfilt, or GNU's c++filt; llvm-undname for
-those of clang-cl), once per process for all names asked, then its parameters, return type and the namespaces and
-classes around it are dropped; a template's arguments stay, as they tell
+those of clang-cl), once per process for all names asked, then its
+parameters, return type and the namespaces and classes around it are dropped; a template's arguments stay, as they tell
 its instances apart. The suffixes of compiler clones go: GCC's .isra.N,
 .constprop.N, .part.N, .lto_priv.N, .localalias, and Clang's .llvm.N and
 .specialized.N. A part that GCC moved out of a function keeps its .cold:
 it is code of its own, elsewhere.
 
+current_name() is the name that a function of an older revision has since
+.github/codegen-renames (a kernel that became a template instance), so that
+two revisions share it.
+
 Python 3.7 and later (function_order.py runs on the Raspberry Pi's).
 """
+import os
 import re
 import shutil
 import subprocess
@@ -27,7 +34,10 @@ import sys
 CLONE = re.compile(r"(\.(isra|constprop|part|lto_priv|llvm|specialized)\.\d+|\.localalias)+")
 COLD = re.compile(r"\.cold(\.\d+)?$")
 
+RENAMES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "codegen-renames")
+
 _cache = {}
+_renames = None
 
 
 def demangle(names):
@@ -174,3 +184,46 @@ def source_name(name):
         if d != base:
             base = _unqualified(d)
     return base + (cold.group(0) if cold else "")
+
+
+def read_renames(path):
+    """[(OLD, NEW)] of a file of renames (.github/codegen-renames): a line
+    OLD=NEW per function, OLD a regular expression for its name in an older
+    revision (source_name()), NEW its name since; # starts a comment. Two
+    lines with one NEW fail: their functions would pair with each other's.
+    A file that is not there has no renames."""
+    out, seen = [], {}
+    if not os.path.exists(str(path)):
+        return out
+    with open(str(path)) as f:
+        lines = f.read().splitlines()
+    for n, line in enumerate(lines, 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        old, sep, new = (x.strip() for x in line.partition("="))
+        if not sep or not old or not new:
+            raise ValueError("%s:%d: not OLD=NEW: %s" % (path, n, line))
+        re.compile(old)
+        if new in seen:
+            raise ValueError("%s:%d: %s already at line %d" % (path, n, new, seen[new]))
+        seen[new] = n
+        out.append((old, new))
+    return out
+
+
+def renamed(name, renames):
+    """name renamed by the first of renames that matches it: one rename per
+    name, none applied to another's result."""
+    for old, new in renames:
+        if re.search(old, name):
+            return re.sub(old, new, name)
+    return name
+
+
+def current_name(name):
+    """The name that a function of an older revision (source_name()) has now."""
+    global _renames
+    if _renames is None:
+        _renames = read_renames(RENAMES)
+    return renamed(name, _renames)

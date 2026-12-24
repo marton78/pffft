@@ -894,7 +894,7 @@ def keys(syms, rename=()) -> dict:
     symbols.prime(syms)
     out = {}
     for sym in sorted(syms, key=lambda s: (_order(_ALIAS.get(s, s)), _order(s))):
-        name = _renamed(_source(sym), rename)
+        name = symbols.renamed(_source(sym), rename)
         k, key = 1, name
         while key in out:
             k += 1
@@ -1126,15 +1126,6 @@ _ALIAS = {}
 _KEY = {}
 
 
-def _renamed(name: str, rename) -> str:
-    """name renamed by the first of rename ([(regex, replacement)]) that
-    matches it: one rename per name, none applied to another's result."""
-    for old, new in rename:
-        if re.search(old, name):
-            return re.sub(old, new, name)
-    return name
-
-
 def _name(sym: str) -> str:
     """The name of a symbol for a call or a pointer to it: its key if it is
     defined in the object, else extern and all that the symbol tells: a C++
@@ -1152,7 +1143,7 @@ def _name(sym: str) -> str:
 def _source(sym: str) -> str:
     """The function of the source that a symbol belongs to, renamed."""
     sym = _ALIAS.get(sym, sym)
-    return _renamed(symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym), _RENAME)
+    return symbols.renamed(symbols.source_name(sym.removeprefix("_") if _MACHO_NAMES else sym), _RENAME)
 
 
 def aliases(elf, rename=None) -> dict:
@@ -1170,7 +1161,7 @@ def aliases(elf, rename=None) -> dict:
     out = {}
     for names in at.values():
         if len(names) > 1:
-            first = min(names, key=lambda n: (_renamed(symbols.source_name(n), rename), n))
+            first = min(names, key=lambda n: (symbols.renamed(symbols.source_name(n), rename), n))
             out.update((n, first) for n in names)
     return out
 
@@ -1188,7 +1179,7 @@ def symbol_facts(elf: Elf, rename=()) -> dict:
     syms = [s for s in elf.symbols if s["name"] and s["shndx"] and (s["type"] in (1, 2, 6, 10) or s["bind"])]
     symbols.prime(s["name"] for s in syms)
     for s in sorted(syms, key=lambda s: _order(s["name"])):
-        name = _LOCAL_STATIC.sub("", _renamed(symbols.source_name(s["name"]), rename))
+        name = _LOCAL_STATIC.sub("", symbols.renamed(symbols.source_name(s["name"]), rename))
         k, key = 1, name
         while key in out:
             k += 1

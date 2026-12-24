@@ -77,8 +77,11 @@ jobs:
             *) python3 benchmarks/codegen.py selftest --cc "$cc" ;;
           esac
         done
-    - name: self-test of the gate
-      run: python3 benchmarks/codegen_gate.py selftest
+    - name: self-tests of the gate and of the layout tools
+      run: |
+        python3 benchmarks/codegen_gate.py selftest
+        python3 benchmarks/function_order.py selftest
+        python3 benchmarks/compare_many.py --selftest
     - name: build the reference, the merge base and the head
       run: |
         python3 benchmarks/codegen_gate.py build gate --accuracy \
