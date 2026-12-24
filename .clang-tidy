@@ -1,0 +1,19 @@
+# The rules for types in the C++ files of the kernels (src/, *.hpp): a type
+# is declared with using, never typedef, and its name is CamelCase. That
+# holds for member types and for the type parameters of templates too.
+# .github/scripts/check_cxx_style.py runs the check, in CI and by hand.
+#
+# The older sources and headers (*.h, *.c) are left out: they have the names
+# of the C interface, such as PFFFT_Setup and pffft_transform_t.
+---
+Checks: '-*,modernize-use-using,readability-identifier-naming'
+HeaderFilterRegex: '[/\\]src[/\\].*\.hpp$'
+CheckOptions:
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.UnionCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TypedefCase: CamelCase
+  readability-identifier-naming.TypeTemplateParameterCase: CamelCase
+  readability-identifier-naming.TemplateTemplateParameterCase: CamelCase

@@ -1,0 +1,37 @@
+name: C++ style
+
+# The format and the types of the C++ files of the kernels
+# (.github/scripts/check_cxx_style.py). Every pull request runs it, whatever
+# its base branch, as the codegen gate.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: style-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  style:
+    name: clang-format and clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: install the tools
+      run: |
+        python3 -m venv "$RUNNER_TEMP/tools"
+        "$RUNNER_TEMP/tools/bin/pip" install -r .github/clang-tools.txt
+        echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+    # the default build for x86-64: it dispatches, and its variants have the
+    # kernels for eight lanes; clang-tidy takes Clang's options, not all of GCC's
+    - name: configure
+      run: |
+        cmake -S . -B build_style -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+          -DPFFFT_BUILD_TESTS=OFF -DPFFFT_BUILD_BENCHMARKS=OFF -DPFFFT_BUILD_EXAMPLES=OFF
+    - name: check
+      run: python3 .github/scripts/check_cxx_style.py build_style
+    - name: the check can fail
+      run: python3 .github/scripts/check_cxx_style.py --self-test build_style

@@ -405,7 +405,27 @@ one job): trust a narrow band only next to an A/A of the same job.
 
 ### Naming Conventions
 
-#### Types and Structs
+#### Types in the C++ files of the kernels (`src/**/*.hpp`)
+```cpp
+// CamelCase, and declared with using, never typedef. The same holds for
+// member types and the type parameters of templates.
+using Scalar = typename L::Scalar;
+struct SplitPos { ... };
+```
+CI checks these rules with clang-tidy (`.clang-tidy`) and the format of the
+files with clang-format (`.clang-format`), both in the versions of
+`.github/clang-tools.txt`. By hand:
+```bash
+python3 -m venv ~/clang-tools && . ~/clang-tools/bin/activate
+pip install -r .github/clang-tools.txt
+cmake -S . -B build_style -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+python3 .github/scripts/check_cxx_style.py build_style
+```
+The variants with eight lanes are only in a build for x86-64 (on an Apple Mac:
+`-DCMAKE_OSX_ARCHITECTURES=x86_64`). A new `.hpp` that no source of the build
+includes fails the check's `--self-test`.
+
+#### Types and Structs in C
 ```c
 // C structs: typedef struct name_s { ... } name_t;
 typedef struct PFFFT_Setup PFFFT_Setup;
