@@ -237,11 +237,11 @@ endforeach()
 # one rounding of the multiply-adds, where the backend has FMA instructions
 # (test_fused_rounding.c): a program per precision with the flags of the
 # library's baseline, and one per SIMD variant of a build that dispatches at
-# run time. The object library <name>_ops has the C++ files, and only these get
-# the variant's flags. main() must run on every CPU. One target for all files is
+# run time. The object library <name>_ops has the C++ file, and only this one gets
+# the variant's flags. main() must run on every CPU. One target for both files is
 # not enough: Visual Studio projects give a target's C++ flags to its C files.
 function(pffft_fused_rounding_test name prec)
-  add_library(${name}_ops OBJECT test_fused_rounding_ops.cpp test_fused_rounding_eight.cpp)
+  add_library(${name}_ops OBJECT test_fused_rounding_ops.cpp)
   pffft_kernel_cxx_flags(${name}_ops)
   target_activate_cxx_compiler_warnings(${name}_ops)
   add_executable(${name} test_fused_rounding.c $<TARGET_OBJECTS:${name}_ops>)

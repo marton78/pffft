@@ -4,8 +4,8 @@
    integers, which are exact with two roundings too.
 
    This program tests one precision, with the flags of the baseline or of one SIMD variant:
-   - test_fused_rounding_ops.cpp has the operations. It is compiled with these flags.
-   - test_fused_rounding_eight.cpp has those of the eight-lane backend, if the flags target one.
+   - test_fused_rounding_ops.cpp has the operations, also those with eight lanes if the flags
+     target them. It is compiled with these flags.
    - This file is compiled without the flags of the variant, and skips the test (exit code 77) if
      the CPU cannot run the variant. FUSED_ROUNDING_REQUIRES has the CPU features that the variant
      needs. */
@@ -19,7 +19,6 @@
 #include <stdio.h>
 
 int fused_rounding_errors(void);
-int fused_rounding_errors_eight(void);
 
 int main(void)
 {
@@ -36,7 +35,7 @@ int main(void)
     return 77;
   }
 #endif
-  errors = fused_rounding_errors() + fused_rounding_errors_eight();
+  errors = fused_rounding_errors();
   printf("%s\n", errors ? "FAILED" : "all tests passed");
   return errors ? 1 : 0;
 }
