@@ -6,11 +6,13 @@
 # in its archive's order (ARCHIVES, extracted into WORK); those of OBJECTS
 # in theirs; FIRST (the program's main) comes first in both links. FLAGS:
 # the build's flags for the compiler driver, as one string (CMAKE_C_FLAGS,
-# CMAKE_EXE_LINKER_FLAGS, --sysroot of a cross build).
+# CMAKE_EXE_LINKER_FLAGS, --sysroot of a cross build). STDLIBS: the
+# libraries that the toolchain links every program with, as one string
+# (CMAKE_C_STANDARD_LIBRARIES).
 #
 #   cmake -DCC=<gcc> -DAR=<ar> -DWORK=<dir> [-DARCHIVES=<a.a,b.a>]
 #         [-DOBJECTS=<x.o,y.o>] -DFIRST=<main.o> [-DLIBS=-lm]
-#         [-DFLAGS=<flags>] -P check_lto_link.cmake
+#         [-DSTDLIBS=<libraries>] [-DFLAGS=<flags>] -P check_lto_link.cmake
 cmake_minimum_required(VERSION 3.10)
 foreach (_v CC WORK FIRST)
   if (NOT ${_v})
@@ -21,6 +23,7 @@ string(REPLACE "," ";" ARCHIVES "${ARCHIVES}")
 string(REPLACE "," ";" OBJECTS "${OBJECTS}")
 string(REPLACE "," ";" LIBS "${LIBS}")
 separate_arguments(FLAGS NATIVE_COMMAND "${FLAGS}")  # backslashes of Windows paths kept there
+separate_arguments(STDLIBS NATIVE_COMMAND "${STDLIBS}")
 
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
@@ -60,7 +63,7 @@ foreach (order forward reversed)
     set(list ${reversed})
   endif()
   execute_process(COMMAND "${CC}" ${FLAGS} -flto -Werror=odr -Werror=lto-type-mismatch
-                          "${FIRST}" ${list} ${LIBS} -o "${WORK}/${order}"
+                          "${FIRST}" ${list} ${LIBS} ${STDLIBS} -o "${WORK}/${order}"
                   OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
   if (NOT rc EQUAL 0)
     string(REGEX MATCHALL "[^\n]*(Werror=odr|Werror=lto-type-mismatch|multiple definition|One Definition Rule|does not match original declaration)[^\n]*" why "${out}${err}")

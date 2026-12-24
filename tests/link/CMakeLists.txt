@@ -224,11 +224,17 @@ endif()
 # --- GCC: -Werror=odr -Werror=lto-type-mismatch in both object orders
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT _link_asan)
   set(_lto_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_lto_link.cmake")
-  set(_lto_flags "${CMAKE_C_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}")
-  if (CMAKE_SYSROOT)
-    string(APPEND _lto_flags " --sysroot=${CMAKE_SYSROOT}")
+  # the flags and libraries that CMake links a program with
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" _cfg)
+  set(_lto_link_flags "${CMAKE_EXE_LINKER_FLAGS}")
+  if (_cfg)
+    string(APPEND _lto_link_flags " ${CMAKE_EXE_LINKER_FLAGS_${_cfg}}")
   endif()
-  set(_lto_args "-DCC=${CMAKE_C_COMPILER}" "-DAR=${CMAKE_AR}" "-DFLAGS=${_lto_flags}")
+  if (CMAKE_SYSROOT)
+    string(APPEND _lto_link_flags " --sysroot=${CMAKE_SYSROOT}")
+  endif()
+  set(_lto_args "-DCC=${CMAKE_C_COMPILER}" "-DAR=${CMAKE_AR}" "-DFLAGS=${CMAKE_C_FLAGS} ${_lto_link_flags}"
+                "-DSTDLIBS=${CMAKE_C_STANDARD_LIBRARIES}")
   # the library's own objects, where it is built for link-time optimisation
   if (_link_ipo OR CMAKE_INTERPROCEDURAL_OPTIMIZATION)
     add_library(pffft_lto_main OBJECT lto_main.c)
@@ -246,8 +252,9 @@ if (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT _link_asan)
         string(APPEND _archives ",$<TARGET_FILE:PFFASTCONV>")
       endif()
     endif()
-    # and a program in C++, through pffft.hpp
+    # and a program in C++11, through pffft.hpp
     add_library(pffft_lto_main_cxx OBJECT lto_main_cxx.cpp)
+    target_compile_features(pffft_lto_main_cxx PRIVATE cxx_std_11)
     set_target_properties(pffft_lto_main_cxx PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
     target_include_directories(pffft_lto_main_cxx PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
     pffft_test_precisions(pffft_lto_main_cxx)
@@ -257,12 +264,9 @@ if (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT _link_asan)
         COMMAND ${CMAKE_COMMAND} ${_lto_args} "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/lto_odr_pffft"
                 "-DARCHIVES=${_archives}" "-DFIRST=$<TARGET_OBJECTS:pffft_lto_main>" "-DLIBS=${MATHLIB}"
                 -P "${_lto_script}")
-      set(_lto_cxx_flags "${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}")
-      if (CMAKE_SYSROOT)
-        string(APPEND _lto_cxx_flags " --sysroot=${CMAKE_SYSROOT}")
-      endif()
       add_test(NAME check_lto_odr_pffft_cxx
-        COMMAND ${CMAKE_COMMAND} "-DCC=${CMAKE_CXX_COMPILER}" "-DAR=${CMAKE_AR}" "-DFLAGS=${_lto_cxx_flags}"
+        COMMAND ${CMAKE_COMMAND} "-DCC=${CMAKE_CXX_COMPILER}" "-DAR=${CMAKE_AR}"
+                "-DFLAGS=${CMAKE_CXX_FLAGS} ${_lto_link_flags}" "-DSTDLIBS=${CMAKE_CXX_STANDARD_LIBRARIES}"
                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/lto_odr_pffft_cxx" "-DARCHIVES=${_archives}"
                 "-DFIRST=$<TARGET_OBJECTS:pffft_lto_main_cxx>" "-DLIBS=${MATHLIB}" -P "${_lto_script}")
     endif()
