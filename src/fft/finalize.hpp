@@ -275,7 +275,7 @@ void Fft<L>::real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in, co
    real_finalize (REAL_FINALIZE_SET_MEM, which writes the caller's
    uout), in registers in real_finalize_reorder (REAL_FINALIZE_SET_REG, which
    sets the caller's o[]; see there why). A macro for the reason and with
-   the rules given above PASSF3_BFLY: an always-inline function that
+   the rules given in butterflies.hpp: an always-inline function that
    returned the 8 scalars made real_finalize_reorder longer (clang for
    x86-64 with SSE, with more stack accesses, and with AVX-512). */
 #define REAL_FINALIZE_EDGE(SET)                    \
@@ -395,7 +395,7 @@ void Fft<L>::real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, int firs
     [ci2] [0   0   0   0   0  -2   0   2]
     [ci3] [0  -s   0   s   0  -s   0  -s]
 
-   Macros for the reason and with the rules given above PASSF3_BFLY: as
+   Macros for the reason and with the rules given in butterflies.hpp: as
    always-inline functions they gave gcc for x86-64 longer entry code, with
    more stack accesses. */
 #define REAL_PREPROCESS_GATHER(src, q) \

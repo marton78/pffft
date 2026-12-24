@@ -1,6 +1,6 @@
-/* The layout of a copy of pffft_priv_impl.h as a C++ type, for what is a
-   template of it: the kernels (Cplx3 and the others in pffft_priv_impl.hpp)
-   and the drivers (Fft in pffft_priv_impl.h).
+/* The layout of a copy of pffft_priv_impl.hpp as a C++ type, for what is a
+   template of it: the kernels (Cplx3 and the others in fft/) and the drivers
+   (Fft in fft/fft.hpp).
 
    A backend is the SIMD of the copy (simd/pf_float.h, simd/pf_double.h:
    the preprocessor picked one) with its physical capabilities; a layout is

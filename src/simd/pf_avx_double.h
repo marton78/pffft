@@ -142,7 +142,7 @@ struct AvxF64x4
   }
 
   /* The 128-bit halves of a vector as pairs of doubles, for the reorder
-     kernels (pffft_priv_impl.h): with them interleave2 into memory and
+     kernels (fft/finalize_reorder.hpp): with them interleave2 into memory and
      uninterleave2 from memory need no shuffle across the halves, the work of
      port 5 on Intel. The loads always go by pairs. store_by_pairs says whether
      the stores do too. Clang with AVX-512 stores whole vectors instead:

@@ -50,7 +50,7 @@
 
 /* Internal: the self-test of the SIMD macros (VADD, INTERLEAVE2,
    VTRANSPOSE4, ...), not of the transforms: FUNC_VALIDATE_SIMD_A and
-   FUNC_VALIDATE_SIMD_EX of one copy of pffft_priv_impl.h, which includes
+   FUNC_VALIDATE_SIMD_EX of one copy of pffft_priv_impl.hpp, which includes
    this file at its end. Their names are in pffft_names.h
    (validate_pffft_simd_ex in a build without SIMD variants). */
 

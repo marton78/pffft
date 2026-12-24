@@ -1,7 +1,7 @@
 /* Internal: runtime SIMD dispatch (a build with PFFFT_DISPATCH, set up by
    cmake/simd_dispatch.cmake).
 
-   Each SIMD variant is one copy of pffft_priv_impl.h. The variants are
+   Each SIMD variant is one copy of pffft_priv_impl.hpp. The variants are
    listed in the table of the target's architecture,
    src/variants/<arch>.cmake, in order of preference, each with its id, its
    precisions, the CPU features it needs and its compiler flags (that file

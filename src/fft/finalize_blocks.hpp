@@ -13,15 +13,14 @@
   preprocess (before the backward ones), each shared by its three loops:
   cplx_finalize, cplx_finalize_block and split_cplx_last_block, and
   cplx_preprocess, cplx_reorder_preprocess and SplitTop::pre_group.
-  Macros, for the reason and with the rules given above PASSF3_BFLY: an
+  Macros, for the reason and with the rules given in butterflies.hpp: an
   always-inline function that took the 8 loaded vectors changed the code
   of its callers (with clang for x86-64 SSE, an inner loop of
   split_cplx_last went from 21 to 30 instructions, with more stack
   accesses; with clang for Windows on x64, the loop of
   cplx_reorder_preprocess got longer). They use the caller's temporaries
   sr0, dr0, sr1, dr1, si0, di0, si1 and di1 by name. All these users are
-  built for four lanes only; all but SplitTop::pre_group are in
-  pffft_priv_impl.h, which also undefines the macros.
+  built for four lanes only.
 
   CPLX_FINALIZE_4X4: r0..i3 are the block's 8 vectors, which it transposes
   in place, and w[k*6+0] to w[k*6+5] the twiddles of block k. The real part

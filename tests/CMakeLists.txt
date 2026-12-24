@@ -298,7 +298,7 @@ if (PFFFT_USE_TYPE_DOUBLE)
   add_test(NAME test_simd_double COMMAND test_pffft_double --test-simd)
 endif()
 
-# The split transforms (pffft_priv_impl.h) take over only for arrays of
+# The split transforms (src/fft/split.hpp) take over only for arrays of
 # megabytes by default. With --split, every setup splits arrays of more than
 # 1 KiB, so that the tests run them at every size, as deep as they go. The
 # prefetches (x86) start at tens of KiB, and on some CPUs never:

@@ -1,5 +1,5 @@
 /* split_depth: how deep pffft splits a transform (the number of split
- * levels its setup chooses, pffft_priv_impl.h) at given split thresholds,
+ * levels its setup chooses, fft/split.hpp) at given split thresholds,
  * for benchmarks/split_sim.py. A transform's speed depends on the threshold
  * only through this depth, so the time of a threshold that was not measured
  * is that of a measured one with the same depth.

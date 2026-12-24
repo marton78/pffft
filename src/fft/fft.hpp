@@ -62,8 +62,8 @@ typedef struct split_pos
   (pffft_layout.hpp): its setups, and all functions that depend on the
   number of lanes or on the vector type. Each copy has one instance per
   layout (SimdFft and, with eight lanes, EightFft), which the functions of
-  the API at the end of this file call.
-  The functions are described where they are defined, below and outside
+  the API (api.hpp) call.
+  The functions are defined and described in the files after this one, outside
   the class: inside it they would be implicitly inline, and GCC then inlines
   far more of them (pf_flags(), small and called for whole arrays only, is
   the exception). Whether one is inlined (ALWAYS_INLINE, NEVER_INLINE) is
@@ -385,7 +385,7 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup* setup, const Scala
 
 /* Whether s is a setup of EightFft: its head says so (pffft_setup_head.h). Only
    a copy with eight lanes makes such setups. Elsewhere the answer is a
-   constant, and the compiler leaves out the calls of EightApi below. */
+   constant, and the compiler leaves out the calls of EightApi (api.hpp). */
 static ALWAYS_INLINE(bool) eight_lanes(const SETUP_STRUCT* s)
 {
   return SimdBackend::has_eight && ((const pffft_setup_head*) s)->lanes != SimdFft::lanes;

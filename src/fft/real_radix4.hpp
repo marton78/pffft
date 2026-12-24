@@ -103,8 +103,7 @@ namespace {
   L, as Real2: bodyf and bodyb pick the loop for the flags pf of the pass,
   radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
   the flags F, and callf() and callb() pick the kernel for the pass. The
-  kernels built are those that they can pick, instantiated in
-  pffft_priv_impl.h:
+  kernels built are those that they can pick, instantiated in instances.hpp:
 
     <0>                    the plain loops, or for short rows the row-by-row
                            ones (rowsf, rowsb; see bodyf)

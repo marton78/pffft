@@ -13,9 +13,9 @@
 /*
   Long transforms (issue #130).
 
-  The drivers above run their passes breadth-first: each pass sweeps the
-  whole array and ping-pongs between two of them. Once two arrays no longer
-  fit in the cache, every pass is a trip through memory, and an f64 complex
+  The drivers that do not split run their passes breadth-first: each pass
+  sweeps the whole array and ping-pongs between two of them. Once two arrays no
+  longer fit in the cache, every pass is a trip through memory, and an f64 complex
   transform of 2^20 points ran at less than half the speed it reached in L1
   on an M2. The split transforms below go through memory three or four times
   instead, and still only in streams: strided access, as the four-step

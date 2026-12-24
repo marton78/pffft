@@ -38,7 +38,7 @@
   four and for eight lanes (cfftf_il_ps uses it), the backward ones, those of
   the split transforms, for four only. A further radix goes into has_radix()
   (and max_radix), its butterfly into bfly(), and its kernels into call(),
-  call_il() and the list of instances (in pffft_priv_impl.h).
+  call_il() and the list of instances (in instances_split_eight.hpp).
 */
 namespace {
 constexpr int SPLIT_TOP_IL   = 0;

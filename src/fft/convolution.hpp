@@ -12,7 +12,7 @@
    vector j of ab, passed to STORE(j, x): ZCONV_ACCUMULATE (ab += x*scaling),
    ZCONV_SCALE (ab = x*scaling) or ZCONV_PLAIN (ab = x). It uses the
    caller's va, vb, vab and vscal by name. A macro for the reason and with
-   the rules given above PASSF3_BFLY: one always-inline function for the
+   the rules given in butterflies.hpp: one always-inline function for the
    three loops made a loop longer on MSVC (for x64 and arm64) whichever
    loop it took, since the loops count in different ways (the indices 2*i
    or k). */

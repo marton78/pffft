@@ -10,9 +10,8 @@
    License: see pffft_priv_impl.hpp. */
 
 /* the first pass of a split complex transform, fused with the sweep before it:
-   SplitTop (pffft_priv_impl.hpp), its kernels instantiated here for their place
-   in the object (see the top of that file). One lane has no fused first
-   pass. */
+   the kernels of SplitTop, instantiated here for their place in the object (see
+   pffft_priv_impl.hpp). One lane has no fused first pass. */
 #if SIMD_SZ != 1
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_IL>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_PRE>;

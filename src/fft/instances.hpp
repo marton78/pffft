@@ -10,9 +10,7 @@
 
    License: see pffft_priv_impl.hpp. */
 
-/* complex radix 8 and 6: Cplx8 and Cplx6 (pffft_priv_impl.hpp),
-   instantiated here for their place in the object (see the top of that
-   file) */
+/* complex radix 8 and 6: Cplx8 and Cplx6 */
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<0>;
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL>;
 /* the [re | im] kernel (PF_RI8), with and without the prefetches */
@@ -32,22 +30,19 @@ template Cplx6<SimdLayout>::KernelIl Cplx6<SimdLayout>::passb6_il;
 template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
 #endif
 
-/* real radix 2: Real2 (pffft_priv_impl.hpp), instantiated here for its
-   place in the object (see the top of that file) */
+/* real radix 2: Real2 */
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<0>;
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<PF_ALL>;
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<0>;
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<PF_ALL>;
 
-/* real radix 3: Real3 (pffft_priv_impl.hpp), instantiated here for its
-   place in the object (see the top of that file) */
+/* real radix 3: Real3 */
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<0>;
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<PF_ALL>;
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<0>;
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<PF_ALL>;
 
-/* real radix 4: Real4 (pffft_priv_impl.hpp), instantiated here for its
-   place in the object (see the top of that file) */
+/* real radix 4: Real4 */
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<0>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_LINES>;
@@ -61,15 +56,13 @@ template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_LINES>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ROWS>;
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_ROWS>;
 
-/* real radix 5: Real5 (pffft_priv_impl.hpp), instantiated here for its
-   place in the object (see the top of that file) */
+/* real radix 5: Real5 */
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<0>;
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<PF_ALL>;
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<0>;
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<PF_ALL>;
 
-/* real radix 8 and 6 (pffft_priv_impl.hpp), instantiated here for their
-   place in the object (see the top of that file) */
+/* real radix 8 and 6: Real8 and Real6 */
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radf8;
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<0>;
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<PF_ALL>;

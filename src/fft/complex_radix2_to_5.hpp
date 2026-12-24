@@ -57,7 +57,7 @@ template <class L> struct Cplx2
     }
   }
 };
-/* instantiated here for its place in the object (see the top of this file) */
+/* instantiated here for its place in the object (see pffft_priv_impl.hpp) */
 template Cplx2<SimdLayout>::Kernel Cplx2<SimdLayout>::passf2;
 } /* namespace */
 
@@ -152,7 +152,7 @@ template <class L> struct Cplx3
   }
 };
 /* the kernels, instantiated where the functions they replace stood: as
-   instances made at the end of the file, gcc folds and clones them
+   instances made after everything else, gcc folds and clones them
    otherwise than it did those functions. The list has every kernel that a
    call() can pick; one that it does not pick in this copy leaves no code */
 template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<0>;
@@ -724,7 +724,7 @@ template <class L> struct Cplx5
     }
   }
 };
-/* instantiated here for its place in the object (see the top of this file) */
+/* instantiated here for its place in the object (see pffft_priv_impl.hpp) */
 template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
 } /* namespace */
 

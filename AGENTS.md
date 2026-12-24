@@ -132,12 +132,12 @@ program can pass its own to `pffft_new_setup_tuned()`. Two build options are
 left: `PFFFT_DISABLE_PREFETCH`, which leaves the prefetching code out, and
 `PFFFT_DISABLE_WIDE`, which leaves out the 256-bit kernels of single precision
 on x86-64 (AVX2 and FMA). Those kernels are generic code in
-`src/pffft_priv_impl.hpp` (`L::wide`); the x86 intrinsics they use are
+`src/fft/` (`L::wide`); the x86 intrinsics they use are
 operations of the backend, `src/simd/pf_sse1_float.h` (`SseF32x4::Wide`),
 which another backend can provide too. Which arrays run them is tuning too
 (`wide_rows_*` for the row kernels, `wide_ri_min_complex` and
 `wide_ri*_max_complex` for the [re | im] kernels of the last complex pass).
-One more macro of `src/pffft_priv_impl.h` is for experiments, not an option:
+One more macro of `src/fft/butterflies.hpp` is for experiments, not an option:
 `PFFFT_WIDE_REAL_ROWS` (0: no row kernels for real transforms; the default
 with gcc).
 
@@ -216,10 +216,10 @@ dispatch". Builds with `TARGET_C_ARCH` (the benchmark tools' local builds use
 `native`), with `-DPFFFT_SIMD_VARIANTS_FILE=` (empty) or for other
 architectures have one variant and must keep master's kernels at master's
 addresses: check a change to `pffft.cpp`, `pffft_double.cpp`,
-`pffft_precision_impl.h` or `pffft_priv_impl.h` with `layout.py diff`
-against master. `pffft_priv_impl.h`
-must keep its line count where `__LINE__` reaches code (the asserts of
-`validate_*`). On 32-bit Arm only builds that dispatch may call
+`pffft_precision_impl.h`, `pffft_priv_impl.hpp` or a file of `src/fft/` with
+`layout.py diff` against master. `pffft_validate_simd_impl.h` must keep its line
+count: `__LINE__` reaches code there (the asserts of `validate_*`). On 32-bit
+Arm only builds that dispatch may call
 `getauxval()` (`PF_CPU_FEATURES_ARM_DETECT`): a new import grows the dynamic
 tables of an armhf ELF shared library, which lie in front of its code, and
 moves every function. On 64-bit RISC-V likewise only they detect
