@@ -706,8 +706,10 @@ struct Fft {
 
   /* the factors and the twiddles */
   static void cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s);
-  static void rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max);
-  static void cffti1_ps(int n, Scalar *wa, int *ifac);
+  static bool factorize_real(int n, int *ifac, size_t radix6_max);
+  static bool factorize_complex(int n, int *ifac);
+  static void pass_twiddles_real(int n, const int *ifac, Scalar *wa);
+  static void pass_twiddles_complex(int n, const int *ifac, Scalar *wa);
 
   /* the passes, one after the other over the whole array */
   static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa,
@@ -1025,7 +1027,26 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_ps(int n, const Vec *input_readonly, Vec *w
   return in; /* this is in fact the output .. */
 }
 
-static int decompose(int n, int *ifac, const int *ntryh) {
+/*
+  The factors of a transform and the twiddles of its passes. n is the length
+  in vectors: complex ones for a complex transform, real ones for a real
+  transform.
+
+  A list of factors, ifac, has IFAC_MAX_SIZE elements: ifac[0] is n, ifac[1]
+  the number of factors, and the factors start at ifac[2]. Each factor is the
+  radix of a pass. The complex transforms and the backward real one run the
+  passes in the order of the list, the forward real transform in the reverse
+  order. The pass of factor ip has
+    l1   the product of the factors before ip,
+    ido  n / (l1*ip), the product of the factors after ip,
+  in all transforms.
+*/
+
+/* Divides n by the numbers in ntryh (0 ends them), by each one as often as
+   possible, and writes the list ifac. The factors are in the order of ntryh,
+   but a 2 goes to the start of the list. Returns false if n has other factors
+   too: the list then holds only those found. */
+static bool decompose(int n, int *ifac, const int *ntryh) {
   int nl = n, nf = 0, i, j = 0;
   for (j=0; ntryh[j]; ++j) {
     int ntry = ntryh[j];
@@ -1048,10 +1069,8 @@ static int decompose(int n, int *ifac, const int *ntryh) {
   }
   ifac[0] = n;
   ifac[1] = nf;
-  return nf;
+  return nl == 1;
 }
-
-
 
 /*
   cos and sin of 2*pi*m/n, for every twiddle table of the setup.
@@ -1090,19 +1109,23 @@ void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
   }
 }
 
-/* radix6_max: the largest transform, in bytes per array of n vectors, that
-   takes a radix-6 instead of a radix-8 pass where it can (pffft_tuning_t) */
+/* The factors of a real transform of n vectors, 8, 6, 5, 4, 3 or 2 each. An 8
+   or a 6 is always the last factor, and there is at most one of them.
+   radix6_max is the largest transform, in bytes per array of n vectors, that
+   takes a radix-6 instead of a radix-8 pass where it can (pffft_tuning_t).
+   Returns false if n has a prime factor other than 2, 3 and 5. */
 template <class L>
-void Fft<L>::rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max) {
+bool Fft<L>::factorize_real(int n, int *ifac, size_t radix6_max) {
   static const int ntryh[] = { 4,2,3,5,0 };
-  int k1, j, ii;
+  int k1;
 
-  int nf = decompose(n,ifac,ntryh);
+  if (!decompose(n, ifac, ntryh)) return false;
+  int nf = ifac[1];
 
   /* decompose() puts the lone factor 2, if there is one, first, then the
      4s, then the 3s and 5s: [2, 4, ..., 3, ..., 5, ...]. Merge the 2 and a
      4 into a radix-8 pass at the end, where ido == 1 and Real8 needs
-     no twiddles, as cffti1_ps does: [4, ..., 3, ..., 5, ..., 8]. The
+     no twiddles, as factorize_complex does: [4, ..., 3, ..., 5, ..., 8]. The
      3s and 5s, which {4,2,3,5} puts last so that their ido is odd, then
      get an even ido, which their passes handle (see Real3). The
      twiddle table is filled the same way for an even ido: (ido-1)/2 pairs
@@ -1128,36 +1151,19 @@ void Fft<L>::rffti1_ps(int n, Scalar *wa, int *ifac, size_t radix6_max) {
     }
     ifac[1] = --nf;
   }
+  return true;
+}
 
-  int is = 0;
-  int nfm1 = nf - 1;
-  int l1 = 1;
-  for (k1 = 1; k1 <= nfm1; k1++) {
-    int ip = ifac[k1 + 1];
-    int ld = 0;
-    int l2 = l1*ip;
-    int ido = n / l2;
-    int ipm = ip - 1;
-    for (j = 1; j <= ipm; ++j) {
-      int i = is, fi=0;
-      ld += l1;
-      for (ii = 3; ii <= ido; ii += 2) {
-        i += 2;
-        fi += 1;
-        cos_sin_2pi_ps(fi*ld, n, &wa[i - 2], &wa[i - 1]);
-      }
-      is += ido;
-    }
-    l1 = l2;
-  }
-} /* rffti1 */
-
+/* The factors of a complex transform of n vectors, 8, 6, 5, 4, 3 or 2 each. An
+   8 or a 6 is always the last factor, and there is at most one of them.
+   Returns false if n has a prime factor other than 2, 3 and 5. */
 template <class L>
-void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
+bool Fft<L>::factorize_complex(int n, int *ifac) {
   static const int ntryh[] = { 5,3,4,2,0 };
-  int k1, j, ii;
+  int k1;
 
-  int nf = decompose(n,ifac,ntryh);
+  if (!decompose(n, ifac, ntryh)) return false;
+  int nf = ifac[1];
 
   /* decompose() puts the lone factor 2, if there is one, first and the 4s
      last: [2, ..., 4]. Merge the 2 into the last 4 as one radix-8 pass:
@@ -1181,10 +1187,8 @@ void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
        n = 10 is [2, 5];
      - without a 2, the factors stay as they are, and the last pass is a 3
        or a 5: n = 15 is [5, 3].
-     The loop below writes only trivial twiddles for the 6 (ido == 1), and
-     passf6 does not read them, as for the 8. The twiddles of all passes
-     still take 2*n scalars, as sum (ip-1)*ido = n-1 for any order of the
-     factors. */
+     pass_twiddles_complex writes only trivial twiddles for the 6 (ido == 1),
+     and passf6 does not read them, as for the 8. */
   if constexpr (lanes == 8) {
     /* Eight lanes, where n = N/8 has a 3 but no lone 2 (an even power of 2):
        the last 4 becomes 2*2. One 2 is merged with a 3 below, the other
@@ -1224,34 +1228,49 @@ void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
       ifac[1] = --nf;
     }
   }
+  return true;
+}
 
-  int i = 1;
+/* The twiddles of the passes of a real transform of n vectors with the
+   factors ifac, as rfftf1_ps, rfftb1_ps and pass_plan take them: pass after
+   pass in the order of the factors, and for each pass the legs j = 1..ip-1, of
+   ido scalars each. A leg holds the pairs
+     cos, sin of 2*pi*i*j*l1/n    for i = 1 .. (ido-1)/2.
+   One scalar of a leg remains unused if ido is odd, two if ido is even. The
+   last pass has ido == 1 and so no twiddles. wa has room for n-1 scalars, the
+   sum of (ip-1)*ido over the passes. */
+template <class L>
+void Fft<L>::pass_twiddles_real(int n, const int *ifac, Scalar *wa) {
   int l1 = 1;
-  for (k1=1; k1<=nf; k1++) {
-    int ip = ifac[k1+1];
-    int ld = 0;
-    int l2 = l1*ip;
-    int ido = n / l2;
-    int idot = ido + ido + 2;
-    int ipm = ip - 1;
-    for (j=1; j<=ipm; j++) {
-      int i1 = i, fi = 0;
-      wa[i-1] = 1;
-      wa[i] = 0;
-      ld += l1;
-      for (ii = 4; ii <= idot; ii += 2) {
-        i += 2;
-        fi += 1;
-        cos_sin_2pi_ps(fi*ld, n, &wa[i-1], &wa[i]);
-      }
-      if (ip > 16) {
-        wa[i1-1] = wa[i-1];
-        wa[i1] = wa[i];
-      }
+  for (int k = 0; k < ifac[1]; ++k) {
+    int ip = ifac[2+k], ido = n / (l1*ip);
+    for (int j = 1; j < ip; ++j) {
+      for (int i = 1; 2*i < ido; ++i) cos_sin_2pi_ps(i*j*l1, n, &wa[2*i-2], &wa[2*i-1]);
+      wa += ido;
     }
-    l1 = l2;
+    l1 *= ip;
   }
-} /* cffti1 */
+}
+
+/* The twiddles of the passes of a complex transform of n vectors with the
+   factors ifac, as cfftf1_ps and pass_plan take them: pass after pass in the
+   order of the factors, and for each pass the legs j = 1..ip-1, of ido pairs
+   each. A leg holds the pairs
+     cos, sin of 2*pi*i*j*l1/n    for i = 0 .. ido-1.
+   wa has room for 2*(n-1) scalars, twice the sum of (ip-1)*ido over the
+   passes. */
+template <class L>
+void Fft<L>::pass_twiddles_complex(int n, const int *ifac, Scalar *wa) {
+  int l1 = 1;
+  for (int k = 0; k < ifac[1]; ++k) {
+    int ip = ifac[2+k], ido = n / (l1*ip);
+    for (int j = 1; j < ip; ++j) {
+      for (int i = 0; i < ido; ++i) cos_sin_2pi_ps(i*j*l1, n, &wa[2*i], &wa[2*i+1]);
+      wa += 2*ido;
+    }
+    l1 *= ip;
+  }
+}
 
 
 /* one radix-ip pass of the complex FFT, as in cfftf1_ps; wa: its twiddles */
@@ -2034,7 +2053,7 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
   if (last == 8) Cplx8<L>::passb8_il(pass[nf - 1].l1, in, out, pf);
   else if (last == 6) Cplx6<L>::passb6_il(pass[nf - 1].l1, in, out, pf);
   else {
-    assert(last == 4); /* cffti1_ps puts 8, 6 or 4 last */
+    assert(last == 4); /* factorize_complex puts 8, 6 or 4 last */
     Cplx4<L>::passb4_il(pass[nf - 1].l1, in, out, pf);
   }
   return out;
@@ -2052,7 +2071,7 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
    array): split_max_* for split_levels(), prefetch_min_* and whole_lines_min_*
-   for pf_flags(), radix6_max for rffti1_ps. */
+   for pf_flags(), radix6_max for factorize_real. */
 extern "C" void pffft_priv_cpu_tuning(pffft_tuning_t *t); /* pffft_common.c */
 
 static void default_tuning(pffft_tuning_t *t) {
@@ -2144,6 +2163,11 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
     if (!mem) return 0;
     s = new (mem) Setup; /* no initialisation: the fields are set below */
   }
+  if (!(transform == PFFFT_REAL ? factorize_real(N/lanes, s->ifac, t->radix6_max)
+                                : factorize_complex(N/lanes, s->ifac))) {
+    free(s);
+    return 0;
+  }
 #ifdef PF_OPS_EIGHT
   s->head.lanes = lanes;
 #endif
@@ -2168,11 +2192,8 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
     }
   }
 
-  if (transform == PFFFT_REAL) {
-    rffti1_ps(N/lanes, s->twiddle, s->ifac, t->radix6_max);
-  } else {
-    cffti1_ps(N/lanes, s->twiddle, s->ifac);
-  }
+  if (transform == PFFFT_REAL) pass_twiddles_real(N/lanes, s->ifac, s->twiddle);
+  else pass_twiddles_complex(N/lanes, s->ifac, s->twiddle);
   array_bytes = 2*(size_t)s->Ncvec*sizeof(Vec);
   s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
   s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
@@ -2199,13 +2220,6 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
     pass_plan(s->Ncvec, s->ifac, s->twiddle, 1, s->pass);
   }
   setup_long_path(s, transform == PFFFT_REAL ? t->split_level_sweeps_min_real : t->split_level_sweeps_min_complex);
-
-  /* check that N is decomposable with allowed prime factors */
-  for (k=0, m=1; k < s->ifac[1]; ++k) { m *= s->ifac[2+k]; }
-  if (m != N/lanes) {
-    destroy_setup(s); s = 0;
-  }
-
   return s;
 }
 

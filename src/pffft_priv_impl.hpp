@@ -69,8 +69,9 @@ template Cplx2<SimdLayout>::Kernel Cplx2<SimdLayout>::passf2;
 
   ido == 2 (one complex vector per leg) is the last pass of a complex
   transform whose Ncvec has no factor 4, which is only possible with
-  one lane (cffti1_ps). The loop then runs once per k, with the
-  twiddles 1 and 0 that cffti1_ps writes for the first element of each leg.
+  one lane (factorize_complex). The loop then runs once per k, with the
+  twiddles 1 and 0 that pass_twiddles_complex writes for the first element
+  of each leg.
 */
 namespace {
 /*
@@ -552,7 +553,7 @@ template <class L> struct Cplx4
   }
 
   /* The last pass of the backward complex transform (ido == 1, radix 8, 6
-     or 4, as cffti1_ps puts them last) with its output interleaved, for
+     or 4, as factorize_complex puts them last) with its output interleaved, for
      cfftb_il_ps: the INTERLEAVE2 sweep after the transform, fused with the
      pass. The same butterflies, so the same bits. pf as for call(); the
      loops are all in this one kernel. */
@@ -756,8 +757,8 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
     even outputs from DFT-4 of (x0+x4, x1+x5, x2+x6, x3+x7)
     odd  outputs from DFT-4 of (x0-x4, x1-x5, x2-x6, x3-x7)*W8^k
 
-  cffti1_ps puts a factor 8 only last, where its ido is 1 and so the ido
-  passed here (idot of cfftf1_ps) is 2: each leg is one complex vector
+  factorize_complex puts a factor 8 only last, where its ido is 1 and so
+  the ido passed here (idot of cfftf1_ps) is 2: each leg is one complex vector
   and the twiddles are all 1, as in the ido == 2 branch of Cplx4. So
   this pass takes no twiddles, and the strides are constants.
 */
@@ -1053,8 +1054,8 @@ private:
 /*
   passf6 and passb6 merged here, fsign = -1 for passf6, +1 for passb6
 
-  cffti1_ps puts a factor 6 only last, in place of the lone 2 and a 3, so
-  as for passf8 the ido passed here is 2: each leg is one complex
+  factorize_complex puts a factor 6 only last, in place of the lone 2 and a
+  3, so as for passf8 the ido passed here is 2: each leg is one complex
   vector, and no twiddles. As 2 and 3 are coprime, the 6-point DFT needs
   no twiddles inside either (Good-Thomas): with the input index
   n = 3*n1 + 2*n2 mod 6 and the output index m = m1 mod 2, m = m2 mod 3,
@@ -1427,7 +1428,7 @@ namespace {
   tail were not there.
 
   The odd-radix passes, Real3 and Real5, take an even ido too, so that
-  rffti1_ps can put a radix-8 or radix-6 pass last, after the 3s and 5s.
+  factorize_real can put a radix-8 or radix-6 pass last, after the 3s and 5s.
   The i-loop handles the complex pairs (i-1, i) of each leg; with ido
   even, that leaves the last element, ido-1: the leg's Nyquist term, a
   real x_j at frequency ido/2. Its twiddle is exp(-i*pi*j/p), the table's
@@ -2871,7 +2872,7 @@ template <class L> struct Real5
 /*
   Real radix-8 passes, forward and backward, only for ido == 1.
 
-  rffti1_ps puts a factor 8 only last, in place of the lone 2 and a 4.
+  factorize_real puts a factor 8 only last, in place of the lone 2 and a 4.
   That factor's pass is the first of rfftf1_ps and the last of rfftb1_ps,
   where ido == 1, so it takes no twiddles: one pass fewer over the data,
   and the radix-2 pass that goes away is the one with the largest ido,
@@ -2987,7 +2988,7 @@ template <class L> struct Real8
 /*
   Real radix-6 passes, forward and backward, only for ido == 1.
 
-  rffti1_ps puts a factor 6 only last, in place of the lone 2 and a 3,
+  factorize_real puts a factor 6 only last, in place of the lone 2 and a 3,
   where the transform is small (see there). The layout is that of the 8
   above: legs cc[k + j*l1], half-complex block X0, Re X1, Im X1, Re X2,
   Im X2, X3 at 6*k.
