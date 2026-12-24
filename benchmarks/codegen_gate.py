@@ -9,6 +9,7 @@ contraction, and the bits of their results.
     python3 benchmarks/codegen_gate.py report OUT --pairs ref:head,base:head [--targets T,...]
                                               [--renames FILE]
     python3 benchmarks/codegen_gate.py hashes A.csv B.csv
+    python3 benchmarks/codegen_gate.py selftest
 
 build checks out each revision (a commit, or . for the working tree with its
 changes) into the same source directory (--src) and builds it for each
@@ -18,7 +19,8 @@ compilation database, the configure log and the build time. Revisions that
 are the same commit are built once. With --accuracy it also builds
 test_accuracy and runs it, natively or under qemu-user, for the targets
 that have a command for it (not Clang's cross targets, which would need a
-linker for them, nor bare metal), into OUT/NAME/TARGET/accuracy.csv.
+linker for them, nor bare metal), into OUT/NAME/TARGET/accuracy.csv; its
+progress messages go into accuracy.log.
 
 report compares, for each pair A:B and each target (A's functions renamed as
 --renames says, .github/codegen-renames by default: a function that became
@@ -69,7 +71,11 @@ compiler is missing is skipped.
 
 hashes compares two CSVs of test_accuracy: the same cases (engine,
 precision, transform, length), each with the same SIMD variant, the same
-checks and the same three hashes of its results.
+checks and the same three hashes of its results. A CSV must be complete: a
+broken row, a missing column, or a file without test_accuracy's last line
+("all checks passed" or "FAILED") fails.
+
+selftest checks the gate itself on small examples.
 
 The targets (targets lists them): level 1 on Clang (identical code),
 level 2 on GCC (the same loops and stack accesses); each with the cmake
@@ -78,7 +84,6 @@ options of its toolchain.
 from __future__ import annotations
 
 import argparse
-import csv
 import io
 import json
 import os
@@ -266,11 +271,27 @@ def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy:
         exe = next((p for p in (bdir / "tests").glob("test_accuracy*") if p.suffix in ("", ".exe", ".js")), None)
         if exe is None:
             return "no test_accuracy"
-        p = run([*emu, str(exe)])
-        (out / "accuracy.csv").write_text(p.stdout)
-        if p.returncode:
+        why = run_accuracy([*emu, str(exe)], out)
+        if why:
             # the libraries are there: report still compares their code
-            (out / "accuracy_failed").write_text(f"test_accuracy failed (exit {p.returncode}, accuracy.csv)\n")
+            (out / "accuracy_failed").write_text(why + "\n")
+    return ""
+
+
+def run_accuracy(cmd: list, out: Path) -> str:
+    """Run test_accuracy: its results into OUT/accuracy.csv, its messages into
+    OUT/accuracy.log. '' or the reason it failed. The two streams are kept
+    apart: the results are written in blocks, and a message between two
+    blocks would break a row."""
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    (out / "accuracy.csv").write_text(p.stdout)
+    (out / "accuracy.log").write_text(p.stderr)
+    if p.returncode:
+        return f"test_accuracy failed (exit {p.returncode}, accuracy.csv, accuracy.log)"
+    try:
+        read_cases(out / "accuracy.csv")
+    except Error as e:
+        return str(e)
     return ""
 
 
@@ -412,29 +433,43 @@ def probe_one(e: dict, cmd: list, obj_dir: Path) -> str:
 
 KEY = ("engine", "prec", "xform", "n")
 SAME = ("simd", "checks", "hash_fwd", "hash_bwd", "hash_un")
+ENDS = ("all checks passed", "FAILED")  # test_accuracy's last line
 
 
 def read_cases(path: Path) -> dict:
-    """{(engine, prec, xform, n): row} of a CSV of test_accuracy (the rows
-    after its header line; the lines around them are its report)."""
+    """{(engine, prec, xform, n): row} of the CSV that test_accuracy prints:
+    messages, a header line, one row per case, and a line that says how the
+    checks ended. A file that is not complete is an error: two files that
+    lack the same rows would compare as the same."""
     lines = path.read_text().splitlines()
-    k = next((i for i, l in enumerate(lines) if l.startswith("engine,prec,xform,n,")), None)
-    if k is None:
+    first = next((i for i, l in enumerate(lines) if l.startswith("engine,prec,xform,n,")), None)
+    if first is None:
         raise Error(f"{path}: no CSV of test_accuracy")
-    rows = []
-    for l in lines[k + 1:]:
-        if l.count(",") != lines[k].count(","):
-            break
-        rows.append(l)
-    return {tuple(r[c] for c in KEY): r for r in csv.DictReader([lines[k]] + rows)}
+    header = lines[first].split(",")
+    lacking = [c for c in KEY + SAME if c not in header]
+    if lacking:
+        raise Error(f"{path}: no column {', '.join(lacking)}")
+    if lines[-1] not in ENDS:
+        raise Error(f"{path}: cut short: the last line is not one of {', '.join(map(repr, ENDS))}")
+    cases = {}
+    for n, line in enumerate(lines[first + 1:-1], first + 2):
+        row = dict(zip(header, line.split(",")))
+        if line.count(",") != len(header) - 1 or not row["n"].isdigit() \
+                or not all(re.fullmatch(r"[0-9a-f]{16}", row[c]) for c in SAME if c.startswith("hash_")):
+            raise Error(f"{path}:{n}: not a row of test_accuracy: {line[:200]}")
+        key = tuple(row[c] for c in KEY)
+        if key in cases:
+            raise Error(f"{path}:{n}: {' '.join(key)} a second time")
+        cases[key] = row
+    if not cases:
+        raise Error(f"{path}: no cases")
+    return cases
 
 
 def compare_hashes(a: Path, b: Path) -> list:
     """The differences of two CSVs of test_accuracy (empty: the same bits)."""
     ca, cb = read_cases(a), read_cases(b)
     out = []
-    if not ca or not cb:
-        out.append(f"no cases ({len(ca)} and {len(cb)})")
     for k in sorted(set(ca) | set(cb)):
         if k not in ca or k not in cb:
             out.append(f"{' '.join(k)}: only in {'B' if k in cb else 'A'}")
@@ -670,7 +705,7 @@ def cmd_report(args) -> int:
                     d = compare_hashes(ba, bb)
                 except Error as e:
                     d = [str(e)]
-                bits = "✅ the same" if not d else f"❌ {len(d)} cases differ"
+                bits = f"✅ the same ({len(read_cases(ba))} cases)" if not d else f"❌ {len(d)} cases differ"
                 if d:
                     hard = 1
                     details.append(f"### {name} {a}→{b} bits\n\n```\n" + "\n".join(d[:50]) + "\n```\n")
@@ -749,6 +784,82 @@ def cmd_targets(args) -> int:
     return 0
 
 
+# ---- self-test ----
+
+# test_accuracy as a program in Python: results in blocks of 4096 bytes, as
+# the C library writes them to a pipe, and a message before each case
+FAKE_ACCURACY = """\
+import sys
+out = open(1, "wb", buffering=4096, closefd=False)
+def put(line):
+    out.write(line.encode() + b"\\n")
+put("engine,prec,xform,n,inputs,fwd,checks,hash_fwd,hash_bwd,hash_un,simd")
+for prec in "f32", "f64":
+    for xform in "real", "cplx":
+        for n in range(32, 32 * 23, 32):
+            print(prec, xform, "n=%d" % n, file=sys.stderr, flush=True)
+            last = sys.argv[1] if (prec, xform, n) == ("f64", "cplx", 32 * 22) else "0"
+            put("pffft,%s,%s,%d,3,1.5e-07,,%016x,%016x,%016x,SSE" % (prec, xform, n, n, n + 1, int(last)))
+put("all checks passed")
+out.flush()
+"""
+
+
+def check(ok, what: str) -> bool:
+    print(f"{'ok' if ok else 'FAILED'}: {what}")
+    return bool(ok)
+
+
+def error_of(f, *args) -> str:
+    """What f(*args) fails with ('': it does not)."""
+    try:
+        f(*args)
+    except Error as e:
+        return str(e)
+    return ""
+
+
+def selftest_accuracy(tmp: Path) -> bool:
+    """The results of test_accuracy are read to the last row, or not at all."""
+    prog = tmp / "accuracy.py"
+    prog.write_text(FAKE_ACCURACY)
+    a, b, c = tmp / "a", tmp / "b", tmp / "c"
+    for d, last in ((a, "1"), (b, "2"), (c, "1")):
+        d.mkdir()
+        if run_accuracy([sys.executable, str(prog), last], d):
+            return check(False, "accuracy: the program runs")
+    good = (a / "accuracy.csv").read_text()
+    ok = check(len(good) > 4096 and len(read_cases(a / "accuracy.csv")) == 88, "accuracy: all of 88 cases read")
+    d = compare_hashes(a / "accuracy.csv", b / "accuracy.csv")
+    ok &= check(len(d) == 1 and "f64 cplx 704: hash_un" in d[0], "accuracy: a difference in the last case")
+    ok &= check(not compare_hashes(a / "accuracy.csv", c / "accuracy.csv"), "accuracy: the same bits")
+    lines = good.splitlines(keepends=True)
+    head = lines[0]
+    for what, text, want in (
+            ("cut at the end of a row", "".join(lines[:40]), "cut short"),
+            ("cut inside a row", good[:4096], "cut short"),
+            ("a message inside a row", good[:4096] + "f32 real n=64\n" + good[4096:], "not a row"),
+            ("a message between two rows", "".join(lines[:40]) + "f32 real n=64\n" + "".join(lines[40:]), "not a row"),
+            ("a case twice", "".join(lines[:40] + lines[39:]), "a second time"),
+            ("a column less", good.replace(",hash_un", "", 1), "no column hash_un"),
+            ("no cases", head + "all checks passed\n", "no cases"),
+            ("no header", "all checks passed\n", "no CSV")):
+        (tmp / "bad.csv").write_text(text)
+        ok &= check(want in error_of(compare_hashes, tmp / "bad.csv", tmp / "bad.csv"), f"accuracy: {what}")
+    (tmp / "cut.py").write_text(FAKE_ACCURACY.replace('put("all checks passed")', ""))
+    ok &= check("cut short" in run_accuracy([sys.executable, str(tmp / "cut.py"), "1"], c),
+                "accuracy: a program that ends early without an error")
+    return ok
+
+
+def cmd_selftest(args) -> int:
+    ok = True
+    for part in (selftest_accuracy,):
+        with tempfile.TemporaryDirectory() as tmp:
+            ok &= part(Path(tmp))
+    return 0 if ok else 1
+
+
 def main() -> None:
     # the report has arrows and marks that Windows' console code page lacks
     for stream in (sys.stdout, sys.stderr):
@@ -775,9 +886,11 @@ def main() -> None:
     h = sub.add_parser("hashes")
     h.add_argument("a")
     h.add_argument("b")
+    sub.add_parser("selftest")
     args = ap.parse_args()
     try:
-        sys.exit(dict(targets=cmd_targets, build=cmd_build, report=cmd_report, hashes=cmd_hashes)[args.cmd](args))
+        sys.exit(dict(targets=cmd_targets, build=cmd_build, report=cmd_report, hashes=cmd_hashes,
+                      selftest=cmd_selftest)[args.cmd](args))
     except (Error, codegen.Error, OSError, subprocess.CalledProcessError) as e:
         print(f"codegen_gate.py: {e}", file=sys.stderr)
         sys.exit(2)
