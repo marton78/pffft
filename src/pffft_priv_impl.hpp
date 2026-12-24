@@ -3209,9 +3209,11 @@ template <class L> struct Real6
   (and max_radix), its butterfly into bfly(), and its kernels into call(),
   call_il() and the list of instances (in pffft_priv_impl.h).
 */
-#define SPLIT_TOP_IL   0
-#define SPLIT_TOP_PRE  1
-#define SPLIT_TOP_RPRE 2
+namespace {
+constexpr int SPLIT_TOP_IL   = 0;
+constexpr int SPLIT_TOP_PRE  = 1;
+constexpr int SPLIT_TOP_RPRE = 2;
+} /* namespace */
 #ifndef SPLIT_TOP_CHUNK_BYTES
 #  define SPLIT_TOP_CHUNK_BYTES 131072 /* of each block */
 #endif

@@ -204,17 +204,17 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
    ri8_max, PF_RI4, PF_RI6 and PF_RI8: the last complex pass of that radix
    holds each element [re | im] in a 256-bit register (the [re | im]
    kernels). The flags of a pass are its pf_flags() & Fft::pass_flags. */
-#define PF_ALL   1
-#define PF_FIRST 2
-#define PF_LINES 4
-#define PF_ROWS  8
-#define PF_RI4   16
-#define PF_RI6   32
-#define PF_RI8   64
+namespace {
+constexpr int PF_ALL   = 1;
+constexpr int PF_FIRST = 2;
+constexpr int PF_LINES = 4;
+constexpr int PF_ROWS  = 8;
+constexpr int PF_RI4   = 16;
+constexpr int PF_RI6   = 32;
+constexpr int PF_RI8   = 64;
 /* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
    L::wide, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
    wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
-namespace {
 template <bool Wide>
 struct PassThresholds {
   size_t pf_min, ln_min;
@@ -510,7 +510,11 @@ template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radf6;
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<0>;
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
 
-#define IFAC_MAX_SIZE 25 /* max number of integer factors for the decomposition, +2 */
+namespace {
+/* the size of a list of factors (decompose): the length, the number of factors,
+   and at most 23 factors */
+constexpr int IFAC_MAX_SIZE = 25;
+} /* namespace */
 
 /* The position of element K of a split transform of L levels whose levels
    below the top did not interleave (complex) or deinterleave (real) their
@@ -591,6 +595,12 @@ struct Fft {
   /* those of the flags of pf_flags() that the passes take */
   static constexpr int pass_flags =
       PF_ALL | PF_LINES | (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
+  /* the bits of Setup::top_il */
+  static constexpr int TOP_IL_FWD = 1;
+  static constexpr int TOP_IL_BWD = 2;
+  /* the bits of Setup::ip_compose */
+  static constexpr int IP_COMPOSE_FWD = 1;
+  static constexpr int IP_COMPOSE_BWD = 2;
 
   /* one pass of a setup's plan (pass_plan) */
   struct Pass {
@@ -2022,8 +2032,6 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
    N = 32 the fused sweeps lost 3 to 8% on a Core i7-8700B and a Neoverse
    N2 (and won 6% on a Xeon 6975P and on Cobalt 100 f64); at N = 48 they
    won up to 22% (Core i7-8700B), 15% (Xeon 6975P) and 12% (EPYC 7763). */
-#define TOP_IL_FWD 1
-#define TOP_IL_BWD 2
 #ifndef PFFFT_TOP_IL_MIN_N
 #  define PFFFT_TOP_IL_MIN_N 48
 #endif
@@ -2063,9 +2071,6 @@ extern "C" void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
 
 /* The fields of the setup for transform_long, from its split and nf_odd;
    level_sweeps_min is split_level_sweeps_min_* of its tuning */
-#define IP_COMPOSE_FWD 1
-#define IP_COMPOSE_BWD 2
-
 template <class L>
 void Fft<L>::setup_long_path(Setup *s, [[maybe_unused]] size_t level_sweeps_min) {
   s->top_il = 0;
