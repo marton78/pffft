@@ -215,6 +215,9 @@ def runner(t: dict):
     return None
 
 
+LIBRARIES = ("pffft", "pfdsp", "pffastconv")  # what each target builds
+
+
 # ---- build ----
 
 def commit_of(rev: str, repo: Path) -> str:
@@ -775,11 +778,13 @@ def cmd_report(args) -> int:
                 hard = 1
                 continue
             # code: every library both sides have
-            code_cells, text = [], []
+            code_cells, level2 = [], 0
             libs = sorted({p.name for p in da.glob("*.a")} | {p.name for p in da.glob("*.lib")}
                           | {p.name for p in db.glob("*.a")} | {p.name for p in db.glob("*.lib")})
-            if not libs:
-                code_cells.append("❌ no library")
+            # one that is on neither side
+            gone = [n for n in LIBRARIES if n not in {re.sub("^lib", "", Path(lib).stem) for lib in libs}]
+            if gone:
+                code_cells.append(f"❌ no library {', '.join(gone)}")
                 hard = 1
             for lib in libs:
                 if not (da / lib).exists() or not (db / lib).exists():
@@ -815,7 +820,8 @@ def cmd_report(args) -> int:
                     hard = 1
                 elif rc:
                     review = 1
-                if rc:
+                level2 += lvl2
+                if rc or lvl2:
                     details.append(f"### {name} {a}→{b} {lib}\n\n```\n{res}```\n")
                 pad = re.search(r"(\d+) of them the same but for padding", summary)
                 cell = (f"{lib}: {ident} identical" + (f" ({pad.group(1)} but for padding)" if pad else "")
@@ -839,13 +845,17 @@ def cmd_report(args) -> int:
             ba, bb = da / "accuracy.csv", db / "accuracy.csv"
             if ra["accuracy"] == rb["accuracy"] and without_accuracy(ra["accuracy"], explicit):
                 bits = f"not run ({ra['accuracy']})"
+                if level2:
+                    bits += f": **nothing tells whether the {level2} at level 2 compute the same**"
             elif not ra["accuracy"] == rb["accuracy"] == "run":
                 bits = "❌ " + "; ".join(f"{r}: {res['accuracy']}" for r, res in ((a, ra), (b, rb)))
                 hard = 1
             else:
                 try:
                     d = compare_hashes(ba, bb)
-                    bits = f"✅ the same ({len(read_cases(ba))} cases)" if not d else f"❌ {len(d)} cases differ"
+                    cases = read_cases(ba)
+                    simd = ", ".join(sorted({c["simd"] for c in cases.values()}))
+                    bits = f"✅ the same ({len(cases)} cases of {simd})" if not d else f"❌ {len(d)} cases differ"
                 except (Error, OSError) as e:
                     d, bits = [], f"❌ {e}"
                     hard = 1
@@ -898,13 +908,17 @@ def cmd_report(args) -> int:
     lines += ["", "Level 1: identical code (Clang); level 2: the same loops and stack accesses (GCC). "
               "Identical but for padding: the same instructions and data but for the no-ops inside a function, "
               "and so its branches' offsets. "
+              "At level 2, another operation or another number inside an instruction passes. Only the bits tell it, "
+              "and they are those of the SIMD variants named there: read the code of the others (AVX-512). "
               "Contraction: whether the compiler fuses a multiply and an add within one expression (e) and "
-              "across statements (s) with the flags of each source, in float and double. Other code, other data only near the "
-              "data a function loads (another order of functions, a constant changed elsewhere in its section) "
-              "and a local function or data object on one side are for review; other data (constants, tables, "
-              "alignment), a global function or data object on one side, a change of contraction or of result "
-              "bits fails.", ""]
-    lines += facts + ["", "Exports: the functions of the public headers that the library defines; one removed fails, one added is for review. "
+              "across statements (s) with the flags of each source, in float and double. Other code, other data only "
+              "near the data a function loads (another order of functions, a constant changed elsewhere in its "
+              "section) and a local function or data object on one side are for review; other data (constants, "
+              "tables, alignment), a global function or data object on one side, a change of contraction or of "
+              "result bits fails. Other data can be a false alarm where two functions share a constant and the "
+              "instruction does not tell how much of it is loaded (codegen.py lists the cases).", ""]
+    lines += facts + ["", "Exports: the functions of the public headers that the library defines; "
+                      "one removed fails, one added is for review. "
                       f"Text larger by more than {TEXT_REVIEW:.0%}, a build longer by more than {BUILD_REVIEW:.0%} "
                       f"(and {BUILD_REVIEW_SECONDS:.0f} s) "
                       "and another order of the functions within an object are for review.", ""]
@@ -1178,7 +1192,8 @@ def selftest_report(tmp: Path, cc: str) -> bool:
         return check(good, f"report: {what}")
     targets = {n: dict(level=1, cc="cc", cmake=[], arch="this") for n in here}
     targets["two"]["qemu"], targets["two"]["arch"] = "qemu-none -L /", "other"
-    with stubs(TARGETS=targets, available=lambda t: next(why for n, why in here.items() if targets[n] is t),
+    with stubs(TARGETS=targets, LIBRARIES=("pffft",),
+               available=lambda t: next(why for n, why in here.items() if targets[n] is t),
                build_target=fake_build, runner=lambda t: [] if t["arch"] == "this" else None):
         rc = build(["a=HEAD", "b=."])
         ok = case("two targets of a pair", 0, "| two | 1 | a→b | ✅", rc)
@@ -1196,7 +1211,7 @@ def selftest_report(tmp: Path, cc: str) -> bool:
         ok &= case("a target on one side only", 1, "| two | 1 | a→b | ❌ not built: b: no result", targets="all")
         # results of test_accuracy
         rc = build(["a=HEAD", "b=."], "one", accuracy=True)
-        ok &= case("the same bits", 0, "the same (88 cases)", rc, targets="one")
+        ok &= case("the same bits", 0, "the same (88 cases of SSE)", rc, targets="one")
         build(["b=."], "one")
         ok &= case("test_accuracy on one side only", 1, "❌ a: run; b: not asked for", targets="one")
         ok &= check(not (tmp / "gate/b/one/accuracy.csv").exists(), "report: no results of the build before")
@@ -1226,6 +1241,17 @@ def selftest_report(tmp: Path, cc: str) -> bool:
         (tmp / "repo" / "f.c").write_text("int f(int x) { return x * 3 + 1; } /* */\n")
         build(["b=."], "one")
         ok &= case("the results of another state of the tree", 1, "| two | 1 | a→b | ❌ not built: b: no result")
+        # another number in an instruction, which level 2 accepts
+        targets["one"]["level"] = 2
+        (tmp / "libpffft.a").unlink()
+        (tmp / "repo" / "f.c").write_text("int f(int x) { return x * 3 + 2; }\n")
+        build(["b=."], "one")
+        write_result(tmp / "gate/a/one", accuracy="not asked for")
+        ok &= case("a function accepted at level 2 without bits", 0, "nothing tells whether the 1 at level 2",
+                   targets="one")
+        for r in "ab":
+            (tmp / "gate" / r / "one" / "libpffft.a").unlink()
+        ok &= case("a library that both sides lack", 1, "no library pffft", targets="one")
     return ok
 
 

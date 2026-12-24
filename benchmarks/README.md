@@ -334,7 +334,7 @@ padding); level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
 ppc64le, rv64gcv, arm-none-eabi) may differ where the loops and the stack
 accesses are the same (so a constant that an instruction holds, AArch64's
 `fmov d0, #2.0`, may change there unseen by the code comparison: the bits
-tell it). Other code is for review: the job fails on it only
+tell it, and the report says where there are none). Other code is for review: the job fails on it only
 with `--strict`. It fails on other data (a constant, a pointer in a table,
 an alignment), on a global function or data object or an object on one
 side only (a local one, which comes and goes with the code, and other
