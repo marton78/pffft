@@ -71,7 +71,8 @@
 
    - all (double*) pointers in the functions below are expected to
    have an "simd-compatible" alignment, that is 32 bytes on x86 and
-   powerpc CPUs.
+   powerpc CPUs, and 16 bytes on 64-bit ARM CPUs with NEON and with
+   WebAssembly SIMD.
   
    You can allocate such buffers with the functions
    pffftd_aligned_malloc / pffftd_aligned_free (or with stuff like
