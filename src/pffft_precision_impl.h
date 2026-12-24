@@ -174,19 +174,12 @@
    file is empty. The four-lane copy hands it setups (PF_TWIN) where the
    flags target that backend and the build compiles the eight-lane file next
    to it, which PFFFT_EIGHT_TWIN says (the CMake build defines it). */
-#ifdef PFFFT_PRECISION_DOUBLE
-#  ifdef PF_EIGHT_LANES_F64
-#    define PF_EIGHT_LANES_HERE 1
-#  endif
-#elif defined(PF_EIGHT_LANES_F32)
-#  define PF_EIGHT_LANES_HERE 1
-#endif
 #ifdef PFFFT_EIGHT_LANES
 #  define PFFFT_PREFIX PF_VCAT(PFFFT_COPY_PREFIX, eight_)
 #  define PF_LANES_FIELD 1
 #else
 #  define PFFFT_PREFIX PFFFT_COPY_PREFIX
-#  if defined(PFFFT_EIGHT_TWIN) && defined(PF_EIGHT_LANES_HERE)
+#  if defined(PFFFT_EIGHT_TWIN) && defined(PF_OPS_EIGHT)
 #    define PF_TWIN(name) PF_VCAT3(PFFFT_COPY_PREFIX, eight_, name)
 #    define PF_LANES_FIELD 1
 #  endif

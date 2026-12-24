@@ -58,6 +58,7 @@
  */
 
 #include "pf_may_alias.h" /* PF_MAY_ALIAS, on every backend's Union */
+#include "pf_ops_settings.h"
 
 typedef double vsfscalar;
 
