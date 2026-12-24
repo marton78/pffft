@@ -44,6 +44,9 @@ directions), and the ordered transform against `pffft_transform` +
 
 - one of those checks fails, or an error of one input exceeds 2e-6 (f32) or
   5e-15 (f64), about ten times what pffft gives;
+- a result holds a NaN or an infinity, or a value that the call did not write
+  (the arrays hold NaN before each call), or an error is missing or not finite;
+- a library makes no setup for a length that its `pffft_is_valid_size()` takes;
 - the split build of a revision differs from its default build in one bit;
 - B's error over A's exceeds 1.05 at one case (`--case-tol`), or its
   geometric mean over the lengths of a precision and kind exceeds 1.01

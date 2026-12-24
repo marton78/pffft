@@ -44,7 +44,11 @@
  *                     backward followed by pffft_transform;
  *   fwd-limit, bwd-limit, rt-limit  the errors of single inputs stay below
  *                     LIMIT_F32 or LIMIT_F64, about ten times what pffft
- *                     gives.
+ *                     gives. A result with a NaN or an infinity fails too,
+ *                     also with bits_only.
+ *
+ * Every array that a call must fill holds NaN before the call, so a value
+ * that is not written fails one of these.
  *
  * Each row of the CSV (one per library and case) also carries a hash of the
  * ordered forward results, of the ordered backward results and of the
@@ -807,7 +811,7 @@ typedef struct tally {
   uint64_t hfwd, hbwd, hun;
   unsigned checks; /* failed checks, by bit */
   int inputs;
-  int no_setup; /* a forced SIMD variant gave no setup at a valid size */
+  int no_setup; /* no setup at a size that is_valid_size() takes */
   const char *variant; /* the SIMD variant the setups ran (the first one's) */
 } tally;
 
@@ -831,10 +835,26 @@ static dd ref_at(const cdd *r, int layout, size_t n, size_t i) {
   return (i & 1) ? r[i / 2].im : r[i / 2].re;
 }
 
+/* the relative RMS error rel of one input, into t as measure m */
+static void note_error(tally *t, int m, double rel, double limit) {
+  if (rel > t->max[m] || isnan(rel)) t->max[m] = rel; /* a NaN stays: nothing is larger */
+  if (!(rel <= limit)) t->checks |= (m == FWD ? FWD_LIMIT : m == BWD ? BWD_LIMIT : RT_LIMIT); /* NaN too */
+}
+
+/* instead of add_error() with bits_only: the values must be finite */
+static void check_finite(tally *t, int m, const void *got, size_t len, int f64) {
+  size_t i;
+  for (i = 0; i < len; i++)
+    if (!isfinite(f64 ? ((const double *)got)[i] : (double)((const float *)got)[i])) {
+      note_error(t, m, NAN, 0);
+      return;
+    }
+}
+
 /* adds the error of got against the exact r to t, as measure m */
 static void add_error(tally *t, int m, const cdd *r, int layout, const void *got, size_t len, size_t n,
                       int f64, double limit) {
-  double e = 0, s = 0, rel;
+  double e = 0, s = 0;
   size_t i;
   for (i = 0; i < len; i++) {
     dd v = ref_at(r, layout, n, i);
@@ -845,9 +865,7 @@ static void add_error(tally *t, int m, const cdd *r, int layout, const void *got
   }
   t->err[m] += e;
   t->ref[m] += s;
-  rel = sqrt(e / (s > 0 ? s : 1));
-  if (rel > t->max[m]) t->max[m] = rel;
-  if (rel > limit) t->checks |= (m == FWD ? FWD_LIMIT : m == BWD ? BWD_LIMIT : RT_LIMIT);
+  note_error(t, m, sqrt(e / (s > 0 ? s : 1)), limit);
 }
 
 /* the arrays of one case: x, spec and the exact results r in doubles, the
@@ -897,6 +915,11 @@ static void random_fill(double *v, size_t len, int f64, uint64_t *state) {
   }
 }
 
+/* fills an array that the next call must write with NaN, in either precision */
+static void set_unwritten(void *p, size_t bytes) {
+  memset(p, 0xff, bytes);
+}
+
 /* which SIMD variant setup s of f runs, into t */
 static void note_simd(tally *t, const api *f, const void *s) {
   const char *v = f->variant_in_use ? f->variant_in_use(s) : f->simd_arch ? f->simd_arch() : NULL;
@@ -913,21 +936,26 @@ static void measure_forward(tally *t, const api *f, const arrays *a, int n, int 
   double limit = f64 ? LIMIT_F64 : LIMIT_F32;
   void *s = make_setup(f, n, cplx);
   if (!s) {
-    t->no_setup = BENCH_TUNE_FORCED_VARIANT(f->tune) != 0;
+    /* a revision without is_valid_size() refuses a size so */
+    t->no_setup = f->is_valid_size || BENCH_TUNE_FORCED_VARIANT(f->tune);
     return;
   }
   note_simd(t, f, s);
   for (i = 0; i < len; i++) put(a->in, i, a->x[i], f64);
 
+  set_unwritten(a->out, bytes);
   f->transform_ordered(s, a->in, a->out, a->work, fwd);
   if (exact) add_error(t, FWD, a->r, cplx ? IN_CPLX : IN_HERMITIAN, a->out, len, (size_t)n, f64, limit);
+  else check_finite(t, FWD, a->out, len, f64);
   t->hfwd = mix(t->hfwd, hash_bytes(a->out, bytes));
   memcpy(a->tmp, a->in, bytes);
   f->transform_ordered(s, a->tmp, a->tmp, a->work, fwd);
   if (memcmp(a->tmp, a->out, bytes)) t->checks |= IP_FWD;
 
+  set_unwritten(a->tmp, bytes);
   f->transform(s, a->in, a->tmp, a->work, fwd);
   t->hun = mix(t->hun, hash_bytes(a->tmp, bytes));
+  set_unwritten(a->tmp2, bytes);
   f->zreorder(s, a->tmp, a->tmp2, fwd);
   if (memcmp(a->tmp2, a->out, bytes)) t->checks |= REORDER_FWD;
   memcpy(a->tmp2, a->in, bytes);
@@ -935,9 +963,10 @@ static void measure_forward(tally *t, const api *f, const arrays *a, int n, int 
   if (memcmp(a->tmp2, a->tmp, bytes)) t->checks |= IP_UN;
 
   /* the round trip, against x itself */
+  set_unwritten(a->back, bytes);
   f->transform_ordered(s, a->out, a->back, a->work, bwd);
   {
-    double e = 0, r = 0, rel;
+    double e = 0, r = 0;
     for (i = 0; i < len; i++) {
       double g = (f64 ? ((const double *)a->back)[i] : (double)((const float *)a->back)[i]) / n;
       e += (g - a->x[i]) * (g - a->x[i]);
@@ -945,9 +974,7 @@ static void measure_forward(tally *t, const api *f, const arrays *a, int n, int 
     }
     t->err[RT] += e;
     t->ref[RT] += r;
-    rel = sqrt(e / (r > 0 ? r : 1));
-    if (rel > t->max[RT]) t->max[RT] = rel;
-    if (rel > limit) t->checks |= RT_LIMIT;
+    note_error(t, RT, sqrt(e / (r > 0 ? r : 1)), limit);
   }
   f->destroy_setup(s);
   t->inputs++;
@@ -961,20 +988,25 @@ static void measure_backward(tally *t, const api *f, const arrays *a, int n, int
   double limit = f64 ? LIMIT_F64 : LIMIT_F32;
   void *s = make_setup(f, n, cplx);
   if (!s) {
-    t->no_setup = BENCH_TUNE_FORCED_VARIANT(f->tune) != 0;
+    /* a revision without is_valid_size() refuses a size so */
+    t->no_setup = f->is_valid_size || BENCH_TUNE_FORCED_VARIANT(f->tune);
     return;
   }
   note_simd(t, f, s);
   for (i = 0; i < len; i++) put(a->in, i, a->spec[i], f64);
 
+  set_unwritten(a->back, bytes);
   f->transform_ordered(s, a->in, a->back, a->work, bwd);
   if (exact) add_error(t, BWD, a->r, cplx ? IN_CPLX : IN_REAL, a->back, len, (size_t)n, f64, limit);
+  else check_finite(t, BWD, a->back, len, f64);
   t->hbwd = mix(t->hbwd, hash_bytes(a->back, bytes));
   memcpy(a->tmp2, a->in, bytes);
   f->transform_ordered(s, a->tmp2, a->tmp2, a->work, bwd);
   if (memcmp(a->tmp2, a->back, bytes)) t->checks |= IP_BWD;
 
+  set_unwritten(a->tmp2, bytes);
   f->zreorder(s, a->in, a->tmp2, bwd);
+  set_unwritten(a->tmp, bytes);
   f->transform(s, a->tmp2, a->tmp, a->work, bwd);
   if (memcmp(a->tmp, a->back, bytes)) t->checks |= REORDER_BWD;
   memcpy(a->out, a->tmp2, bytes); /* the unordered spectrum, in place */
@@ -1081,8 +1113,8 @@ int bench_accuracy(FILE *csv, const bench_accuracy_lib *libs, int nlibs, const i
         }
         for (int l = 0; l < nlibs; l++) {
           if (t[l].no_setup) {
-            fprintf(stderr, "bench_fft --accuracy: %s %s %s n=%d: no setup with variant=%d\n", libs[l].label,
-                    prec_names[f64], xform_names[cplx], n, BENCH_TUNE_FORCED_VARIANT(libs[l].tune));
+            fprintf(stderr, "bench_fft --accuracy: %s %s %s n=%d: no setup at a valid size (variant=%d)\n",
+                    libs[l].label, prec_names[f64], xform_names[cplx], n, BENCH_TUNE_FORCED_VARIANT(libs[l].tune));
             failed++;
           }
           if (!t[l].inputs) continue;

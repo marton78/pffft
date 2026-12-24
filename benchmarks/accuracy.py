@@ -16,7 +16,8 @@ same random inputs (benchmarks/accuracy.c). The gate fails if
 
   - a check within one build fails: in place against out of place, ordered
     against pffft_transform + pffft_zreorder (bit for bit), or an error of one
-    input above the absolute limit (2e-6 in f32, 5e-15 in f64);
+    input above the absolute limit (2e-6 in f32, 5e-15 in f64), or a result
+    or an error that is not a finite number;
   - the split build of a revision differs from its default build in one bit;
   - B is measurably less accurate than A: at one case (precision, kind,
     length) B's error over A's exceeds 1 + --case-tol, or the geometric mean
@@ -175,11 +176,20 @@ def read(text: str):
             r = dict(zip(columns, line.split(",")))
             r["n"], r["inputs"] = int(r["n"]), int(r["inputs"])
             for m in ("fwd", "bwd", "rt", "fwd_max", "bwd_max", "rt_max"):
-                r[m] = float(r[m]) if r[m] else None  # fwd, bwd empty with --bits-only
+                r[m] = number(r[m]) if r[m] else None  # fwd, bwd empty with --bits-only
             rows.append(r)
     if columns is None or columns[:2] != ["engine", "prec"] or "bwd_max" not in columns:
         raise targets.Error("bench_fft --accuracy wrote no CSV of this format")
     return meta, rows
+
+
+def number(text: str) -> float:
+    """float(text); NaN for what it does not take, as the NaN of some C
+    libraries ('-nan(ind)')."""
+    try:
+        return float(text)
+    except ValueError:
+        return math.nan
 
 
 HASHES = ("hash_fwd", "hash_bwd", "hash_un")
@@ -213,6 +223,17 @@ def report(rows, args, labels=("A", "B"), forced=False) -> str:
         print(f"check failed: {r['engine']} {r['prec']} {r['xform']} n={r['n']}: {r['checks']}")
     if bad:
         failed.append(f"{len(bad)} cases fail checks within a build")
+    # an error that is missing or not finite could pass the comparisons below
+    needed = ("rt", "rt_max") if getattr(args, "bits", False) else [x for m in MEASURES for x in (m, m + "_max")]
+    bad = {}
+    for r in rows:
+        missing = [m for m in needed if r[m] is None or not math.isfinite(r[m])]
+        if missing:
+            bad[r["engine"], r["prec"], r["xform"], r["n"]] = missing
+    for (engine, prec, xform, n), missing in bad.items():
+        print(f"no finite error: {engine} {prec} {xform} n={n}: {', '.join(missing)}")
+    if bad:
+        failed.append(f"{len(bad)} cases have no finite error")
 
     for label in ("A", "B"):
         split = f"{label}-split"
@@ -242,7 +263,8 @@ def report(rows, args, labels=("A", "B"), forced=False) -> str:
         return "; ".join(failed)
 
     for prec, xform in dict.fromkeys((r["prec"], r["xform"]) for r in rows):
-        keys = sorted((k for k in same if k[1:3] == (prec, xform)), key=lambda k: k[3])
+        keys = sorted((k for k in same if k[1:3] == (prec, xform) and k not in bad and ("B", *k[1:]) not in bad),
+                      key=lambda k: k[3])
         if not keys:
             continue
         body, ratios = [], {m: [] for m in MEASURES}
@@ -251,7 +273,7 @@ def report(rows, args, labels=("A", "B"), forced=False) -> str:
             n = k[3]
             cells, flag = [f"{n}{'' if results.is_pow2(n) else '*'}"], ""
             for m in MEASURES:
-                ratio = b[m] / a[m] if a[m] > 0 and b[m] > 0 else 1.0
+                ratio = error_ratio(a[m], b[m])
                 ratios[m].append(ratio)
                 cells += [f"{a[m]:.3g}", f"{b[m]:.3g}", f"{ratio:.3f}"]
                 if m in GATED and ratio > 1 + args.case_tol:
@@ -277,8 +299,18 @@ def report(rows, args, labels=("A", "B"), forced=False) -> str:
     return "; ".join(failed)
 
 
+def error_ratio(a: float, b: float) -> float:
+    """B's error over A's. If A is exact: 1 if B is too, else infinite."""
+    if a == 0:
+        return 1.0 if b == 0 else math.inf
+    return b / a
+
+
 def gmean(values) -> float:
-    return math.exp(statistics.fmean(math.log(v) for v in values))
+    """The geometric mean. A ratio of 0 (B is exact) has no logarithm and is
+    left out, so that it does not hide the other ratios."""
+    logs = [math.log(v) for v in values if v > 0]
+    return math.exp(statistics.fmean(logs)) if logs else 0.0
 
 
 if __name__ == "__main__":
