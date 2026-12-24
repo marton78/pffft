@@ -495,9 +495,11 @@ def copy_shifts(ref, fns) -> dict:
         out, twice = {}, set()
         for f in fs:
             if f.copy not in (None, layout.UNKNOWN):
-                if f.name in out.setdefault(f.copy, {}):
-                    twice.add((f.copy, f.name))
-                out[f.copy][f.name] = f.addr
+                # the base has the lanes, which a name of C lacks
+                name = f"{f.name} {f.base}"
+                if name in out.setdefault(f.copy, {}):
+                    twice.add((f.copy, name))
+                out[f.copy][name] = f.addr
         for copy, name in twice:  # a name that a copy has twice cannot be paired
             del out[copy][name]
         return out
@@ -693,6 +695,13 @@ def selftest() -> int:
             ok = want in text
             failed += not ok
             print(f"{'ok' if ok else 'FAILED'}: layout file of format {2 - form}: {what}: {text}")
+    # a revision of C with a file for eight lanes: its copy has each pass for both
+    a, b = ([layout.Fn(at, "passf8_ps", "pffft", "f32", "passf8_ps"),
+             layout.Fn(at + 512, "passf8_ps", "pffft_eight", "f32", "passf8_ps/8")] for at in (0, 64))
+    moved, kernels = copy_shifts(a, b), copy_kernels({"functions": [list(f) for f in a]}, "f32")
+    ok = moved["f32"]["same"] == moved["f32"]["of"] == 2 and kernels == {"passf8<0>": 0}
+    failed += not ok
+    print(f"{'ok' if ok else 'FAILED'}: a copy with four and eight lanes: {moved}, {kernels}")
     return 1 if failed else 0
 
 

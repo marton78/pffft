@@ -73,9 +73,8 @@
 #endif
 
 
-/* the eight-lane copy has none of the functions of the API that take no
-   setup (PFFFT_EIGHT_LANES): the four-lane copy's answer for the library */
-#ifndef PFFFT_EIGHT_LANES
+/* The functions of the API that take no setup. They answer for the four lanes
+   (or the one lane) that take every transform, not for the eight. */
 extern "C" int FUNC_SIMD_SIZE(void) { return PF_OPS::lanes; }
 
 extern "C" int FUNC_MIN_FFT_SIZE(pffft_transform_t transform) {
@@ -117,7 +116,6 @@ extern "C" int FUNC_NEAREST_SIZE(int N, pffft_transform_t cplx, int higher) {
 }
 
 extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
-#endif /* PFFFT_EIGHT_LANES */
 
 
 /*
@@ -160,7 +158,7 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     moved single short lengths either way (EPYC 7763 with MSVC: -9.5% to
     +14% at n = 64 and 96).
   - Never on WebAssembly, where Emscripten's _mm_prefetch does nothing.
-  - Not in the eight-lane copy of double precision, with a vector per
+  - Not with eight lanes in double precision, with a vector per
     cache line: on a Xeon Platinum 8573C its complex transforms of 24 KiB
     to 1 MiB ran 1 to 32% slower with the prefetches than without (and so
     up to 24% slower than four lanes), at any distance from 128 to 512
@@ -548,16 +546,17 @@ typedef struct split_pos {
 
 /* the start of a setup (Fft<L>::Setup) */
 #include "pffft_setup_head.h"
-#if defined(PF_LANES_FIELD)
+#if defined(PF_OPS_EIGHT)
 #  define PF_SETUP_HEAD pffft_setup_head
 #elif defined(PFFFT_DISPATCH)
 #  define PF_SETUP_HEAD pffft_variant_head
 #endif
 /*
-  The drivers of the transforms, as templates of the layout L of the copy
+  The drivers of the transforms, as templates of the layout L
   (pffft_layout.hpp): its setups, and all functions that depend on the
-  number of lanes or on the vector type. Each copy has one instance
-  (SimdFft), which the functions of the API at the end of this file call.
+  number of lanes or on the vector type. Each copy has one instance per
+  layout (SimdFft and, with eight lanes, EightFft), which the functions of
+  the API at the end of this file call.
   The functions are described where they are defined, below and outside
   the class: inside it they would be implicitly inline, and GCC then inlines
   far more of them (pf_flags(), small and called for whole arrays only, is
@@ -566,10 +565,10 @@ typedef struct split_pos {
   something has used the class before (a parameter of type SimdFft::Setup
   is enough), and no compiler warns.
 
-  What a copy has depends on its lanes: four, all transforms; eight, the
+  What an instance has depends on its lanes: four, all transforms; eight, the
   complex transforms, which are not split; one (the build without SIMD),
   simpler versions of the functions after the passes. All is declared for
-  every copy: a member of a template that nothing uses is not compiled.
+  every layout: a member of a template that nothing uses is not compiled.
 */
 namespace {
 template <class L>
@@ -601,15 +600,15 @@ struct Fft {
 
   /* A setup. The public type (SETUP_STRUCT) is never defined: the
      functions of the API take and return pointers to it, and convert them
-     to this type (PF_SETUP_OF) once they have handed the setups of the
-     eight-lane copy to it (PF_TO_TWIN), which reads only their head. The
-     head (pffft_setup_head.h) comes first, before the fields whose layout
-     differs between the copies. */
+     to the type of SimdFft (PF_SETUP_OF) or of EightFft. The head of a setup
+     says which of the two made it (eight_lanes()). The head
+     (pffft_setup_head.h) comes first, before the fields whose types depend on
+     the layout. */
   struct Setup {
 #ifdef PF_SETUP_HEAD
     PF_SETUP_HEAD head;
 #endif
-#ifndef PF_LANES_FIELD
+#ifndef PF_OPS_EIGHT
     int     N;      /* in the head if it has lanes (PF_SETUP_N) */
 #endif
     /* The array of a transform has S scalars: S = N for a real transform, S = 2*N for a complex one. */
@@ -653,7 +652,7 @@ struct Fft {
   };
   /* what makes a Setup in malloc()'s memory a C-like object: no
      constructor runs, no destructor is needed (free() releases it), malloc()
-     aligns it, and the head is at its start, where the other copies and the
+     aligns it, and the head is at its start, where eight_lanes() and the
      dispatcher read it (pffft_setup_head.h) */
   static_assert(std::is_standard_layout<Setup>::value, "Setup: standard layout");
   static_assert(std::is_trivially_default_constructible<Setup>::value, "Setup: no constructor");
@@ -819,10 +818,11 @@ struct Fft {
   static ALWAYS_INLINE(int) zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling);
   static ALWAYS_INLINE(int) zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab);
 };
-using SimdFft = Fft<SimdLayout>;
+using SimdFft  = Fft<SimdLayout>;
+using EightFft = Fft<EightLayout>;
 } /* namespace */
 
-#ifdef PF_LANES_FIELD
+#ifdef PF_OPS_EIGHT
 #  define PF_SETUP_N(s) ((s)->head.N)
 #else
 #  define PF_SETUP_N(s) ((s)->N)
@@ -839,42 +839,13 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
 #define PF_SETUP_OF(h) ((SimdFft::Setup *)(h))
 #define PF_CSETUP_OF(h) ((const SimdFft::Setup *)(h))
 
-#ifdef PF_TWIN
-/* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.cpp), with
-   eight lanes per vector, takes the complex transforms that new_setup hands
-   it; the functions of this copy then call its functions for its setups
-   (PF_TO_TWIN). Only pointers and scalars pass between the two, whose Vec
-   differ. Hidden, as the copy's definitions are: a direct call, no PLT. */
-#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
-#    pragma GCC visibility push(hidden)
-#  endif
-extern "C" {
-SETUP_STRUCT *PF_TWIN(new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
-void PF_TWIN(destroy_setup)(SETUP_STRUCT *s);
-void PF_TWIN(transform)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
-                        pffft_direction_t direction);
-void PF_TWIN(transform_ordered)(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
-                                pffft_direction_t direction);
-void PF_TWIN(zreorder)(const SETUP_STRUCT *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
-void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
-                                   Scalar scaling);
-void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling);
-void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab);
-int PF_TWIN(validate_simd_ops)(void);
-} /* extern "C" */
-#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
-#    pragma GCC visibility pop
-#  endif
-/* the start of a function of this copy: a setup s (SETUP_STRUCT *) of the
-   eight-lane copy runs that copy's function name, with args, instead. A
-   statement of its own, without a semicolon: in a copy without twin it is
-   no code at all. */
-#  define PF_OF_TWIN(s) (((const pffft_setup_head *)(s))->lanes != SimdFft::lanes)
-#  define PF_TO_TWIN(s, name, args) if (PF_OF_TWIN(s)) { PF_TWIN(name) args; return; }
-#else
-#  define PF_OF_TWIN(s) 0
-#  define PF_TO_TWIN(s, name, args)
-#endif
+/* Whether s is a setup of EightFft. Only a copy with eight lanes makes such
+   setups, and only its setups have the number of lanes in their head
+   (pffft_setup_head.h). Elsewhere the answer is a constant, and the compiler
+   leaves out the calls of EightApi below. */
+static ALWAYS_INLINE(bool) eight_lanes(const SETUP_STRUCT *s) {
+  return SimdBackend::has_eight && ((const pffft_setup_head *)s)->lanes != SimdFft::lanes;
+}
 
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
 template <class L>
@@ -1814,26 +1785,42 @@ typename Fft<L>::Vec *Fft<L>::rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar
 
 /* the first pass of a split complex transform, fused with the sweep before it:
    SplitTop (pffft_priv_impl.hpp), its kernels instantiated here for their place
-   in the object (see the top of that file). An instance of this list is
-   compiled even where nothing uses it, so the list has only those that the
-   lanes of the file have: one lane has no fused first pass, eight only the
-   forward one. */
+   in the object (see the top of that file). One lane has no fused first
+   pass. */
 #if SIMD_SZ != 1
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_IL>;
-#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_RPRE>;
-#  endif
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_IL>;
-#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_RPRE>;
-#  endif
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_IL>;
-#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_RPRE>;
-#  endif
+#endif
+
+/* The kernels with eight lanes, after all those with four, so that the kernels
+   with four lanes keep their places among each other. Eight lanes run complex
+   transforms that are not split. They have no kernels with whole-line stores or
+   with two vectors per register, and only the forward one of the fused first
+   passes. */
+#ifdef PF_OPS_EIGHT
+template Cplx2<EightLayout>::Kernel Cplx2<EightLayout>::passf2;
+template Cplx3<EightLayout>::Kernel Cplx3<EightLayout>::passf3<0>;
+template Cplx3<EightLayout>::Kernel Cplx3<EightLayout>::passf3<PF_ALL>;
+template Cplx4<EightLayout>::Kernel Cplx4<EightLayout>::passf4<0>;
+template Cplx4<EightLayout>::Kernel Cplx4<EightLayout>::passf4<PF_ALL>;
+template Cplx5<EightLayout>::Kernel Cplx5<EightLayout>::passf5;
+template Cplx8<EightLayout>::Kernel Cplx8<EightLayout>::passf8<0>;
+template Cplx8<EightLayout>::Kernel Cplx8<EightLayout>::passf8<PF_ALL>;
+template Cplx6<EightLayout>::Kernel Cplx6<EightLayout>::passf6<0>;
+template Cplx6<EightLayout>::Kernel Cplx6<EightLayout>::passf6<PF_ALL>;
+template Cplx8<EightLayout>::KernelIl Cplx8<EightLayout>::passb8_il;
+template Cplx6<EightLayout>::KernelIl Cplx6<EightLayout>::passb6_il;
+template Cplx4<EightLayout>::KernelIl Cplx4<EightLayout>::passb4_il;
+template SplitTop<EightLayout>::Kernel SplitTop<EightLayout>::split_top<3, SPLIT_TOP_IL>;
+template SplitTop<EightLayout>::Kernel SplitTop<EightLayout>::split_top<4, SPLIT_TOP_IL>;
+template SplitTop<EightLayout>::Kernel SplitTop<EightLayout>::split_top<5, SPLIT_TOP_IL>;
 #endif
 
 /* whether split_top_ps does the first pass of a split complex transform with
@@ -2063,7 +2050,6 @@ static void default_tuning(pffft_tuning_t *t) {
   pffft_priv_cpu_tuning(t);
 }
 
-#ifndef PFFFT_EIGHT_LANES
 extern "C" void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
   pffft_tuning_t t;
   if (size < sizeof t.size) return;
@@ -2073,7 +2059,6 @@ extern "C" void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
   memcpy(tuning, &t, size);
   tuning->size = size;
 }
-#endif
 
 
 /* The fields of the setup for transform_long, from its split and nf_odd;
@@ -2148,24 +2133,12 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   if (transform == PFFFT_REAL)    { if ((N%(2*lanes*lanes)) || N<=0) return s; }
   if (transform == PFFFT_COMPLEX) { if ((N%(  lanes*lanes)) || N<=0) return s; }
   if (!has_real && transform == PFFFT_REAL) return s;
-#ifdef PF_TWIN
-  /* complex transforms whose length is a multiple of 64 (8*8), of arrays up
-     to eight_lanes_max_complex bytes and not split: the eight-lane copy, if
-     its passes take the length */
-  if (transform == PFFFT_COMPLEX && N % 64 == 0) {
-    size_t bytes = 2*(size_t)N*sizeof(Scalar);
-    if (bytes <= t->eight_lanes_max_complex && bytes <= t->split_max_complex) {
-      s = (Setup *)PF_TWIN(new_setup_tuned)(N, transform, t);
-      if (s) return s;
-    }
-  }
-#endif
   {
     void *mem = malloc(sizeof(Setup));
     if (!mem) return 0;
     s = new (mem) Setup; /* no initialisation: the fields are set below */
   }
-#ifdef PF_LANES_FIELD
+#ifdef PF_OPS_EIGHT
   s->head.lanes = lanes;
 #endif
   /* assert((N % 32) == 0); */
@@ -2230,13 +2203,30 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   return s;
 }
 
-#ifndef PFFFT_EIGHT_LANES /* the four-lane copy hands it its setups, tuned */
+/* a setup with eight lanes or with those of SimdFft, for the thresholds t */
+static ALWAYS_INLINE(SETUP_STRUCT *) new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t) {
+  if constexpr (SimdBackend::has_eight) {
+    /* Eight lanes take the complex transforms
+       - whose length is a multiple of 64 (8*8);
+       - whose arrays have at most eight_lanes_max_complex bytes;
+       - that are not split.
+       If this gives no setup, the result is NULL. Either N has a factor other than 2,
+       3 and 5, which four lanes do not take either, or an allocation failed. */
+    if (transform == PFFFT_COMPLEX && N % 64 == 0) {
+      size_t bytes = 2*(size_t)N*sizeof(Scalar);
+      if (bytes <= t->eight_lanes_max_complex && bytes <= t->split_max_complex) {
+        return (SETUP_STRUCT *)EightFft::new_setup(N, transform, t);
+      }
+    }
+  }
+  return (SETUP_STRUCT *)SimdFft::new_setup(N, transform, t);
+}
+
 extern "C" SETUP_STRUCT *FUNC_NEW_SETUP(int N, pffft_transform_t transform) {
   pffft_tuning_t t;
   default_tuning(&t);
-  return (SETUP_STRUCT *)SimdFft::new_setup(N, transform, &t);
+  return new_setup(N, transform, &t);
 }
-#endif
 
 extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
   pffft_tuning_t t;
@@ -2263,12 +2253,10 @@ extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform
     TUNING_FIELD(wide_ri4_max_complex);
     TUNING_FIELD(wide_ri6_max_complex);
     TUNING_FIELD(wide_ri8_max_complex);
-#ifdef PF_TWIN /* only the hand-off to the eight-lane copy reads it */
-    TUNING_FIELD(eight_lanes_max_complex);
-#endif
+    if constexpr (SimdBackend::has_eight) { TUNING_FIELD(eight_lanes_max_complex); }
 #undef TUNING_FIELD
   }
-  return (SETUP_STRUCT *)SimdFft::new_setup(N, transform, &t);
+  return new_setup(N, transform, &t);
 }
 
 
@@ -2725,49 +2713,47 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   block of the finalize or preprocess step is reordered right away.
 */
 
-#ifdef VPAIRS
 /*
-  Pair access (AVX double, see VPAIRS). INTERLEAVE2(a, b, ...) makes the
+  Pair access (L::load_by_pairs and L::store_by_pairs: AVX double,
+  simd/pf_avx_double.h). INTERLEAVE2(a, b, ...) makes the
   pairs [a[j], b[j]], j = 0..3, of which each vector holds two; the stores of
   a reordered stream put each pair at its place on its own, and the loads of
   the backward transforms gather them. Pair q of 4x4 block k goes to (comes
   from) pair 4k + q of a forward stream and pair (4dk - 4k - q) mod 4dk of a
   backward one (dk blocks), which the vector code reaches with VSWAPHL and a
   carry from block to block. A pair is two floats (doubles) of the stream.
-  Where the header defines VPAIRS_LOADS_ONLY as well, the stores take whole
-  vectors (INTERLEAVE2, and VSWAPHL on the backward streams) and only the
-  loads go by pairs.
+  Without L::store_by_pairs the stores take whole vectors (INTERLEAVE2, and
+  VSWAPHL on the backward streams), without L::load_by_pairs the loads do.
 */
 /* [a[j], b[j]] to pj, j = 0..3 */
 template <class L>
 void Fft<L>::store_pairs(Reg a, Reg b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3) {
   Reg lo, hi;
-  VPAIRS(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
-  VSTORE_PAIR_LO(p0, lo);
-  VSTORE_PAIR_LO(p1, hi);
-  VSTORE_PAIR_HI(p2, lo);
-  VSTORE_PAIR_HI(p3, hi);
+  Ops::pairs(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
+  Ops::store_pair_lo(p0, lo);
+  Ops::store_pair_lo(p1, hi);
+  Ops::store_pair_hi(p2, lo);
+  Ops::store_pair_hi(p3, hi);
 }
 
 /* the inverse: *a = [p0[0] p1[0] p2[0] p3[0]], *b = [p0[1] p1[1] p2[1] p3[1]] */
 template <class L>
 void Fft<L>::load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, const Scalar *p3, Vec *a, Vec *b) {
-  Reg t0 = VLOAD_PAIRS(p0, p2), t1 = VLOAD_PAIRS(p1, p3);
-  VPAIRS(t0, t1, *a, *b);
+  Reg t0 = Ops::load_pairs(p0, p2), t1 = Ops::load_pairs(p1, p3);
+  Ops::pairs(t0, t1, *a, *b);
 }
 
 /* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b) */
-#  ifdef VPAIRS_LOADS_ONLY
-#    define INTERLEAVE2_TO(a, b, p) INTERLEAVE2(a, b, (p)[0], (p)[1])
-#  else
-#    define INTERLEAVE2_TO(a, b, p) store_pairs(a, b, (Scalar*)(p), (Scalar*)(p) + 2, (Scalar*)(p) + 4, (Scalar*)(p) + 6)
-#  endif
-#  define UNINTERLEAVE2_FROM(p, a, b) \
-     load_pairs((const Scalar*)(p), (const Scalar*)(p) + 2, (const Scalar*)(p) + 4, (const Scalar*)(p) + 6, &(a), &(b))
-#else
-#  define INTERLEAVE2_TO(a, b, p) INTERLEAVE2(a, b, (p)[0], (p)[1])
-#  define UNINTERLEAVE2_FROM(p, a, b) UNINTERLEAVE2((p)[0], (p)[1], a, b)
-#endif
+#define INTERLEAVE2_TO(a, b, p) do {                                           \
+    if constexpr (L::store_by_pairs)                                           \
+      store_pairs(a, b, (Scalar*)(p), (Scalar*)(p) + 2, (Scalar*)(p) + 4, (Scalar*)(p) + 6); \
+    else INTERLEAVE2(a, b, (p)[0], (p)[1]);                                    \
+  } while (0)
+#define UNINTERLEAVE2_FROM(p, a, b) do {                                       \
+    if constexpr (L::load_by_pairs)                                            \
+      load_pairs((const Scalar*)(p), (const Scalar*)(p) + 2, (const Scalar*)(p) + 4, (const Scalar*)(p) + 6, &(a), &(b)); \
+    else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                  \
+  } while (0)
 
 /* the 4x4 block k of cplx_finalize_reorder, with the same arithmetic: element
    4k+q in x[2q], x[2q+1] */
@@ -2860,8 +2846,8 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const V
 #undef DFT8_FWD
 #undef DFT4_FWD_
 
-#if !defined(VPAIRS) || defined(VPAIRS_LOADS_ONLY)
-/* the loop of real_finalize_reorder, nb blocks per step (a constant); o:
+/* the loop of real_finalize_reorder without L::store_by_pairs, nb blocks per
+   step (a constant); o:
    block 0, which the caller has computed. Each stream gets its vectors in
    ascending order, 2*nb at a time: with nb = 2 (PF_LINES, 16-byte vectors,
    dk even) or 32-byte vectors a whole 64-byte line. The backward streams lie
@@ -2926,7 +2912,6 @@ void Fft<L>::real_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const V
     }
   }
 }
-#endif
 
 /* real_finalize, then zreorder forward. The finalize writes a
    block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
@@ -2951,9 +2936,8 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec
   real_finalize_4x4(&zero, &zero, in+1, e, o);
   REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_REG);
 
-#if defined(VPAIRS) && !defined(VPAIRS_LOADS_ONLY)
-  (void)lines; /* each stream gets a whole line per block */
-  {
+  if constexpr (L::store_by_pairs) {
+    (void)lines; /* each stream gets a whole line per block */
     /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m scalars each */
     Scalar *A = (Scalar*)out, *C = (Scalar*)(out + 2*dk), *B = (Scalar*)(out + 4*dk), *D = (Scalar*)(out + 6*dk);
     const int m = 8*dk;
@@ -2970,11 +2954,10 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec
       store_pairs(o[2], o[3], c, c - 2, c - 4, c - 6);
       store_pairs(o[6], o[7], d, d - 2, d - 4, d - 6);
     }
+  } else {
+    if (lines && sizeof(Vec) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
+    else real_finalize_reorder_loop(dk, in, out, e, o, 1);
   }
-#else
-  if (lines && sizeof(Vec) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
-  else real_finalize_reorder_loop(dk, in, out, e, o, 1);
-#endif
 }
 
 /* block k of the forward split_cplx_last, with the same arithmetic, from
@@ -3099,7 +3082,6 @@ void Fft<L>::split_cplx_last_composed(int Ncvec, const int *ifac, int levels, co
   else split_cplx_last_cloop(Ncvec, src, out, e, &pos, reorder, 1);
 }
 
-#ifndef VPAIRS
 /* one vector pair of unreversed_copy(dk, in, ...): the pair it writes j-th */
 template <class L>
 void Fft<L>::unreversed_pair(int j, int dk, const Vec *in, Vec *o0, Vec *o1) {
@@ -3107,28 +3089,27 @@ void Fft<L>::unreversed_pair(int j, int dk, const Vec *in, Vec *o0, Vec *o1) {
   Reg h0 = VSWAPHL(b, c), g1 = VSWAPHL(a, b);
   UNINTERLEAVE2(h0, g1, *o0, *o1);
 }
-#endif
 
 /* block k of what zreorder backward writes from in, which holds dk
    4x4 blocks */
 template <class L>
 void Fft<L>::zreorder_backward_block(int k, int dk, const Vec *in, Vec *blk) {
-#ifdef VPAIRS
-  /* the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m scalars each */
-  const Scalar *A = (const Scalar*)in, *C = (const Scalar*)(in + 2*dk);
-  const Scalar *B = (const Scalar*)(in + 4*dk), *D = (const Scalar*)(in + 6*dk);
-  const int m = 8*dk;
-  const Scalar *c = C + m - 8*k, *d = D + m - 8*k;
-  UNINTERLEAVE2_FROM(A + 8*k, blk[0], blk[1]);
-  UNINTERLEAVE2_FROM(B + 8*k, blk[4], blk[5]);
-  load_pairs(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
-  load_pairs(k ? d : D, d - 2, d - 4, d - 6, &blk[6], &blk[7]);
-#else
-  UNINTERLEAVE2(in[2*k], in[2*k+1], blk[0], blk[1]);
-  UNINTERLEAVE2(in[2*(2*dk+k)], in[2*(2*dk+k)+1], blk[4], blk[5]);
-  unreversed_pair(dk-1-k, dk, in + 2*dk, &blk[2], &blk[3]);
-  unreversed_pair(dk-1-k, dk, in + 6*dk, &blk[6], &blk[7]);
-#endif
+  if constexpr (L::load_by_pairs) {
+    /* the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m scalars each */
+    const Scalar *A = (const Scalar*)in, *C = (const Scalar*)(in + 2*dk);
+    const Scalar *B = (const Scalar*)(in + 4*dk), *D = (const Scalar*)(in + 6*dk);
+    const int m = 8*dk;
+    const Scalar *c = C + m - 8*k, *d = D + m - 8*k;
+    UNINTERLEAVE2_FROM(A + 8*k, blk[0], blk[1]);
+    UNINTERLEAVE2_FROM(B + 8*k, blk[4], blk[5]);
+    load_pairs(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
+    load_pairs(k ? d : D, d - 2, d - 4, d - 6, &blk[6], &blk[7]);
+  } else {
+    UNINTERLEAVE2(in[2*k], in[2*k+1], blk[0], blk[1]);
+    UNINTERLEAVE2(in[2*(2*dk+k)], in[2*(2*dk+k)+1], blk[4], blk[5]);
+    unreversed_pair(dk-1-k, dk, in + 2*dk, &blk[2], &blk[3]);
+    unreversed_pair(dk-1-k, dk, in + 6*dk, &blk[6], &blk[7]);
+  }
 }
 
 /* zreorder backward, then real_preprocess. Block 0, which also
@@ -3474,9 +3455,10 @@ void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *fo
   else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
 }
 
-/* FUNC_TRANSFORM_INTERNAL without a work array (scratch NULL): with one on
-   the stack, and a copy of transform_body of its own (not with one lane, where
-   GCC would compile the complex passes twice). Out of line, so that the
+/* A transform without a work array (scratch NULL), for FUNC_TRANSFORM_INTERNAL
+   and EightApi::transform. The work array is on the stack. The function has a
+   copy of transform_body of its own (not with one lane, where GCC would compile
+   the complex passes twice). It is out of line, so that the
    transform with the caller's work array allocates nothing on the stack at
    run time: the array in its frame, even of one vector, cost a call of
    ___chkstk_darwin on Apple's platforms, stack-clash probes with Ubuntu's
@@ -3780,51 +3762,85 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
   else SimdFft::transform_body(setup, input, output, scratch, direction, ordered);
 }
 
+/* The functions of the API that compute with a setup of eight lanes. The
+   functions below call them if eight_lanes() says so. The compiler must not
+   inline them there: the code for the other setups keeps its registers and its
+   stack frame. */
+namespace {
+struct EightApi {
+  using Setup = EightFft::Setup;
+  static NEVER_INLINE(void) transform(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
+                                      pffft_direction_t direction, int ordered) {
+    assert(!work || EightFft::Ops::aligned(work));
+    if (!work) EightFft::transform_on_stack((const Setup *)setup, input, output, direction, ordered);
+    else EightFft::transform_body((const Setup *)setup, input, output, (EightFft::Vec *)work, direction, ordered);
+  }
+  static NEVER_INLINE(void) zreorder(const SETUP_STRUCT *s, const Scalar *in, Scalar *out,
+                                     pffft_direction_t direction) {
+    EightFft::zreorder((const Setup *)s, in, out, direction);
+  }
+  static NEVER_INLINE(void) zconvolve_accumulate(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                                 Scalar scaling) {
+    EightFft::zconvolve_accumulate((const Setup *)s, a, b, ab, scaling);
+  }
+  static NEVER_INLINE(void) zconvolve_scale(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                            Scalar scaling) {
+    EightFft::zconvolve_scale((const Setup *)s, a, b, ab, scaling);
+  }
+  static NEVER_INLINE(void) zconvolve(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab) {
+    EightFft::zconvolve((const Setup *)s, a, b, ab);
+  }
+};
+} /* namespace */
+
 /* the caller's work array must be aligned as Ops::aligned() asks; the one on the
    stack (transform_on_stack) is aligned to Ops::stack_align, which is less in
    some backends (SSE2 and four scalars for double, RISC-V, ...) */
 extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
-  PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
+  if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, 0);
   assert(!work || SimdFft::Ops::aligned(work));
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (SimdFft::Vec*)work, direction, 0);
 }
 
 extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
-  PF_TO_TWIN(setup, transform_ordered, (setup, input, output, work, direction))
+  if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, 1);
   assert(!work || SimdFft::Ops::aligned(work));
   FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (SimdFft::Vec*)work, direction, 1);
 }
 
-/* The other functions of the API hand the setups of the eight-lane copy to
-   that copy (PF_TO_TWIN). For the other setups they run the code of this copy,
-   which is inlined here. */
+/* the other functions of the API: the code for the setups of SimdFft is inlined
+   here */
 extern "C" void FUNC_DESTROY(SETUP_STRUCT *s) {
   if (!s) return;
-  PF_TO_TWIN(s, destroy_setup, (s))
+  if (eight_lanes(s)) return EightFft::destroy_setup((EightFft::Setup *)s);
   SimdFft::destroy_setup(PF_SETUP_OF(s));
 }
 
 extern "C" void FUNC_ZREORDER(const SETUP_STRUCT *s, const Scalar *in, Scalar *out, pffft_direction_t direction) {
-  PF_TO_TWIN(s, zreorder, (s, in, out, direction))
+  if (eight_lanes(s)) return EightApi::zreorder(s, in, out, direction);
   SimdFft::zreorder(PF_CSETUP_OF(s), in, out, direction);
 }
 
+/* The three convolutions below also test has_eight. eight_lanes() alone gives the
+   same result, but then GCC 14 vectorizes only half of their loops in the
+   four-lane scalar code for double. On 64-bit Arm without SIMD, the code of
+   zconvolve_accumulate would have 472 bytes instead of 280. */
 extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
                                           Scalar scaling) {
-  PF_TO_TWIN(s, zconvolve_accumulate, (s, a, b, ab, scaling))
+  if (SimdBackend::has_eight && eight_lanes(s)) return EightApi::zconvolve_accumulate(s, a, b, ab, scaling);
   SimdFft::zconvolve_accumulate(PF_CSETUP_OF(s), a, b, ab, scaling);
 }
 
 extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab,
                                      Scalar scaling) {
-  PF_TO_TWIN(s, zconvolve_scale, (s, a, b, ab, scaling))
+  if (SimdBackend::has_eight && eight_lanes(s)) return EightApi::zconvolve_scale(s, a, b, ab, scaling);
   SimdFft::zconvolve_scale(PF_CSETUP_OF(s), a, b, ab, scaling);
 }
 
 extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab) {
-  PF_TO_TWIN(s, zconvolve, (s, a, b, ab))
+  if (SimdBackend::has_eight && eight_lanes(s)) return EightApi::zconvolve(s, a, b, ab);
   /* Keep the converted pointer in a variable of its own. If the call below
      converts the pointer, GCC 14 vectorizes only half of the loop in the
      four-lane scalar code for double. The loop then has 90 instructions
@@ -3833,23 +3849,17 @@ extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const Scalar *a, const Sca
   SimdFft::zconvolve(setup, a, b, ab);
 }
 
-/* real transforms only: none in the eight-lane copy, and -1 for its setups
-   (complex) here */
-#ifndef PFFFT_EIGHT_LANES
+/* real transforms only: -1 for the setups with eight lanes, which are complex */
 extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT *s, const Scalar *in, Scalar *out, Scalar scaling) {
-  if (PF_OF_TWIN(s)) return -1;
+  if (eight_lanes(s)) return -1;
   return SimdFft::zconvert_zp(PF_CSETUP_OF(s), in, out, scaling);
 }
 
 extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const Scalar *x, const Scalar *hzp, Scalar *ab) {
-  if (PF_OF_TWIN(s)) return -1;
+  if (eight_lanes(s)) return -1;
   return SimdFft::zconvolve_zp(PF_CSETUP_OF(s), x, hzp, ab);
 }
-#endif
 
-/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex.
-   The latter calls the eight-lane copy's. */
+/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex */
 #include "pffft_validate_ops.hpp"
-#ifndef PFFFT_EIGHT_LANES
 #include "pffft_validate_simd_impl.h"
-#endif

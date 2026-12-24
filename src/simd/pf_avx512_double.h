@@ -34,23 +34,19 @@
 #define PF_AVX512_DBL_H
 
 /*
-  Double precision with eight lanes (AVX-512F, x86-64): the backend of the
-  eight-lane copy of pffft (PFFFT_EIGHT_LANES, see pffft_double_eight.cpp),
-  which runs the complex transforms that its four-lane copy (AVX) hands it
-  (eight_lanes_max_complex of pffft_tuning_t). PF_EIGHT_LANES_F64 tells both
-  copies that the compiler targets it; PFFFT_DISABLE_WIDE leaves it out, as
-  it does the wider kernels of float. It needs AVX-512F only.
+  Double precision with eight lanes (AVX-512F and FMA, x86-64): the struct
+  PF_OPS_EIGHT, next to the four-lane struct of pf_avx_double.h (PF_OPS).
+  pffft runs the complex transforms up to eight_lanes_max_complex bytes
+  (pffft_tuning_t) with it. PFFFT_DISABLE_WIDE leaves it out, as it does the
+  wider kernels of float. It needs AVX-512F and FMA, no other extension of
+  AVX-512.
 */
 #include "pf_fma_x86.h"
 #if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(PFFFT_X86_HAVE_FMA) && \
     defined(__AVX512F__) && !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
-#  define PF_EIGHT_LANES_F64 1
-#endif
-
-#if !defined(SIMD_SZ) && defined(PFFFT_EIGHT_LANES) && defined(PF_EIGHT_LANES_F64)
 #include <immintrin.h>
 /* the vectors aligned to 16 bytes, so that the transforms take the buffers
-   that the four-lane copies take (see pf_avx_double.h): GCC, Clang and
+   that the four-lane structs take (see pf_avx_double.h): GCC, Clang and
    clang-cl then load and store them with vmovupd, which costs nothing on
    aligned data. */
 namespace {
@@ -76,6 +72,8 @@ struct Avx512F64x8
     Scalar f[lanes];
   };
   static constexpr int stack_align = 64; /* the type aligns an array less than its registers */
+  static constexpr int arithmetic  = PF_ARITHMETIC_CALLS;
+  static constexpr int shuffles    = PF_SHUFFLES_IN_ORDER;
 
   static ALWAYS_INLINE(Vec) zero() { return _mm512_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm512_set1_pd(s); }
@@ -165,13 +163,7 @@ private:
   }
 };
 } /* namespace */
-#  define PF_OPS Avx512F64x8
-
-/* 8 doubles by simd vector */
-#  define SIMD_SZ 8
-
-#  define VARCH "AVX512"
-
+#  define PF_OPS_EIGHT Avx512F64x8
 #endif
 
 #endif /* PF_AVX512_DBL_H */

@@ -147,6 +147,8 @@ if (PFFFT_USE_TYPE_FLOAT)
   # compiles it, test_alloc_fail.c the C sources
   add_executable(test_alloc_fail test_alloc_fail.c test_alloc_fail_pffft.cpp)
   pffft_kernel_cxx_flags(test_alloc_fail)
+  # with the baseline's flags, so that setups with eight lanes are covered too
+  target_set_c_arch_flags(test_alloc_fail)
   target_compile_definitions(test_alloc_fail PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE PFFASTCONV_STATIC_DEFINE)
   target_include_directories(test_alloc_fail PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
   target_link_libraries(test_alloc_fail ${ASANLIB} ${MATHLIB})
@@ -237,11 +239,11 @@ endforeach()
 # one rounding of the multiply-adds, where the backend has FMA instructions
 # (test_fused_rounding.c): a program per precision with the flags of the
 # library's baseline, and one per SIMD variant of a build that dispatches at
-# run time. The object library <name>_ops has the C++ files, and only these get
-# the variant's flags. main() must run on every CPU. One target for all files is
+# run time. The object library <name>_ops has the C++ file, and only this one gets
+# the variant's flags. main() must run on every CPU. One target for both files is
 # not enough: Visual Studio projects give a target's C++ flags to its C files.
 function(pffft_fused_rounding_test name prec)
-  add_library(${name}_ops OBJECT test_fused_rounding_ops.cpp test_fused_rounding_eight.cpp)
+  add_library(${name}_ops OBJECT test_fused_rounding_ops.cpp)
   pffft_kernel_cxx_flags(${name}_ops)
   target_activate_cxx_compiler_warnings(${name}_ops)
   add_executable(${name} test_fused_rounding.c $<TARGET_OBJECTS:${name}_ops>)
@@ -341,9 +343,8 @@ set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 
 # Whether the kernels, which are C++, are compiled with PFFFT_DISABLE_WIDE:
 # the option, or the macro in the flags, options or definitions that they get
-# (in one of the configurations is enough). The eight-lane copies are then
-# empty, and single precision has no 256-bit moves. Also read by
-# link/CMakeLists.txt.
+# (in one of the configurations is enough). The variants then have no eight
+# lanes, and single precision has no 256-bit moves.
 set(PFFFT_KERNEL_FLAGS "${CMAKE_CXX_FLAGS}")
 foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
   string(TOUPPER "${_cfg}" _cfg)
@@ -358,10 +359,57 @@ foreach (_p COMPILE_DEFINITIONS COMPILE_OPTIONS)
   endif()
 endforeach()
 
-# the variants of an x86-64 build that dispatches at run time, and their eight-lane copies (all AVX:
-# x86-64-v3 and up; single precision runs passes at 256 bits there unless
-# PFFFT_DISABLE_WIDE is defined): no aligned 32-byte moves on memory
-# (check_avx_moves.cmake), in the static library; optimised builds only
+# pffft_has_eight_lanes(<out> <F32|F64> [<id>])
+# Whether the kernels of a precision must have complex transforms with eight
+# lanes, in the variant <id> or in the baseline: 64-bit x86 code for AVX2 and
+# FMA (float) or for AVX-512F and FMA (double). For a variant, the CPU features
+# that it requires say so. For a baseline, only values of TARGET_C_ARCH that say
+# so count (not "native", and not flags given in another way).
+function(pffft_has_eight_lanes out prec)
+  set(_has OFF)
+  if (ARGC GREATER 2)
+    set(_req "${PFFFT_DISPATCH_REQUIRES_${ARGV2}}")
+    if (_req MATCHES "PF_X86_V4")
+      set(_has ON)
+    elseif (_req MATCHES "PF_X86_(V3|FMA)")
+      if (prec STREQUAL "F32")
+        set(_feature "PF_X86_(V3|AVX2)")
+      else()
+        set(_feature "PF_X86_AVX512F")
+      endif()
+      if (_req MATCHES "${_feature}")
+        set(_has ON)
+      endif()
+    endif()
+  elseif ("${TARGET_C_ARCH}" MATCHES "^(x86-64-v4|AVX512F?)$"
+          OR (prec STREQUAL "F32" AND "${TARGET_C_ARCH}" MATCHES "^(haswell|x86-64-v3|AVX2)$"))
+    set(_has ON)
+  endif()
+  # a toolchain file may name the processor x86_64 for 32-bit code too
+  # (mingw-w32-i686.cmake); CMake before 3.20 reports ARM64EC as x64
+  if (PFFFT_KERNEL_NO_WIDE OR NOT PFFFT_USE_SIMD OR NOT PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$"
+      OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR "${CMAKE_GENERATOR_PLATFORM}" MATCHES "^[Aa][Rr][Mm]64[Ee][Cc]$"
+      OR "${PFFFT_KERNEL_FLAGS}" MATCHES "-mno-(avx|fma)")
+    set(_has OFF)
+  endif()
+  set(${out} ${_has} PARENT_SCOPE)
+endfunction()
+
+# the baseline; the variants are below
+pffft_has_eight_lanes(_eight F32)
+if (_eight AND TARGET test_pffft_float)
+  add_test(NAME test_eight_lanes_float COMMAND test_pffft_float --eight-lanes)
+endif()
+pffft_has_eight_lanes(_eight F64)
+if (_eight AND TARGET test_pffft_double)
+  add_test(NAME test_eight_lanes_double COMMAND test_pffft_double --eight-lanes)
+endif()
+
+# the variants of an x86-64 build that dispatches at run time (all AVX:
+# x86-64-v3 and up; unless PFFFT_DISABLE_WIDE is defined, single precision runs
+# passes at 256 bits there, and variants run eight lanes): no aligned moves of
+# 32 or 64 bytes on memory (check_avx_moves.cmake), in the static library;
+# optimised builds only
 # (unoptimised code keeps locals where it likes), not with link-time
 # optimisation (the objects hold no machine code then), and not with the
 # address sanitizer (it moves locals to a stack of its own)
@@ -373,15 +421,6 @@ endforeach()
 if (NOT PFFFT_KERNEL_NO_WIDE)
   foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F32)
     list(APPEND _avx_moves_members ${_id}_f32)
-  endforeach()
-  # the eight-lane copies of the variants that have one
-  foreach (_p f32 f64)
-    string(TOUPPER "${_p}" _P)
-    foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
-      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.cpp")
-        list(APPEND _avx_moves_members ${_id}_${_p}_eight)
-      endif()
-    endforeach()
   endforeach()
 endif()
 if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND NOT BUILD_SHARED_LIBS
@@ -404,8 +443,11 @@ if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$"
     set(_avx_moves_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
   endif()
   foreach (_member IN LISTS _avx_moves_members)
+    string(REGEX MATCH "^(.*)_f(32|64)$" _id "${_member}")
+    pffft_has_eight_lanes(_eight F${CMAKE_MATCH_2} ${CMAKE_MATCH_1})
     add_test(NAME check_avx_moves_${_member} ${_avx_moves_configs}
       COMMAND ${CMAKE_COMMAND} "-DOBJDUMP=${_objdump}" "-DLIB=$<TARGET_FILE:PFFFT>" -DMEMBER=${_member}
+              -DEIGHT_LANES=${_eight}
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_avx_moves.cmake"
     )
     set_tests_properties(check_avx_moves_${_member} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")
@@ -431,14 +473,24 @@ if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
   foreach( k RANGE 1 ${PFFFT_SIMD_VARIANT_COUNT} )
     foreach( prec float double )
       if (prec STREQUAL "float")
-        set(_count ${PFFFT_SIMD_VARIANT_COUNT_F32})
+        set(_p F32)
       else()
-        set(_count ${PFFFT_SIMD_VARIANT_COUNT_F64})
+        set(_p F64)
       endif()
+      set(_count ${PFFFT_SIMD_VARIANT_COUNT_${_p}})
       if (TARGET test_pffft_${prec} AND _count GREATER 1 AND NOT k GREATER _count)
         pffft_add_variant_test(test_pffft_${prec} ${k} test_pffft_${prec})
         pffft_add_variant_test(test_pffft_${prec}_split ${k} test_pffft_${prec} --split)
         pffft_add_variant_test(test_simd_${prec} ${k} test_pffft_${prec} --test-simd)
+        # the variants after the baseline, in the order of the list
+        if (k GREATER 1)
+          math(EXPR _i "${k} - 2")
+          list(GET PFFFT_DISPATCH_IDS_${_p} ${_i} _id)
+          pffft_has_eight_lanes(_eight ${_p} ${_id})
+          if (_eight)
+            pffft_add_variant_test(test_eight_lanes_${prec} ${k} test_pffft_${prec} --eight-lanes)
+          endif()
+        endif()
       endif()
     endforeach()
     pffft_add_variant_test(test_pffft_cpp ${k} test_pffft_cpp)

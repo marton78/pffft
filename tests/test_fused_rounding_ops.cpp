@@ -54,8 +54,7 @@
 
 namespace {
 
-using Ops    = PF_OPS;
-using Scalar = Ops::Scalar;
+using Scalar = PF_OPS::Scalar;
 
 constexpr int max_lanes = 8;
 struct Inputs
@@ -78,15 +77,15 @@ NEVER_INLINE(int) check(const char* op, const Scalar* got, const Inputs& in, int
   return wrong;
 }
 
-ALWAYS_INLINE(Ops::Reg) load(const Scalar* p)
+template <class Ops> ALWAYS_INLINE(typename Ops::Reg) load(const Scalar* p)
 {
-  Ops::Union u;
+  typename Ops::Union u;
   for (int k = 0; k < Ops::lanes; ++k) u.f[k] = p[k];
   return u.v;
 }
-int check(const char* op, Ops::Reg got, const Inputs& in, int sign)
+template <class Ops> int check(const char* op, typename Ops::Reg got, const Inputs& in, int sign)
 {
-  Ops::Union u;
+  typename Ops::Union u;
   u.v = got;
   return check(op, u.f, in, sign, Ops::lanes);
 }
@@ -114,7 +113,8 @@ template <class Ops> struct WideTest<Ops, std::void_t<typename Ops::Wide>>
   }
 };
 
-int errors()
+/* the operations of one struct of the backend */
+template <class Ops> int errors(const char* name)
 {
   /* volatile: the compiler would calculate with constants itself */
   const volatile Scalar one = 1;
@@ -129,16 +129,19 @@ int errors()
     in.minus_one[k] = -one;
     in.want[k]      = x * x;
   }
-  printf("%s, %s\n", VARCH, ONE_ROUNDING ? "one rounding is required" : "one rounding or two");
-  const Ops::Reg a = load(in.a), b = load(in.b);
-  return check("VMADD", VMADD(a, b, load(in.minus_one)), in, -1) +
-         check("VMSUB", VMSUB(a, b, load(in.one)), in, 1) + WideTest<Ops>::errors(in);
+  printf("%s, %s\n", name, ONE_ROUNDING ? "one rounding is required" : "one rounding or two");
+  const typename Ops::Reg a = load<Ops>(in.a), b = load<Ops>(in.b);
+  return check<Ops>("VMADD", VMADD(a, b, load<Ops>(in.minus_one)), in, -1) +
+         check<Ops>("VMSUB", VMSUB(a, b, load<Ops>(in.one)), in, 1) + WideTest<Ops>::errors(in);
 }
 
 } /* namespace */
 
-#ifdef PFFFT_EIGHT_LANES
-extern "C" int fused_rounding_errors_eight(void) { return Ops::lanes == 8 ? errors() : 0; }
-#else
-extern "C" int fused_rounding_errors(void) { return errors(); }
+extern "C" int fused_rounding_errors(void)
+{
+  int wrong = errors<PF_OPS>(VARCH);
+#ifdef PF_OPS_EIGHT
+  wrong += errors<PF_OPS_EIGHT>("eight lanes");
 #endif
+  return wrong;
+}

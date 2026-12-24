@@ -2,7 +2,10 @@
 
    A backend's header defines a struct, named after the instruction set,
    the scalar and the lanes (AvxF64x4), and says which one it is in PF_OPS.
-   pf_float.h and pf_double.h include this file then. The struct has
+   pf_float.h and pf_double.h include this file then. Two backends have a struct
+   with eight lanes besides (pf_avx_float.h, pf_avx512_double.h). Such a header
+   says the struct's name in PF_OPS_EIGHT. Both structs are then in one file, and
+   PF_OPS stays the one with four lanes. A struct has
 
      Scalar, Vec            the types; code that is a template of the layout
                             names the vector type as a member and never
@@ -123,8 +126,8 @@
    the scalar as the backend's compilers do best with, by value or, where it
    is a load that fills all lanes, by reference.
 
-   A backend may have more functions, with macros in its own header (the
-   pairs of pf_avx_double.h).
+   A backend may have functions besides these. The pairs of pf_avx_double.h are
+   an example: pffft_layout.hpp finds them by the member store_by_pairs.
 
    How the macros of the arithmetic (VZERO, LD_PS1, VADD, VSUB, VMUL, VDIV,
    VMADD, VMSUB) use the struct is the backend's choice, whichever keeps the
@@ -175,6 +178,10 @@
                             the halves. It may write an output only after it has
                             read both inputs
 
+   Both settings hold for all structs of a file. A struct with eight lanes says
+   in its members arithmetic and shuffles which values it needs, and the
+   compilation fails if the file has others.
+
    A backend can also keep a macro of its own for interleave2, uninterleave2
    or transpose4, where every form of the function makes a loop longer: its
    header defines INTERLEAVE2, UNINTERLEAVE2 or VTRANSPOSE4, and the struct
@@ -201,22 +208,19 @@
 #ifndef PF_OPS_H
 #define PF_OPS_H
 
-#define PF_ARITHMETIC_CALLS     1
-#define PF_ARITHMETIC_NO_MADD   2
-#define PF_ARITHMETIC_HALVES    3
-#define PF_ARITHMETIC_OPERATORS 4
 #ifndef PF_OPS_ARITHMETIC
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_CALLS
 #endif
 
-#define PF_SHUFFLES_IN_ORDER 1
-#define PF_SHUFFLES_OUT_LAST 2
-#define PF_SHUFFLES_DIRECT   3
 #ifndef PF_OPS_SHUFFLES
 #  define PF_OPS_SHUFFLES PF_SHUFFLES_IN_ORDER
 #endif
 
 static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
+#ifdef PF_OPS_EIGHT
+static_assert(PF_OPS_EIGHT::arithmetic == PF_OPS_ARITHMETIC && PF_OPS_EIGHT::shuffles == PF_OPS_SHUFFLES,
+              "the macros below do not suit the struct with eight lanes");
+#endif
 
 /* the types by their old names, for code that is not a template of a layout
    (pf_mixer.cpp) */

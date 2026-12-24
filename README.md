@@ -459,12 +459,10 @@ and the AVX-512 registers); pffft checks once per process.
   the baseline's flags, such as `-mgfni`, bring the extra feature). Each variant runs the kernels of
   the backend its flags select (SSE for float; SSE2 or AVX for double): a
   higher level changes the code the compiler makes of them, not the vector
-  width. Besides, a variant with a source `src/variants/<id>_f32_eight.cpp` or
-  `<id>_f64_eight.cpp` (one line: `#include "../pffft_eight.cpp"`, or
-  `"../pffft_double_eight.cpp"`) has a second copy for complex transforms, with
-  eight lanes, where its flags enable AVX2 and FMA (float) or AVX-512
-  (double). A variant's name is its backend's, then its id (`AVX/x86_64_v3`);
-  the baseline's is the backend's (`SSE2`).
+  width. Besides, a variant runs complex transforms with eight lanes where its
+  flags enable AVX2 and FMA (float) or AVX-512F and FMA (double). A variant's
+  name is its backend's, then its id (`AVX/x86_64_v3`); the baseline's is the
+  backend's (`SSE2`).
 - **Which variant runs:** `pffft_default_variant()` names the one
   `pffft_new_setup()` takes on this CPU, and `pffft_simd_arch()` its SIMD
   backend (`SSE1`, `SSE2`, `AVX`: the values it has always had);
@@ -502,21 +500,24 @@ and the AVX-512 registers); pffft checks once per process.
   Clang and x86_64_v3:
 
   ```
-  CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3 -DPFFFT_EIGHT_TWIN"
+  CF="-O2 -Isrc -Iinclude/pffft -Iinclude -DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
   CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops"  # Clang; GCC: -ffp-contract=on
   cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c
-  c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp src/pffft_eight.cpp src/pffft_double_eight.cpp
-  c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp src/variants/x86_64_v3_f32_eight.cpp
+  c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp
+  c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp
   ar rcs libpffft.a *.o
   ```
 
-  Eight lanes need `PFFFT_EIGHT_TWIN` and the eight-lane sources:
-  `src/pffft_eight.cpp` and `src/pffft_double_eight.cpp`, and the variants'
-  `_eight.cpp` sources with their flags; a source whose flags do not enable
-  eight lanes compiles to nothing. A build without `PFFFT_EIGHT_TWIN` runs
-  four lanes, as before. The same holds for a build that does not dispatch
-  (`c++ -O3 -march=native -DPFFFT_EIGHT_TWIN ... -c src/pffft.cpp
-  src/pffft_eight.cpp ...`, with the C++ flags above).
+  Eight lanes need no definition: a source compiled for x86-64 with AVX2 and
+  FMA (float) or AVX-512F and FMA (double) runs complex transforms with them,
+  also in a build that does not dispatch (`c++ -O3 -march=native ... -c
+  src/pffft.cpp`, with the C++ flags above). GCC's `-mavx512f` does not enable
+  FMA: add `-mfma`. The headers say what the order of the unordered output
+  means for a program. Earlier versions, built by hand without
+  `PFFFT_EIGHT_TWIN`, ran four lanes. To get exactly their results, set
+  `eight_lanes_max_complex` to 0 in the tuning (`pffft_new_setup_tuned()`).
+  `PFFFT_DISABLE_WIDE` gives the same results, but slower in single precision:
+  it leaves out the 256-bit kernels too, not only the eight lanes.
 
   With clang-cl: `/std:c++17 /GR- /EHs-c- /TP` for the kernels (not
   `-fno-finite-loops`), `/D_USE_MATH_DEFINES` too, and `/arch:AVX2` for the sources of
@@ -907,7 +908,7 @@ targets. It leaves out the eight lanes of both precisions too (below).
 64 and whose arrays have at most `eight_lanes_max_complex` bytes, and are
 not split (`split_max_complex`), run with eight lanes: single precision
 built for AVX2 and FMA (x86-64-v3) in 256-bit registers, double precision
-built for AVX-512 in 512-bit ones (in a build that dispatches, its
+built for AVX-512F and FMA in 512-bit ones (in a build that dispatches, its
 `x86_64_v4` variant). The passes are pffft's usual ones on
 vectors of eight; the step between the lanes and the order of the output is
 an 8 x 8 transpose and a radix-8 DFT where four lanes have a 4 x 4 one and a

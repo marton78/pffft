@@ -8,6 +8,7 @@ compiled as C or as C++ and whether the compiler cloned it.
     source_name("_ZN12_GLOBAL__N_19passf4_psEiiPKfPfS2_f")    passf4_ps
     source_name("_ZN5pffft6detail6passf4INS_3SseEEEviiPKfPf")  passf4<pffft::Sse>
     source_name("radf4_ps.cold")                              radf4_ps.cold
+    source_name(passf8<0> of the layout with eight lanes)     passf8<0>/8
 
     current_name("radf4_ps")                                  radf4<0>
 
@@ -19,6 +20,12 @@ suffixes of compiler clones go: GCC's .isra.N, .constprop.N, .part.N,
 .lto_priv.N, .localalias, and Clang's .llvm.N and .specialized.N. A part
 that GCC moved out of a function keeps its .cold: it is code of its own,
 elsewhere.
+
+One object can hold a function twice, for four and for eight lanes: the
+name of a function for eight lanes ends in /8. A name without it is that of
+the file's own layout, with four lanes, or two or one. "Four and eight lanes"
+below says how the lanes are found, also in older revisions, which had a
+file of its own for eight lanes.
 
 current_name() gives the present name of a function of an older revision. The
 file .github/codegen-renames has these names, for the kernels that became
@@ -39,6 +46,62 @@ RENAMES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 _cache = {}
 _renames = None
+
+
+# ---- four and eight lanes ----
+#
+# The lanes of a function are those of the layout around it
+# (Cplx8<Layout<SimdBackend, 8>>::passf8<0>). Revisions without that layout,
+# and those of C, tell them only by the file. They had one more file for
+# eight lanes next to each: pffft_eight.cpp next to pffft.cpp,
+# x86_64_v3_f32_eight.cpp next to x86_64_v3_f32.cpp. All functions of such an
+# object have eight lanes. The tools read both objects as one, as if one file
+# had made them. All rules for these files and their names are here.
+#
+# The rules for two files can go once no revision that is compared has them:
+# neither the pinned reference nor the base of an open branch. These are, here,
+# whole_object(), _EIGHT_CALLED and the argument eight of source_name(). In
+# codegen.py, parts(), Parts, join_calls() and what they use. In codegen_gate.py,
+# the rule of compare_policy() for a source that B lacks. In layout.py,
+# one_copy(), and the rule of elf_functions() for an object without a copy. In
+# function_order.py, the argument eight. Their self-tests go with them.
+
+EIGHT = "/8"
+# the layout with eight lanes in the scope of a function, demangled, and the class
+# of a function for eight lanes as clang-cl mangles it
+_EIGHT_LAYOUT = re.compile(r"\bLayout<([^<>]*\W)?SimdBackend, 8>")
+_EIGHT_CLASS_MSVC = re.compile(r"^\?(?:\w+@\?\w+@?\?\?)?(?:\?\$)?\w+@(?:\$0\??(?:\d|[A-P]+@))*@?"
+                               r"\?\$\w+@[UV]\?\$Layout@[UV]SimdBackend@(?:\?A0x[0-9A-F]+@)?@\$07@")
+# a constant that clang-cl names by its value: floats, vectors, strings
+VALUE_NAME = re.compile(r"__(real|[xyz]mm)@|\?\?_C@")
+# a constant that the compiler makes and names: by its value, or as the table of
+# a switch. Its name tells no lanes, so it never gets any
+_COMPILERS_OWN = re.compile(VALUE_NAME.pattern + r"|CSWTCH\b|(\.L)?(switch\.table|reltable)\.")
+# the functions of a file for eight lanes that the file for four called, by the
+# name of what replaced them
+_EIGHT_CALLED = (
+    (re.compile(r"^pffftd?_(?:\w+_)?eight_(zreorder|zconvolve|zconvolve_accumulate|zconvolve_scale)$"),
+     r"EightApi::\1"),
+    (re.compile(r"^pffftd?_(?:\w+_)?eight_transform_internal$"), "EightApi::transform"),
+    (re.compile(r"^pffftd?_(?:\w+_)?eight_new_setup_tuned$"), "new_setup" + EIGHT))
+
+
+def whole_object(name):
+    """(the object that object name is a part of, whether name is the part
+    with eight lanes): pffft_eight -> (pffft, True), pffft_eight.c.o ->
+    (pffft.c.o, True), pffft -> (pffft, False)."""
+    m = re.match(r"^(.+)_eight((?:\.\w+)*)$", name)
+    return (m.group(1) + m.group(2), True) if m else (name, False)
+
+
+def has_eight(name):
+    """Whether a name (source_name()) is that of a function for eight lanes."""
+    return EIGHT in name or name.startswith("EightApi::")
+
+
+def without_lanes(name):
+    """(name, its /8 or nothing)."""
+    return (name[:-len(EIGHT)], EIGHT) if name.endswith(EIGHT) else (name, "")
 
 
 def demangle(names):
@@ -86,6 +149,10 @@ def demangle(names):
                 elif t:
                     args = [_msvc_int(neg, v) for neg, v in _MSVC_INT.findall(t.group(2))]
                     out[n] = f"{t.group(1)}<{', '.join(map(str, args))}>"
+                if n in out and _EIGHT_CLASS_MSVC.match(n):
+                    out[n] += EIGHT
+                elif m and n[m.end():].startswith("EightApi@"):
+                    out[n] = "EightApi::" + out[n]
         _cache.update((n, out.get(n, n)) for n in msvc)
     return {n: _cache[n] for n in names if n in _cache}
 
@@ -123,10 +190,13 @@ def _unqualified(text):
     """The last component of a demangled name without its parameters:
     "(anonymous namespace)::a<b::c>(int) const" -> "a<b::c>"; a static
     variable of a function by its own name: "a<1>::body(int)::taur" ->
-    "taur", as "body::taur" of a function with C linkage."""
-    m = re.search(r"\)[^()]*::([A-Za-z_][A-Za-z_0-9]*)$", text)
+    "taur", as "body::taur" of a function with C linkage. With /8 if the
+    layout around it has eight lanes, also for a function of a class or a
+    lambda inside such a class, and with its class in EightApi, whose
+    functions are named as those of the interface."""
+    m = re.search(r"(\))[^()]*::([A-Za-z_][A-Za-z_0-9]*)$", text)
     if m:
-        return m.group(1)
+        return m.group(2) + without_lanes(_unqualified(text[:m.end(1)]))[1]
     # the parameters: the last top-level (...) group, and what follows it
     depth, cut = 0, len(text)
     for i in range(len(text) - 1, -1, -1):
@@ -142,8 +212,9 @@ def _unqualified(text):
                     break
     text = text[:cut]
     text = re.sub(r"\b__(cdecl|stdcall|fastcall|vectorcall|thiscall|clrcall|ptr64)\b", "", text).strip()
-    # the scope: up to the last :: outside <...> and (...)
-    depth, start = 0, 0
+    # the scope: up to the last :: outside <...> and (...); outer: where it
+    # starts, after the type returned
+    depth, start, outer, last = 0, 0, 0, 0
     i = 0
     while i < len(text):
         c = text[i]
@@ -152,10 +223,15 @@ def _unqualified(text):
         elif c in ">)":
             depth -= 1
         elif depth == 0 and text.startswith("::", i):
-            start = i + 2
+            start, outer = i + 2, last
             i += 1
+        elif depth == 0 and c == " " and text[i - 1] != ")":  # (not "f(int) const::")
+            last = i + 1
         i += 1
-    text = text[start:]
+    scope, text = text[outer:max(start - 2, 0)], text[start:]
+    if re.search(r"(^|::)EightApi$", scope):
+        return "EightApi::" + text
+    lanes = EIGHT if _EIGHT_LAYOUT.search(scope) else ""
     # a return type before the name (templates: "void f<int>")
     depth = 0
     for i, c in enumerate(text):
@@ -164,8 +240,8 @@ def _unqualified(text):
         elif c == ">":
             depth -= 1
         elif c == " " and depth == 0:
-            return text[i + 1:].strip() or text
-    return text
+            return (text[i + 1:].strip() or text) + lanes
+    return text + lanes
 
 
 def prime(names):
@@ -174,9 +250,10 @@ def prime(names):
     demangle([CLONE.sub("", COLD.sub("", n)) for n in names])
 
 
-def source_name(name):
+def source_name(name, eight=False):
     """The function of the source that symbol name belongs to (see the
-    module's doc). prime() first, for many names."""
+    module's doc). prime() first, for many names. eight: the symbol is one of
+    an object for eight lanes alone (whole_object())."""
     cold = COLD.search(name)
     base = name[:cold.start()] if cold else name
     base = CLONE.sub("", base)
@@ -184,6 +261,10 @@ def source_name(name):
         d = demangle([base]).get(base, base)
         if d != base:
             base = _unqualified(d)
+    for old, new in _EIGHT_CALLED:
+        base = old.sub(new, base)
+    if eight and not has_eight(base) and not _COMPILERS_OWN.match(name):
+        base += EIGHT
     return base + (cold.group(0) if cold else "")
 
 
@@ -215,10 +296,12 @@ def read_renames(path):
 
 def renamed(name, renames):
     """name renamed by the first of renames that matches it: one rename per
-    name, none applied to another's result."""
+    name, none applied to another's result. A rename is one of the function
+    with any number of lanes: it sees the name without its /8, which stays."""
+    plain, lanes = without_lanes(name)
     for old, new in renames:
-        if re.search(old, name):
-            return re.sub(old, new, name)
+        if re.search(old, plain):
+            return re.sub(old, new, plain) + lanes
     return name
 
 

@@ -51,8 +51,8 @@ PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, Scalar)
 extern "C" const PFFFT_VARIANT_TABLE_T PF_VNAME(table);
 static_assert(offsetof(PF_SETUP_HEAD, variant) == 0, "the table of the variant first in every setup");
 
-/* a setup of this copy, or of its eight-lane copy (PF_TWIN), which has
-   the same head (pffft_setup_head.h): the table of this variant in either */
+/* a setup of this copy, with four or with eight lanes: both have the same head
+   (pffft_setup_head.h), which gets the table of this variant */
 static SETUP_STRUCT *variant_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
   SETUP_STRUCT *s = FUNC_NEW_SETUP_TUNED(N, transform, tuning);
   if (s) ((PF_SETUP_HEAD *)s)->variant = &PF_VNAME(table);

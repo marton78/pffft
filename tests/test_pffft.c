@@ -59,6 +59,8 @@ typedef PFFFTD_Setup setup_t;
 static const pffft_tuning_t *g_tuning = NULL;
 /* the SIMD variant that --variant= forces (its name), which every setup must run */
 static const char *g_variant = NULL;
+/* --eight-lanes: see test_eight_lanes() */
+static int g_expect_eight_lanes = 0;
 #define TEST_NEW_SETUP(N, kind) \
   (g_tuning ? PF(new_setup_tuned)(N, kind, g_tuning) : PF(new_setup)(N, kind))
 
@@ -775,26 +777,33 @@ static int test_tuning(void)
 }
 
 /* Complex setups with and without eight lanes (eight_lanes_max_complex;
-   x86-64 builds for AVX2 and FMA, or AVX-512 for double): the same ordered
-   transform up to rounding, both directions, for lengths that are multiples
-   of 64 (with the factors 3 and 5 of the radix-6 plan), and the setup with
-   eight lanes consistent with itself: transform + zreorder gives the bits of
-   the ordered transform, and the unordered round trip gives x times N.
-   Elsewhere both setups run four lanes and agree exactly. Returns 1 on
+   x86-64 builds for AVX2 and FMA, or AVX-512F and FMA for double): the same
+   ordered transform up to rounding, both directions, for lengths that are
+   multiples of 64 (with the factors 3 and 5 of the radix-6 plan). The setup
+   with eight lanes is consistent with itself: transform + zreorder gives the
+   bits of the ordered transform, the unordered round trip gives x times N, and
+   the three convolutions agree with those of four lanes. Elsewhere both setups
+   run four lanes and agree exactly.
+   The order of the unordered output tells the two apart. With
+   --eight-lanes, a setup must run eight lanes up to the limits that the
+   tuning allows (eight_lanes_max_complex and split_max_complex). In every
+   build, a setup must run four lanes above split_max_complex. Returns 1 on
    failure. */
 static int test_eight_lanes(void)
 {
   static const int sizes[] = {64, 128, 192, 320, 960, 1536, 1920, 4096, 15360, 65536};
   const double tol = sizeof(pffft_scalar) == 4 ? 1e-5 : 1e-13;
-  int i, k, d, ret = 0;
+  int i, four_lanes, k, d, ret = 0;
   for (i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); ++i) {
     const int N = sizes[i], len = 2 * N;
+    const size_t bytes = (size_t)len * sizeof(pffft_scalar); /* of the array */
     pffft_tuning_t eight, four;
     setup_t *s8, *s4;
     pffft_scalar *x, *y8, *y4, *u, *w;
     PF(default_tuning)(&eight, sizeof eight);
-    eight.eight_lanes_max_complex = (size_t)-1;
-    eight.split_max_complex = (size_t)-1;
+    if (g_tuning) eight.variant = g_tuning->variant;
+    eight.eight_lanes_max_complex = bytes;
+    eight.split_max_complex = bytes;
     four = eight;
     four.eight_lanes_max_complex = 0;
     s8 = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &eight);
@@ -844,6 +853,51 @@ static int test_eight_lanes(void)
           ref += (double)x[k] * x[k];
         }
         if (err > tol * tol * ref) { printf("complex %d: the unordered round trip is off by %g\n", N, sqrt(err / ref)); ret = 1; }
+      }
+      /* the unordered output: another order with eight lanes */
+      PF(transform)(s8, x, y8, w, PFFFT_FORWARD);
+      PF(transform)(s4, x, y4, w, PFFFT_FORWARD);
+      if (g_expect_eight_lanes && !memcmp(y8, y4, bytes)) {
+        printf("complex %d: the setup does not run eight lanes\n", N);
+        ret = 1;
+      }
+      /* the same for arrays one byte too large for split_max_complex */
+      {
+        setup_t *split8, *split4;
+        eight.split_max_complex = four.split_max_complex = bytes - 1;
+        split8 = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &eight);
+        split4 = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &four);
+        if (split8) PF(transform)(split8, x, y8, w, PFFFT_FORWARD);
+        if (split4) PF(transform)(split4, x, y4, w, PFFFT_FORWARD);
+        if (!split8 || !split4 || memcmp(y8, y4, bytes)) {
+          printf("complex %d: the setup runs eight lanes above split_max_complex\n", N);
+          ret = 1;
+        }
+        PF(destroy_setup)(split8);
+        PF(destroy_setup)(split4);
+      }
+      /* x convolved with itself: zconvolve_scale, zconvolve and
+         zconvolve_accumulate */
+      for (d = 0; d < 3; ++d) {
+        double err = 0, ref = 0;
+        for (four_lanes = 0; four_lanes < 2; ++four_lanes) {
+          setup_t *s = four_lanes ? s4 : s8;
+          PF(transform)(s, x, u, w, PFFFT_FORWARD);
+          /* not 0: zconvolve_accumulate adds to it, the others overwrite it */
+          memcpy(w, u, (size_t)len * sizeof *x);
+          if (d == 0) PF(zconvolve_scale)(s, u, u, w, (pffft_scalar)0.5);
+          else if (d == 1) PF(zconvolve)(s, u, u, w);
+          else PF(zconvolve_accumulate)(s, u, u, w, (pffft_scalar)0.5);
+          PF(transform)(s, w, four_lanes ? y4 : y8, u, PFFFT_BACKWARD);
+        }
+        for (k = 0; k < len; ++k) {
+          err += ((double)y8[k] - y4[k]) * ((double)y8[k] - y4[k]);
+          ref += (double)y4[k] * y4[k];
+        }
+        if (err > tol * tol * ref) {
+          printf("complex %d: convolution %d with eight lanes differs from four by %g (relative)\n", N, d, sqrt(err / ref));
+          ret = 1;
+        }
       }
     }
     PF(aligned_free)(x); PF(aligned_free)(y8); PF(aligned_free)(y4); PF(aligned_free)(u); PF(aligned_free)(w);
@@ -937,7 +991,7 @@ static int test_rows_bits(void)
    lines: CI compares a build with the 256-bit kernels (x86-64, AVX2 and FMA,
    float) with one built with PFFFT_DISABLE_WIDE. Always the default tuning
    and variant (the other options do not apply), with four lanes
-   (eight_lanes_max_complex 0): the two builds share the eight-lane copy. */
+   (eight_lanes_max_complex 0): PFFFT_DISABLE_WIDE leaves out eight lanes too. */
 static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t n)
 {
   const unsigned char *b = (const unsigned char *)p;
@@ -1033,6 +1087,8 @@ static int print_hashes(void)
      --variant=K         every setup runs the K-th SIMD variant built in, and
                          --test-simd tests its macros; exits 77 (skipped) if
                          this CPU cannot run it
+     --eight-lanes       only test_eight_lanes(), which then fails if a setup
+                         does not run eight lanes where the tuning allows them
      --hash              only print the hashes of the outputs (print_hashes) */
 int main(int argc, char **argv)
 {
@@ -1056,6 +1112,10 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[i], "--hash")) {
       hash = 1;
+      continue;
+    }
+    if (!strcmp(argv[i], "--eight-lanes")) {
+      g_expect_eight_lanes = 1;
       continue;
     }
     if (!g_tuning) {
@@ -1128,6 +1188,7 @@ int main(int argc, char **argv)
   }
 
   if (hash) return print_hashes();
+  if (g_expect_eight_lanes) return test_eight_lanes();
 
   resTuning = test_tuning() | test_rows_bits() | test_eight_lanes();
 

@@ -138,8 +138,8 @@ extern "C" {
     /* the same for a last pass of radix 8 */
     size_t wide_ri8_max_complex;
     /* x86-64 builds, or SIMD variants of a build that dispatches at run
-       time, that target AVX2 and FMA (single precision) or AVX-512 (double
-       precision): complex transforms over arrays up to this size
+       time, that target AVX2 and FMA (single precision) or AVX-512F and FMA
+       (double precision): complex transforms over arrays up to this size
        whose length is a multiple of 64 and that are not split
        (split_max_complex) run with eight lanes per vector instead of four.
        Their unordered output then has another layout (see

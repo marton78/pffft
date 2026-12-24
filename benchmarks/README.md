@@ -300,31 +300,46 @@ instance has another name: `.github/codegen-renames` maps its old name to
 the instance's (`^passf4_ps$=passf4<0>`), and the report renames the older
 side of each pair with it, the functions and the targets of their calls
 and relocations, so that the instance is compared with the kernel it
-replaced and its callers stay the same. A function with two names (GCC's
-identical code folding makes one of `passf4_ps` and `passf4_ln_ps` where
-whole-line stores do not apply) goes by the one that comes first renamed,
-whichever llvm-objdump shows. It compares the code (llvm-objdump,
-addresses taken out) and, apart from it, what every relocation resolves to:
-constants by all their bytes and the alignment of their section (less than
-the constant may need fails, any other change is for review), tables of
-pointers by what the pointers point to, Arm's literal pools inside a
-function by their words; where the code differs, the data is compared as
-the set of what the relocations point to; what is only near the data a
-function loads (a digest of its section) is compared
-apart, as another order of the functions moves it. A loop's length is counted on
-the whole function, from the target of a backward branch to the branch
-(from the relocation where it gives the target, as on RISC-V). An
-instruction that llvm-objdump does not decode is an error (Cortex-M55's
-FP64 needs `--objdump-arg=--mcpu=cortex-m55`), but on PowerPC, whose
-traceback and jump tables inside the code read as such. The names are
-compared as well: each function and data object, and each second name of a
-function, with its binding, its visibility and the flags of its section. The
-comparison reads ELF, COFF (clang-cl) and WebAssembly; Mach-O needs
-`--code-only`, which sees no change of a table, a constant or an alignment.
-What the comparison leaves out on purpose (where things are placed, no-ops,
-unwinding tables, ...) is listed at the top of `codegen.py`. The self-test
-compiles pairs of small sources. The comparison must report each pair for the
-pair's own reason, or as the same.
+replaced and its callers stay the same.
+
+An x86-64 object can hold a function for four and for eight lanes. The name of
+the one for eight lanes ends in `/8` (`passf8<0>/8`), so the two never pair
+with each other. The report fails if an object has functions for eight lanes
+on one side only. Older revisions compiled a second file for eight lanes
+(`pffft_eight.cpp`). The tools read its object as part of the first one
+(`pffft`) and give its functions the same names. Two older files against one
+new file show some differences that are no change of the kernels: the
+functions through which the first file called the second are local now
+(`EightApi`) or gone, their callers call other functions, and most functions
+have other data near their own. All rules for these names are in `symbols.py`.
+The renames see a name without its `/8`.
+
+A function with two names (GCC's identical code folding makes one of
+`passf4_ps` and `passf4_ln_ps` where whole-line stores do not apply) goes by
+the one that comes first renamed, whichever llvm-objdump shows. It compares
+the code (llvm-objdump, addresses taken out) and, apart from it, what every
+relocation resolves to: constants by all their bytes and the alignment of
+their section (less than the constant may need fails, any other change is for
+review), tables of pointers by what the pointers point to, Arm's literal pools
+inside a function by their words. Where the code differs, the data is compared
+as the set of what the relocations point to. This set includes the functions
+of the object that the code calls, also without a relocation. So a call to
+another function fails at level 2 too. Another number of calls of a function,
+or another order of the calls, is for review. What is only near the data a
+function loads (a digest of its section) is compared apart, as another order of
+the functions moves it. A loop's length is counted on the whole function, from
+the target of a backward branch to the branch (from the relocation where it
+gives the target, as on RISC-V). An instruction that llvm-objdump does not
+decode is an error (Cortex-M55's FP64 needs `--objdump-arg=--mcpu=cortex-m55`),
+but on PowerPC, whose traceback and jump tables inside the code read as such.
+The names are compared as well: each function and data object, and each second
+name of a function, with its binding, its visibility and the flags of its
+section. The comparison reads ELF, COFF (clang-cl) and WebAssembly; Mach-O
+needs `--code-only`, which sees no change of a table, a constant or an
+alignment. What the comparison leaves out on purpose (where things are placed,
+no-ops, unwinding tables, ...) is listed at the top of `codegen.py`. The
+self-test compiles pairs of small sources. The comparison must report each pair
+for the pair's own reason, or as the same.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
 and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3
@@ -367,9 +382,9 @@ each with a fixture that it must fail on, natively on the x86-64 and arm64
 runners, with GCC's link-time optimisation, and with clang-cl (COFF):
 
 - `check_variant_comdat_pffft` (`tests/check_variant_comdat.cmake`): the
-  objects of pffft's SIMD variants and their eight-lane copies define no
-  weak or COMDAT code and no name that another object of the library
-  defines, either of which the linker may take for the other copy. Fixtures:
+  objects of pffft's SIMD variants define no weak or COMDAT code and no name
+  that another object of the library defines, either of which the linker may
+  take for the other copy. Fixtures:
   a function template that the baseline's and the variant's objects both
   instantiate, in a library of either member order; a function that both
   define.
@@ -380,12 +395,12 @@ runners, with GCC's link-time optimisation, and with clang-cl (COFF):
   platform. Fixture: a library with an object that calls `operator new`.
 - `check_lto_odr_pffft` (GCC, a build with
   `CMAKE_INTERPROCEDURAL_OPTIMIZATION`, `tests/check_lto_link.cmake`): the
-  library's objects, every variant, both precisions and the eight-lane
-  copies, link with `-Werror=odr -Werror=lto-type-mismatch` in the
-  archive's order and reversed. Fixtures: two definitions of the setup under
+  library's objects, every variant and both precisions, link with
+  `-Werror=odr -Werror=lto-type-mismatch` in the archive's order and
+  reversed. Fixtures: two definitions of the setup under
   one name (C++), a union declared differently in two objects (C).
-- `check_avx_moves_*`: no aligned 32-byte moves on memory in the AVX
-  variants.
+- `check_avx_moves_*`: no aligned 32-byte or 64-byte moves on memory in the
+  AVX variants, and code with eight lanes in those that should have it.
 
 Its `consumers` job builds and installs the libraries (Release and Debug,
 static and shared, with and without link-time optimisation; GCC and Clang

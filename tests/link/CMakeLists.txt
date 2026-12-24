@@ -1,12 +1,12 @@
 # Link checks of the C libraries (pffft, pffastconv), each with a fixture
 # that it must fail on:
 #
-# * check_variant_comdat_pffft: the objects of pffft's SIMD variants and
-#   their eight-lane copies define nothing that the linker may take in
-#   place of another object's copy (no weak or COMDAT code, no name that
-#   another object defines too). Fixtures: a function template that the
-#   baseline and the variant both instantiate, in a library of either
-#   member order; a function that both define.
+# * check_variant_comdat_pffft: the objects of pffft's SIMD variants
+#   define nothing that the linker may take in place of another object's
+#   copy (no weak or COMDAT code, no name that another object defines
+#   too). Fixtures: a function template that the baseline and the variant both
+#   instantiate, in a library of either member order; a function that both
+#   define.
 # * check_runtime_refs: no reference to the C++ runtime, nothing outside
 #   the C runtime's allowlist of the platform. Fixtures: a library with an
 #   object that calls operator new, on macOS also for two architectures.
@@ -17,12 +17,10 @@
 #   declare, as it is built without the hidden visibility preset, and lacks
 #   a function that the header declares.
 # * check_lto_odr_pffft (GCC, link-time optimisation): the library's
-#   objects (every variant, both precisions, the eight-lane copies) link
-#   with -Werror=odr -Werror=lto-type-mismatch in either order, with a
-#   program in C and (check_lto_odr_pffft_cxx) one in C++ through
-#   pffft.hpp. Fixtures:
-#   two definitions of the setup (C++), and a union declared differently
-#   (C).
+#   objects (every variant, both precisions) link with -Werror=odr
+#   -Werror=lto-type-mismatch in either order, with a program in C and
+#   (check_lto_odr_pffft_cxx) one in C++ through pffft.hpp. Fixtures: two
+#   definitions of the setup (C++), and a union declared differently (C).
 #
 # The other symbol checks read static libraries of machine code: not with
 # link-time optimisation (the scripts skip then), not shared libraries.
@@ -103,9 +101,6 @@ if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link
     string(TOUPPER "${_p}" _P)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
       list(APPEND _members ${_id}_${_p})
-      if (NOT PFFFT_KERNEL_NO_WIDE AND EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.cpp")
-        list(APPEND _members ${_id}_${_p}_eight)
-      endif()
     endforeach()
   endforeach()
   string(REPLACE ";" "|" _ids "${PFFFT_DISPATCH_IDS}")
