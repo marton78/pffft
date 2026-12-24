@@ -40,12 +40,20 @@
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__AVX__)
 #include <immintrin.h>
 #include "pf_fma_x86.h"
-/* PFFFT_AVX_DOUBLE_UNALIGNED, set by the variants above the baseline of a build that
-   dispatches at run time: vectors aligned to 16 bytes, not 32. GCC, Clang and
-   clang-cl then load and store the vectors with vmovupd, which takes the
-   buffers aligned to 16 bytes that the SSE2 baseline takes (glibc's malloc
-   gives them), at the speed of aligned ones; with 32 they emit vmovapd,
-   which faults there. */
+/* Two alignments matter here:
+   - The interface asks for buffers aligned to 32 bytes, with every x86 backend
+     for double (pffft_double.h). aligned() checks this, and so do the
+     assertions of a debug build.
+   - The type Vec tells the compiler which addresses the instructions must take.
+     The vectors of the SSE2 backend are aligned to 16 bytes, so a release build
+     with that backend also runs on buffers aligned to 16 bytes, such as those of
+     glibc's malloc.
+   A build that dispatches at run time must not fault on such a buffer when it
+   chooses AVX instead of SSE2. PFFFT_AVX_DOUBLE_UNALIGNED, which its variants
+   above the baseline define, aligns Vec to 16 bytes instead of 32. GCC, Clang and
+   clang-cl then load and store with vmovupd, which takes any address and is as
+   fast as vmovapd on aligned data. With 32 bytes they emit vmovapd, which faults
+   on a buffer aligned to 16 bytes. */
 namespace {
 struct AvxF64x4
 {
@@ -79,8 +87,7 @@ struct AvxF64x4
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return _mm256_add_pd(a, b); }
   static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return _mm256_sub_pd(a, b); }
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return _mm256_mul_pd(a, b); }
-/* see pf_fma_x86.h for why this is not just defined(__FMA__) */
-#ifdef PFFFT_X86_HAVE_FMA
+#ifdef PFFFT_X86_HAVE_FMA /* pf_fma_x86.h */
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm256_fmadd_pd(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_pd(a, b, c); }
 #endif

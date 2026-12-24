@@ -570,13 +570,16 @@ template <class L> struct Cplx4
     else call_il<0>(pf, l1, cc, ch, 1);
   }
 
-  /* the kernel for the pass: where ido == 2 and pf has PF_RI4, the
-     [re | im] kernel; else, where pf has PF_ROWS without PF_LINES and the
-     pass has two rows to pair (ido > 2, l1 even), the row kernel; else the
-     four-lane loop. Each with whole-line stores if pf has PF_LINES (but
-     the row kernel, which has none) and with the prefetches if pf has
-     PF_ALL, where they are built. The same order of tests as before, on
-     the same ido and l1 that the kernel gets. */
+  /* The kernel for the pass:
+     - the [re | im] kernel, if ido == 2 and pf has PF_RI4;
+     - else the row kernel, if pf has PF_ROWS without PF_LINES and the pass
+       has two rows to pair (ido > 2, l1 even);
+     - else the ordinary loop, on the vectors of the layout (L::Vec).
+     The first two exist only in a layout with L::wide. Any other layout,
+     whatever its number of lanes, always takes the ordinary loop.
+     The kernel stores whole lines if pf has PF_LINES (the row kernel never
+     does), and it prefetches if pf has PF_ALL. Both need a layout that
+     has them (L::whole_lines, L::prefetch). */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   Scalar fsign)
@@ -964,8 +967,10 @@ template <class L> struct Cplx8
     call_il<0>(pf, l1, cc, ch);
   }
 
-  /* the [re | im] kernel if pf has PF_RI8 (L::wide), else the four-lane
-     one; each with the prefetches if pf has PF_ALL, where they are built */
+  /* The kernel for the pass: the [re | im] kernel if the layout has it
+     (L::wide) and pf has PF_RI8, else the ordinary loop, on the vectors of the
+     layout (L::Vec). The kernel prefetches if the layout does (L::prefetch)
+     and pf has PF_ALL. */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   Scalar fsign)
   {
@@ -1160,7 +1165,8 @@ template <class L> struct Cplx6
     call_il<0>(pf, l1, cc, ch);
   }
 
-  /* as Cplx8::call(), with PF_RI6 */
+  /* the kernel for the pass: as Cplx8::call(), with PF_RI6 in place of
+     PF_RI8 */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   Scalar fsign)
   {
@@ -1743,8 +1749,7 @@ template <class L> struct Real3
    and the plain loop of Real4::bodyb): a_ and b_ are cc(0) of input blocks
    1 and 3, c_ and d_ cc(ido-1) of blocks 0 and 2; o0..o3 get ch(ido-1) of
    output blocks 0..3. It declares a, b, c and d in the caller's block, sets
-   its tr1, tr2, ti1 and ti2 (as RADB4_FIRST does) and uses its
-   minus_sqrt2. */
+   its tr1, tr2, ti1 and ti2 and uses its minus_sqrt2. */
 #define RADB4_LAST(a_, b_, c_, d_, o0, o1, o2, o3) \
   Reg c = c_, d = d_;                              \
   Reg a = a_, b = b_;                              \
@@ -2475,7 +2480,7 @@ template <class L> struct Real4
 
   /* the forward (backward) kernel for the pass: where pf has PF_ROWS without
      PF_LINES and the pass has two rows to pair (ido even and > 2, l1 even),
-     the row kernel, if it is built; else the four-lane loop, with whole-line
+     the row kernel, if it is built; else the ordinary loop, with whole-line
      stores if pf has PF_LINES. Each with the prefetches if pf has PF_ALL,
      where they are built. The order of the tests is that of Cplx4::call, on
      the same ido and l1 that the kernel gets. */

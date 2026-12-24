@@ -5,6 +5,7 @@
     python3 benchmarks/layout.py loops LIB [FUNCTION ...]
     python3 benchmarks/layout.py diff LIB_A LIB_B [-v FUNCTION ...]
     python3 benchmarks/layout.py copies LIB [LIB ...]
+    python3 benchmarks/layout.py selftest
 
 The first form prints each library's functions with their address and its
 offset modulo 64 (the alignment that decoders and op caches see).
@@ -23,8 +24,14 @@ the change touched. -v prints the differences of the functions named.
 Functions are paired by their names in the source, as the first form and
 loops print them, with their copy where the library tells it (see copies):
 rfftf1_ps [f32], whether it was compiled as C or as C++, and radf4<0> [f64]
-for an instance of a template. FUNCTION is such a name, or one without its
-copy, which stands for the function in every copy.
+for an instance of a template. A kernel of an older revision goes by its
+present name (.github/codegen-renames: radf4<0> for radf4_ps). FUNCTION
+is such a name, or one without its copy, which stands for the function in
+every copy. diff compares linked libraries, and code alone: a changed constant
+or table is not seen, nor a call through the PLT that goes elsewhere. On Arm
+the low bits of an address are an immediate, so functions that differ in
+immediates only are counted apart and named. codegen.py compares static
+libraries, and their data too.
 
 The disassembly is llvm-objdump's (objdump on macOS is llvm-objdump; it reads
 ELF, Mach-O and the DLLs that MSVC links, for x86 and Arm alike).
@@ -586,7 +593,8 @@ def decode_range(lib: Path, start: int, stop) -> list:
 def normalize(insns, code: dict, immediates: bool = True) -> list:
     """The instructions without addresses: targets inside a function of code
     (disassemble()) as <FUNCTION+OFFSET>, other addresses (0x1000 and up)
-    and displacements from the instruction pointer as ADDR. Immediates (#...
+    and displacements from the instruction pointer as ADDR. A displacement
+    from another register (0x1040(%rsp)) is kept. Immediates (#...
     on Arm, $... on x86) are kept, or with immediates=False replaced by IMM:
     on Arm the low bits of a data address are an immediate, which moves
     with the code."""
@@ -620,7 +628,7 @@ def normalize(insns, code: dict, immediates: bool = True) -> list:
         text = re.sub(r"\[rip ?[+-] ?0x[0-9a-fA-F]+\]", "[rip+ADDR]", text)
         if not immediates:
             text = re.sub(r"[#$]-?(0x[0-9a-fA-F]+|\d+)", "IMM", text)
-        out.append(re.sub(r"(^|[^#$\w])0x([0-9a-fA-F]+)", sub, text))
+        out.append(re.sub(r"(^|[^#$\w])0x([0-9a-fA-F]+)(?![0-9a-fA-F]*\([%,])", sub, text))
     return out
 
 
@@ -654,51 +662,113 @@ def cmd_loops(lib: Path, names) -> None:
 
 
 def cmd_diff(a: Path, b: Path, verbose) -> None:
-    code_a, code_b = disassemble(a), disassemble(b)
-    same = imm = pad = 0
+    sys.stdout.writelines(diff_lines(disassemble(a), disassemble(b), verbose))
+
+
+def current(name: str) -> str:
+    """A name of text_symbols() with the function's present name
+    (symbols.current_name()). What follows the name stays."""
+    m = re.match(r"\w+(?!\w|<)", name)
+    return symbols.current_name(m.group(0)) + name[m.end():] if m else name
+
+
+def diff_lines(code_a: dict, code_b: dict, verbose):
+    """What diff prints of two libraries (disassemble())."""
+    code_a, code_b = ({current(n): v for n, v in c.items()} for c in (code_a, code_b))
+    verbose = {n for v in verbose for n in (v, current(v))}
+    same = pad = 0
+    imm = []
     for name in sorted(set(code_a) | set(code_b)):
         if name not in code_a or name not in code_b:
-            print(f"only in {'B' if name in code_b else 'A'}: {name}")
+            yield f"only in {'B' if name in code_b else 'A'}: {name}\n"
             continue
         na, nb = normalize(code_a[name], code_a), normalize(code_b[name], code_b)
         if na == nb:
             same += 1
             continue
-        if normalize(code_a[name], code_a, False) == normalize(code_b[name], code_b, False):
-            imm += 1
+        x86 = any("%" in t for t in na)  # where an immediate holds no part of an address
+        if not x86 and normalize(code_a[name], code_a, False) == normalize(code_b[name], code_b, False):
+            imm.append(name)
+            if is_named(name, verbose):
+                yield from difflib.unified_diff([x + "\n" for x in na], [x + "\n" for x in nb], "A", "B", n=2)
             continue
-        if loose(code_a[name], code_a) == loose(code_b[name], code_b):
+        if [t for t in na if is_padding(t)] != [t for t in nb if is_padding(t)] \
+                and loose(code_a[name], code_a, x86) == loose(code_b[name], code_b, x86):
             pad += 1
             continue
         changed = sum(1 for op in difflib.SequenceMatcher(None, na, nb, autojunk=False).get_opcodes() if op[0] != "equal")
-        print(f"differs: {name}: {len(na)} -> {len(nb)} instructions, {changed} changed runs")
+        yield f"differs: {name}: {len(na)} -> {len(nb)} instructions, {changed} changed runs\n"
         if is_named(name, verbose):
-            sys.stdout.writelines(difflib.unified_diff([x + "\n" for x in na], [x + "\n" for x in nb], "A", "B", n=2))
-    print(f"{same} functions the same, {imm} the same but for immediates (e.g. the low bits of data addresses on Arm)"
-          + (f", {pad} the same but for alignment no-ops and data in the code (another order of the functions:"
-             " compare_many.py --orders)" if pad else ""))
+            yield from difflib.unified_diff([x + "\n" for x in na], [x + "\n" for x in nb], "A", "B", n=2)
+    if imm:
+        yield f"other immediates (-v FUNCTION prints them): {', '.join(imm)}\n"
+    yield (f"{same} functions the same, {len(imm)} the same but for immediates (e.g. the low bits of data addresses "
+           "on Arm)" + (f", {pad} the same but for alignment no-ops and data in the code (another order of the"
+                        " functions: compare_many.py --orders)" if pad else "") + "\n")
+
+
+def selftest() -> int:
+    """diff takes out addresses, and nothing else."""
+    def lib(at: int, *texts) -> dict:
+        """A library whose function f, of these instructions, starts at at."""
+        return {"g": [(0x1000, "ret")], "f": [(at + 4 * k, t) for k, t in enumerate(texts)]}
+    failed = 0
+    for what, a, b, want in (
+            ("a branch", ("jmp 0x2000 <f>", "ret %x"), ("jmp 0x3000 <f>", "ret %x"), "2 functions the same"),
+            ("a branch inside a function", ("jmp 0x2000 <f>", "ret %x"), ("jmp 0x3004 <f+0x4>", "ret %x"), "differs: f"),
+            ("an address of data", ("leaq 0x5678(%rip), %rax",), ("leaq 0x4678(%rip), %rax",), "2 functions the same"),
+            ("a displacement", ("movaps 0x1040(%rsp), %xmm0",), ("movaps 0x1050(%rsp), %xmm0",), "differs: f"),
+            ("a displacement below zero", ("movaps -0x1040(%rbp), %xmm0",), ("movaps -0x1050(%rbp), %xmm0",),
+             "differs: f"),
+            ("a displacement in the range of the code", ("movl 0x1000(%rsp), %eax",), ("movl 0x1000(%rsp), %eax",),
+             "2 functions the same"),
+            ("a displacement and an index", ("movl 0x1040(,%rcx,4), %eax",), ("movl 0x1050(,%rcx,4), %eax",),
+             "differs: f"),
+            ("an immediate of x86", ("shufps $0x1b, %xmm0, %xmm1",), ("shufps $0x4e, %xmm0, %xmm1",), "differs: f"),
+            ("an immediate of Arm", ("add x0, x0, #0x10",), ("add x0, x0, #0x20",), "other immediates"),
+            ("other padding before a loop", ("nop", "addl %eax, %eax", "jne 0x2004 <f+0x4>"),
+             ("nop", "nopw (%rax)", "addl %eax, %eax", "jne 0x3008 <f+0x8>"), "alignment no-ops"),
+            ("other padding and another target", ("nop", "addl %eax, %eax", "jne 0x2004 <f+0x4>"),
+             ("nop", "nopw (%rax)", "addl %eax, %eax", "jne 0x300c <f+0xc>"), "differs: f"),
+            ("a register", ("fadd v0.4s, v1.4s, v2.4s",), ("fadd v0.4s, v1.4s, v3.4s",), "differs: f")):
+        text = "".join(diff_lines(lib(0x2000, *a), lib(0x3000, *b), []))
+        ok = want in text
+        failed += not ok
+        print(f"{'ok' if ok else 'FAILED'}: {what}: {text.splitlines()[0]}")
+    old, new = ({n: [(0x1000, "ret")]} for n in ("radf4_ps [f32]", "radf4<0> [f32]"))
+    ok = "1 functions the same" in "".join(diff_lines(old, new, []))
+    failed += not ok
+    print(f"{'ok' if ok else 'FAILED'}: a renamed kernel")
+    return 1 if failed else 0
 
 
 NOP = re.compile(r"^(nop\w*|xchg\s+%ax,\s*%ax|(data16\s+)*(cs\s+)?nop\w*)\b", re.I)
 DATA = re.compile(r"^(\.word|\.short|\.byte|\.long|\.quad|\.inst)\b")
 
 
-def loose(insns, code: dict) -> list:
-    """normalize() with immediates taken out, and also what moves when the
-    functions change their order but the instructions do not: the alignment
-    no-ops (GCC aligns loops inside a function by skipping a few bytes, so
-    their number follows the function's address), the data in the code
-    (literal pools and jump tables of 32-bit Arm), the offsets of branch
-    targets inside functions, and a zero offset that the disassembler leaves
-    out ([x5] for [x5, #0])."""
+def is_padding(text: str) -> bool:
+    """An alignment no-op, or data in the code."""
+    return bool(NOP.match(text) or DATA.match(text) or re.match(r"^[0-9a-f]{2}( [0-9a-f]{2})* \.", text))
+
+
+def loose(insns, code: dict, immediates: bool) -> list:
+    """normalize() without what moves when the functions change their order
+    but the instructions do not: the alignment no-ops (GCC aligns loops
+    inside a function by skipping a few bytes, so their number follows the
+    function's address), the data in the code (literal pools and jump tables
+    of 32-bit Arm), and a zero offset that the disassembler leaves out ([x5]
+    for [x5, #0]). A branch target is the number of its instruction, these
+    not counted."""
+    def number(m):
+        f = code[m.group(1)]
+        at = f[0][0] + int(m.group(2), 16)
+        return f"<{m.group(1)}@{sum(1 for a, t in f if a < at and not is_padding(t))}>"
     out = []
-    for t in normalize(insns, code, False):
-        if NOP.match(t) or DATA.match(t) or re.match(r"^[0-9a-f]{2}( [0-9a-f]{2})* \.", t):
+    for t in normalize(insns, code, immediates):
+        if is_padding(t):
             continue
-        t = re.sub(r"<([^>+]*)\+0x[0-9a-f]+>", r"<\1+OFF>", t)
-        t = re.sub(r"<[^>]*>\((%[a-z0-9]+)\)", r"IMM(\1)", t)  # a stack offset taken for an address
-        t = re.sub(r"\[(\w+)\]", r"[\1, IMM]", t)
-        out.append(t)
+        t = re.sub(r"<([^>+]*(?:<[^>]*>[^>+]*)?)\+0x([0-9a-f]+)>", number, t)
+        out.append(t if immediates else re.sub(r"\[(\w+)\]", r"[\1, IMM]", t))
     return out
 
 
@@ -739,6 +809,8 @@ def main() -> None:
             cmd_copies(Path(lib))
     elif args[0] == "loops":
         cmd_loops(Path(args[1]), args[2:])
+    elif args == ["selftest"]:
+        sys.exit(selftest())
     elif args[0] == "diff":
         verbose = args[args.index("-v") + 1:] if "-v" in args else []
         cmd_diff(Path(args[1]), Path(args[2]), verbose)

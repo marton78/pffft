@@ -612,13 +612,13 @@ struct Fft {
 #ifndef PF_LANES_FIELD
     int     N;      /* in the head if it has lanes (PF_SETUP_N) */
 #endif
-    int     Ncvec;  /* nb of complex simd vectors (N/4 if PFFFT_COMPLEX, N/8 if PFFFT_REAL) */
-    /* hold the decomposition into small integers of N */
-    int ifac[IFAC_MAX_SIZE]; /* N, number of factors, factors (admitted values: 2, 3, 4, 5, 6 or 8) */
+    /* The array of a transform has S scalars: S = N for a real transform, S = 2*N for a complex one. */
+    int     Ncvec;  /* the number of complex vectors in the array, S/(2*lanes) */
+    int ifac[IFAC_MAX_SIZE]; /* N/lanes, the number of its factors, and the factors (2, 3, 4, 5, 6 or 8) */
     pffft_transform_t transform;
-    Vec *data;     /* allocated room for twiddle coefs */
-    Scalar *e;       /* points into 'data', N/4*3 elements */
-    Scalar *twiddle; /* points into 'data', N/4 elements */
+    Vec *data;       /* the memory for all twiddles, S scalars (2*Ncvec vectors); 'e' and 'twiddle' point into it */
+    Scalar *e;       /* the first S - S/lanes scalars: the twiddles between the lanes (none with one lane) */
+    Scalar *twiddle; /* the last S/lanes scalars: the twiddles of the passes */
     int split;      /* split levels (split_levels()); if not 0, cfft_split_ps /
                        rfft?_split_ps instead of the drivers of the pass plan
                        (cfftf1_plan_ps / rfft?1_plan_ps) */
@@ -641,8 +641,10 @@ struct Fft {
     int pf;         /* pf_flags() of the arrays of the transform */
     Thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
     Thresholds thr_lv; /* thr for a sweep per level (compose 0) */
-    Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split;
-                                     unused with one lane */
+    /* The pass plan (pass_plan), for the transform if it is not split. With
+       one lane there is no plan. An array cannot be empty, so one unused
+       element remains there. */
+    Pass pass[lanes == 1 ? 1 : IFAC_MAX_SIZE - 2];
     /* new (p) Setup starts a setup's lifetime in the memory of malloc()
        (new_setup); with only this one, no other new of it compiles. Always
        inline: called, GCC warns that free() does not match it
@@ -749,12 +751,7 @@ struct Fft {
                                             Vec *work2, int pf_mask);
 
   /* between the order of the passes and the canonical one */
-#if SIMD_SZ == 1 /* inlined into the transforms. An attribute cannot depend on L */
-  static AS_EXTERNAL void zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
-#else
-  static AS_EXTERNAL NEVER_INLINE(void) zreorder(const Setup *setup, const Scalar *in, Scalar *out,
-                                                 pffft_direction_t direction);
-#endif
+  static ALWAYS_INLINE(void) zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
   static void reversed_copy(int N, const Vec *in, int in_stride, Vec *out);
   static void unreversed_copy(int N, const Vec *in, Vec *out, int out_stride);
 
@@ -811,14 +808,16 @@ struct Fft {
   static NEVER_INLINE(int) transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Vec *buff1, int ib,
                                           pffft_direction_t direction, int ordered);
 
-  /* the products of two transforms */
-  static AS_EXTERNAL NEVER_INLINE(void) zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b,
-                                                             Scalar *ab, Scalar scaling);
-  static AS_EXTERNAL NEVER_INLINE(void) zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab,
-                                                        Scalar scaling);
-  static AS_EXTERNAL NEVER_INLINE(void) zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab);
-  static AS_EXTERNAL NEVER_INLINE(int) zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling);
-  static AS_EXTERNAL NEVER_INLINE(int) zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab);
+  /* The products of two transforms. zconvolve_accumulate and zconvolve_scale take the factor by reference: the NEON
+     backend reads the factor through a pointer, and GCC's stack protector guards a function that takes the address of
+     a local variable. A parameter by value would become such a variable when the function is inlined. */
+  static ALWAYS_INLINE(void) zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                                  const Scalar &scaling);
+  static ALWAYS_INLINE(void) zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab,
+                                             const Scalar &scaling);
+  static ALWAYS_INLINE(void) zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab);
+  static ALWAYS_INLINE(int) zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling);
+  static ALWAYS_INLINE(int) zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab);
 };
 using SimdFft = Fft<SimdLayout>;
 } /* namespace */
@@ -1172,26 +1171,36 @@ void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
      one with twiddles. The last pass has ido == 1 (idot == 2 in
      cfftf1_ps), hence no twiddles, so passf8 holds only its 8 inputs
      and temporaries. Factoring by {5,3,8,4,2} instead, which makes all
-     but the last radix-8 pass one with twiddles (n = 16384: 8, 8, 8, 8),
-     made n = 16384 15-27% slower (2ce8a89), likely because a radix-8
-     butterfly with 7 twiddle multiplies holds about 40 vectors live.
+     but the last radix-8 pass one with twiddles, made complex transforms of
+     length N = 16384 with four lanes (n = N/4 = 4096: 8, 8, 8, 8) 15-27%
+     slower (2ce8a89), likely because a radix-8 butterfly with 7 twiddle
+     multiplies holds about 40 vectors live.
      Where there is also a 3, the 2 and a 3 become a radix-6 pass at the
      end instead, as twiddle-free as the radix-8 one (passf6):
      [2, 5.., 3, 3.., 4..] -> [5.., 3.., 4.., 6]. The radix-2 and a
      radix-3 pass with twiddles go away, and all the 4s stay. The other
-     factors keep their order. Without a 4, which is only possible with
-     one lane, the last pass is a 3 or a 5 at ido == 1 (idot == 2),
-     and a lone 2 with only 5s stays a radix-2 pass. The loop
-     below writes the 6 (ido == 1) only trivial twiddles, which passf6
-     does not read, as for the 8; the twiddles of all passes still take
-     2*n scalars, as sum (ip-1)*ido = n-1 for any order of the factors. */
+     factors keep their order.
+     With one lane, n may have no factor 4. Then:
+     - a 2 and a 3 still become a 6 at the end: n = 6 is [6], n = 18 is
+       [3, 6], n = 30 is [5, 6];
+     - a 2 without a 3 stays a radix-2 pass, the first: n = 2 is [2],
+       n = 10 is [2, 5];
+     - without a 2, the factors stay as they are, and the last pass is a 3
+       or a 5: n = 15 is [5, 3].
+     The loop below writes only trivial twiddles for the 6 (ido == 1), and
+     passf6 does not read them, as for the 8. The twiddles of all passes
+     still take 2*n scalars, as sum (ip-1)*ido = n-1 for any order of the
+     factors. */
   if constexpr (lanes == 8) {
-    /* Eight lanes, where n has a 3 but no lone 2 (an even power of 2: N/8 =
-       3*4^a*5^b...): one 4 becomes 2*2, a 2 to merge with the 3 below and a
-       radix-2 pass, [5.., 3.., 4.., 4] -> [2, 5.., 3.., 4.., 2] ->
-       [5.., 4.., 2, 6], as many passes. The radix-3 pass with twiddles that it
-       replaces made those lengths up to 6% less accurate than four lanes (f64
-       complex 1920). Four lanes keep their factors, and their bits. */
+    /* Eight lanes, where n = N/8 has a 3 but no lone 2 (an even power of 2):
+       the last 4 becomes 2*2. One 2 is merged with a 3 below, the other
+       stays a radix-2 pass:
+       [5.., 3, 3.., 4.., 4] -> [2, 5.., 3, 3.., 4.., 2] ->
+       [5.., 3.., 4.., 2, 6]. The number of passes stays the same, and so do
+       the other 3s: n = 144 is [3, 3, 4, 4] at first and [3, 4, 2, 6] at the
+       end. The radix-3 pass with twiddles that goes away made those lengths
+       up to 6% less accurate than four lanes (f64 complex 1920). Four lanes
+       keep their factors, and their bits. */
     if (nf >= 2 && ifac[2] != 2 && ifac[nf+1] == 4) {
       int k3 = 0;
       for (k1 = 2; k1 <= nf+1; ++k1)
@@ -2542,16 +2551,20 @@ void Fft<L>::real_finalize_4x4(const Vec *in0, const Vec *in1, const Vec *in, co
    real_finalize_reorder), from cr and ci, the first and the last input
    vector, with s = 1/sqrt(2), in the caller's xr0 .. xi3:
 
-    [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
+                       [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
 
-    [Xr(1)]  ] [1   1   1   1   0   0   0   0]
-    [Xr(N/4) ] [0   0   0   0   1   s   0  -s]
-    [Xr(N/2) ] [1   0  -1   0   0   0   0   0]
-    [Xr(3N/4)] [0   0   0   0   1  -s   0   s]
-    [Xi(1)   ] [1  -1   1  -1   0   0   0   0]
-    [Xi(N/4) ] [0   0   0   0   0  -s  -1  -s]
-    [Xi(N/2) ] [0  -1   0   1   0   0   0   0]
-    [Xi(3N/4)] [0   0   0   0   0  -s   1  -s]
+    [xr0 = X(0)      ] [1   1   1   1   0   0   0   0]
+    [xr1 = Re X(N/8) ] [0   0   0   0   1   s   0  -s]
+    [xr2 = Re X(N/4) ] [1   0  -1   0   0   0   0   0]
+    [xr3 = Re X(3N/8)] [0   0   0   0   1  -s   0   s]
+    [xi0 = X(N/2)    ] [1  -1   1  -1   0   0   0   0]
+    [xi1 = Im X(N/8) ] [0   0   0   0   0  -s  -1  -s]
+    [xi2 = Im X(N/4) ] [0  -1   0   1   0   0   0   0]
+    [xi3 = Im X(3N/8)] [0   0   0   0   0  -s   1  -s]
+
+   X(k) is coefficient k of the real transform of length N. X(0) and the
+   Nyquist coefficient X(N/2) are real, so they share one complex element: xi0
+   holds X(N/2), not an imaginary part.
 
    SET(j, x) puts x into lane 0 of output vector j: through memory in
    real_finalize (REAL_FINALIZE_SET_MEM, which writes the caller's
@@ -2652,9 +2665,11 @@ void Fft<L>::real_preprocess_4x4(const Vec *in, const Vec *e, Vec *out, int firs
    block 0, src, before it is preprocessed, for q = 0..3.
    REAL_PREPROCESS_EDGE: from those, with s = sqrt(2), the 4 lanes of the
    first output vector (cr0..cr3) and of the last (ci0..ci3), uout[0] and
-   uout[2*Ncvec-1]:
+   uout[2*Ncvec-1]. The columns are the values that REAL_FINALIZE_EDGE writes:
+   Xr0 = X(0), Xi0 = X(N/2), and Xrq and Xiq are the real and the imaginary part
+   of X(q*N/8) for q = 1..3.
 
-    [Xr0 Xr1 Xr2 Xr3 Xi0 Xi1 Xi2 Xi3]
+          [Xr0 Xr1 Xr2 Xr3 Xi0 Xi1 Xi2 Xi3]
 
     [cr0] [1   0   2   0   1   0   0   0]
     [cr1] [1   0   0   0  -1   0  -2   0]
@@ -3501,7 +3516,7 @@ void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *finput, Scalar
 #define ZCONV_PLAIN(j, x) vab[j] = x
 
 template <class L>
-void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
+void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, const Scalar &scaling) {
   if constexpr (lanes == 1) {
     int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
     int k; /* was i -- but always used "2*i" - except at for() */
@@ -3550,7 +3565,7 @@ void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar 
 }
 
 template <class L>
-void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
+void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, const Scalar &scaling) {
   if constexpr (lanes == 1) {
     int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
     int k; /* was i -- but always used "2*i" - except at for() */
@@ -3649,10 +3664,8 @@ void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar 
 #undef ZCONV_SCALE
 #undef ZCONV_PLAIN
 
-/* real transforms only: -1 for the setups of complex ones. Not in the
-   eight-lane copy, which has none: nothing calls them there, but GCC would
-   compile them all the same (AS_EXTERNAL) */
-#ifndef PFFFT_EIGHT_LANES
+/* zconvert_zp and zconvolve_zp are for real transforms only, and return -1 for
+   the setups of complex ones. */
 template <class L>
 int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
   if constexpr (lanes == 1) {
@@ -3661,9 +3674,9 @@ int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar sc
     if (s->transform != PFFFT_REAL) return -1;
     out[0] = in[0] * nscaling;
     out[N2-1] = in[N2-1] * nscaling;
-    for (k = 1; k < N2-1; k += 2) {
-      out[k] = in[k] * nscaling;
-      out[k+1] = 0.f;
+    for (k = 1; k < s->Ncvec; ++k) {
+      out[2*k-1] = in[2*k-1] * nscaling;
+      out[2*k] = 0.f;
     }
     return 0;
   } else {
@@ -3679,13 +3692,16 @@ int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar sc
     if (s->transform != PFFFT_REAL) return -1;
     assert(VALIGNED(in) && VALIGNED(out));
     /*
-      unordered forward REAL layout: even-indexed vectors hold the real
-      parts of 4 coefficients each, odd-indexed vectors their imaginary
-      parts -- except the very first odd lane, which packs the real
-      Nyquist coefficient F(N/2) next to F(0) in vector 0 (same packing
-      that pffft_zconvolve_accumulate() treats component-wise).
-      Zero-phase form: keep/scale the real vectors, zero the imag
-      vectors, keep/scale the Nyquist lane.
+      The unordered result of a forward real transform: the vectors with
+      even indices hold the real parts of 4 coefficients each, and those with
+      odd indices the imaginary parts. The first complex element is the
+      exception. F(0) and the Nyquist coefficient F(N/2) are real and share
+      this element:
+      - lane 0 of vector 0 holds F(0);
+      - lane 0 of vector 1 holds F(N/2).
+      pffft_zconvolve_accumulate() multiplies these two separately, too.
+      The zero-phase form has the real vectors and F(N/2), scaled, and zeros
+      in place of the imaginary parts.
 
       The conversion applies a 1/N factor (times 'scaling'): with
       scaling == 1, transform(x, FORWARD) -> zconvolve_zp() ->
@@ -3756,7 +3772,6 @@ int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Sca
     return 0;
   }
 }
-#endif
 
 /* scratch: the work array, or NULL for one on the stack */
 extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output,
@@ -3783,9 +3798,8 @@ extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *
 }
 
 /* The other functions of the API hand the setups of the eight-lane copy to
-   it (PF_TO_TWIN), and call the function of this copy for the others. That
-   is not inlined: inlined, zconvolve_accumulate got a third longer with GCC
-   for 32-bit Arm. */
+   that copy (PF_TO_TWIN). For the other setups they run the code of this copy,
+   which is inlined here. */
 extern "C" void FUNC_DESTROY(SETUP_STRUCT *s) {
   if (!s) return;
   PF_TO_TWIN(s, destroy_setup, (s))
@@ -3811,7 +3825,12 @@ extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT *s, const Scalar *a, con
 
 extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab) {
   PF_TO_TWIN(s, zconvolve, (s, a, b, ab))
-  SimdFft::zconvolve(PF_CSETUP_OF(s), a, b, ab);
+  /* Keep the converted pointer in a variable of its own. If the call below
+     converts the pointer, GCC 14 vectorizes only half of the loop in the
+     four-lane scalar code for double. The loop then has 90 instructions
+     instead of 49 on PowerPC, and 47 instead of 33 on 64-bit Arm. */
+  const SimdFft::Setup *setup = PF_CSETUP_OF(s);
+  SimdFft::zconvolve(setup, a, b, ab);
 }
 
 /* real transforms only: none in the eight-lane copy, and -1 for its setups

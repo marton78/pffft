@@ -1,5 +1,6 @@
 /* test_struct_buffers.cpp for double precision */
 
+#include <cmath>
 #include <complex> /* the outputs that are arrays of std::complex */
 #ifdef TEST_STRUCT_BUFFERS_UNITY
 #  include "pffft_double.cpp"

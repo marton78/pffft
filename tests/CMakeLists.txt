@@ -49,7 +49,13 @@ add_test(NAME check_public_headers_double_slip
   COMMAND ${CMAKE_COMMAND} ${_pffft_headers} "-DEXTRA_DOUBLE=  /* see pffft_zreorder() */"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.cmake")
 set_tests_properties(check_public_headers_double_slip PROPERTIES
-  PASS_REGULAR_EXPRESSION "pffft_double.h uses names of single precision:.*pffft_zreorder \\(pffft_double.h has pffftd_zreorder\\)")
+  PASS_REGULAR_EXPRESSION "pffft_double.h uses names of single precision:.*pffft_zreorder \\(pffftd_zreorder is meant\\)")
+# The slip is in every place of the name: pffft_double.h then lacks the right name.
+add_test(NAME check_public_headers_double_slip_only
+  COMMAND ${CMAKE_COMMAND} ${_pffft_headers} -DSLIP_DOUBLE=destroy_setup
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.cmake")
+set_tests_properties(check_public_headers_double_slip_only PROPERTIES
+  PASS_REGULAR_EXPRESSION "pffft_double.h uses names of single precision:.*pffft_destroy_setup \\(pffftd_destroy_setup is meant\\)")
 
 ######################################################
 
@@ -228,6 +234,54 @@ foreach (_prec float double)
   endif()
 endforeach()
 
+# one rounding of the multiply-adds, where the backend has FMA instructions
+# (test_fused_rounding.c): a program per precision with the flags of the
+# library's baseline, and one per SIMD variant of a build that dispatches at
+# run time. The object library <name>_ops has the C++ files, and only these get
+# the variant's flags. main() must run on every CPU. One target for all files is
+# not enough: Visual Studio projects give a target's C++ flags to its C files.
+function(pffft_fused_rounding_test name prec)
+  add_library(${name}_ops OBJECT test_fused_rounding_ops.cpp test_fused_rounding_eight.cpp)
+  pffft_kernel_cxx_flags(${name}_ops)
+  target_activate_cxx_compiler_warnings(${name}_ops)
+  add_executable(${name} test_fused_rounding.c $<TARGET_OBJECTS:${name}_ops>)
+  set_target_properties(${name} PROPERTIES LINKER_LANGUAGE CXX)
+  foreach (_target ${name} ${name}_ops)
+    target_set_c_arch_flags(${_target})
+    target_include_directories(${_target} PRIVATE ${PFFFT_SOURCE_DIR}/src)
+    target_compile_definitions(${_target} PRIVATE PFFFT_ENABLE_${prec})
+    if (NOT PFFFT_USE_SIMD)
+      target_compile_definitions(${_target} PRIVATE PFFFT_SIMD_DISABLE=1)
+    endif()
+    if (PFFFT_USE_SCALAR_VECT)
+      target_compile_definitions(${_target} PRIVATE PFFFT_SCALVEC_ENABLED=1)
+    endif()
+    if (PFFFT_USE_DEBUG_ASAN)
+      target_compile_options(${_target} PRIVATE "-fsanitize=address")
+    endif()
+  endforeach()
+  target_link_libraries(${name} ${ASANLIB})
+  add_test(NAME ${name} COMMAND ${name})
+  set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
+endfunction()
+foreach (_prec float double)
+  string(TOUPPER "${_prec}" _PREC)
+  if (PFFFT_USE_TYPE_${_PREC})
+    pffft_fused_rounding_test(test_fused_rounding_${_prec} ${_PREC})
+    set(_ids "${PFFFT_DISPATCH_IDS_F32}")
+    if (_prec STREQUAL "double")
+      set(_ids "${PFFFT_DISPATCH_IDS_F64}")
+    endif()
+    foreach (_id IN LISTS _ids)
+      set(_name test_fused_rounding_${_prec}_${_id})
+      pffft_fused_rounding_test(${_name} ${_PREC})
+      separate_arguments(_flags NATIVE_COMMAND "${PFFFT_DISPATCH_FLAGS_${_id}}")
+      target_compile_options(${_name}_ops PRIVATE "${_flags}")
+      target_compile_definitions(${_name} PRIVATE "FUSED_ROUNDING_REQUIRES=(${PFFFT_DISPATCH_REQUIRES_${_id}})")
+    endforeach()
+  endif()
+endforeach()
+
 ######################################################
 
 if (PFFFT_USE_TYPE_FLOAT)
@@ -285,6 +339,25 @@ target_link_libraries(test_pffft_align16 PFFFT ${ASANLIB} ${MATHLIB})
 add_test(NAME test_pffft_align16 COMMAND test_pffft_align16)
 set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 
+# Whether the kernels, which are C++, are compiled with PFFFT_DISABLE_WIDE:
+# the option, or the macro in the flags, options or definitions that they get
+# (in one of the configurations is enough). The eight-lane copies are then
+# empty, and single precision has no 256-bit moves. Also read by
+# link/CMakeLists.txt.
+set(PFFFT_KERNEL_FLAGS "${CMAKE_CXX_FLAGS}")
+foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
+  string(TOUPPER "${_cfg}" _cfg)
+  string(APPEND PFFFT_KERNEL_FLAGS " ${CMAKE_CXX_FLAGS_${_cfg}}")
+endforeach()
+set(PFFFT_KERNEL_NO_WIDE ${PFFFT_DISABLE_WIDE})
+foreach (_p COMPILE_DEFINITIONS COMPILE_OPTIONS)
+  get_target_property(_v PFFFT ${_p})
+  get_directory_property(_dir_v ${_p})
+  if ("${PFFFT_KERNEL_FLAGS};${_v};${_dir_v}" MATCHES "PFFFT_DISABLE_WIDE")
+    set(PFFFT_KERNEL_NO_WIDE ON)
+  endif()
+endforeach()
+
 # the variants of an x86-64 build that dispatches at run time, and their eight-lane copies (all AVX:
 # x86-64-v3 and up; single precision runs passes at 256 bits there unless
 # PFFFT_DISABLE_WIDE is defined): no aligned 32-byte moves on memory
@@ -297,20 +370,11 @@ set(_avx_moves_members "")
 foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F64)
   list(APPEND _avx_moves_members ${_id}_f64)
 endforeach()
-# PFFFT_DISABLE_WIDE: the option, or the macro in the flags or definitions
-get_target_property(_pffft_defs PFFFT COMPILE_DEFINITIONS)
-get_directory_property(_pffft_dir_defs COMPILE_DEFINITIONS)
-set(_pffft_c_flags "${CMAKE_C_FLAGS}")
-foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
-  string(TOUPPER "${_cfg}" _cfg)
-  string(APPEND _pffft_c_flags " ${CMAKE_C_FLAGS_${_cfg}}")
-endforeach()
-if (NOT PFFFT_DISABLE_WIDE AND NOT "${_pffft_c_flags};${_pffft_defs};${_pffft_dir_defs}" MATCHES "PFFFT_DISABLE_WIDE")
+if (NOT PFFFT_KERNEL_NO_WIDE)
   foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F32)
     list(APPEND _avx_moves_members ${_id}_f32)
   endforeach()
-  # the eight-lane copies of the variants that have one (which
-  # PFFFT_DISABLE_WIDE leaves empty)
+  # the eight-lane copies of the variants that have one
   foreach (_p f32 f64)
     string(TOUPPER "${_p}" _P)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
@@ -322,8 +386,8 @@ if (NOT PFFFT_DISABLE_WIDE AND NOT "${_pffft_c_flags};${_pffft_defs};${_pffft_di
 endif()
 if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND NOT BUILD_SHARED_LIBS
     AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pffft_ipo
-    AND NOT "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_RELEASE}" MATCHES "-flto|/GL"
-    AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_C_FLAGS}" MATCHES "sanitize=address"
+    AND NOT "${PFFFT_KERNEL_FLAGS}" MATCHES "-flto|/GL"
+    AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${PFFFT_KERNEL_FLAGS}" MATCHES "sanitize=address"
     AND NOT ("${CMAKE_BUILD_TYPE}" MATCHES "^(Debug|)$" AND NOT CMAKE_CONFIGURATION_TYPES))
   set(_objdump "${CMAKE_OBJDUMP}")
   if (NOT _objdump OR MSVC)
@@ -464,16 +528,14 @@ if (TARGET PFDSP)
   # the objects of pfdsp's variant (x86-64-v3, NEON) in a build that
   # dispatches at run time:
   # no weak or COMDAT definition (check_variant_comdat.cmake), in the
-  # static library; optimised builds only (unoptimised code may keep inline
-  # functions out of line, which is expected there), not with link-time
-  # optimisation (the objects hold no machine code then), and not with the
-  # address sanitizer (it adds COMDATs of its own)
+  # static library; not with link-time optimisation (the objects hold no
+  # machine code then), and not with the address sanitizer (it adds COMDATs
+  # of its own)
   get_target_property(_pfdsp_ipo PFDSP INTERPROCEDURAL_OPTIMIZATION)
   if (PFDSP_DISPATCH_SOURCES AND NOT BUILD_SHARED_LIBS
       AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pfdsp_ipo
       AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}" MATCHES "-flto|/GL"
-      AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "sanitize=address"
-      AND NOT ("${CMAKE_BUILD_TYPE}" MATCHES "^(Debug|)$" AND NOT CMAKE_CONFIGURATION_TYPES))
+      AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${PFFFT_KERNEL_FLAGS}" MATCHES "sanitize=address")
     if (WIN32 OR CYGWIN)
       # COFF: objdump -t; MSVC and clang-cl: the LLVM one, as check_avx_moves
       set(_pfdsp_format COFF)
@@ -491,14 +553,8 @@ if (TARGET PFDSP)
       set(_pfdsp_format ELF)
       set(_pfdsp_tool "${CMAKE_NM}")
     endif()
-    # multi-config: ctest -C picks the configuration, and add_test() limits
-    # the test to the optimised ones (a test property cannot)
-    set(_pfdsp_configs "")
-    if (CMAKE_CONFIGURATION_TYPES)
-      set(_pfdsp_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
-    endif()
     string(REPLACE ";" "," _pfdsp_members "${PFDSP_DISPATCH_MEMBERS}")
-    add_test(NAME check_pfdsp_variant_comdat ${_pfdsp_configs}
+    add_test(NAME check_pfdsp_variant_comdat
       COMMAND ${CMAKE_COMMAND} "-DTOOL=${_pfdsp_tool}" -DFORMAT=${_pfdsp_format} "-DLIB=$<TARGET_FILE:PFDSP>"
               "-DMEMBERS=${_pfdsp_members}" "-DPREFIX=${PFDSP_DISPATCH_PREFIX}"
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_variant_comdat.cmake"

@@ -90,7 +90,9 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   Under the tables, the losses: every case where B is 2% or more slower
   (`--loss`), with its range, as the Losses section of a PR lists them.
   `--cmake A="ARGS"` (B, or `*` for both) builds a side with more CMake
-  arguments: two compilers, e.g. `--cmake B="-DCMAKE_C_COMPILER=clang"`;
+  arguments: two compilers, e.g.
+  `--cmake B="-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++"` (both,
+  as the kernels are C++ and the build refuses two different compilers);
   `accuracy.py` takes the same option. `--tune A=SPEC` (B,
   or `*`) changes a side's tuning as `bench_fft --tune` does: e.g.
   `--tune B=variant=2` times B's SIMD variant 2, and bench_fft refuses to
@@ -270,9 +272,15 @@ checked by comparing the code itself, function by function, and the bits
 of the results. `.github/workflows/codegen-gate.yml` runs on every pull
 request, whatever its base branch, and builds three revisions: a pinned
 reference (`.github/codegen-reference`: the kernels as C++17, after the C
-tree before the port of the internals to C++), the merge base and the head. Each revision is checked
-out into the same directory and built for each target in the same build
-directory, so that no path differs.
+tree before the port of the internals to C++), the merge base and the head.
+Each revision is checked out into the same directory and built for each target
+in the same build directory, so that no path differs. The script creates both
+directories (`source` in `--src`, `build` in `--work`) and deletes them at the
+end. The results (`gate` below) can lie inside the repository: the script does
+not count them as part of the working tree. It deletes old results only in a
+directory `gate/NAME` that has the script's file `.codegen-gate` and otherwise
+only the directories of targets. It deletes those with all that is in them:
+keep no files of your own there.
 
 ```sh
 python3 benchmarks/codegen.py diff A.a B.a          # two builds of a library, function by function
@@ -297,35 +305,26 @@ identical code folding makes one of `passf4_ps` and `passf4_ln_ps` where
 whole-line stores do not apply) goes by the one that comes first renamed,
 whichever llvm-objdump shows. It compares the code (llvm-objdump,
 addresses taken out) and, apart from it, what every relocation resolves to:
-constants by their bytes and the alignment of their section, tables of
+constants by all their bytes and the alignment of their section (less than
+the constant may need fails, any other change is for review), tables of
 pointers by what the pointers point to, Arm's literal pools inside a
 function by their words; where the code differs, the data is compared as
 the set of what the relocations point to; what is only near the data a
-function loads (the bytes after a constant of unknown size, a digest of
-its section; the entry after an address in PowerPC's TOC) is compared
+function loads (a digest of its section) is compared
 apart, as another order of the functions moves it. A loop's length is counted on
 the whole function, from the target of a backward branch to the branch
 (from the relocation where it gives the target, as on RISC-V). An
 instruction that llvm-objdump does not decode is an error (Cortex-M55's
 FP64 needs `--objdump-arg=--mcpu=cortex-m55`), but on PowerPC, whose
-traceback and jump tables inside the code read as such. The data
-comparison reads ELF; for clang-cl (COFF) and WebAssembly `--code-only`
-compares the code alone, which still sees a constant that the compiler
-names by value (clang-cl) or holds in the instruction (WebAssembly). Its
-self-test must report each bad fixture for its own reason: a changed
-constant, a changed pointer in a constant table (same bytes, another
-addend), a lost alignment attribute on a table, a vector type aligned to
-less than its size (x86-64: other moves), a function on one side only,
-nothing to compare, and (32-bit Arm, level 2) another double in a literal
-pool; and a C function and its C++ twin as identical, two C functions and the
-template instances that replace them as identical with the renames and as
-on one side each without, one function with two names defined under either
-as identical, two functions that load addresses from PowerPC's TOC in
-either order as identical but for the data near theirs, a function and the
-same with a no-op inside it as identical but for padding, a function whose
-AArch64 `adrp` names its page by another function, with or without an offset,
-as identical, and a loop with another operation as accepted at level 2 with
-its length found.
+traceback and jump tables inside the code read as such. The names are
+compared as well: each function and data object, and each second name of a
+function, with its binding, its visibility and the flags of its section. The
+comparison reads ELF, COFF (clang-cl) and WebAssembly; Mach-O needs
+`--code-only`, which sees no change of a table, a constant or an alignment.
+What the comparison leaves out on purpose (where things are placed, no-ops,
+unwinding tables, ...) is listed at the top of `codegen.py`. The self-test
+compiles pairs of small sources. The comparison must report each pair for the
+pair's own reason, or as the same.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
 and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3
@@ -336,16 +335,20 @@ padding); level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
 ppc64le, rv64gcv, arm-none-eabi) may differ where the loops and the stack
 accesses are the same (so a constant that an instruction holds, AArch64's
 `fmov d0, #2.0`, may change there unseen by the code comparison: the bits
-tell it). Other code is for review: the job fails on it only
-with `--strict`. It fails on other data (a constant, a pointer in a table,
-an alignment), on a global function or data object or an object on one
+tell it, and the report says where there are none). Other code is for review:
+the job fails on it only with `--strict`. It fails on other data (a constant,
+a pointer in a table, an alignment), on a global function or data object or an object on one
 side only (a local one, which comes and goes with the code, and other
-data only near a function's own are for review), if a target named in
+data only near a function's own are for review), on a name with another binding
+or visibility, if a target named in
 `--targets` cannot be built here, if a revision does not build or its
-`test_accuracy` fails (its code is still compared), if nothing was
+`test_accuracy` fails (its code is still compared), if a revision or a target
+that was asked for has no results, if the results of `test_accuracy` are
+missing on one side or not complete, if nothing was
 compared, if the contraction changed (whether the compiler fuses a multiply
-and an add within one expression and across statements, probed with the
-flags of each copy: a silent change of the floating-point policy), or if
+and an add within one expression and across statements, probed in float and
+in double with the flags of each source of the libraries: a silent change of
+the floating-point policy), or if
 the bits changed: `test_accuracy`'s hashes of every case, natively or under
 qemu, and `accuracy.py BASE HEAD --bits` on the x86-64 and arm64 runners.
 PowerPC is compared little-endian: big-endian ELFv1 calls through function

@@ -36,10 +36,11 @@
 /*
   RISC-V Vector (RVV 1.0), single precision (pf_rvv_impl.h).
 
-  pffft hard-codes SIMD_SZ=4 for single precision, so we use 128-bit
-  fixed-length vectors via GCC's vector_size attribute. The compiler
-  lowers these to RVV instructions (vfadd.vv/vfmul.vv/vfmadd.vv/...)
-  with VL=4, e32, m1 — which works for any VLEN >= 128.
+  The backend has four lanes: vectors of 128 bits with a fixed length, made
+  with GCC's vector_size attribute. The compiler translates the operations into
+  RVV instructions (vfadd.vv, vfmul.vv, vfmadd.vv, ...). The compiler also chooses
+  how many registers form a group (LMUL) and how many instructions an operation
+  takes, by the smallest VLEN that its target promises.
 */
 #if defined(__riscv_vector)
 #  define PF_RVV_OPS    RvvF32x4

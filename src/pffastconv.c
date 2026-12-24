@@ -70,6 +70,11 @@ PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterL
   if ( flags & PFFASTCONV_CPLX_FILTER )
     return NULL;
 
+  /* Complex input and output are always copied. The direct transforms read
+     and write whole blocks, and the caller's arrays may be shorter. */
+  if ( flags & PFFASTCONV_CPLX_INP_OUT )
+    flags &= ~( PFFASTCONV_DIRECT_INP | PFFASTCONV_DIRECT_OUT );
+
   s = pffastconv_malloc( sizeof(struct PFFASTCONV_Setup) );
   if ( !s )
     return NULL;
@@ -186,30 +191,16 @@ int pffastconv_apply(PFFASTCONV_Setup * s, const float *input_, int cplxInputLen
         printf("*** inpOff = %d, inpOff + numOut = %d\n", inpOff, inpOff + numOut);
 #endif
 
-      if ( flags & PFFASTCONV_DIRECT_INP )
-      {
-        pffft_transform(s->st, X + inpOff, s->Xf, /* tmp = */ s->Mf, PFFFT_FORWARD);
-      }
-      else
-      {
-        memcpy( s->Xt, X + inpOff, (unsigned)procLen * sizeof(float) );
-        if ( procLen < Nfft )
-          memset( s->Xt + procLen, 0, (unsigned)(Nfft - procLen) * sizeof(float) );
-    
-        pffft_transform(s->st, s->Xt, s->Xf, /* tmp = */ s->Mf, PFFFT_FORWARD);
-      }
+      memcpy( s->Xt, X + inpOff, (unsigned)procLen * sizeof(float) );
+      if ( procLen < Nfft )
+        memset( s->Xt + procLen, 0, (unsigned)(Nfft - procLen) * sizeof(float) );
+
+      pffft_transform(s->st, s->Xt, s->Xf, /* tmp = */ s->Mf, PFFFT_FORWARD);
 
       pffft_zconvolve(s->st, s->Xf, s->Hf, /* tmp = */ s->Mf);
 
-      if ( flags & PFFASTCONV_DIRECT_OUT )
-      {
-        pffft_transform(s->st, s->Mf, Y + inpOff, s->Xf, PFFFT_BACKWARD);
-      }
-      else
-      {
-        pffft_transform(s->st, s->Mf, s->Xf, /* tmp = */ s->Xt, PFFFT_BACKWARD);
-        memcpy( Y + inpOff, s->Xf, (unsigned)numOut * sizeof(float) );
-      }
+      pffft_transform(s->st, s->Mf, s->Xf, /* tmp = */ s->Xt, PFFFT_BACKWARD);
+      memcpy( Y + inpOff, s->Xf, (unsigned)numOut * sizeof(float) );
     }
     return inpOff / cplxFactor;
   }

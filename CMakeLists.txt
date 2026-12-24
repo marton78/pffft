@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.10)
 project(PRETTY_FAST_FFT VERSION 1.4.0)
 
+# A project that includes pffft may set pffft's options as ordinary
+# variables before add_subdirectory(). By the old policy, option() deletes
+# such a variable in a new build directory, but not when CMake runs there
+# again. By the new policy it always keeps the variable.
+if (POLICY CMP0077)
+  cmake_policy(SET CMP0077 NEW)
+endif()
+
 # prefix this project's messages with [pffft] under cmake --log-context
 list(APPEND CMAKE_MESSAGE_CONTEXT pffft)
 
@@ -358,6 +366,11 @@ if (PFFFT_USE_TYPE_FLOAT)
   pffft_library_end(PFFASTCONV PFFASTCONV_STATIC_DEFINE
     LINK PFFFT PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
   if (INSTALL_PFFASTCONV)
+    # a project that includes pffft may install PFFFT with rules of its own
+    if (NOT INSTALL_PFFFT AND PFFFT_IS_TOPLEVEL)
+      message(FATAL_ERROR "INSTALL_PFFASTCONV=ON needs INSTALL_PFFFT=ON: libpffastconv uses libpffft, "
+                          "and pffastconv.h includes pffft.h")
+    endif()
     set(INSTALL_TARGETS ${INSTALL_TARGETS} PFFASTCONV)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffastconv.h)
   endif()

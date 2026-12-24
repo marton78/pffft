@@ -10,7 +10,9 @@
 #  3. the consumer (consumer.c, CMakeLists.txt) builds and runs: with
 #     find_package after the install and with add_subdirectory, in a project
 #     of C alone and in one of C and C++, each linked with the C compiler
-#     (Ninja and Makefile generators tell it);
+#     (Ninja and Makefile generators tell it); on macOS also with
+#     add_subdirectory and two architectures that the project sets on the
+#     targets afterwards;
 #  4. the consumer compiled and linked with the C compiler alone:
 #       cc -std=c99 -c consumer.c && cc consumer.o libpffastconv.a libpffft.a -lm
 #     (clang-cl: the same with its own options and the libraries' C
@@ -242,7 +244,11 @@ endif()
 # --- 3. CMake consumers
 set(path_env "${prefix}/bin" "${libdir}")
 foreach (mode package subdir)
-  foreach (langs C C+CXX)
+  set(_langs C C+CXX)
+  if (mode STREQUAL "subdir" AND format STREQUAL "MACHO")
+    list(APPEND _langs C+universal)
+  endif()
+  foreach (langs IN LISTS _langs)
     string(REPLACE "+" "" _tag "${mode}-${langs}")
     set(bdir "${WORK}/consumer-${_tag}")
     set(opts "")
@@ -253,6 +259,10 @@ foreach (mode package subdir)
     endif()
     if (langs STREQUAL "C+CXX")
       list(APPEND opts -DCONSUMER_MIXED=ON)
+    elseif (langs STREQUAL "C+universal")
+      # without runtime dispatch, whose variants are for the architecture
+      # that CMake knew when it configured pffft
+      list(APPEND opts -DCONSUMER_UNIVERSAL=ON -DPFFFT_SIMD_VARIANTS_FILE=)
     endif()
     if (lto_ld)
       list(APPEND opts "-DCMAKE_EXE_LINKER_FLAGS=${lto_ld}")
@@ -270,11 +280,17 @@ foreach (mode package subdir)
       if (_ninja MATCHES "CXX_EXECUTABLE_LINKER__consumer")
         list(APPEND failed "consumer-${_tag}: linked with the C++ compiler")
       endif()
-    elseif (EXISTS "${bdir}/CMakeFiles/consumer.dir/link.txt")
+    elseif (EXISTS "${bdir}/CMakeFiles/consumer.dir/link.txt" AND NOT cl_like)
+      # The program of the last command in link.txt: with MinGW, CMake puts
+      # the objects into an archive first. (clang-cl is the C and the C++
+      # compiler.)
       file(READ "${bdir}/CMakeFiles/consumer.dir/link.txt" _link)
-      load_cache("${bdir}" READ_WITH_PREFIX c_ CMAKE_CXX_COMPILER)
-      if (c_CMAKE_CXX_COMPILER AND _link MATCHES "^[^ ]*${c_CMAKE_CXX_COMPILER}")
-        list(APPEND failed "consumer-${_tag}: linked with the C++ compiler")
+      string(REGEX MATCH "[^\n]+\n*$" _link "${_link}")
+      separate_arguments(_link NATIVE_COMMAND "${_link}")
+      list(GET _link 0 _linker)
+      file(TO_CMAKE_PATH "${_linker}" _linker)
+      if (NOT _linker STREQUAL CMAKE_C_COMPILER)
+        list(APPEND failed "consumer-${_tag}: linked with ${_linker}, not with the C compiler ${CMAKE_C_COMPILER}")
       endif()
     endif()
     if (mode STREQUAL "subdir" AND langs STREQUAL "C")

@@ -42,8 +42,9 @@ It supports these platforms and SIMD instruction sets:
   passes of arrays up to 32 KiB (a
   [threshold chosen for the CPU](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows);
   the real ones not with GCC) and the last complex passes, with the same
-  results as without them where the build does not contract floating-point
-  operations (CMake's builds do not; `PFFFT_DISABLE_WIDE` leaves them out).
+  results as without them where the compiler fuses a multiply and an add only
+  within one expression, as in CMake's builds for x86-64
+  ([contraction](docs/accuracy.md)); `PFFFT_DISABLE_WIDE` leaves them out.
   Complex transforms whose length is a multiple of 64 run with
   [eight lanes](#thresholds-chosen-for-the-cpu-prefetching-splitting-radix-6-whole-line-stores-level-sweeps-256-bit-rows) instead, in an order of
   their own: float with AVX2 and FMA, double with AVX-512. On x86-64
@@ -174,7 +175,8 @@ Some of the options:
   is from the source directory; empty: no dispatch; see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch))
 * `INSTALL_PFFFT`, `INSTALL_PFFASTCONV`, `INSTALL_PFDSP` to install the
-  respective library (default: ON, OFF, OFF)
+  respective library (default: ON, OFF, OFF). PFFASTCONV uses PFFFT, so
+  `INSTALL_PFFASTCONV` needs `INSTALL_PFFFT`
 * `TARGET_C_ARCH` / `TARGET_CXX_ARCH` to set the target architecture: a
   `-march` value for gcc/clang (e.g. `haswell`, `armv7-a`, `rv64gcv`, or
   `native`; on PowerPC an `-mcpu` value, e.g. `7400` or `power8`); clang-cl takes
@@ -238,8 +240,8 @@ ctest --test-dir build -C Release
 ```
 (`-A ARM64` on ARM; ARM64EC is not built, as clang's `arm_neon.h` does not
 compile for it. `TARGET_C_ARCH` takes `/arch` values, e.g. `AVX2` or
-`armv8.2`, and gcc's, e.g. `native`; CMake 3.14 or later. With Ninja:
-`-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl`.) Programs that
+`armv8.2`, and gcc's, e.g. `native`. The Visual Studio generators need CMake
+3.20 or later. With Ninja: `-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl`.) Programs that
 use pffft may still be built with cl.exe: the headers are plain C. That
 holds for pffft built and installed on its own: a project of cl.exe that
 includes pffft's sources (add_subdirectory, FetchContent) builds it with
@@ -287,6 +289,9 @@ the Relaxed SIMD option and the non-CMake build flags.
 
 pffft can be included as a dependency in your CMake project via `FetchContent` or `add_subdirectory()`. When used this way, tests, benchmarks, examples, and the standalone `uninstall` helper target are off by default, so pffft won't pollute your build or ctest runner with unnecessary targets or cause target-name collisions.
 
+pffft needs CMake 3.10 or later, and 3.20 or later with a generator for
+several configurations (Visual Studio, Ninja Multi-Config).
+
 ### FetchContent (CMake 3.14+)
 
 ```cmake
@@ -310,6 +315,29 @@ add_subdirectory(pffft)
 
 target_link_libraries(my_app PRIVATE PFFFT::PFFFT)
 ```
+
+Set pffft's options (see [above](#cmake)) before `add_subdirectory()` or
+`FetchContent_MakeAvailable()`:
+
+```cmake
+set(PFFFT_USE_TYPE_DOUBLE OFF)
+```
+
+pffft takes such ordinary variables with CMake 3.13 or later. They win over a
+value in the cache or on the command line. With an older CMake, use
+`set(... CACHE BOOL "" FORCE)`.
+
+Choose the target architecture (`CMAKE_OSX_ARCHITECTURES`, compiler flags)
+before `add_subdirectory()`: pffft chooses its SIMD variants when it is
+configured. If your project sets the property `OSX_ARCHITECTURES` of `PFFFT`
+afterwards, an architecture that pffft did not know gets no variants, and a
+change from x86-64 to arm64 fails to build.
+
+Other settings of the target `PFFFT` can follow later. Compile options,
+definitions and include directories reach the kernels. With CMake 3.19 or
+later, so do properties such as `INTERPROCEDURAL_OPTIMIZATION` and
+`MSVC_RUNTIME_LIBRARY` (CMake ignores the latter if your project requires a
+version older than 3.15).
 
 ### Available targets
 
@@ -1108,6 +1136,17 @@ The main changes on top of the original include:
 * unscaled frequency-domain multiply `pffft_zconvolve()` and `pffft_zconvolve_scale()`
 * CMake support
 * CTest
+
+**Upgrading C++ programs that use `pffft.hpp`.** Older versions of pffft had
+kernels in C. When you move from such a version to one with C++17 kernels, do
+two things:
+* Compile all objects of the program with the new header. `pffft::Tuning` and
+  `pffft::TransformType` name the types of the C interface now, not copies of
+  them in `pffft::detail`. So a function that takes one of them has another
+  symbol than before. If one object defines such a function and another one
+  calls it, both must have the same header, or they do not link.
+* Write `PFFFT_REAL`, `PFFFT_COMPLEX`, `pffft_new_setup()` and the other names
+  of the C interface without `pffft::detail::`. That namespace no longer has them.
 
 The original repository has also continued to evolve independently, receiving
 portability fixes and warning cleanups from various contributors. Those changes

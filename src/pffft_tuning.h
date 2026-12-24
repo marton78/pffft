@@ -18,10 +18,12 @@
   Each threshold is either a number of bytes, BYTES(b), or a fraction of
   a cache, CACHE(level, num, den, b): num/den of the L1 data cache
   (level 1), the L2 (2) or the L3 (3) of a core (of its cluster or CCD
-  where they share one), and b where that size is unknown. The last two
-  count leaf blocks of a split transform instead, BLOCKS(n). NEVER is
-  (size_t)-1: never split, never prefetch, never sweep level by level. KIB (1024 bytes) and MIB
-  (1048576 bytes) make sizes readable: BYTES(8 * MIB), CACHE(1, 1, 2, 24 * KIB).
+  where they share one), and b where that size is unknown.
+  split_level_sweeps_min_real and split_level_sweeps_min_complex are the
+  exceptions: they count leaf blocks of a split transform, BLOCKS(n).
+  NEVER is (size_t)-1: never split, never prefetch, never sweep level by
+  level. KIB (1024 bytes) and MIB (1048576 bytes) make sizes readable:
+  BYTES(8 * MIB), CACHE(1, 1, 2, 24 * KIB).
 
   To add a CPU: measure it with benchmarks/tune.py, which sweeps every
   threshold in one build and prints the row to add, and put that row

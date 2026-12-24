@@ -11,7 +11,8 @@
 #             for a build that dispatches at run time, "off (" for one that
 #             does not
 #   MARCH     the only -march the build may use (but for the sources of the
-#             SIMD variants of a build that dispatches, which take theirs from
+#             SIMD variants of a build that dispatches and test_fused_rounding
+#             of these variants, which take theirs from
 #             src/variants/rv64.cmake); empty for none
 #   OBJDUMP   an objdump for riscv64, default riscv64-linux-gnu-objdump
 set -euo pipefail
@@ -37,7 +38,8 @@ db=$build/compile_commands.json
 # one line per command (a command may hold \" as in -DX=\"A|B\")
 cmds=$({ grep '"command": ' "$db" || [ $? -eq 1 ]; })
 variant_cmds=$({ grep -E 'src/variants/[A-Za-z0-9_]+_f(32|64)\.c' <<< "$cmds" || [ $? -eq 1 ]; })
-other_cmds=$({ grep -vE 'src/variants/[A-Za-z0-9_]+_f(32|64)\.c' <<< "$cmds" || [ $? -eq 1 ]; })
+other_cmds=$({ grep -vE 'src/variants/[A-Za-z0-9_]+_f(32|64)\.c|test_fused_rounding_(float|double)_rv64_v_ops\.dir' <<< "$cmds" \
+  || [ $? -eq 1 ]; })
 found=$({ grep -o -- '-march=[^ "]*' <<< "$other_cmds" || [ $? -eq 1 ]; } | sort -u)
 expected=${MARCH:+-march=$MARCH}
 echo "-march found: '$found', expected: '$expected'"

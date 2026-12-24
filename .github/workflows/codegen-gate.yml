@@ -77,6 +77,12 @@ jobs:
             *) python3 benchmarks/codegen.py selftest --cc "$cc" ;;
           esac
         done
+    - name: self-tests of the gate and of the layout tools
+      run: |
+        python3 benchmarks/codegen_gate.py selftest
+        python3 benchmarks/function_order.py selftest
+        python3 benchmarks/compare_many.py --selftest
+        python3 benchmarks/layout.py selftest
     - name: build the reference, the merge base and the head
       run: |
         python3 benchmarks/codegen_gate.py build gate --accuracy \
@@ -93,10 +99,11 @@ jobs:
         path: |
           gate/report.md
           gate/*/*/*.log
+          gate/*/*/result.json
           gate/*/*/accuracy.csv
 
   wasm:
-    name: WebAssembly (level 1, code only)
+    name: WebAssembly (level 1)
     needs: revisions
     runs-on: ubuntu-24.04
     steps:
@@ -117,7 +124,7 @@ jobs:
         python3 benchmarks/codegen_gate.py report gate --targets clang-wasm --pairs ref:head,base:head
 
   clang-cl:
-    name: clang-cl x64 (level 1, code only)
+    name: clang-cl x64 (level 1)
     needs: revisions
     runs-on: windows-2025
     defaults:

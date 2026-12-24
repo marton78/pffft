@@ -21,7 +21,8 @@ for: a mismatch fails the build. ORDER:
     identity       the compiler's order, through the same assembly step
     reverse        the compiler's order reversed
     seed:N         sorted by a hash of N and each function's name: functions
-                   that two revisions share keep the same relative order
+                   that two revisions share keep the same relative order, also
+                   the renamed ones (.github/codegen-renames)
     file:PATH      the names in PATH (one per line, # comments) in that order,
                    the others after them in the compiler's order, or where a
                    line "*" alone stands; a name may be a pattern
@@ -29,6 +30,7 @@ for: a mismatch fails the build. ORDER:
 
     function_order.py permute IN.s OUT.s ORDER     the same, on one file
     function_order.py names OBJ                    the functions of an object, in order
+    function_order.py selftest
 
 Python 3.7 (the Raspberry Pi's) and later.
 """
@@ -38,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 SECT = re.compile(r"^\s*(\.text|\.data|\.bss|\.section\s+.*|\.previous)\s*(?:[#;@].*)?$")
 SECT_FULL = re.compile(r"^\s*\.section\s+([^,\s]+)\s*,")
@@ -66,7 +69,13 @@ def base_name(name: str) -> str:
     the suffixes of clones and of GCC's cold parts (rfftf1_ps.isra.0,
     radf4_ps.cold, split_top_ps.part.0: symbols.source_name()). So a
     function has one name whether compiled as C or C++, and the seed:N and
-    file:PATH orders place it the same way."""
+    file:PATH orders place it the same way. A renamed function
+    goes by its new name (symbols.current_name())."""
+    return symbols.current_name(old_name(name))
+
+
+def old_name(name: str) -> str:
+    """base_name(), but for the renames."""
     if name.startswith("_") and sys.platform == "darwin":
         name = name[1:]
     return symbols.COLD.sub("", symbols.source_name(name))
@@ -188,7 +197,8 @@ def order_keys(names, spec: str):
                     return exact[key]
             if base_name(n) in base:
                 return base[base_name(n)]
-            return next((k for w, k in globs if fnmatch.fnmatchcase(base_name(n), w)), rest)
+            return next((k for w, k in globs if fnmatch.fnmatchcase(base_name(n), w)
+                         or fnmatch.fnmatchcase(old_name(n), w)), rest)
         return sorted(idx, key=lambda i: (pos(i), i))
     raise Error(f"unknown order '{spec}': identity, reverse, seed:N or file:PATH")
 
@@ -300,8 +310,35 @@ def launch(spec: str, cmd: list) -> int:
     return 0
 
 
+def selftest() -> int:
+    """The functions of two revisions get the same order, also where a kernel
+    of C became a template instance with another name."""
+    renames = {"radf4_ps": "radf4<0>", "passf4_ln_ps": "passf4<4>", "radf8_ps": "radf8",
+               "split_top3_il_ps": "split_top<3, 0>", "pffftd_real_finalize": "real_finalize"}
+    old = ["rfftf1_ps", "zreorder_x", *renames, "transform_internal"]
+    new = [renames.get(n, n) for n in old]
+    failed = 0
+    specs = ["seed:%d" % k for k in range(8)]
+    with tempfile.TemporaryDirectory() as tmp:
+        names, pattern = os.path.join(tmp, "names"), os.path.join(tmp, "pattern")
+        for path, lines in ((names, "radf4_ps\n*\npassf4<4>\n"), (pattern, "passf4_*\n*_internal\n")):
+            with open(path, "w") as f:
+                f.write(lines)
+        for spec in [*specs, "file:" + names]:
+            ok = order_keys(old, spec) == order_keys(new, spec)
+            failed += not ok
+            print("%s: %s of the old and the new names" % ("ok" if ok else "FAILED", os.path.basename(spec)))
+        # a pattern for the old names finds them in the old revision
+        ok = [old[k] for k in order_keys(old, "file:" + pattern)][:2] == ["passf4_ln_ps", "transform_internal"]
+        failed += not ok
+        print("%s: a pattern of old names" % ("ok" if ok else "FAILED"))
+    return 1 if failed else 0
+
+
 def main(argv) -> int:
     try:
+        if argv == ["selftest"]:
+            return selftest()
         if len(argv) >= 4 and argv[0] == "cc" and argv[2] == "--":
             return launch(argv[1], argv[3:])
         if len(argv) == 4 and argv[0] == "permute":

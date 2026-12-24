@@ -112,7 +112,9 @@ extern "C" {
     /* set PFFASTCONV_DIRECT_OUT only when following conditions are met:
      * 1- output vector Y must be aligned
      * 2- (all) inputLen <= ouput blockLen
-     * 3- Y must have minimum length of output blockLen
+     * 3- Y must have minimum length of output blockLen:
+     *   a call that returns samples writes the whole block, also
+     *   the values after the returned samples
      * 
      * this option is ignored when PFFASTCONV_CPLX_INP_OUT is set
      */

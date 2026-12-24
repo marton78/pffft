@@ -36,11 +36,13 @@
 /*
   RISC-V Vector (RVV 1.0), double precision (pf_rvv_impl.h).
 
-  pffft hard-codes SIMD_SZ=4 for double precision, matching AVX 256-bit
-  vectors. We use 256-bit fixed-length vectors via GCC's vector_size
-  attribute. With VLEN >= 256 the compiler lowers these to single RVV
-  instructions with VL=4, e64, m1 (e.g. the Spacemit X-class cores); with
-  VLEN=128 it splits each operation in two. The lanes need ELEN >= 64.
+  The backend has four lanes: vectors of 256 bits with a fixed length, made
+  with GCC's vector_size attribute. The compiler translates the operations into
+  RVV instructions. The compiler also chooses how many registers form a group
+  (LMUL) and how many instructions an operation takes, by the smallest VLEN that
+  its target promises. With VLEN=128, for example, GCC 14 adds two vectors with
+  two instructions, and Clang 18 with one, on groups of two registers. The lanes
+  need ELEN >= 64.
 */
 #if defined(__riscv_vector) && (__riscv_v_elen >= 64)
 #  define PF_RVV_OPS    RvvF64x4

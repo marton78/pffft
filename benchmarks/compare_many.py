@@ -39,8 +39,9 @@ iOS.
 --workload unordered times pffft_transform() instead, the spectrum in
 pffft's internal order, as pffft-un@LABEL; --workload convolve one block of
 a fast convolution, as pffft-cv@LABEL: pffft_transform() forward,
-pffft_zconvolve() with a filter's spectrum and pffft_transform() backward (revisions without pffft_zconvolve() have no row). The default is
-ordered (pffft@LABEL). Not with --in-place, --no-work, --pads or --orders.
+pffft_zconvolve() with a filter's spectrum and pffft_transform() backward
+(revisions without pffft_zconvolve() have no row). The default is ordered
+(pffft@LABEL). Not with --in-place, --no-work, --pads or --orders.
 
 --cmake LABEL="ARGS" builds the library of LABEL with these CMake arguments
 added, e.g. --cmake out="-DPFFFT_DISABLE_PREFETCH=ON"; --cmake "*=ARGS" adds
@@ -117,6 +118,7 @@ import random
 
 import layout
 import results
+import symbols
 import targets
 
 DEFAULT_SIZES = "1024,2048,4000,4096,8192,15360,16384,32768,48000,65536,100000,131072,262144"
@@ -203,7 +205,10 @@ def main() -> None:
     ap.add_argument("--trials", type=int, default=2)
     ap.add_argument("-o", metavar="FILE", type=Path)
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
+    ap.add_argument("--selftest", action="store_true", help="check the comparison of the layouts on an example")
     args = ap.parse_args()
+    if args.selftest:
+        sys.exit(selftest())
     if args.report:
         print(saved_report(args.report))
         return
@@ -580,20 +585,22 @@ def ran(places, rows, base, pads, prec):
 def copy_kernels(entry, copy) -> dict:
     """{kernel: address} of the kernels (KERNELS, by layout.kernel_base())
     of copy in a layout entry of format 2, in the order of the addresses; a
-    kernel by its base, or by its name where the copy has its base twice
-    (GCC's clones: .constprop.0 and .1). Not GCC's .cold parts: they lie
-    away from the kernel."""
+    kernel by its base, as it is called now (symbols.current_name(): a pass
+    of C and the template instance since are one kernel), or by its name
+    where the copy has its base twice (GCC's clones: .constprop.0 and .1).
+    Not GCC's .cold parts: they lie away from the kernel."""
     fns = [f for f in entry.get("functions", []) if f[3] == copy and is_kernel(f)]
     count = {}
     for f in fns:
         count[f[4]] = count.get(f[4], 0) + 1
-    return {(f[4] if count[f[4]] == 1 else f[1]): f[0] for f in sorted(fns, key=lambda f: (f[0], f[1]))}
+    return {(symbols.current_name(f[4]) if count[f[4]] == 1 else f[1]): f[0]
+            for f in sorted(fns, key=lambda f: (f[0], f[1]))}
 
 
 def is_kernel(f) -> bool:
     """A function [address, name, object, copy, base] of a layout entry is
     a kernel (by its base), not GCC's .cold part of one."""
-    return f[4] in KERNELS and not layout.is_cold(f[1])
+    return symbols.current_name(f[4]) in KERNELS and not layout.is_cold(f[1])
 
 
 def overlap(places, a, b, pads) -> str:
@@ -614,45 +621,79 @@ def overlap_of(sa, sb, a) -> str:
     layouts; with other offsets, "slower at every pad" can still be layout
     (code before the kernel that changed size moves it by other amounts)."""
     names = [n for n in sa[0] if all(n in s for s in sa + sb)] if sa else []
+    # those that cannot be compared: without them a count of all common ones
+    # would look complete
+    lone = [n for n in dict.fromkeys(n for s in sa + sb for n in s) if n not in names]
+    lone = f"; not compared, on one side only: {some(lone)}" if lone else ""
     if not names:
-        return f"no common kernels with {a}"
+        return f"no common kernels with {a}{lone}"
     same = [n for n in names if sorted(s[n] % 64 for s in sa) == sorted(s[n] % 64 for s in sb)]
     differ = [n for n in names if n not in same]
     return (f"kernels at the same offsets modulo 64 over the {NOUN}s as {a}: {len(same)} of {len(names)}"
-            + (f"; others: {' '.join(differ[:12])}{' ...' if len(differ) > 12 else ''}" if differ else ""))
+            + (f"; others: {some(differ)}" if differ else "") + lone)
+
+
+def some(names) -> str:
+    return " ".join(names[:12]) + (" ..." if len(names) > 12 else "")
 
 
 # the kernels of the short transforms by their base (layout.kernel_base(), the
-# FUNC_* names without the copy's prefix): drivers, passes, reorderings; a
-# pass that became a template by its old name and its instance's
-# (.github/codegen-renames)
+# FUNC_* names without the copy's prefix): drivers, passes, reorderings; each
+# as it is called now (symbols.current_name() of its name in an older revision)
 KERNELS = ("transform_internal", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
-           "radf2_ps", "radf2<0>", "radf3_ps", "radf3<0>", "radf4_ps", "radf4<0>",
-           "radf5_ps", "radf5<0>",
-           "radf6_ps", "radf6", "radf8_ps", "radf8",
-           "radb2_ps", "radb2<0>", "radb3_ps", "radb3<0>", "radb4_ps", "radb4<0>",
-           "radb5_ps", "radb5<0>",
-           "radb6_ps", "radb6<0>", "radb8_ps", "radb8<0>",
-           "passf2_ps", "passf2", "passf3_ps", "passf3<0>", "passf4_ps", "passf4<0>",
-           "passf5_ps", "passf5", "passf6_ps", "passf6<0>", "passf8_ps", "passf8<0>",
+           "radf2<0>", "radf3<0>", "radf4<0>", "radf5<0>", "radf6", "radf8",
+           "radb2<0>", "radb3<0>", "radb4<0>", "radb5<0>", "radb6<0>", "radb8<0>",
+           "passf2", "passf3<0>", "passf4<0>", "passf5", "passf6<0>", "passf8<0>",
            "real_finalize_reorder", "real_reorder_preprocess", "cplx_finalize_reorder", "cplx_reorder_preprocess")
 
 
-def old_kernels(symbols):
+def old_kernels(syms):
     """{name: address} of the kernels among the symbols of a layout file of
     format 1 ({name: address}: the f64 copy of a static function as NAME#2,
-    GCC's clones as NAME.isra.0), or None if there are none."""
-    if not symbols:
+    GCC's clones as NAME.isra.0), or None if there are none. A renamed
+    kernel gets its new name. What follows the name stays."""
+    if not syms:
         return None
     out = {}
-    for name, addr in symbols.items():
+    for name, addr in syms.items():
         plain = name.split("#")[0]
         base = layout.kernel_base(plain)
         if base in ("pffft_transform_internal", "pffftd_transform_internal"):
             base = "transform_internal"
-        if base in KERNELS and not layout.is_cold(plain):
-            out[name] = addr
+        now = symbols.current_name(base)
+        if now in KERNELS and not layout.is_cold(plain):
+            out[now + name[len(base):] if name.startswith(base) else name] = addr
     return out
+
+
+def selftest() -> int:
+    """The report compares a kernel of C with the template instance that
+    replaced the kernel, and names a kernel that only one side has."""
+    names = [("pffft_transform_internal", "transform_internal", "pffft_transform_internal", "transform_internal"),
+             ("rfftf1_ps", "rfftf1_ps", "rfftf1_ps", "rfftf1_ps"),
+             ("radf4_ps", "radf4_ps", "_ZN12_GLOBAL__N_15Real4I2F4E5radf4ILi0EEEvv", "radf4<0>"),
+             ("radf8_ps", "radf8_ps", "_ZN12_GLOBAL__N_15Real8I2F4E5radf8Evv", "radf8")]
+
+    def places(k, offsets, more=()):
+        """{kernel: address} per pad of revision k (0: C, 1: C++), as the
+        two formats of the layout file have it."""
+        fns = [[a, n[2 * k], "pffft", "f32", n[2 * k + 1]] for a, n in zip(offsets, names)] + list(more)
+        return (copy_kernels({"functions": fns}, "f32"),
+                old_kernels({f[1] if f[4] == "transform_internal" else f[4]: f[0] for f in fns}))
+    failed = 0
+    for form in (0, 1):
+        a = [places(0, o)[form] for o in ((0, 128, 256, 512), (16, 144, 272, 528))]
+        b = [places(1, o)[form] for o in ((0, 128, 304, 512), (16, 144, 320, 528))]
+        lone = [places(1, (0, 128, 256, 512), [[640, "passf5", "pffft", "f32", "passf5"]])[form]] * 2
+        for what, sb, want in (
+                ("the same offsets", a, "4 of 4"),
+                ("a pass at other offsets", b, "3 of 4; others: radf4<0>"),
+                ("a kernel on one side only", lone, "not compared, on one side only: passf5")):
+            text = overlap_of(a, sb, "A")
+            ok = want in text
+            failed += not ok
+            print(f"{'ok' if ok else 'FAILED'}: layout file of format {2 - form}: {what}: {text}")
+    return 1 if failed else 0
 
 
 def coverage(places, base, pads) -> str:

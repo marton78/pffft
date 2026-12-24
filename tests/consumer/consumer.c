@@ -15,8 +15,9 @@
 
 typedef void (*any_fn)(void);
 
-/* every exported function, by its address */
-static const any_fn exported[] = {
+/* every exported function, by its address; volatile, so that an optimising
+   compiler has to read the table and keeps every reference */
+static const volatile any_fn exported[] = {
   /* pffft.h, pffft_types.h */
   (any_fn)pffft_new_setup, (any_fn)pffft_new_setup_tuned, (any_fn)pffft_destroy_setup,
   (any_fn)pffft_transform, (any_fn)pffft_transform_ordered, (any_fn)pffft_zreorder,

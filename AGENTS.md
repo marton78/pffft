@@ -41,6 +41,7 @@ ctest -R test_pffft_double
 ctest -R test_pfconv_lens_symetric
 ctest -R test_pf_conv                  # the kernels of bench_pf_conv_float
 ctest -R test_pfdsp                    # pfdsp's mixers, carriers and CIC against references
+ctest -R test_fused_rounding           # the multiply-adds of the SIMD backends that promise it round once
 
 # Run specific test executable directly (after build)
 ./test_fft_factors
@@ -311,9 +312,11 @@ the X-macro lists still build the one variant's table
   of C++ or of a header
   that the compiler leaves out of line is such a symbol; compiled with AVX2
   (NEON) in the variant, the linker may keep that copy for the baseline's
-  callers too, which then fault on a CPU without it. The check reads the static
-  library's symbols (nm, objdump) and is registered only in static,
-  optimised dispatch builds without LTO or ASan, so a Debug build has none.
+  callers too, which then fault on a CPU without it. A Debug build keeps
+  every inline function out of line, so there an overload of the C++ library
+  such as `fabs(float)` is enough: call the C function (`fabsf`, `fabs` of a
+  `double`). The check reads the static library's symbols (nm, objdump) and is
+  registered in static dispatch builds, Debug included, without LTO or ASan.
 - **No C++ runtime in libpffft and libpffastconv** (`check_runtime_refs`):
   a C program links them with a C compiler and linker alone, so every symbol
   they use is on the C runtime's allowlist of the platform
