@@ -52,6 +52,7 @@ struct AltivecF32x4
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return (Vec) vec_splat_u8(0); }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return vec_add(a, b); }

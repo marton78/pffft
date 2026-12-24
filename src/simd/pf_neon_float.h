@@ -57,6 +57,7 @@ struct NeonF32x4
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return vdupq_n_f32(0); }
   /* a load that fills all lanes, so by reference: GCC for 32-bit Arm moves a

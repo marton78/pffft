@@ -117,11 +117,10 @@
 #  endif
 /* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
 #  define RESTRICT __restrict__
-/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size.
-   An array of variable length, which C++ has as an extension of GCC and
+/* An array of variable length, which C++ has as an extension of GCC and
    Clang: their warning (-pedantic) left out here only */
 #  if !defined(__cplusplus)
-#    define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
+#    define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__];
 #  else
 #    if defined(__clang__)
 #      define PF_VLA_PUSH _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wvla-extension\"")
@@ -131,7 +130,7 @@
 #      define PF_VLA_POP _Pragma("GCC diagnostic pop")
 #    endif
 #    define VLA_ARRAY_ON_STACK(type__, varname__, size__) \
-       PF_VLA_PUSH type__ varname__[size__] PF_STACK_ARRAY_ALIGN; PF_VLA_POP
+       PF_VLA_PUSH alignas(Ops::stack_align) type__ varname__[size__]; PF_VLA_POP
 #  endif
 #elif defined(COMPILER_MSVC)
 #  define ALWAYS_INLINE(return_type) __forceinline return_type
@@ -168,9 +167,6 @@
 #  include "simd/pf_double.h"
 #else
 #  include "simd/pf_float.h"
-#endif
-#ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
-#  define PF_STACK_ARRAY_ALIGN
 #endif
 
 /* the names of this copy's functions (pffft_names.h). Those that are not

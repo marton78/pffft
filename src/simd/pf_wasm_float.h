@@ -52,6 +52,7 @@ struct WasmF32x4
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return wasm_f32x4_splat(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return wasm_f32x4_splat(s); }

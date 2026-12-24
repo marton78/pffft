@@ -58,6 +58,7 @@ struct PF_RVV_OPS
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
   /* not Vec{s, s, s, s}: with it, GCC 14 makes some loops for double much

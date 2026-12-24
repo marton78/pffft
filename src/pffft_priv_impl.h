@@ -1849,7 +1849,7 @@ void Fft<L>::split_top_ps(int p, int mode, int M, const Vec *in, Vec *ch, const 
    shortest transforms on x86 up to 19%). */
 template <class L>
 void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const Scalar *wa, const Vec *e, int pf) {
-  Vec stk[SPLIT_TOP_STACK_BYTES / sizeof(Vec)] PF_STACK_ARRAY_ALIGN;
+  alignas(Ops::stack_align) Vec stk[SPLIT_TOP_STACK_BYTES / sizeof(Vec)];
   size_t k;
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk,
@@ -3738,9 +3738,8 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
 }
 
 /* the caller's work array must be aligned as Ops::aligned() asks; the one on the
-   stack (transform_on_stack) is aligned as stack arrays of vectors are
-   (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
-   build of double precision is less */
+   stack (transform_on_stack) is aligned to Ops::stack_align (64 bytes with
+   MSVC), which in the four-lane scalar build and on RISC-V is less */
 extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))

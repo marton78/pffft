@@ -55,9 +55,10 @@ struct AvxF64x4
   using Scalar = double;
 #if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
   using Vec __attribute__((aligned(16))) = __m256d;
-#  define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */
+  static constexpr int stack_align       = 64; /* the type aligns an array less than its registers */
 #else
-  using Vec = __m256d;
+  using Vec                        = __m256d;
+  static constexpr int stack_align = alignof(Vec);
 #endif
   /* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as Microsoft's
      ABI does, where the union would keep the 32 bytes of __m256d whatever Vec

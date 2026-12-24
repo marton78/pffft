@@ -62,7 +62,6 @@ struct Avx512F64x8
   using Scalar = double;
 #  if defined(__GNUC__) || defined(__clang__)
   using Vec __attribute__((aligned(16))) = __m512d;
-#    define PF_STACK_ARRAY_ALIGN __attribute__((aligned(64))) /* the type no longer aligns them */
 #  else
   using Vec = __m512d;
 #  endif
@@ -75,6 +74,7 @@ struct Avx512F64x8
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = 64; /* the type aligns an array less than its registers */
 
   static ALWAYS_INLINE(Vec) zero() { return _mm512_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm512_set1_pd(s); }

@@ -68,6 +68,7 @@ struct PF_SCALAR_OPS
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return {0, 0, 0, 0}; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return {s, s, s, s}; }
@@ -181,6 +182,7 @@ struct PF_SCALAR_OPS_1
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return PF_SCALAR_ZERO; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return s; }

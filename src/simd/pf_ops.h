@@ -13,6 +13,9 @@
                             too, for the preprocessor
      requires_align         whether aligned() refuses a buffer that is aligned
                             as a scalar only
+     stack_align            the alignment of an array of Vec on the stack, in
+                            bytes: that of Vec, or more where Vec has less
+                            than its registers (the AVX vectors)
      zero(), set1(s)        all lanes 0, all lanes s
      add, sub, mul(a, b)
      madd(a, b, c)          a*b + c, rounded once where the target has FMA

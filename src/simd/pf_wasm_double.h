@@ -57,6 +57,7 @@ struct WasmF64x4
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
   static ALWAYS_INLINE(v128_t) half_set1(Scalar s) { return wasm_f64x2_splat(s); }
