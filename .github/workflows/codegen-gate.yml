@@ -82,6 +82,7 @@ jobs:
         python3 benchmarks/codegen_gate.py selftest
         python3 benchmarks/function_order.py selftest
         python3 benchmarks/compare_many.py --selftest
+        python3 benchmarks/layout.py selftest
     - name: build the reference, the merge base and the head
       run: |
         python3 benchmarks/codegen_gate.py build gate --accuracy \
