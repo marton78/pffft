@@ -122,16 +122,30 @@ macro(_pffft_drop_choice_list entry)
     endif()
 endmacro()
 
+# _pffft_none_option(<name> <help text>)
+# A cache entry with the default "none". A project that includes pffft may
+# have set an ordinary variable of the name, which wins over the entry.
+# set(... CACHE) deletes that variable when it creates the entry, so the
+# value is kept and set again. The policy CMP0126 would do that too, but it
+# also changes try_compile() and the checks of features, and needs CMake 3.21.
+macro(_pffft_none_option name help)
+    set(_pffft_given none)
+    if (DEFINED ${name})
+        set(_pffft_given "${${name}}")
+    endif()
+    _pffft_drop_choice_list(${name})
+    set(${name} "none" CACHE STRING "")
+    set_property(CACHE ${name} PROPERTY HELPSTRING "${help}")
+    set(${name} "${_pffft_given}")
+endmacro()
+
 # _pffft_gcc_clang_options(<C|CXX> <display name>)
 # WebAssembly gets neither option, as target_set_c_arch_flags() applies its
 # own flags there.
 macro(_pffft_gcc_clang_options lang langname)
     if (NOT PFFFT_TARGET_IS_WASM)
-        _pffft_drop_choice_list(TARGET_${lang}_ARCH)
-        set(TARGET_${lang}_ARCH "none" CACHE STRING "")
-        set_property(CACHE TARGET_${lang}_ARCH PROPERTY HELPSTRING "gcc/clang ${langname} ${_pffft_march_desc}")
-        set(TARGET_${lang}_EXTRA "none" CACHE STRING "")
-        set_property(CACHE TARGET_${lang}_EXTRA PROPERTY HELPSTRING "gcc/clang ${langname} ${_pffft_extra_desc}")
+        _pffft_none_option(TARGET_${lang}_ARCH "gcc/clang ${langname} ${_pffft_march_desc}")
+        _pffft_none_option(TARGET_${lang}_EXTRA "gcc/clang ${langname} ${_pffft_extra_desc}")
         set_property(CACHE TARGET_${lang}_EXTRA PROPERTY STRINGS ${GCC_EXTRA_VALUES})
     endif()
 endmacro()

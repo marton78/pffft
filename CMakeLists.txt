@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.10)
 project(PRETTY_FAST_FFT VERSION 1.4.0)
 
+# A project that includes pffft may set pffft's options as ordinary
+# variables before add_subdirectory(). By the old policy, option() deletes
+# such a variable in a new build directory, but not when CMake runs there
+# again. By the new policy it always keeps the variable.
+if (POLICY CMP0077)
+  cmake_policy(SET CMP0077 NEW)
+endif()
+
 # prefix this project's messages with [pffft] under cmake --log-context
 list(APPEND CMAKE_MESSAGE_CONTEXT pffft)
 

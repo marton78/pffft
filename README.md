@@ -315,6 +315,17 @@ add_subdirectory(pffft)
 target_link_libraries(my_app PRIVATE PFFFT::PFFFT)
 ```
 
+Set pffft's options (see [above](#cmake)) before `add_subdirectory()` or
+`FetchContent_MakeAvailable()`:
+
+```cmake
+set(PFFFT_USE_TYPE_DOUBLE OFF)
+```
+
+pffft takes such ordinary variables with CMake 3.13 or later. They win over a
+value in the cache or on the command line. With an older CMake, use
+`set(... CACHE BOOL "" FORCE)`.
+
 Choose the target architecture (`CMAKE_OSX_ARCHITECTURES`, compiler flags)
 before `add_subdirectory()`: pffft chooses its SIMD variants when it is
 configured. If your project sets the property `OSX_ARCHITECTURES` of `PFFFT`
