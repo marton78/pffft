@@ -3,7 +3,7 @@
    Contract: The functions run when a setup is made. factorize_real and factorize_complex
    return false if the length has a prime factor above 5.
 
-   Needs: Fft, IFAC_MAX_SIZE (fft.hpp), M_PI.
+   Needs: Fft, IFAC_MAX_SIZE (fft.hpp), M_PI (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

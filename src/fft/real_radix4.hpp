@@ -4,8 +4,8 @@
    Contract: As for Real2 (real_radix2_3.hpp).
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
-   operations on two vectors per register (butterflies.hpp). split.hpp uses RADF4_FIRST and
-   RADB4_FIRST too.
+   operations on two vectors per register (butterflies.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
+   split.hpp uses RADF4_FIRST and RADB4_FIRST too, and undefines them.
 
    License: see pffft_priv_impl.hpp. */
 

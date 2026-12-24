@@ -2,17 +2,16 @@
    the passes of the forward transform, cplx_preprocess and real_preprocess before those of the
    backward one.
 
-   Contract: The input and the output are different arrays. A block of lanes x lanes complex
-   numbers is read before it is written.
+   Contract: The input and the output are different arrays.
 
-   Needs: Fft, finalize_blocks.hpp. finalize_reorder.hpp uses the macros defined here too, and
-   undefines them.
+   Needs: Fft, finalize_blocks.hpp, M_SQRT2 and M_SQRT1_2 (sizes.hpp). finalize_reorder.hpp uses
+   the macros defined here too, and undefines them.
 
    License: see pffft_priv_impl.hpp. */
 
 /*
-  The 8x8 blocks of the complex finalize and preprocess of the eight-lane
-  copy, each shared by its two loops (cplx_finalize and
+  The 8x8 blocks of the complex finalize and preprocess with eight
+  lanes, each shared by its two loops (cplx_finalize and
   cplx_finalize_reorder, cplx_preprocess and cplx_reorder_preprocess).
   Macros on the caller's named vectors r0..r7 and i0..i7, as the 4x4 blocks
   are: with arrays of vectors (and functions that took them), Clang kept
@@ -210,19 +209,9 @@ void Fft<L>::real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in, co
     [0   0   0   0  -1   1  -1   1]   [i3]
   */
 
-  /* cerr << "matrix initial, before e , REAL:\n 1: " << r0 << "\n 1: " << r1 << "\n 1: " << r2 <<
-   * "\n 1: " << r3 << "\n"; */
-  /* cerr << "matrix initial, before e, IMAG :\n 1: " << i0 << "\n 1: " << i1 << "\n 1: " << i2 <<
-   * "\n 1: " << i3 << "\n"; */
-
   VCPLXMUL(r1, i1, e[0], e[1]);
   VCPLXMUL(r2, i2, e[2], e[3]);
   VCPLXMUL(r3, i3, e[4], e[5]);
-
-  /* cerr << "matrix initial, real part:\n 1: " << r0 << "\n 1: " << r1 << "\n 1: " << r2 << "\n 1:
-   * " << r3 << "\n"; */
-  /* cerr << "matrix initial, imag part:\n 1: " << i0 << "\n 1: " << i1 << "\n 1: " << i2 << "\n 1:
-   * " << i3 << "\n"; */
 
   sr0 = VADD(r0, r2);
   dr0 = VSUB(r0, r2);

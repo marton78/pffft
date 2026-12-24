@@ -4,7 +4,8 @@
    Contract: A function computes what the two steps compute one after the other. The input and
    the output are different arrays.
 
-   Needs: Fft, finalize_blocks.hpp, the macros of finalize.hpp, SplitPos (fft.hpp).
+   Needs: Fft, finalize_blocks.hpp, the macros of finalize.hpp, SplitPos (fft.hpp), M_SQRT2 and
+   M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

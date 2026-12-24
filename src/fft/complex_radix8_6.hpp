@@ -5,7 +5,7 @@
    no twiddles. passb8_il and passb6_il write their output interleaved.
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
-   operations on two vectors per register (butterflies.hpp).
+   operations on two vectors per register and VADD_FSIGN (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

@@ -389,7 +389,8 @@ one job): trust a narrow band only next to an A/A of the same job.
 ### Language Standards
 
 - **C**: C99 standard (set in CMakeLists.txt), no C extensions
-- **C++**: C++98 standard for most code, C++11 for some components (PF_DSP, convolution)
+- **C++**: C++17 for the kernels of pffft (`cmake/kernel_cxx.cmake`), C++11 for PFDSP;
+  `pffft.hpp` must also compile as C++98
 - Use `#pragma once` for C++ header guards
 - Use standard include guards `#ifndef HEADER_H / #define HEADER_H / #endif` for C headers
 

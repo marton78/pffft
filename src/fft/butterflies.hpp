@@ -4,8 +4,8 @@
    Contract: The macros work on the caller's variables by name. The comment above PASSF3_BFLY
    has the rules for them and for the macros of the files after this one.
 
-   Needs: nothing from the files before it. The last file that uses a macro undefines it, but
-   for a few of the Y... macros, which stay defined.
+   Needs: nothing from the files before it. The last file that uses VADD_FSIGN, VSUB_FSIGN,
+   YPASSF4_RI or a ..._BFLY macro undefines it. The other macros stay defined.
 
    License: see pffft_priv_impl.hpp. */
 

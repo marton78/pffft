@@ -4,8 +4,8 @@
    Contract: The input and the output can be the same array. The work array is a third one, or
    the stack.
 
-   Needs: Fft, all drivers (split.hpp, plan.hpp) and all steps (reorder.hpp, finalize.hpp,
-   finalize_reorder.hpp).
+   Needs: Fft, all drivers (passes.hpp, split.hpp, plan.hpp), all steps (reorder.hpp,
+   finalize.hpp, finalize_reorder.hpp), the modes of SplitTop, PF_LINES (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

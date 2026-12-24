@@ -1,7 +1,8 @@
 /* Making and freeing a setup, and the default thresholds of this CPU.
 
    Contract: new_setup returns a null pointer if the length is not valid or there is no memory.
-   Only the functions here write to a setup.
+   No function changes a setup later, except that a build that dispatches adds the variant
+   (pffft_dispatch_variant.h).
 
    Needs: Fft, factors.hpp, plan.hpp, split.hpp.
 

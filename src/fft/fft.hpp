@@ -127,17 +127,18 @@ struct Fft
   struct Setup
   {
     pffft_setup_head head;
-    /* The array of a transform has S scalars: S = N for a real transform, S = 2*N for a complex
-     * one. */
-    int Ncvec;               /* the number of complex vectors in the array, S/(2*lanes) */
-    int ifac[IFAC_MAX_SIZE]; /* N/lanes, the number of its factors, and the factors (2, 3, 4, 5, 6
-                                or 8) */
+    /* The array of a transform has S scalars: S = N for a real transform,
+       S = 2*N for a complex one. */
+    int Ncvec; /* the number of complex vectors in the array, S/(2*lanes) */
+    /* N/lanes, the number of its factors, and the factors (2, 3, 4, 5, 6 or 8) */
+    int               ifac[IFAC_MAX_SIZE];
     pffft_transform_t transform;
-    Vec* data; /* the memory for all twiddles, S scalars (2*Ncvec vectors); 'e' and 'twiddle' point
-                  into it */
-    Scalar*
-        e; /* the first S - S/lanes scalars: the twiddles between the lanes (none with one lane) */
-    Scalar* twiddle;      /* the last S/lanes scalars: the twiddles of the passes */
+    /* the memory for all twiddles, S scalars (2*Ncvec vectors) */
+    Vec* data;
+    /* in data, the first S - S/lanes scalars: the twiddles between the lanes
+       (none with one lane) */
+    Scalar* e;
+    Scalar* twiddle;      /* in data, the last S/lanes scalars: the twiddles of the passes */
     int     split;        /* split levels (split_levels()); if not 0, cfft_split_ps /
                              rfft?_split_ps instead of the drivers of the pass plan
                              (cfftf1_plan_ps / rfft?1_plan_ps) */

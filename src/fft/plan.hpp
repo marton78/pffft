@@ -5,7 +5,7 @@
    cfftb_il_ps include the sweep that uninterleaves the input or interleaves the output.
 
    Needs: Fft, rfftf_pass_ps, rfftb_pass_ps and cfft_pass_ps (passes.hpp), split_top_fused
-   (split.hpp), Cplx4, Cplx6, Cplx8, SplitTop.
+   (split.hpp), Cplx4, Cplx6, Cplx8, SplitTop, the flags (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
