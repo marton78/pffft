@@ -43,7 +43,7 @@
 #undef PFFFT_EXPORT
 #define PFFFT_EXPORT
 
-#include "pffft_priv_impl.h"
+#include "pffft_priv_impl.hpp"
 
 /* the table of this variant (pffft_dispatch.h), stored in every setup it
    makes, for pffft_dispatch.c */

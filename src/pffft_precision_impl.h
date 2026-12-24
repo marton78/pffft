@@ -170,5 +170,5 @@
 #  include "pf_cpu_features.h" /* for pffft_dispatch_variant.h, with its system headers */
 #  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
 #else
-#  include "pffft_priv_impl.h"
+#  include "pffft_priv_impl.hpp"
 #endif
