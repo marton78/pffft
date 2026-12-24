@@ -485,9 +485,9 @@ void shift_limited_unroll_cc(const complexf *input, complexf* output, int size, 
         cos_start = cos_val;
         sin_start = sin_val;
 
-        input += PF_SHIFT_LIMITED_UNROLL_SIZE;
-        output += PF_SHIFT_LIMITED_UNROLL_SIZE;
-        size -= PF_SHIFT_LIMITED_UNROLL_SIZE;
+        input += N;
+        output += N;
+        size -= N;
     }
     d->complex_phase.i = cos_val;
     d->complex_phase.q = sin_val;
