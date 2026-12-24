@@ -53,6 +53,7 @@ struct NeonF64x4
   {
     float64x2_t lo, hi;
   };
+  using Reg = Vec;
   union PF_MAY_ALIAS Union
   {
     Vec    v;

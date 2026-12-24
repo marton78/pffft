@@ -58,6 +58,7 @@ struct Layout
   using Ops                  = typename BackendT::template Ops<Lanes>;
   using Scalar               = typename BackendT::Scalar;
   using Vec                  = typename Ops::Vec;
+  using Reg                  = typename Ops::Reg;
   using Union                = typename Ops::Union;
   using WideVec              = typename WideOf<Ops>::Vec;
   static constexpr int lanes = Lanes;

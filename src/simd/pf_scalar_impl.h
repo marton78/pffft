@@ -63,6 +63,7 @@ struct PF_SCALAR_OPS
   {
     Scalar a, b, c, d;
   };
+  using Reg = Vec;
   union PF_MAY_ALIAS Union
   {
     Vec    v;
@@ -177,6 +178,7 @@ struct PF_SCALAR_OPS_1
 
   using Scalar = vsfscalar;
   using Vec    = Scalar;
+  using Reg    = Vec;
   union PF_MAY_ALIAS Union
   {
     Vec    v;

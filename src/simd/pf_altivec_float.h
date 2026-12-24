@@ -46,6 +46,7 @@ struct AltivecF32x4
 
   using Scalar = float;
   using Vec    = __vector float;
+  using Reg    = Vec;
   using Perm   = __vector unsigned char; /* the control of vec_perm */
   union PF_MAY_ALIAS Union
   {

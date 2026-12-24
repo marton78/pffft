@@ -53,6 +53,7 @@ struct Sse2F64x4
   {
     __m128d lo, hi;
   };
+  using Reg = Vec;
   union PF_MAY_ALIAS Union
   {
     Vec    v;

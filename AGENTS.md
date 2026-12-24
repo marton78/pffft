@@ -518,7 +518,10 @@ void pffft_transform(...);
 ### SIMD-Specific Guidelines
 
 - Code is platform-independent via SIMD abstraction macros
-- Use `V4SF`, `V2DF` or similar vector types from SIMD headers
+- The vector types come from the backend's struct (`src/simd/pf_ops.h`):
+  - `Vec`: every pointer or reference to a buffer. A pointer to `Reg` there is undefined
+    behaviour for float on 64-bit Arm and WebAssembly.
+  - `Reg`: a local variable that holds a vector.
 - Never write intrinsics directly in main code - use macros
 - The macros name the operations of the backend's struct
   (`src/simd/pf_ops.h` says what it has, and why the shared code writes the

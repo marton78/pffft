@@ -65,6 +65,7 @@ struct Avx512F64x8
 #  else
   using Vec = __m512d;
 #  endif
+  using Reg = Vec;
 #  if defined(__GNUC__) || defined(__clang__)
   union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
 #  else

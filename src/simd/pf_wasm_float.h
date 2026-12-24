@@ -47,6 +47,7 @@ struct WasmF32x4
 
   using Scalar = float;
   using Vec    = v128_t;
+  using Reg    = Vec;
   union PF_MAY_ALIAS Union
   {
     Vec    v;

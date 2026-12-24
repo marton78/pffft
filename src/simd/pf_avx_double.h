@@ -60,6 +60,7 @@ struct AvxF64x4
   using Vec                        = __m256d;
   static constexpr int stack_align = alignof(Vec);
 #endif
+  using Reg = Vec;
   /* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as Microsoft's
      ABI does, where the union would keep the 32 bytes of __m256d whatever Vec
      says; packed and aligned to 16 it has 16 in both layouts */

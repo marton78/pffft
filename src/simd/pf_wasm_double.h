@@ -52,6 +52,7 @@ struct WasmF64x4
   {
     v128_t lo, hi;
   };
+  using Reg = Vec;
   union PF_MAY_ALIAS Union
   {
     Vec    v;
