@@ -90,7 +90,9 @@ uv run --with matplotlib python3 benchmarks/plot.py mac-cmp.csv ios-cmp.csv --na
   Under the tables, the losses: every case where B is 2% or more slower
   (`--loss`), with its range, as the Losses section of a PR lists them.
   `--cmake A="ARGS"` (B, or `*` for both) builds a side with more CMake
-  arguments: two compilers, e.g. `--cmake B="-DCMAKE_C_COMPILER=clang"`;
+  arguments: two compilers, e.g.
+  `--cmake B="-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++"` (both,
+  as the kernels are C++ and the build refuses two different compilers);
   `accuracy.py` takes the same option. `--tune A=SPEC` (B,
   or `*`) changes a side's tuning as `bench_fft --tune` does: e.g.
   `--tune B=variant=2` times B's SIMD variant 2, and bench_fft refuses to
