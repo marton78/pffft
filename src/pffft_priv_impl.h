@@ -2225,13 +2225,12 @@ static ALWAYS_INLINE(SETUP_STRUCT *) new_setup(int N, pffft_transform_t transfor
      - whose length is a multiple of 64 (8*8);
      - whose arrays have at most eight_lanes_max_complex bytes;
      - that are not split.
-     If the eight-lane passes do not take the length, there is no such setup, and
-     four lanes run the transform. */
+     If this gives no setup, the result is NULL. Either N has a factor other than 2,
+     3 and 5, which four lanes do not take either, or an allocation failed. */
   if (transform == PFFFT_COMPLEX && N % 64 == 0) {
     size_t bytes = 2*(size_t)N*sizeof(Scalar);
     if (bytes <= t->eight_lanes_max_complex && bytes <= t->split_max_complex) {
-      SETUP_STRUCT *s = PF_TWIN(new_setup_tuned)(N, transform, t);
-      if (s) return s;
+      return PF_TWIN(new_setup_tuned)(N, transform, t);
     }
   }
 #endif
