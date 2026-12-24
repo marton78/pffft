@@ -38,8 +38,7 @@
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE)
 
 #include <xmmintrin.h>
-/* see pf_fma_x86.h for why this is not just defined(__FMA__) */
-#ifdef PFFFT_X86_HAVE_FMA
+#ifdef PFFFT_X86_HAVE_FMA /* pf_fma_x86.h */
 #  include <immintrin.h>
 /*
   Two four-lane vectors in one register (PF_V8SF; see L::wide in
@@ -175,8 +174,9 @@ struct SseF32x4
 #    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
 
-/* 4 floats by simd vector -- this is pretty much hardcoded in the preprocess/finalize functions
- *  anyway so you will have to work if you want to enable AVX with its 256-bit vectors. */
+/* Four floats per vector. The 256-bit registers of AVX2 are used in two other ways:
+   - SseF32x4::Wide holds two of these vectors in one register, for some passes;
+   - pf_avx_float.h is a backend of its own with eight lanes. */
 #  define SIMD_SZ 4
 
 #  define VARCH "SSE1"
