@@ -43,22 +43,37 @@
 namespace {
 struct NeonF32x4
 {
-  static constexpr int  lanes          = 4;
-#  if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
-  static constexpr bool requires_align = false;
-#  else
-  static constexpr bool requires_align = true;
-#  endif
+  static constexpr int lanes = 4;
 
   using Scalar = float;
-  using Vec    = float32x4_t;
-  using Reg    = Vec;
-  union PF_MAY_ALIAS Union
+  using Reg    = float32x4_t;
+  /* The alignment of Vec is the alignment that aligned() asks for:
+     - 64-bit Arm: 4 bytes. The instructions ldr and str take any address, so
+       the transforms accept every buffer of floats. The alignment of
+       float32x4_t is 16 bytes. A compiler may rely on the alignment of a type,
+       so a pointer to float32x4_t must not point into such a buffer.
+     - 32-bit Arm: 8 bytes, the alignment of float32x4_t. GCC and Clang load
+       and store the vectors with vld1.64 and vst1.64 and an alignment hint of
+       64 bits. These instructions fault on a buffer that is aligned to 4 bytes
+       only. */
+#  if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+  using Vec __attribute__((aligned(4))) = float32x4_t;
+  static constexpr bool requires_align  = false;
+  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x3) == 0; }
+#  else
+  using Vec                            = float32x4_t;
+  static constexpr bool requires_align = true;
+  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x7) == 0; }
+#  endif
+  /* The union has the alignment of Vec. The attribute "packed" is there for
+     clang-cl, which follows Microsoft's ABI. Without the attribute, this ABI
+     gives the union the 16 bytes of float32x4_t. */
+  union __attribute__((packed, aligned(alignof(Vec)))) PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  static constexpr int stack_align = alignof(Reg);
 
   static ALWAYS_INLINE(Vec) zero() { return vdupq_n_f32(0); }
   /* a load that fills all lanes, so by reference: GCC for 32-bit Arm moves a
@@ -105,15 +120,6 @@ struct NeonF32x4
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return vld1q_f32(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return vld1q_f32(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vst1q_f32(p, v); }
-  /* 32-bit Arm: float32x4_t is aligned to 8 bytes, and GCC and Clang load
-     and store the vectors with vld1.64/vst1.64 and an alignment hint of 64
-     bits, which faults on a buffer aligned to 4 bytes only. AArch64's ldr/str
-     take any float-aligned address. */
-#  if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x3) == 0; }
-#  else
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x7) == 0; }
-#  endif
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
