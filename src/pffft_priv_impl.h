@@ -2148,18 +2148,6 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   if (transform == PFFFT_REAL)    { if ((N%(2*lanes*lanes)) || N<=0) return s; }
   if (transform == PFFFT_COMPLEX) { if ((N%(  lanes*lanes)) || N<=0) return s; }
   if (!has_real && transform == PFFFT_REAL) return s;
-#ifdef PF_TWIN
-  /* complex transforms whose length is a multiple of 64 (8*8), of arrays up
-     to eight_lanes_max_complex bytes and not split: the eight-lane copy, if
-     its passes take the length */
-  if (transform == PFFFT_COMPLEX && N % 64 == 0) {
-    size_t bytes = 2*(size_t)N*sizeof(Scalar);
-    if (bytes <= t->eight_lanes_max_complex && bytes <= t->split_max_complex) {
-      s = (Setup *)PF_TWIN(new_setup_tuned)(N, transform, t);
-      if (s) return s;
-    }
-  }
-#endif
   {
     void *mem = malloc(sizeof(Setup));
     if (!mem) return 0;
@@ -2230,11 +2218,31 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   return s;
 }
 
+/* a setup of this copy or of its eight-lane copy, for the thresholds t */
+static ALWAYS_INLINE(SETUP_STRUCT *) new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t) {
+#ifdef PF_TWIN
+  /* Eight lanes take the complex transforms
+     - whose length is a multiple of 64 (8*8);
+     - whose arrays have at most eight_lanes_max_complex bytes;
+     - that are not split.
+     If the eight-lane passes do not take the length, there is no such setup, and
+     four lanes run the transform. */
+  if (transform == PFFFT_COMPLEX && N % 64 == 0) {
+    size_t bytes = 2*(size_t)N*sizeof(Scalar);
+    if (bytes <= t->eight_lanes_max_complex && bytes <= t->split_max_complex) {
+      SETUP_STRUCT *s = PF_TWIN(new_setup_tuned)(N, transform, t);
+      if (s) return s;
+    }
+  }
+#endif
+  return (SETUP_STRUCT *)SimdFft::new_setup(N, transform, t);
+}
+
 #ifndef PFFFT_EIGHT_LANES /* the four-lane copy hands it its setups, tuned */
 extern "C" SETUP_STRUCT *FUNC_NEW_SETUP(int N, pffft_transform_t transform) {
   pffft_tuning_t t;
   default_tuning(&t);
-  return (SETUP_STRUCT *)SimdFft::new_setup(N, transform, &t);
+  return new_setup(N, transform, &t);
 }
 #endif
 
@@ -2268,7 +2276,7 @@ extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform
 #endif
 #undef TUNING_FIELD
   }
-  return (SETUP_STRUCT *)SimdFft::new_setup(N, transform, &t);
+  return new_setup(N, transform, &t);
 }
 
 
