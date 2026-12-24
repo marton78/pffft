@@ -291,6 +291,25 @@ target_link_libraries(test_pffft_align16 PFFFT ${ASANLIB} ${MATHLIB})
 add_test(NAME test_pffft_align16 COMMAND test_pffft_align16)
 set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 
+# Whether the kernels, which are C++, are compiled with PFFFT_DISABLE_WIDE:
+# the option, or the macro in the flags, options or definitions that they get
+# (in one of the configurations is enough). The eight-lane copies are then
+# empty, and single precision has no 256-bit moves. Also read by
+# link/CMakeLists.txt.
+set(PFFFT_KERNEL_FLAGS "${CMAKE_CXX_FLAGS}")
+foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
+  string(TOUPPER "${_cfg}" _cfg)
+  string(APPEND PFFFT_KERNEL_FLAGS " ${CMAKE_CXX_FLAGS_${_cfg}}")
+endforeach()
+set(PFFFT_KERNEL_NO_WIDE ${PFFFT_DISABLE_WIDE})
+foreach (_p COMPILE_DEFINITIONS COMPILE_OPTIONS)
+  get_target_property(_v PFFFT ${_p})
+  get_directory_property(_dir_v ${_p})
+  if ("${PFFFT_KERNEL_FLAGS};${_v};${_dir_v}" MATCHES "PFFFT_DISABLE_WIDE")
+    set(PFFFT_KERNEL_NO_WIDE ON)
+  endif()
+endforeach()
+
 # the variants of an x86-64 build that dispatches at run time, and their eight-lane copies (all AVX:
 # x86-64-v3 and up; single precision runs passes at 256 bits there unless
 # PFFFT_DISABLE_WIDE is defined): no aligned 32-byte moves on memory
@@ -303,20 +322,11 @@ set(_avx_moves_members "")
 foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F64)
   list(APPEND _avx_moves_members ${_id}_f64)
 endforeach()
-# PFFFT_DISABLE_WIDE: the option, or the macro in the flags or definitions
-get_target_property(_pffft_defs PFFFT COMPILE_DEFINITIONS)
-get_directory_property(_pffft_dir_defs COMPILE_DEFINITIONS)
-set(_pffft_c_flags "${CMAKE_C_FLAGS}")
-foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
-  string(TOUPPER "${_cfg}" _cfg)
-  string(APPEND _pffft_c_flags " ${CMAKE_C_FLAGS_${_cfg}}")
-endforeach()
-if (NOT PFFFT_DISABLE_WIDE AND NOT "${_pffft_c_flags};${_pffft_defs};${_pffft_dir_defs}" MATCHES "PFFFT_DISABLE_WIDE")
+if (NOT PFFFT_KERNEL_NO_WIDE)
   foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F32)
     list(APPEND _avx_moves_members ${_id}_f32)
   endforeach()
-  # the eight-lane copies of the variants that have one (which
-  # PFFFT_DISABLE_WIDE leaves empty)
+  # the eight-lane copies of the variants that have one
   foreach (_p f32 f64)
     string(TOUPPER "${_p}" _P)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
@@ -328,8 +338,8 @@ if (NOT PFFFT_DISABLE_WIDE AND NOT "${_pffft_c_flags};${_pffft_defs};${_pffft_di
 endif()
 if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND NOT BUILD_SHARED_LIBS
     AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pffft_ipo
-    AND NOT "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_RELEASE}" MATCHES "-flto|/GL"
-    AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_C_FLAGS}" MATCHES "sanitize=address"
+    AND NOT "${PFFFT_KERNEL_FLAGS}" MATCHES "-flto|/GL"
+    AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${PFFFT_KERNEL_FLAGS}" MATCHES "sanitize=address"
     AND NOT ("${CMAKE_BUILD_TYPE}" MATCHES "^(Debug|)$" AND NOT CMAKE_CONFIGURATION_TYPES))
   set(_objdump "${CMAKE_OBJDUMP}")
   if (NOT _objdump OR MSVC)
@@ -477,7 +487,7 @@ if (TARGET PFDSP)
   if (PFDSP_DISPATCH_SOURCES AND NOT BUILD_SHARED_LIBS
       AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pfdsp_ipo
       AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}" MATCHES "-flto|/GL"
-      AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "sanitize=address")
+      AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${PFFFT_KERNEL_FLAGS}" MATCHES "sanitize=address")
     if (WIN32 OR CYGWIN)
       # COFF: objdump -t; MSVC and clang-cl: the LLVM one, as check_avx_moves
       set(_pfdsp_format COFF)
