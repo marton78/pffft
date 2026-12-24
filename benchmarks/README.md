@@ -308,24 +308,15 @@ the whole function, from the target of a backward branch to the branch
 (from the relocation where it gives the target, as on RISC-V). An
 instruction that llvm-objdump does not decode is an error (Cortex-M55's
 FP64 needs `--objdump-arg=--mcpu=cortex-m55`), but on PowerPC, whose
-traceback and jump tables inside the code read as such. The data
-comparison reads ELF; for clang-cl (COFF) and WebAssembly `--code-only`
-compares the code alone, which still sees a constant that the compiler
-names by value (clang-cl) or holds in the instruction (WebAssembly). Its
-self-test must report each bad fixture for its own reason: a changed
-constant, a changed pointer in a constant table (same bytes, another
-addend), a lost alignment attribute on a table, a vector type aligned to
-less than its size (x86-64: other moves), a function on one side only,
-nothing to compare, and (32-bit Arm, level 2) another double in a literal
-pool; and a C function and its C++ twin as identical, two C functions and the
-template instances that replace them as identical with the renames and as
-on one side each without, one function with two names defined under either
-as identical, two functions that load addresses from PowerPC's TOC in
-either order as identical but for the data near theirs, a function and the
-same with a no-op inside it as identical but for padding, a function whose
-AArch64 `adrp` names its page by another function, with or without an offset,
-as identical, and a loop with another operation as accepted at level 2 with
-its length found.
+traceback and jump tables inside the code read as such. The names are
+compared as well: each function and data object, and each second name of a
+function, with its binding, its visibility and the flags of its section. The
+comparison reads ELF, COFF (clang-cl) and WebAssembly; Mach-O needs
+`--code-only`, which sees no change of a table, a constant or an alignment.
+What the comparison leaves out on purpose (where things are placed, no-ops,
+unwinding tables, ...) is listed at the top of `codegen.py`. The self-test
+compiles pairs of small sources. The comparison must report each pair for the
+pair's own reason, or as the same.
 
 The report (`gate/report.md`, and the job's summary) has a line per target
 and pair: level 1 (Clang: x86-64 with its SSE baseline and the x86-64-v3

@@ -28,8 +28,7 @@ stay the same):
   code     codegen.py diff of each library; level 1 targets must be
            identical (no-ops inside a function, the padding, aside), level 2
            targets may differ where the loops and the
-           stack accesses are the same (codegen.py --level 2); clang-cl and
-           WebAssembly compare code only (codegen.py --code-only). Other
+           stack accesses are the same (codegen.py --level 2). Other
            data (a constant, a pointer in a table, an alignment), a global
            function or data object or an object that one side lacks, a
            global name with another binding or visibility, or another name of
@@ -129,7 +128,7 @@ def arch(a: str) -> list:
 # the target can be built here; cmake: its options; arch: where its code runs
 # natively (uname -m); qemu: qemu-user's command for it elsewhere, None: the
 # target's test_accuracy is not run (Clang's cross targets, which would need
-# a linker for them; bare metal); code_only: objects that are not ELF;
+# a linker for them; bare metal);
 # objdump_args: options of llvm-objdump)
 TARGETS = {
     # level 1: Clang. x86-64's default build dispatches: its library holds
@@ -140,9 +139,9 @@ TARGETS = {
     "clang-x86_64-v3": dict(level=1, cc="clang", cmake=clang_cross("x86_64-linux-gnu", "x86_64") + arch("x86-64-v3")),
     "clang-x86_64-v4": dict(level=1, cc="clang", cmake=clang_cross("x86_64-linux-gnu", "x86_64") + arch("x86-64-v4")),
     "clang-arm64": dict(level=1, cc="clang", cmake=clang_cross("aarch64-linux-gnu", "aarch64")),
-    "clang-wasm": dict(level=1, cc="emcc", cmake=[], emcmake=True, code_only=True),
+    "clang-wasm": dict(level=1, cc="emcc", cmake=[], emcmake=True),
     "clang-cl-x64": dict(level=1, cc="clang-cl", cmake=["-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl"],
-                         code_only=True, windows=True),
+                         windows=True),
     # level 2: GCC
     "gcc-x86_64": dict(level=2, cc="x86_64-linux-gnu-gcc-14", cmake=gcc_cross("x86_64-linux-gnu", "x86_64"),
                        arch="x86_64", qemu="qemu-x86_64 -L /usr/x86_64-linux-gnu"),
@@ -609,7 +608,7 @@ def cmd_report(args) -> int:
                 buf = io.StringIO()
                 try:
                     rc = codegen.compare(da / lib, db / lib, level=t["level"], out=buf,
-                                         code_only=bool(t.get("code_only")), rename=rename,
+                                         rename=rename,
                                          objdump_args=t.get("objdump_args", ()))
                 except (codegen.Error, subprocess.CalledProcessError, OSError) as e:
                     code_cells.append(f"❌ {lib}: {e}")
@@ -649,8 +648,7 @@ def cmd_report(args) -> int:
                         + (f", **{nam} names**" if nam else ""))
                 if "no function compared" in res:
                     cell += ", **nothing compared**"
-                code_cells.append(("❌ " if bad else "⚠️ " if rc else "✅ ") + cell
-                                  + (" (code only)" if t.get("code_only") else ""))
+                code_cells.append(("❌ " if bad else "⚠️ " if rc else "✅ ") + cell)
             # contraction
             pa, pb = [(d / "contraction").read_text().strip() if (d / "contraction").exists() else "not probed"
                       for d in (da, db)]
@@ -746,7 +744,7 @@ def cmd_report(args) -> int:
 def cmd_targets(args) -> int:
     for name, t in TARGETS.items():
         why = available(t)
-        print(f"{name:20} level {t['level']}  {'code only  ' if t.get('code_only') else ''}"
+        print(f"{name:20} level {t['level']}  "
               f"{'(' + why + ')' if why else ''}")
     return 0
 

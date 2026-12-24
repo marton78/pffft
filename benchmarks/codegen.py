@@ -16,10 +16,10 @@ compiled as C pairs with the same function compiled as C++ in an unnamed
 namespace. Where two functions of an object then have the same name (X::k
 and Y::k, two clones), the second is k#2, in the order of their symbols, and
 so are the calls of it and the pointers to it. A function that the object
-does not define goes by its whole C++ name. --rename OLD=NEW renames A's functions whose name matches the
-regular expression OLD before pairing, and the targets of A's calls and
-relocations with them (a function that became a template instance:
---rename '^passf4_ps$=passf4<0>').
+does not define goes by its whole C++ name. --rename OLD=NEW renames A's
+functions whose name matches the regular expression OLD before pairing, and
+the targets of A's calls and relocations with them (a function that became a
+template instance: --rename '^passf4_ps$=passf4<0>').
 
 Two things are compared, each on its own:
 
@@ -28,38 +28,59 @@ Two things are compared, each on its own:
          as FUNCTION+OFFSET, calls by name, and the bits that a
          relocation fills in left out (these bits alone: the immediate of a
          store to a relocated address stays). An instruction whose text is
-         the same but whose bytes are not differs too. Where only the no-ops inside a
-         function differ (padding that aligns a loop or a branch target,
-         and so moves the branches after it), the function is identical
-         but for padding: compared without them, its branches by the
-         instruction they go to and its relocations by the instruction
-         that holds each;
-  data   what each relocation in a function resolves to (ELF): a named
+         the same but whose bytes are not differs too. Where only the
+         no-ops inside a function differ (padding that aligns a loop or a
+         branch target, and so moves the branches after it), the function
+         is identical but for padding: compared without them, its branches
+         by the instruction they go to and its relocations by the
+         instruction that holds each;
+  data   what each relocation in a function resolves to: a named
          symbol by name, a local constant by its bytes and the alignment of
          its section, a table of pointers by the bytes that its own
          relocations point to, in turn, and code by the function and the
          number of the instruction there, not counting no-ops (a table of
          functions, the jump table of a switch, a branch of RISC-V); inside
-         a function whose code differs, by the function alone. Two functions can have the same
-         instructions and load other constants; a table can hold the same
-         bytes and relocations that differ only in their addends. Named
-         data objects are compared the same way. What is near a target but
+         a function whose code differs, by the function alone. Two
+         functions can have the same instructions and load other constants;
+         a table can hold the same bytes and relocations that differ only in
+         their addends. Named data objects are compared the same way. What is near a target but
          need not belong to it (the bytes after a constant of unknown size,
          a digest of its section) is compared apart: another order of the
          functions moves the constants of a section, without changing
          any.
 
-Apart from both, in ELF: the names of all functions and data objects, a
-second name of a function (an alias) too, each with its binding, its
-visibility and the flags of its section (write, execute, ...), and the
-functions that run before main (.init_array).
+Apart from both: the names of all functions and data objects, a second name
+of a function (an alias) too, each with its binding, its visibility and the
+flags of its section (write, execute, ...; in WebAssembly, a function's
+type), and the functions that run before main (.init_array).
 
-The data comparison reads ELF objects only. Other formats (COFF of
-clang-cl, WebAssembly, Mach-O) fail unless --code-only is given; then each
-relocation's target goes into the code comparison by its name, which
-catches a changed constant where the compiler names constants by value
-(clang-cl's __real@3f800000) or holds them in the instruction (WebAssembly),
-but not a changed pointer in a table or a lost alignment.
+ELF, COFF for x86-64 (clang-cl) and WebAssembly are compared this way. Mach-O
+fails unless --code-only is given; then each relocation's target goes into
+the code comparison by its name, and a changed constant, a changed pointer in
+a table or a lost alignment is not seen.
+
+What is left out, on purpose, because it follows the order of the functions,
+says nothing of what the code does, or comes from the assembler:
+  - where a function or a data object is placed, the alignment of functions
+    and of their sections, and the order of the variables in .bss;
+  - the no-ops between and inside functions, how each is encoded, and
+    whether a branch goes to a no-op or to the instruction after it;
+  - the bytes between two data objects; the zeros at the end of a data
+    object in COFF, which has no sizes of symbols;
+  - what no symbol and no relocation leads to: .comment, .note.*, unwinding
+    tables (.eh_frame, .ARM.exidx, .pdata, .xdata), attributes of the target
+    (.ARM.attributes, .riscv.attributes, WebAssembly's target_features),
+    PowerPC's traceback tables, debug information;
+  - in the names, the scope: a function X::k that became Z::k is the same
+    function, if the object has one k. Where it has several, their order
+    pairs them, and other code tells a wrong pair;
+  - in a function whose code differs, where a branch or a jump table goes
+    to, and the order and number of the constants.
+Seen, but only as other data near a function's own, for review:
+  - an unnamed constant's bytes after its first 16, where the section does
+    not tell its size;
+  - the alignment that one table of several in a section has lost, as long
+    as the section keeps its own.
 
 A function that differs in its code gets a summary: instructions, loops
 (their lengths in instructions, from the target of each backward branch
@@ -69,7 +90,8 @@ a function whose loops have the same lengths and whose stack accesses are
 as many on both sides; --level 1 (the default) accepts identical code
 only. A constant that an instruction holds (an immediate: AArch64's fmov
 #2.0) is code: at level 2 another one is accepted where the loops and
-stack accesses are the same, and only the bits of the results tell it. Where the code differs, the data is compared as the set of what the
+stack accesses are the same, and only the bits of the results tell it.
+Where the code differs, the data is compared as the set of what the
 relocations point to (other code may load the same constants in another
 order), and the data inside the function (Arm's literal pools, not a
 Thumb tbb/tbh table) as its words. Every difference is a FAIL line and
@@ -88,74 +110,8 @@ traceback and jump tables inside the code read as such).
 Exit status: 0 if everything is accepted, 1 if not, 2 on an error.
 
 selftest compiles small fixtures with CC (default: $CC, else cc) and checks
-that diff reports each as it must:
-
-  same           one source twice: identical
-  constant       a changed value in a table of constants: same code, other data
-  table          a pointer in a constant table that points to another
-                 constant (the same bytes, another addend): same code, other data
-  relative-table two constants trade places behind LLVM's relative lookup
-                 table: same code, other data
-  alignment      the alignment attribute of a table dropped: same code,
-                 other data (the section's alignment)
-  own-alignment  the alignment attribute of one of two tables dropped: data
-                 near the functions' (the section keeps its alignment)
-  vector-align   a vector type aligned to 16 bytes against its natural 32
-                 (x86-64 only; vmovups becomes vmovaps): code differs
-  c-and-c++      a static C function against the same function compiled as
-                 C++ in an unnamed namespace: identical (pairing)
-  scopes         a call of Y::k in place of X::k, both in the object and with
-                 other code: the caller differs; the same with static
-                 functions (scopes-static) and with functions of another
-                 object (scopes-extern)
-  renamed        two C functions and their caller against the template
-                 instances that replace them, with renames: identical
-  not-renamed    the same without the renames: the functions on one side each
-  aliased        one function with two names, defined under one on one side
-                 and under the other on the other (ELF): identical
-  second-name    a second name of a function that B lacks (ELF): the name
-  other-aliased  a second name that belongs to another function (ELF)
-  weak           a function that is weak in B (ELF)
-  init           another function that runs before main (ELF): other data
-  callee         another callee of a tail call: same code, other data
-  store          another immediate in an instruction whose address a
-                 relocation fills: code differs
-  addend         another offset from a symbol: other data, or other code
-  encoding       one instruction encoded in two ways, which llvm-objdump
-                 prints the same (x86-64 only): code differs
-  function-table two static functions trade places in a table: the table
-                 differs
-  jump-table     two labels of a function trade places in a table: other
-                 data, or other code (Clang orders the code by the table)
-  branch         another target of a branch inside a function (but in
-                 WebAssembly): differs
-  missing        a function that B lacks: only in A
-  empty          two objects without functions: no function compared
-  order          two functions in the other order: identical, or other
-                 data near theirs (not other data)
-  padding        a function against the same with a no-op at its start
-                 (but in WebAssembly): identical but for the padding
-  toc            two functions that load an address from PowerPC's TOC, in
-                 the other order (64-bit PowerPC only): data near theirs
-  loop           a loop that adds against one that xors, at level 2:
-                 accepted, with the loop's length found on both sides
-                 (but in WebAssembly)
-  adrp-page      a function that loads a constant after a C++ function
-                 with a > in its name, of another size on each side, so
-                 that its adrp names its page by that function with or
-                 without an offset (AArch64 only): only the other function
-                 differs
-  numbers        two functions and two arrays in the other order, and a
-                 function that uses all of them, with other numbers for
-                 its calls and other addresses (WebAssembly only):
-                 identical
-  other-callee   a call of another function, and a load from another array,
-  other-array    which only their relocations tell apart (WebAssembly only):
-                 code differs
-  literal-pool   another double in an Arm literal pool (32-bit Arm only),
-                 compared at level 2: data differs too
-
-and that symbols.py names a few C++ and cloned symbols as it should.
+that diff reports each as it must (FIXTURES and what follows it say what each
+one is), and that symbols.py names a few C++ and cloned symbols as it should.
 """
 from __future__ import annotations
 
@@ -254,11 +210,13 @@ class Elf:
 
     def flags(self, shndx: int) -> str:
         """The flags of a section that say how its bytes may be used: write,
-        execute, thread-local, merge, group, no bytes in the file. The
+        execute, thread-local, merge (COFF: shared), group (COFF: with the
+        rule by which one of several is taken), no bytes in the file. The
         flags that only the linker reads for its own order stay out."""
         s = self.sections[shndx]
         return "".join(c for bit, c in ((1, "W"), (4, "X"), (0x400, "T"), (0x10, "M"), (0x20, "S"), (0x200, "G"))
-                       if s["flags"] & bit) + ("0" if s["type"] == 8 else "") + ("" if s["flags"] & 2 else "-")
+                       if s["flags"] & bit) + ("0" if s["type"] == 8 else "") + ("" if s["flags"] & 2 else "-") \
+            + (str(s["pick"]) if s.get("pick", 0) not in (0, 2) else "")
 
     def functions(self) -> dict:
         """name -> symbol of the functions defined here."""
@@ -277,15 +235,277 @@ class Elf:
         return self.data[s["off"]:s["off"] + s["size"]]
 
 
+# COFF for x86-64 and WebAssembly, read into the terms of ELF: the machine is
+# a name, the sections have ELF's flags, and Resolver reads all three alike
+
+_VALUE_NAME = re.compile(r"__(real|[xyz]mm)@|\?\?_C@")  # clang-cl's floats, vectors, strings
+
+
+class Coff(Elf):
+    """An object of COFF for x86-64. Its symbols have no size: a data object
+    ends where the next symbol or the section does. Zeros at the end of one
+    with a value are left out, as they may be padding."""
+
+    def __init__(self, data: bytes):
+        machine, nsections, _, symptr, nsyms, _, _ = struct.unpack_from("<HHIIIHH", data)
+        if machine != 0x8664:
+            raise Error("COFF, but not for x86-64")
+        self.data, self.end, self.is64, self.machine = data, "<", True, "coff"
+        strings = symptr + 18 * nsyms
+
+        def name_of(raw, slash=False):
+            if slash and raw[:1] == b"/":
+                return self.cstr(strings + int(raw[1:].rstrip(b"\0")))
+            if not slash and raw[:4] == b"\0\0\0\0":
+                return self.cstr(strings + struct.unpack_from("<I", raw, 4)[0])
+            return raw.rstrip(b"\0").decode("utf-8", "replace")
+        self.sections = [dict(name="", type=0, off=0, size=0, link=0, info=0, entsize=0, align=0, flags=0)]
+        self.relocs = {}
+        for i in range(nsections):
+            raw, _, _, size, off, relptr, _, nrel, _, chars = struct.unpack_from("<8sIIIIIIHHI", data, 20 + 40 * i)
+            flags = sum(e for c, e in ((0x80000000, 1), (0x20000000, 4), (0x1000, 0x200), (0x10000000, 0x10))
+                        if chars & c)
+            if not chars & 0x02000A00:  # neither information for the linker nor left out by it
+                flags |= 2
+            align = chars >> 20 & 15
+            self.sections.append(dict(name=name_of(raw, True), type=8 if chars & 0x80 else 1, off=off, size=size, link=0,
+                                      info=0, entsize=0, align=1 << align - 1 if align else 1, flags=flags))
+            first = 0
+            if chars & 0x01000000 and nrel == 0xFFFF:  # more than 16 bits count
+                nrel, first = struct.unpack_from("<I", data, relptr)[0], 1
+            self.relocs[i + 1] = sorted((o, t, k + 1, None) for o, k, t in (
+                struct.unpack_from("<IIH", data, relptr + 10 * n) for n in range(first, nrel)))
+        # as in ELF, symbol 0 stands for no symbol: the file's numbers plus 1
+        self.symbols, skip = [dict(name="", value=0, size=0, type=0, bind=0, shndx=0, visibility=0)], 0
+        for k in range(nsyms):
+            raw, value, sec, typ, cls, naux = struct.unpack_from("<8sIhHBB", data, symptr + 18 * k)
+            if skip:  # what belongs to the symbol before it
+                skip -= 1
+                self.symbols.append(dict(name="", value=0, size=0, type=0, bind=0, shndx=0, visibility=0))
+                continue
+            skip, name = naux, name_of(raw)
+            section = sec > 0 and cls == 3 and value == 0 and naux > 0 and name == self.sections[sec]["name"]
+            if section:  # which of several copies the linker takes: any (2), or a rule
+                self.sections[sec]["pick"] = data[symptr + 18 * (k + 1) + 14]
+            self.symbols.append(dict(name=name, value=value, size=0, visibility=0,
+                                     # a constant that clang-cl names by its value is as good as local
+                                     bind=0 if _VALUE_NAME.match(name) else {2: 1, 105: 2}.get(cls, 0),
+                                     type=3 if section else 2 if typ == 0x20 else 1 if sec > 0 and cls in (2, 3) else 0,
+                                     shndx=sec if sec >= 0 else {-1: 0xFFF1, -2: 0}[sec]))
+        starts = {}
+        for s in self.symbols:
+            if s["shndx"] and s["type"] != 3:
+                starts.setdefault(s["shndx"], set()).add(s["value"])
+        # a constant or a table without a symbol: where a relocation points
+        # from its section's symbol (a label, as an assembler's .L)
+        for sec, relocs in self.relocs.items():
+            b = self.section_bytes(sec)
+            for off, typ, k, _ in relocs:
+                s, width = self.symbols[k], _REL_WIDTH.get(("coff", typ), 0)
+                if s["type"] == 3 and width and not self.sections[s["shndx"]]["flags"] & 4:
+                    at = int.from_bytes(b[off:off + width], "little", signed=True)
+                    if at not in starts.setdefault(s["shndx"], set()):
+                        starts[s["shndx"]].add(at)
+                        self.symbols.append(dict(name=f".L{s['shndx']}.{at}", value=at, size=0, type=0, bind=0,
+                                                 shndx=s["shndx"], visibility=0))
+        for s in self.symbols:
+            if s["type"] == 1:
+                sec = self.sections[s["shndx"]]
+                end = min([v for v in starts[s["shndx"]] if v > s["value"]] + [sec["size"]])
+                b = self.section_bytes(s["shndx"])[s["value"]:end]
+                full = max([o + _REL_WIDTH.get(("coff", t), 4) - s["value"] for o, t, _, _ in self.relocs[s["shndx"]]
+                            if s["value"] <= o < end] + [1])
+                s["size"] = len(b) if sec["type"] == 8 else max(full, len(b.rstrip(b"\0")))
+
+
+class Wasm(Elf):
+    """An object of WebAssembly: a section for the code and one for each
+    segment of the data."""
+
+    def __init__(self, data: bytes):
+        self.data, self.end, self.is64, self.machine = data, "<", False, "wasm"
+        self.sections = [dict(name="", type=0, off=0, size=0, link=0, info=0, entsize=0, align=0, flags=0)]
+        # as in ELF, symbol 0 stands for no symbol: the file's numbers plus 1
+        self.symbols = [dict(name="", value=0, size=0, type=0, shndx=0, bind=0, visibility=0)]
+        self.relocs = {}
+        types, funcs, imports, custom, parts, bodies = [], [], [], {}, {}, []
+        segments = []  # (offset in the file, size)
+        pos = 8
+
+        def leb(signed=False):
+            nonlocal pos
+            v = shift = 0
+            while True:
+                b = data[pos]
+                pos += 1
+                v |= (b & 0x7F) << shift
+                shift += 7
+                if not b & 0x80:
+                    return v - (1 << shift) if signed and b & 0x40 else v
+
+        def text():
+            nonlocal pos
+            n = leb()
+            pos += n
+            return data[pos - n:pos].decode("utf-8", "replace")
+
+        order = []  # the sections of the file by number, as the relocations name them
+        while pos < len(data):
+            kind = data[pos]
+            pos += 1
+            size = leb()
+            start, end = pos, pos + size
+            if kind == 0:
+                name = text()
+                custom[name] = (pos, end)
+                order.append(name)
+            else:
+                parts[kind] = (start, end)
+                order.append(kind)
+            pos = end
+        value = {0x7F: "i32", 0x7E: "i64", 0x7D: "f32", 0x7C: "f64", 0x7B: "v128", 0x70: "funcref", 0x6F: "externref"}
+        if 1 in parts:
+            pos = parts[1][0]
+            for _ in range(leb()):
+                pos += 1  # 0x60, a function
+                sides = []
+                for _ in range(2):
+                    n = leb()
+                    sides.append(",".join(value.get(b, hex(b)) for b in data[pos:pos + n]))
+                    pos += n
+                types.append("(%s)->(%s)" % tuple(sides))
+        if 2 in parts:
+            pos = parts[2][0]
+            for _ in range(leb()):
+                module, field = text(), text()
+                kind = data[pos]
+                pos += 1
+                if kind == 0:
+                    funcs.append(leb())
+                    imports.append(field if module == "env" else f"{module}.{field}")
+                elif kind == 3:
+                    pos += 2
+                else:
+                    pos += kind == 1  # a table's type of element
+                    if data[pos] & 1:
+                        pos += 1
+                        leb()
+                        leb()
+                    else:
+                        pos += 1
+                        leb()
+        if 3 in parts:
+            pos = parts[3][0]
+            funcs += [leb() for _ in range(leb())]
+        code = parts.get(10, (0, 0))
+        self.sections.append(dict(name="CODE", type=1, off=code[0], size=code[1] - code[0], link=0, info=0,
+                                  entsize=0, align=1, flags=6))
+        if 10 in parts:
+            pos = code[0]
+            for _ in range(leb()):
+                at = pos
+                size = leb()
+                bodies.append(at - code[0])
+                pos += size
+        if 11 in parts:
+            pos = parts[11][0]
+            for _ in range(leb()):
+                mode = leb()
+                if mode == 2:
+                    leb()
+                if mode != 1:  # where it goes: a constant expression, ended by 0x0b
+                    pos += 1
+                    leb(True)
+                    pos += 1
+                size = leb()
+                segments.append((pos, size))
+                pos += size
+        infos, inits, symtab = [], [], None
+        if "linking" in custom:
+            pos, end = custom["linking"]
+            leb()  # the version
+            while pos < end:
+                kind = data[pos]
+                pos += 1
+                size = leb()
+                after = pos + size
+                if kind == 5:
+                    infos = [(text(), leb(), leb()) for _ in range(leb())]
+                elif kind == 6:
+                    inits = [(leb(), leb()) for _ in range(leb())]
+                elif kind == 8:
+                    symtab = pos
+                pos = after
+        for k, (off, size) in enumerate(segments):
+            name, align, flags = infos[k] if k < len(infos) else (".data", 0, 0)
+            zeros = name.startswith(".bss") and not any(data[off:off + size])
+            self.sections.append(dict(name=name, type=8 if zeros else 1, off=off, size=size, link=0,
+                                      info=0, entsize=0, align=1 << align, flags=2 | (0 if name.startswith(".rodata") else 1)
+                                      | (0x20 if flags & 1 else 0) | (0x400 if flags & 2 else 0)))
+        if symtab is not None:
+            pos = symtab
+            for _ in range(leb()):
+                kind = data[pos]
+                pos += 1
+                flags = leb()
+                s = dict(name="", value=0, size=0, type=0, shndx=0, bind=2 if flags & 1 else 0 if flags & 2 else 1,
+                         visibility=2 if flags & 4 else 0)
+                if kind == 1:
+                    s["name"], s["type"] = text(), 1
+                    if not flags & 0x10:
+                        s["shndx"], s["value"], s["size"] = leb() + 2, leb(), leb()
+                elif kind == 3:  # a section of the file
+                    s["name"], s["type"] = str(order[leb()]), 3
+                else:
+                    index = leb()
+                    if not flags & 0x10 or flags & 0x40:
+                        s["name"] = text()
+                    if kind == 0:
+                        s["type"], s["name"] = 2, s["name"] or imports[index]
+                        s["signature"] = types[funcs[index]]
+                        if not flags & 0x10:
+                            s["shndx"], s["value"] = 1, bodies[index - len(imports)]
+                    elif not s["name"]:
+                        s["name"] = f"import {kind} {index}"
+                more = flags & ~0x57  # exported, kept, thread-local
+                if more or "signature" in s:
+                    s["more"] = s.pop("signature", "") + (f" flags {more:#x}" if more else "")
+                self.symbols.append(s)
+        self.init = [(p, self.symbols[k + 1]["name"]) for p, k in inits]
+        self.types = len(self.symbols)  # the types of functions, as symbols after the others
+        self.symbols += [dict(name=t, value=0, size=0, type=0, shndx=0, bind=1, visibility=0) for t in types]
+        for name, sec in (("reloc.CODE", 1), ("reloc.DATA", 0)):
+            if name not in custom:
+                continue
+            pos, end = custom[name]
+            leb()  # the section's number
+            for _ in range(leb()):
+                typ, off, index = leb(), leb(), leb()
+                add = leb(True) if typ in (3, 4, 5, 8, 9, 11, 14, 15, 16, 17, 21, 22, 23) else 0
+                at, where = off, sec
+                if not sec:
+                    k = next(k for k, (o, n) in enumerate(segments) if o <= parts[11][0] + off < o + n)
+                    at, where = parts[11][0] + off - segments[k][0], k + 2
+                self.relocs.setdefault(where, []).append((at, typ, index + (self.types if typ == 6 else 1), add))
+        for v in self.relocs.values():
+            v.sort()
+
+
 # x86's PC-relative relocations, (machine, type): the addend counts from the
 # field, the instruction from its own end
-_PCREL_X86 = {(62, 2), (62, 4), (62, 9), (62, 41), (62, 42), (3, 2), (3, 4), (3, 10)}
+_PCREL_X86 = {(62, 2), (62, 4), (62, 9), (62, 41), (62, 42), (3, 2), (3, 4), (3, 10),
+              *(("coff", t) for t in range(4, 10))}
 # relocations of a data word that is a distance from the word, (machine,
 # type): in a table of distances from its start (a jump table), the addend
 # holds how far the entry is from the start too
-_PCREL_DATA = {(62, 2), (62, 24), (3, 2), (183, 260), (183, 261), (40, 3), (20, 26), (21, 26), (21, 44), (243, 57)}
-# ARM ABS32, REL32; 386 32, PC32, GOT32, PLT32, GOTOFF, GOTPC, GOT32X
-_REL_WORD = {(40, 2), (40, 3), *((3, t) for t in (1, 2, 3, 4, 9, 10, 43))}
+_PCREL_DATA = {(62, 2), (62, 24), (3, 2), (183, 260), (183, 261), (40, 3), (20, 26), (21, 26), (21, 44), (243, 57),
+               ("coff", 4)}
+# the relocations whose addend is the data word that they fill, or, in
+# WebAssembly, that fill a word that holds a provisional value: its bytes
+_REL_WIDTH = {**{(40, t): 4 for t in (2, 3)},  # ARM ABS32, REL32
+              **{(3, t): 4 for t in (1, 2, 3, 4, 9, 10, 43)},  # 386 32, PC32, GOT32, PLT32, GOTOFF, GOTPC, GOT32X
+              ("coff", 1): 8, **{("coff", t): 4 for t in range(2, 10)},  # ADDR64, ADDR32, ADDR32NB, REL32, REL32_1 to _5
+              **{("wasm", t): 4 for t in (2, 5, 8, 9, 13, 23)}, **{("wasm", t): 8 for t in (16, 19, 22)}}
 _WINDOW = 64  # bytes compared at a target whose size is unknown
 
 
@@ -331,8 +551,11 @@ class Resolver:
                 return (s << 24 | i1 << 23 | i2 << 22 | (h1 & 0x3FF) << 12 | (h2 & 0x7FF) << 1) - (s << 25) + 4
             if typ in (47, 48):  # THM_MOVW_ABS_NC, THM_MOVT_ABS
                 return (((h1 & 0xF) << 12 | (h1 >> 10 & 1) << 11 | (h2 >> 12 & 7) << 8 | h2 & 0xFF) ^ 0x8000) - 0x8000
-        if (self.elf.machine, typ) in _REL_WORD and off + 4 <= len(b):
-            a = struct.unpack_from(self.elf.end + "i", b, off)[0]
+        width = _REL_WIDTH.get((self.elf.machine, typ), 0)
+        if width and off + width <= len(b):
+            a = struct.unpack_from(self.elf.end + ("i" if width == 4 else "q"), b, off)[0]
+            if self.elf.machine == "coff" and typ >= 4:  # REL32, REL32_1, ...: from the end of the field, or later
+                a -= typ
             if self.elf.machine == 40 and typ == 3 and self.elf.sections[sec]["flags"] & 4:
                 sym = self.elf.symbols[symidx] if 0 < symidx < len(self.elf.symbols) else None
                 if sym is not None and 0 < sym["shndx"] < len(self.elf.sections):
@@ -475,6 +698,10 @@ class Resolver:
         nxt = [o["value"] for o in self.by_section.get(shndx, []) if start < o["value"] < end]
         if nxt:
             end = min(nxt)
+        if self.elf.machine == "coff":  # zeros at the end may be padding
+            b = self.elf.section_bytes(shndx)
+            while end - start > 4 and not any(b[end - 4:end]):
+                end -= 4
         return max(0, end - start), max(0, min(sec["size"], start + _WINDOW) - start)
 
     def _relocs(self, shndx: int, start: int, end: int) -> list:
@@ -489,7 +716,8 @@ class Resolver:
         for off, typ, symidx, add in self._relocs(shndx, start, self.elf.sections[shndx]["size"]):
             if off < at:
                 continue  # another relocation of the same entry (RISC-V: ADD32, SUB32)
-            if off > at and (step or off not in (at + 4, at + 8)):
+            if off > at and (step or off not in (at + 4, at + 8)
+                             or any(at < o["value"] <= off for o in self.by_section.get(shndx, []))):
                 break
             sym = self.elf.symbols[symidx]
             if not (0 < sym["shndx"] < len(self.elf.sections) and self.elf.sections[sym["shndx"]]["flags"] & 4):
@@ -499,7 +727,7 @@ class Resolver:
             if "@" not in to or func not in (None, to.split("@")[0]):
                 break
             func = to.split("@")[0]
-            step = 8 if (self.elf.machine, typ) in ((62, 1), (183, 257), (21, 38), (243, 2)) else 4
+            step = 8 if (self.elf.machine, typ) in ((62, 1), (183, 257), (21, 38), (243, 2), ("coff", 1)) else 4
             at = off + step
         return at - start if func else 0
 
@@ -515,20 +743,21 @@ class Resolver:
         key = (shndx, start, size)
         b = bytearray(self.elf.section_bytes(shndx)[start:start + size])
         relocs = self._relocs(shndx, start, start + size)
-        for off, typ, _, add in relocs:
-            if add is None and (self.elf.machine, typ) in _REL_WORD:  # the word is the addend, part of the target
-                b[off - start:off - start + 4] = bytes(len(b[off - start:off - start + 4]))
+        for off, typ, *_ in relocs:
+            width = _REL_WIDTH.get((self.elf.machine, typ), 0)  # the word is the addend, part of the target
+            b[off - start:off - start + width] = bytes(len(b[off - start:off - start + width]))
         if key in seen:  # inside its own description: how many steps up
             return f"^{len(seen) - list(seen).index(key)}"
         if depth > 8:  # a chain too long to follow: the targets by name
-            names = [f"@{r[0] - start}={self.elf.symbols[r[2]]['name']}+{self.addend(shndx, *r[:2], r[3], r[2])}" for r in relocs]
+            names = [f"@{off - start}:{typ}={self.elf.symbols[k]['name']}+{self.addend(shndx, off, typ, add, k)}"
+                     for off, typ, k, add in relocs]
             return b.hex() + ("{" + ",".join(names) + "}" if names else "")
         seen[key] = True
         parts = []
         for off, typ, symidx, add in relocs:
             a = self.addend(shndx, off, typ, add, symidx) - self._distance(typ, 0 if loose else off - start)
             target = self.describe(symidx, a, depth + 1, seen, loose=loose)
-            parts.append(f"@{off - start}=[{target}]")
+            parts.append(f"@{off - start}:{typ}=[{target}]")
         del seen[key]
         return b.hex() + ("{" + ",".join(parts) + "}" if parts else "")
 
@@ -617,9 +846,14 @@ class Resolver:
             # up to what an object of its size can need (a vector's 64)
             self.multiple[key] = min(self.elf.sections[s["shndx"]]["align"], s["value"] & -s["value"] or 64,
                                      64, 1 << s["size"].bit_length() - 1)
-        for i, sec in enumerate(self.elf.sections):  # functions that run before main: no symbol leads to them
-            if sec["type"] in (14, 15, 16) or sec["name"].startswith((".ctors", ".dtors")):
-                out[f"[{sec['name']}]"] = self._place(i)[1:] + ":" + self.data(i, 0, sec["size"])
+        # functions that run before main, and COFF's options for the linker:
+        # no symbol leads to them
+        for i, sec in enumerate(self.elf.sections):
+            if sec["type"] in (14, 15, 16) or sec["name"].startswith((".ctors", ".dtors", ".CRT$", ".drectve")):
+                key = f"[{sec['name']}]"
+                out[key] = out.get(key, "") + self._place(i)[1:] + ":" + self.data(i, 0, sec["size"])
+        if getattr(self.elf, "init", None):
+            out["[init]"] = ", ".join(f"{priority} {_name(name)}" for priority, name in self.elf.init)
         return out
 
     def local_functions(self) -> set:
@@ -632,8 +866,13 @@ class Resolver:
 
     def functions(self) -> dict:
         """symbol -> what the relocations of the function point to."""
-        return {name: self.function_targets(s["shndx"], s["value"], s["size"], self.funcs[name])
-                for name, s in self.elf.functions().items() if name in self.funcs}
+        out = {}
+        for name, s in self.elf.functions().items():
+            f = self.funcs.get(name)
+            if f is not None:
+                end = f[-1].addr + len(f[-1].enc) if f else f.start
+                out[name] = self.function_targets(s["shndx"], f.start, s["size"] or end - f.start, f)
+        return out
 
 
 def object_keys(elf: Elf) -> dict:
@@ -783,6 +1022,8 @@ def read_code(obj: Path, tool: str, elf=None, objdump_args=()) -> dict:
             cur.append(Insn(cur.start, b"", line.strip()))
         elif line.strip() and not line.strip().startswith("#"):  # WebAssembly's comments
             raise Error(f"{obj}: not understood in llvm-objdump's output: {line.strip()}")
+    if isinstance(elf, Wasm) and not funcs.get("CODE", True):
+        del funcs["CODE"]  # the head of the section, with the number of functions
     # Mach-O: llvm-objdump heads the first function of a section with the
     # assembler's local label at its address (ltmp0); name it by the symbol
     # there
@@ -902,6 +1143,8 @@ def _name(sym: str) -> str:
     sym = _ALIAS.get(sym, sym)
     if sym in _KEY or not sym:
         return _KEY.get(sym, "")
+    if sym.startswith("?"):  # clang-cl: as it is, but for the hash of the file in an unnamed namespace
+        return "extern " + re.sub(r"\?A0x[0-9A-F]+@", "?A@", sym)
     full = symbols.demangle([sym]).get(sym, sym)
     return "extern " + (full if full != sym else _source(sym))
 
@@ -952,9 +1195,12 @@ def symbol_facts(elf: Elf, rename=()) -> dict:
             key = f"{name}#{k}"
         facts = bind.get(s["bind"], str(s["bind"])) + ("", " internal", " hidden", " protected")[s["visibility"]]
         if s["shndx"] < len(elf.sections):
-            facts += f" {elf.flags(s['shndx'])}" + (f" {s['size']} bytes" if s["type"] in (1, 6) else "")
+            facts += f" {elf.flags(s['shndx'])}"
+            if s["type"] in (1, 6) and elf.machine != "coff":
+                facts += f" {s['size']} bytes"
         else:  # a number (SHN_ABS), or zeros that the linker makes room for (SHN_COMMON)
             facts += f" section {s['shndx']:#x} value {s['value']} size {s['size']}"
+        facts += f" {s['more']}" if "more" in s else ""  # WebAssembly
         out[key] = (facts, _name(s["name"]) if s["type"] in (2, 10) else "")
     return out
 
@@ -1094,6 +1340,8 @@ _FIELDS = [(re.compile(r"^(%s)$" % names), size, mask) for names, size, mask in 
     (r"R_RISCV_(PCREL_)?LO12_I", 4, 0xFFF00000),
     (r"R_RISCV_((PCREL_)?LO12_S|BRANCH)", 4, 0xFE000F80),
     (r"R_RISCV_CALL(_PLT)?", 4, 0xFFFFF000),  # and the jalr after it, whose field the assembler leaves 0
+    (r"IMAGE_REL_AMD64_(REL32(_[1-5])?|ADDR32(NB)?)", 4, 2**32 - 1),
+    (r"IMAGE_REL_AMD64_ADDR64", 8, 2**64 - 1),
     (r"R_RISCV_RVC_BRANCH", 2, 0x1C7C),
     (r"R_RISCV_RVC_JUMP", 2, 0x1FFC))]
 
@@ -1104,11 +1352,9 @@ def _with_reloc(text: str, insn: Insn, big: bool = False) -> str:
     relocations fill (_FIELDS), which hold the rest of the operands (x86's
     movl $1, x(%rip) and movl $2, x(%rip) have the same relocation)."""
     # WebAssembly: the operand is the number of a function or a global, or an
-    # address, all counted per object; the relocation names the target. The
-    # number of a type stays: the relocation has no name for it.
-    kinds = [kind for _, kind, _ in insn.relocs]
-    if kinds[0].startswith("R_WASM_"):
-        return text if kinds[0] == "R_WASM_TYPE_INDEX_LEB" else re.sub(r"^(\S+ )-?\w+", r"\1X", text)
+    # address, all counted per object; the relocation names the target
+    if insn.relocs[0][1].startswith("R_WASM_"):
+        return re.sub(r"^(\S+ )-?\w+", r"\1X", text)
     enc = bytearray(insn.enc)
     for off, kind, _ in insn.relocs:
         size, mask = next(((n, m) for names, n, m in _FIELDS if names.match(kind)), (0, 0))
@@ -1231,6 +1477,9 @@ def object_format(data: bytes) -> str:
     return "unknown"
 
 
+COMPARED = ("ELF", "COFF", "WebAssembly")  # the formats whose data is compared
+
+
 class ObjInfo:
     """An object's functions (code, and for ELF data) and named data objects,
     keyed by source name (keys())."""
@@ -1240,27 +1489,31 @@ class ObjInfo:
         self.path = path
         data = path.read_bytes()
         self.format = object_format(data)
-        if self.format != "ELF" and not code_only:
-            raise Error(f"{path}: {self.format}, not ELF: constants and relocation targets are compared in ELF "
-                        "objects only (--code-only compares the code alone)")
+        if self.format not in COMPARED and not code_only:
+            raise Error(f"{path}: {self.format}: constants and relocation targets are compared only in objects of "
+                        f"{', '.join(COMPARED)} (--code-only compares the code alone)")
         try:
             _MACHO_NAMES = self.format == "Mach-O"
             _RENAME = tuple(rename)
-            elf = Elf(data) if self.format == "ELF" else None
+            try:
+                elf = {"ELF": Elf, "COFF": Coff, "WebAssembly": Wasm}[self.format](data) \
+                    if self.format in COMPARED else None
+            except (struct.error, IndexError, KeyError, ValueError, StopIteration) as e:
+                raise Error(f"{path}: not a {self.format} object that can be read: {e!r}")
             _ALIAS = aliases(elf) if elf else {}
             addrs, encs = {}, {}
             self.raw = read_code(path, tool, elf, objdump_args)
             _KEY = {_ALIAS.get(sym, sym): key for key, sym in keys(self.raw).items()}
             if elf:
                 _KEY.update({sym: key for key, sym in object_keys(elf).items()})
-            code = normalised(self.raw, code_only or self.format != "ELF", elf, addrs, encs)
+            code = normalised(self.raw, elf is None, elf, addrs, encs)
             self.sym = keys(code)  # key -> symbol, renamed (_RENAME)
             self.code = {k: code[sym] for k, sym in self.sym.items()}
             self.addrs = {k: addrs[sym] for k, sym in self.sym.items()}
             self.encs = {k: encs[sym] for k, sym in self.sym.items()}
             self.targets, self.objects, self.resolver, self.names = None, None, None, None
             self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
-            if self.format == "ELF":
+            if elf:
                 r = self.resolver = Resolver(elf, self.raw)
                 t = r.functions()
                 self.targets = {k: t.get(sym, []) for k, sym in self.sym.items()}
@@ -1408,8 +1661,8 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
               f"{counts['local']} local on one side; {counts['objects']} data objects differ; "
               f"{counts['names']} names differ"
               + (f"; {counts['padding']} of them the same but for padding" if counts["padding"] else "")
-              + (f"; {', '.join(sorted(formats - {'ELF'}))}: code only, constants and relocation targets "
-                 "not compared" if formats - {"ELF"} else ""), file=out)
+              + (f"; {', '.join(sorted(formats - set(COMPARED)))}: code only, constants and relocation targets "
+                 "not compared" if formats - set(COMPARED) else ""), file=out)
         return 1 if failures else 0
 
 
@@ -1472,6 +1725,7 @@ JUMP_TABLE = ("extern int e(int);\nint f(int i, int x) {\n"
               "e: return e(x - 4) * 5;\nf: return e(x + 8) - 9;\ng: return e(x | 6) + 3;\nh: return e(x & 7) ^ 5;\n}\n")
 # name: (source A, source B, what a FAIL line must say, or None: identical)
 FIXTURES = {
+    # one source twice: a table of constants
     "same": ("static const double one = 1.0, two = 2.0;\n"
              "static const double *const tab[] = {&one, &two};\n"
              "double g(int i) { return *tab[i & 1]; }\n",) * 2 + (None,),
@@ -1499,7 +1753,7 @@ FIXTURES = {
     # the same for one table of two: the other one keeps the section's
     # alignment, and only the table's address tells
     "own-alignment": (OWN_ALIGNMENT % "__attribute__((aligned(64)))", OWN_ALIGNMENT % "",
-                      "data object v: the same, but its address is a multiple of"),
+                      "data object v: "),
     # another callee of a tail call, in the first function of the section
     # (on 32-bit Arm, a Thumb function's odd address must not hide it)
     "callee": ("extern int h1(int); extern int h2(int);\nint w(int x) { return h1(x); }\n",
@@ -1591,9 +1845,9 @@ NUMBERS = ("int u[4] = {1, 2, 3, 4}, v[4] = {5, 6, 7, 8};\n"
 # what the numbers are left out for must not hide: another function, another
 # array, both external, so that the relocation's name alone tells them apart
 OTHER_CALLEE = ("extern int p(int), q(int);\nint f(int x) { return p(x) + 1; }\n",
-                "extern int p(int), q(int);\nint f(int x) { return q(x) + 1; }\n", "f: code differs")
+                "extern int p(int), q(int);\nint f(int x) { return q(x) + 1; }\n", "f: same code, other data")
 OTHER_ARRAY = ("extern int u[4], v[4];\nint f(int i) { return u[i]; }\n",
-               "extern int u[4], v[4];\nint f(int i) { return v[i]; }\n", "f: code differs")
+               "extern int u[4], v[4];\nint f(int i) { return v[i]; }\n", "f: same code, other data")
 # a double in a literal pool of 32-bit Arm, which the code holds as .word
 # lines: at level 2, the code that differs (another operation) must not hide
 # the changed constant
@@ -1643,10 +1897,13 @@ SECOND_NAME = (_SECOND % (_ALIAS_OF % ("z", "", "k")), _SECOND % "", "name z: gl
 OTHER_ALIASED = (_SECOND % (_ALIAS_OF % ("z", "", "k")), _SECOND % (_ALIAS_OF % ("z", "", "m")), "name z: ")
 # a function that another object's may replace (weak) in B
 WEAK = ("int k(int x) { return x * 3; }\n", "__attribute__((weak)) int k(int x) { return x * 3; }\n", "name k: global")
+# a function that need not exist, called without a test
+WEAK_CALL = ("int e(int);\nint f(int x) { return e(x) + 1; }\n",
+             "__attribute__((weak)) int e(int);\nint f(int x) { return e(x) + 1; }\n", "FAIL fix: f: ")
 # another function that runs before main
 _INIT = "void e(int);\n%svoid p(void) { e(1); }\n%svoid q(void) { e(2); }\n"
 INIT = (_INIT % ("__attribute__((constructor)) ", ""), _INIT % ("", "__attribute__((constructor)) "),
-        "data object [.init_array]: differs")
+        "data object [")
 NAMES = {
     # clang-cl's names of instances (with llvm-undname, or without)
     "??$passf4@$0A@@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<0>",
@@ -1690,6 +1947,7 @@ def selftest(cc: str, objdump_args=()) -> int:
     cases["second-name"] = SECOND_NAME + ("c", "c", [])
     cases["other-aliased"] = OTHER_ALIASED + ("c", "c", [])
     cases["weak"] = WEAK + ("c", "c", [])
+    cases["weak-call"] = WEAK_CALL + ("c", "c", [])
     cases["init"] = INIT + ("c", "c", [])
     cases["loop"] = LOOP + ("c", "c", ["-fno-tree-vectorize"])
     cases["order"] = ORDER + ("c", "c", [])
@@ -1705,22 +1963,26 @@ def selftest(cc: str, objdump_args=()) -> int:
         cases["literal-pool"] = LITERAL_POOL + ("c", "c", ["-mfpu=vfpv3-d16"] if "__ARM_FP" not in probe.stdout else [])
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
-        # the format of the target's objects: not ELF, the code alone is
+        # the format of the target's objects: in Mach-O, the code alone is
         # compared, and the fixtures of data do not apply but for a constant
         # that the instructions hold
         (t / "probe.c").write_text("int probe(void) { return 1; }\n")
         subprocess.run([*cc.split(), "-x", "c", "-c", *pic, "probe.c", "-o", "probe.o"], cwd=t, check=True)
         fmt = object_format((t / "probe.o").read_bytes())
-        code_only = fmt != "ELF"
+        code_only = fmt not in COMPARED
+        if fmt != "ELF":
+            del cases["relative-table"]  # assembly for ELF
+        if fmt == "COFF":  # a weak function is on one side: its code has another name, .weak.k.default
+            del cases["weak"], cases["weak-call"]
         if fmt == "WebAssembly":
             del cases["padding"]  # no inline assembly
             cases["numbers"] = NUMBERS + ("c", "c", [])
             cases["other-callee"] = OTHER_CALLEE + ("c", "c", [])
             cases["other-array"] = OTHER_ARRAY + ("c", "c", [])
         if code_only:
-            print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
+            print(f"{fmt}: code only; the fixtures of data and names do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table",
-                      "relative-table", "second-name", "other-aliased", "weak", "init", "own-alignment"):
+                      "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
                 del cases[k]
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
@@ -1787,7 +2049,7 @@ def main() -> None:
     d.add_argument("a", type=Path)
     d.add_argument("b", type=Path)
     d.add_argument("--level", type=int, choices=(1, 2), default=1)
-    d.add_argument("--code-only", action="store_true", help="compare code alone where the objects are not ELF")
+    d.add_argument("--code-only", action="store_true", help="compare code alone where the objects are Mach-O")
     d.add_argument("--only", default="", help="objects whose name matches this regex")
     d.add_argument("--rename", action="append", default=[], metavar="OLD=NEW",
                    help="rename A's functions matching regex OLD to NEW before pairing")

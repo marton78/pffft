@@ -96,7 +96,7 @@ jobs:
           gate/*/*/accuracy.csv
 
   wasm:
-    name: WebAssembly (level 1, code only)
+    name: WebAssembly (level 1)
     needs: revisions
     runs-on: ubuntu-24.04
     steps:
@@ -117,7 +117,7 @@ jobs:
         python3 benchmarks/codegen_gate.py report gate --targets clang-wasm --pairs ref:head,base:head
 
   clang-cl:
-    name: clang-cl x64 (level 1, code only)
+    name: clang-cl x64 (level 1)
     needs: revisions
     runs-on: windows-2025
     defaults:
