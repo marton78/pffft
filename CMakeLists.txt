@@ -280,11 +280,9 @@ set(PFFFT_FFT_HEADERS
   src/fft/finalize_blocks.hpp
   src/fft/split_top.hpp
   src/fft/instances.hpp
-  src/fft/split_position.hpp
   src/fft/fft.hpp
-  src/fft/passes_real.hpp
   src/fft/factors.hpp
-  src/fft/passes_complex.hpp
+  src/fft/passes.hpp
   src/fft/split.hpp
   src/fft/instances_split_eight.hpp
   src/fft/plan.hpp

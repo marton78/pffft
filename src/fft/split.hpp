@@ -537,5 +537,41 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
   return split_leaf_odd(sub, levels - 1);
 }
 
+/* whether split_top_ps does the first pass of a split complex transform with
+   p = ifac[2] of n = p*M (else the sweep and cfft_pass_ps do) */
+template <class L>
+int Fft<L>::split_top_fused(int p, int M)
+{
+  return SplitTop<L>::has_radix(p) && M % 4 == 0;
+}
+
+/* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
+   backward: they preprocess chunk bytes of each block at a time into tmp
+   (p*chunk bytes, or 2*p*M vectors), which is neither in nor ch */
+template <class L>
+void Fft<L>::split_top_ps(int p, int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
+                          const Vec* e, Vec* tmp, size_t chunk, int pf)
+{
+  assert(split_top_fused(p, M) && in != ch);
+  SplitTop<L>::call(p, mode, M, in, ch, wa, e, tmp, chunk, pf);
+}
+
+/* split_top_ps in place, for the backward transform: there is no third array
+   for the chunks, so the pass reads a copy of x, made in y, with the chunks on
+   the stack, and writes x. It so computes as out of place (a compiler may
+   contract a*b + c into an FMA in one code path and not in another, and then
+   the results would differ in place). Out of line, so that the stack array is
+   not in the frame of every transform (a probe per call, which cost the
+   shortest transforms on x86 up to 19%). */
+template <class L>
+void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec* x, Vec* y, const Scalar* wa,
+                                  const Vec* e, int pf)
+{
+  alignas(Ops::stack_align) Vec stk[SplitTop<L>::stack_bytes / sizeof(Vec)];
+  size_t                        k;
+  for (k = 0; k < 2 * (size_t) p * M; ++k) y[k] = x[k];
+  split_top_ps(p, mode, M, y, x, wa, e, stk, SplitTop<L>::stack_bytes / SplitTop<L>::max_radix, pf);
+}
+
 #undef RADF4_FIRST
 #undef RADB4_FIRST

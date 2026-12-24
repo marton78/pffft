@@ -83,12 +83,10 @@
 #include "fft/instances.hpp"
 
 /* the setup of a transform, and the drivers, which run the passes */
-#include "fft/split_position.hpp"
 #include "pffft_setup_head.h"
 #include "fft/fft.hpp"
-#include "fft/passes_real.hpp"
 #include "fft/factors.hpp"
-#include "fft/passes_complex.hpp"
+#include "fft/passes.hpp"
 #include "fft/split.hpp"
 #include "fft/instances_split_eight.hpp"
 #include "fft/plan.hpp"
