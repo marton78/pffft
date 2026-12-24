@@ -359,6 +359,52 @@ foreach (_p COMPILE_DEFINITIONS COMPILE_OPTIONS)
   endif()
 endforeach()
 
+# pffft_has_eight_lanes(<out> <F32|F64> [<id>])
+# Whether the kernels of a precision must have complex transforms with eight
+# lanes, in the variant <id> or in the baseline: 64-bit x86 code for AVX2 and
+# FMA (float) or for AVX-512F and FMA (double). For a variant, the CPU features
+# that it requires say so. For a baseline, only values of TARGET_C_ARCH that say
+# so count (not "native", and not flags given in another way).
+function(pffft_has_eight_lanes out prec)
+  set(_has OFF)
+  if (ARGC GREATER 2)
+    set(_req "${PFFFT_DISPATCH_REQUIRES_${ARGV2}}")
+    if (_req MATCHES "PF_X86_V4")
+      set(_has ON)
+    elseif (_req MATCHES "PF_X86_(V3|FMA)")
+      if (prec STREQUAL "F32")
+        set(_feature "PF_X86_(V3|AVX2)")
+      else()
+        set(_feature "PF_X86_AVX512F")
+      endif()
+      if (_req MATCHES "${_feature}")
+        set(_has ON)
+      endif()
+    endif()
+  elseif ("${TARGET_C_ARCH}" MATCHES "^(x86-64-v4|AVX512F?)$"
+          OR (prec STREQUAL "F32" AND "${TARGET_C_ARCH}" MATCHES "^(haswell|x86-64-v3|AVX2)$"))
+    set(_has ON)
+  endif()
+  # a toolchain file may name the processor x86_64 for 32-bit code too
+  # (mingw-w32-i686.cmake); CMake before 3.20 reports ARM64EC as x64
+  if (PFFFT_KERNEL_NO_WIDE OR NOT PFFFT_USE_SIMD OR NOT PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$"
+      OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR "${CMAKE_GENERATOR_PLATFORM}" MATCHES "^[Aa][Rr][Mm]64[Ee][Cc]$"
+      OR "${PFFFT_KERNEL_FLAGS}" MATCHES "-mno-(avx|fma)")
+    set(_has OFF)
+  endif()
+  set(${out} ${_has} PARENT_SCOPE)
+endfunction()
+
+# the baseline; the variants are below
+pffft_has_eight_lanes(_eight F32)
+if (_eight AND TARGET test_pffft_float)
+  add_test(NAME test_eight_lanes_float COMMAND test_pffft_float --eight-lanes)
+endif()
+pffft_has_eight_lanes(_eight F64)
+if (_eight AND TARGET test_pffft_double)
+  add_test(NAME test_eight_lanes_double COMMAND test_pffft_double --eight-lanes)
+endif()
+
 # the variants of an x86-64 build that dispatches at run time (all AVX:
 # x86-64-v3 and up; unless PFFFT_DISABLE_WIDE is defined, single precision runs
 # passes at 256 bits there, and variants run eight lanes): no aligned moves of
@@ -397,14 +443,8 @@ if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$"
     set(_avx_moves_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
   endif()
   foreach (_member IN LISTS _avx_moves_members)
-    # the variants that must have code with eight lanes: all of single
-    # precision (AVX2 and FMA), those with AVX-512 of double precision
-    set(_eight OFF)
-    string(REGEX REPLACE "_f(32|64)$" "" _id "${_member}")
-    if (NOT PFFFT_KERNEL_NO_WIDE AND
-        (_member MATCHES "_f32$" OR "${PFFFT_DISPATCH_REQUIRES_${_id}}" MATCHES "PF_X86_(V4|AVX512F)"))
-      set(_eight ON)
-    endif()
+    string(REGEX MATCH "^(.*)_f(32|64)$" _id "${_member}")
+    pffft_has_eight_lanes(_eight F${CMAKE_MATCH_2} ${CMAKE_MATCH_1})
     add_test(NAME check_avx_moves_${_member} ${_avx_moves_configs}
       COMMAND ${CMAKE_COMMAND} "-DOBJDUMP=${_objdump}" "-DLIB=$<TARGET_FILE:PFFFT>" -DMEMBER=${_member}
               -DEIGHT_LANES=${_eight}
@@ -433,14 +473,24 @@ if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
   foreach( k RANGE 1 ${PFFFT_SIMD_VARIANT_COUNT} )
     foreach( prec float double )
       if (prec STREQUAL "float")
-        set(_count ${PFFFT_SIMD_VARIANT_COUNT_F32})
+        set(_p F32)
       else()
-        set(_count ${PFFFT_SIMD_VARIANT_COUNT_F64})
+        set(_p F64)
       endif()
+      set(_count ${PFFFT_SIMD_VARIANT_COUNT_${_p}})
       if (TARGET test_pffft_${prec} AND _count GREATER 1 AND NOT k GREATER _count)
         pffft_add_variant_test(test_pffft_${prec} ${k} test_pffft_${prec})
         pffft_add_variant_test(test_pffft_${prec}_split ${k} test_pffft_${prec} --split)
         pffft_add_variant_test(test_simd_${prec} ${k} test_pffft_${prec} --test-simd)
+        # the variants after the baseline, in the order of the list
+        if (k GREATER 1)
+          math(EXPR _i "${k} - 2")
+          list(GET PFFFT_DISPATCH_IDS_${_p} ${_i} _id)
+          pffft_has_eight_lanes(_eight ${_p} ${_id})
+          if (_eight)
+            pffft_add_variant_test(test_eight_lanes_${prec} ${k} test_pffft_${prec} --eight-lanes)
+          endif()
+        endif()
       endif()
     endforeach()
     pffft_add_variant_test(test_pffft_cpp ${k} test_pffft_cpp)
