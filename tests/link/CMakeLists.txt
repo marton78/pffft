@@ -111,7 +111,7 @@ if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link
     string(TOUPPER "${_p}" _P)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
       list(APPEND _members ${_id}_${_p})
-      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.cpp")
+      if (NOT PFFFT_DISABLE_WIDE AND EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.cpp")
         list(APPEND _members ${_id}_${_p}_eight)
       endif()
     endforeach()
