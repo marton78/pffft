@@ -73,14 +73,9 @@ struct HeliumF32x4
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vfmsq_f32(c, a, b); }
   /* MVE has no vector division or square root, nor estimates of them: lane by
      lane with the FPU's scalar instructions */
-  union Lanes
-  {
-    Vec    v;
-    Scalar f[4];
-  };
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b)
   {
-    Lanes x, y;
+    Union x, y;
     x.v = a;
     y.v = b;
     x.f[0] /= y.f[0];
@@ -91,7 +86,7 @@ struct HeliumF32x4
   }
   static ALWAYS_INLINE(Vec) sqrt(Vec a)
   {
-    Lanes x;
+    Union x;
     x.v    = a;
     x.f[0] = __builtin_sqrtf(x.f[0]);
     x.f[1] = __builtin_sqrtf(x.f[1]);
