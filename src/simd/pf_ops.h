@@ -123,8 +123,8 @@
    the scalar as the backend's compilers do best with, by value or, where it
    is a load that fills all lanes, by reference.
 
-   A backend may have more functions, with macros in its own header (the
-   pairs of pf_avx_double.h).
+   A backend may have functions besides these. The pairs of pf_avx_double.h are
+   an example: pffft_layout.hpp finds them by the member store_by_pairs.
 
    How the macros of the arithmetic (VZERO, LD_PS1, VADD, VSUB, VMUL, VDIV,
    VMADD, VMSUB) use the struct is the backend's choice, whichever keeps the

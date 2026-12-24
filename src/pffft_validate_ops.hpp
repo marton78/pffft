@@ -42,9 +42,7 @@ template <class L> struct OpsTest
     }
     if constexpr (L::lanes == 4) four_lanes();
     else eight_lanes();
-#ifdef VPAIRS
-    pairs();
-#endif
+    if constexpr (L::load_by_pairs) pairs();
     if constexpr (L::wide) wide();
     return numErrs;
   }
@@ -132,21 +130,19 @@ template <class L> struct OpsTest
     return u.f[k];
   }
 
-#ifdef VPAIRS
   void pairs()
   {
     const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 4);
     Vec       p, q;
-    VPAIRS(a, b, p, q);
-    expect("VPAIRS lo", p, "1 5 3 7");
-    expect("VPAIRS hi", q, "2 6 4 8");
-    VSTORE_PAIR_LO(out, a);
-    expect("VSTORE_PAIR_LO", out, "1 2");
-    VSTORE_PAIR_HI(out, a);
-    expect("VSTORE_PAIR_HI", out, "3 4");
-    expect("VLOAD_PAIRS", VLOAD_PAIRS(x + 6, x + 2), "7 8 3 4");
+    Ops::pairs(a, b, p, q);
+    expect("pairs lo", p, "1 5 3 7");
+    expect("pairs hi", q, "2 6 4 8");
+    Ops::store_pair_lo(out, a);
+    expect("store_pair_lo", out, "1 2");
+    Ops::store_pair_hi(out, a);
+    expect("store_pair_hi", out, "3 4");
+    expect("load_pairs", Ops::load_pairs(x + 6, x + 2), "7 8 3 4");
   }
-#endif
 
   void wide()
   {

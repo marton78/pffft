@@ -2725,49 +2725,47 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   block of the finalize or preprocess step is reordered right away.
 */
 
-#ifdef VPAIRS
 /*
-  Pair access (AVX double, see VPAIRS). INTERLEAVE2(a, b, ...) makes the
+  Pair access (L::load_by_pairs and L::store_by_pairs: AVX double,
+  simd/pf_avx_double.h). INTERLEAVE2(a, b, ...) makes the
   pairs [a[j], b[j]], j = 0..3, of which each vector holds two; the stores of
   a reordered stream put each pair at its place on its own, and the loads of
   the backward transforms gather them. Pair q of 4x4 block k goes to (comes
   from) pair 4k + q of a forward stream and pair (4dk - 4k - q) mod 4dk of a
   backward one (dk blocks), which the vector code reaches with VSWAPHL and a
   carry from block to block. A pair is two floats (doubles) of the stream.
-  Where the header defines VPAIRS_LOADS_ONLY as well, the stores take whole
-  vectors (INTERLEAVE2, and VSWAPHL on the backward streams) and only the
-  loads go by pairs.
+  Without L::store_by_pairs the stores take whole vectors (INTERLEAVE2, and
+  VSWAPHL on the backward streams), without L::load_by_pairs the loads do.
 */
 /* [a[j], b[j]] to pj, j = 0..3 */
 template <class L>
 void Fft<L>::store_pairs(Reg a, Reg b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3) {
   Reg lo, hi;
-  VPAIRS(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
-  VSTORE_PAIR_LO(p0, lo);
-  VSTORE_PAIR_LO(p1, hi);
-  VSTORE_PAIR_HI(p2, lo);
-  VSTORE_PAIR_HI(p3, hi);
+  Ops::pairs(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
+  Ops::store_pair_lo(p0, lo);
+  Ops::store_pair_lo(p1, hi);
+  Ops::store_pair_hi(p2, lo);
+  Ops::store_pair_hi(p3, hi);
 }
 
 /* the inverse: *a = [p0[0] p1[0] p2[0] p3[0]], *b = [p0[1] p1[1] p2[1] p3[1]] */
 template <class L>
 void Fft<L>::load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, const Scalar *p3, Vec *a, Vec *b) {
-  Reg t0 = VLOAD_PAIRS(p0, p2), t1 = VLOAD_PAIRS(p1, p3);
-  VPAIRS(t0, t1, *a, *b);
+  Reg t0 = Ops::load_pairs(p0, p2), t1 = Ops::load_pairs(p1, p3);
+  Ops::pairs(t0, t1, *a, *b);
 }
 
 /* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b) */
-#  ifdef VPAIRS_LOADS_ONLY
-#    define INTERLEAVE2_TO(a, b, p) INTERLEAVE2(a, b, (p)[0], (p)[1])
-#  else
-#    define INTERLEAVE2_TO(a, b, p) store_pairs(a, b, (Scalar*)(p), (Scalar*)(p) + 2, (Scalar*)(p) + 4, (Scalar*)(p) + 6)
-#  endif
-#  define UNINTERLEAVE2_FROM(p, a, b) \
-     load_pairs((const Scalar*)(p), (const Scalar*)(p) + 2, (const Scalar*)(p) + 4, (const Scalar*)(p) + 6, &(a), &(b))
-#else
-#  define INTERLEAVE2_TO(a, b, p) INTERLEAVE2(a, b, (p)[0], (p)[1])
-#  define UNINTERLEAVE2_FROM(p, a, b) UNINTERLEAVE2((p)[0], (p)[1], a, b)
-#endif
+#define INTERLEAVE2_TO(a, b, p) do {                                           \
+    if constexpr (L::store_by_pairs)                                           \
+      store_pairs(a, b, (Scalar*)(p), (Scalar*)(p) + 2, (Scalar*)(p) + 4, (Scalar*)(p) + 6); \
+    else INTERLEAVE2(a, b, (p)[0], (p)[1]);                                    \
+  } while (0)
+#define UNINTERLEAVE2_FROM(p, a, b) do {                                       \
+    if constexpr (L::load_by_pairs)                                            \
+      load_pairs((const Scalar*)(p), (const Scalar*)(p) + 2, (const Scalar*)(p) + 4, (const Scalar*)(p) + 6, &(a), &(b)); \
+    else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                  \
+  } while (0)
 
 /* the 4x4 block k of cplx_finalize_reorder, with the same arithmetic: element
    4k+q in x[2q], x[2q+1] */
@@ -2860,8 +2858,8 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const V
 #undef DFT8_FWD
 #undef DFT4_FWD_
 
-#if !defined(VPAIRS) || defined(VPAIRS_LOADS_ONLY)
-/* the loop of real_finalize_reorder, nb blocks per step (a constant); o:
+/* the loop of real_finalize_reorder without L::store_by_pairs, nb blocks per
+   step (a constant); o:
    block 0, which the caller has computed. Each stream gets its vectors in
    ascending order, 2*nb at a time: with nb = 2 (PF_LINES, 16-byte vectors,
    dk even) or 32-byte vectors a whole 64-byte line. The backward streams lie
@@ -2926,7 +2924,6 @@ void Fft<L>::real_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const V
     }
   }
 }
-#endif
 
 /* real_finalize, then zreorder forward. The finalize writes a
    block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
@@ -2951,9 +2948,8 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec
   real_finalize_4x4(&zero, &zero, in+1, e, o);
   REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_REG);
 
-#if defined(VPAIRS) && !defined(VPAIRS_LOADS_ONLY)
-  (void)lines; /* each stream gets a whole line per block */
-  {
+  if constexpr (L::store_by_pairs) {
+    (void)lines; /* each stream gets a whole line per block */
     /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m scalars each */
     Scalar *A = (Scalar*)out, *C = (Scalar*)(out + 2*dk), *B = (Scalar*)(out + 4*dk), *D = (Scalar*)(out + 6*dk);
     const int m = 8*dk;
@@ -2970,11 +2966,10 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec
       store_pairs(o[2], o[3], c, c - 2, c - 4, c - 6);
       store_pairs(o[6], o[7], d, d - 2, d - 4, d - 6);
     }
+  } else {
+    if (lines && sizeof(Vec) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
+    else real_finalize_reorder_loop(dk, in, out, e, o, 1);
   }
-#else
-  if (lines && sizeof(Vec) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
-  else real_finalize_reorder_loop(dk, in, out, e, o, 1);
-#endif
 }
 
 /* block k of the forward split_cplx_last, with the same arithmetic, from
@@ -3099,7 +3094,6 @@ void Fft<L>::split_cplx_last_composed(int Ncvec, const int *ifac, int levels, co
   else split_cplx_last_cloop(Ncvec, src, out, e, &pos, reorder, 1);
 }
 
-#ifndef VPAIRS
 /* one vector pair of unreversed_copy(dk, in, ...): the pair it writes j-th */
 template <class L>
 void Fft<L>::unreversed_pair(int j, int dk, const Vec *in, Vec *o0, Vec *o1) {
@@ -3107,28 +3101,27 @@ void Fft<L>::unreversed_pair(int j, int dk, const Vec *in, Vec *o0, Vec *o1) {
   Reg h0 = VSWAPHL(b, c), g1 = VSWAPHL(a, b);
   UNINTERLEAVE2(h0, g1, *o0, *o1);
 }
-#endif
 
 /* block k of what zreorder backward writes from in, which holds dk
    4x4 blocks */
 template <class L>
 void Fft<L>::zreorder_backward_block(int k, int dk, const Vec *in, Vec *blk) {
-#ifdef VPAIRS
-  /* the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m scalars each */
-  const Scalar *A = (const Scalar*)in, *C = (const Scalar*)(in + 2*dk);
-  const Scalar *B = (const Scalar*)(in + 4*dk), *D = (const Scalar*)(in + 6*dk);
-  const int m = 8*dk;
-  const Scalar *c = C + m - 8*k, *d = D + m - 8*k;
-  UNINTERLEAVE2_FROM(A + 8*k, blk[0], blk[1]);
-  UNINTERLEAVE2_FROM(B + 8*k, blk[4], blk[5]);
-  load_pairs(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
-  load_pairs(k ? d : D, d - 2, d - 4, d - 6, &blk[6], &blk[7]);
-#else
-  UNINTERLEAVE2(in[2*k], in[2*k+1], blk[0], blk[1]);
-  UNINTERLEAVE2(in[2*(2*dk+k)], in[2*(2*dk+k)+1], blk[4], blk[5]);
-  unreversed_pair(dk-1-k, dk, in + 2*dk, &blk[2], &blk[3]);
-  unreversed_pair(dk-1-k, dk, in + 6*dk, &blk[6], &blk[7]);
-#endif
+  if constexpr (L::load_by_pairs) {
+    /* the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m scalars each */
+    const Scalar *A = (const Scalar*)in, *C = (const Scalar*)(in + 2*dk);
+    const Scalar *B = (const Scalar*)(in + 4*dk), *D = (const Scalar*)(in + 6*dk);
+    const int m = 8*dk;
+    const Scalar *c = C + m - 8*k, *d = D + m - 8*k;
+    UNINTERLEAVE2_FROM(A + 8*k, blk[0], blk[1]);
+    UNINTERLEAVE2_FROM(B + 8*k, blk[4], blk[5]);
+    load_pairs(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
+    load_pairs(k ? d : D, d - 2, d - 4, d - 6, &blk[6], &blk[7]);
+  } else {
+    UNINTERLEAVE2(in[2*k], in[2*k+1], blk[0], blk[1]);
+    UNINTERLEAVE2(in[2*(2*dk+k)], in[2*(2*dk+k)+1], blk[4], blk[5]);
+    unreversed_pair(dk-1-k, dk, in + 2*dk, &blk[2], &blk[3]);
+    unreversed_pair(dk-1-k, dk, in + 6*dk, &blk[6], &blk[7]);
+  }
 }
 
 /* zreorder backward, then real_preprocess. Block 0, which also
