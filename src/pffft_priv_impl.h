@@ -181,10 +181,12 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     !defined(PFFFT_SIMD_DISABLE) && !defined(__EMSCRIPTEN__) && !defined(__wasm__)
    /* Prefetch the line PF_PREFETCH_DIST bytes after (dir = 1) or before
       (dir = -1) p if pf. Near the ends of a pass that address lies outside
-      the array: a prefetch never faults, and pointer arithmetic (rather than
-      integer arithmetic, which cost clang an instruction per prefetch and up
-      to 5% on a Core i7-8700B) lets the compiler fold the offset into the
-      instruction. */
+      the array. A prefetch never faults there. C++ does not allow computing
+      such a pointer, so transform_body hides the arrays from the compiler
+      (the comment there says how).
+      An address computed with integers would be allowed everywhere. But clang
+      does not fold the offset into the instruction then, which cost an
+      instruction per prefetch and up to 5% on a Core i7-8700B. */
 #  define PF_PREFETCH(pf, p, dir) do { if constexpr (L::prefetch) { if ((pf) & PF_ALL) \
      _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } else (void)(pf); } while (0)
 #  define PF_ON 1
@@ -3428,6 +3430,30 @@ void Fft<L>::transform_body_n(const Setup *setup, const Scalar *finput, Scalar *
 template <class L>
 void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
                             pffft_direction_t direction, int ordered) {
+  /* Some passes compute pointers that lie outside the three arrays (input,
+     output and work array):
+     - Prefetches point a little before the start or past the end.
+     - Real4, Real5, real_preprocess and real_reorder_preprocess count from
+       an address before the start.
+     - SPLIT_REAL_WALK steps past the end after its last block.
+     The passes never read or write through these pointers, but C++ does not
+     even allow computing them. A compiler that can see the arrays may assume
+     that no such pointer exists, and generate wrong code.
+
+     The empty asm statements below prevent that. The compiler has to assume
+     that they change the three pointers, so it no longer knows which arrays
+     the pointers belong to.
+
+     Pointers that always stay inside the arrays would need no asm, but they
+     made the loops of some passes longer.
+
+     The asm does not help in one case: on a 32-bit target, if the array lies
+     near address 0, the start address in Real5 can wrap around below 0.
+
+     Why two statements: a single one made a loop longer with Clang, and
+     three added instructions with GCC. */
+  __asm__("" : "+r" (finput), "+r" (scratch));
+  __asm__("" : "+r" (foutput));
   if constexpr (lanes == 1) transform_body_1(setup, finput, foutput, scratch, direction, ordered);
   else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
 }
