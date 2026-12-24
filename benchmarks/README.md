@@ -278,8 +278,9 @@ in the same build directory, so that no path differs. The script makes both
 directories itself, in the ones that `--src` and `--work` name, and deletes
 them at the end. The results (`gate` below) can lie inside the repository:
 they do not count as part of the working tree. The script deletes results
-only in a directory that has its own file `.codegen-gate`, and no files but
-results.
+only in a directory `gate/NAME` that has its own file `.codegen-gate` and
+otherwise only the directories of targets. It deletes those with all that is
+in them: keep no files of your own there.
 
 ```sh
 python3 benchmarks/codegen.py diff A.a B.a          # two builds of a library, function by function

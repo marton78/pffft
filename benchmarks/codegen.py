@@ -42,13 +42,12 @@ Two things are compared, each on its own:
          function and the number of the instruction there, not counting
          no-ops (a table of functions, the jump table of a switch, a branch
          of RISC-V); inside a function whose code differs, by the function
-         alone. Two
-         functions can have the same instructions and load other constants;
-         a table can hold the same bytes and relocations that differ only in
-         their addends. Named data objects are compared the same way. What is
-         near a target but need not belong to it (a digest of its section) is
-         compared apart: another order of the functions moves the constants
-         of a section, without changing any.
+         alone. Two functions can have the same instructions and load other
+         constants; a table can hold the same bytes and relocations that
+         differ only in their addends. Named data objects are compared the
+         same way. What is near a target but need not belong to it (a digest
+         of its section) is compared apart: another order of the functions
+         moves the constants of a section, without changing any.
 
 Apart from both: the names of all functions and data objects, a second name
 of a function (an alias) too, each with its binding, its visibility and the
@@ -64,7 +63,8 @@ a table or a lost alignment is not seen.
 What is left out, on purpose, because it follows the order of the functions,
 says nothing of what the code does, or comes from the assembler:
   - where a function or a constant is placed, the alignment of functions and
-    of their sections, and the order of the static variables;
+    of their sections, and the order of the static variables, where a function
+    names each that it takes;
   - the no-ops between and inside functions, how each is encoded, and
     whether a branch goes to a no-op or to the instruction after it;
   - the bytes between two data objects or two strings; the zeros at the end of
@@ -91,8 +91,8 @@ Not seen, and nothing in pffft has it:
 Seen, but only as other data near a function's own, for review:
   - the alignment that one table of several in a section has lost, as long
     as the section keeps its own;
-  - the order of the global variables, where a function does not name each
-    (GCC reaches several from one address);
+  - the order of the variables, where a function does not name each (GCC
+    reaches several from one address);
   - more alignment of a section;
   - a table without a name that GCC for Arm, AArch64 or RISC-V reaches by its
     distance from another constant: no relocation leads to it.
@@ -104,7 +104,9 @@ These can fail though the function is as good as before:
   - where the one table that needed a large alignment goes: the section is
     aligned to less, and whether another table needed it does not show;
   - a table without a name that holds distances from its start (Clang's, of
-    strings and of a switch): what lies between moves the targets.
+    strings and of a switch): what lies between moves the targets;
+  - where GCC reaches a table by its distance from the first one of a section:
+    another table can come first while the distance stays the same.
 
 A function that differs in its code gets a summary: instructions, loops
 (their lengths in instructions, from the target of each backward branch
@@ -114,7 +116,8 @@ a function whose loops have the same lengths and whose stack accesses are
 as many on both sides; --level 1 (the default) accepts identical code
 only. A constant that an instruction holds (an immediate: AArch64's fmov
 #2.0) is code: at level 2 another one is accepted where the loops and
-stack accesses are the same, and only the bits of the results tell it.
+stack accesses are the same, and only the bits of the results tell it. So is
+another table that GCC reaches by its distance from the first one.
 Where the code differs, the data is compared as the set of what the
 relocations point to (other code may load the same constants in another
 order), and the data inside the function (Arm's literal pools, not a
@@ -547,18 +550,20 @@ _PAGES = {(183, 275), (183, 276), (21, 50)}
 # (LDST8_ABS_LO12_NC, ...), on PowerPC and x86 by its name
 _LOADED_BY_TYPE = {(183, 278): 1, (183, 284): 2, (183, 285): 4, (183, 286): 8, (183, 299): 16}
 _LOADED_PPC = {"lfs": 4, "lxssp": 4, "lfd": 8, "lxsd": 8, "lxv": 16}
-_LOADED_X86 = ((re.compile(r"v?((mov|add|sub|mul|div|sqrt|min|max|u?comi|cmp\w*|fn?m(add|sub)\d+|broadcast)ss|movd|"
-                           r"p?broadcastd)$"), 4),
-               (re.compile(r"v?((mov|add|sub|mul|div|sqrt|min|max|u?comi|cmp\w*|fn?m(add|sub)\d+|broadcast)sd|movq|"
-                           r"p?broadcastq|mov[lh]p[sd])$"), 8))
+_LOADED_X86 = tuple((re.compile(r"(?!v?pdp)v?(" + r + ")$"), n) for r, n in (
+    (r"pinsrb|pbroadcastb", 1), (r"pinsrw|pbroadcastw", 2),
+    (r"\w*ss|movd|insertps|pinsrd|pbroadcastd", 4),
+    (r"\w*sd|movq|mov[lh]p[sd]|pinsrq|pbroadcastq|broadcast[fi]32x2", 8),
+    (r"(broadcast|insert)[fi](128|32x4|64x2)", 16), (r"(broadcast|insert)[fi](32x8|64x4)", 32)))
 _LOADED_MOV = {"movb": 1, "movw": 2, "movl": 4, "movq": 8}  # into a general register
 _GOT_X86 = {(62, 9), (62, 41), (62, 42), (3, 3), (3, 43)}  # GOTPCREL, ...: an entry of the table of addresses
 
 
 def _loaded(machine, typ: int, text: str) -> int | None:
     """How many bytes an instruction loads from where its relocation points,
-    or None if that is not known. For another instruction of x86 with a
-    vector register: that register's bytes, which can be too many."""
+    or None if that is not known. For an instruction of x86 with a vector
+    register that _LOADED_X86 does not have: that register's bytes, which can
+    be too many."""
     text = _plain(text)
     op = text.split(" ", 1)[0]
     if machine == 21:
@@ -570,8 +575,12 @@ def _loaded(machine, typ: int, text: str) -> int | None:
         # movq (%rip), %rax loads. movl $.LC0, %eax takes the address, and
         # movq x@GOTPCREL(%rip), %rax loads that from the table of addresses
         return _LOADED_MOV.get(op) if "$" not in text and (machine, typ) not in _GOT_X86 else None
-    if "cvt" in op or "pmov" in op:  # the memory holds another number of bytes
+    if "cvt" in op or "pmov" in op or "gather" in op:  # the memory holds another number of bytes
         return None
+    if op in ("movddup", "vmovddup") and "y" not in regs and "z" not in regs:
+        return 8  # one lane, for both
+    if re.match(r"v?ps(ll|rl|ra)[wdq]$", op) and "$" not in text:
+        return 16  # the count of a shift
     size = {"x": 16, "y": 32, "z": 64}[max(regs)]
     each = re.search(r"\{1to(\d+)\}", text)  # one element for all lanes
     return size // int(each.group(1)) if each else next((n for r, n in _LOADED_X86 if r.match(op)), size)
@@ -792,7 +801,8 @@ class Resolver:
         align = self.elf.sections[shndx]["align"]
         flags, need = self.elf.flags(shndx), ""
         if not loose:
-            relocs = self._relocs(shndx, start, start + size)
+            # RISC-V: ADD32, the target, and SUB32, the table's start, fill one word
+            relocs = [r for r in self._relocs(shndx, start, start + size) if (self.elf.machine, r[1]) != (243, 39)]
             need = min(align, start & -start or 64, 64, 1 << max(size, 1).bit_length() - 1)
             if relocs and all(self._is_label(shndx, *x) for x in relocs):
                 at = sorted({off for off, *_ in relocs})
@@ -845,13 +855,13 @@ class Resolver:
             zeros at the end, which may be padding.
         If the instruction loads fewer (load), those alone: GCC takes a
         scalar out of another function's vector. Every byte must be
-        some function's own, though: the bytes that follow count too if no
-        other instruction is known to load them."""
+        some function's own, though: the bytes that follow count too, unless
+        they are zeros or another instruction is known to load them."""
         sec, b = self.elf.sections[shndx], self.elf.section_bytes(shndx)
         entry, starts = sec["entsize"], self._starts.get(shndx, [])
         n = bisect.bisect_right(starts, start)
         end = starts[n] if n < len(starts) else len(b)
-        if sec["flags"] & 0x20 and entry:  # SHF__STRINGS
+        if sec["flags"] & 0x20 and entry:  # SHF_STRINGS
             zero = next((o for o in range(start, len(b), entry) if not any(b[o:o + entry])), len(b))
             return zero + entry - start
         if entry > 1:
@@ -867,7 +877,7 @@ class Resolver:
                 return load
             for k in starts[max(0, n - 64):n]:  # what starts further back than 64 bytes ends before
                 at = max([at, *(k + v for v in loads.get(k, []) if v and k + v > at)])
-            if at >= end:
+            if at >= end or not any(b[at:end]) and not self._relocs(shndx, at, end):
                 return load
         return end - start
 
@@ -925,6 +935,11 @@ class Resolver:
                     and not self.elf.sections[sym["shndx"]]["flags"] & 4 \
                     and not (sym["bind"] != 0 and sym["type"] == 1):
                 near.append(self.digest(sym["shndx"]))
+                if desc.startswith("in ") and self.elf.sections[sym["shndx"]]["flags"] & 1:
+                    # one variable is reached by its distance from another:
+                    # two static ones that trade places can hold the same bytes
+                    near.append(",".join(f"{_name(o['name'])}@{o['value']}" for o in self.by_section[sym["shndx"]]
+                                         if o["type"] == 1 and o["bind"] == 0))
             out.append(f"{off - value}:{typ}:{desc}" + ("~" + "|".join(near) if near else ""))
         pool = self.pool(shndx, value, size)
         if pool:
@@ -1853,7 +1868,7 @@ def _near(t: list) -> list:
     return [x.partition("~")[2] for x in t]
 
 
-_ALIGN = re.compile(r"/?align(\d+)(?:\((\d+)\))?")
+_ALIGN = re.compile(r"(?:^|/)align(\d+)(?:\((\d+)\))?(?=[/:]|$)")
 
 
 def _alignment(ta: list, tb: list) -> str:
@@ -1973,6 +1988,10 @@ FIXTURES = {
     "callee": ("extern int h1(int); extern int h2(int);\nint w(int x) { return h1(x); }\n",
                "extern int h1(int); extern int h2(int);\nint w(int x) { return h2(x); }\n",
                "w: same code, other data"),
+    # the same, where the names differ in what reads like an alignment
+    "callee-align": ("extern int p_align16(int); extern int p_align32(int);\nint w(int x) { return p_align16(x); }\n",
+                     "extern int p_align16(int); extern int p_align32(int);\nint w(int x) { return p_align32(x); }\n",
+                     "w: same code, other data"),
     # another immediate in an instruction whose address a relocation fills
     # (x86: movl $1, x(%rip))
     "store": ("int x;\nvoid f(void) { x = 1; }\n", "int x;\nvoid f(void) { x = 2; }\n", "f: code differs"),
@@ -2032,12 +2051,22 @@ _HALF = ("typedef double v __attribute__((vector_size(16)));\ntypedef double w _
          "void f(v *x) { *x = *x * (v){3, 4}; }\n%s")
 SHARED_HALF = (_HALF % "", _HALF % "__attribute__((noinline, used)) static void more(w *x) { *x = *x * (w){1, 2, 3, 4}; }\n",
                None)
+# f loads 16 bytes into a register of 32: the constant after them is another
+# function's
+_INSERT = ("typedef float v __attribute__((vector_size(16)));\ntypedef float w __attribute__((vector_size(32)));\n"
+           "w f(w a) { return __builtin_ia32_vinsertf128_ps256(a, (v){9, 8, 7, 6}, 1); }\n%s")
+INSERT = (_INSERT % "", _INSERT % "__attribute__((noinline, used)) static void more(v *x) { *x = *x * (v){1, 2, 3, 4}; }\n",
+          None)
 # a function takes another global variable, which GCC reaches by the same
 # distance from the first one: for review
 _PLACES = "%s int t%s, %s%s, %s%s;\nint f(void) { return t * 3 + %s; }\n"
 PLACES = {name: (_PLACES % (tls, one, "u", two, "v", two, "u"), _PLACES % (tls, one, "v", two, "u", two, "v"), "f: ")
           for name, tls, one, two in (("places", "", "", ""), ("places-data", "", " = 1", " = 2"),
                                       ("places-tls", "__thread", " = 1", " = 2"))}
+# the same for static variables, whose addresses other functions give away
+_STATICS = ("static int t = 1, %s = 2, %s = 2;\nint f(void) { return t * 3 + %s; }\nint *g(void) { return &u; }\n"
+            "int *h(void) { return &v; }\nvoid s(int x) { t = x; }\n")
+STATICS = (_STATICS % ("u", "v", "u"), _STATICS % ("v", "u", "v"), "fix: f: ")
 # a function that keeps other registers than usual for its caller, against one
 # that does not: c is called, d is defined, both with the same code
 _VARIANT = ("void c(void);\nvoid d(void) { __asm__ volatile(\"nop\"); }\nvoid f(void) { c(); c(); }\n"
@@ -2217,10 +2246,12 @@ def selftest(cc: str, objdump_args=()) -> int:
         cases["wide"] = WIDE + ("c", "c", ["-mavx512f"])
         cases["wide-last"] = WIDE_LAST + ("c", "c", ["-mavx512f"])
         cases["shared-half"] = SHARED_HALF + ("c", "c", ["-mavx"])
+        cases["insert"] = INSERT + ("c", "c", ["-mavx"])
     if any(f"#define {m} " in probe.stdout for m in ("__x86_64__", "__aarch64__", "__powerpc64__")):
         cases["shared"] = SHARED + ("c", "c", [])
     for name, case in PLACES.items():
         cases[name] = case + ("c", "c", ["-fno-common"])
+    cases["statics"] = STATICS + ("c", "c", [])
     cases["unrelated"] = UNRELATED + ("c", "c", [])
     cases["unrelated-gone"] = UNRELATED_GONE + ("c", "c", [])
     cases["string-table"] = STRING_TABLE + ("c", "c", [])
@@ -2275,9 +2306,10 @@ def selftest(cc: str, objdump_args=()) -> int:
             cases["other-array"] = OTHER_ARRAY + ("c", "c", [])
         if code_only:
             print(f"{fmt}: code only; the fixtures of data and names do not apply")
-            for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table",
-                      *PLACES, "unrelated", "unrelated-gone", "string-table", "string-global", "shared", "shared-half", "wide",
-                      "wide-last", "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
+            for k in ("constant", "table", "alignment", "callee", "callee-align", "aliased", "function-table",
+                      "jump-table", *PLACES, "statics", "unrelated", "unrelated-gone", "string-table",
+                      "string-global", "shared", "shared-half", "insert", "wide", "wide-last", "second-name",
+                      "other-aliased", "weak", "weak-call", "init", "own-alignment"):
                 cases.pop(k, None)
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
@@ -2303,13 +2335,14 @@ def selftest(cc: str, objdump_args=()) -> int:
             mine = [l for l in fails if want and want in l
                     and (name != "literal-pool" or "data differs too" in l)]
             other = [l for l in fails if l not in mine and "data object" not in l
-                     and not (name in ("shared", "wide", "wide-last") and "other data near it" in l)]
+                     and not (name in ("shared", "wide", "wide-last") and "other data near it" in l)
+                     and not (name == "statics" and re.search(r"fix: [ghs]: ", l))]
             ok = (rc == 0 and not fails) if want is None else (rc == 1 and bool(mine) and not other)
             if name == "not-renamed":
                 # without the renames, the two functions are on one side each
                 # (and the caller's calls differ): the pairing is the renames'
                 ok = rc == 1 and bool(mine)
-            if name in ("unrelated", "unrelated-gone", "shared-half"):
+            if name in ("unrelated", "unrelated-gone", "shared-half", "insert"):
                 # the function itself is on one side; the others may have other data nearby
                 n = SUMMARY.search(text)
                 ok = bool(n) and all(int(n.group(k)) == 0 for k in (5, 6, 8, 9)) and "function more: only in" in text
