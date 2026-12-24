@@ -19,6 +19,7 @@
    are wrong only in an optimised build. Both are C++ (the test as well,
    in the unity build), with pffft_common.c, which is C, on its own. */
 
+#include <cmath>
 #include <complex> /* the outputs that are arrays of std::complex */
 #ifdef TEST_STRUCT_BUFFERS_UNITY
 #  include "pffft.cpp" /* pffft_double.cpp is in test_struct_buffers_double.cpp */
