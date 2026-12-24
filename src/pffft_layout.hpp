@@ -21,7 +21,9 @@
    such as the 16-byte alignment of the AVX vectors of the dispatched
    double and the eight-lane copies (simd/pf_avx_float.h,
    simd/pf_avx_double.h), and the compilers would then load and store with
-   instructions that need 32 bytes.
+   instructions that need 32 bytes. The float vectors of NEON on 64-bit Arm
+   and of WebAssembly would be aligned to 16 bytes instead of 4, and their
+   accesses to the buffers would be undefined behaviour.
 
    Everything here depends on the copy (precision, SIMD, lanes), so it is
    in an unnamed namespace, as the copy's other types are. */
@@ -58,6 +60,7 @@ struct Layout
   using Ops                  = typename BackendT::template Ops<Lanes>;
   using Scalar               = typename BackendT::Scalar;
   using Vec                  = typename Ops::Vec;
+  using Reg                  = typename Ops::Reg;
   using Union                = typename Ops::Union;
   using WideVec              = typename WideOf<Ops>::Vec;
   static constexpr int lanes = Lanes;

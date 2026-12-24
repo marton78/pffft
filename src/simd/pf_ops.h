@@ -7,12 +7,40 @@
      Scalar, Vec            the types; code that is a template of the layout
                             names the vector type as a member and never
                             deduces it (pffft_layout.hpp says why)
+     Reg                    the type of a local variable that holds a vector.
+                            Vec and Reg are the same vector type and may differ
+                            in alignment only:
+                            - Vec is the type of a vector in memory. Every
+                              pointer or reference to a buffer uses Vec. The
+                              alignment of Vec is at most the alignment that
+                              aligned() asks for.
+                            - Reg is Vec in most backends. In the float
+                              backends of NEON on 64-bit Arm and of WebAssembly
+                              it is the compiler's own type, whose alignment is
+                              larger than that of Vec.
+                            The two possible mistakes:
+                            - A pointer or reference to Reg that points into a
+                              buffer is undefined behaviour in these two
+                              backends. Clang refuses most such arguments of
+                              functions (-Werror=align-mismatch), but no
+                              initialisations. The alignment sanitizer finds
+                              the mistake when it runs test_pffft_align16.
+                            - A local variable of type Vec gives correct
+                              results, but can make a loop slower: GCC then
+                              copies values between registers. No test finds
+                              this mistake
      Union                  a vector v and its lanes f[lanes], for access to
-                            single lanes (PF_MAY_ALIAS)
+                            single lanes (PF_MAY_ALIAS). The code writes one
+                            member and reads the other. The C++ standard does
+                            not define this, but GCC and Clang do
      lanes                  the number of lanes; the header has it in SIMD_SZ
                             too, for the preprocessor
      requires_align         whether aligned() refuses a buffer that is aligned
                             as a scalar only
+     stack_align            the alignment of an array of Vec on the stack, in
+                            bytes: that of Vec, or more where Vec has less
+                            than its registers (the AVX vectors, and float with
+                            NEON on 64-bit Arm and with WebAssembly)
      zero(), set1(s)        all lanes 0, all lanes s
      add, sub, mul(a, b)
      madd(a, b, c)          a*b + c, rounded once where the target has FMA
@@ -172,7 +200,7 @@ static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
 
 /* the types by their old names, for code that is not a template of a layout
    (pf_mixer.cpp) */
-using v4sf       = PF_OPS::Vec;
+using v4sf       = PF_OPS::Reg;
 using v4sf_union = PF_OPS::Union;
 
 /* VMSUB is c - a*b, whatever its name says */
@@ -231,10 +259,10 @@ using v4sf_union = PF_OPS::Union;
    stack. */
 #  define VTRANSPOSE4(r0, r1, r2, r3)              \
     do {                                           \
-      typename Ops::Vec row_0 = (r0);              \
-      typename Ops::Vec row_1 = (r1);              \
-      typename Ops::Vec row_2 = (r2);              \
-      typename Ops::Vec row_3 = (r3);              \
+      typename Ops::Reg row_0 = (r0);              \
+      typename Ops::Reg row_1 = (r1);              \
+      typename Ops::Reg row_2 = (r2);              \
+      typename Ops::Reg row_3 = (r3);              \
       Ops::transpose4(row_0, row_1, row_2, row_3); \
       r0 = row_0;                                  \
       r1 = row_1;                                  \
@@ -251,16 +279,16 @@ using v4sf_union = PF_OPS::Union;
 #elif PF_OPS_SHUFFLES == PF_SHUFFLES_IN_ORDER
 #  define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
     do {                                           \
-      const typename Ops::Vec in_order_a = (a);    \
-      const typename Ops::Vec in_order_b = (b);    \
+      const typename Ops::Reg in_order_a = (a);    \
+      const typename Ops::Reg in_order_b = (b);    \
       Ops::op(in_order_a, in_order_b, out0, out1); \
     } while (0)
 #elif PF_OPS_SHUFFLES == PF_SHUFFLES_OUT_LAST
 #  define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
     do {                                                       \
-      const typename Ops::Vec in_order_a = (a);                \
-      const typename Ops::Vec in_order_b = (b);                \
-      typename Ops::Vec       out_last_0, out_last_1;          \
+      const typename Ops::Reg in_order_a = (a);                \
+      const typename Ops::Reg in_order_b = (b);                \
+      typename Ops::Reg       out_last_0, out_last_1;          \
       Ops::op(in_order_a, in_order_b, out_last_0, out_last_1); \
       out0 = out_last_0;                                       \
       out1 = out_last_1;                                       \

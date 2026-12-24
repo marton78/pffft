@@ -91,7 +91,6 @@
 #  ifndef _USE_MATH_DEFINES
 #    define _USE_MATH_DEFINES
 #  endif
-#  include <malloc.h>
 #endif
 
 #include <stdlib.h>
@@ -117,33 +116,13 @@
 #  endif
 /* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
 #  define RESTRICT __restrict__
-/* PF_STACK_ARRAY_ALIGN (below): where v4sf is aligned less than its size.
-   An array of variable length, which C++ has as an extension of GCC and
-   Clang: their warning (-pedantic) left out here only */
-#  if !defined(__cplusplus)
-#    define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ varname__[size__] PF_STACK_ARRAY_ALIGN;
-#  else
-#    if defined(__clang__)
-#      define PF_VLA_PUSH _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wvla-extension\"")
-#      define PF_VLA_POP _Pragma("clang diagnostic pop")
-#    else
-#      define PF_VLA_PUSH _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wvla\"")
-#      define PF_VLA_POP _Pragma("GCC diagnostic pop")
-#    endif
-#    define VLA_ARRAY_ON_STACK(type__, varname__, size__) \
-       PF_VLA_PUSH type__ varname__[size__] PF_STACK_ARRAY_ALIGN; PF_VLA_POP
-#  endif
 #elif defined(COMPILER_MSVC)
 #  define ALWAYS_INLINE(return_type) __forceinline return_type
 #  define NEVER_INLINE(return_type) __declspec(noinline) return_type
 #  define AS_EXTERNAL
 #  define RESTRICT __restrict
-/* _alloca aligns to 16 bytes only: AVX vectors (32 bytes) need more, and clang-cl
-   loads them with instructions that fault where they are not aligned */
-#  define VLA_ARRAY_ON_STACK(type__, varname__, size__) type__ *varname__ = \
-     (type__*)(((uintptr_t)_alloca((size__) * sizeof(type__) + 64) + 63) & ~(uintptr_t)63)
 #endif
-
+#include "pf_stack_array.h"
 
 #ifdef COMPILER_MSVC
 #pragma warning( disable : 4244 4305 4204 4456 )
@@ -168,9 +147,6 @@
 #  include "simd/pf_double.h"
 #else
 #  include "simd/pf_float.h"
-#endif
-#ifndef PF_STACK_ARRAY_ALIGN /* the alignment of large v4sf arrays on the stack beyond the type's */
-#  define PF_STACK_ARRAY_ALIGN
 #endif
 
 /* the names of this copy's functions (pffft_names.h). Those that are not

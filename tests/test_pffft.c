@@ -1229,10 +1229,11 @@ int main(int argc, char **argv)
      only 3s (9, 81), only 5s (25, 125) and a lone 2 with 5s, which stays
      a radix-2 pass (10, 50, 250). As a control, a lone 2 with a 3, which
      cffti1_ps merges into a radix-6 pass at ido == 1 instead (6, 30).
+     And 1, which takes no pass at all.
      Never with SIMD_SZ == 4, where these sizes are not valid; with
      SIMD_SZ == 1, any N = 2^a * 3^b * 5^c with a <= 1. */
   {
-    static const int sizes[] = { 3, 5, 6, 9, 10, 15, 25, 30,
+    static const int sizes[] = { 1, 3, 5, 6, 9, 10, 15, 25, 30,
                                  45, 50, 75, 81, 125, 135, 250, 375, 1875 };
     for ( i = 0; i < (int)(sizeof(sizes)/sizeof(sizes[0])); ++i )
     {

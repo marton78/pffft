@@ -1,16 +1,34 @@
-/* Buffers aligned to 16 bytes, not 32: every entry point, with input,
-   output and work at 16 bytes past a 64-byte boundary, and with work NULL
-   (the scratch on the stack), against the same calls on buffers aligned to
-   64, bit for bit, in every SIMD variant this CPU runs. float takes them
-   in every variant (its contract is 16 bytes); double in the variants that
-   take them too, SSE2 and every variant above the baseline of a build that
-   dispatches at run time (an AVX build with TARGET_C_ARCH, or an AVX
-   baseline, needs 32, as the header says). The default tuning and one that splits the transforms at
-   1 KiB. On 32-bit Arm, float also at 8 bytes past it: its NEON and Helium
-   vectors are aligned to 8 bytes, and GCC and Clang load and store NEON's
-   with instructions that fault on less (vld1.64 with an alignment hint).
-   Real hardware or qemu: Rosetta does not fault on misalignment.
-   Skipped (77) in builds with assertions, which check 32 bytes for double. */
+/* Tests the transforms on buffers that are aligned to 16 bytes and to less.
+
+   The test calls every entry point in every SIMD variant that this CPU runs.
+   It uses the default tuning, a tuning that splits the transforms at 1 KiB, and
+   one that runs the kernels that store whole cache lines. Input, output and
+   work start 16 bytes past a 64-byte boundary, then 8 and 4 bytes past it, down
+   to the smallest alignment that the variant takes. The test makes each call
+   twice: with a work array, and with work NULL, which puts the scratch on the
+   stack. The results must have the same bits as those of the same calls on
+   buffers aligned to 64 bytes.
+
+   The smallest alignment that a variant takes (smallest_align):
+   - Scalar, one lane: the alignment of a scalar.
+   - float, NEON on 64-bit Arm and WebAssembly SIMD: 4 bytes.
+   - float, 32-bit Arm: 8 bytes. NEON and Helium vectors are aligned to 8 bytes
+     there. GCC and Clang load and store the NEON vectors with vld1.64 and
+     vst1.64 and an alignment hint. These instructions fault on less.
+   - float, all others: 16 bytes.
+   - double, SSE2, NEON and WebAssembly SIMD: 16 bytes.
+   - double, variants above the baseline in a build that dispatches at run
+     time: 16 bytes.
+   - double, all others: 32 bytes, as the header says. An example is an AVX
+     baseline (TARGET_C_ARCH). The test skips these variants.
+
+   Limits of the test:
+   - Rosetta does not fault on a misaligned access. Real hardware and qemu do.
+   - On 64-bit Arm and WebAssembly no access faults. A build with
+     -fsanitize=alignment reports there each access through a type that needs
+     more alignment than the buffer has.
+   - Builds with assertions skip the test (77), because the assertions check
+     32 bytes for double. */
 #include "pffft/pffft.h"
 #include "pffft/pffft_double.h"
 
@@ -20,7 +38,27 @@
 
 #define NOPS 11
 
+/* The test passes work NULL only where the scratch has at most this size, because the scratch is
+   then on the stack. The stack of Emscripten has 64 KB. */
+#ifdef __EMSCRIPTEN__
+#  define MAX_STACK_BYTES 32768
+#else
+#  define MAX_STACK_BYTES 262144
+#endif
+
 #ifdef NDEBUG
+/* Returns the smallest alignment in bytes of the buffers that a variant takes. The test skips a
+   variant that needs 32. k is the number of the variant; the baseline has number 1. */
+static int smallest_align(const char *name, int k, int is_float) {
+  if (strcmp(name, "Scalar") == 0) return is_float ? 4 : 8;
+#if defined(__arm__) && !defined(__aarch64__)
+  if (is_float) return 8;
+#endif
+  if (strcmp(name, "NEON") == 0 || strcmp(name, "WASM-SIMD") == 0) return is_float ? 4 : 16;
+  /* k > 1: a build that dispatches gives the AVX vectors of double an alignment of 16 bytes */
+  return is_float || k > 1 || strcmp(name, "SSE2") == 0 ? 16 : 32;
+}
+
 #  ifdef PFFFT_ENABLE_FLOAT
 #    define AL(name) pffft_##name
 #    define AL_FN check_f32

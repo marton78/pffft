@@ -181,10 +181,12 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     !defined(PFFFT_SIMD_DISABLE) && !defined(__EMSCRIPTEN__) && !defined(__wasm__)
    /* Prefetch the line PF_PREFETCH_DIST bytes after (dir = 1) or before
       (dir = -1) p if pf. Near the ends of a pass that address lies outside
-      the array: a prefetch never faults, and pointer arithmetic (rather than
-      integer arithmetic, which cost clang an instruction per prefetch and up
-      to 5% on a Core i7-8700B) lets the compiler fold the offset into the
-      instruction. */
+      the array. A prefetch never faults there. C++ does not allow computing
+      such a pointer, so transform_body hides the arrays from the compiler
+      (the comment there says how).
+      An address computed with integers would be allowed everywhere. But clang
+      does not fold the offset into the instruction then, which cost an
+      instruction per prefetch and up to 5% on a Core i7-8700B. */
 #  define PF_PREFETCH(pf, p, dir) do { if constexpr (L::prefetch) { if ((pf) & PF_ALL) \
      _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } else (void)(pf); } while (0)
 #  define PF_ON 1
@@ -574,6 +576,7 @@ template <class L>
 struct Fft {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
+  using Reg    = typename L::Reg;
   using Union  = typename L::Union;
   using Scalar = typename L::Scalar;
   using Thresholds = PassThresholds<L::wide>;
@@ -585,6 +588,7 @@ struct Fft {
      the code. */
   static constexpr bool has_real  = lanes != 8;
   static constexpr bool has_split = lanes == 4;
+  static constexpr int max_length = 1 << 26; /* of a transform: see new_setup */
   /* those of the flags of pf_flags() that the passes take */
   static constexpr int pass_flags =
       PF_ALL | PF_LINES | (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
@@ -764,7 +768,7 @@ struct Fft {
   static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
 
   /* the same fused with the reordering */
-  static ALWAYS_INLINE(void) store_pairs(Vec a, Vec b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3);
+  static ALWAYS_INLINE(void) store_pairs(Reg a, Reg b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3);
   static ALWAYS_INLINE(void) load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, const Scalar *p3,
                                         Vec *a, Vec *b);
   static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, int lines);
@@ -1068,7 +1072,7 @@ static int decompose(int n, int *ifac, const int *ntryh) {
   the setup, so it adds up over the passes rather than averaging out, and
   it was most of the error of the f64 transforms (complex 98304: 7.0e-16
   against an exact transform, 2.7e-16 with these twiddles).
-  0 <= m, 0 < n, and 4*m must not overflow (n <= 2^26 in FUNC_NEW_SETUP).
+  0 <= m, 0 < n, and 4*m must not overflow (n <= max_length).
 */
 template <class L>
 void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
@@ -1548,13 +1552,13 @@ void Fft<L>::split_real_dein_composed(int n, const int *ifac, int levels, int r,
     const int l1 = n / P / 8;
     const size_t ls = (size_t)P*l1; /* the legs' stride */
     SPLIT_REAL_WALK(1, const Vec *cc = in + (size_t)P*k, cc, Vec *ch = dst + hi.off, ch, {
-      Vec x0 = cc[0],    x1 = cc[1*ls], x2 = cc[2*ls], x3 = cc[3*ls];
-      Vec x4 = cc[4*ls], x5 = cc[5*ls], x6 = cc[6*ls], x7 = cc[7*ls];
-      Vec a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
-      Vec b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
-      Vec s02 = VADD(a0, a2), s13 = VADD(a1, a3);
-      Vec t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
-      Vec t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
+      Reg x0 = cc[0],    x1 = cc[1*ls], x2 = cc[2*ls], x3 = cc[3*ls];
+      Reg x4 = cc[4*ls], x5 = cc[5*ls], x6 = cc[6*ls], x7 = cc[7*ls];
+      Reg a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
+      Reg b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
+      Reg s02 = VADD(a0, a2), s13 = VADD(a1, a3);
+      Reg t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
+      Reg t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
       ch[0] = VADD(s02, s13);
       ch[1] = VADD(b0, t1);
       ch[2] = VSUB(t2, b2);
@@ -1593,17 +1597,17 @@ void Fft<L>::split_real_inter_composed(int n, const int *ifac, int levels, int r
     const int l1 = n / P / 8;
     const size_t ls = (size_t)P*l1;
     SPLIT_REAL_WALK(1, Vec *ch = out + (size_t)P*k, ch, const Vec *cc = src + hi.off, cc, {
-      Vec x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
-      Vec i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
-      Vec s = VADD(x0, x4), d = VSUB(x0, x4);
-      Vec r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
-      Vec e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
-      Vec e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
-      Vec pp = VSUB(r1, r3), qq = VADD(i1, i3);
-      Vec o0 = SVMUL(two, VADD(r1, r3));
-      Vec o2 = SVMUL(two, VSUB(i3, i1));
-      Vec o1 = SVMUL(sqrt2, VSUB(pp, qq));
-      Vec o3 = SVMUL(sqrt2, VADD(pp, qq));
+      Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
+      Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
+      Reg s = VADD(x0, x4), d = VSUB(x0, x4);
+      Reg r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
+      Reg e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
+      Reg e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
+      Reg pp = VSUB(r1, r3), qq = VADD(i1, i3);
+      Reg o0 = SVMUL(two, VADD(r1, r3));
+      Reg o2 = SVMUL(two, VSUB(i3, i1));
+      Reg o1 = SVMUL(sqrt2, VSUB(pp, qq));
+      Reg o3 = SVMUL(sqrt2, VADD(pp, qq));
       ch[0*ls] = VADD(e0, o0);
       ch[4*ls] = VSUB(e0, o0);
       ch[1*ls] = VADD(e1, o1);
@@ -1616,7 +1620,7 @@ void Fft<L>::split_real_inter_composed(int n, const int *ifac, int levels, int r
   } else {
     const int l1 = n / P / 4;
     const size_t ls = (size_t)P*l1;
-    Vec tr1, tr2, tr3, tr4;
+    Reg tr1, tr2, tr3, tr4;
     assert(r == 4 && l1 % 2 == 0);
     SPLIT_REAL_WALK(2, Vec *ch = out + (size_t)P*k, ch, const Vec *cc = src + hi.off, cc, {
       { RADB4_FIRST(cc[0], cc[3], cc[2], cc[1], ch[0], ch[ls], ch[2*ls], ch[3*ls]); }
@@ -1849,7 +1853,7 @@ void Fft<L>::split_top_ps(int p, int mode, int M, const Vec *in, Vec *ch, const 
    shortest transforms on x86 up to 19%). */
 template <class L>
 void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const Scalar *wa, const Vec *e, int pf) {
-  Vec stk[SPLIT_TOP_STACK_BYTES / sizeof(Vec)] PF_STACK_ARRAY_ALIGN;
+  alignas(Ops::stack_align) Vec stk[SPLIT_TOP_STACK_BYTES / sizeof(Vec)];
   size_t k;
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk,
@@ -2124,7 +2128,7 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   if (N < 0) {
     return s;
   }
-  if (N > (1<<26)) {
+  if (N > max_length) {
     /* higher values of N will make you enter in the integer overflow world... */
     assert(0);
     return s;
@@ -2262,14 +2266,14 @@ extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform
 /* [0 0 1 2 3 4 5 6 7 8] -> [0 8 7 6 5 4 3 2 1] */
 template <class L>
 void Fft<L>::reversed_copy(int N, const Vec *in, int in_stride, Vec *out) {
-  Vec g0, g1;
+  Reg g0, g1;
   int k;
-  INTERLEAVE2(in[0], in[1], g0, g1); in += in_stride;
+  INTERLEAVE2(in[0], in[1], g0, g1);
 
   *--out = VSWAPHL(g0, g1); /* [g0l, g0h], [g1l g1h] -> [g1l, g0h] */
   for (k=1; k < N; ++k) {
-    Vec h0, h1;
-    INTERLEAVE2(in[0], in[1], h0, h1); in += in_stride;
+    Reg h0, h1;
+    in += in_stride; INTERLEAVE2(in[0], in[1], h0, h1);
     *--out = VSWAPHL(g1, h0);
     *--out = VSWAPHL(h0, h1);
     g1 = h1;
@@ -2279,7 +2283,7 @@ void Fft<L>::reversed_copy(int N, const Vec *in, int in_stride, Vec *out) {
 
 template <class L>
 void Fft<L>::unreversed_copy(int N, const Vec *in, Vec *out, int out_stride) {
-  Vec g0, g1, h0, h1;
+  Reg g0, g1, h0, h1;
   int k;
   g0 = g1 = in[0]; ++in;
   for (k=1; k < N; ++k) {
@@ -2371,16 +2375,16 @@ void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_d
   3 to 5% less accurate than the four-lane ones at some lengths).
 */
 #define DFT4_FWD_(x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i) { \
-    Vec t0r = VADD(x0r, x2r), t0i = VADD(x0i, x2i), t1r = VSUB(x0r, x2r), t1i = VSUB(x0i, x2i);      \
-    Vec t2r = VADD(x1r, x3r), t2i = VADD(x1i, x3i), t3r = VSUB(x1r, x3r), t3i = VSUB(x1i, x3i);      \
+    Reg t0r = VADD(x0r, x2r), t0i = VADD(x0i, x2i), t1r = VSUB(x0r, x2r), t1i = VSUB(x0i, x2i);      \
+    Reg t2r = VADD(x1r, x3r), t2i = VADD(x1i, x3i), t3r = VSUB(x1r, x3r), t3i = VSUB(x1i, x3i);      \
     y0r = VADD(t0r, t2r); y0i = VADD(t0i, t2i);                                                       \
     y2r = VSUB(t0r, t2r); y2i = VSUB(t0i, t2i);                                                       \
     y1r = VADD(t1r, t3i); y1i = VSUB(t1i, t3r);                                                       \
     y3r = VSUB(t1r, t3i); y3i = VADD(t1i, t3r);                                                       \
   }
 #define DFT8_FWD(r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7) {                     \
-    const Vec h_ = LD_PS1((Scalar)M_SQRT1_2);                                                        \
-    Vec er0, ei0, er1, ei1, er2, ei2, er3, ei3, or0, oi0, or1, oi1, or2, oi2, or3, oi3, a_, b_;      \
+    const Reg h_ = LD_PS1((Scalar)M_SQRT1_2);                                                        \
+    Reg er0, ei0, er1, ei1, er2, ei2, er3, ei3, or0, oi0, or1, oi1, or2, oi2, or3, oi3, a_, b_;      \
     DFT4_FWD_(r0, i0, r2, i2, r4, i4, r6, i6, er0, ei0, er1, ei1, er2, ei2, er3, ei3)                \
     DFT4_FWD_(r1, i1, r3, i3, r5, i5, r7, i7, or0, oi0, or1, oi1, or2, oi2, or3, oi3)                \
     r0 = VADD(er0, or0); i0 = VADD(ei0, oi0);                                                         \
@@ -2421,7 +2425,7 @@ void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_d
   VCPLXMULCONJ(r7, i7, (w)[12], (w)[13]);                                                            \
   VSTORE_TRANSPOSE8((out), 2, r0, r1, r2, r3, r4, r5, r6, r7);                                       \
   VSTORE_TRANSPOSE8((out) + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7)
-#define BLOCK8_VARS_ Vec r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7
+#define BLOCK8_VARS_ Reg r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7
 /* r_s, i_s to out[2s], out[2s+1] */
 #define STORE8_(s) out[16*k + 2*s] = r##s; out[16*k + 2*s + 1] = i##s;
 #define LOAD8_(s) r##s = in[16*k + 2*s]; i##s = in[16*k + 2*s + 1];
@@ -2434,8 +2438,8 @@ void Fft<L>::cplx_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   assert(in != out);
   for (k=0; k < dk; ++k) {
     if constexpr (lanes == 4) {
-      Vec r0, i0, r1, i1, r2, i2, r3, i3;
-      Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+      Reg r0, i0, r1, i1, r2, i2, r3, i3;
+      Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
       r0 = in[8*k+0]; i0 = in[8*k+1];
       r1 = in[8*k+2]; i1 = in[8*k+3];
       r2 = in[8*k+4]; i2 = in[8*k+5];
@@ -2459,8 +2463,8 @@ void Fft<L>::cplx_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   assert(in != out);
   for (k=0; k < dk; ++k) {
     if constexpr (lanes == 4) {
-      Vec r0, i0, r1, i1, r2, i2, r3, i3;
-      Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+      Reg r0, i0, r1, i1, r2, i2, r3, i3;
+      Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
       r0 = in[8*k+0]; i0 = in[8*k+1];
       r1 = in[8*k+2]; i1 = in[8*k+3];
       r2 = in[8*k+4]; i2 = in[8*k+5];
@@ -2479,8 +2483,8 @@ void Fft<L>::cplx_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
 
 template <class L>
 void Fft<L>::real_finalize_4x4(const Vec *in0, const Vec *in1, const Vec *in, const Vec *e, Vec *out) {
-  Vec r0, i0, r1, i1, r2, i2, r3, i3;
-  Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  Reg r0, i0, r1, i1, r2, i2, r3, i3;
+  Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
   r0 = *in0; i0 = *in1;
   r1 = *in++; i1 = *in++; r2 = *in++; i2 = *in++; r3 = *in++; i3 = *in++;
   VTRANSPOSE4(r0,r1,r2,r3);
@@ -2574,7 +2578,7 @@ void Fft<L>::real_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
 
   Union cr, ci, *uout = (Union*)out;
-  Vec save = in[7], zero=VZERO();
+  Reg save = in[7], zero=VZERO();
   Scalar xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
   static const Scalar s = (Scalar)(M_SQRT1_2);
 
@@ -2585,7 +2589,7 @@ void Fft<L>::real_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_MEM);
 
   for (k=1; k < dk; ++k) {
-    Vec save_next = in[8*k+7];
+    Reg save_next = in[8*k+7];
     real_finalize_4x4(&save, &in[8*k+0], in + 8*k+1,
                       e + k*6, out + k*8);
     save = save_next;
@@ -2595,7 +2599,7 @@ void Fft<L>::real_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
 
 template <class L>
 void Fft<L>::real_preprocess_4x4(const Vec *in, const Vec *e, Vec *out, int first) {
-  Vec r0=in[0], i0=in[1], r1=in[2], i1=in[3], r2=in[4], i2=in[5], r3=in[6], i3=in[7];
+  Reg r0=in[0], i0=in[1], r1=in[2], i1=in[3], r2=in[4], i2=in[5], r3=in[6], i3=in[7];
   /*
     transformation for each column is:
 
@@ -2609,10 +2613,10 @@ void Fft<L>::real_preprocess_4x4(const Vec *in, const Vec *e, Vec *out, int firs
     [0   1  -1   0   1   0   0   1]   [i3]
   */
 
-  Vec sr0 = VADD(r0,r3), dr0 = VSUB(r0,r3);
-  Vec sr1 = VADD(r1,r2), dr1 = VSUB(r1,r2);
-  Vec si0 = VADD(i0,i3), di0 = VSUB(i0,i3);
-  Vec si1 = VADD(i1,i2), di1 = VSUB(i1,i2);
+  Reg sr0 = VADD(r0,r3), dr0 = VSUB(r0,r3);
+  Reg sr1 = VADD(r1,r2), dr1 = VSUB(r1,r2);
+  Reg si0 = VADD(i0,i3), di0 = VSUB(i0,i3);
+  Reg si1 = VADD(i1,i2), di1 = VSUB(i1,i2);
 
   r0 = VADD(sr0, sr1);
   r2 = VSUB(sr0, sr1);
@@ -2721,8 +2725,8 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
 */
 /* [a[j], b[j]] to pj, j = 0..3 */
 template <class L>
-void Fft<L>::store_pairs(Vec a, Vec b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3) {
-  Vec lo, hi;
+void Fft<L>::store_pairs(Reg a, Reg b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3) {
+  Reg lo, hi;
   VPAIRS(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
   VSTORE_PAIR_LO(p0, lo);
   VSTORE_PAIR_LO(p1, hi);
@@ -2733,7 +2737,7 @@ void Fft<L>::store_pairs(Vec a, Vec b, Scalar *p0, Scalar *p1, Scalar *p2, Scala
 /* the inverse: *a = [p0[0] p1[0] p2[0] p3[0]], *b = [p0[1] p1[1] p2[1] p3[1]] */
 template <class L>
 void Fft<L>::load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, const Scalar *p3, Vec *a, Vec *b) {
-  Vec t0 = VLOAD_PAIRS(p0, p2), t1 = VLOAD_PAIRS(p1, p3);
+  Reg t0 = VLOAD_PAIRS(p0, p2), t1 = VLOAD_PAIRS(p1, p3);
   VPAIRS(t0, t1, *a, *b);
 }
 
@@ -2754,8 +2758,8 @@ void Fft<L>::load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, co
    4k+q in x[2q], x[2q+1] */
 template <class L>
 void Fft<L>::cplx_finalize_block(const Vec *in, const Vec *e, int k, Vec *x) {
-  Vec r0, i0, r1, i1, r2, i2, r3, i3;
-  Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  Reg r0, i0, r1, i1, r2, i2, r3, i3;
+  Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
   r0 = in[8*k+0]; i0 = in[8*k+1];
   r1 = in[8*k+2]; i1 = in[8*k+3];
   r2 = in[8*k+4]; i2 = in[8*k+5];
@@ -2767,7 +2771,7 @@ void Fft<L>::cplx_finalize_block(const Vec *in, const Vec *e, int k, Vec *x) {
 template <class L>
 void Fft<L>::cplx_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const Vec *e, const int nb) {
   int k, s;
-  Vec x[2][8];
+  Reg x[2][8];
   /* element 4k+q goes to k + q*dk; one pointer per q, which gcc stores
      through in pairs (with out + 2*(q*dk + k) it doesn't) */
   Vec *out0 = out, *out1 = out + 2*dk, *out2 = out + 4*dk, *out3 = out + 6*dk;
@@ -2809,8 +2813,8 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const V
   int k, dk = Ncvec/lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
   if constexpr (lanes == 4) {
-    Vec r0, i0, r1, i1, r2, i2, r3, i3;
-    Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+    Reg r0, i0, r1, i1, r2, i2, r3, i3;
+    Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
     const Vec *in0 = in, *in1 = in + 2*dk, *in2 = in + 4*dk, *in3 = in + 6*dk;
     for (k=0; k < dk; ++k) {
       UNINTERLEAVE2_FROM(in0 + 2*k, r0, i0);
@@ -2854,8 +2858,8 @@ template <class L>
 void Fft<L>::real_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const Vec *e, Vec *o, const int nb) {
   Vec *fa = out, *fb = out + 4*dk;            /* forward streams */
   Vec *ra = out + 4*dk, *rb = out + 8*dk;     /* backward streams, filled from the end */
-  Vec q[8], ga0, ga1, gb0, gb1, ca, cb, ha, hb, fa0, fb0, a0, a1, b0, b1;
-  Vec x0, x1, y0, y1, h0, h1, n0, n1, j0, j1, m0, m1;
+  Reg q[8], ga0, ga1, gb0, gb1, ca, cb, ha, hb, fa0, fb0, a0, a1, b0, b1;
+  Reg x0, x1, y0, y1, h0, h1, n0, n1, j0, j1, m0, m1;
   int k;
   INTERLEAVE2(o[2], o[3], ga0, ga1); ca = VSWAPHL(ga0, ga1); ha = ga1; fa0 = ga0;
   INTERLEAVE2(o[6], o[7], gb0, gb1); cb = VSWAPHL(gb0, gb1); hb = gb1; fb0 = gb0;
@@ -2917,8 +2921,8 @@ void Fft<L>::real_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const V
 template <class L>
 void Fft<L>::real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, int lines) {
   int dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
-  Vec o[8];
-  Vec cr_v = in[0], ci_v = in[Ncvec*2-1], zero = VZERO();
+  Reg o[8];
+  Reg cr_v = in[0], ci_v = in[Ncvec*2-1], zero = VZERO();
   Scalar xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
   Union cr, ci;
   static const Scalar s = (Scalar)(M_SQRT1_2);
@@ -2963,8 +2967,8 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec
    x[2q], x[2q+1] */
 template <class L>
 void Fft<L>::split_cplx_last_block(int p, int M, const Vec *src, const Vec *e, int k, int *j, int *m, Vec *x) {
-  Vec r[4], i[4];
-  Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  Reg r[4], i[4];
+  Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
   int q;
   for (q=0; q < 4; ++q) {
     const Vec *s = src + 2*((size_t)*j*M + *m);
@@ -2985,7 +2989,7 @@ template <class L>
 void Fft<L>::split_cplx_last_loop(int p, int M, const Vec *src, Vec *out, const Vec *e, int reorder, const int nb) {
   int k, q, s, dk = p*M/lanes;
   int j = 0, m = 0; /* block and index of element 4k + q */
-  Vec x[2][8];
+  Reg x[2][8];
   /* one pointer per q, as in cplx_finalize_reorder_loop */
   Vec *out0 = out, *out1 = out + 2*dk, *out2 = out + 4*dk, *out3 = out + 6*dk;
   for (k=0; k < dk; k += nb) {
@@ -3026,8 +3030,8 @@ void Fft<L>::split_cplx_last(int p, int M, const Vec *src, Vec *out, const Vec *
 /* block k of the forward split_cplx_last_composed, as split_cplx_last_block */
 template <class L>
 void Fft<L>::split_cplx_last_cblock(const Vec *src, const Vec *e, int k, split_pos *pos, Vec *x) {
-  Vec r[4], i[4];
-  Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  Reg r[4], i[4];
+  Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
   int q;
   for (q=0; q < 4; ++q) {
     const Vec *s = src + 2*pos->off;
@@ -3042,7 +3046,7 @@ template <class L>
 void Fft<L>::split_cplx_last_cloop(int Ncvec, const Vec *src, Vec *out, const Vec *e, split_pos *pos, int reorder,
                                    const int nb) {
   int k, q, s, dk = Ncvec/lanes;
-  Vec x[2][8];
+  Reg x[2][8];
   Vec *out0 = out, *out1 = out + 2*dk, *out2 = out + 4*dk, *out3 = out + 6*dk;
   for (k=0; k < dk; k += nb) {
     for (s = 0; s < nb; ++s) split_cplx_last_cblock(src, e, k + s, pos, x[s]);
@@ -3084,8 +3088,8 @@ void Fft<L>::split_cplx_last_composed(int Ncvec, const int *ifac, int levels, co
 /* one vector pair of unreversed_copy(dk, in, ...): the pair it writes j-th */
 template <class L>
 void Fft<L>::unreversed_pair(int j, int dk, const Vec *in, Vec *o0, Vec *o1) {
-  Vec a = in[2*j], b = in[2*j+1], c = in[j == dk-1 ? 0 : 2*j+2];
-  Vec h0 = VSWAPHL(b, c), g1 = VSWAPHL(a, b);
+  Reg a = in[2*j], b = in[2*j+1], c = in[j == dk-1 ? 0 : 2*j+2];
+  Reg h0 = VSWAPHL(b, c), g1 = VSWAPHL(a, b);
   UNINTERLEAVE2(h0, g1, *o0, *o1);
 }
 #endif
@@ -3119,7 +3123,7 @@ template <class L>
 void Fft<L>::real_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   int k, q, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
   Union Xr, Xi, *uout = (Union*)out;
-  Vec blk[8];
+  Reg blk[8];
   Scalar cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
   static const Scalar s = (Scalar)M_SQRT2;
   assert(in != out);
@@ -3298,6 +3302,14 @@ void Fft<L>::transform_body_1(const Setup *setup, const Scalar *input, Scalar *o
   int ib;
   buff[0] = output; buff[1] = scratch;
 
+  /* length 1: no pass writes the output. Marked unlikely, or GCC compiles
+     this function a second time into transform_on_stack */
+  if (__builtin_expect(setup->ifac[1] == 0, 0)) {
+    Scalar re = input[0], im = input[1];
+    output[0] = re; output[1] = im;
+    return;
+  }
+
   if (setup->transform == PFFFT_COMPLEX) ordered = 0; /* it is always ordered. */
   ib = (nf_odd ^ ordered ? 1 : 0);
 
@@ -3408,7 +3420,7 @@ void Fft<L>::transform_body_n(const Setup *setup, const Scalar *finput, Scalar *
     /* extra copy required -- this situation should only happen when finput == foutput */
     assert(finput==foutput);
     for (k=0; k < Ncvec; ++k) {
-      Vec a = buff[ib][2*k], b = buff[ib][2*k+1];
+      Reg a = buff[ib][2*k], b = buff[ib][2*k+1];
       voutput[2*k] = a; voutput[2*k+1] = b;
     }
     ib = !ib;
@@ -3419,6 +3431,30 @@ void Fft<L>::transform_body_n(const Setup *setup, const Scalar *finput, Scalar *
 template <class L>
 void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
                             pffft_direction_t direction, int ordered) {
+  /* Some passes compute pointers that lie outside the three arrays (input,
+     output and work array):
+     - Prefetches point a little before the start or past the end.
+     - Real4, Real5, real_preprocess and real_reorder_preprocess count from
+       an address before the start.
+     - SPLIT_REAL_WALK steps past the end after its last block.
+     The passes never read or write through these pointers, but C++ does not
+     even allow computing them. A compiler that can see the arrays may assume
+     that no such pointer exists, and generate wrong code.
+
+     The empty asm statements below prevent that. The compiler has to assume
+     that they change the three pointers, so it no longer knows which arrays
+     the pointers belong to.
+
+     Pointers that always stay inside the arrays would need no asm, but they
+     made the loops of some passes longer.
+
+     The asm does not help in one case: on a 32-bit target, if the array lies
+     near address 0, the start address in Real5 can wrap around below 0.
+
+     Why two statements: a single one made a loop longer with Clang, and
+     three added instructions with GCC. */
+  __asm__("" : "+r" (finput), "+r" (scratch));
+  __asm__("" : "+r" (foutput));
   if constexpr (lanes == 1) transform_body_1(setup, finput, foutput, scratch, direction, ordered);
   else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
 }
@@ -3435,7 +3471,7 @@ void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *fo
 template <class L>
 void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *finput, Scalar *foutput,
                                 pffft_direction_t direction, int ordered) {
-  VLA_ARRAY_ON_STACK(Vec, scratch, setup->Ncvec*2);
+  PF_STACK_ARRAY(Vec, scratch, setup->Ncvec*2, max_length/lanes*2, Ops::stack_align);
   if constexpr (lanes == 1) FUNC_TRANSFORM_INTERNAL(setup, finput, foutput, scratch, direction, ordered);
   else transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
@@ -3491,7 +3527,7 @@ void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar 
     Vec *vab = (Vec*)ab;
 
     Scalar ar0, ai0, br0, bi0, abr0, abi0;
-    Vec vscal = LD_PS1(scaling);
+    Reg vscal = LD_PS1(scaling);
     int i;
 
     assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
@@ -3503,7 +3539,7 @@ void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar 
     abi0 = ((Union*)vab)[1].f[0];
 
     for (i=0; i < Ncvec; i += 2) {
-      Vec ar, ai, br, bi;
+      Reg ar, ai, br, bi;
       ZCONV_STEP(2*i, ar, ai, br, bi, ZCONV_ACCUMULATE);
     }
     if (s->transform == PFFFT_REAL) {
@@ -3534,7 +3570,7 @@ void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, S
       ab[k+1] = ai*scaling;
     }
   } else {
-    Vec vscal = LD_PS1(scaling);
+    Reg vscal = LD_PS1(scaling);
     const Vec *va = (const Vec*)a;
     const Vec *vb = (const Vec*)b;
     Vec *vab = (Vec*)ab;
@@ -3549,7 +3585,7 @@ void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, S
     sbi = ((Union*)vb)[1].f[0];
 
     for (k=0; k < NcvecMulTwo; k += 4) {
-      Vec var, vai, vbr, vbi;
+      Reg var, vai, vbr, vbi;
       ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_SCALE);
     }
 
@@ -3596,7 +3632,7 @@ void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar 
     sbi = ((Union*)vb)[1].f[0];
 
     for (k=0; k < NcvecMulTwo; k += 4) {
-      Vec var, vai, vbr, vbi;
+      Reg var, vai, vbr, vbi;
       ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_PLAIN);
     }
 
@@ -3636,7 +3672,7 @@ int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar sc
     const Vec *vin = (const Vec*)in;
     Vec *vout = (Vec*)out;
     Scalar nscaling;
-    Vec vs;
+    Reg vs;
     nv = s->Ncvec * 2;
     nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
     vs = LD_PS1(nscaling);
@@ -3660,7 +3696,7 @@ int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar sc
       /* latch the scaled Nyquist coefficient before zeroing: with
          in == out the vector store below would destroy vin[1].f[0] */
       const Scalar nyquist = ((const Union*)vin)[1].f[0] * nscaling;
-      const Vec vz = VZERO();
+      const Reg vz = VZERO();
       vout[1] = vz;
       ((Union*)vout)[1].f[0] = nyquist;
       for (j = 2; j < nv; j += 2) {
@@ -3713,7 +3749,7 @@ int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Sca
       ((Union*)vab)[1].f[3] = xv1.f[3] * hv0.f[3];
     }
     for (j = 1; j < np; ++j) {
-      Vec hr = vh[2*j];
+      Reg hr = vh[2*j];
       vab[2*j] = VMUL(vx[2*j], hr);
       vab[2*j+1] = VMUL(vx[2*j+1], hr);
     }
@@ -3730,9 +3766,8 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
 }
 
 /* the caller's work array must be aligned as Ops::aligned() asks; the one on the
-   stack (transform_on_stack) is aligned as stack arrays of vectors are
-   (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
-   build of double precision is less */
+   stack (transform_on_stack) is aligned to Ops::stack_align, which is less in
+   some backends (SSE2 and four scalars for double, RISC-V, ...) */
 extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))

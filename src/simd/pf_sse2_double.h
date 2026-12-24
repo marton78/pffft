@@ -53,11 +53,13 @@ struct Sse2F64x4
   {
     __m128d lo, hi;
   };
+  using Reg = Vec;
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   /* The vectors by value: by reference, with their halves loaded one by one,
      Clang's loops of the real radix 3 and 5 are up to 40% longer. */

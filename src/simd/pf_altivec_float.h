@@ -46,12 +46,14 @@ struct AltivecF32x4
 
   using Scalar = float;
   using Vec    = __vector float;
+  using Reg    = Vec;
   using Perm   = __vector unsigned char; /* the control of vec_perm */
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return (Vec) vec_splat_u8(0); }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return vec_add(a, b); }

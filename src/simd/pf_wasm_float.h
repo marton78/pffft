@@ -46,12 +46,19 @@ struct WasmF32x4
   static constexpr bool requires_align = false;
 
   using Scalar = float;
-  using Vec    = v128_t;
+  using Reg    = v128_t;
+  /* The alignment of Vec is the alignment that aligned() asks for: 4 bytes.
+     The loads and stores of WebAssembly take any address, so the transforms
+     accept every buffer of floats. The alignment of v128_t is 16 bytes. A
+     compiler may rely on the alignment of a type, so a pointer to v128_t must
+     not point into such a buffer. */
+  using Vec __attribute__((aligned(4))) = v128_t;
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Reg);
 
   static ALWAYS_INLINE(Vec) zero() { return wasm_f32x4_splat(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return wasm_f32x4_splat(s); }

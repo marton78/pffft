@@ -62,11 +62,13 @@ struct SseF32x4
 
   using Scalar = float;
   using Vec    = __m128;
+  using Reg    = Vec;
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int stack_align = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return _mm_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm_set1_ps(s); }
