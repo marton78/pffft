@@ -59,8 +59,8 @@ elseif (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(_link_platform other)
 endif()
 
-# optimised, without link-time optimisation and without the address
-# sanitizer (which adds COMDATs and runtime references of its own)
+# without link-time optimisation and without the address sanitizer (which
+# adds COMDATs and runtime references of its own)
 get_target_property(_link_ipo PFFFT INTERPROCEDURAL_OPTIMIZATION)
 set(_link_lto FALSE)
 if (CMAKE_INTERPROCEDURAL_OPTIMIZATION OR _link_ipo
@@ -80,16 +80,6 @@ set(_link_asan FALSE)
 if (PFFFT_USE_DEBUG_ASAN OR "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}" MATCHES "sanitize=")
   set(_link_asan TRUE)
 endif()
-set(_link_optimised TRUE)
-if ("${CMAKE_BUILD_TYPE}" MATCHES "^(Debug|)$" AND NOT CMAKE_CONFIGURATION_TYPES)
-  set(_link_optimised FALSE)
-endif()
-# multi-config: ctest -C picks the configuration, and add_test() limits a
-# test to the optimised ones (a test property cannot)
-set(_link_configs "")
-if (CMAKE_CONFIGURATION_TYPES)
-  set(_link_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
-endif()
 
 set(_comdat_tool "${_link_nm}")
 if (_link_format STREQUAL "COFF")
@@ -104,8 +94,9 @@ function(pffft_link_fixture name)
   set_target_properties(${name} PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF UNITY_BUILD OFF)
 endfunction()
 
-# --- variant objects: no weak, COMDAT or duplicate definition
-if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link_asan AND _link_optimised)
+# --- variant objects: no weak, COMDAT or duplicate definition; also in a
+# debug build, which keeps out of line every inline function it calls
+if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link_asan)
   set(_members "")
   foreach (_p f32 f64)
     string(TOUPPER "${_p}" _P)
@@ -118,7 +109,7 @@ if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link
   endforeach()
   string(REPLACE ";" "|" _ids "${PFFFT_DISPATCH_IDS}")
   string(REPLACE ";" "," _members "${_members}")
-  add_test(NAME check_variant_comdat_pffft ${_link_configs}
+  add_test(NAME check_variant_comdat_pffft
     COMMAND ${CMAKE_COMMAND} "-DTOOL=${_comdat_tool}" -DFORMAT=${_link_format} "-DLIB=$<TARGET_FILE:PFFFT>"
             "-DMEMBERS=${_members}" "-DPREFIX=pffftd?_(${_ids})_" -P "${_comdat_script}")
   set_tests_properties(check_variant_comdat_pffft PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")

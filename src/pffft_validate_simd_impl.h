@@ -125,7 +125,11 @@ extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
 
 static void pffft_assert1( Scalar result, Scalar ref, const char * vartxt, const char * functxt, int * numErrs, const char * f, int lineNo )
 {
-  if ( !( fabs( result - ref ) < 0.01F ) )
+  /* The cast selects the C library's fabs(double). fabs(float) is an inline
+     function of the C++ library: a build without optimisation compiles it into
+     every SIMD variant, and the linker keeps one copy for all of them. The
+     baseline could then run instructions that its CPU does not have. */
+  if ( !( fabs( (double)( result - ref ) ) < 0.01F ) )
   {
     fprintf(stderr, "%s: assert for %s at %s(%d)\n  expected %f  value %f\n", functxt, vartxt, f, lineNo, ref, result);
     ++(*numErrs);

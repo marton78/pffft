@@ -464,16 +464,14 @@ if (TARGET PFDSP)
   # the objects of pfdsp's variant (x86-64-v3, NEON) in a build that
   # dispatches at run time:
   # no weak or COMDAT definition (check_variant_comdat.cmake), in the
-  # static library; optimised builds only (unoptimised code may keep inline
-  # functions out of line, which is expected there), not with link-time
-  # optimisation (the objects hold no machine code then), and not with the
-  # address sanitizer (it adds COMDATs of its own)
+  # static library; not with link-time optimisation (the objects hold no
+  # machine code then), and not with the address sanitizer (it adds COMDATs
+  # of its own)
   get_target_property(_pfdsp_ipo PFDSP INTERPROCEDURAL_OPTIMIZATION)
   if (PFDSP_DISPATCH_SOURCES AND NOT BUILD_SHARED_LIBS
       AND NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION AND NOT _pfdsp_ipo
       AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}" MATCHES "-flto|/GL"
-      AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "sanitize=address"
-      AND NOT ("${CMAKE_BUILD_TYPE}" MATCHES "^(Debug|)$" AND NOT CMAKE_CONFIGURATION_TYPES))
+      AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "sanitize=address")
     if (WIN32 OR CYGWIN)
       # COFF: objdump -t; MSVC and clang-cl: the LLVM one, as check_avx_moves
       set(_pfdsp_format COFF)
@@ -491,14 +489,8 @@ if (TARGET PFDSP)
       set(_pfdsp_format ELF)
       set(_pfdsp_tool "${CMAKE_NM}")
     endif()
-    # multi-config: ctest -C picks the configuration, and add_test() limits
-    # the test to the optimised ones (a test property cannot)
-    set(_pfdsp_configs "")
-    if (CMAKE_CONFIGURATION_TYPES)
-      set(_pfdsp_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
-    endif()
     string(REPLACE ";" "," _pfdsp_members "${PFDSP_DISPATCH_MEMBERS}")
-    add_test(NAME check_pfdsp_variant_comdat ${_pfdsp_configs}
+    add_test(NAME check_pfdsp_variant_comdat
       COMMAND ${CMAKE_COMMAND} "-DTOOL=${_pfdsp_tool}" -DFORMAT=${_pfdsp_format} "-DLIB=$<TARGET_FILE:PFDSP>"
               "-DMEMBERS=${_pfdsp_members}" "-DPREFIX=${PFDSP_DISPATCH_PREFIX}"
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_variant_comdat.cmake"
