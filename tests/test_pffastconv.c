@@ -359,18 +359,24 @@ int slow_conv_B(void * setup, const float * input, int len, float *output, const
 
     if (p->flags & PFFASTCONV_CPLX_INP_OUT)
     {
+      const int M = Nr & (~3);  /* an odd filter length leaves one coefficient */
       for ( i = 0; i <= lenNr; i += 2 )
       {
+        float tailSumRe = 0.0F, tailSumIm = 0.0F;
         sum[0] = sum[1] = sum[2] = sum[3] = 0.0F;
-        for (j = 0; j < Nr; j += 4 )
+        for (j = 0; j < M; j += 4 )
         {
           sum[0] += X[i+j]   * Hrev[j];
           sum[1] += X[i+j+1] * Hrev[j+1];
           sum[2] += X[i+j+2] * Hrev[j+2];
           sum[3] += X[i+j+3] * Hrev[j+3];
         }
-        Y[i  ] = sum[0] + sum[2];
-        Y[i+1] = sum[1] + sum[3];
+        for ( ; j < Nr; j += 2 ) {
+          tailSumRe += X[i+j  ] * Hrev[j  ];
+          tailSumIm += X[i+j+1] * Hrev[j+1];
+        }
+        Y[i  ] = ( sum[0] + sum[2] ) + tailSumRe;
+        Y[i+1] = ( sum[1] + sum[3] ) + tailSumIm;
       }
       return i/2;
     }
@@ -453,6 +459,9 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   float *X, *H;
   float *Y[NUMY];
   int64_t outN[NUMY];
+  int64_t cmpN[NUMY];     /* so many outputs of Y[] were written and are compared */
+  int64_t wrongN[NUMY];   /* what a call returned instead of the right number .. */
+  int isWrongN[NUMY];     /* .. if this is set */
   /* 256 KFloats or 16 MFloats data */
 #if 1
   const int len = testOutLen ? (1 << 18) : (1 << 24);
@@ -497,7 +506,8 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
     else
       Y[i] = Y[1];
 
-    Y[i][0] = 123.F;  /* test for pffft_zconvolve_scale() */
+    outN[i] = cmpN[i] = 0;
+    wrongN[i] = isWrongN[i] = 0;
     aSpeedFactor[i] = -1.0;
     aDuration[i] = -1.0;
     procSmpPerSec[i] = -1.0;
@@ -587,6 +597,10 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
 
       hadFastAlgo = hadFastAlgo | aFastAlgo[yi];
 
+      /* an output that is not written stays invalid */
+      for ( i = 0; i < len; ++i )
+        Y[yi][i] = INVALID_FLOAT_VAL;
+
       aSetupCfg[yi] = aSetup[yi]( H, FILTERLEN, &aBlkLen[yi], convFlags );
 
       /* get effective apply function ptr */
@@ -601,11 +615,19 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
           outN[yi] = aConv[yi]( aSetupCfg[yi], X, lenC, Y[yi], Y[0], 1 /* applyFlush */ );
           t1 = uclock_sec();
           td = t1 - t0;
+          cmpN[yi] = outN[yi];
+          if ( outN[yi] != lenC - FILTERLEN + 1 )
+          {
+            wrongN[yi] = outN[yi];
+            isWrongN[yi] = 1;
+          }
         }
         else
         {
           //const int blkLen = 4096;  /* required for 'fast_conv_4K' */
           const int blkLen = aBlkLen[yi];
+          /* the slow algorithms give no output, if the filter is longer than their block */
+          const int expN = ( blkLen >= FILTERLEN ) ? ( blkLen - FILTERLEN + 1 ) : 0;
           int64_t offC = 0, offS, Nout;
           int k;
           iter = 0;
@@ -620,14 +642,21 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
             {
               offS = cplxFactor * offC;
               Nout = aConv[yi]( aSetupCfg[yi], X +offS, blkLen, Y[yi] +offS, Y[0], 0 /* applyFlush */ );
-              offC += Nout;
               ++iter;
-              if ( !Nout )
+              if ( Nout != expN )
+              {
+                wrongN[yi] = Nout;
+                isWrongN[yi] = 1;
+              }
+              if ( Nout <= 0 )
                 break;
+              offC += Nout;
             }
             //if ( !Nout )
             //  break;
             t1 = uclock_sec();
+            if ( cmpN[yi] < offC )
+              cmpN[yi] = offC;
             if ( prev_iter == iter )    // restart from begin of input?
             {
                 offC = 0;
@@ -646,11 +675,12 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
       }
       else
       {
-        outN[yi] = 0;
+        printf("no setup for '%s' (FILTERLEN %d, flags %d)\n", convText[yi], FILTERLEN, convFlags);
+        retErr = 1;
       }
       if ( yi == 0 ) {
         const float * Yvals = Y[0];
-        const int64_t refOutLen = cplxFactor * outN[0];
+        const int64_t refOutLen = cplxFactor * cmpN[0];
         tdref = td;
         if (printDbg) {
           printf("convolution '%s' took: %f ms\n", convText[yi], td*1000.0);
@@ -688,7 +718,6 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
     int iMaxSpeedSlowAlgo = -1;
     int iFirstFastAlgo = -1;
     int iMaxSpeedFastAlgo = -1;
-    int iPrintedRefOutLen = 0;
     {
       for ( yc = 1; yc < NUMY; ++yc )
       {
@@ -773,11 +802,11 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
     }
 
 
-    for ( yc = 1; yc < NUMY; ++yc )
+    for ( yc = 0; yc < NUMY; ++yc )
     {
       const float * Yref;
       const float * Ycurr;
-      int outMin;
+      int outMin, posNotFinite;
 
       if (!aRunAlgo[yc])
         continue;
@@ -785,31 +814,29 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
       if (printDbg)
         printf("\n");
 
-      if ( outN[yc] == 0 )
+      if ( isWrongN[yc] )
       {
-        if (!printAsCSV)
-          printf("output size 0: '%s' not implemented\n", convText[yc]);
-      }
-      else if ( outN[0] != outN[yc] /* && aFastAlgo[yc] */ && testOutLen )
-      {
-        if (!iPrintedRefOutLen)
-        {
-          printf("reference output size = %ld, delta to (cplx) input length = %ld smp\n", (long)outN[0], (long)((len / cplxFactor) - outN[0]));
-          iPrintedRefOutLen = 1;
-        }
-        printf("output size doesn't match!: ref (FILTERLEN %d) returned %ld smp, '%s' returned %ld smp : delta = %ld smp\n",
-          FILTERLEN, (long)outN[0], convText[yc], (long)outN[yc], (long)(outN[yc] - outN[0]) );
+        printf("output size doesn't match!: '%s' (FILTERLEN %d, flags %d) returned %ld smp for one call\n",
+          convText[yc], FILTERLEN, convFlags, (long)wrongN[yc] );
         retErr = 1;
       }
 
       posMaxErr = 0;
+      posNotFinite = -1;
       maxErr = -1.0;
       Yref = Y[0];
       Ycurr = Y[yc];
-      outMin = ( outN[yc] < outN[0] ) ? outN[yc] : outN[0];
+      outMin = cplxFactor * (int)( ( cmpN[yc] < cmpN[0] ) ? cmpN[yc] : cmpN[0] );
       numErrOverLimit = 0;
       for ( i = 0; i < outMin; ++i )
       {
+        /* all comparisons with NaN are false: look for it first */
+        if ( !isfinite(Ycurr[i]) )
+        {
+          posNotFinite = i;
+          break;
+        }
+
         if ( numErrOverLimit < 6 && fabs(Ycurr[i] - Yref[i]) >= yErrLimit && printErrValues )
         {
           printf("algo '%s': at %d: ***ERROR*** = %f, errLimit = %f, ref = %f, actual = %f\n",
@@ -822,6 +849,13 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
           maxErr = fabsf(Ycurr[i] - Yref[i]);
           posMaxErr = i;
         }
+      }
+
+      if ( posNotFinite >= 0 )
+      {
+        printf("algo '%s' (FILTERLEN %d, flags %d): value %d of the output is %g\n",
+          convText[yc], FILTERLEN, convFlags, posNotFinite, Ycurr[posNotFinite] );
+        retErr = 1;
       }
 
       if ( printDbg || (iMaxSpeedSlowAlgo == i) || (iMaxSpeedFastAlgo == i) )
@@ -913,7 +947,7 @@ int main(int argc, char **argv)
       printf("==========\n");
       flagsA = (k == 0) ? 0 : PFFASTCONV_CPLX_INP_OUT;
       flagsB = flagsA | ( testSymetric ? PFFASTCONV_SYMMETRIC : 0 );
-      flagsC = flagsB | PFFASTCONV_CPLX_SINGLE_FFT;
+      flagsC = flagsB | ( k == 2 ? PFFASTCONV_CPLX_SINGLE_FFT : 0 );
       testOutLen = 1;
       printDbg = 0;
       printSpeed = 0;
@@ -921,7 +955,7 @@ int main(int argc, char **argv)
       {
         if ( (M % 16) != 0 && testSymetric )
           continue;
-        result |= test(M, flagsB, testOutLen, printDbg, printSpeed, abortFirstFastAlgo, printErrValues, 0, &isFirstFilterLen);
+        result |= test(M, flagsC, testOutLen, printDbg, printSpeed, abortFirstFastAlgo, printErrValues, 0, &isFirstFilterLen);
       }
     }
   }
