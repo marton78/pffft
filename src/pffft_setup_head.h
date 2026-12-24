@@ -25,7 +25,7 @@ typedef struct pffft_setup_head
 #ifdef PFFFT_DISPATCH
   const void* variant; /* the table of its variant (pffft_dispatch.h) */
 #endif
-  int lanes; /* the SIMD_SZ of the copy that made it: 8 for a setup of the
+  int lanes; /* the lanes of the copy that made it: 8 for a setup of the
                 eight-lane copy, 4 for one of the four-lane copy that hands
                 it setups */
   int N;     /* its length, alike in both copies; in the head, so that the

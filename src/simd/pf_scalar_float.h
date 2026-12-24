@@ -35,8 +35,10 @@
 #define PF_SCAL_FLT_H
 
 /* the scalar backends (4xScalar and Scalar) in float precision */
-#define PF_SCALAR_ZERO 0.f
-#define PF_SCALAR_SQRT sqrtf
+#define PF_SCALAR_ZERO  0.f
+#define PF_SCALAR_SQRT  sqrtf
+#define PF_SCALAR_OPS   ScalarF32x4
+#define PF_SCALAR_OPS_1 ScalarF32x1
 #include "pf_scalar_impl.h"
 
 #endif /* PF_SCAL_FLT_H */

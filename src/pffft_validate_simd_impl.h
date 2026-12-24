@@ -56,12 +56,38 @@
 
 #if ( SIMD_SZ == 4 )
 
+/* The operations with several outputs, on unions. They write vectors of their
+   own first: a member of a packed union (some backends' Union) does not
+   bind to a reference. */
+static void interleave2_u(SimdLayout::Union a, SimdLayout::Union b, SimdLayout::Union *lo, SimdLayout::Union *hi)
+{
+  using Ops = SimdLayout::Ops;
+  SimdLayout::Vec l, h;
+  INTERLEAVE2(a.v, b.v, l, h);
+  lo->v = l; hi->v = h;
+}
+static void uninterleave2_u(SimdLayout::Union a, SimdLayout::Union b, SimdLayout::Union *even, SimdLayout::Union *odd)
+{
+  using Ops = SimdLayout::Ops;
+  SimdLayout::Vec e, o;
+  UNINTERLEAVE2(a.v, b.v, e, o);
+  even->v = e; odd->v = o;
+}
+static void transpose4_u(SimdLayout::Union *a, SimdLayout::Union *b, SimdLayout::Union *c, SimdLayout::Union *d)
+{
+  using Ops = SimdLayout::Ops;
+  SimdLayout::Vec r0 = a->v, r1 = b->v, r2 = c->v, r3 = d->v;
+  VTRANSPOSE4(r0, r1, r2, r3);
+  a->v = r0; b->v = r1; c->v = r2; d->v = r3;
+}
+
 #define assertv4(v,f0,f1,f2,f3) assert(v.f[0] == (f0) && v.f[1] == (f1) && v.f[2] == (f2) && v.f[3] == (f3))
 
 /* detect bugs with the vector support macros */
 extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
+  using Ops = SimdLayout::Ops;
   Scalar f[16] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 };
-  v4sf_union a0, a1, a2, a3, t, u;
+  SimdLayout::Union a0, a1, a2, a3, t, u;
   memcpy(a0.f, f, 4*sizeof(Scalar));
   memcpy(a1.f, f+4, 4*sizeof(Scalar));
   memcpy(a2.f, f+8, 4*sizeof(Scalar));
@@ -76,10 +102,10 @@ extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
   t.v = VMADD(a1.v, a2.v,a0.v);
   printf("VMADD(4:7,8:11,0:3)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]); assertv4(t, 32, 46, 62, 80);
 
-  INTERLEAVE2(a1.v,a2.v,t.v,u.v);
+  interleave2_u(a1, a2, &t, &u);
   printf("INTERLEAVE2(4:7,8:11)=[%2g %2g %2g %2g] [%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3], u.f[0], u.f[1], u.f[2], u.f[3]);
   assertv4(t, 4, 8, 5, 9); assertv4(u, 6, 10, 7, 11);
-  UNINTERLEAVE2(a1.v,a2.v,t.v,u.v);
+  uninterleave2_u(a1, a2, &t, &u);
   printf("UNINTERLEAVE2(4:7,8:11)=[%2g %2g %2g %2g] [%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3], u.f[0], u.f[1], u.f[2], u.f[3]);
   assertv4(t, 4, 6, 8, 10); assertv4(u, 5, 7, 9, 11);
 
@@ -89,7 +115,7 @@ extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
   t.v = VSWAPHL(a1.v, a2.v);
   printf("VSWAPHL(4:7,8:11)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]);
   assertv4(t, 8, 9, 6, 7);
-  VTRANSPOSE4(a0.v, a1.v, a2.v, a3.v);
+  transpose4_u(&a0, &a1, &a2, &a3);
   printf("VTRANSPOSE4(0:3,4:7,8:11,12:15)=[%2g %2g %2g %2g] [%2g %2g %2g %2g] [%2g %2g %2g %2g] [%2g %2g %2g %2g]\n",
          a0.f[0], a0.f[1], a0.f[2], a0.f[3], a1.f[0], a1.f[1], a1.f[2], a1.f[3],
          a2.f[0], a2.f[1], a2.f[2], a2.f[3], a3.f[0], a3.f[1], a3.f[2], a3.f[3]);
@@ -120,10 +146,11 @@ static void pffft_assert4(  vsfscalar v0, vsfscalar v1, vsfscalar v2, vsfscalar 
 
 extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
 {
+  using Ops = SimdLayout::Ops;
   int numErrs = 0;
 
   {
-    v4sf_union C;
+    SimdLayout::Union C;
     int k;
     for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
 
@@ -140,7 +167,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union C;
+    SimdLayout::Union C;
     Scalar a = 42.0F;
     int k;
     for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
@@ -160,7 +187,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union C;
+    SimdLayout::Union C;
     Scalar a[16];
     int numAligned = 0, numUnaligned = 0;
     int k;
@@ -207,7 +234,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, B, C;
+    SimdLayout::Union A, B, C;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
     for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
@@ -231,7 +258,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, B, C;
+    SimdLayout::Union A, B, C;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 20 + 2*k+1;
     for ( k = 0; k < 4; ++k )  B.f[k] = 10 + k+1;
@@ -255,7 +282,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, B, C;
+    SimdLayout::Union A, B, C;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
     for ( k = 0; k < 4; ++k )  B.f[k] = k+1;
@@ -279,7 +306,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, B, C, D;
+    SimdLayout::Union A, B, C, D;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
     for ( k = 0; k < 4; ++k )  B.f[k] = k+1;
@@ -306,7 +333,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, B, C, D;
+    SimdLayout::Union A, B, C, D;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
     for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
@@ -319,7 +346,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
       fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
       fprintf(DbgOut, "}\n" );
     }
-    INTERLEAVE2(A.v, B.v, C.v, D.v);
+    interleave2_u(A, B, &C, &D);
     if (DbgOut) {
       fprintf(DbgOut, "INTERLEAVE2(A,B, => C,D) => {\n" );
       fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
@@ -333,7 +360,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, B, C, D;
+    SimdLayout::Union A, B, C, D;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
     for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
@@ -346,7 +373,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
       fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
       fprintf(DbgOut, "}\n" );
     }
-    UNINTERLEAVE2(A.v, B.v, C.v, D.v);
+    uninterleave2_u(A, B, &C, &D);
     if (DbgOut) {
       fprintf(DbgOut, "UNINTERLEAVE2(A,B, => C,D) => {\n" );
       fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
@@ -360,7 +387,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, B, C, D;
+    SimdLayout::Union A, B, C, D;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
     for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
@@ -375,7 +402,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
       fprintf(DbgOut, "  Inp D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3] );
       fprintf(DbgOut, "}\n" );
     }
-    VTRANSPOSE4(A.v, B.v, C.v, D.v);
+    transpose4_u(&A, &B, &C, &D);
     if (DbgOut) {
       fprintf(DbgOut, "VTRANSPOSE4(A,B,C,D) => {\n" );
       fprintf(DbgOut, "  Out A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
@@ -391,7 +418,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, B, C;
+    SimdLayout::Union A, B, C;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
     for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
@@ -415,7 +442,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, C;
+    SimdLayout::Union A, C;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
     for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
@@ -436,7 +463,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   {
-    v4sf_union A, C;
+    SimdLayout::Union A, C;
     int k;
     for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
 
@@ -455,6 +482,11 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
     PFFFT_ASSERT4( C, 13.0F, 14.0F, 11.0F, 12.0F, "VREV_C(): Out A" );
   }
 
+  numErrs += OpsTest<SimdLayout>().errors();
+#ifdef PF_TWIN
+  numErrs += PF_TWIN(validate_simd_ops)();
+#endif
+
   return numErrs;
 }
 
@@ -464,7 +496,7 @@ extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A()
 {
 }
 
-extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
+extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE *)
 {
   return -1;
 }

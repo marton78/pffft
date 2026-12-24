@@ -1,0 +1,191 @@
+/* Internal: the operations of the SIMD backend (VMSUB, YADD, ...) that the
+   self-test in pffft_validate_simd_impl.h does not cover otherwise, on numbered
+   lanes: with four lanes the rest of them, with eight all; the wide ones and
+   the pairs where the backend has them, but not the prefetch, which has no
+   result.
+
+   The expected lanes are strings, and there are no constants of type Scalar:
+   the compiler puts those of a file together, and the ones here would move
+   those of the transforms. */
+
+namespace {
+
+template <class L> struct OpsTest
+{
+  using Ops    = typename L::Ops;
+  using Vec    = typename L::Vec;
+  using Union  = typename L::Union;
+  using Scalar = typename L::Scalar;
+
+  /* the number of lanes that are wrong; a line on stderr for each */
+  int errors()
+  {
+    /* volatile, so that the operations run: the compiler would compute the
+       results of constants itself */
+    const volatile Scalar one = 1;
+    x[0]                      = one;
+    for (int k = 1; k < 8 * L::lanes; ++k) x[k] = x[k - 1] + one;
+    /* No backend takes a buffer at an odd address, and those that need more
+       than an aligned scalar, and only those, none that is a scalar further. */
+    if (!VALIGNED(x) || VALIGNED((const char*) x + 1) || VALIGNED(x + 1) == Ops::requires_align) {
+      fprintf(stderr, "VALIGNED is wrong\n");
+      ++numErrs;
+    }
+    if constexpr (L::lanes == 4) four_lanes();
+    else eight_lanes();
+#ifdef VPAIRS
+    pairs();
+#endif
+    if constexpr (L::wide) wide();
+    return numErrs;
+  }
+
+  /* lane k of op's result; some backends' division and square root are not
+     exact */
+  NEVER_INLINE(void) expect(const char* op, int k, Scalar got, int want)
+  {
+    const Scalar d = got - (Scalar) want;
+    if (!(d * d < x[0] / x[31])) {
+      fprintf(stderr, "%s: lane %d is %f, expected %d\n", op, k, got, want);
+      ++numErrs;
+    }
+  }
+  /* want: integers, one space between them (no strtol: the library uses few
+     functions of the C runtime, see tests/check_runtime_refs.cmake) */
+  NEVER_INLINE(void) expect(const char* op, const Scalar* got, const char* want)
+  {
+    for (int k = 0;; ++k) {
+      const bool negative = *want == '-';
+      int        n        = 0;
+      for (want += negative; *want >= '0'; ++want) n = 10 * n + (*want - '0');
+      expect(op, k, got[k], negative ? -n : n);
+      if (!*want++) break;
+    }
+  }
+  void expect(const char* op, Vec v, const char* want)
+  {
+    Union u;
+    u.v = v;
+    expect(op, u.f, want);
+  }
+
+  void four_lanes()
+  {
+    const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 4), c = VLOAD_ALIGNED(x + 8);
+    expect("VLOAD_ALIGNED", b, "5 6 7 8");
+    expect("VLOAD_UNALIGNED", VLOAD_UNALIGNED(x + 1), "2 3 4 5");
+    expect("VMSUB", VMSUB(a, b, c), "4 -2 -10 -20");
+    expect("VSET_LANE0", VSET_LANE0(a, x[8]), "9 2 3 4");
+#ifndef PFFFT_PRECISION_DOUBLE
+    VSTORE_UNALIGNED(out + 1, a);
+    expect("VSTORE_UNALIGNED", out + 1, "1 2 3 4");
+    expect("VDIV", VDIV(VMUL(a, b), b), "1 2 3 4");
+    expect("VSQRT", VSQRT(VMUL(b, b)), "5 6 7 8");
+#endif
+  }
+
+  void eight_lanes()
+  {
+    const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 8), c = VLOAD_ALIGNED(x + 16);
+    expect("VLOAD_ALIGNED", b, "9 10 11 12 13 14 15 16");
+    expect("VLOAD_UNALIGNED", VLOAD_UNALIGNED(x + 1), "2 3 4 5 6 7 8 9");
+    expect("VZERO", VZERO(), "0 0 0 0 0 0 0 0");
+    expect("LD_PS1", LD_PS1(x[4]), "5 5 5 5 5 5 5 5");
+    expect("VADD", VADD(a, b), "10 12 14 16 18 20 22 24");
+    expect("VSUB", VSUB(VADD(a, a), b), "-7 -6 -5 -4 -3 -2 -1 0");
+    expect("VMUL", VMUL(a, b), "9 20 33 48 65 84 105 128");
+    expect("VMADD", VMADD(a, b, c), "26 38 52 68 86 106 128 152");
+    expect("VMSUB", VMSUB(a, b, c), "8 -2 -14 -28 -44 -62 -82 -104");
+    expect("VSWAPHL", VSWAPHL(a, b), "9 10 11 12 5 6 7 8");
+
+    Vec p, q;
+    INTERLEAVE2(a, b, p, q);
+    expect("INTERLEAVE2 lo", p, "1 9 2 10 3 11 4 12");
+    expect("INTERLEAVE2 hi", q, "5 13 6 14 7 15 8 16");
+    UNINTERLEAVE2(a, b, p, q);
+    expect("UNINTERLEAVE2 even", p, "1 3 5 7 9 11 13 15");
+    expect("UNINTERLEAVE2 odd", q, "2 4 6 8 10 12 14 16");
+
+    Vec rows[16], back[16], r[8]; /* 8 rows, one vector apart */
+    for (int s = 0; s < 8; ++s) rows[2 * s] = VLOAD_ALIGNED(x + 8 * s);
+    VLOAD_TRANSPOSE8(rows, 2, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+    for (int s = 0; s < 8; ++s)
+      for (int k = 0; k < 8; ++k) expect("VLOAD_TRANSPOSE8", k, lane(r[s], k), 8 * k + s + 1);
+    VSTORE_TRANSPOSE8(back, 2, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+    for (int s = 0; s < 8; ++s)
+      for (int k = 0; k < 8; ++k)
+        expect("VSTORE_TRANSPOSE8", k, lane(back[2 * s], k), 8 * s + k + 1);
+  }
+  static Scalar lane(Vec v, int k)
+  {
+    Union u;
+    u.v = v;
+    return u.f[k];
+  }
+
+#ifdef VPAIRS
+  void pairs()
+  {
+    const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 4);
+    Vec       p, q;
+    VPAIRS(a, b, p, q);
+    expect("VPAIRS lo", p, "1 5 3 7");
+    expect("VPAIRS hi", q, "2 6 4 8");
+    VSTORE_PAIR_LO(out, a);
+    expect("VSTORE_PAIR_LO", out, "1 2");
+    VSTORE_PAIR_HI(out, a);
+    expect("VSTORE_PAIR_HI", out, "3 4");
+    expect("VLOAD_PAIRS", VLOAD_PAIRS(x + 6, x + 2), "7 8 3 4");
+  }
+#endif
+
+  void wide()
+  {
+    const Scalar *const a = x, *const b = x + 8, *const c = x + 16;
+    YSTORE(out + 1, YLOAD(x + 1));
+    expect("YLOAD, YSTORE", out + 1, "2 3 4 5 6 7 8 9");
+    YSTORE(out, YADD(YLOAD(a), YLOAD(b)));
+    expect("YADD", out, "10 12 14 16 18 20 22 24");
+    YSTORE(out, YSUB(YLOAD(b), YLOAD(a)));
+    expect("YSUB", out, "8 8 8 8 8 8 8 8");
+    YSTORE(out, YMUL(YLOAD(a), YLOAD(b)));
+    expect("YMUL", out, "9 20 33 48 65 84 105 128");
+    YSTORE(out, YFMADD(YLOAD(a), YLOAD(b), YLOAD(c)));
+    expect("YFMADD", out, "26 38 52 68 86 106 128 152");
+    YSTORE(out, YFMSUB(YLOAD(a), YLOAD(b), YLOAD(c)));
+    expect("YFMSUB", out, "-8 2 14 28 44 62 82 104");
+    YSTORE(out, YFNMADD(YLOAD(a), YLOAD(b), YLOAD(c)));
+    expect("YFNMADD", out, "8 -2 -14 -28 -44 -62 -82 -104");
+    YSTORE(out, YSET1(x + 4));
+    expect("YSET1", out, "5 5 5 5 5 5 5 5");
+    YSTORE(out, YSPLAT(x[5]));
+    expect("YSPLAT", out, "6 6 6 6 6 6 6 6");
+    YSTORE(out, YLOHI(YLOAD(a), YLOAD(b)));
+    expect("YLOHI", out, "1 2 3 4 13 14 15 16");
+    YSTORE(out, YHILO(YLOAD(a), YLOAD(b)));
+    expect("YHILO", out, "5 6 7 8 9 10 11 12");
+    YSTORE(out, YSWAP(YLOAD(a)));
+    expect("YSWAP", out, "5 6 7 8 1 2 3 4");
+    YSTORE(out, YIL(YLOAD(a), YIL_IDX));
+    expect("YIL", out, "1 5 2 6 3 7 4 8");
+
+    const Vec lo = VLOAD_ALIGNED(x), hi = VLOAD_ALIGNED(x + 12);
+    YSTORE(out, YLOAD2(&lo, &hi));
+    expect("YLOAD2", out, "1 2 3 4 13 14 15 16");
+    Vec p, q;
+    YSTORE2(&p, &q, YLOAD(x));
+    expect("YSTORE2 lo", p, "1 2 3 4");
+    expect("YSTORE2 hi", q, "5 6 7 8");
+  }
+
+  int numErrs = 0;
+  alignas(64) Scalar x[8 * L::lanes]; /* 1, 2, 3, .. */
+  alignas(64) Scalar out[16];
+};
+
+} /* namespace */
+
+#ifdef PFFFT_EIGHT_LANES
+/* for the self-test of the four-lane copy that this one belongs to */
+extern "C" int PF_VNAME(validate_simd_ops)(void) { return OpsTest<SimdLayout>().errors(); }
+#endif

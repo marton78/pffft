@@ -36,105 +36,97 @@
 #ifndef PF_WASM_DBL_H
 #define PF_WASM_DBL_H
 
-/*
-  WebAssembly SIMD 128-bit double support macros.
-  Packs 4 doubles into a pair of v128_t (2x 128-bit WASM SIMD registers).
-*/
+/* WebAssembly SIMD, double, 4 lanes in two vectors of 128 bits: the
+   operations as pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__wasm_simd128__)
+#  include "pf_may_alias.h"
+#  include <wasm_simd128.h>
+namespace {
+struct WasmF64x4
+{
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = true;
 
-#include <wasm_simd128.h>
-#include "pf_may_alias.h"
+  using Scalar = double;
+  struct PF_MAY_ALIAS Vec
+  {
+    v128_t lo, hi;
+  };
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
-/* v4sf holds 4 doubles as two WASM SIMD 128-bit registers */
-PF_LOCAL_TYPES_BEGIN
-typedef struct PF_MAY_ALIAS {
-  v128_t lo;
-  v128_t hi;
-} v4sf;
+  /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
+  static ALWAYS_INLINE(v128_t) half_set1(Scalar s) { return wasm_f64x2_splat(s); }
+  static ALWAYS_INLINE(v128_t) half_add(v128_t a, v128_t b) { return wasm_f64x2_add(a, b); }
+  static ALWAYS_INLINE(v128_t) half_sub(v128_t a, v128_t b) { return wasm_f64x2_sub(a, b); }
+  static ALWAYS_INLINE(v128_t) half_mul(v128_t a, v128_t b) { return wasm_f64x2_mul(a, b); }
+/* Use relaxed FMA when available, otherwise emulate with mul+add/sub */
+#  ifdef __wasm_relaxed_simd__
+  static ALWAYS_INLINE(v128_t) half_madd(v128_t a, v128_t b, v128_t c)
+  {
+    return wasm_f64x2_relaxed_madd(a, b, c);
+  }
+  static ALWAYS_INLINE(v128_t) half_nmadd(v128_t a, v128_t b, v128_t c)
+  {
+    return wasm_f64x2_relaxed_nmadd(a, b, c);
+  }
+#  else
+  static ALWAYS_INLINE(v128_t) half_madd(v128_t a, v128_t b, v128_t c)
+  {
+    return half_add(c, half_mul(a, b));
+  }
+  static ALWAYS_INLINE(v128_t) half_nmadd(v128_t a, v128_t b, v128_t c)
+  {
+    return half_sub(c, half_mul(a, b));
+  }
+#  endif
+  static ALWAYS_INLINE(Vec) load(const Scalar* p)
+  {
+    return {wasm_v128_load(p), wasm_v128_load(p + 2)};
+  }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
+  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
 
-/* 4 doubles per simd vector */
+  static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
+  {
+    lo = {wasm_i64x2_shuffle(a.lo, b.lo, 0, 2), wasm_i64x2_shuffle(a.lo, b.lo, 1, 3)};
+    hi = {wasm_i64x2_shuffle(a.hi, b.hi, 0, 2), wasm_i64x2_shuffle(a.hi, b.hi, 1, 3)};
+  }
+  static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
+  {
+    even = {wasm_i64x2_shuffle(a.lo, a.hi, 0, 2), wasm_i64x2_shuffle(b.lo, b.hi, 0, 2)};
+    odd  = {wasm_i64x2_shuffle(a.lo, a.hi, 1, 3), wasm_i64x2_shuffle(b.lo, b.hi, 1, 3)};
+  }
+  static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
+  {
+    const Vec a = r0, b = r1, c = r2, d = r3;
+    r0 = {wasm_i64x2_shuffle(a.lo, b.lo, 0, 2), wasm_i64x2_shuffle(c.lo, d.lo, 0, 2)};
+    r1 = {wasm_i64x2_shuffle(a.lo, b.lo, 1, 3), wasm_i64x2_shuffle(c.lo, d.lo, 1, 3)};
+    r2 = {wasm_i64x2_shuffle(a.hi, b.hi, 0, 2), wasm_i64x2_shuffle(c.hi, d.hi, 0, 2)};
+    r3 = {wasm_i64x2_shuffle(a.hi, b.hi, 1, 3), wasm_i64x2_shuffle(c.hi, d.hi, 1, 3)};
+  }
+
+  static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return {b.lo, a.hi}; }
+  static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s)
+  {
+    return {wasm_f64x2_replace_lane(a.lo, 0, s), a.hi};
+  }
+  static ALWAYS_INLINE(Vec) reverse(Vec a)
+  {
+    return {wasm_i64x2_shuffle(a.hi, a.hi, 1, 0), wasm_i64x2_shuffle(a.lo, a.lo, 1, 0)};
+  }
+  static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return {a.hi, a.lo}; }
+};
+} /* namespace */
+#  define PF_OPS WasmF64x4
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_HALVES
+
 #  define SIMD_SZ 4
 
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  double f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "WASM-SIMD"
-#  define VREQUIRES_ALIGN 0
-
-#  define VZERO() (PF_LITERAL(v4sf){ wasm_f64x2_splat(0), wasm_f64x2_splat(0) })
-#  define VMUL(a,b) (PF_LITERAL(v4sf){ wasm_f64x2_mul((a).lo, (b).lo), wasm_f64x2_mul((a).hi, (b).hi) })
-#  define VADD(a,b) (PF_LITERAL(v4sf){ wasm_f64x2_add((a).lo, (b).lo), wasm_f64x2_add((a).hi, (b).hi) })
-#  define VSUB(a,b) (PF_LITERAL(v4sf){ wasm_f64x2_sub((a).lo, (b).lo), wasm_f64x2_sub((a).hi, (b).hi) })
-/* Use relaxed FMA when available, otherwise emulate with mul+add/sub */
-#ifdef __wasm_relaxed_simd__
-#  define VMADD(a,b,c) (PF_LITERAL(v4sf){ wasm_f64x2_relaxed_madd((a).lo,(b).lo,(c).lo), wasm_f64x2_relaxed_madd((a).hi,(b).hi,(c).hi) })
-#  define VMSUB(a,b,c) (PF_LITERAL(v4sf){ wasm_f64x2_relaxed_nmadd((a).lo,(b).lo,(c).lo), wasm_f64x2_relaxed_nmadd((a).hi,(b).hi,(c).hi) })
-#else
-#  define VMADD(a,b,c) (PF_LITERAL(v4sf){ wasm_f64x2_add((c).lo, wasm_f64x2_mul((a).lo,(b).lo)), wasm_f64x2_add((c).hi, wasm_f64x2_mul((a).hi,(b).hi)) })
-#  define VMSUB(a,b,c) (PF_LITERAL(v4sf){ wasm_f64x2_sub((c).lo, wasm_f64x2_mul((a).lo,(b).lo)), wasm_f64x2_sub((c).hi, wasm_f64x2_mul((a).hi,(b).hi)) })
-#endif
-#  define LD_PS1(p) (PF_LITERAL(v4sf){ wasm_f64x2_splat(p), wasm_f64x2_splat(p) })
-#  define VLOAD_UNALIGNED(ptr)  (PF_LITERAL(v4sf){ wasm_v128_load((const double*)(ptr)), wasm_v128_load((const double*)(ptr) + 2) })
-#  define VLOAD_ALIGNED(ptr)    VLOAD_UNALIGNED(ptr)
-
-/* INTERLEAVE2 (in1, in2, out1, out2) pseudo code:
-   out1 = [ in1[0], in2[0], in1[1], in2[1] ]
-   out2 = [ in1[2], in2[2], in1[3], in2[3] ]
-*/
-#  define INTERLEAVE2(in1, in2, out1, out2) {                                \
-    v4sf t1__ = { wasm_i64x2_shuffle((in1).lo, (in2).lo, 0, 2),             \
-                  wasm_i64x2_shuffle((in1).lo, (in2).lo, 1, 3) };           \
-    v4sf t2__ = { wasm_i64x2_shuffle((in1).hi, (in2).hi, 0, 2),             \
-                  wasm_i64x2_shuffle((in1).hi, (in2).hi, 1, 3) };           \
-    out1 = t1__; out2 = t2__;                                               \
-  }
-
-/* UNINTERLEAVE2(in1, in2, out1, out2) pseudo code:
-   out1 = [ in1[0], in1[2], in2[0], in2[2] ]
-   out2 = [ in1[1], in1[3], in2[1], in2[3] ]
-*/
-#  define UNINTERLEAVE2(in1, in2, out1, out2) {                              \
-    v4sf t1__ = { wasm_i64x2_shuffle((in1).lo, (in1).hi, 0, 2),             \
-                  wasm_i64x2_shuffle((in2).lo, (in2).hi, 0, 2) };           \
-    v4sf t2__ = { wasm_i64x2_shuffle((in1).lo, (in1).hi, 1, 3),             \
-                  wasm_i64x2_shuffle((in2).lo, (in2).hi, 1, 3) };           \
-    out1 = t1__; out2 = t2__;                                               \
-  }
-
-/* VTRANSPOSE4 pseudo code: 4x4 matrix transpose */
-#  define VTRANSPOSE4(row0, row1, row2, row3) {                              \
-    v128_t r0lo__ = (row0).lo, r0hi__ = (row0).hi;                          \
-    v128_t r1lo__ = (row1).lo, r1hi__ = (row1).hi;                          \
-    v128_t r2lo__ = (row2).lo, r2hi__ = (row2).hi;                          \
-    v128_t r3lo__ = (row3).lo, r3hi__ = (row3).hi;                          \
-    (row0) = PF_LITERAL(v4sf){ wasm_i64x2_shuffle(r0lo__, r1lo__, 0, 2),              \
-                     wasm_i64x2_shuffle(r2lo__, r3lo__, 0, 2) };            \
-    (row1) = PF_LITERAL(v4sf){ wasm_i64x2_shuffle(r0lo__, r1lo__, 1, 3),              \
-                     wasm_i64x2_shuffle(r2lo__, r3lo__, 1, 3) };            \
-    (row2) = PF_LITERAL(v4sf){ wasm_i64x2_shuffle(r0hi__, r1hi__, 0, 2),              \
-                     wasm_i64x2_shuffle(r2hi__, r3hi__, 0, 2) };            \
-    (row3) = PF_LITERAL(v4sf){ wasm_i64x2_shuffle(r0hi__, r1hi__, 1, 3),              \
-                     wasm_i64x2_shuffle(r2hi__, r3hi__, 1, 3) };            \
-  }
-
-/* VSWAPHL(a, b) pseudo code:
-   return [ b[0], b[1], a[2], a[3] ]
-*/
-#  define VSWAPHL(a,b) (PF_LITERAL(v4sf){ (b).lo, (a).hi })
-
-/* a with lane 0 replaced by the scalar f */
-#  define VSET_LANE0(a,f) (PF_LITERAL(v4sf){ wasm_f64x2_replace_lane((a).lo, 0, f), (a).hi })
-
-/* reverse/flip all doubles: [0,1,2,3] -> [3,2,1,0] */
-#  define VREV_S(a) (PF_LITERAL(v4sf){ wasm_i64x2_shuffle((a).hi, (a).hi, 1, 0), wasm_i64x2_shuffle((a).lo, (a).lo, 1, 0) })
-
-/* reverse/flip complex doubles: [0,1,2,3] -> [2,3,0,1] */
-#  define VREV_C(a) (PF_LITERAL(v4sf){ (a).hi, (a).lo })
-
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0xF) == 0)
 
 #endif
 

@@ -36,109 +36,97 @@
 #ifndef PF_NEON_DBL_H
 #define PF_NEON_DBL_H
 
-/*
-  NEON 64bit support macros — native AArch64 implementation.
-  Packs 4 doubles into a pair of float64x2_t (2x 128-bit NEON registers).
-*/
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && ((defined(__ARM_NEON) && (defined(__aarch64__) || defined(__arm64__))) || defined(_M_ARM64))
+/* NEON of 64-bit Arm, double, 4 lanes in two registers: the operations as
+   pf_ops.h describes them */
+#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && \
+    ((defined(__ARM_NEON) && (defined(__aarch64__) || defined(__arm64__))) || defined(_M_ARM64))
+#  include "pf_may_alias.h"
+#  include <arm_neon.h>
+namespace {
+struct NeonF64x4
+{
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = true;
 
-#include <arm_neon.h>
-#include "pf_may_alias.h"
+  using Scalar = double;
+  struct PF_MAY_ALIAS Vec
+  {
+    float64x2_t lo, hi;
+  };
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
-/* v4sf holds 4 doubles as two NEON 128-bit registers */
-PF_LOCAL_TYPES_BEGIN
-typedef struct PF_MAY_ALIAS {
-  float64x2_t lo;
-  float64x2_t hi;
-} v4sf;
+  /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
+  static ALWAYS_INLINE(float64x2_t) half_set1(Scalar s) { return vdupq_n_f64(s); }
+  static ALWAYS_INLINE(float64x2_t) half_add(float64x2_t a, float64x2_t b)
+  {
+    return vaddq_f64(a, b);
+  }
+  static ALWAYS_INLINE(float64x2_t) half_sub(float64x2_t a, float64x2_t b)
+  {
+    return vsubq_f64(a, b);
+  }
+  static ALWAYS_INLINE(float64x2_t) half_mul(float64x2_t a, float64x2_t b)
+  {
+    return vmulq_f64(a, b);
+  }
+  static ALWAYS_INLINE(float64x2_t) half_madd(float64x2_t a, float64x2_t b, float64x2_t c)
+  {
+    return vfmaq_f64(c, a, b);
+  }
+  static ALWAYS_INLINE(float64x2_t) half_nmadd(float64x2_t a, float64x2_t b, float64x2_t c)
+  {
+    return vfmsq_f64(c, a, b);
+  }
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return {vld1q_f64(p), vld1q_f64(p + 2)}; }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
+  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
 
-/* 4 doubles by simd vector */
+  static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
+  {
+    const Vec l = {vtrn1q_f64(a.lo, b.lo), vtrn2q_f64(a.lo, b.lo)};
+    hi          = {vtrn1q_f64(a.hi, b.hi), vtrn2q_f64(a.hi, b.hi)};
+    lo          = l;
+  }
+  static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
+  {
+    const Vec e = {vtrn1q_f64(a.lo, a.hi), vtrn1q_f64(b.lo, b.hi)};
+    odd         = {vtrn2q_f64(a.lo, a.hi), vtrn2q_f64(b.lo, b.hi)};
+    even        = e;
+  }
+  static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
+  {
+    const float64x2_t t0lo = vtrn1q_f64(r0.lo, r1.lo), t2lo = vtrn2q_f64(r0.lo, r1.lo);
+    const float64x2_t t0hi = vtrn1q_f64(r0.hi, r1.hi), t2hi = vtrn2q_f64(r0.hi, r1.hi);
+    const float64x2_t t1lo = vtrn1q_f64(r2.lo, r3.lo), t3lo = vtrn2q_f64(r2.lo, r3.lo);
+    const float64x2_t t1hi = vtrn1q_f64(r2.hi, r3.hi), t3hi = vtrn2q_f64(r2.hi, r3.hi);
+    r0 = {t0lo, t1lo};
+    r1 = {t2lo, t3lo};
+    r2 = {t0hi, t1hi};
+    r3 = {t2hi, t3hi};
+  }
+
+  static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return {b.lo, a.hi}; }
+  static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s)
+  {
+    return {vsetq_lane_f64(s, a.lo, 0), a.hi};
+  }
+  static ALWAYS_INLINE(Vec) reverse(Vec a)
+  {
+    return {vextq_f64(a.hi, a.hi, 1), vextq_f64(a.lo, a.lo, 1)};
+  }
+  static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return {a.hi, a.lo}; }
+};
+} /* namespace */
+#  define PF_OPS NeonF64x4
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_HALVES
+
 #  define SIMD_SZ 4
 
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  double f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "NEON"
-#  define VREQUIRES_ALIGN 0
-
-#  define VZERO() (PF_LITERAL(v4sf){ vdupq_n_f64(0), vdupq_n_f64(0) })
-#  define VMUL(a,b) (PF_LITERAL(v4sf){ vmulq_f64((a).lo, (b).lo), vmulq_f64((a).hi, (b).hi) })
-#  define VADD(a,b) (PF_LITERAL(v4sf){ vaddq_f64((a).lo, (b).lo), vaddq_f64((a).hi, (b).hi) })
-#  define VMADD(a,b,c) (PF_LITERAL(v4sf){ vfmaq_f64((c).lo, (a).lo, (b).lo), vfmaq_f64((c).hi, (a).hi, (b).hi) })
-#  define VMSUB(a,b,c) (PF_LITERAL(v4sf){ vfmsq_f64((c).lo, (a).lo, (b).lo), vfmsq_f64((c).hi, (a).hi, (b).hi) })
-#  define VSUB(a,b) (PF_LITERAL(v4sf){ vsubq_f64((a).lo, (b).lo), vsubq_f64((a).hi, (b).hi) })
-#  define LD_PS1(p) (PF_LITERAL(v4sf){ vdupq_n_f64(p), vdupq_n_f64(p) })
-#  define VLOAD_UNALIGNED(ptr)  (PF_LITERAL(v4sf){ vld1q_f64((const double*)(ptr)), vld1q_f64((const double*)(ptr) + 2) })
-#  define VLOAD_ALIGNED(ptr)    VLOAD_UNALIGNED(ptr)
-
-/* INTERLEAVE2 (in1, in2, out1, out2) pseudo code:
-   out1 = [ in1[0], in2[0], in1[1], in2[1] ]
-   out2 = [ in1[2], in2[2], in1[3], in2[3] ]
-*/
-#  define INTERLEAVE2(in1, in2, out1, out2) {                                  \
-    v4sf tmp__;                                                                \
-    tmp__.lo = vtrn1q_f64((in1).lo, (in2).lo);                                \
-    tmp__.hi = vtrn2q_f64((in1).lo, (in2).lo);                                \
-    out2 = PF_LITERAL(v4sf){ vtrn1q_f64((in1).hi, (in2).hi),                            \
-                   vtrn2q_f64((in1).hi, (in2).hi) };                          \
-    out1 = tmp__;                                                              \
-  }
-
-/* UNINTERLEAVE2(in1, in2, out1, out2) pseudo code:
-   out1 = [ in1[0], in1[2], in2[0], in2[2] ]
-   out2 = [ in1[1], in1[3], in2[1], in2[3] ]
-*/
-#  define UNINTERLEAVE2(in1, in2, out1, out2) {                                \
-    v4sf tmp__;                                                                \
-    tmp__.lo = vtrn1q_f64((in1).lo, (in1).hi);                                \
-    tmp__.hi = vtrn1q_f64((in2).lo, (in2).hi);                                \
-    out2 = PF_LITERAL(v4sf){ vtrn2q_f64((in1).lo, (in1).hi),                            \
-                   vtrn2q_f64((in2).lo, (in2).hi) };                          \
-    out1 = tmp__;                                                              \
-  }
-
-/* VTRANSPOSE4 pseudo code: 4x4 matrix transpose
-   Uses trn1/trn2.2d to select low/high 64-bit lanes from each pair,
-   avoiding vcombine_f64(vget_low/high_f64(...)) verbose patterns.
-*/
-#  define VTRANSPOSE4(row0, row1, row2, row3) {                                \
-    float64x2_t r0lo__ = (row0).lo, r0hi__ = (row0).hi;                       \
-    float64x2_t r1lo__ = (row1).lo, r1hi__ = (row1).hi;                       \
-    float64x2_t r2lo__ = (row2).lo, r2hi__ = (row2).hi;                       \
-    float64x2_t r3lo__ = (row3).lo, r3hi__ = (row3).hi;                       \
-    /* trn1.2d picks low lanes, trn2.2d picks high lanes */                    \
-    float64x2_t t0lo__ = vtrn1q_f64(r0lo__, r1lo__);                          \
-    float64x2_t t2lo__ = vtrn2q_f64(r0lo__, r1lo__);                          \
-    float64x2_t t0hi__ = vtrn1q_f64(r0hi__, r1hi__);                          \
-    float64x2_t t2hi__ = vtrn2q_f64(r0hi__, r1hi__);                          \
-    float64x2_t t1lo__ = vtrn1q_f64(r2lo__, r3lo__);                          \
-    float64x2_t t3lo__ = vtrn2q_f64(r2lo__, r3lo__);                          \
-    float64x2_t t1hi__ = vtrn1q_f64(r2hi__, r3hi__);                          \
-    float64x2_t t3hi__ = vtrn2q_f64(r2hi__, r3hi__);                          \
-    (row0) = PF_LITERAL(v4sf){ t0lo__, t1lo__ };                                         \
-    (row1) = PF_LITERAL(v4sf){ t2lo__, t3lo__ };                                         \
-    (row2) = PF_LITERAL(v4sf){ t0hi__, t1hi__ };                                         \
-    (row3) = PF_LITERAL(v4sf){ t2hi__, t3hi__ };                                         \
-  }
-
-/* VSWAPHL(a, b) pseudo code:
-   return [ b[0], b[1], a[2], a[3] ]
-*/
-#  define VSWAPHL(a,b) (PF_LITERAL(v4sf){ (b).lo, (a).hi })
-
-/* a with lane 0 replaced by the scalar f */
-#  define VSET_LANE0(a,f) (PF_LITERAL(v4sf){ vsetq_lane_f64(f, (a).lo, 0), (a).hi })
-
-/* reverse/flip all doubles: [0,1,2,3] -> [3,2,1,0] */
-#  define VREV_S(a) (PF_LITERAL(v4sf){ vextq_f64((a).hi, (a).hi, 1), vextq_f64((a).lo, (a).lo, 1) })
-
-/* reverse/flip complex doubles: [0,1,2,3] -> [2,3,0,1] */
-#  define VREV_C(a) (PF_LITERAL(v4sf){ (a).hi, (a).lo })
-
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0xF) == 0)
 
 #endif
 

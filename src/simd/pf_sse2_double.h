@@ -36,248 +36,101 @@
 #ifndef PF_SSE2_DBL_H
 #define PF_SSE2_DBL_H
 
-/*
-  SSE2 64bit support macros
-*/
+/* SSE2, double, 4 lanes in two registers: the operations as pf_ops.h
+   describes them */
 #include "pf_fma_x86.h" /* PFFFT_X86_HAVE_SSE2 */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE2)
-#include <emmintrin.h>
-#include "pf_may_alias.h"
+#  include "pf_may_alias.h"
+#  include <emmintrin.h>
+namespace {
+struct Sse2F64x4
+{
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = true;
 
-PF_LOCAL_TYPES_BEGIN
-typedef struct PF_MAY_ALIAS {
-    __m128d d128[2];
-} m256d;
+  using Scalar = double;
+  struct PF_MAY_ALIAS Vec
+  {
+    __m128d lo, hi;
+  };
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
 
-typedef m256d v4sf;
+  /* The vectors by value: by reference, with their halves loaded one by one,
+     Clang's loops of the real radix 3 and 5 are up to 40% longer. */
+  static ALWAYS_INLINE(Vec) zero() { return {_mm_setzero_pd(), _mm_setzero_pd()}; }
+  static ALWAYS_INLINE(Vec) set1(Scalar s) { return {_mm_set1_pd(s), _mm_set1_pd(s)}; }
+  static ALWAYS_INLINE(Vec) add(Vec a, Vec b)
+  {
+    return {_mm_add_pd(a.lo, b.lo), _mm_add_pd(a.hi, b.hi)};
+  }
+  static ALWAYS_INLINE(Vec) sub(Vec a, Vec b)
+  {
+    return {_mm_sub_pd(a.lo, b.lo), _mm_sub_pd(a.hi, b.hi)};
+  }
+  static ALWAYS_INLINE(Vec) mul(Vec a, Vec b)
+  {
+    return {_mm_mul_pd(a.lo, b.lo), _mm_mul_pd(a.hi, b.hi)};
+  }
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return {_mm_load_pd(p), _mm_load_pd(p + 2)}; }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p)
+  {
+    return {_mm_loadu_pd(p), _mm_loadu_pd(p + 2)};
+  }
+  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
+
+  /* The shuffles are _mm_shuffle_pd throughout: with _mm_unpacklo_pd and
+     _mm_unpackhi_pd, the same instructions, GCC copies more registers, and
+     the loops of split_top<4, 1> are up to 10% longer. */
+  static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
+  {
+    const __m128d al = a.lo, bl = b.lo, ah = a.hi, bh = b.hi;
+    const Vec     l = {_mm_shuffle_pd(al, bl, 0), _mm_shuffle_pd(al, bl, 3)};
+    hi              = {_mm_shuffle_pd(ah, bh, 0), _mm_shuffle_pd(ah, bh, 3)};
+    lo              = l;
+  }
+  static ALWAYS_INLINE(void) uninterleave2(const Vec& a, const Vec& b, Vec& even, Vec& odd)
+  {
+    const __m128d al = a.lo, bl = b.lo, ah = a.hi, bh = b.hi;
+    const Vec     e = {_mm_shuffle_pd(al, ah, 0), _mm_shuffle_pd(bl, bh, 0)};
+    odd             = {_mm_shuffle_pd(al, ah, 3), _mm_shuffle_pd(bl, bh, 3)};
+    even            = e;
+  }
+  static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
+  {
+    const Vec t0 = {_mm_shuffle_pd(r0.lo, r1.lo, 0), _mm_shuffle_pd(r0.hi, r1.hi, 0)};
+    const Vec t2 = {_mm_shuffle_pd(r0.lo, r1.lo, 3), _mm_shuffle_pd(r0.hi, r1.hi, 3)};
+    const Vec t1 = {_mm_shuffle_pd(r2.lo, r3.lo, 0), _mm_shuffle_pd(r2.hi, r3.hi, 0)};
+    const Vec t3 = {_mm_shuffle_pd(r2.lo, r3.lo, 3), _mm_shuffle_pd(r2.hi, r3.hi, 3)};
+    r0 = {t0.lo, t1.lo};
+    r1 = {t2.lo, t3.lo};
+    r2 = {t0.hi, t1.hi};
+    r3 = {t2.hi, t3.hi};
+  }
+
+  static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return {b.lo, a.hi}; }
+  static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s)
+  {
+    return {_mm_move_sd(a.lo, _mm_set_sd(s)), a.hi};
+  }
+  static ALWAYS_INLINE(Vec) reverse(Vec a)
+  {
+    return {_mm_shuffle_pd(a.hi, a.hi, 1), _mm_shuffle_pd(a.lo, a.lo, 1)};
+  }
+  static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return {a.hi, a.lo}; }
+};
+} /* namespace */
+#  define PF_OPS Sse2F64x4
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
+/* so that the shuffles load the lower halves of both inputs before the upper */
+#  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
 
 #  define SIMD_SZ 4
 
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  double f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
-
-#if defined(__GNUC__) || defined(__clang__)
-
-#pragma push_macro("FORCE_INLINE")
-#define FORCE_INLINE static inline __attribute__((always_inline))
-
-#else
-#error "Macro name collisions may happens with unknown compiler"
-#ifdef FORCE_INLINE
-#undef FORCE_INLINE
-#endif
-#define FORCE_INLINE static inline
-#endif
-
-FORCE_INLINE m256d mm256_setzero_pd(void)
-{
-    m256d ret;
-    ret.d128[0] = ret.d128[1] = _mm_setzero_pd();
-    return ret;
-}
-
-FORCE_INLINE m256d mm256_mul_pd(m256d a, m256d b)
-{
-    m256d ret;
-    ret.d128[0] = _mm_mul_pd(a.d128[0], b.d128[0]);
-    ret.d128[1] = _mm_mul_pd(a.d128[1], b.d128[1]);
-    return ret;
-}
-
-FORCE_INLINE m256d mm256_add_pd(m256d a, m256d b)
-{
-    m256d ret;
-    ret.d128[0] = _mm_add_pd(a.d128[0], b.d128[0]);
-    ret.d128[1] = _mm_add_pd(a.d128[1], b.d128[1]);
-    return ret;
-}
-
-FORCE_INLINE m256d mm256_sub_pd(m256d a, m256d b)
-{
-    m256d ret;
-    ret.d128[0] = _mm_sub_pd(a.d128[0], b.d128[0]);
-    ret.d128[1] = _mm_sub_pd(a.d128[1], b.d128[1]);
-    return ret;
-}
-
-FORCE_INLINE m256d mm256_set1_pd(double a)
-{
-    m256d ret;
-    ret.d128[0] = ret.d128[1] = _mm_set1_pd(a);
-    return ret;
-}
-
-FORCE_INLINE m256d mm256_load_pd (double const * mem_addr)
-{
-    m256d res;
-    res.d128[0] = _mm_load_pd((const double *)mem_addr);
-    res.d128[1] = _mm_load_pd((const double *)mem_addr + 2);
-    return res;
-}
-FORCE_INLINE m256d mm256_loadu_pd (double const * mem_addr)
-{
-    m256d res;
-    res.d128[0] = _mm_loadu_pd((const double *)mem_addr);
-    res.d128[1] = _mm_loadu_pd((const double *)mem_addr + 2);
-    return res;
-}
-
-
 #  define VARCH "SSE2"
-#  define VREQUIRES_ALIGN 1
-#  define VZERO() mm256_setzero_pd()
-#  define VMUL(a,b) mm256_mul_pd(a,b)
-#  define VADD(a,b) mm256_add_pd(a,b)
-#  define VMADD(a,b,c) mm256_add_pd(mm256_mul_pd(a,b), c)
-#  define VMSUB(a,b,c) mm256_sub_pd(c, mm256_mul_pd(a,b))
-#  define VSUB(a,b) mm256_sub_pd(a,b)
-#  define LD_PS1(p) mm256_set1_pd(p)
-#  define VLOAD_UNALIGNED(ptr)  mm256_loadu_pd(ptr)
-#  define VLOAD_ALIGNED(ptr)    mm256_load_pd(ptr)
-
-
-FORCE_INLINE __m128d mm256_castpd256_pd128(m256d a)
-{
-    return a.d128[0];
-}
-
-FORCE_INLINE __m128d mm256_extractf128_pd (m256d a, const int imm8)
-{
-    assert(imm8 >= 0 && imm8 <= 1);
-    return a.d128[imm8];
-}
-FORCE_INLINE m256d mm256_insertf128_pd_1(m256d a, __m128d b)
-{
-    m256d res;
-    res.d128[0] = a.d128[0];
-    res.d128[1] = b;
-    return res;
-}
-/* the upper half zero, not left unset: the callers overwrite it
-   (mm256_insertf128_pd_1), but returning a struct with an indeterminate
-   member is undefined in C++ */
-FORCE_INLINE m256d mm256_castpd128_pd256(__m128d a)
-{
-    m256d res;
-    res.d128[0] = a;
-    res.d128[1] = _mm_setzero_pd();
-    return res;
-}
-
-FORCE_INLINE m256d mm256_shuffle_pd_00(m256d a, m256d b)
-{
-    m256d res;
-    res.d128[0] = _mm_shuffle_pd(a.d128[0],b.d128[0],0);
-    res.d128[1] = _mm_shuffle_pd(a.d128[1],b.d128[1],0);
-    return res;
-}
-
-FORCE_INLINE m256d mm256_shuffle_pd_11(m256d a, m256d b)
-{
-    m256d res;
-    res.d128[0] = _mm_shuffle_pd(a.d128[0],b.d128[0], 3);
-    res.d128[1] = _mm_shuffle_pd(a.d128[1],b.d128[1], 3);
-    return res;
-}
-
-FORCE_INLINE m256d mm256_permute2f128_pd_0x20(m256d a, m256d b) {
-    m256d res;
-    res.d128[0] = a.d128[0];
-    res.d128[1] = b.d128[0];
-    return res;
-}
-
-
-FORCE_INLINE m256d mm256_permute2f128_pd_0x31(m256d a, m256d b)
-{
-    m256d res;
-    res.d128[0] = a.d128[1];
-    res.d128[1] = b.d128[1];
-    return res;
-}
-
-FORCE_INLINE m256d mm256_reverse(m256d x)
-{
-    m256d res;
-    res.d128[0] = _mm_shuffle_pd(x.d128[1],x.d128[1],1);
-    res.d128[1] = _mm_shuffle_pd(x.d128[0],x.d128[0],1);
-    return res;
-}
-
-/* INTERLEAVE2 (in1, in2, out1, out2) pseudo code:
-out1 = [ in1[0], in2[0], in1[1], in2[1] ]
-out2 = [ in1[2], in2[2], in1[3], in2[3] ]
-*/
-#  define INTERLEAVE2(in1, in2, out1, out2) {							\
-	__m128d low1__ = mm256_castpd256_pd128(in1);						\
-	__m128d low2__ = mm256_castpd256_pd128(in2);						\
-	__m128d high1__ = mm256_extractf128_pd(in1, 1);					\
-	__m128d high2__ = mm256_extractf128_pd(in2, 1);					\
-	m256d tmp__ = mm256_insertf128_pd_1(								\
-		mm256_castpd128_pd256(_mm_shuffle_pd(low1__, low2__, 0)),		\
-		_mm_shuffle_pd(low1__, low2__, 3));								\
-	out2 = mm256_insertf128_pd_1(										\
-		mm256_castpd128_pd256(_mm_shuffle_pd(high1__, high2__, 0)),	\
-		_mm_shuffle_pd(high1__, high2__, 3));							\
-	out1 = tmp__;														\
-}
-
-/*UNINTERLEAVE2(in1, in2, out1, out2) pseudo code:
-out1 = [ in1[0], in1[2], in2[0], in2[2] ]
-out2 = [ in1[1], in1[3], in2[1], in2[3] ]
-*/
-#  define UNINTERLEAVE2(in1, in2, out1, out2) {							\
-	__m128d low1__ = mm256_castpd256_pd128(in1);						\
-	__m128d low2__ = mm256_castpd256_pd128(in2);						\
-	__m128d high1__ = mm256_extractf128_pd(in1, 1);					\
-	__m128d high2__ = mm256_extractf128_pd(in2, 1); 					\
-	m256d tmp__ = mm256_insertf128_pd_1(								\
-		mm256_castpd128_pd256(_mm_shuffle_pd(low1__, high1__, 0)),		\
-		_mm_shuffle_pd(low2__, high2__, 0));							\
-	out2 = mm256_insertf128_pd_1(										\
-		mm256_castpd128_pd256(_mm_shuffle_pd(low1__, high1__, 3)),		\
-		_mm_shuffle_pd(low2__, high2__, 3));							\
-	out1 = tmp__;														\
-}
-
-#  define VTRANSPOSE4(row0, row1, row2, row3) {							\
-        m256d tmp3, tmp2, tmp1, tmp0;                     			\
-                                                            			\
-        tmp0 = mm256_shuffle_pd_00((row0),(row1));       				\
-        tmp2 = mm256_shuffle_pd_11((row0),(row1));       				\
-        tmp1 = mm256_shuffle_pd_00((row2),(row3));       				\
-        tmp3 = mm256_shuffle_pd_11((row2),(row3));       				\
-                                                            			\
-        (row0) = mm256_permute2f128_pd_0x20(tmp0, tmp1);			    \
-        (row1) = mm256_permute2f128_pd_0x20(tmp2, tmp3); 		        \
-        (row2) = mm256_permute2f128_pd_0x31(tmp0, tmp1); 		        \
-        (row3) = mm256_permute2f128_pd_0x31(tmp2, tmp3); 		        \
-    }
-
-/*VSWAPHL(a, b) pseudo code:
-return [ b[0], b[1], a[2], a[3] ]
-*/
-#  define VSWAPHL(a,b)	\
-   mm256_insertf128_pd_1(mm256_castpd128_pd256(mm256_castpd256_pd128(b)), mm256_extractf128_pd(a, 1))
-
-/* a with lane 0 replaced by the scalar f */
-static ALWAYS_INLINE(v4sf) mm256_set_lane0_pd(v4sf a, double f) {
-  a.d128[0] = _mm_move_sd(a.d128[0], _mm_set_sd(f));
-  return a;
-}
-#  define VSET_LANE0(a,f) mm256_set_lane0_pd(a, f)
-
-/* reverse/flip all floats */
-#  define VREV_S(a)   mm256_reverse(a)
-
-/* reverse/flip complex floats */
-#  define VREV_C(a)    mm256_insertf128_pd_1(mm256_castpd128_pd256(mm256_extractf128_pd(a, 1)), mm256_castpd256_pd128(a))
-
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & 0x1F) == 0)
 
 #endif
 #endif

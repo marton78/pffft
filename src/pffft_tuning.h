@@ -137,7 +137,7 @@ typedef struct tuning_row {
 #  define X86_WHOLE_LINES(real, complex) real, complex
 #endif
 
-/* The row kernels of single precision at 256 bits on x86-64 (PF_WIDE in
+/* The row kernels of single precision at 256 bits on x86-64 (L::wide in
    pffft_priv_impl.h; wide_rows_min_* and wide_rows_max_*), which keep 16
    streams going (8 in, 8 out) where the four-lane loop keeps 8: from the
    smallest arrays up to 32 KiB (complex N up to 4096, real up to 8192;
@@ -154,7 +154,7 @@ typedef struct tuning_row {
 #define WIDE_ROWS BYTES(0), BYTES(0), WIDE_ROWS_MAX
 
 /* The [re | im] kernels of single precision at 256 bits on x86-64 (the last
-   pass of complex transforms, radix 4, 6 or 8; PF_WIDE in
+   pass of complex transforms, radix 4, 6 or 8; L::wide in
    pffft_priv_impl.h; wide_ri_min_complex, wide_ri4_max_complex,
    wide_ri6_max_complex and wide_ri8_max_complex): from 640 bytes (complex
    N = 80, the smallest array above 512 bytes) with no upper limit. In

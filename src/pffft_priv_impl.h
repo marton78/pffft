@@ -76,7 +76,7 @@
 /* the eight-lane copy has none of the functions of the API that take no
    setup (PFFFT_EIGHT_LANES): the four-lane copy's answer for the library */
 #ifndef PFFFT_EIGHT_LANES
-extern "C" int FUNC_SIMD_SIZE(void) { return SIMD_SZ; }
+extern "C" int FUNC_SIMD_SIZE(void) { return PF_OPS::lanes; }
 
 extern "C" int FUNC_MIN_FFT_SIZE(pffft_transform_t transform) {
   /* unfortunately, the fft size must be a multiple of 16 for complex FFTs
@@ -160,8 +160,7 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     moved single short lengths either way (EPYC 7763 with MSVC: -9.5% to
     +14% at n = 64 and 96).
   - Never on WebAssembly, where Emscripten's _mm_prefetch does nothing.
-  - Not where the backend says so (PF_NO_PREFETCH), which is the eight-lane
-    one of double precision (simd/pf_avx512_double.h), with a vector per
+  - Not in the eight-lane copy of double precision, with a vector per
     cache line: on a Xeon Platinum 8573C its complex transforms of 24 KiB
     to 1 MiB ran 1 to 32% slower with the prefetches than without (and so
     up to 24% slower than four lanes), at any distance from 128 to 512
@@ -186,95 +185,71 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
       integer arithmetic, which cost clang an instruction per prefetch and up
       to 5% on a Core i7-8700B) lets the compiler fold the offset into the
       instruction. */
-#  define PF_PREFETCH(pf, p, dir) do { if ((pf) & PF_ALL) \
-     _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } while (0)
+#  define PF_PREFETCH(pf, p, dir) do { if constexpr (L::prefetch) { if ((pf) & PF_ALL) \
+     _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } else (void)(pf); } while (0)
 #  define PF_ON 1
 #else
 #  define PF_PREFETCH(pf, p, dir) ((void)(pf))
 #  define PF_ON 0
 #endif
-/* two four-lane vectors per register, where the SIMD backend provides them
-   (PF_V8SF; so far one of single precision): see PF_WIDE below */
-#ifdef PF_V8SF
-#  define PF_WIDE 1
-#else
-#  define PF_WIDE 0
-#endif
-/* whole-line stores (PF_LINES, see pf_flags()): built where the vectors are
-   16 or 32 bytes, so that 4 or 2 of them make a 64-byte line */
-#if SIMD_SZ == 4
-#  define LN_ON 1
-#else
-#  define LN_ON 0
-#endif
-/* The passes of a transform whose arrays take `bytes` prefetch, from the
-   setup's prefetch threshold pf_min (bytes per array; every pass writes a
-   whole array): PF_ALL in every pass from pf_min on, PF_FIRST in the first
-   pass of rfftb1_ps from pf_min/2 on (see there). From its threshold ln_min
+/* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
+   arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
+   (bytes per array; every pass writes a whole array): PF_ALL in every pass
+   from pf_min on, PF_FIRST in the first pass of rfftb1_ps from pf_min/2 on
+   (see there). From its threshold ln_min
    on, PF_LINES: the passes that can store whole 64-byte lines at a time
-   do. With PF_WIDE, from rows_min up to rows_max, PF_ROWS: the radix-4
+   do. With L::wide, from rows_min up to rows_max, PF_ROWS: the radix-4
    passes with twiddles hold two rows per 256-bit register where they can
    and do not store whole lines; from ri_min up to ri4_max, ri6_max and
    ri8_max, PF_RI4, PF_RI6 and PF_RI8: the last complex pass of that radix
    holds each element [re | im] in a 256-bit register (the [re | im]
-   kernels). The flags of a pass are its pf_flags() & PF_PASS. */
+   kernels). The flags of a pass are its pf_flags() & Fft::pass_flags. */
 #define PF_ALL   1
 #define PF_FIRST 2
 #define PF_LINES 4
-#define PF_PASS  (PF_ALL | PF_LINES)
-#if PF_WIDE
-#  define PF_ROWS 8
-#  define PF_RI4  16
-#  define PF_RI6  32
-#  define PF_RI8  64
-#  undef PF_PASS
-#  define PF_PASS (PF_ALL | PF_LINES | PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8)
-#endif
+#define PF_ROWS  8
+#define PF_RI4   16
+#define PF_RI6   32
+#define PF_RI8   64
 /* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
-   PF_WIDE, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
+   L::wide, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
    wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
-PF_LOCAL_TYPES_BEGIN
-typedef struct pf_thresholds {
+namespace {
+template <bool Wide>
+struct PassThresholds {
   size_t pf_min, ln_min;
-#if PF_WIDE
-  size_t rows_min, rows_max;
-  size_t ri_min, ri4_max, ri6_max, ri8_max;
-#endif
   int compose; /* the split transform moves its data in one sweep over all
                   levels (split_level_sweeps_min_*; setup_long_path) */
-} pf_thresholds;
-PF_LOCAL_TYPES_END
-static int pf_flags(size_t bytes, pf_thresholds t) {
-  int f = 0;
-  if (PF_ON) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
-  if (LN_ON && bytes >= t.ln_min) f |= PF_LINES;
-#if PF_WIDE
-  if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
-  if (bytes >= t.ri_min) f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
-                              (bytes <= t.ri8_max ? PF_RI8 : 0);
-#endif
-  return f;
-}
+};
+/* written out, not derived from the other: the setup stays a type of
+   standard layout */
+template <>
+struct PassThresholds<true> {
+  size_t pf_min, ln_min;
+  size_t rows_min, rows_max;
+  size_t ri_min, ri4_max, ri6_max, ri8_max;
+  int compose;
+};
+} /* namespace */
 
 /*
-  Two four-lane vectors per register (PF_WIDE): where the SIMD backend
-  provides them (PF_V8SF and its primitives YADD, YLOAD, ...; so far x86-64
-  with AVX2 and FMA, see simd/pf_sse1_float.h: the x86-64-v3 variant of a
-  build that dispatches at run time, or a build whose own flags enable
-  them), some passes of single precision hold two four-lane vectors in each
-  256-bit register. The data layout stays the
-  four-lane one (SIMD_SZ 4), and each kernel does the operations of the loop
-  it replaces, element by element, so the results are the same bits as
-  there. That holds with contraction within one expression (this project's
-  build: -ffp-contract=on): with gcc's -ffp-contract=fast, gcc fuses
-  other products into FMAs in the four-lane loops of radix 6 than in their
-  [re | im] kernel, and the bits differ where that pass runs. Two ways to
-  pair the vectors:
+  Two four-lane vectors per register (L::wide): where the SIMD backend
+  provides them (its struct Wide with the operations YADD, YLOAD, ...; so
+  far x86-64 with AVX2 and FMA, see simd/pf_sse1_float.h: the x86-64-v3
+  variant of a build that dispatches at run time, or a build whose own flags
+  enable them), some passes of single precision hold two four-lane vectors
+  in each 256-bit register. The data layout stays the four-lane one, and
+  each kernel does the operations of the loop it replaces, element by
+  element, so the results are the same bits as there. That holds with
+  contraction within one expression (this project's build:
+  -ffp-contract=on): with gcc's -ffp-contract=fast, gcc fuses other products into
+  FMAs in the four-lane loops of radix 6 than in their [re | im] kernel, and
+  the bits differ where that pass runs. Two ways to pair the vectors:
 
   - Rows k and k+1 of a pass with twiddles: the same element of two rows,
     which share the twiddles. They lie ido or 4*ido vectors apart, so each
-    register is loaded as two halves (YCOMBINE; on x86 a load and a
-    vinsertf128 from memory) and stored as two (YLO, YHI; a store and a
+    register is loaded as two halves (YLOAD2; on x86 a load and a
+    vinsertf128 from memory) and stored as two (YSTORE2; a store and a
     vextractf128 to memory): no shuffles between registers. A pass with
     l1 == 1 has no second row.
   - [re | im], the two vectors of one complex element as they lie in
@@ -294,14 +269,14 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
   the bits.
   PFFFT_DISABLE_WIDE builds without these kernels.
 */
-#if PF_WIDE
-#  define YADD_FSIGN(a, b) (fsign < 0 ? YSUB(a, b) : YADD(a, b))
-#  define YSUB_FSIGN(a, b) (fsign < 0 ? YADD(a, b) : YSUB(a, b))
+#define YADD_FSIGN(a, b) (fsign < 0 ? YSUB(a, b) : YADD(a, b))
+#define YSUB_FSIGN(a, b) (fsign < 0 ? YADD(a, b) : YSUB(a, b))
 /* VCPLXMUL(ar, ai, LD_PS1(*wr), LD_PS1(fsign * *wi)), the sign in the FMA:
    for fsign -1, ar' = ar*wr + ai*wi and ai' = ai*wr - ar*wi with ar*wr and
-   ar*wi rounded, as there */
-#  define YCPLXMUL_FSIGN(ar, ai, Wr, Wi) do {                                  \
-    v8sf t_ = YMUL(ar, Wi);                                                    \
+   ar*wi rounded, as there. WideVec is the register's type in the templates
+   that have wide kernels. */
+#define YCPLXMUL_FSIGN(ar, ai, Wr, Wi) do {                                    \
+    WideVec t_ = YMUL(ar, Wi);                                                 \
     if (fsign < 0) {                                                           \
       ar = YFMADD(ai, Wi, YMUL(ar, Wr)); ai = YFMSUB(ai, Wr, t_);              \
     } else {                                                                   \
@@ -309,29 +284,21 @@ static int pf_flags(size_t bytes, pf_thresholds t) {
     }                                                                          \
   } while (0)
 /* VCPLXMULCONJ(ar, ai, Wr, Wi) */
-#  define YCPLXMULCONJ(ar, ai, Wr, Wi) do {                                    \
-    v8sf t_ = YMUL(ai, Wi);                                                    \
+#define YCPLXMULCONJ(ar, ai, Wr, Wi) do {                                      \
+    WideVec t_ = YMUL(ai, Wi);                                                 \
     ai = YFNMADD(ar, Wi, YMUL(ai, Wr)); ar = YFMADD(ar, Wr, t_);               \
   } while (0)
-/* [*lo | *hi], and v to *lo and *hi */
-static ALWAYS_INLINE(v8sf) yload2(const v4sf *lo, const v4sf *hi) {
-  return YCOMBINE(*lo, *hi);
-}
-static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
-  *lo = YLO(v);
-  *hi = YHI(v);
-}
 /* The row kernels step a few pointers and address the rest of their streams
    from them with a stride. Clang's loop strength reduction rewrites that into
    one base register per stream and a shared index, more than x86-64 has:
    it then reloads bases from the stack and rotates them through 20 moves per
    step. An empty asm that takes the stepped pointers as inputs and outputs
    keeps them (gcc and MSVC keep them anyway). */
-#  if defined(__clang__)
-#    define Y_KEEP(p) __asm__("" : "+r"(p))
-#  else
-#    define Y_KEEP(p) ((void)0)
-#  endif
+#if defined(__clang__)
+#  define Y_KEEP(p) __asm__("" : "+r"(p))
+#else
+#  define Y_KEEP(p) ((void)0)
+#endif
 /* The row kernels run in the transforms whose arrays the setup's
    wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
    the defaults and why): passf4<F> of Cplx4 and radf4<F> and radb4<F> of
@@ -346,13 +313,13 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    an EPYC 7763. gcc's complex row kernels win, and stay. Without them
    (PFFFT_WIDE_REAL_ROWS 0) radf4 and radb4 have no row variants, and
    wide_rows_min_real and wide_rows_max_real do nothing. */
-#  ifndef PFFFT_WIDE_REAL_ROWS
-#    if defined(__GNUC__) && !defined(__clang__)
-#      define PFFFT_WIDE_REAL_ROWS 0
-#    else
-#      define PFFFT_WIDE_REAL_ROWS 1
-#    endif
+#ifndef PFFFT_WIDE_REAL_ROWS
+#  if defined(__GNUC__) && !defined(__clang__)
+#    define PFFFT_WIDE_REAL_ROWS 0
+#  else
+#    define PFFFT_WIDE_REAL_ROWS 1
 #  endif
+#endif
 /* The [re | im] kernels (the last complex pass) run in the complex
    transforms whose arrays the setup's wide_ri_min_complex and
    wide_ri4_max_complex, wide_ri6_max_complex and wide_ri8_max_complex take
@@ -361,18 +328,17 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    PF_RI8, and the [re | im] branch of their passb4_il, passb6_il and
    passb8_il. */
 /* [re | im] kernels: the leg (x1 - x3) times i of a radix-4 butterfly as
-   passf4_bfly2_ps computes it, [x3i - x1i | x1r - x3r], from both
+   Cplx4::bfly2 computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
-#  define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))
-/* the radix-4 butterfly of passf4_ri2_ps and Cplx4::body_il with PF_LINES,
+#define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))
+/* the radix-4 butterfly of Cplx4::ri2 and Cplx4::body_il with PF_LINES,
    without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
-#  define YPASSF4_RI(c, y0, y1, y2, y3) do {                                  \
+#define YPASSF4_RI(c, y0, y1, y2, y3) do {                                    \
     const Scalar *c_ = (const Scalar *)(c);                                    \
-    v8sf c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
-    v8sf t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
+    WideVec c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
+    WideVec t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_), t4_ = YMULI4(c1_, c3_); \
     y0 = YADD(t2_, t3_); y1 = YADD_FSIGN(t1_, t4_); y2 = YSUB(t2_, t3_); y3 = YSUB_FSIGN(t1_, t4_); \
   } while (0)
-#endif
 
 /*
   Butterfly macros. Where two loops compute the same butterfly (a pass
@@ -381,7 +347,7 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
   ..._BFLY, and the radix-4 edge ones). Each expands to exactly the
   statements its callers had before, so every compiler gets the same
   program. An always-inline function with the same body (taking element
-  addresses, or pointer and stride as passf4_bfly_ps does) changed the
+  addresses, or pointer and stride as Cplx4::bfly does) changed the
   callers' code on almost every compiler: longer inner loops and new
   spills. With MSVC for x64 and AVX2, for example, the inner loops of
   complex radix 3 got 6 to 9 stack accesses per step where they had none.
@@ -476,30 +442,19 @@ static ALWAYS_INLINE(void) ystore2(v4sf *lo, v4sf *hi, v8sf v) {
    instantiated here for their place in the object (see the top of that
    file) */
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<0>;
-#if PF_ON
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL>;
-#endif
-#if PF_WIDE
 /* the [re | im] kernel (PF_RI8), with and without the prefetches */
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_RI8>;
-#  if PF_ON
 template Cplx8<SimdLayout>::Kernel Cplx8<SimdLayout>::passf8<PF_ALL | PF_RI8>;
-#  endif
-#endif
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<0>;
-#if PF_ON
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL>;
-#endif
-#if PF_WIDE
 /* the [re | im] kernel (PF_RI6), with and without the prefetches */
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_RI6>;
-#  if PF_ON
 template Cplx6<SimdLayout>::Kernel Cplx6<SimdLayout>::passf6<PF_ALL | PF_RI6>;
-#  endif
-#endif
 
-/* the backward passes with their output interleaved, for cfftb_il_ps */
-#if SIMD_SZ == 4 || SIMD_SZ == 8
+/* the backward passes with their output interleaved, for cfftb_il_ps; one
+   lane has no interleaved vectors */
+#if SIMD_SZ != 1
 template Cplx8<SimdLayout>::KernelIl Cplx8<SimdLayout>::passb8_il;
 template Cplx6<SimdLayout>::KernelIl Cplx6<SimdLayout>::passb6_il;
 template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
@@ -513,100 +468,63 @@ template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
 /* real radix 2: Real2 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<0>;
-#if PF_ON
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<PF_ALL>;
-#endif
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<0>;
-#if PF_ON
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radb2<PF_ALL>;
-#endif
 
 /* real radix 3: Real3 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<0>;
-#if PF_ON
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radf3<PF_ALL>;
-#endif
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<0>;
-#if PF_ON
 template Real3<SimdLayout>::Kernel Real3<SimdLayout>::radb3<PF_ALL>;
-#endif
 
 /* real radix 4: Real4 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<0>;
-#if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL>;
-#endif
-#if LN_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_LINES>;
-#endif
-#if PF_ON && LN_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL | PF_LINES>;
-#endif
-#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ROWS>;
-#  if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radf4<PF_ALL | PF_ROWS>;
-#  endif
-#endif
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<0>;
-#if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL>;
-#endif
-#if LN_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_LINES>;
-#endif
-#if PF_ON && LN_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_LINES>;
-#endif
-#if PF_WIDE && PFFFT_WIDE_REAL_ROWS
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ROWS>;
-#  if PF_ON
 template Real4<SimdLayout>::Kernel Real4<SimdLayout>::radb4<PF_ALL | PF_ROWS>;
-#  endif
-#endif
 
 /* real radix 5: Real5 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<0>;
-#if PF_ON
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radf5<PF_ALL>;
-#endif
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<0>;
-#if PF_ON
 template Real5<SimdLayout>::Kernel Real5<SimdLayout>::radb5<PF_ALL>;
-#endif
 
 /* real radix 8 and 6 (pffft_priv_impl.hpp), instantiated here for their
    place in the object (see the top of that file) */
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radf8;
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<0>;
-#if PF_ON
 template Real8<SimdLayout>::Kernel Real8<SimdLayout>::radb8<PF_ALL>;
-#endif
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radf6;
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<0>;
-#if PF_ON
 template Real6<SimdLayout>::Kernel Real6<SimdLayout>::radb6<PF_ALL>;
-#endif
 
 #define IFAC_MAX_SIZE 25 /* max number of integer factors for the decomposition, +2 */
 
-#if SIMD_SZ == 4 /* the split transforms */
 /* The position of element K of a split transform of L levels whose levels
    below the top did not interleave (complex) or deinterleave (real) their
    blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
    j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
    the length of the blocks of level l. split_pos_next steps from K to K + 1. */
-PF_LOCAL_TYPES_BEGIN
+namespace {
 typedef struct split_pos {
   int L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
   size_t M[IFAC_MAX_SIZE], off;
 } split_pos;
-PF_LOCAL_TYPES_END
+} /* namespace */
 
-static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
+[[maybe_unused]] static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
   int l;
   s->L = levels; s->off = 0;
   for (l = 0; l < levels; ++l) {
@@ -615,7 +533,7 @@ static void split_pos_init(split_pos *s, int n, const int *ifac, int levels) {
   }
 }
 
-static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
+[[maybe_unused]] static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
   int l = 0;
   s->off += s->M[0];
   while (++s->j[l] == s->p[l]) {
@@ -625,7 +543,6 @@ static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
     s->off += s->M[l];
   }
 }
-#endif
 
 /* the start of a setup (Fft<L>::Setup) */
 #include "pffft_setup_head.h"
@@ -641,21 +558,36 @@ static ALWAYS_INLINE(void) split_pos_next(split_pos *s) {
   (SimdFft), which the functions of the API at the end of this file call.
   The functions are described where they are defined, below and outside
   the class: inside it they would be implicitly inline, and GCC then inlines
-  far more of them. Whether one is inlined (ALWAYS_INLINE, NEVER_INLINE) is
+  far more of them (pf_flags(), small and called for whole arrays only, is
+  the exception). Whether one is inlined (ALWAYS_INLINE, NEVER_INLINE) is
   said in the class: said at the definition only, it has no effect if
   something has used the class before (a parameter of type SimdFft::Setup
   is enough), and no compiler warns.
 
-  What a copy has depends on its lanes (SIMD_SZ): four, all transforms;
-  eight, the complex transforms, which are not split; one (the build
-  without SIMD), simpler versions of the functions after the passes.
+  What a copy has depends on its lanes: four, all transforms; eight, the
+  complex transforms, which are not split; one (the build without SIMD),
+  simpler versions of the functions after the passes. All is declared for
+  every copy: a member of a template that nothing uses is not compiled.
 */
 namespace {
 template <class L>
 struct Fft {
+  using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
+  using Union  = typename L::Union;
   using Scalar = typename L::Scalar;
+  using Thresholds = PassThresholds<L::wide>;
   static constexpr int lanes = L::lanes;
+  /* the transforms besides the complex ones that are not split. Where the
+     real ones are one branch of an if, it reads
+       if (has_real && transform == PFFFT_REAL) { if constexpr (has_real) ... }
+     so that the else stays one: the first has_real drops the test, the second
+     the code. */
+  static constexpr bool has_real  = lanes != 8;
+  static constexpr bool has_split = lanes == 4;
+  /* those of the flags of pf_flags() that the passes take */
+  static constexpr int pass_flags =
+      PF_ALL | PF_LINES | (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
 
   /* one pass of a setup's plan (pass_plan) */
   struct Pass {
@@ -703,11 +635,10 @@ struct Fft {
                        the copy at the end (setup_long_path) */
     int nf_odd_lv;  /* nf_odd for a sweep per level */
     int pf;         /* pf_flags() of the arrays of the transform */
-    pf_thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
-    pf_thresholds thr_lv; /* thr for a sweep per level (compose 0) */
-#if SIMD_SZ == 4 || SIMD_SZ == 8
-    Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
-#endif
+    Thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
+    Thresholds thr_lv; /* thr for a sweep per level (compose 0) */
+    Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split;
+                                     unused with one lane */
     /* new (p) Setup starts a setup's lifetime in the memory of malloc()
        (new_setup); with only this one, no other new of it compiles. Always
        inline: called, GCC warns that free() does not match it
@@ -727,6 +658,19 @@ struct Fft {
   static_assert(offsetof(Setup, head) == 0, "Setup: the head first");
 #endif
 
+  /* the flags of the passes over arrays of `bytes` */
+  static int pf_flags(size_t bytes, Thresholds t) {
+    int f = 0;
+    if (L::prefetch) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min/2 ? PF_FIRST : 0);
+    if (L::whole_lines && bytes >= t.ln_min) f |= PF_LINES;
+    if constexpr (L::wide) {
+      if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
+      if (bytes >= t.ri_min) f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
+                                  (bytes <= t.ri8_max ? PF_RI8 : 0);
+    }
+    return f;
+  }
+
   /* the setup */
   static NEVER_INLINE(void) setup_long_path(Setup *s, size_t level_sweeps_min);
   static NEVER_INLINE(void) destroy_setup(Setup *s);
@@ -744,7 +688,6 @@ struct Fft {
                                            int pf);
   static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, const Scalar *wa,
                                           int isign, int pf);
-#if SIMD_SZ != 8
   static NEVER_INLINE(Vec *) rfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
                                        const int *ifac, int pf_mask);
   static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const Scalar *wa, const int *ifac, int pf,
@@ -753,19 +696,17 @@ struct Fft {
                                        const int *ifac, int pf_mask);
   static NEVER_INLINE(Vec *) cfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
                                        const int *ifac, int isign, int pf_mask);
-#endif
 
   /* the split transforms: their blocks one after the other */
-#if SIMD_SZ == 4
   static int split_levels(int n, const int *ifac, size_t vec_per_elem, size_t split_max);
   static NEVER_INLINE(void) split_interleave(int p, int M, int e, const Vec *src, Vec *dst);
   static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const Vec *src, Vec *dst);
   static Vec *cfft_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
-                            pf_thresholds thr);
+                            Thresholds thr);
   static Vec *cfft_split_sub_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
-                                pf_thresholds thr);
+                                Thresholds thr);
   static Vec *cfft_split_blocks_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign, int levels,
-                                   pf_thresholds thr);
+                                   Thresholds thr);
   static NEVER_INLINE(void) split_real_dein_composed(int n, const int *ifac, int levels, int r,
                                                      const Vec * RESTRICT in, Vec * RESTRICT dst);
   static NEVER_INLINE(void) split_real_inter_composed(int n, const int *ifac, int levels, int r,
@@ -775,86 +716,66 @@ struct Fft {
   static NEVER_INLINE(Vec *) rfftb1_but_last_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2,
                                                 const Scalar *wa, const int *ifac, int pf_mask);
   static Vec *rfftf_split_up_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
-                                pf_thresholds thr);
+                                Thresholds thr);
   static Vec *rfftb_split_down_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
-                                  pf_thresholds thr);
+                                  Thresholds thr);
   static Vec *rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels,
-                             pf_thresholds thr);
-  static Vec *rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels, pf_thresholds thr);
-#endif
+                             Thresholds thr);
+  static Vec *rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels, Thresholds thr);
 
   /* the first pass of a split complex transform, fused with the sweep before it */
-#if SIMD_SZ != 1
   static int split_top_fused(int p, int M);
-#endif
-#if SIMD_SZ == 4
   static void split_top_ps(int p, int mode, int M, const Vec *in, Vec *ch, const Scalar *wa, const Vec *e, Vec *tmp,
                            size_t chunk, int pf);
   static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const Scalar *wa,
                                                  const Vec *e, int pf);
-#endif
 
   /* the passes of a setup that is not split, by its plan */
-#if SIMD_SZ != 1
   static void pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, Pass *pass);
   static NEVER_INLINE(Vec *) cfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
                                             Vec *work2, int isign, int pf_mask);
   static NEVER_INLINE(Vec *) cfftf_il_ps(int nf, const Pass *pass, const Vec *in, Vec *x, Vec *y, int pf_mask);
   static NEVER_INLINE(Vec *) cfftb_il_ps(int nf, const Pass *pass, const Vec *input, Vec *work1, Vec *work2,
                                          int pf_mask);
-#endif
-#if SIMD_SZ == 4
   static NEVER_INLINE(Vec *) rfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
                                             Vec *work2, int pf_mask);
   static ALWAYS_INLINE(void) rfftb1_plan_passes(int first, int last, const Pass *pass, int pf, Vec **in, Vec **out,
                                                 Vec *work1, Vec *work2);
   static NEVER_INLINE(Vec *) rfftb1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
                                             Vec *work2, int pf_mask);
-#endif
 
   /* between the order of the passes and the canonical one */
-#if SIMD_SZ == 1 /* inlined into the transforms */
+#if SIMD_SZ == 1 /* inlined into the transforms. An attribute cannot depend on L */
   static AS_EXTERNAL void zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction);
 #else
   static AS_EXTERNAL NEVER_INLINE(void) zreorder(const Setup *setup, const Scalar *in, Scalar *out,
                                                  pffft_direction_t direction);
 #endif
-#if SIMD_SZ == 4
   static void reversed_copy(int N, const Vec *in, int in_stride, Vec *out);
   static void unreversed_copy(int N, const Vec *in, Vec *out, int out_stride);
-#endif
 
   /* the step after the forward passes (finalize) and before the backward ones
      (preprocess) */
-#if SIMD_SZ != 1
   static void cplx_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e);
   static void cplx_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
-#endif
-#if SIMD_SZ == 4
   static ALWAYS_INLINE(void) real_finalize_4x4(const Vec *in0, const Vec *in1, const Vec *in, const Vec *e, Vec *out);
   static NEVER_INLINE(void) real_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e);
   static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec *in, const Vec *e, Vec *out, int first);
   static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
-#endif
 
   /* the same fused with the reordering */
-#if SIMD_SZ != 1
   static ALWAYS_INLINE(void) store_pairs(Vec a, Vec b, Scalar *p0, Scalar *p1, Scalar *p2, Scalar *p3);
   static ALWAYS_INLINE(void) load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, const Scalar *p3,
                                         Vec *a, Vec *b);
   static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, int lines);
   static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
-#endif
-#if SIMD_SZ == 4
   static ALWAYS_INLINE(void) cplx_finalize_block(const Vec *in, const Vec *e, int k, Vec *x);
   static ALWAYS_INLINE(void) cplx_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const Vec *e, const int nb);
   static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const Vec *e, Vec *o,
                                                         const int nb);
   static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, int lines);
-#endif
 
   /* the last pass of a split complex transform, fused with the step after it */
-#if SIMD_SZ == 4
   static ALWAYS_INLINE(void) split_cplx_last_block(int p, int M, const Vec *src, const Vec *e, int k, int *j, int *m,
                                                    Vec *x);
   static ALWAYS_INLINE(void) split_cplx_last_loop(int p, int M, const Vec *src, Vec *out, const Vec *e, int reorder,
@@ -866,27 +787,25 @@ struct Fft {
                                                    int reorder, const int nb);
   static NEVER_INLINE(void) split_cplx_last_composed(int Ncvec, const int *ifac, int levels, const Vec *src, Vec *out,
                                                      const Vec *e, int backward, int reorder, int lines);
-#endif
 
   /* the reordering fused with the step after it, for real transforms */
-#if SIMD_SZ == 4
   static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const Vec *in, Vec *o0, Vec *o1);
   static ALWAYS_INLINE(void) zreorder_backward_block(int k, int dk, const Vec *in, Vec *blk);
   static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e);
-#endif
 
   /* the transforms */
+  static ALWAYS_INLINE(void) transform_body_1(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
+                                              pffft_direction_t direction, int ordered);
+  static ALWAYS_INLINE(void) transform_body_n(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
+                                              pffft_direction_t direction, int ordered);
   static ALWAYS_INLINE(void) transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
                                             pffft_direction_t direction, int ordered);
   static NEVER_INLINE(void) transform_on_stack(const Setup *setup, const Scalar *finput, Scalar *foutput,
                                                pffft_direction_t direction, int ordered);
-#if SIMD_SZ != 1
   static NEVER_INLINE(int) transform_top_il(const Setup *setup, const Vec *vinput, Vec *buff0, Vec *buff1, int ib,
                                             pffft_direction_t direction, int ordered);
-  /* four lanes only; declared for eight as well, as transform_body names it */
   static NEVER_INLINE(int) transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Vec *buff1, int ib,
                                           pffft_direction_t direction, int ordered);
-#endif
 
   /* the products of two transforms */
   static AS_EXTERNAL NEVER_INLINE(void) zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b,
@@ -894,10 +813,8 @@ struct Fft {
   static AS_EXTERNAL NEVER_INLINE(void) zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab,
                                                         Scalar scaling);
   static AS_EXTERNAL NEVER_INLINE(void) zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab);
-#if SIMD_SZ != 8
   static AS_EXTERNAL NEVER_INLINE(int) zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling);
   static AS_EXTERNAL NEVER_INLINE(int) zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab);
-#endif
 };
 using SimdFft = Fft<SimdLayout>;
 } /* namespace */
@@ -910,11 +827,11 @@ using SimdFft = Fft<SimdLayout>;
 
 /* Only this copy calls it, but it stays external: benchmarks/layout.py
    finds the copies by it. Without extern "C", a function with a parameter
-   of a type of this copy (SimdFft::Setup, and v4sf where it is a struct)
+   of a type of this copy (SimdFft::Setup, and Vec where it is a struct)
    is as good as static, and no compiler warns. This declaration gives the
    definition C linkage whether or not it says so itself. */
-extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output, v4sf *scratch,
-                                        pffft_direction_t direction, int ordered);
+extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output,
+                                        SimdFft::Vec *scratch, pffft_direction_t direction, int ordered);
 
 #define PF_SETUP_OF(h) ((SimdFft::Setup *)(h))
 #define PF_CSETUP_OF(h) ((const SimdFft::Setup *)(h))
@@ -923,7 +840,7 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
 /* The eight-lane copy of this one (PFFFT_EIGHT_LANES, pffft_eight.cpp), with
    eight lanes per vector, takes the complex transforms that new_setup hands
    it; the functions of this copy then call its functions for its setups
-   (PF_TO_TWIN). Only pointers and scalars pass between the two, whose v4sf
+   (PF_TO_TWIN). Only pointers and scalars pass between the two, whose Vec
    differ. Hidden, as the copy's definitions are: a direct call, no PLT. */
 #  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #    pragma GCC visibility push(hidden)
@@ -940,6 +857,7 @@ void PF_TWIN(zconvolve_accumulate)(const SETUP_STRUCT *s, const Scalar *a, const
                                    Scalar scaling);
 void PF_TWIN(zconvolve_scale)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling);
 void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b, Scalar *ab);
+int PF_TWIN(validate_simd_ops)(void);
 } /* extern "C" */
 #  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #    pragma GCC visibility pop
@@ -948,7 +866,7 @@ void PF_TWIN(zconvolve)(const SETUP_STRUCT *s, const Scalar *a, const Scalar *b,
    eight-lane copy runs that copy's function name, with args, instead. A
    statement of its own, without a semicolon: in a copy without twin it is
    no code at all. */
-#  define PF_OF_TWIN(s) (((const pffft_setup_head *)(s))->lanes != SIMD_SZ)
+#  define PF_OF_TWIN(s) (((const pffft_setup_head *)(s))->lanes != SimdFft::lanes)
 #  define PF_TO_TWIN(s, name, args) if (PF_OF_TWIN(s)) { PF_TWIN(name) args; return; }
 #else
 #  define PF_OF_TWIN(s) 0
@@ -1029,8 +947,7 @@ void Fft<L>::rfftb_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, con
   }
 }
 
-#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
-/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here */
+/* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf1_ps(int n, const Vec *input_readonly, Vec *work1, Vec *work2, const Scalar *wa,
                                         const int *ifac, int pf_mask) {
@@ -1039,7 +956,7 @@ typename Fft<L>::Vec *Fft<L>::rfftf1_ps(int n, const Vec *input_readonly, Vec *w
   int nf = ifac[1], k1;
   int l2 = n;
   int iw = n-1;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k1 = 1; k1 <= nf; ++k1) {
@@ -1089,28 +1006,27 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_ps(int n, const Vec *input_readonly, Vec *w
   int nf = ifac[1];
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   /* the first pass writes a buffer this transform has not touched yet,
      often out of L1: its stores stall without prefetches already from half
      of the prefetch threshold on (f64 real 1920 to 2560 on Xeons: 2 to 9%) */
   const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   (void)pf; (void)pf_first;
   assert(in != out);
-#if PF_ON
-  /* The first pass on its own, the others in a loop. Chosen per pass in
-     one loop (k1 == 1 ? pf_first : pf), short real transforms ran 3 to 8%
-     slower on a Core i7-8700B with Clang (f32 and f64, n = 64 to 160), at
-     every code layout: Clang no longer peeled the first pass, as it had
-     while pf_first came from the length. Without prefetching (PF_ON 0)
-     pf_first does not matter: one loop, as before. */
-  rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
-  rfftb1_passes(2, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
-#else
-  rfftb1_passes(1, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
-#endif
+  if constexpr (L::prefetch) {
+    /* The first pass on its own, the others in a loop. Chosen per pass in
+       one loop (k1 == 1 ? pf_first : pf), short real transforms ran 3 to 8%
+       slower on a Core i7-8700B with Clang (f32 and f64, n = 64 to 160), at
+       every code layout: Clang no longer peeled the first pass, as it had
+       while pf_first came from the length. Without L::prefetch, pf_first
+       does not matter: one loop, as before. */
+    rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
+    rfftb1_passes(2, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+  } else {
+    rfftb1_passes(1, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+  }
   return in; /* this is in fact the output .. */
 }
-#endif /* SIMD_SZ != 8 */
 
 static int decompose(int n, int *ifac, const int *ntryh) {
   int nl = n, nf = 0, i, j = 0;
@@ -1260,31 +1176,31 @@ void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
      [2, 5.., 3, 3.., 4..] -> [5.., 3.., 4.., 6]. The radix-2 and a
      radix-3 pass with twiddles go away, and all the 4s stay. The other
      factors keep their order. Without a 4, which is only possible with
-     SIMD_SZ == 1, the last pass is a 3 or a 5 at ido == 1 (idot == 2),
+     one lane, the last pass is a 3 or a 5 at ido == 1 (idot == 2),
      and a lone 2 with only 5s stays a radix-2 pass. The loop
      below writes the 6 (ido == 1) only trivial twiddles, which passf6
      does not read, as for the 8; the twiddles of all passes still take
      2*n scalars, as sum (ip-1)*ido = n-1 for any order of the factors. */
-#if SIMD_SZ == 8
-  /* Eight lanes, where n has a 3 but no lone 2 (an even power of 2: N/8 =
-     3*4^a*5^b...): one 4 becomes 2*2, a 2 to merge with the 3 below and a
-     radix-2 pass, [5.., 3.., 4.., 4] -> [2, 5.., 3.., 4.., 2] ->
-     [5.., 4.., 2, 6], as many passes. The radix-3 pass with twiddles that it
-     replaces made those lengths up to 6% less accurate than four lanes (f64
-     complex 1920). Four lanes keep their factors, and their bits. */
-  if (nf >= 2 && ifac[2] != 2 && ifac[nf+1] == 4) {
-    int k3 = 0;
-    for (k1 = 2; k1 <= nf+1; ++k1)
-      if (ifac[k1] == 3) k3 = k1;
-    if (k3) {
-      assert(nf + 3 <= IFAC_MAX_SIZE);
-      for (k1 = nf+1; k1 >= 2; --k1) ifac[k1+1] = ifac[k1];
-      ifac[2] = 2;
-      ifac[nf+2] = 2;
-      ifac[1] = ++nf;
+  if constexpr (lanes == 8) {
+    /* Eight lanes, where n has a 3 but no lone 2 (an even power of 2: N/8 =
+       3*4^a*5^b...): one 4 becomes 2*2, a 2 to merge with the 3 below and a
+       radix-2 pass, [5.., 3.., 4.., 4] -> [2, 5.., 3.., 4.., 2] ->
+       [5.., 4.., 2, 6], as many passes. The radix-3 pass with twiddles that it
+       replaces made those lengths up to 6% less accurate than four lanes (f64
+       complex 1920). Four lanes keep their factors, and their bits. */
+    if (nf >= 2 && ifac[2] != 2 && ifac[nf+1] == 4) {
+      int k3 = 0;
+      for (k1 = 2; k1 <= nf+1; ++k1)
+        if (ifac[k1] == 3) k3 = k1;
+      if (k3) {
+        assert(nf + 3 <= IFAC_MAX_SIZE);
+        for (k1 = nf+1; k1 >= 2; --k1) ifac[k1+1] = ifac[k1];
+        ifac[2] = 2;
+        ifac[nf+2] = 2;
+        ifac[1] = ++nf;
+      }
     }
   }
-#endif
   if (nf >= 2 && ifac[2] == 2) {
     int k3 = 0;
     for (k1 = 3; k1 <= nf+1; ++k1)
@@ -1366,8 +1282,7 @@ void Fft<L>::cfft_pass_ps(int ip, int ido, int l1, const Vec *in, Vec *out, cons
   }
 }
 
-#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
-/* pf_mask: pf_flags() of its arrays, of which only PF_PASS counts here.
+/* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here.
    Not inlined: the split transforms call it for their blocks, out of line
    as when the transforms that are not split called it too. */
 template <class L>
@@ -1378,7 +1293,7 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_ps(int n, const Vec *input_readonly, Vec *w
   int nf = ifac[1], k1;
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k1=2; k1<=nf+1; k1++) {
@@ -1397,7 +1312,6 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_ps(int n, const Vec *input_readonly, Vec *w
 
   return in; /* this is in fact the output .. */
 }
-#endif /* SIMD_SZ != 8 */
 
 /*
   Long transforms (issue #130).
@@ -1436,10 +1350,8 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_ps(int n, const Vec *input_readonly, Vec *w
   behind them.
 */
 
-#if SIMD_SZ == 4 || SIMD_SZ == 8 /* 8: the eight-lane copy, whose transforms are not split */
-#if SIMD_SZ == 4 /* the split transforms need split_cplx_last */
 /* the factors of the DFTs of the blocks: ifac without its first factor */
-static void split_sub_ifac(const int *ifac, int *sub) {
+[[maybe_unused]] static void split_sub_ifac(const int *ifac, int *sub) {
   int k, nf = ifac[1];
   sub[0] = ifac[0] / ifac[2]; sub[1] = nf - 1;
   for (k = 2; k <= nf; ++k) sub[k] = ifac[k + 1];
@@ -1527,7 +1439,7 @@ void Fft<L>::split_deinterleave(int p, int M, int e, const Vec *src, Vec *dst) {
    left them. */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::cfft_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign,
-                                            int levels, pf_thresholds thr) {
+                                            int levels, Thresholds thr) {
   Vec *res;
   int p, M;
   if (!levels) return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2*(size_t)n*sizeof(Vec), thr));
@@ -1545,7 +1457,7 @@ typename Fft<L>::Vec *Fft<L>::cfft_split_ps(int n, Vec *a, Vec *b, const Scalar 
    cfft_split_blocks_ps: returns a or b, as that */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::cfft_split_sub_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int isign,
-                                                int levels, pf_thresholds thr) {
+                                                int levels, Thresholds thr) {
   int p = ifac[2], M = n / p, j;
   int sub[IFAC_MAX_SIZE];
   Vec *res = 0;
@@ -1565,9 +1477,9 @@ typename Fft<L>::Vec *Fft<L>::cfft_split_sub_ps(int n, Vec *a, Vec *b, const Sca
    that array. */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::cfft_split_blocks_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac,
-                                                   int isign, int levels, pf_thresholds thr) {
+                                                   int isign, int levels, Thresholds thr) {
   cfft_pass_ps(ifac[2], n / ifac[2], 1, a, b, wa, isign,
-               pf_flags(2*(size_t)n*sizeof(Vec), thr) & PF_PASS);
+               pf_flags(2*(size_t)n*sizeof(Vec), thr) & pass_flags);
   return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr);
 }
 
@@ -1584,7 +1496,7 @@ typename Fft<L>::Vec *Fft<L>::cfft_split_blocks_ps(int n, Vec *a, Vec *b, const 
 */
 
 /* the radix of the leaves' pass the sweeps do, 0 for none */
-static int split_real_fused(const int *ifac, int levels) {
+[[maybe_unused]] static int split_real_fused(const int *ifac, int levels) {
   int r = ifac[ifac[1] + 1];
   return levels && (r == 8 || r == 4) ? r : 0;
 }
@@ -1594,7 +1506,7 @@ static int split_real_fused(const int *ifac, int levels) {
    hi the J' of the levels below (split_pos of the blocks of the top level;
    none with one level). hi.off is the offset of J' plus the element in the
    block (m) that the walker advances by one per row of J'. */
-static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels, int *P) {
+[[maybe_unused]] static void split_real_hi_init(split_pos *hi, int n, const int *ifac, int levels, int *P) {
   int sub[IFAC_MAX_SIZE], l;
   *P = ifac[2];
   split_sub_ifac(ifac, sub);
@@ -1723,7 +1635,7 @@ typename Fft<L>::Vec *Fft<L>::rfftf1_from2_ps(int n, Vec *in, Vec *work1, Vec *w
   int nf = ifac[1], k1;
   int l2 = n / ifac[nf + 1];
   int iw = n-1 - (ifac[nf + 1] - 1);
-  const int pf = pf_mask & PF_PASS;
+  const int pf = pf_mask & pass_flags;
   (void)pf;
   assert(in == work1 && nf >= 2); /* a split's leaves have 2 passes or more */
   for (k1 = 2; k1 <= nf; ++k1) {
@@ -1752,16 +1664,16 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_but_last_ps(int n, const Vec *input_readonl
   int last = ifac[1] - 1;
   int l1 = 1;
   int iw = 0;
-  const int pf = pf_mask & PF_PASS;
+  const int pf = pf_mask & pass_flags;
   const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   (void)pf; (void)pf_first;
   assert(in == work1 && last >= 1); /* a split's leaves have 2 passes or more */
-#if PF_ON
-  rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
-  rfftb1_passes(2, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
-#else
-  rfftb1_passes(1, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
-#endif
+  if constexpr (L::prefetch) {
+    rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
+    rfftb1_passes(2, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+  } else {
+    rfftb1_passes(1, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+  }
   return in;
 }
 
@@ -1770,7 +1682,7 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_but_last_ps(int n, const Vec *input_readonl
    x or y, the one with the result */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf_split_up_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac, int levels,
-                                                pf_thresholds thr) {
+                                                Thresholds thr) {
   int p, M, j, pf = pf_flags((size_t)n*sizeof(Vec), thr);
   int sub[IFAC_MAX_SIZE];
   Vec *res = 0;
@@ -1781,8 +1693,8 @@ typename Fft<L>::Vec *Fft<L>::rfftf_split_up_ps(int n, Vec *x, Vec *y, const Sca
   for (j = 0; j < p; ++j) {
     res = rfftf_split_up_ps(M, x + (size_t)j*M, y + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
   }
-  if (res == y + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, y, x, wa, pf & PF_PASS); return x; }
-  rfftf_pass_ps(p, M, 1, x, y, wa, pf & PF_PASS); return y;
+  if (res == y + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, y, x, wa, pf & pass_flags); return x; }
+  rfftf_pass_ps(p, M, 1, x, y, wa, pf & pass_flags); return y;
 }
 
 /* the composed backward before the sweep: the passes of the levels and the
@@ -1790,14 +1702,14 @@ typename Fft<L>::Vec *Fft<L>::rfftf_split_up_ps(int n, Vec *x, Vec *y, const Sca
    y, the one with the leaf blocks */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftb_split_down_ps(int n, Vec *x, Vec *y, const Scalar *wa, const int *ifac,
-                                                  int levels, pf_thresholds thr) {
+                                                  int levels, Thresholds thr) {
   int p, M, j, pf = pf_flags((size_t)n*sizeof(Vec), thr);
   int sub[IFAC_MAX_SIZE];
   Vec *res = 0;
   if (!levels) return rfftb1_but_last_ps(n, x, x, y, wa, ifac, pf);
   p = ifac[2];
   M = n / p;
-  rfftb_pass_ps(p, M, 1, x, y, wa, pf & PF_PASS);
+  rfftb_pass_ps(p, M, 1, x, y, wa, pf & pass_flags);
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = rfftb_split_down_ps(M, y + (size_t)j*M, x + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
@@ -1808,7 +1720,7 @@ typename Fft<L>::Vec *Fft<L>::rfftb_split_down_ps(int n, Vec *x, Vec *y, const S
 /* whether the composed backward real transform ends in the other array than
    the uncomposed one: it moves the data levels + 1 + (the leaves' passes,
    one fewer) times, that one 2*levels + (the leaves' passes) */
-static int split_real_bwd_flip(int composed, int levels) {
+[[maybe_unused]] static int split_real_bwd_flip(int composed, int levels) {
   return composed && (levels & 1);
 }
 
@@ -1818,7 +1730,7 @@ static int split_real_bwd_flip(int composed, int levels) {
    not written unless it is a or b. Uncomposed, in is not a. */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *b, const Scalar *wa, const int *ifac,
-                                             int levels, pf_thresholds thr) {
+                                             int levels, Thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   const Vec *res = 0;
@@ -1844,8 +1756,8 @@ typename Fft<L>::Vec *Fft<L>::rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *
     res = rfftf_split_ps(M, a + (size_t)j*M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M,
                          sub, levels - 1, thr);
   }
-  if (res == b + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, b, a, wa, pf & PF_PASS); return a; }
-  rfftf_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS); return b;
+  if (res == b + (size_t)(p - 1)*M) { rfftf_pass_ps(p, M, 1, b, a, wa, pf & pass_flags); return a; }
+  rfftf_pass_ps(p, M, 1, a, b, wa, pf & pass_flags); return b;
 }
 
 /* The real backward FFT of length n of a, into a or b (the returned one): a if
@@ -1853,7 +1765,7 @@ typename Fft<L>::Vec *Fft<L>::rfftf_split_ps(int n, const Vec *in, Vec *a, Vec *
    other one where split_real_bwd_flip. */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar *wa, const int *ifac, int levels,
-                                             pf_thresholds thr) {
+                                             Thresholds thr) {
   int p, M, j, pf;
   int sub[IFAC_MAX_SIZE];
   Vec *res = 0;
@@ -1869,7 +1781,7 @@ typename Fft<L>::Vec *Fft<L>::rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar
   }
   p = ifac[2];
   M = n / p;
-  rfftb_pass_ps(p, M, 1, a, b, wa, pf & PF_PASS);
+  rfftb_pass_ps(p, M, 1, a, b, wa, pf & pass_flags);
   split_sub_ifac(ifac, sub);
   for (j = 0; j < p; ++j) {
     res = rfftb_split_ps(M, b + (size_t)j*M, a + (size_t)j*M, wa + (p - 1)*M, sub, levels - 1, thr);
@@ -1880,31 +1792,35 @@ typename Fft<L>::Vec *Fft<L>::rfftb_split_ps(int n, Vec *a, Vec *b, const Scalar
 
 /* the number of passes of the blocks' FFTs after levels split levels, odd or
    even */
-static int split_leaf_odd(const int *ifac, int levels) {
+[[maybe_unused]] static int split_leaf_odd(const int *ifac, int levels) {
   int sub[IFAC_MAX_SIZE];
   if (!levels) return ifac[1] & 1;
   split_sub_ifac(ifac, sub);
   return split_leaf_odd(sub, levels - 1);
 }
-#endif /* SIMD_SZ == 4 */
 
 /* the first pass of a split complex transform, fused with the sweep before it:
    SplitTop (pffft_priv_impl.hpp), its kernels instantiated here for their place
-   in the object (see the top of that file) */
+   in the object (see the top of that file). An instance of this list is
+   compiled even where nothing uses it, so the list has only those that the
+   lanes of the file have: one lane has no fused first pass, eight only the
+   forward one. */
+#if SIMD_SZ != 1
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_IL>;
-#if SIMD_SZ == 4
+#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<3, SPLIT_TOP_RPRE>;
-#endif
+#  endif
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_IL>;
-#if SIMD_SZ == 4
+#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<4, SPLIT_TOP_RPRE>;
-#endif
+#  endif
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_IL>;
-#if SIMD_SZ == 4
+#  if SIMD_SZ == 4
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_PRE>;
 template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_TOP_RPRE>;
+#  endif
 #endif
 
 /* whether split_top_ps does the first pass of a split complex transform with
@@ -1914,7 +1830,6 @@ int Fft<L>::split_top_fused(int p, int M) {
   return SplitTop<L>::has_radix(p) && M % 4 == 0;
 }
 
-#if SIMD_SZ == 4 /* split transforms only */
 /* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
    backward: they preprocess chunk bytes of each block at a time into tmp
    (p*chunk bytes, or 2*p*M vectors), which is neither in nor ch */
@@ -1940,7 +1855,6 @@ void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const 
   split_top_ps(p, mode, M, y, x, wa, e, stk,
                SPLIT_TOP_STACK_BYTES / SplitTop<L>::max_radix, pf);
 }
-#endif
 
 /*
   The pass plan of a setup that is not split: for each pass, its radix, l1,
@@ -1969,7 +1883,6 @@ void Fft<L>::pass_plan(int n, const int *ifac, const Scalar *wa, int cplx, Pass 
   }
 }
 
-#if SIMD_SZ != 8 /* eight lanes: complex only, through the plan */
 /* rfftf1_ps with the nf passes of pass */
 template <class L>
 typename Fft<L>::Vec *Fft<L>::rfftf1_plan_ps(int nf, const Pass *pass, const Vec *input_readonly, Vec *work1,
@@ -1977,7 +1890,7 @@ typename Fft<L>::Vec *Fft<L>::rfftf1_plan_ps(int nf, const Pass *pass, const Vec
   Vec *in  = (Vec*)input_readonly;
   Vec *out = (in == work2 ? work1 : work2);
   int k;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   for (k = nf - 1; k >= 0; --k) {
@@ -2013,21 +1926,20 @@ typename Fft<L>::Vec *Fft<L>::rfftb1_plan_ps(int nf, const Pass *pass, const Vec
                                              Vec *work2, int pf_mask) {
   Vec *in  = (Vec*)input_readonly;
   Vec *out = (in == work2 ? work1 : work2);
-  const int pf = pf_mask & PF_PASS;
+  const int pf = pf_mask & pass_flags;
   /* as in rfftb1_ps */
   const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   (void)pf; (void)pf_first;
   assert(in != out);
-#if PF_ON
-  /* the first pass on its own, as in rfftb1_ps */
-  rfftb1_plan_passes(0, 0, pass, pf_first, &in, &out, work1, work2);
-  rfftb1_plan_passes(1, nf - 1, pass, pf, &in, &out, work1, work2);
-#else
-  rfftb1_plan_passes(0, nf - 1, pass, pf, &in, &out, work1, work2);
-#endif
+  if constexpr (L::prefetch) {
+    /* the first pass on its own, as in rfftb1_ps */
+    rfftb1_plan_passes(0, 0, pass, pf_first, &in, &out, work1, work2);
+    rfftb1_plan_passes(1, nf - 1, pass, pf, &in, &out, work1, work2);
+  } else {
+    rfftb1_plan_passes(0, nf - 1, pass, pf, &in, &out, work1, work2);
+  }
   return in;
 }
-#endif /* SIMD_SZ != 8 */
 
 /* the complex passes K1 to KL of pass (0 to nf-1: all of them), with the
    caller's in, out, work1, work2, k, isign and pf by name. A macro, as the
@@ -2052,7 +1964,7 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_plan_ps(int nf, const Pass *pass, const Vec
   Vec *in  = (Vec*)input_readonly;
   Vec *out = (in == work2 ? work1 : work2);
   int k;
-  const int pf = pf_mask & PF_PASS; /* the same for every pass */
+  const int pf = pf_mask & pass_flags; /* the same for every pass */
   (void)pf;
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 1);
@@ -2070,7 +1982,7 @@ typename Fft<L>::Vec *Fft<L>::cfftf1_plan_ps(int nf, const Pass *pass, const Vec
 template <class L>
 typename Fft<L>::Vec *Fft<L>::cfftf_il_ps(int nf, const Pass *pass, const Vec *in, Vec *x, Vec *y, int pf_mask) {
   int p = pass[0].ip, M = pass[0].ido, k;
-  const int isign = -1, pf = pf_mask & PF_PASS;
+  const int isign = -1, pf = pf_mask & pass_flags;
   Vec *work1 = x, *work2 = y, *out = y;
   assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
   /* not split_top_ps: a call of it here changed the code that compilers made
@@ -2092,7 +2004,7 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
   const Vec *in = input;
   Vec *out = (in == work2 ? work1 : work2);
   int k, last;
-  const int isign = +1, pf = pf_mask & PF_PASS;
+  const int isign = +1, pf = pf_mask & pass_flags;
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 2);
   last = pass[nf - 1].ip;
@@ -2115,8 +2027,6 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
 #ifndef PFFFT_TOP_IL_MIN_N
 #  define PFFFT_TOP_IL_MIN_N 48
 #endif
-
-#endif /* SIMD_SZ == 4 || SIMD_SZ == 8 */
 
 #undef CFFT_PLAN_PASSES
 #undef PASSF3_BFLY
@@ -2159,46 +2069,41 @@ extern "C" void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
 #define IP_COMPOSE_BWD 2
 
 template <class L>
-void Fft<L>::setup_long_path(Setup *s, size_t level_sweeps_min) {
-  size_t leaves = 1;
-  int l;
+void Fft<L>::setup_long_path(Setup *s, [[maybe_unused]] size_t level_sweeps_min) {
   s->top_il = 0;
   s->bwd_flip = 0;
   s->ip_compose = 0;
   s->thr.compose = 0;
   s->nf_odd_lv = s->nf_odd;
-#if SIMD_SZ == 4
-  for (l = 0; l < s->split; ++l) leaves *= (size_t)s->ifac[2 + l];
-  /* composed: complex transforms from 2 levels on (with one, there is
-     nothing to compose), real ones where the sweeps can do the leaves'
-     first pass (split_real_fused) */
-  if (s->split && leaves < level_sweeps_min)
-    s->thr.compose = s->transform == PFFFT_COMPLEX ? s->split >= 2 : split_real_fused(s->ifac, s->split) != 0;
-  /* In place, with nf_odd the leaves' passes, odd or even: the per-level
-     transform needs the copy at the end where nf_odd is even (real, both
-     directions; complex backward) or odd (complex forward, with the fused
-     top pass), the composed one where its own parity says so: complex
-     transforms flip nf_odd once per level below the top (each leaves its
-     result in the other array), real ones once per level. A direction
-     composes in place where that adds no copy. */
-  if (s->thr.compose && s->transform == PFFFT_COMPLEX) {
-    if (!((s->split - 1) & 1)) s->ip_compose = IP_COMPOSE_FWD | IP_COMPOSE_BWD;
-    else if (s->nf_odd || !split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2])) s->ip_compose = IP_COMPOSE_FWD;
-    else s->ip_compose = IP_COMPOSE_BWD;
-    s->nf_odd ^= (s->split - 1) & 1;
+  if constexpr (has_split) {
+    size_t leaves = 1;
+    for (int l = 0; l < s->split; ++l) leaves *= (size_t)s->ifac[2 + l];
+    /* composed: complex transforms from 2 levels on (with one, there is
+       nothing to compose), real ones where the sweeps can do the leaves'
+       first pass (split_real_fused) */
+    if (s->split && leaves < level_sweeps_min)
+      s->thr.compose = s->transform == PFFFT_COMPLEX ? s->split >= 2 : split_real_fused(s->ifac, s->split) != 0;
+    /* In place, with nf_odd the leaves' passes, odd or even: the per-level
+       transform needs the copy at the end where nf_odd is even (real, both
+       directions; complex backward) or odd (complex forward, with the fused
+       top pass), the composed one where its own parity says so: complex
+       transforms flip nf_odd once per level below the top (each leaves its
+       result in the other array), real ones once per level. A direction
+       composes in place where that adds no copy. */
+    if (s->thr.compose && s->transform == PFFFT_COMPLEX) {
+      if (!((s->split - 1) & 1)) s->ip_compose = IP_COMPOSE_FWD | IP_COMPOSE_BWD;
+      else if (s->nf_odd || !split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2])) s->ip_compose = IP_COMPOSE_FWD;
+      else s->ip_compose = IP_COMPOSE_BWD;
+      s->nf_odd ^= (s->split - 1) & 1;
+    }
+    if (s->thr.compose && s->transform == PFFFT_REAL)
+      s->ip_compose = (s->split & 1) && s->nf_odd ? 0 : IP_COMPOSE_FWD | IP_COMPOSE_BWD;
+    if (s->transform == PFFFT_REAL) s->bwd_flip = split_real_bwd_flip(s->thr.compose, s->split);
   }
-  if (s->thr.compose && s->transform == PFFFT_REAL)
-    s->ip_compose = (s->split & 1) && s->nf_odd ? 0 : IP_COMPOSE_FWD | IP_COMPOSE_BWD;
-  if (s->transform == PFFFT_REAL) s->bwd_flip = split_real_bwd_flip(s->thr.compose, s->split);
-  if (s->transform == PFFFT_COMPLEX && !s->split && s->Ncvec*lanes >= PFFFT_TOP_IL_MIN_N)
-    s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
-#elif SIMD_SZ == 8
-  (void)level_sweeps_min; (void)leaves; (void)l;
-  if (s->transform == PFFFT_COMPLEX && s->Ncvec*lanes >= PFFFT_TOP_IL_MIN_N)
-    s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
-#else
-  (void)level_sweeps_min; (void)leaves; (void)l;
-#endif
+  if constexpr (lanes != 1) {
+    if (s->transform == PFFFT_COMPLEX && (!has_split || !s->split) && s->Ncvec*lanes >= PFFFT_TOP_IL_MIN_N)
+      s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
+  }
   s->thr_lv = s->thr;
   s->thr_lv.compose = 0;
   s->long_path = s->split || s->top_il;
@@ -2229,9 +2134,7 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
      handle other cases (or maybe just switch to a scalar fft, I don't know..) */
   if (transform == PFFFT_REAL)    { if ((N%(2*lanes*lanes)) || N<=0) return s; }
   if (transform == PFFFT_COMPLEX) { if ((N%(  lanes*lanes)) || N<=0) return s; }
-#if SIMD_SZ == 8 /* the eight-lane copy has complex transforms only */
-  if (transform == PFFFT_REAL) return s;
-#endif
+  if (!has_real && transform == PFFFT_REAL) return s;
 #ifdef PF_TWIN
   /* complex transforms whose length is a multiple of 64 (8*8), of arrays up
      to eight_lanes_max_complex bytes and not split: the eight-lane copy, if
@@ -2282,29 +2185,27 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
   s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
   s->thr.compose = 0; /* setup_long_path sets it; pf_flags() copies thr before */
-#if PF_WIDE
-  s->thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
-  s->thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
-  /* real transforms have no [re | im] kernels */
-  s->thr.ri_min = transform == PFFFT_REAL ? (size_t)-1 : t->wide_ri_min_complex;
-  s->thr.ri4_max = t->wide_ri4_max_complex;
-  s->thr.ri6_max = t->wide_ri6_max_complex;
-  s->thr.ri8_max = t->wide_ri8_max_complex;
-#endif
+  if constexpr (L::wide) {
+    s->thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
+    s->thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
+    /* real transforms have no [re | im] kernels */
+    s->thr.ri_min = transform == PFFFT_REAL ? (size_t)-1 : t->wide_ri_min_complex;
+    s->thr.ri4_max = t->wide_ri4_max_complex;
+    s->thr.ri6_max = t->wide_ri6_max_complex;
+    s->thr.ri8_max = t->wide_ri8_max_complex;
+  }
   s->pf = pf_flags(array_bytes, s->thr);
   s->split = 0;
   s->nf_odd = s->ifac[1] & 1;
-#if SIMD_SZ == 4 /* the split transforms need SIMD_SZ == 4 (split_cplx_last) */
-  {
+  if constexpr (has_split) {
     int vec_per_elem = (transform == PFFFT_REAL ? 1 : 2), n = 2*s->Ncvec/vec_per_elem;
     s->split = split_levels(n, s->ifac, vec_per_elem,
                             transform == PFFFT_REAL ? t->split_max_real : t->split_max_complex);
     s->nf_odd = split_leaf_odd(s->ifac, s->split);
     pass_plan(n, s->ifac, s->twiddle, transform == PFFFT_COMPLEX, s->pass);
+  } else if constexpr (lanes != 1) { /* complex */
+    pass_plan(s->Ncvec, s->ifac, s->twiddle, 1, s->pass);
   }
-#elif SIMD_SZ == 8 /* not split */
-  pass_plan(s->Ncvec, s->ifac, s->twiddle, 1, s->pass);
-#endif
   setup_long_path(s, transform == PFFFT_REAL ? t->split_level_sweeps_min_real : t->split_level_sweeps_min_complex);
 
   /* check that N is decomposable with allowed prime factors */
@@ -2358,9 +2259,6 @@ extern "C" SETUP_STRUCT *FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform
 }
 
 
-#if SIMD_SZ == 4 || SIMD_SZ == 8 /* !defined(PFFFT_SIMD_DISABLE); 8: the eight-lane copy */
-
-#if SIMD_SZ == 4 /* real transforms */
 /* [0 0 1 2 3 4 5 6 7 8] -> [0 8 7 6 5 4 3 2 1] */
 template <class L>
 void Fft<L>::reversed_copy(int N, const Vec *in, int in_stride, Vec *out) {
@@ -2396,88 +2294,188 @@ void Fft<L>::unreversed_copy(int N, const Vec *in, Vec *out, int out_stride) {
   h0 = VSWAPHL(h0, h1);
   UNINTERLEAVE2(h0, g1, out[0], out[1]);
 }
-#endif /* SIMD_SZ == 4 */
 
 template <class L>
 void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
-  int k, N = PF_SETUP_N(setup), Ncvec = setup->Ncvec;
-  const Vec *vin = (const Vec*)in;
-  Vec *vout = (Vec*)out;
-  assert(in != out && VALIGNED(in) && VALIGNED(out));
-#if SIMD_SZ == 4 /* the eight-lane copy has complex transforms only */
-  if (setup->transform == PFFFT_REAL) {
-    int dk = N/32;
-    if (direction == PFFFT_FORWARD) {
-      for (k=0; k < dk; ++k) {
-        INTERLEAVE2(vin[k*8 + 0], vin[k*8 + 1], vout[2*(0*dk + k) + 0], vout[2*(0*dk + k) + 1]);
-        INTERLEAVE2(vin[k*8 + 4], vin[k*8 + 5], vout[2*(2*dk + k) + 0], vout[2*(2*dk + k) + 1]);
-      }
-      reversed_copy(dk, vin+2, 8, (Vec*)(out + N/2));
-      reversed_copy(dk, vin+6, 8, (Vec*)(out + N));
-    } else {
-      for (k=0; k < dk; ++k) {
-        UNINTERLEAVE2(vin[2*(0*dk + k) + 0], vin[2*(0*dk + k) + 1], vout[k*8 + 0], vout[k*8 + 1]);
-        UNINTERLEAVE2(vin[2*(2*dk + k) + 0], vin[2*(2*dk + k) + 1], vout[k*8 + 4], vout[k*8 + 5]);
-      }
-      unreversed_copy(dk, (Vec*)(in + N/4), (Vec*)(out + N - 6*lanes), -8);
-      unreversed_copy(dk, (Vec*)(in + 3*N/4), (Vec*)(out + N - 2*lanes), -8);
+  if constexpr (lanes == 1) {
+    int k, N = PF_SETUP_N(setup);
+    if (setup->transform == PFFFT_COMPLEX) {
+      for (k=0; k < 2*N; ++k) out[k] = in[k];
+      return;
     }
-  } else
-#else
-  (void)N;
-#endif
-  {
-    if (direction == PFFFT_FORWARD) {
-      for (k=0; k < Ncvec; ++k) {
-        int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
-        INTERLEAVE2(vin[k*2], vin[k*2+1], vout[kk*2], vout[kk*2+1]);
+    else if (direction == PFFFT_FORWARD) {
+      Scalar x_N = in[N-1];
+      for (k=N-1; k > 1; --k) out[k] = in[k-1];
+      out[0] = in[0];
+      out[1] = x_N;
+    } else {
+      Scalar x_N = in[1];
+      for (k=1; k < N-1; ++k) out[k] = in[k+1];
+      out[0] = in[0];
+      out[N-1] = x_N;
+    }
+  } else {
+    int k, Ncvec = setup->Ncvec;
+    [[maybe_unused]] const int N = PF_SETUP_N(setup);
+    const Vec *vin = (const Vec*)in;
+    Vec *vout = (Vec*)out;
+    assert(in != out && VALIGNED(in) && VALIGNED(out));
+    if (has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (has_real) {
+        int dk = N/32;
+        if (direction == PFFFT_FORWARD) {
+          for (k=0; k < dk; ++k) {
+            INTERLEAVE2(vin[k*8 + 0], vin[k*8 + 1], vout[2*(0*dk + k) + 0], vout[2*(0*dk + k) + 1]);
+            INTERLEAVE2(vin[k*8 + 4], vin[k*8 + 5], vout[2*(2*dk + k) + 0], vout[2*(2*dk + k) + 1]);
+          }
+          reversed_copy(dk, vin+2, 8, (Vec*)(out + N/2));
+          reversed_copy(dk, vin+6, 8, (Vec*)(out + N));
+        } else {
+          for (k=0; k < dk; ++k) {
+            UNINTERLEAVE2(vin[2*(0*dk + k) + 0], vin[2*(0*dk + k) + 1], vout[k*8 + 0], vout[k*8 + 1]);
+            UNINTERLEAVE2(vin[2*(2*dk + k) + 0], vin[2*(2*dk + k) + 1], vout[k*8 + 4], vout[k*8 + 5]);
+          }
+          unreversed_copy(dk, (Vec*)(in + N/4), (Vec*)(out + N - 6*lanes), -8);
+          unreversed_copy(dk, (Vec*)(in + 3*N/4), (Vec*)(out + N - 2*lanes), -8);
+        }
       }
     } else {
-      for (k=0; k < Ncvec; ++k) {
-        int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
-        UNINTERLEAVE2(vin[kk*2], vin[kk*2+1], vout[k*2], vout[k*2+1]);
+      if (direction == PFFFT_FORWARD) {
+        for (k=0; k < Ncvec; ++k) {
+          int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
+          INTERLEAVE2(vin[k*2], vin[k*2+1], vout[kk*2], vout[kk*2+1]);
+        }
+      } else {
+        for (k=0; k < Ncvec; ++k) {
+          int kk = (k/lanes) + (k%lanes)*(Ncvec/lanes);
+          UNINTERLEAVE2(vin[kk*2], vin[kk*2+1], vout[k*2], vout[k*2+1]);
+        }
       }
     }
   }
 }
 
-#if SIMD_SZ == 4
+/*
+  The 8x8 blocks of the complex finalize and preprocess of the eight-lane
+  copy, each shared by its two loops (cplx_finalize and
+  cplx_finalize_reorder, cplx_preprocess and cplx_reorder_preprocess).
+  Macros on the caller's named vectors r0..r7 and i0..i7, as the 4x4 blocks
+  are: with arrays of vectors (and functions that took them), Clang kept
+  the block on the stack, 66 to 100 stack accesses per block.
+
+  DFT8_FWD: the forward DFT of length 8 of z_l = r_l + i i_l, in place, in
+  natural order; with r and i swapped, the backward one. Two DFTs of length
+  4 (even and odd inputs), then the odd ones times w^s, w = exp(-i pi/4), in
+  the last butterflies: the products by 1/sqrt(2) are fused into them, one
+  rounding fewer (on its own, the product made the eight-lane transforms
+  3 to 5% less accurate than the four-lane ones at some lengths).
+*/
+#define DFT4_FWD_(x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i) { \
+    Vec t0r = VADD(x0r, x2r), t0i = VADD(x0i, x2i), t1r = VSUB(x0r, x2r), t1i = VSUB(x0i, x2i);      \
+    Vec t2r = VADD(x1r, x3r), t2i = VADD(x1i, x3i), t3r = VSUB(x1r, x3r), t3i = VSUB(x1i, x3i);      \
+    y0r = VADD(t0r, t2r); y0i = VADD(t0i, t2i);                                                       \
+    y2r = VSUB(t0r, t2r); y2i = VSUB(t0i, t2i);                                                       \
+    y1r = VADD(t1r, t3i); y1i = VSUB(t1i, t3r);                                                       \
+    y3r = VSUB(t1r, t3i); y3i = VADD(t1i, t3r);                                                       \
+  }
+#define DFT8_FWD(r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7) {                     \
+    const Vec h_ = LD_PS1((Scalar)M_SQRT1_2);                                                        \
+    Vec er0, ei0, er1, ei1, er2, ei2, er3, ei3, or0, oi0, or1, oi1, or2, oi2, or3, oi3, a_, b_;      \
+    DFT4_FWD_(r0, i0, r2, i2, r4, i4, r6, i6, er0, ei0, er1, ei1, er2, ei2, er3, ei3)                \
+    DFT4_FWD_(r1, i1, r3, i3, r5, i5, r7, i7, or0, oi0, or1, oi1, or2, oi2, or3, oi3)                \
+    r0 = VADD(er0, or0); i0 = VADD(ei0, oi0);                                                         \
+    r4 = VSUB(er0, or0); i4 = VSUB(ei0, oi0);                                                         \
+    /* s = 1: (a + ib)(1 - i)/sqrt(2) = h(a + b) + ih(b - a) */                                       \
+    a_ = VADD(or1, oi1); b_ = VSUB(oi1, or1);                                                         \
+    r1 = VMADD(a_, h_, er1); i1 = VMADD(b_, h_, ei1);                                                 \
+    r5 = VMSUB(a_, h_, er1); i5 = VMSUB(b_, h_, ei1);                                                 \
+    /* s = 2: (a + ib)(-i) = b - ia */                                                                \
+    r2 = VADD(er2, oi2); i2 = VSUB(ei2, or2);                                                         \
+    r6 = VSUB(er2, oi2); i6 = VADD(ei2, or2);                                                         \
+    /* s = 3: (a + ib)(-1 - i)/sqrt(2) = h(b - a) - ih(a + b) */                                      \
+    a_ = VSUB(oi3, or3); b_ = VADD(or3, oi3);                                                         \
+    r3 = VMADD(a_, h_, er3); i3 = VMSUB(b_, h_, ei3);                                                 \
+    r7 = VMSUB(a_, h_, er3); i7 = VMADD(b_, h_, ei3);                                                 \
+  }
+/* the vectors of a block, for M(s), s = 0..7 */
+#define EACH8_(M) M(0) M(1) M(2) M(3) M(4) M(5) M(6) M(7)
+/* CPLX_FINALIZE_8X8: the 8x8 block of the 16 vectors at in (re and im of
+   elements 8k..8k+7 of the passes' output, lane m the m-th of the 8
+   transforms of length Ncvec) with its 14 twiddles at w; afterwards r_s, i_s
+   hold elements 8k+q + s*Ncvec in lane q */
+#define CPLX_FINALIZE_8X8(in, w)                                                                     \
+  VLOAD_TRANSPOSE8((in), 2, r0, r1, r2, r3, r4, r5, r6, r7);                                         \
+  VLOAD_TRANSPOSE8((in) + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);                                     \
+  VCPLXMUL(r1, i1, (w)[0], (w)[1]); VCPLXMUL(r2, i2, (w)[2], (w)[3]);                                \
+  VCPLXMUL(r3, i3, (w)[4], (w)[5]); VCPLXMUL(r4, i4, (w)[6], (w)[7]);                                \
+  VCPLXMUL(r5, i5, (w)[8], (w)[9]); VCPLXMUL(r6, i6, (w)[10], (w)[11]);                              \
+  VCPLXMUL(r7, i7, (w)[12], (w)[13]);                                                                \
+  DFT8_FWD(r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7)
+/* CPLX_PREPROCESS_8X8: its inverse up to the factor 8, from r0..i7, with the
+   block's 14 twiddles at w, into the 16 vectors at out */
+#define CPLX_PREPROCESS_8X8(w, out)                                                                       \
+  DFT8_FWD(i0, i1, i2, i3, i4, i5, i6, i7, r0, r1, r2, r3, r4, r5, r6, r7)                           \
+  VCPLXMULCONJ(r1, i1, (w)[0], (w)[1]); VCPLXMULCONJ(r2, i2, (w)[2], (w)[3]);                        \
+  VCPLXMULCONJ(r3, i3, (w)[4], (w)[5]); VCPLXMULCONJ(r4, i4, (w)[6], (w)[7]);                        \
+  VCPLXMULCONJ(r5, i5, (w)[8], (w)[9]); VCPLXMULCONJ(r6, i6, (w)[10], (w)[11]);                      \
+  VCPLXMULCONJ(r7, i7, (w)[12], (w)[13]);                                                            \
+  VSTORE_TRANSPOSE8((out), 2, r0, r1, r2, r3, r4, r5, r6, r7);                                       \
+  VSTORE_TRANSPOSE8((out) + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7)
+#define BLOCK8_VARS_ Vec r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7
+/* r_s, i_s to out[2s], out[2s+1] */
+#define STORE8_(s) out[16*k + 2*s] = r##s; out[16*k + 2*s + 1] = i##s;
+#define LOAD8_(s) r##s = in[16*k + 2*s]; i##s = in[16*k + 2*s + 1];
+
+/* the step of the complex transforms after the forward passes: dk blocks of
+   lanes x lanes complex numbers, twiddles and a DFT of length lanes each */
 template <class L>
 void Fft<L>::cplx_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
-  int k, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
-  Vec r0, i0, r1, i1, r2, i2, r3, i3;
-  Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  int k, dk = Ncvec/lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
   for (k=0; k < dk; ++k) {
-    r0 = in[8*k+0]; i0 = in[8*k+1];
-    r1 = in[8*k+2]; i1 = in[8*k+3];
-    r2 = in[8*k+4]; i2 = in[8*k+5];
-    r3 = in[8*k+6]; i3 = in[8*k+7];
-    CPLX_FINALIZE_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e, k, r0, i0, r1, i1, r2, i2, r3, i3);
+    if constexpr (lanes == 4) {
+      Vec r0, i0, r1, i1, r2, i2, r3, i3;
+      Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+      r0 = in[8*k+0]; i0 = in[8*k+1];
+      r1 = in[8*k+2]; i1 = in[8*k+3];
+      r2 = in[8*k+4]; i2 = in[8*k+5];
+      r3 = in[8*k+6]; i3 = in[8*k+7];
+      CPLX_FINALIZE_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e, k, r0, i0, r1, i1, r2, i2, r3, i3);
 
-    *out++ = r0; *out++ = i0; *out++ = r1; *out++ = i1;
-    *out++ = r2; *out++ = i2; *out++ = r3; *out++ = i3;
+      *out++ = r0; *out++ = i0; *out++ = r1; *out++ = i1;
+      *out++ = r2; *out++ = i2; *out++ = r3; *out++ = i3;
+    } else { /* eight lanes */
+      BLOCK8_VARS_;
+      CPLX_FINALIZE_8X8(in + 16*k, e + 14*k);
+      EACH8_(STORE8_)
+    }
   }
 }
 
+/* its inverse, before the backward passes */
 template <class L>
 void Fft<L>::cplx_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
-  int k, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
-  Vec r0, i0, r1, i1, r2, i2, r3, i3;
-  Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+  int k, dk = Ncvec/lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
   for (k=0; k < dk; ++k) {
-    r0 = in[8*k+0]; i0 = in[8*k+1];
-    r1 = in[8*k+2]; i1 = in[8*k+3];
-    r2 = in[8*k+4]; i2 = in[8*k+5];
-    r3 = in[8*k+6]; i3 = in[8*k+7];
-    CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3,
-                        e[k*6+0], e[k*6+1], e[k*6+2], e[k*6+3], e[k*6+4], e[k*6+5]);
-    *out++ = r0; *out++ = i0; *out++ = r1; *out++ = i1;
-    *out++ = r2; *out++ = i2; *out++ = r3; *out++ = i3;
+    if constexpr (lanes == 4) {
+      Vec r0, i0, r1, i1, r2, i2, r3, i3;
+      Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+      r0 = in[8*k+0]; i0 = in[8*k+1];
+      r1 = in[8*k+2]; i1 = in[8*k+3];
+      r2 = in[8*k+4]; i2 = in[8*k+5];
+      r3 = in[8*k+6]; i3 = in[8*k+7];
+      CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3,
+                          e[k*6+0], e[k*6+1], e[k*6+2], e[k*6+3], e[k*6+4], e[k*6+5]);
+      *out++ = r0; *out++ = i0; *out++ = r1; *out++ = i1;
+      *out++ = r2; *out++ = i2; *out++ = r3; *out++ = i3;
+    } else { /* eight lanes */
+      BLOCK8_VARS_;
+      EACH8_(LOAD8_)
+      CPLX_PREPROCESS_8X8(e + 14*k, out + 16*k);
+    }
   }
 }
-
 
 template <class L>
 void Fft<L>::real_finalize_4x4(const Vec *in0, const Vec *in1, const Vec *in, const Vec *e, Vec *out) {
@@ -2575,7 +2573,7 @@ void Fft<L>::real_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   int k, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
 
-  v4sf_union cr, ci, *uout = (v4sf_union*)out;
+  Union cr, ci, *uout = (Union*)out;
   Vec save = in[7], zero=VZERO();
   Scalar xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
   static const Scalar s = (Scalar)(M_SQRT1_2);
@@ -2645,7 +2643,7 @@ void Fft<L>::real_preprocess_4x4(const Vec *in, const Vec *e, Vec *out, int firs
 }
 
 /* the edges of the real preprocess (real_preprocess and
-   real_reorder_preprocess), in the caller's Xr, Xi (v4sf_union) and scalars
+   real_reorder_preprocess), in the caller's Xr, Xi (Union) and scalars
    cr0 .. ci3. REAL_PREPROCESS_GATHER: lane 0 of vectors 2q and 2q+1 of
    block 0, src, before it is preprocessed, for q = 0..3.
    REAL_PREPROCESS_EDGE: from those, with s = sqrt(2), the 4 lanes of the
@@ -2684,7 +2682,7 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   int k, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
   /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
 
-  v4sf_union Xr, Xi, *uout = (v4sf_union*)out;
+  Union Xr, Xi, *uout = (Union*)out;
   Scalar cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
   static const Scalar s = (Scalar)M_SQRT2;
   assert(in != out);
@@ -2701,124 +2699,11 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
 
-#else /* SIMD_SZ == 8 */
-
-/*
-  The 8x8 blocks of the complex finalize and preprocess of the eight-lane
-  copy, each shared by its two loops (cplx_finalize and
-  cplx_finalize_reorder, cplx_preprocess and cplx_reorder_preprocess).
-  Macros on the caller's named vectors r0..r7 and i0..i7, as the 4x4 blocks
-  are: with arrays of vectors (and functions that took them), Clang kept
-  the block on the stack, 66 to 100 stack accesses per block.
-
-  DFT8_FWD: the forward DFT of length 8 of z_l = r_l + i i_l, in place, in
-  natural order; with r and i swapped, the backward one. Two DFTs of length
-  4 (even and odd inputs), then the odd ones times w^s, w = exp(-i pi/4), in
-  the last butterflies: the products by 1/sqrt(2) are fused into them, one
-  rounding fewer (on its own, the product made the eight-lane transforms
-  3 to 5% less accurate than the four-lane ones at some lengths).
-*/
-#define DFT4_FWD_(x0r, x0i, x1r, x1i, x2r, x2i, x3r, x3i, y0r, y0i, y1r, y1i, y2r, y2i, y3r, y3i) { \
-    Vec t0r = VADD(x0r, x2r), t0i = VADD(x0i, x2i), t1r = VSUB(x0r, x2r), t1i = VSUB(x0i, x2i);      \
-    Vec t2r = VADD(x1r, x3r), t2i = VADD(x1i, x3i), t3r = VSUB(x1r, x3r), t3i = VSUB(x1i, x3i);      \
-    y0r = VADD(t0r, t2r); y0i = VADD(t0i, t2i);                                                       \
-    y2r = VSUB(t0r, t2r); y2i = VSUB(t0i, t2i);                                                       \
-    y1r = VADD(t1r, t3i); y1i = VSUB(t1i, t3r);                                                       \
-    y3r = VSUB(t1r, t3i); y3i = VADD(t1i, t3r);                                                       \
-  }
-#define DFT8_FWD(r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7) {                     \
-    const Vec h_ = LD_PS1((Scalar)M_SQRT1_2);                                                        \
-    Vec er0, ei0, er1, ei1, er2, ei2, er3, ei3, or0, oi0, or1, oi1, or2, oi2, or3, oi3, a_, b_;      \
-    DFT4_FWD_(r0, i0, r2, i2, r4, i4, r6, i6, er0, ei0, er1, ei1, er2, ei2, er3, ei3)                \
-    DFT4_FWD_(r1, i1, r3, i3, r5, i5, r7, i7, or0, oi0, or1, oi1, or2, oi2, or3, oi3)                \
-    r0 = VADD(er0, or0); i0 = VADD(ei0, oi0);                                                         \
-    r4 = VSUB(er0, or0); i4 = VSUB(ei0, oi0);                                                         \
-    /* s = 1: (a + ib)(1 - i)/sqrt(2) = h(a + b) + ih(b - a) */                                       \
-    a_ = VADD(or1, oi1); b_ = VSUB(oi1, or1);                                                         \
-    r1 = VMADD(a_, h_, er1); i1 = VMADD(b_, h_, ei1);                                                 \
-    r5 = VMSUB(a_, h_, er1); i5 = VMSUB(b_, h_, ei1);                                                 \
-    /* s = 2: (a + ib)(-i) = b - ia */                                                                \
-    r2 = VADD(er2, oi2); i2 = VSUB(ei2, or2);                                                         \
-    r6 = VSUB(er2, oi2); i6 = VADD(ei2, or2);                                                         \
-    /* s = 3: (a + ib)(-1 - i)/sqrt(2) = h(b - a) - ih(a + b) */                                      \
-    a_ = VSUB(oi3, or3); b_ = VADD(or3, oi3);                                                         \
-    r3 = VMADD(a_, h_, er3); i3 = VMSUB(b_, h_, ei3);                                                 \
-    r7 = VMSUB(a_, h_, er3); i7 = VMADD(b_, h_, ei3);                                                 \
-  }
-/* VTRANSPOSE8 of the 8 vectors at p, p + st, ..., p + 7*st, into r0..r7,
-   where the backend has no faster way */
-#ifndef VLOAD_TRANSPOSE8
-#  define VLOAD_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) {                                 \
-    r0 = (p)[0]; r1 = (p)[st]; r2 = (p)[2*(st)]; r3 = (p)[3*(st)];                                   \
-    r4 = (p)[4*(st)]; r5 = (p)[5*(st)]; r6 = (p)[6*(st)]; r7 = (p)[7*(st)];                          \
-    VTRANSPOSE8(r0, r1, r2, r3, r4, r5, r6, r7);                                                     \
-  }
-#endif
-#ifndef VSTORE_TRANSPOSE8
-#  define VSTORE_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) {                                \
-    VTRANSPOSE8(r0, r1, r2, r3, r4, r5, r6, r7);                                                     \
-    (p)[0] = r0; (p)[st] = r1; (p)[2*(st)] = r2; (p)[3*(st)] = r3;                                   \
-    (p)[4*(st)] = r4; (p)[5*(st)] = r5; (p)[6*(st)] = r6; (p)[7*(st)] = r7;                          \
-  }
-#endif
-/* the vectors of a block, for M(s), s = 0..7 */
-#define EACH8_(M) M(0) M(1) M(2) M(3) M(4) M(5) M(6) M(7)
-/* CPLX_FINALIZE_8X8: the 8x8 block of the 16 vectors at in (re and im of
-   elements 8k..8k+7 of the passes' output, lane m the m-th of the 8
-   transforms of length Ncvec) with its 14 twiddles at w; afterwards r_s, i_s
-   hold elements 8k+q + s*Ncvec in lane q */
-#define CPLX_FINALIZE_8X8(in, w)                                                                     \
-  VLOAD_TRANSPOSE8((in), 2, r0, r1, r2, r3, r4, r5, r6, r7);                                         \
-  VLOAD_TRANSPOSE8((in) + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);                                     \
-  VCPLXMUL(r1, i1, (w)[0], (w)[1]); VCPLXMUL(r2, i2, (w)[2], (w)[3]);                                \
-  VCPLXMUL(r3, i3, (w)[4], (w)[5]); VCPLXMUL(r4, i4, (w)[6], (w)[7]);                                \
-  VCPLXMUL(r5, i5, (w)[8], (w)[9]); VCPLXMUL(r6, i6, (w)[10], (w)[11]);                              \
-  VCPLXMUL(r7, i7, (w)[12], (w)[13]);                                                                \
-  DFT8_FWD(r0, r1, r2, r3, r4, r5, r6, r7, i0, i1, i2, i3, i4, i5, i6, i7)
-/* CPLX_PREPROCESS_8X8: its inverse up to the factor 8, from r0..i7, with the
-   block's 14 twiddles at w, into the 16 vectors at out */
-#define CPLX_PREPROCESS_8X8(w, out)                                                                       \
-  DFT8_FWD(i0, i1, i2, i3, i4, i5, i6, i7, r0, r1, r2, r3, r4, r5, r6, r7)                           \
-  VCPLXMULCONJ(r1, i1, (w)[0], (w)[1]); VCPLXMULCONJ(r2, i2, (w)[2], (w)[3]);                        \
-  VCPLXMULCONJ(r3, i3, (w)[4], (w)[5]); VCPLXMULCONJ(r4, i4, (w)[6], (w)[7]);                        \
-  VCPLXMULCONJ(r5, i5, (w)[8], (w)[9]); VCPLXMULCONJ(r6, i6, (w)[10], (w)[11]);                      \
-  VCPLXMULCONJ(r7, i7, (w)[12], (w)[13]);                                                            \
-  VSTORE_TRANSPOSE8((out), 2, r0, r1, r2, r3, r4, r5, r6, r7);                                       \
-  VSTORE_TRANSPOSE8((out) + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7)
-#define BLOCK8_VARS_ Vec r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7
-/* r_s, i_s to out[2s], out[2s+1] */
-#define STORE8_(s) out[16*k + 2*s] = r##s; out[16*k + 2*s + 1] = i##s;
-#define LOAD8_(s) r##s = in[16*k + 2*s]; i##s = in[16*k + 2*s + 1];
-
-template <class L>
-void Fft<L>::cplx_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
-  int k, dk = Ncvec/lanes; /* number of 8x8 blocks */
-  BLOCK8_VARS_;
-  assert(in != out);
-  for (k=0; k < dk; ++k) {
-    CPLX_FINALIZE_8X8(in + 16*k, e + 14*k);
-    EACH8_(STORE8_)
-  }
-}
-
-template <class L>
-void Fft<L>::cplx_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
-  int k, dk = Ncvec/lanes; /* number of 8x8 blocks */
-  BLOCK8_VARS_;
-  assert(in != out);
-  for (k=0; k < dk; ++k) {
-    EACH8_(LOAD8_)
-    CPLX_PREPROCESS_8X8(e + 14*k, out + 16*k);
-  }
-}
-
-#endif /* SIMD_SZ */
-
 
 /*
   The ordered transforms: zreorder fused with the step before it
   (forward) or after it (backward), which saves a sweep over the data. Each
-  4x4 block of the finalize or preprocess step is reordered right away.
+  block of the finalize or preprocess step is reordered right away.
 */
 
 #ifdef VPAIRS
@@ -2865,7 +2750,6 @@ void Fft<L>::load_pairs(const Scalar *p0, const Scalar *p1, const Scalar *p2, co
 #  define UNINTERLEAVE2_FROM(p, a, b) UNINTERLEAVE2((p)[0], (p)[1], a, b)
 #endif
 
-#if SIMD_SZ == 4
 /* the 4x4 block k of cplx_finalize_reorder, with the same arithmetic: element
    4k+q in x[2q], x[2q+1] */
 template <class L>
@@ -2896,64 +2780,54 @@ void Fft<L>::cplx_finalize_reorder_loop(int dk, const Vec *in, Vec *out, const V
   }
 }
 
-/* cplx_finalize, then zreorder forward. lines (PF_LINES): with
-   16-byte vectors, two blocks per step, so that each of the 4 streams gets
-   a whole 64-byte line (4 vectors) at a time rather than half of one */
-template <class L>
-void Fft<L>::cplx_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, int lines) {
-  int dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
-  assert(in != out);
-  if (lines && sizeof(Vec) == 16 && dk % 2 == 0) cplx_finalize_reorder_loop(dk, in, out, e, 2);
-  else cplx_finalize_reorder_loop(dk, in, out, e, 1);
-}
-
-/* zreorder backward, then cplx_preprocess */
-template <class L>
-void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
-  int k, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
-  Vec r0, i0, r1, i1, r2, i2, r3, i3;
-  Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-  const Vec *in0 = in, *in1 = in + 2*dk, *in2 = in + 4*dk, *in3 = in + 6*dk;
-  assert(in != out);
-  for (k=0; k < dk; ++k) {
-    UNINTERLEAVE2_FROM(in0 + 2*k, r0, i0);
-    UNINTERLEAVE2_FROM(in1 + 2*k, r1, i1);
-    UNINTERLEAVE2_FROM(in2 + 2*k, r2, i2);
-    UNINTERLEAVE2_FROM(in3 + 2*k, r3, i3);
-    CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3,
-                        e[k*6+0], e[k*6+1], e[k*6+2], e[k*6+3], e[k*6+4], e[k*6+5]);
-    out[8*k+0] = r0; out[8*k+1] = i0; out[8*k+2] = r1; out[8*k+3] = i1;
-    out[8*k+4] = r2; out[8*k+5] = i2; out[8*k+6] = r3; out[8*k+7] = i3;
-  }
-}
-
-#else /* SIMD_SZ == 8 */
-
-/* cplx_finalize, then zreorder forward: element 8k+q + s*Ncvec to
-   pair k + s*dk (stream s) */
+/* cplx_finalize, then zreorder forward: element lanes*k+q + s*Ncvec to pair
+   k + s*dk (stream s). lines (PF_LINES): with 16-byte vectors, two blocks per
+   step, so that each of the 4 streams gets a whole 64-byte line (4 vectors) at
+   a time rather than half of one. With eight lanes each stream gets a pair of
+   32- or 64-byte vectors per block. */
 #define INTERLEAVE8_(s) INTERLEAVE2(r##s, i##s, out[2*(k + s*dk)], out[2*(k + s*dk) + 1]);
-template <class L>
-void Fft<L>::cplx_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, int lines) {
-  int k, dk = Ncvec/lanes; /* number of 8x8 blocks */
-  BLOCK8_VARS_;
-  (void)lines; /* each stream gets a 32- or 64-byte vector pair per block */
-  assert(in != out);
-  for (k=0; k < dk; ++k) {
-    CPLX_FINALIZE_8X8(in + 16*k, e + 14*k);
-    EACH8_(INTERLEAVE8_)
-  }
-}
-
-/* zreorder backward, then cplx_preprocess */
 #define UNINTERLEAVE8_(s) UNINTERLEAVE2(in[2*(k + s*dk)], in[2*(k + s*dk) + 1], r##s, i##s);
 template <class L>
-void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
-  int k, dk = Ncvec/lanes; /* number of 8x8 blocks */
-  BLOCK8_VARS_;
+void Fft<L>::cplx_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec *e, [[maybe_unused]] int lines) {
+  int dk = Ncvec/lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
-  for (k=0; k < dk; ++k) {
-    EACH8_(UNINTERLEAVE8_)
-    CPLX_PREPROCESS_8X8(e + 14*k, out + 16*k);
+  if constexpr (lanes == 4) {
+    if (lines && sizeof(Vec) == 16 && dk % 2 == 0) cplx_finalize_reorder_loop(dk, in, out, e, 2);
+    else cplx_finalize_reorder_loop(dk, in, out, e, 1);
+  } else { /* eight lanes */
+    for (int k = 0; k < dk; ++k) {
+      BLOCK8_VARS_;
+      CPLX_FINALIZE_8X8(in + 16*k, e + 14*k);
+      EACH8_(INTERLEAVE8_)
+    }
+  }
+}
+
+/* zreorder backward, then cplx_preprocess */
+template <class L>
+void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
+  int k, dk = Ncvec/lanes; /* number of 4x4 or 8x8 matrix blocks */
+  assert(in != out);
+  if constexpr (lanes == 4) {
+    Vec r0, i0, r1, i1, r2, i2, r3, i3;
+    Vec sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+    const Vec *in0 = in, *in1 = in + 2*dk, *in2 = in + 4*dk, *in3 = in + 6*dk;
+    for (k=0; k < dk; ++k) {
+      UNINTERLEAVE2_FROM(in0 + 2*k, r0, i0);
+      UNINTERLEAVE2_FROM(in1 + 2*k, r1, i1);
+      UNINTERLEAVE2_FROM(in2 + 2*k, r2, i2);
+      UNINTERLEAVE2_FROM(in3 + 2*k, r3, i3);
+      CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3,
+                          e[k*6+0], e[k*6+1], e[k*6+2], e[k*6+3], e[k*6+4], e[k*6+5]);
+      out[8*k+0] = r0; out[8*k+1] = i0; out[8*k+2] = r1; out[8*k+3] = i1;
+      out[8*k+4] = r2; out[8*k+5] = i2; out[8*k+6] = r3; out[8*k+7] = i3;
+    }
+  } else { /* eight lanes */
+    for (k=0; k < dk; ++k) {
+      BLOCK8_VARS_;
+      EACH8_(UNINTERLEAVE8_)
+      CPLX_PREPROCESS_8X8(e + 14*k, out + 16*k);
+    }
   }
 }
 #undef INTERLEAVE8_
@@ -2967,9 +2841,6 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const V
 #undef DFT8_FWD
 #undef DFT4_FWD_
 
-#endif /* SIMD_SZ */
-
-#if SIMD_SZ == 4 /* real and split transforms */
 #if !defined(VPAIRS) || defined(VPAIRS_LOADS_ONLY)
 /* the loop of real_finalize_reorder, nb blocks per step (a constant); o:
    block 0, which the caller has computed. Each stream gets its vectors in
@@ -3049,7 +2920,7 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec
   Vec o[8];
   Vec cr_v = in[0], ci_v = in[Ncvec*2-1], zero = VZERO();
   Scalar xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
-  v4sf_union cr, ci;
+  Union cr, ci;
   static const Scalar s = (Scalar)(M_SQRT1_2);
   assert(in != out);
   cr.v = cr_v; ci.v = ci_v;
@@ -3247,7 +3118,7 @@ void Fft<L>::zreorder_backward_block(int k, int dk, const Vec *in, Vec *blk) {
 template <class L>
 void Fft<L>::real_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
   int k, q, dk = Ncvec/lanes; /* number of 4x4 matrix blocks */
-  v4sf_union Xr, Xi, *uout = (v4sf_union*)out;
+  Union Xr, Xi, *uout = (Union*)out;
   Vec blk[8];
   Scalar cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
   static const Scalar s = (Scalar)M_SQRT2;
@@ -3263,7 +3134,6 @@ void Fft<L>::real_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const V
   }
   REAL_PREPROCESS_EDGE(uout, Ncvec);
 }
-#endif /* SIMD_SZ == 4 */
 
 #undef CPLX_FINALIZE_4X4
 #undef CPLX_PREPROCESS_4X4
@@ -3323,13 +3193,12 @@ int Fft<L>::transform_top_il(const Setup *setup, const Vec *vinput, Vec *buff0, 
    that path is a large part of the cost of short transforms. buff0 is the
    output, buff1 the work array; ib as in FUNC_TRANSFORM_INTERNAL. Returns
    the index of the array that holds the result. */
-#if SIMD_SZ == 4
 template <class L>
 int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Vec *buff1, int ib,
                            pffft_direction_t direction, int ordered) {
   int k, Ncvec = setup->Ncvec, nf_odd = setup->nf_odd;
   Vec *buff[2];
-  const pf_thresholds *thr = &setup->thr;
+  const Thresholds *thr = &setup->thr;
   if (!setup->split) return transform_top_il(setup, vinput, buff0, buff1, ib, direction, ordered);
   buff[0] = buff0;
   buff[1] = buff1;
@@ -3357,7 +3226,7 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
       int p = setup->ifac[2];
       if (split_top_fused(p, Ncvec/p)) {
         if (vinput == b) { b = a; a = buff[!nf_odd]; } /* in place: the copy at the end is needed */
-        split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & PF_PASS);
+        split_top_ps(p, SPLIT_TOP_IL, Ncvec/p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf & pass_flags);
         res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, -1, setup->split, *thr);
       } else {
         for (k=0; k < Ncvec; ++k) {
@@ -3392,10 +3261,10 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
         int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
         if (vinput != a && vinput != b) {
           split_top_ps(p, mode, Ncvec/p, vinput, b, setup->twiddle, (Vec*)setup->e, a,
-                       SPLIT_TOP_CHUNK_BYTES, setup->pf & PF_PASS);
+                       SPLIT_TOP_CHUNK_BYTES, setup->pf & pass_flags);
         } else {
           if (vinput == a) { a = b; b = buff[nf_odd]; } /* b is vinput */
-          split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (Vec*)setup->e, setup->pf & PF_PASS);
+          split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (Vec*)setup->e, setup->pf & pass_flags);
         }
         res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->ifac, +1, setup->split, *thr);
       } else {
@@ -3415,334 +3284,14 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
   }
   return ib;
 }
-#endif
 
-/* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL) */
+/* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL): with one lane,
+   transform_body_1, with more, transform_body_n. They share little: one lane
+   has no vectors to interleave and no finalize or preprocess step, and its
+   reordering is a step of its own. */
 template <class L>
-void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
-                            pffft_direction_t direction, int ordered) {
-  int k, Ncvec   = setup->Ncvec;
-  int nf_odd = setup->nf_odd;
-  const Vec *vinput = (const Vec*)finput;
-  Vec *voutput      = (Vec*)foutput;
-  Vec *buff[2];
-  /* the reordering of the ordered transforms is fused with the step next to
-     it, so it takes no step of its own */
-  int ib = (nf_odd ? 1 : 0);
-
-  buff[0] = voutput;
-  buff[1] = scratch;
-  assert(VALIGNED(finput) && VALIGNED(foutput));
-
-  /* assert(finput != foutput); */
-  if (setup->long_path) {
-    if constexpr (lanes == 4) ib = transform_long(setup, vinput, buff[0], buff[1], ib, direction, ordered);
-    else ib = transform_top_il(setup, vinput, buff[0], buff[1], ib, direction, ordered); /* no split */
-  } else if (direction == PFFFT_FORWARD) {
-    ib = !ib;
-#if SIMD_SZ == 4 /* the eight-lane copy has complex transforms only */
-    if (setup->transform == PFFFT_REAL) {
-      ib = (rfftf1_plan_ps(setup->ifac[1], setup->pass, vinput, buff[ib], buff[!ib],
-                           setup->pf) == buff[0] ? 0 : 1);
-      if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e, setup->pf & PF_LINES);
-      else real_finalize(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e);
-      ib = !ib;
-    } else
-#endif
-    {
-      Vec *tmp = buff[ib];
-      for (k=0; k < Ncvec; ++k) {
-        UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
-      }
-      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[!ib], buff[ib],
-                           -1, setup->pf) == buff[0] ? 0 : 1);
-      if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e, setup->pf & PF_LINES);
-      else cplx_finalize(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e);
-      ib = !ib;
-    }
-  } else {
-    if (vinput == buff[ib]) {
-      ib = !ib; /* may happen when finput == foutput */
-    }
-#if SIMD_SZ == 4
-    if (setup->transform == PFFFT_REAL) {
-      if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
-      else real_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
-      ib = (rfftb1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
-                           setup->pf) == buff[0] ? 0 : 1);
-    } else
-#endif
-    {
-      if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
-      else cplx_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
-      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
-                           +1, setup->pf) == buff[0] ? 0 : 1);
-      for (k=0; k < Ncvec; ++k) {
-        INTERLEAVE2(buff[ib][k*2], buff[ib][k*2+1], buff[ib][k*2], buff[ib][k*2+1]);
-      }
-    }
-  }
-
-  if (buff[ib] != voutput) {
-    /* extra copy required -- this situation should only happen when finput == foutput */
-    assert(finput==foutput);
-    for (k=0; k < Ncvec; ++k) {
-      Vec a = buff[ib][2*k], b = buff[ib][2*k+1];
-      voutput[2*k] = a; voutput[2*k+1] = b;
-    }
-    ib = !ib;
-  }
-  assert(buff[ib] == voutput);
-}
-
-/* FUNC_TRANSFORM_INTERNAL without a work array (scratch NULL): with one on
-   the stack, and a copy of transform_body of its own. Out of line, so that
-   the transform with the caller's work array allocates nothing on the
-   stack at run time: the array in its frame, even of one vector, cost a
-   call of ___chkstk_darwin on Apple's platforms, stack-clash probes with
-   Ubuntu's gcc, __chkstk with MSVC, and a frame pointer on every call. With
-   a call of FUNC_TRANSFORM_INTERNAL here instead of the copy, the
-   transforms without a work array lost up to 11% on an M2 (f32 real
-   32). */
-template <class L>
-void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *finput, Scalar *foutput,
-                                pffft_direction_t direction, int ordered) {
-  VLA_ARRAY_ON_STACK(Vec, scratch, setup->Ncvec*2);
-  transform_body(setup, finput, foutput, scratch, direction, ordered);
-}
-
-/* one step of the loop of the three convolutions below: two complex
-   vectors of a and b, from vector K on, multiplied, and each product x, for
-   vector j of ab, passed to STORE(j, x): ZCONV_ACCUMULATE (ab += x*scaling),
-   ZCONV_SCALE (ab = x*scaling) or ZCONV_PLAIN (ab = x). It uses the
-   caller's va, vb, vab and vscal by name. A macro for the reason and with
-   the rules given above PASSF3_BFLY: one always-inline function for the
-   three loops made a loop longer on MSVC (for x64 and arm64) whichever
-   loop it took, since the loops count in different ways (the indices 2*i
-   or k). */
-#define ZCONV_STEP(K, ar, ai, br, bi, STORE)                                   \
-  ar = va[K+0]; ai = va[K+1];                                                  \
-  br = vb[K+0]; bi = vb[K+1];                                                  \
-  VCPLXMUL(ar, ai, br, bi);                                                    \
-  STORE(K+0, ar);                                                              \
-  STORE(K+1, ai);                                                              \
-  ar = va[K+2]; ai = va[K+3];                                                  \
-  br = vb[K+2]; bi = vb[K+3];                                                  \
-  VCPLXMUL(ar, ai, br, bi);                                                    \
-  STORE(K+2, ar);                                                              \
-  STORE(K+3, ai)
-#define ZCONV_ACCUMULATE(j, x) vab[j] = VMADD(x, vscal, vab[j])
-#define ZCONV_SCALE(j, x) vab[j] = VMUL(x, vscal)
-#define ZCONV_PLAIN(j, x) vab[j] = x
-
-template <class L>
-void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
-  int Ncvec = s->Ncvec;
-  const Vec *va = (const Vec*)a;
-  const Vec *vb = (const Vec*)b;
-  Vec *vab = (Vec*)ab;
-
-  Scalar ar0, ai0, br0, bi0, abr0, abi0;
-  Vec vscal = LD_PS1(scaling);
-  int i;
-
-  assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  ar0 = ((v4sf_union*)va)[0].f[0];
-  ai0 = ((v4sf_union*)va)[1].f[0];
-  br0 = ((v4sf_union*)vb)[0].f[0];
-  bi0 = ((v4sf_union*)vb)[1].f[0];
-  abr0 = ((v4sf_union*)vab)[0].f[0];
-  abi0 = ((v4sf_union*)vab)[1].f[0];
-
-  for (i=0; i < Ncvec; i += 2) {
-    Vec ar, ai, br, bi;
-    ZCONV_STEP(2*i, ar, ai, br, bi, ZCONV_ACCUMULATE);
-  }
-  if (s->transform == PFFFT_REAL) {
-    ((v4sf_union*)vab)[0].f[0] = abr0 + ar0*br0*scaling;
-    ((v4sf_union*)vab)[1].f[0] = abi0 + ai0*bi0*scaling;
-  }
-}
-
-template <class L>
-void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
-  Vec vscal = LD_PS1(scaling);
-  const Vec *va = (const Vec*)a;
-  const Vec *vb = (const Vec*)b;
-  Vec *vab = (Vec*)ab;
-  Scalar sar, sai, sbr, sbi;
-  int k; /* was i -- but always used "2*i" - except at for() */
-  const int NcvecMulTwo = 2*s->Ncvec;
-
-  assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  sar = ((v4sf_union*)va)[0].f[0];
-  sai = ((v4sf_union*)va)[1].f[0];
-  sbr = ((v4sf_union*)vb)[0].f[0];
-  sbi = ((v4sf_union*)vb)[1].f[0];
-
-  for (k=0; k < NcvecMulTwo; k += 4) {
-    Vec var, vai, vbr, vbi;
-    ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_SCALE);
-  }
-
-  if (s->transform == PFFFT_REAL) {
-    ((v4sf_union*)vab)[0].f[0] = sar*sbr*scaling;
-    ((v4sf_union*)vab)[1].f[0] = sai*sbi*scaling;
-  }
-}
-
-
-template <class L>
-void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab) {
-  const Vec *va = (const Vec*)a;
-  const Vec *vb = (const Vec*)b;
-  Vec *vab = (Vec*)ab;
-  Scalar sar, sai, sbr, sbi;
-  int k; /* was i -- but always used "2*i" - except at for() */
-  const int NcvecMulTwo = 2*s->Ncvec;
-
-  assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-  sar = ((v4sf_union*)va)[0].f[0];
-  sai = ((v4sf_union*)va)[1].f[0];
-  sbr = ((v4sf_union*)vb)[0].f[0];
-  sbi = ((v4sf_union*)vb)[1].f[0];
-
-  for (k=0; k < NcvecMulTwo; k += 4) {
-    Vec var, vai, vbr, vbi;
-    ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_PLAIN);
-  }
-
-  if (s->transform == PFFFT_REAL) {
-    ((v4sf_union*)vab)[0].f[0] = sar*sbr;
-    ((v4sf_union*)vab)[1].f[0] = sai*sbi;
-  }
-}
-
-
-#undef ZCONV_STEP
-#undef ZCONV_ACCUMULATE
-#undef ZCONV_SCALE
-#undef ZCONV_PLAIN
-
-/* real transforms only: none in the eight-lane copy, and -1 for its setups
-   (complex) here */
-#ifndef PFFFT_EIGHT_LANES
-template <class L>
-int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
-  int j, nv;  /* number of simd vectors: alternating real/imag vector pairs */
-  /* no RESTRICT: in may alias out by contract */
-  const Vec *vin = (const Vec*)in;
-  Vec *vout = (Vec*)out;
-  Scalar nscaling;
-  Vec vs;
-  nv = s->Ncvec * 2;
-  nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
-  vs = LD_PS1(nscaling);
-  if (s->transform != PFFFT_REAL) return -1;
-  assert(VALIGNED(in) && VALIGNED(out));
-  /*
-    unordered forward REAL layout: even-indexed vectors hold the real
-    parts of 4 coefficients each, odd-indexed vectors their imaginary
-    parts -- except the very first odd lane, which packs the real
-    Nyquist coefficient F(N/2) next to F(0) in vector 0 (same packing
-    that pffft_zconvolve_accumulate() treats component-wise).
-    Zero-phase form: keep/scale the real vectors, zero the imag
-    vectors, keep/scale the Nyquist lane.
-
-    The conversion applies a 1/N factor (times 'scaling'): with
-    scaling == 1, transform(x, FORWARD) -> zconvolve_zp() ->
-    transform(.., BACKWARD) yields the circular convolution of x
-    with the filter at unit gain. */
-  vout[0] = VMUL(vin[0], vs);
-  {
-    /* latch the scaled Nyquist coefficient before zeroing: with
-       in == out the vector store below would destroy vin[1].f[0] */
-    const Scalar nyquist = ((const v4sf_union*)vin)[1].f[0] * nscaling;
-    const Vec vz = VZERO();
-    vout[1] = vz;
-    ((v4sf_union*)vout)[1].f[0] = nyquist;
-    for (j = 2; j < nv; j += 2) {
-      vout[j] = VMUL(vin[j], vs);
-      vout[j+1] = vz;
-    }
-  }
-  return 0;
-}
-
-template <class L>
-int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab) {
-  int j, np;  /* number of real/imag vector pairs */
-  /* no RESTRICT: any pair of pointers may alias by contract */
-  const Vec *vx = (const Vec*)x;
-  const Vec *vh = (const Vec*)hzp;
-  Vec *vab = (Vec*)ab;
-  np = s->Ncvec;
-  if (s->transform != PFFFT_REAL) return -1;
-  assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
-  /*
-    with a zero-phase filter (imag vectors all zero):
-    Y_re = X_re * H_re   and   Y_im = X_im * H_re.
-    The first two vectors additionally carry the real DC and Nyquist
-    coefficients in their f[0] lanes (see zconvert_zp), so that
-    pair is finished scalar-wise, component-wise, exactly like
-    zconvolve_accumulate() does. */
-  {
-    /* note: the Nyquist product reads hv1.f[0], not hv0.f[0] */
-    v4sf_union xv1, hv0, hv1;
-    xv1.v = vx[1];
-    hv0.v = vh[0]; hv1.v = vh[1];
-    vab[0] = VMUL(vx[0], vh[0]);
-    ((v4sf_union*)vab)[1].f[0] = xv1.f[0] * hv1.f[0];
-    ((v4sf_union*)vab)[1].f[1] = xv1.f[1] * hv0.f[1];
-    ((v4sf_union*)vab)[1].f[2] = xv1.f[2] * hv0.f[2];
-    ((v4sf_union*)vab)[1].f[3] = xv1.f[3] * hv0.f[3];
-  }
-  for (j = 1; j < np; ++j) {
-    Vec hr = vh[2*j];
-    vab[2*j] = VMUL(vx[2*j], hr);
-    vab[2*j+1] = VMUL(vx[2*j+1], hr);
-  }
-  return 0;
-}
-#endif /* PFFFT_EIGHT_LANES */
-
-#else  /* #if SIMD_SZ == 4 || SIMD_SZ == 8   * !defined(PFFFT_SIMD_DISABLE) */
-
-/* standard routine using scalar floats, without SIMD stuff. */
-
-template <class L>
-void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
-  int k, N = PF_SETUP_N(setup);
-  if (setup->transform == PFFFT_COMPLEX) {
-    for (k=0; k < 2*N; ++k) out[k] = in[k];
-    return;
-  }
-  else if (direction == PFFFT_FORWARD) {
-    Scalar x_N = in[N-1];
-    for (k=N-1; k > 1; --k) out[k] = in[k-1];
-    out[0] = in[0];
-    out[1] = x_N;
-  } else {
-    Scalar x_N = in[1];
-    for (k=1; k < N-1; ++k) out[k] = in[k+1];
-    out[0] = in[0];
-    out[N-1] = x_N;
-  }
-}
-
-/* FUNC_TRANSFORM_INTERNAL without a work array. Unlike the SIMD build's, it
-   calls that function for the transform: with a copy of transform_body in
-   it, GCC compiles the complex passes twice. */
-template <class L>
-void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *input, Scalar *output, pffft_direction_t direction,
-                                int ordered) {
-  VLA_ARRAY_ON_STACK(Vec, scratch, setup->Ncvec*2);
-  FUNC_TRANSFORM_INTERNAL(setup, input, output, scratch, direction, ordered);
-}
-
-template <class L>
-void Fft<L>::transform_body(const Setup *setup, const Scalar *input, Scalar *output, Vec *scratch,
-                            pffft_direction_t direction, int ordered) {
+void Fft<L>::transform_body_1(const Setup *setup, const Scalar *input, Scalar *output, Vec *scratch,
+                              pffft_direction_t direction, int ordered) {
   int Ncvec   = setup->Ncvec;
   int nf_odd = (setup->ifac[1] & 1);
   Scalar *buff[2];
@@ -3793,124 +3342,409 @@ void Fft<L>::transform_body(const Setup *setup, const Scalar *input, Scalar *out
 }
 
 template <class L>
-void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
-  int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
-  int k; /* was i -- but always used "2*i" - except at for() */
+void Fft<L>::transform_body_n(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
+                              pffft_direction_t direction, int ordered) {
+  int k, Ncvec   = setup->Ncvec;
+  int nf_odd = setup->nf_odd;
+  const Vec *vinput = (const Vec*)finput;
+  Vec *voutput      = (Vec*)foutput;
+  Vec *buff[2];
+  /* the reordering of the ordered transforms is fused with the step next to
+     it, so it takes no step of its own */
+  int ib = (nf_odd ? 1 : 0);
 
-  if (s->transform == PFFFT_REAL) {
-    /* take care of the fftpack ordering */
-    ab[0] += a[0]*b[0]*scaling;
-    ab[NcvecMulTwo-1] += a[NcvecMulTwo-1]*b[NcvecMulTwo-1]*scaling;
-    ++ab; ++a; ++b; NcvecMulTwo -= 2;
+  buff[0] = voutput;
+  buff[1] = scratch;
+  assert(VALIGNED(finput) && VALIGNED(foutput));
+
+  /* assert(finput != foutput); */
+  if (setup->long_path) {
+    if constexpr (has_split) ib = transform_long(setup, vinput, buff[0], buff[1], ib, direction, ordered);
+    else ib = transform_top_il(setup, vinput, buff[0], buff[1], ib, direction, ordered);
+  } else if (direction == PFFFT_FORWARD) {
+    ib = !ib;
+    if (has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (has_real) {
+        ib = (rfftf1_plan_ps(setup->ifac[1], setup->pass, vinput, buff[ib], buff[!ib],
+                             setup->pf) == buff[0] ? 0 : 1);
+        if (ordered) real_finalize_reorder(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e, setup->pf & PF_LINES);
+        else real_finalize(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e);
+        ib = !ib;
+      }
+    } else {
+      Vec *tmp = buff[ib];
+      for (k=0; k < Ncvec; ++k) {
+        UNINTERLEAVE2(vinput[k*2], vinput[k*2+1], tmp[k*2], tmp[k*2+1]);
+      }
+      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[!ib], buff[ib],
+                           -1, setup->pf) == buff[0] ? 0 : 1);
+      if (ordered) cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e, setup->pf & PF_LINES);
+      else cplx_finalize(Ncvec, buff[ib], buff[!ib], (Vec*)setup->e);
+      ib = !ib;
+    }
+  } else {
+    if (vinput == buff[ib]) {
+      ib = !ib; /* may happen when finput == foutput */
+    }
+    if (has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (has_real) {
+        if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
+        else real_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
+        ib = (rfftb1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
+                             setup->pf) == buff[0] ? 0 : 1);
+      }
+    } else {
+      if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
+      else cplx_preprocess(Ncvec, vinput, buff[ib], (Vec*)setup->e);
+      ib = (cfftf1_plan_ps(setup->ifac[1], setup->pass, buff[ib], buff[0], buff[1],
+                           +1, setup->pf) == buff[0] ? 0 : 1);
+      for (k=0; k < Ncvec; ++k) {
+        INTERLEAVE2(buff[ib][k*2], buff[ib][k*2+1], buff[ib][k*2], buff[ib][k*2+1]);
+      }
+    }
   }
-  for (k=0; k < NcvecMulTwo; k += 2) {
-    Scalar ar, ai, br, bi;
-    ar = a[k+0]; ai = a[k+1];
-    br = b[k+0]; bi = b[k+1];
-    VCPLXMUL(ar, ai, br, bi);
-    ab[k+0] += ar*scaling;
-    ab[k+1] += ai*scaling;
+
+  if (buff[ib] != voutput) {
+    /* extra copy required -- this situation should only happen when finput == foutput */
+    assert(finput==foutput);
+    for (k=0; k < Ncvec; ++k) {
+      Vec a = buff[ib][2*k], b = buff[ib][2*k+1];
+      voutput[2*k] = a; voutput[2*k+1] = b;
+    }
+    ib = !ib;
+  }
+  assert(buff[ib] == voutput);
+}
+
+template <class L>
+void Fft<L>::transform_body(const Setup *setup, const Scalar *finput, Scalar *foutput, Vec *scratch,
+                            pffft_direction_t direction, int ordered) {
+  if constexpr (lanes == 1) transform_body_1(setup, finput, foutput, scratch, direction, ordered);
+  else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
+}
+
+/* FUNC_TRANSFORM_INTERNAL without a work array (scratch NULL): with one on
+   the stack, and a copy of transform_body of its own (not with one lane, where
+   GCC would compile the complex passes twice). Out of line, so that the
+   transform with the caller's work array allocates nothing on the stack at
+   run time: the array in its frame, even of one vector, cost a call of
+   ___chkstk_darwin on Apple's platforms, stack-clash probes with Ubuntu's
+   gcc, __chkstk with MSVC, and a frame pointer on every call. With a call of
+   FUNC_TRANSFORM_INTERNAL here instead of the copy, the transforms without a
+   work array lost up to 11% on an M2 (f32 real 32). */
+template <class L>
+void Fft<L>::transform_on_stack(const Setup *setup, const Scalar *finput, Scalar *foutput,
+                                pffft_direction_t direction, int ordered) {
+  VLA_ARRAY_ON_STACK(Vec, scratch, setup->Ncvec*2);
+  if constexpr (lanes == 1) FUNC_TRANSFORM_INTERNAL(setup, finput, foutput, scratch, direction, ordered);
+  else transform_body(setup, finput, foutput, scratch, direction, ordered);
+}
+
+/* one step of the loop of the three convolutions below: two complex
+   vectors of a and b, from vector K on, multiplied, and each product x, for
+   vector j of ab, passed to STORE(j, x): ZCONV_ACCUMULATE (ab += x*scaling),
+   ZCONV_SCALE (ab = x*scaling) or ZCONV_PLAIN (ab = x). It uses the
+   caller's va, vb, vab and vscal by name. A macro for the reason and with
+   the rules given above PASSF3_BFLY: one always-inline function for the
+   three loops made a loop longer on MSVC (for x64 and arm64) whichever
+   loop it took, since the loops count in different ways (the indices 2*i
+   or k). */
+#define ZCONV_STEP(K, ar, ai, br, bi, STORE)                                   \
+  ar = va[K+0]; ai = va[K+1];                                                  \
+  br = vb[K+0]; bi = vb[K+1];                                                  \
+  VCPLXMUL(ar, ai, br, bi);                                                    \
+  STORE(K+0, ar);                                                              \
+  STORE(K+1, ai);                                                              \
+  ar = va[K+2]; ai = va[K+3];                                                  \
+  br = vb[K+2]; bi = vb[K+3];                                                  \
+  VCPLXMUL(ar, ai, br, bi);                                                    \
+  STORE(K+2, ar);                                                              \
+  STORE(K+3, ai)
+#define ZCONV_ACCUMULATE(j, x) vab[j] = VMADD(x, vscal, vab[j])
+#define ZCONV_SCALE(j, x) vab[j] = VMUL(x, vscal)
+#define ZCONV_PLAIN(j, x) vab[j] = x
+
+template <class L>
+void Fft<L>::zconvolve_accumulate(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
+  if constexpr (lanes == 1) {
+    int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
+    int k; /* was i -- but always used "2*i" - except at for() */
+
+    if (s->transform == PFFFT_REAL) {
+      /* take care of the fftpack ordering */
+      ab[0] += a[0]*b[0]*scaling;
+      ab[NcvecMulTwo-1] += a[NcvecMulTwo-1]*b[NcvecMulTwo-1]*scaling;
+      ++ab; ++a; ++b; NcvecMulTwo -= 2;
+    }
+    for (k=0; k < NcvecMulTwo; k += 2) {
+      Scalar ar, ai, br, bi;
+      ar = a[k+0]; ai = a[k+1];
+      br = b[k+0]; bi = b[k+1];
+      VCPLXMUL(ar, ai, br, bi);
+      ab[k+0] += ar*scaling;
+      ab[k+1] += ai*scaling;
+    }
+  } else {
+    int Ncvec = s->Ncvec;
+    const Vec *va = (const Vec*)a;
+    const Vec *vb = (const Vec*)b;
+    Vec *vab = (Vec*)ab;
+
+    Scalar ar0, ai0, br0, bi0, abr0, abi0;
+    Vec vscal = LD_PS1(scaling);
+    int i;
+
+    assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
+    ar0 = ((Union*)va)[0].f[0];
+    ai0 = ((Union*)va)[1].f[0];
+    br0 = ((Union*)vb)[0].f[0];
+    bi0 = ((Union*)vb)[1].f[0];
+    abr0 = ((Union*)vab)[0].f[0];
+    abi0 = ((Union*)vab)[1].f[0];
+
+    for (i=0; i < Ncvec; i += 2) {
+      Vec ar, ai, br, bi;
+      ZCONV_STEP(2*i, ar, ai, br, bi, ZCONV_ACCUMULATE);
+    }
+    if (s->transform == PFFFT_REAL) {
+      ((Union*)vab)[0].f[0] = abr0 + ar0*br0*scaling;
+      ((Union*)vab)[1].f[0] = abi0 + ai0*bi0*scaling;
+    }
   }
 }
 
 template <class L>
 void Fft<L>::zconvolve_scale(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab, Scalar scaling) {
-  int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
-  int k; /* was i -- but always used "2*i" - except at for() */
+  if constexpr (lanes == 1) {
+    int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
+    int k; /* was i -- but always used "2*i" - except at for() */
 
-  if (s->transform == PFFFT_REAL) {
-    /* take care of the fftpack ordering */
-    ab[0] = a[0]*b[0]*scaling;
-    ab[NcvecMulTwo-1] = a[NcvecMulTwo-1]*b[NcvecMulTwo-1]*scaling;
-    ++ab; ++a; ++b; NcvecMulTwo -= 2;
-  }
-  for (k=0; k < NcvecMulTwo; k += 2) {
-    Scalar ar, ai, br, bi;
-    ar = a[k+0]; ai = a[k+1];
-    br = b[k+0]; bi = b[k+1];
-    VCPLXMUL(ar, ai, br, bi);
-    ab[k+0] = ar*scaling;
-    ab[k+1] = ai*scaling;
+    if (s->transform == PFFFT_REAL) {
+      /* take care of the fftpack ordering */
+      ab[0] = a[0]*b[0]*scaling;
+      ab[NcvecMulTwo-1] = a[NcvecMulTwo-1]*b[NcvecMulTwo-1]*scaling;
+      ++ab; ++a; ++b; NcvecMulTwo -= 2;
+    }
+    for (k=0; k < NcvecMulTwo; k += 2) {
+      Scalar ar, ai, br, bi;
+      ar = a[k+0]; ai = a[k+1];
+      br = b[k+0]; bi = b[k+1];
+      VCPLXMUL(ar, ai, br, bi);
+      ab[k+0] = ar*scaling;
+      ab[k+1] = ai*scaling;
+    }
+  } else {
+    Vec vscal = LD_PS1(scaling);
+    const Vec *va = (const Vec*)a;
+    const Vec *vb = (const Vec*)b;
+    Vec *vab = (Vec*)ab;
+    Scalar sar, sai, sbr, sbi;
+    int k; /* was i -- but always used "2*i" - except at for() */
+    const int NcvecMulTwo = 2*s->Ncvec;
+
+    assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
+    sar = ((Union*)va)[0].f[0];
+    sai = ((Union*)va)[1].f[0];
+    sbr = ((Union*)vb)[0].f[0];
+    sbi = ((Union*)vb)[1].f[0];
+
+    for (k=0; k < NcvecMulTwo; k += 4) {
+      Vec var, vai, vbr, vbi;
+      ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_SCALE);
+    }
+
+    if (s->transform == PFFFT_REAL) {
+      ((Union*)vab)[0].f[0] = sar*sbr*scaling;
+      ((Union*)vab)[1].f[0] = sai*sbi*scaling;
+    }
   }
 }
 
 
 template <class L>
 void Fft<L>::zconvolve(const Setup *s, const Scalar *a, const Scalar *b, Scalar *ab) {
-  int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
-  int k; /* was i -- but always used "2*i" - except at for() */
+  if constexpr (lanes == 1) {
+    int NcvecMulTwo = 2*s->Ncvec;  /* int Ncvec = s->Ncvec; */
+    int k; /* was i -- but always used "2*i" - except at for() */
 
-  if (s->transform == PFFFT_REAL) {
-    /* take care of the fftpack ordering */
-    ab[0] = a[0]*b[0];
-    ab[NcvecMulTwo-1] = a[NcvecMulTwo-1]*b[NcvecMulTwo-1];
-    ++ab; ++a; ++b; NcvecMulTwo -= 2;
-  }
-  for (k=0; k < NcvecMulTwo; k += 2) {
-    Scalar ar, ai, br, bi;
-    ar = a[k+0]; ai = a[k+1];
-    br = b[k+0]; bi = b[k+1];
-    VCPLXMUL(ar, ai, br, bi);
-    ab[k+0] = ar;
-    ab[k+1] = ai;
+    if (s->transform == PFFFT_REAL) {
+      /* take care of the fftpack ordering */
+      ab[0] = a[0]*b[0];
+      ab[NcvecMulTwo-1] = a[NcvecMulTwo-1]*b[NcvecMulTwo-1];
+      ++ab; ++a; ++b; NcvecMulTwo -= 2;
+    }
+    for (k=0; k < NcvecMulTwo; k += 2) {
+      Scalar ar, ai, br, bi;
+      ar = a[k+0]; ai = a[k+1];
+      br = b[k+0]; bi = b[k+1];
+      VCPLXMUL(ar, ai, br, bi);
+      ab[k+0] = ar;
+      ab[k+1] = ai;
+    }
+  } else {
+    const Vec *va = (const Vec*)a;
+    const Vec *vb = (const Vec*)b;
+    Vec *vab = (Vec*)ab;
+    Scalar sar, sai, sbr, sbi;
+    int k; /* was i -- but always used "2*i" - except at for() */
+    const int NcvecMulTwo = 2*s->Ncvec;
+
+    assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
+    sar = ((Union*)va)[0].f[0];
+    sai = ((Union*)va)[1].f[0];
+    sbr = ((Union*)vb)[0].f[0];
+    sbi = ((Union*)vb)[1].f[0];
+
+    for (k=0; k < NcvecMulTwo; k += 4) {
+      Vec var, vai, vbr, vbi;
+      ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_PLAIN);
+    }
+
+    if (s->transform == PFFFT_REAL) {
+      ((Union*)vab)[0].f[0] = sar*sbr;
+      ((Union*)vab)[1].f[0] = sai*sbi;
+    }
   }
 }
 
 
+#undef ZCONV_STEP
+#undef ZCONV_ACCUMULATE
+#undef ZCONV_SCALE
+#undef ZCONV_PLAIN
+
+/* real transforms only: -1 for the setups of complex ones. Not in the
+   eight-lane copy, which has none: nothing calls them there, but GCC would
+   compile them all the same (AS_EXTERNAL) */
+#ifndef PFFFT_EIGHT_LANES
 template <class L>
 int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
-  int k, N2 = s->Ncvec * 2;
-  Scalar nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
-  if (s->transform != PFFFT_REAL) return -1;
-  out[0] = in[0] * nscaling;
-  out[N2-1] = in[N2-1] * nscaling;
-  for (k = 1; k < N2-1; k += 2) {
-    out[k] = in[k] * nscaling;
-    out[k+1] = 0.f;
+  if constexpr (lanes == 1) {
+    int k, N2 = s->Ncvec * 2;
+    Scalar nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
+    if (s->transform != PFFFT_REAL) return -1;
+    out[0] = in[0] * nscaling;
+    out[N2-1] = in[N2-1] * nscaling;
+    for (k = 1; k < N2-1; k += 2) {
+      out[k] = in[k] * nscaling;
+      out[k+1] = 0.f;
+    }
+    return 0;
+  } else {
+    int j, nv;  /* number of simd vectors: alternating real/imag vector pairs */
+    /* no RESTRICT: in may alias out by contract */
+    const Vec *vin = (const Vec*)in;
+    Vec *vout = (Vec*)out;
+    Scalar nscaling;
+    Vec vs;
+    nv = s->Ncvec * 2;
+    nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
+    vs = LD_PS1(nscaling);
+    if (s->transform != PFFFT_REAL) return -1;
+    assert(VALIGNED(in) && VALIGNED(out));
+    /*
+      unordered forward REAL layout: even-indexed vectors hold the real
+      parts of 4 coefficients each, odd-indexed vectors their imaginary
+      parts -- except the very first odd lane, which packs the real
+      Nyquist coefficient F(N/2) next to F(0) in vector 0 (same packing
+      that pffft_zconvolve_accumulate() treats component-wise).
+      Zero-phase form: keep/scale the real vectors, zero the imag
+      vectors, keep/scale the Nyquist lane.
+
+      The conversion applies a 1/N factor (times 'scaling'): with
+      scaling == 1, transform(x, FORWARD) -> zconvolve_zp() ->
+      transform(.., BACKWARD) yields the circular convolution of x
+      with the filter at unit gain. */
+    vout[0] = VMUL(vin[0], vs);
+    {
+      /* latch the scaled Nyquist coefficient before zeroing: with
+         in == out the vector store below would destroy vin[1].f[0] */
+      const Scalar nyquist = ((const Union*)vin)[1].f[0] * nscaling;
+      const Vec vz = VZERO();
+      vout[1] = vz;
+      ((Union*)vout)[1].f[0] = nyquist;
+      for (j = 2; j < nv; j += 2) {
+        vout[j] = VMUL(vin[j], vs);
+        vout[j+1] = vz;
+      }
+    }
+    return 0;
   }
-  return 0;
 }
 
 template <class L>
 int Fft<L>::zconvolve_zp(const Setup *s, const Scalar *x, const Scalar *hzp, Scalar *ab) {
-  int k, N2 = s->Ncvec * 2;
-  if (s->transform != PFFFT_REAL) return -1;
-  ab[0] = x[0] * hzp[0];
-  ab[N2-1] = x[N2-1] * hzp[N2-1];
-  for (k = 1; k < N2-1; k += 2) {
-    Scalar hr = hzp[k];
-    ab[k] = x[k] * hr;
-    ab[k+1] = x[k+1] * hr;
+  if constexpr (lanes == 1) {
+    int k, N2 = s->Ncvec * 2;
+    if (s->transform != PFFFT_REAL) return -1;
+    ab[0] = x[0] * hzp[0];
+    ab[N2-1] = x[N2-1] * hzp[N2-1];
+    for (k = 1; k < N2-1; k += 2) {
+      Scalar hr = hzp[k];
+      ab[k] = x[k] * hr;
+      ab[k+1] = x[k+1] * hr;
+    }
+    return 0;
+  } else {
+    int j, np;  /* number of real/imag vector pairs */
+    /* no RESTRICT: any pair of pointers may alias by contract */
+    const Vec *vx = (const Vec*)x;
+    const Vec *vh = (const Vec*)hzp;
+    Vec *vab = (Vec*)ab;
+    np = s->Ncvec;
+    if (s->transform != PFFFT_REAL) return -1;
+    assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
+    /*
+      with a zero-phase filter (imag vectors all zero):
+      Y_re = X_re * H_re   and   Y_im = X_im * H_re.
+      The first two vectors additionally carry the real DC and Nyquist
+      coefficients in their f[0] lanes (see zconvert_zp), so that
+      pair is finished scalar-wise, component-wise, exactly like
+      zconvolve_accumulate() does. */
+    {
+      /* note: the Nyquist product reads hv1.f[0], not hv0.f[0] */
+      Union xv1, hv0, hv1;
+      xv1.v = vx[1];
+      hv0.v = vh[0]; hv1.v = vh[1];
+      vab[0] = VMUL(vx[0], vh[0]);
+      ((Union*)vab)[1].f[0] = xv1.f[0] * hv1.f[0];
+      ((Union*)vab)[1].f[1] = xv1.f[1] * hv0.f[1];
+      ((Union*)vab)[1].f[2] = xv1.f[2] * hv0.f[2];
+      ((Union*)vab)[1].f[3] = xv1.f[3] * hv0.f[3];
+    }
+    for (j = 1; j < np; ++j) {
+      Vec hr = vh[2*j];
+      vab[2*j] = VMUL(vx[2*j], hr);
+      vab[2*j+1] = VMUL(vx[2*j+1], hr);
+    }
+    return 0;
   }
-  return 0;
 }
-
-#endif /* #if SIMD_SZ == 4 || SIMD_SZ == 8    * !defined(PFFFT_SIMD_DISABLE) */
-
+#endif
 
 /* scratch: the work array, or NULL for one on the stack */
-extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output, v4sf *scratch,
-                                        pffft_direction_t direction, int ordered) {
+extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scalar *input, Scalar *output,
+                                        SimdFft::Vec *scratch, pffft_direction_t direction, int ordered) {
   if (!scratch) SimdFft::transform_on_stack(setup, input, output, direction, ordered);
   else SimdFft::transform_body(setup, input, output, scratch, direction, ordered);
 }
 
-/* the caller's work array must be aligned as VALIGNED asks; the one on the
+/* the caller's work array must be aligned as Ops::aligned() asks; the one on the
    stack (transform_on_stack) is aligned as stack arrays of vectors are
    (PF_STACK_ARRAY_ALIGN, 64 bytes with MSVC), which in the four-lane scalar
    build of double precision is less */
 extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform, (setup, input, output, work, direction))
-  assert(!work || VALIGNED(work));
-  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 0);
+  assert(!work || SimdFft::Ops::aligned(work));
+  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (SimdFft::Vec*)work, direction, 0);
 }
 
 extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const Scalar *input, Scalar *output, Scalar *work,
                                        pffft_direction_t direction) {
   PF_TO_TWIN(setup, transform_ordered, (setup, input, output, work, direction))
-  assert(!work || VALIGNED(work));
-  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (v4sf*)work, direction, 1);
+  assert(!work || SimdFft::Ops::aligned(work));
+  FUNC_TRANSFORM_INTERNAL(PF_CSETUP_OF(setup), input, output, (SimdFft::Vec*)work, direction, 1);
 }
 
 /* The other functions of the API hand the setups of the eight-lane copy to
@@ -3959,8 +3793,9 @@ extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT *s, const Scalar *x, const S
 }
 #endif
 
-/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex
-   (not in the eight-lane copy, which has its own SIMD_SZ) */
+/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex.
+   The latter calls the eight-lane copy's. */
+#include "pffft_validate_ops.hpp"
 #ifndef PFFFT_EIGHT_LANES
 #include "pffft_validate_simd_impl.h"
 #endif

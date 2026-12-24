@@ -152,17 +152,12 @@
 /* 
    vector support macros: the rest of the code is independant of
    SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
-   vectors should be limited to these macros. What the copies share
+   vectors should be limited to a header with a struct of functions, which
+   simd/pf_ops.h describes. What the copies share
    (pffft_priv_impl.h and the files it includes) says Scalar for the type of
    an element (pffft_layout.hpp), never float: in the f64 copies that compiles
    as well, and computes in single precision
 */
-/* compiled as C++, the types of the backend and of pffft_priv_impl.h are
-   this copy's own (simd/pf_local_types.h) */
-#ifdef __cplusplus
-#  define PF_LOCAL_TYPES_BEGIN namespace {
-#  define PF_LOCAL_TYPES_END }
-#endif
 #ifdef PFFFT_PRECISION_DOUBLE
 #  if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
 /* a variant above the baseline of a build that dispatches at run time: its

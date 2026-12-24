@@ -138,6 +138,9 @@ static float next_phase(float p, int n, float w)
 #if SIMD_SZ != 4
 #  error "pf_mixer.cpp needs SIMD vectors of 4 floats (simd/pf_float.h)"
 #endif
+namespace {
+using Ops = PF_OPS; /* for the macros of the operations */
+}
 
 /* GCC with the four-lane scalar code: the _sse_ loops without contraction.
    With it, GCC (13 to 15 for x86-64-v3, 15 for arm64, 14 for Cortex-M55
@@ -161,30 +164,9 @@ static float next_phase(float p, int n, float w)
 #endif
 
 /* unaligned, as the callers' buffers and the states in the data structures
-   can be. The four-lane scalar code's vector is a struct of four floats,
-   and C++ does not allow reading or writing floats (the states' arrays,
-   the callers' complexf) through a pointer to it: with a caller in the
-   same translation unit that keeps a state on its stack, GCC 12 to 15
-   gave wrong results (GCC 15 removed the caller's initialisation of the
-   state as a dead store). The lanes are loaded and stored one float at a
-   time. With GCC and Clang the vector is now may_alias
-   (simd/pf_may_alias.h), which makes access through it correct too, but
-   GCC for x86-64 then spills one more value in the loops of the
-   _sse_ mixers A and C. */
-#if defined(PFFFT_SIMD_DISABLE)
-static ALWAYS_INLINE(v4sf) pf_mixer_vload(const float *p) {
-  v4sf v = { p[0], p[1], p[2], p[3] };
-  return v;
-}
-static ALWAYS_INLINE(void) pf_mixer_vstore(float *p, v4sf v) {
-  p[0] = v.a; p[1] = v.b; p[2] = v.c; p[3] = v.d;
-}
-#  define VLOAD(ptr)                pf_mixer_vload(ptr)
-#  define VSTORE(ptr, v)            pf_mixer_vstore(ptr, v)
-#else
-#  define VLOAD(ptr)                VLOAD_UNALIGNED(ptr)
-#  define VSTORE(ptr, v)            VSTORE_UNALIGNED(ptr, v)
-#endif
+   can be */
+#define VLOAD(ptr)     VLOAD_UNALIGNED(ptr)
+#define VSTORE(ptr, v) VSTORE_UNALIGNED(ptr, v)
 
 int have_sse_shift_mixer_impl()
 {

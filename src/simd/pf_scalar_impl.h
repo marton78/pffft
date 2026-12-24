@@ -36,183 +36,169 @@
 
   The body of pf_scalar_float.h and pf_scalar_double.h, which include it
   once. They define PF_SCALAR_ZERO, the zero literal of their precision,
-  and PF_SCALAR_SQRT, its square root function (math.h); pf_float.h and
-  pf_double.h define vsfscalar, the scalar type.
+  PF_SCALAR_SQRT, its square root function (math.h), and PF_SCALAR_OPS and
+  PF_SCALAR_OPS_1, the names of the structs with the operations on four lanes
+  and on one; pf_float.h and pf_double.h define vsfscalar, the scalar type.
 */
 
 #include <math.h>
 
-/* PF_MAY_ALIAS on the structs and unions below. The one-lane v4sf is the
+/* PF_MAY_ALIAS on the structs and unions below. The one-lane Vec is the
    scalar type itself, which may access the floats of any object already. */
 #include "pf_may_alias.h"
 
+/* Four lanes in a struct of four scalars: the operations as pf_ops.h
+   describes them. A lane's multiply and add stand in one expression in madd
+   and nmadd only, so only there does contraction within an expression fuse
+   them. */
 #if !defined(SIMD_SZ) && defined(PFFFT_SCALVEC_ENABLED)
-PF_LOCAL_TYPES_BEGIN
-typedef struct PF_MAY_ALIAS {
-  vsfscalar a;
-  vsfscalar b;
-  vsfscalar c;
-  vsfscalar d;
-} v4sf;
+namespace {
+struct PF_SCALAR_OPS
+{
+  static constexpr int  lanes          = 4;
+  static constexpr bool requires_align = true;
+
+  using Scalar = vsfscalar;
+  struct PF_MAY_ALIAS Vec
+  {
+    Scalar a, b, c, d;
+  };
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
+
+  static ALWAYS_INLINE(Vec) zero() { return {0, 0, 0, 0}; }
+  static ALWAYS_INLINE(Vec) set1(Scalar s) { return {s, s, s, s}; }
+  static ALWAYS_INLINE(Vec) add(Vec x, Vec y)
+  {
+    return {x.a + y.a, x.b + y.b, x.c + y.c, x.d + y.d};
+  }
+  static ALWAYS_INLINE(Vec) sub(Vec x, Vec y)
+  {
+    return {x.a - y.a, x.b - y.b, x.c - y.c, x.d - y.d};
+  }
+  static ALWAYS_INLINE(Vec) mul(Vec x, Vec y)
+  {
+    return {x.a * y.a, x.b * y.b, x.c * y.c, x.d * y.d};
+  }
+  static ALWAYS_INLINE(Vec) madd(Vec x, Vec y, Vec z)
+  {
+    return {x.a * y.a + z.a, x.b * y.b + z.b, x.c * y.c + z.c, x.d * y.d + z.d};
+  }
+  static ALWAYS_INLINE(Vec) nmadd(Vec x, Vec y, Vec z)
+  {
+    return {z.a - x.a * y.a, z.b - x.b * y.b, z.c - x.c * y.c, z.d - x.d * y.d};
+  }
+  static ALWAYS_INLINE(Vec) div(Vec x, Vec y)
+  {
+    return {x.a / y.a, x.b / y.b, x.c / y.c, x.d / y.d};
+  }
+  static ALWAYS_INLINE(Vec) sqrt(Vec x)
+  {
+    return {::PF_SCALAR_SQRT(x.a), ::PF_SCALAR_SQRT(x.b), ::PF_SCALAR_SQRT(x.c),
+            ::PF_SCALAR_SQRT(x.d)};
+  }
+
+  /* one value at a time, the scalars as themselves: through the struct it
+     would be correct only with may_alias, which not every compiler has */
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return {p[0], p[1], p[2], p[3]}; }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v)
+  {
+    p[0] = v.a;
+    p[1] = v.b;
+    p[2] = v.c;
+    p[3] = v.d;
+  }
+  static ALWAYS_INLINE(bool) aligned(const void* p)
+  {
+    return ((uintptr_t) p & (sizeof(Vec) - 1)) == 0;
+  }
+
+  static ALWAYS_INLINE(Vec) swap_hl(Vec x, Vec y) { return {y.a, y.b, x.c, x.d}; }
+  static ALWAYS_INLINE(Vec) set_lane0(Vec x, Scalar s) { return {s, x.b, x.c, x.d}; }
+  static ALWAYS_INLINE(Vec) reverse(Vec x) { return {x.d, x.c, x.b, x.a}; }
+  static ALWAYS_INLINE(Vec) reverse_pairs(Vec x) { return {x.c, x.d, x.a, x.b}; }
+};
+} /* namespace */
+#  define PF_OPS PF_SCALAR_OPS
+
+/* The operations with several outputs are macros here, not functions of the
+   struct: the lanes are read where the arguments are, often in memory, one by
+   one in the order below. With uninterleave2 as a function, in any form, Clang
+   keeps other lanes in registers: on arm64 macOS a loop of split_top<3, 2>
+   with doubles grows from 150 to 182 instructions. */
+#  define INTERLEAVE2(x, y, lo, hi)                         \
+    do {                                                    \
+      typename Ops::Vec lo_ = {(x).a, (y).a, (x).b, (y).b}; \
+      typename Ops::Vec hi_ = {(x).c, (y).c, (x).d, (y).d}; \
+      lo                    = lo_;                          \
+      hi                    = hi_;                          \
+    } while (0)
+#  define UNINTERLEAVE2(x, y, even, odd)                      \
+    do {                                                      \
+      typename Ops::Vec even_ = {(x).a, (x).c, (y).a, (y).c}; \
+      typename Ops::Vec odd_  = {(x).b, (x).d, (y).b, (y).d}; \
+      even                    = even_;                        \
+      odd                     = odd_;                         \
+    } while (0)
+#  define VTRANSPOSE4(r0, r1, r2, r3)                             \
+    do {                                                          \
+      typename Ops::Vec col_a = {(r0).a, (r1).a, (r2).a, (r3).a}; \
+      typename Ops::Vec col_b = {(r0).b, (r1).b, (r2).b, (r3).b}; \
+      typename Ops::Vec col_c = {(r0).c, (r1).c, (r2).c, (r3).c}; \
+      typename Ops::Vec col_d = {(r0).d, (r1).d, (r2).d, (r3).d}; \
+      r0                      = col_a;                            \
+      r1                      = col_b;                            \
+      r2                      = col_c;                            \
+      r3                      = col_d;                            \
+    } while (0)
 
 #  define SIMD_SZ 4
 
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  vsfscalar f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "4xScalar"
-#  define VREQUIRES_ALIGN 0
-
-  static ALWAYS_INLINE(v4sf) VZERO() {
-    v4sf r = { 0.f, 0.f, 0.f, 0.f };
-    return r;
-  }
-
-  static ALWAYS_INLINE(v4sf) VMUL(v4sf A, v4sf B) {
-    v4sf r = { A.a * B.a, A.b * B.b, A.c * B.c, A.d * B.d };
-    return r;
-  }
-
-  static ALWAYS_INLINE(v4sf) VADD(v4sf A, v4sf B) {
-    v4sf r = { A.a + B.a, A.b + B.b, A.c + B.c, A.d + B.d };
-    return r;
-  }
-
-  static ALWAYS_INLINE(v4sf) VMADD(v4sf A, v4sf B, v4sf C) {
-    v4sf r = { A.a * B.a + C.a, A.b * B.b + C.b, A.c * B.c + C.c, A.d * B.d + C.d };
-    return r;
-  }
-
-  static ALWAYS_INLINE(v4sf) VMSUB(v4sf A, v4sf B, v4sf C) {
-    v4sf r = { C.a - A.a * B.a, C.b - A.b * B.b, C.c - A.c * B.c, C.d - A.d * B.d };
-    return r;
-  }
-
-  static ALWAYS_INLINE(v4sf) VSUB(v4sf A, v4sf B) {
-    v4sf r = { A.a - B.a, A.b - B.b, A.c - B.c, A.d - B.d };
-    return r;
-  }
-
-  static ALWAYS_INLINE(v4sf) LD_PS1(vsfscalar v) {
-    v4sf r = { v, v, v, v };
-    return r;
-  }
-
-#  define VLOAD_UNALIGNED(ptr)  (*((v4sf*)(ptr)))
-
-#  define VLOAD_ALIGNED(ptr)    (*((v4sf*)(ptr)))
-  /* one value at a time, the floats as themselves: through the struct
-     would be correct only with may_alias, which not every compiler has */
-  static ALWAYS_INLINE(void) pf_scalar_vstoreu(vsfscalar *p, v4sf v) {
-    p[0] = v.a; p[1] = v.b; p[2] = v.c; p[3] = v.d;
-  }
-#  define VSTORE_UNALIGNED(ptr, v) pf_scalar_vstoreu((vsfscalar *)(ptr), v)
-  static ALWAYS_INLINE(v4sf) VDIV(v4sf A, v4sf B) {
-    v4sf r = { A.a / B.a, A.b / B.b, A.c / B.c, A.d / B.d };
-    return r;
-  }
-  static ALWAYS_INLINE(v4sf) VSQRT(v4sf A) {
-    v4sf r = { PF_SCALAR_SQRT(A.a), PF_SCALAR_SQRT(A.b), PF_SCALAR_SQRT(A.c), PF_SCALAR_SQRT(A.d) };
-    return r;
-  }
-
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & (sizeof(v4sf)-1) ) == 0)
-
-
-  /* INTERLEAVE2() */
-  #define INTERLEAVE2( A, B, C, D) \
-  do { \
-    v4sf Cr = { A.a, B.a, A.b, B.b }; \
-    v4sf Dr = { A.c, B.c, A.d, B.d }; \
-    C = Cr; \
-    D = Dr; \
-  } while (0)
-
-
-  /* UNINTERLEAVE2() */
-  #define UNINTERLEAVE2(A, B, C, D) \
-  do { \
-    v4sf Cr = { A.a, A.c, B.a, B.c }; \
-    v4sf Dr = { A.b, A.d, B.b, B.d }; \
-    C = Cr; \
-    D = Dr; \
-  } while (0)
-
-
-  /* VTRANSPOSE4() */
-  #define VTRANSPOSE4(A, B, C, D) \
-  do { \
-    v4sf Ar = { A.a, B.a, C.a, D.a }; \
-    v4sf Br = { A.b, B.b, C.b, D.b }; \
-    v4sf Cr = { A.c, B.c, C.c, D.c }; \
-    v4sf Dr = { A.d, B.d, C.d, D.d }; \
-    A = Ar; \
-    B = Br; \
-    C = Cr; \
-    D = Dr; \
-  } while (0)
-
-
-  /* VSWAPHL() */
-  static ALWAYS_INLINE(v4sf) VSWAPHL(v4sf A, v4sf B) {
-    v4sf r = { B.a, B.b, A.c, A.d };
-    return r;
-  }
-
-
-  /* A with lane 0 replaced by the scalar f */
-  static ALWAYS_INLINE(v4sf) scalvec_set_lane0(v4sf A, vsfscalar f) {
-    A.a = f;
-    return A;
-  }
-#  define VSET_LANE0(a,f) scalvec_set_lane0(a, f)
-
-
-  /* reverse/flip all floats */
-  static ALWAYS_INLINE(v4sf) VREV_S(v4sf A) {
-    v4sf r = { A.d, A.c, A.b, A.a };
-    return r;
-  }
-
-  /* reverse/flip complex floats */
-  static ALWAYS_INLINE(v4sf) VREV_C(v4sf A) {
-    v4sf r = { A.c, A.d, A.a, A.b };
-    return r;
-  }
 
 #endif
 
 
+/* One lane: the vector is the scalar. The arithmetic is that of the scalars,
+   written by pf_ops.h as expressions: the compiler fuses a multiply and an
+   add that stand in one expression, but not across functions, so add and mul
+   as functions would give other results. */
 #if !defined(SIMD_SZ)
-typedef vsfscalar v4sf;
+namespace {
+struct PF_SCALAR_OPS_1
+{
+  static constexpr int  lanes          = 1;
+  static constexpr bool requires_align = false;
+
+  using Scalar = vsfscalar;
+  using Vec    = Scalar;
+  union PF_MAY_ALIAS Union
+  {
+    Vec    v;
+    Scalar f[lanes];
+  };
+
+  static ALWAYS_INLINE(Vec) zero() { return PF_SCALAR_ZERO; }
+  static ALWAYS_INLINE(Vec) set1(Scalar s) { return s; }
+  static ALWAYS_INLINE(Vec) sqrt(Vec x) { return ::PF_SCALAR_SQRT(x); }
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *p; }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *p; }
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *p = v; }
+  static ALWAYS_INLINE(bool) aligned(const void* p)
+  {
+    return ((uintptr_t) p & (sizeof(Vec) - 1)) == 0;
+  }
+};
+} /* namespace */
+#  define PF_OPS PF_SCALAR_OPS_1
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_OPERATORS
 
 #  define SIMD_SZ 1
 
-PF_LOCAL_TYPES_BEGIN
-typedef union PF_MAY_ALIAS v4sf_union {
-  v4sf  v;
-  vsfscalar f[SIMD_SZ];
-} v4sf_union;
-PF_LOCAL_TYPES_END
-
 #  define VARCH "Scalar"
-#  define VREQUIRES_ALIGN 0
-#  define VZERO() PF_SCALAR_ZERO
-#  define VMUL(a,b) ((a)*(b))
-#  define VADD(a,b) ((a)+(b))
-#  define VMADD(a,b,c) ((a)*(b)+(c))
-#  define VMSUB(a,b,c) ((c)-(a)*(b))
-#  define VSUB(a,b) ((a)-(b))
-#  define LD_PS1(p) (p)
-#  define VLOAD_UNALIGNED(ptr)  (*(ptr))
-#  define VLOAD_ALIGNED(ptr)    (*(ptr))
-#  define VSTORE_UNALIGNED(ptr, v) (*(ptr) = (v))
-#  define VDIV(a,b) ((a)/(b))
-#  define VSQRT(a) PF_SCALAR_SQRT(a)
-#  define VALIGNED(ptr) ((((uintptr_t)(ptr)) & (sizeof(vsfscalar)-1) ) == 0)
 
 #endif
-
