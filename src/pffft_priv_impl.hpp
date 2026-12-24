@@ -67,7 +67,7 @@ template Cplx2<SimdLayout>::Kernel Cplx2<SimdLayout>::passf2;
 
   ido == 2 (one complex vector per leg) is the last pass of a complex
   transform whose Ncvec has no factor 4, which is only possible with
-  SIMD_SZ == 1 (cffti1_ps). The loop then runs once per k, with the
+  one lane (cffti1_ps). The loop then runs once per k, with the
   twiddles 1 and 0 that cffti1_ps writes for the first element of each leg.
 */
 namespace {
@@ -132,7 +132,7 @@ template <class L> struct Cplx3
     }
   }
 
-  /* passf3<PF_ALL> if pf has PF_ALL and the backend prefetches, else
+  /* passf3<PF_ALL> if pf has PF_ALL and the layout prefetches, else
      passf3<0> */
   static ALWAYS_INLINE(void) call([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
@@ -592,7 +592,7 @@ template <class L> struct Cplx4
   }
 
 private:
-  /* passf4<Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
+  /* passf4<Base | PF_ALL> if pf has PF_ALL and the layout prefetches,
      else passf4<Base> */
   template <int Base>
   static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
@@ -620,7 +620,7 @@ private:
       call_pf<Base>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
     }
   }
-  /* body_il with the flags Base, and PF_ALL if pf has it and the backend
+  /* body_il with the flags Base, and PF_ALL if pf has it and the layout
      prefetches */
   template <int Base>
   static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
@@ -1016,7 +1016,7 @@ private:
     }
   }
 
-  /* passf8<Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
+  /* passf8<Base | PF_ALL> if pf has PF_ALL and the layout prefetches,
      else passf8<Base> */
   template <int Base>
   static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
@@ -1030,7 +1030,7 @@ private:
     }
   }
   /* the loop of passb8_il with the flags Base, and PF_ALL if pf has it and
-     the backend prefetches */
+     the layout prefetches */
   template <int Base>
   static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch)
@@ -1206,7 +1206,7 @@ private:
     }
   }
 
-  /* passf6<Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
+  /* passf6<Base | PF_ALL> if pf has PF_ALL and the layout prefetches,
      else passf6<Base> */
   template <int Base>
   static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
@@ -1220,7 +1220,7 @@ private:
     }
   }
   /* the loop of passb6_il with the flags Base, and PF_ALL if pf has it and
-     the backend prefetches */
+     the layout prefetches */
   template <int Base>
   static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch)
@@ -1338,7 +1338,7 @@ template <class L> struct Real2
     bodyb(ido, l1, cc, ch, wa1, F);
   }
 
-  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the backend
+  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the layout
      prefetches, else <0> */
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1)
@@ -1611,7 +1611,7 @@ template <class L> struct Real3
     bodyb(ido, l1, cc, ch, wa1, wa2, F);
   }
 
-  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the backend
+  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the layout
      prefetches, else <0> */
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
@@ -2515,7 +2515,7 @@ private:
       call_pf<Forward, 0>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
     }
   }
-  /* the kernel <Base | PF_ALL> if pf has PF_ALL and the backend prefetches,
+  /* the kernel <Base | PF_ALL> if pf has PF_ALL and the layout prefetches,
      else <Base> */
   template <bool Forward, int Base>
   static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
@@ -2839,7 +2839,7 @@ template <class L> struct Real5
     bodyb(ido, l1, cc, ch, wa1, wa2, wa3, wa4, F);
   }
 
-  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the backend
+  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the layout
      prefetches, else <0> */
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
@@ -2966,7 +2966,7 @@ template <class L> struct Real8
     bodyb(l1, cc, ch, F);
   }
 
-  /* radb8<PF_ALL> if pf has PF_ALL and the backend prefetches, else
+  /* radb8<PF_ALL> if pf has PF_ALL and the layout prefetches, else
      radb8<0> */
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch)
@@ -3068,7 +3068,7 @@ template <class L> struct Real6
     bodyb(l1, cc, ch, F);
   }
 
-  /* radb6<PF_ALL> if pf has PF_ALL and the backend prefetches, else
+  /* radb6<PF_ALL> if pf has PF_ALL and the layout prefetches, else
      radb6<0> */
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch)

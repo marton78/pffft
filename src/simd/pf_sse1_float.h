@@ -43,11 +43,11 @@
 #  include <immintrin.h>
 /*
   Two four-lane vectors in one register (PF_V8SF; see L::wide in
-  pffft_priv_impl.h, which holds the kernels): single precision on x86-64
-  where the compiler targets AVX2 and FMA, a 256-bit register of two
-  vectors, SseF32x4::Wide. 32-bit x86 does not get them: with 8 vector
-  registers, the kernels' 16 streams would spill. PFFFT_DISABLE_WIDE leaves
-  them out.
+  pffft_priv_impl.h; the kernels are in pffft_priv_impl.hpp): single
+  precision on x86-64 where the compiler targets AVX2 and FMA, a 256-bit
+  register of two vectors, SseF32x4::Wide. 32-bit x86 does not get them:
+  with 8 vector registers, the kernels' 16 streams would spill.
+  PFFFT_DISABLE_WIDE leaves them out.
 */
 #  if defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && (defined(__x86_64__) || defined(_M_X64))
 #    define PF_V8SF 1

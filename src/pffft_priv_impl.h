@@ -558,7 +558,8 @@ typedef struct split_pos {
   (SimdFft), which the functions of the API at the end of this file call.
   The functions are described where they are defined, below and outside
   the class: inside it they would be implicitly inline, and GCC then inlines
-  far more of them. Whether one is inlined (ALWAYS_INLINE, NEVER_INLINE) is
+  far more of them (pf_flags(), small and called for whole arrays only, is
+  the exception). Whether one is inlined (ALWAYS_INLINE, NEVER_INLINE) is
   said in the class: said at the definition only, it has no effect if
   something has used the class before (a parameter of type SimdFft::Setup
   is enough), and no compiler warns.
@@ -636,7 +637,8 @@ struct Fft {
     int pf;         /* pf_flags() of the arrays of the transform */
     Thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
     Thresholds thr_lv; /* thr for a sweep per level (compose 0) */
-    Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split */
+    Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split;
+                                     unused with one lane */
     /* new (p) Setup starts a setup's lifetime in the memory of malloc()
        (new_setup); with only this one, no other new of it compiles. Always
        inline: called, GCC warns that free() does not match it
@@ -2442,7 +2444,7 @@ void Fft<L>::cplx_finalize(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
 
       *out++ = r0; *out++ = i0; *out++ = r1; *out++ = i1;
       *out++ = r2; *out++ = i2; *out++ = r3; *out++ = i3;
-    } else {
+    } else { /* eight lanes */
       BLOCK8_VARS_;
       CPLX_FINALIZE_8X8(in + 16*k, e + 14*k);
       EACH8_(STORE8_)
@@ -2467,7 +2469,7 @@ void Fft<L>::cplx_preprocess(int Ncvec, const Vec *in, Vec *out, const Vec *e) {
                           e[k*6+0], e[k*6+1], e[k*6+2], e[k*6+3], e[k*6+4], e[k*6+5]);
       *out++ = r0; *out++ = i0; *out++ = r1; *out++ = i1;
       *out++ = r2; *out++ = i2; *out++ = r3; *out++ = i3;
-    } else {
+    } else { /* eight lanes */
       BLOCK8_VARS_;
       EACH8_(LOAD8_)
       CPLX_PREPROCESS_8X8(e + 14*k, out + 16*k);
@@ -2792,7 +2794,7 @@ void Fft<L>::cplx_finalize_reorder(int Ncvec, const Vec *in, Vec *out, const Vec
   if constexpr (lanes == 4) {
     if (lines && sizeof(Vec) == 16 && dk % 2 == 0) cplx_finalize_reorder_loop(dk, in, out, e, 2);
     else cplx_finalize_reorder_loop(dk, in, out, e, 1);
-  } else {
+  } else { /* eight lanes */
     for (int k = 0; k < dk; ++k) {
       BLOCK8_VARS_;
       CPLX_FINALIZE_8X8(in + 16*k, e + 14*k);
@@ -2820,7 +2822,7 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec *in, Vec *out, const V
       out[8*k+0] = r0; out[8*k+1] = i0; out[8*k+2] = r1; out[8*k+3] = i1;
       out[8*k+4] = r2; out[8*k+5] = i2; out[8*k+6] = r3; out[8*k+7] = i3;
     }
-  } else {
+  } else { /* eight lanes */
     for (k=0; k < dk; ++k) {
       BLOCK8_VARS_;
       EACH8_(UNINTERLEAVE8_)
