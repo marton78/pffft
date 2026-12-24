@@ -4,7 +4,6 @@
 #include <string.h>
 #include <assert.h>
 
-#include <algorithm>
 #include <type_traits>
 
 #if 0
@@ -62,8 +61,10 @@ void ARCHFUNCNAME(conv_float_move_rest)(float * RESTRICT s, conv_buffer_state * 
     int R = state->size - state->offset;    // this many samples from prev conv_float were not processed
     if (R > 0)
     {
-        // memmove(s, &s[state->offset], R * sizeof(s[0]));   // move them to the begin
-        ::std::copy(&s[state->offset], &s[state->size], s);
+        // move them to the begin; not std::copy: a build without optimisation
+        // compiles its templates into every architecture's object, and the
+        // linker keeps one copy of them for all
+        memmove(s, &s[state->offset], R * sizeof(s[0]));
     }
     else
         R = 0;
@@ -77,8 +78,7 @@ void ARCHFUNCNAME(conv_cplx_move_rest)(complexf * RESTRICT s, conv_buffer_state 
     int R = state->size - state->offset;    // this many samples from prev conv_float were not processed
     if (R > 0)
     {
-        // memmove(s, &s[state->offset], R * sizeof(s[0]));   // move them to the begin
-        ::std::copy(&s[state->offset], &s[state->size], s);
+        memmove(s, &s[state->offset], R * sizeof(s[0]));   // move them to the begin
     }
     else
         R = 0;
