@@ -42,10 +42,12 @@ stay the same):
            a function (an alias) that one side lacks fail;
            other code, other data only near a function's own, and a local
            function or data object on one side are for review;
-  policy   whether the compiler, with the flags of each of pffft's copies
-           (src/pffft.cpp, each SIMD variant), fuses a multiply and an add
-           within one expression and across statements (probed by build, in
-           OUT/NAME/TARGET/contraction): a change fails;
+  policy   whether the compiler, with the flags of each source of the
+           libraries, fuses a multiply and an add within one expression and
+           across statements, in float and in double (probed by build, in
+           OUT/NAME/TARGET/contraction, a line per source): a change fails,
+           and so does a source that could not be probed; a source that one
+           side lacks is for review;
   bits     with accuracy.csv on both sides, the hashes of every case of
            test_accuracy (hashes below): a difference fails.
 
@@ -289,9 +291,10 @@ def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy:
     # while the build directory is there (the compilation database runs
     # its commands in it)
     try:
-        (out / "contraction").write_text(policy(bdir, work / "probe") + "\n")
-    except (codegen.Error, OSError) as e:
-        (out / "contraction").write_text(f"not probed ({e})\n")
+        found = policy(bdir, work / "probe", t.get("objdump_args", ()))
+    except (Error, codegen.Error, OSError) as e:
+        found = {"all": f"not probed ({e})"}
+    (out / "contraction").write_text("".join(f"{k}: {v}\n" for k, v in found.items()))
     if tests:
         exe = next((p for p in (bdir / "tests").glob("test_accuracy*") if p.suffix in ("", ".exe", ".js")), None)
         if exe is None:
@@ -478,6 +481,8 @@ extern "C" {
 #endif
 float pf_probe_expression(float a, float b, float c) { return a * b + c; }
 float pf_probe_statements(float a, float b, float c) { float t = a * b; return t + c; }
+double pf_probe_double_expression(double a, double b, double c) { return a * b + c; }
+double pf_probe_double_statements(double a, double b, double c) { double t = a * b; return t + c; }
 #ifdef __cplusplus
 }
 #endif
@@ -486,42 +491,63 @@ FUSED = re.compile(r"\b(v?fn?m(add|sub|la|ls|acc|sac)[\w.]*|xsn?m(add|sub)\w*|xv
                    r"f32x4\.relaxed_madd|vfnma\w*|vfms\w*)\b", re.I)
 
 
-def policy(tree: Path, obj_dir: Path) -> str:
-    """Whether the compiler fuses a multiply and an add within an expression
-    and across statements (e: and s:, fused or separate), with the flags of
-    each of pffft's copies in tree's compilation database: src/pffft.c or
-    src/pffft.cpp (the baseline, or the one copy) and each SIMD variant's
-    sources (src/variants/), those with the same flags together, compiled
-    as their sources are (C, or C++)."""
+def policy(tree: Path, obj_dir: Path, objdump_args=()) -> dict:
+    """{source: whether the compiler fuses a multiply and an add within an
+    expression (e:) and across statements (s:), fused or separate}, for every
+    source of the libraries in tree's compilation database, each compiled as
+    its source is (C or C++, with its flags). objdump_args: the target's."""
     db = tree / "compile_commands.json"
     if not db.exists():
-        return "not probed (no compilation database)"
-    entries = json.loads(db.read_text())
-    # the library's objects (CMakeFiles/PFFFT_objects.dir, which
-    # CMakeLists.txt stages for PFFFT; CMakeFiles/PFFFT.dir in older
-    # revisions), not the tests' own builds of the same sources
-    chosen = [x for x in entries if re.search(r"[/\\]src[/\\](pffft|variants[/\\]\w+)\.(c|cpp)$", x["file"])
-              and re.search(r"PFFFT(_objects)?\.dir[/\\]", x.get("output", "") or x.get("command", "")
-                            + " ".join(x.get("arguments", [])))]
+        raise Error("no compilation database")
+    # the libraries' own objects (CMakeFiles/PFFFT_objects.dir, which
+    # CMakeLists.txt stages for PFFFT, or CMakeFiles/PFFFT.dir), not the
+    # tests' builds of the same sources
+    chosen = [x for x in json.loads(db.read_text())
+              if re.search(r"[/\\]src[/\\]([^/\\]+|variants[/\\]\w+)\.(c|cpp)$", x["file"])
+              and re.search(r"(?<!tests/)CMakeFiles[/\\](PFFFT|PFDSP|PFFASTCONV)(_\w+)?\.dir[/\\]",
+                            x.get("output", "") or x.get("command", "") + " ".join(x.get("arguments", [])))]
     if not chosen:
-        return "not probed (src/pffft.cpp not compiled)"
-    groups = {}  # flags -> [source stems]
-    for e in sorted(chosen, key=lambda x: (not re.search(r"[/\\]pffft\.(c|cpp)$", x["file"]), x["file"])):
+        raise Error("no source of the libraries in the compilation database")
+    groups = {}  # flags, language -> [source stems]
+    for e in sorted(chosen, key=lambda x: x["file"]):
         cmd = e.get("arguments") or shlex.split(e["command"], posix=os.name != "nt")
         # Windows' split keeps the quotes ("C:\Program Files\...\clang-cl.exe")
         cmd = [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in cmd]
         flags = tuple(a for a in cmd if e["file"] not in a and not a.startswith(("/Fo", "-Fo", "/Fd", "-Fd"))
                       and not a.endswith((".o", ".obj", ".d")))
-        groups.setdefault(flags, (e, cmd, []))[2].append(Path(e["file"]).stem)
-    out = []
+        groups.setdefault((flags, Path(e["file"]).suffix), (e, cmd, []))[2].append(Path(e["file"]).stem)
+    out = {}
     for k, (e, cmd, stems) in enumerate(groups.values()):
-        res = probe_one(e, cmd, obj_dir / str(k))
-        label = stems[0] if len(stems) == 1 else f"{stems[0]} (+{len(stems) - 1})"
-        out.append(f"{label}: {res}")
-    return "; ".join(out)
+        res = probe_one(e, cmd, obj_dir / str(k), objdump_args)
+        out.update({stem: res for stem in stems})
+    return out
 
 
-def probe_one(e: dict, cmd: list, obj_dir: Path) -> str:
+def policy_text(p: dict) -> str:
+    """The sources by what was found, those with the most common result
+    counted: "pffft_common: e:separate s:separate; 11 others: e:fused s:separate"."""
+    by = {}
+    for stem, res in sorted(p.items()):
+        by.setdefault(res, []).append(stem)
+    groups = sorted(by.items(), key=lambda g: len(g[1]))
+    few = [f"{', '.join(stems)}: {res}" for res, stems in groups[:-1]]
+    res, stems = groups[-1]
+    return "; ".join(few + [f"{len(stems)} {'others' if few else 'sources'}: {res}"])
+
+
+def compare_policy(a: dict, b: dict) -> tuple:
+    """(the report's cell, whether it fails, whether it is for review)."""
+    both = {k: (a[k], b[k]) for k in sorted(set(a) & set(b))}
+    failed = [f"{k}: {x}" + (f" → {y}" if x != y else "") for k, (x, y) in both.items()
+              if x != y or "not probed" in x + y]
+    failed += [f"{k}: {v}" for k, v in sorted({**a, **b}.items()) if k not in both and "not probed" in v]
+    if failed or not both:
+        return "❌ " + ("; ".join(failed) or "no source on both sides"), True, False
+    one = [f"{k} only in {'B' if k in b else 'A'}" for k in sorted(set(a) ^ set(b))]
+    return policy_text(b) + (f"; ⚠️ {', '.join(one)}" if one else ""), False, bool(one)
+
+
+def probe_one(e: dict, cmd: list, obj_dir: Path, objdump_args=()) -> str:
     obj_dir.mkdir(parents=True, exist_ok=True)
     probe_c, probe_o = obj_dir / ("probe" + Path(e["file"]).suffix), obj_dir / "probe.o"
     probe_c.write_text(PROBE)
@@ -546,14 +572,15 @@ def probe_one(e: dict, cmd: list, obj_dir: Path) -> str:
         return f"not probed ({out[0]}: {err})"
     if p.returncode:
         return f"not probed ({p.stdout.strip()[:120]})"
-    code = codegen.normalised(codegen.read_code(probe_o, codegen.objdump_tool()), True)
+    code = codegen.normalised(codegen.read_code(probe_o, codegen.objdump_tool(), None, objdump_args), True)
     res = []
-    for kind in ("expression", "statements"):
-        fn = next((v for k, v in code.items() if k.lstrip("_").startswith(f"pf_probe_{kind}")), None)
-        if fn is None:
-            return f"not probed (no pf_probe_{kind})"
-        res.append(f"{kind[0]}:{'fused' if any(FUSED.search(l) for l in fn) else 'separate'}")
-    return " ".join(res)
+    for double in ("", "double_"):
+        for kind in ("expression", "statements"):
+            fn = next((v for k, v in code.items() if k.lstrip("_").startswith(f"pf_probe_{double}{kind}")), None)
+            if fn is None:
+                return f"not probed (no pf_probe_{double}{kind})"
+            res.append(f"{kind[0]}:{'fused' if any(FUSED.search(l) for l in fn) else 'separate'}")
+    return " ".join(res[:2]) if res[:2] == res[2:] else f"float {' '.join(res[:2])}, double {' '.join(res[2:])}"
 
 
 # ---- bits ----
@@ -826,14 +853,10 @@ def cmd_report(args) -> int:
                     cell += ", **nothing compared**"
                 code_cells.append(("❌ " if bad else "⚠️ " if rc else "✅ ") + cell)
             # contraction
-            pa, pb = [(d / "contraction").read_text().strip() if (d / "contraction").exists() else "not probed"
-                      for d in (da, db)]
-            if pa == pb:
-                pol = pa
-            else:
-                pol = f"❌ {pa} → {pb}"
-                if not pa.startswith("not probed") and not pb.startswith("not probed"):
-                    hard = 1
+            pa, pb = [dict(l.split(": ", 1) for l in (d / "contraction").read_text().splitlines())
+                      if (d / "contraction").exists() else {} for d in (da, db)]
+            pol, h, r = compare_policy(pa, pb)
+            hard, review = hard or h, review or r
             # bits
             ba, bb = da / "accuracy.csv", db / "accuracy.csv"
             if ra["accuracy"] == rb["accuracy"] and without_accuracy(ra["accuracy"], explicit):
@@ -898,7 +921,7 @@ def cmd_report(args) -> int:
               "Identical but for padding: the same instructions and data but for the no-ops inside a function, "
               "and so its branches' offsets. "
               "Contraction: whether the compiler fuses a multiply and an add within one expression (e) and "
-              "across statements (s) with the flags of each copy. Other code, other data only near the "
+              "across statements (s) with the flags of each source, in float and double. Other code, other data only near the "
               "data a function loads (another order of functions, a constant changed elsewhere in its section) "
               "and a local function or data object on one side are for review; other data (constants, tables, "
               "alignment), a global function or data object on one side, a change of contraction or of result "
@@ -1089,6 +1112,47 @@ def selftest_directories(tmp: Path) -> bool:
     return ok
 
 
+def selftest_policy(tmp: Path, cc: str) -> bool:
+    """The contraction is probed with the flags of every source."""
+    # flags that make each compiler fuse, or not, whatever the target's default is
+    p = run([*shlex.split(cc), "-dM", "-E", "-x", "c", os.devnull])
+    fma = ["-mfma"] if "__x86_64__" in p.stdout else []
+    sources = ["pffft.cpp", "pffft_double.cpp", "pffft_eight.cpp", "pffft_double_eight.cpp",
+               "variants/x86_64_v3_f32.cpp", "pffft_common.c", "pf_mixer.cpp", "pffastconv.c"]
+
+    def database(off: str, more=()) -> dict:
+        """The policy with every source fused but one, and what else is in
+        the compilation database."""
+        lib = lambda s: "PFDSP" if s.startswith("pf_") else "PFFASTCONV" if "conv" in s else "PFFFT_objects"  # noqa: E731
+        entries = [(s, f"CMakeFiles/{lib(s)}.dir/src/{s}.o", "off" if s == off else "fast") for s in sources]
+        (tmp / "compile_commands.json").write_text(json.dumps([
+            dict(directory=str(tmp), file=f"/x/src/{s}", output=o,
+                 arguments=[*shlex.split(cc), *fma, "-O2", f"-ffp-contract={c}", "-o", o, "-c", f"/x/src/{s}"])
+            for s, o, c in entries + list(more)]))
+        return policy(tmp, tmp / "probe")
+    ok, all_on = True, database("")
+    ok &= check(len(all_on) == len(sources) and set(all_on.values()) == {"e:fused s:fused"},
+                f"policy: every source of the libraries is probed ({policy_text(all_on)})")
+    for s in sources:
+        found = database(s)
+        stem = Path(s).stem
+        cell, failed, _ = compare_policy(all_on, found)
+        ok &= check(failed and f"{stem}: e:fused s:fused → e:separate s:separate" in cell and cell.count("→") == 1,
+                    f"policy: other flags of {s}")
+    same = database("", [("pffft.cpp", "tests/CMakeFiles/test_x.dir/__/src/pffft.cpp.o", "off")])
+    ok &= check(same == all_on, "policy: a test's build of a source is not the library's")
+    try:
+        policy(tmp, tmp / "probe", ["--no-such-option"])
+        ok &= check(False, "policy: the target's options of llvm-objdump are passed on")
+    except codegen.Error as e:
+        ok &= check("no-such-option" in str(e), f"policy: the target's options of llvm-objdump are passed on ({e})")
+    lost = {**all_on, "pffft": "not probed (no compiler)"}
+    ok &= check(compare_policy(lost, lost)[1] and compare_policy({}, {})[1], "policy: a source that was not probed")
+    less = {k: v for k, v in all_on.items() if k != "pffft"}
+    ok &= check(compare_policy(all_on, less)[1:] == (False, True), "policy: a source on one side only")
+    return ok
+
+
 def selftest_report(tmp: Path, cc: str) -> bool:
     """report misses no pair, no target and no result that a build was asked
     for, and build leaves nothing of an earlier one."""
@@ -1189,7 +1253,8 @@ def selftest_report(tmp: Path, cc: str) -> bool:
 
 def cmd_selftest(args) -> int:
     ok = True
-    for part in (selftest_accuracy, selftest_directories, lambda tmp: selftest_report(tmp, args.cc)):
+    for part in (selftest_accuracy, selftest_directories, lambda tmp: selftest_policy(tmp, args.cc),
+                 lambda tmp: selftest_report(tmp, args.cc)):
         with tempfile.TemporaryDirectory() as tmp:
             ok &= part(Path(tmp))
     return 0 if ok else 1

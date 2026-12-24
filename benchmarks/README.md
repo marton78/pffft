@@ -343,8 +343,9 @@ or visibility, if a target named in
 that was asked for has no results, if the results of `test_accuracy` are
 missing on one side or not complete, if nothing was
 compared, if the contraction changed (whether the compiler fuses a multiply
-and an add within one expression and across statements, probed with the
-flags of each copy: a silent change of the floating-point policy), or if
+and an add within one expression and across statements, probed in float and
+in double with the flags of each source of the libraries: a silent change of
+the floating-point policy), or if
 the bits changed: `test_accuracy`'s hashes of every case, natively or under
 qemu, and `accuracy.py BASE HEAD --bits` on the x86-64 and arm64 runners.
 PowerPC is compared little-endian: big-endian ELFv1 calls through function
