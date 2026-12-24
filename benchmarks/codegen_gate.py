@@ -12,9 +12,10 @@ contraction, and the bits of their results.
     python3 benchmarks/codegen_gate.py selftest
 
 build checks out each revision (a commit, or . for the working tree with its
-changes) into the same source directory (--src) and builds it for each
-target in the same build directory, so that no path differs between two
-revisions; it keeps in OUT/NAME/TARGET the static libraries, the
+changes) into the same directory (--src/source) and builds it for each
+target in the same build directory (--work/build), so that no path differs
+between two revisions. It creates both directories, fails if one exists, and
+deletes them at the end; it deletes nothing else outside OUT. It keeps in OUT/NAME/TARGET the static libraries, the
 compilation database, the configure log and the build time. Revisions that
 are the same commit are built once. With --accuracy it also builds
 test_accuracy and runs it, natively or under qemu-user, for the targets
@@ -203,22 +204,32 @@ def runner(t: dict):
 
 # ---- build ----
 
-def checkout(rev: str, src: Path, repo: Path) -> str:
-    """Put revision rev (a commit, or . for the working tree) into src; its
-    commit id (or 'worktree')."""
-    if src.exists():
-        shutil.rmtree(src)
-    src.mkdir(parents=True)
+def commit_of(rev: str, repo: Path) -> str:
+    """The commit id of a revision; '' for the working tree (.)."""
     if rev == ".":
-        files = run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=repo).stdout.split("\0")
-        for f in files:
-            if f and (repo / f).is_file():
+        return ""
+    p = run(["git", "rev-parse", "--verify", f"{rev}^{{commit}}"], cwd=repo)
+    sha = p.stdout.strip()
+    if p.returncode or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Error(f"{rev}: not a commit ({sha})")
+    return sha
+
+
+def checkout(sha: str, src: Path, repo: Path) -> str:
+    """Put a commit ('': the working tree) into the new directory src; its
+    id, or worktree- and a hash of the files."""
+    src.mkdir()
+    if not sha:
+        import hashlib
+        files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=repo,
+                               stdout=subprocess.PIPE, check=True).stdout.decode().split("\0")
+        digest = hashlib.sha1()
+        for f in sorted(set(files)):
+            if f and (repo / f).is_file() and src not in (repo / f).parents:
                 (src / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(repo / f, src / f)
-        return "worktree"
-    sha = run(["git", "rev-parse", "--verify", f"{rev}^{{commit}}"], cwd=repo).stdout.strip()
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise Error(f"{rev}: not a commit ({sha})")
+                digest.update(f.encode() + b"\0" + hashlib.sha1((src / f).read_bytes()).digest())
+        return "worktree-" + digest.hexdigest()[:12]
     p = subprocess.run(["git", "archive", "--format=tar", sha], cwd=repo, stdout=subprocess.PIPE, check=True)
     with tarfile.open(fileobj=io.BytesIO(p.stdout)) as tf:
         tf.extractall(src)
@@ -226,9 +237,10 @@ def checkout(rev: str, src: Path, repo: Path) -> str:
 
 
 def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy: bool) -> str:
-    """Build target name of the tree in src; '' or the reason it failed."""
+    """Build target name of the tree in src, its results into out; '' or the
+    reason it failed."""
     bdir = work / name
-    if bdir.exists():
+    if bdir.exists():  # the revision before
         shutil.rmtree(bdir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "accuracy_failed").unlink(missing_ok=True)
@@ -295,27 +307,65 @@ def run_accuracy(cmd: list, out: Path) -> str:
     return ""
 
 
+LABEL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*")
+
+
+def revisions_arg(revs: list) -> dict:
+    """{NAME: REV} of the --rev options. A name is one directory in OUT."""
+    out = {}
+    for r in revs:
+        name, sep, rev = r.partition("=")
+        if not sep or not rev or not LABEL.fullmatch(name):
+            raise Error(f"--rev {r}: not NAME=REV with a name of letters, digits and _ . + -")
+        if name in out:
+            raise Error(f"--rev {r}: a second revision {name}")
+        out[name] = rev
+    return out
+
+
 def cmd_build(args) -> int:
-    out = Path(args.out).resolve()
-    repo = Path(args.repo).resolve()
-    src, work = Path(args.src).resolve(), Path(args.work).resolve()
+    # everything that can be wrong with the arguments, before the first
+    # directory is made or deleted
+    out, repo = Path(args.out).resolve(), Path(args.repo).resolve()
+    src, work = Path(args.src).resolve() / "source", Path(args.work).resolve() / "build"
     names = targets_arg(args.targets)
+    revs = revisions_arg(args.rev)
+    shas = {rname: commit_of(rev, repo) for rname, rev in revs.items()}
+    for a, b in ((src, work), (work, src), (src, out), (work, out)):
+        if a == b or a in b.parents:
+            raise Error(f"{b} is inside {a}, which is deleted at the end")
+    for d in (src, work):
+        if d.exists():
+            raise Error(f"{d} exists: of another build that runs, or of one that was killed (then delete it)")
+    for rname in revs:
+        if (out / rname).exists() and not (out / rname / "commit").exists():
+            raise Error(f"{out / rname} exists, and is no result of this script")
+    work.mkdir(parents=True)
+    src.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        return build_revisions(revs, shas, names, src, work, out, repo, args)
+    finally:
+        for d in (src, work):
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def build_revisions(revs: dict, shas: dict, names: list, src: Path, work: Path, out: Path, repo: Path, args) -> int:
     explicit = args.targets not in ("", "all")  # a target asked for by name must be built
-    revs = dict(r.split("=", 1) for r in args.rev)
     failed = 0
     built = {}  # commit -> the name its trees were built under
     for rname, rev in revs.items():
-        sha = None if rev == "." else run(["git", "rev-parse", "--verify", f"{rev}^{{commit}}"], cwd=repo).stdout.strip()
+        sha, dst = shas[rname], out / rname
         if sha and sha in built:
             print(f"{rname}: {rev} is {built[sha]}'s commit: its trees are shared")
-            dst = out / rname
             if dst.exists():
                 shutil.rmtree(dst)
             shutil.copytree(out / built[sha], dst)
             continue
-        got = checkout(rev, src, repo)
-        (out / rname).mkdir(parents=True, exist_ok=True)
-        (out / rname / "commit").write_text(got + "\n")
+        if src.exists():  # the revision before
+            shutil.rmtree(src)
+        got = checkout(sha, src, repo)
+        dst.mkdir(parents=True, exist_ok=True)
+        (dst / "commit").write_text(got + "\n")
         if sha:
             built[sha] = rname
         for name in names:
@@ -325,12 +375,12 @@ def cmd_build(args) -> int:
                 print(f"{rname} {name}: {'not built' if explicit else 'skipped'} ({why})")
                 failed |= explicit
                 continue
-            res = build_target(name, t, src, work, out / rname / name, args.accuracy)
-            acc = out / rname / name / "accuracy_failed"
+            res = build_target(name, t, src, work, dst / name, args.accuracy)
+            acc = dst / name / "accuracy_failed"
             print(f"{rname} {name}: {res or 'built'}" + (f"; {acc.read_text().strip()}" if acc.exists() else ""),
                   flush=True)
             if res:
-                (out / rname / name / "failed").write_text(res + "\n")
+                (dst / name / "failed").write_text(res + "\n")
             failed |= bool(res) or acc.exists()
     return failed
 
@@ -852,9 +902,71 @@ def selftest_accuracy(tmp: Path) -> bool:
     return ok
 
 
+def tree(d: Path) -> dict:
+    return {str(p.relative_to(d)): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+
+
+def example_repo(d: Path, files: dict) -> Path:
+    """A git repository with one commit of files (name -> text)."""
+    d.mkdir()
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+    for name, text in files.items():
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text(text)
+    subprocess.run([*git, "init", "-q"], cwd=d, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=d, check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "example"], cwd=d, check=True)
+    return d
+
+
+def selftest_directories(tmp: Path) -> bool:
+    """build deletes only what it made itself."""
+    example_repo(tmp / "repo", {"README": "example\n"})
+    precious = tmp / "precious"
+    for f in ("a.txt", "sub/b.txt"):
+        (precious / f).parent.mkdir(parents=True, exist_ok=True)
+        (precious / f).write_text("mine\n")
+    (tmp / "gate" / "mine").mkdir(parents=True)
+    (tmp / "gate" / "mine" / "a.txt").write_text("mine\n")
+    before = tree(tmp)
+
+    def build(revs, out="gate", src="precious", work="precious"):
+        args = argparse.Namespace(out=str(tmp / out), repo=str(tmp / "repo"), src=str(tmp / src),
+                                  work=str(tmp / work), targets=next(iter(TARGETS)), rev=revs, accuracy=False)
+        return error_of(cmd_build, args)
+    ok = True
+    for what, want, kw in (
+            ("a revision that does not exist", "not a commit", dict(revs=["a=nonsense"])),
+            ("the name of a revision with ..", "not NAME=REV", dict(revs=["../precious=HEAD"])),
+            ("an empty name", "not NAME=REV", dict(revs=["=HEAD"])),
+            ("no name", "not NAME=REV", dict(revs=["HEAD"])),
+            ("one name twice", "a second revision", dict(revs=["a=HEAD", "a=."])),
+            ("a name whose directory is not a result", "no result of this script", dict(revs=["mine=HEAD"])),
+            ("results inside the sources", "is inside", dict(revs=["a=HEAD"], out="precious/source/gate"))):
+        ok &= check(want in build(**kw) and tree(tmp) == before, f"directories: {what}")
+    (precious / "source").mkdir()
+    (precious / "source" / "c.txt").write_text("mine\n")
+    before = tree(tmp)
+    ok &= check("exists" in build(["a=HEAD"]) and tree(tmp) == before, "directories: the source directory exists")
+    shutil.rmtree(precious / "source")
+    before = tree(tmp)
+    global available, build_target
+    real = available, build_target
+    available, build_target = lambda t: "", lambda *_: ""
+    try:
+        failed = build(["a=HEAD", "b=."])
+    finally:
+        available, build_target = real
+    after = {k: v for k, v in tree(tmp).items() if k not in ("gate/a/commit", "gate/b/commit")}
+    ok &= check(not failed and after == before and not (precious / "source").exists()
+                and not (precious / "build").exists() and (tmp / "gate/b/commit").read_text().startswith("worktree-"),
+                "directories: a build in a directory with other files")
+    return ok
+
+
 def cmd_selftest(args) -> int:
     ok = True
-    for part in (selftest_accuracy,):
+    for part in (selftest_accuracy, selftest_directories):
         with tempfile.TemporaryDirectory() as tmp:
             ok &= part(Path(tmp))
     return 0 if ok else 1
@@ -874,8 +986,9 @@ def main() -> None:
     b.add_argument("--targets", default="all")
     b.add_argument("--accuracy", action="store_true")
     b.add_argument("--repo", default=str(HERE.parent))
-    b.add_argument("--src", default=str(Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "pffft-gate-src"))
-    b.add_argument("--work", default=str(Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "pffft-gate-build"))
+    temp = Path(os.environ.get("RUNNER_TEMP", "/tmp"))
+    b.add_argument("--src", default=str(temp / "pffft-gate-src"), help="the revisions are checked out into SRC/source")
+    b.add_argument("--work", default=str(temp / "pffft-gate-build"), help="they are built in WORK/build")
     r = sub.add_parser("report")
     r.add_argument("out")
     r.add_argument("--pairs", default="ref:head,base:head")
