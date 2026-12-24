@@ -257,10 +257,11 @@ extern "C" {
      Layout caveat: the unordered REAL layout packs the two real-valued
      boundary coefficients F(0) and F(N/2) into the first lanes of the
      first two vectors, where F(N/2) occupies an otherwise-imaginary
-     lane. pffft_zconvert_zp() keeps that lane (scaled), so the output
-     is NOT a plain spectrum: multiply it only with pffft_zconvolve_zp(),
-     never with pffft_zconvolve_scale() or pffft_zconvolve(), which
-     would cross-multiply the DC and Nyquist lanes.
+     lane. pffft_zconvert_zp() scales that lane and does not zero it.
+     The output is a spectrum in the unordered layout. The other
+     convolution functions accept it, too, and give the same results.
+     pffft_zconvolve_zp() needs fewer operations, because it skips the
+     products with the zeros.
 
      Returns 0 on success, nonzero if setup was not created for
      PFFFT_REAL.
