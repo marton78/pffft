@@ -14,20 +14,33 @@
                               pointer or reference to a buffer uses Vec. The
                               alignment of Vec is at most the alignment that
                               aligned() asks for.
-                            - Reg has the alignment that the compiler gives to
-                              the vector type.
-                            A local variable of type Vec gives correct results,
-                            but can make a loop slower: where the alignments
-                            differ, GCC copies values between registers
+                            - Reg is Vec in most backends. In the float
+                              backends of NEON on 64-bit Arm and of WebAssembly
+                              it is the compiler's own type, whose alignment is
+                              larger than that of Vec.
+                            The two possible mistakes:
+                            - A pointer or reference to Reg that points into a
+                              buffer is undefined behaviour in these two
+                              backends. Clang refuses most such arguments of
+                              functions (-Werror=align-mismatch), but no
+                              initialisations. The alignment sanitizer finds
+                              the mistake when it runs test_pffft_align16.
+                            - A local variable of type Vec gives correct
+                              results, but can make a loop slower: GCC then
+                              copies values between registers. No test finds
+                              this mistake
      Union                  a vector v and its lanes f[lanes], for access to
-                            single lanes (PF_MAY_ALIAS)
+                            single lanes (PF_MAY_ALIAS). The code writes one
+                            member and reads the other. The C++ standard does
+                            not define this, but GCC and Clang do
      lanes                  the number of lanes; the header has it in SIMD_SZ
                             too, for the preprocessor
      requires_align         whether aligned() refuses a buffer that is aligned
                             as a scalar only
      stack_align            the alignment of an array of Vec on the stack, in
                             bytes: that of Vec, or more where Vec has less
-                            than its registers (the AVX vectors)
+                            than its registers (the AVX vectors, and float with
+                            NEON on 64-bit Arm and with WebAssembly)
      zero(), set1(s)        all lanes 0, all lanes s
      add, sub, mul(a, b)
      madd(a, b, c)          a*b + c, rounded once where the target has FMA
