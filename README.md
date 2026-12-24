@@ -175,7 +175,8 @@ Some of the options:
   is from the source directory; empty: no dispatch; see
   [runtime SIMD dispatch](#x86-64-runtime-simd-dispatch))
 * `INSTALL_PFFFT`, `INSTALL_PFFASTCONV`, `INSTALL_PFDSP` to install the
-  respective library (default: ON, OFF, OFF)
+  respective library (default: ON, OFF, OFF). PFFASTCONV uses PFFFT, so
+  `INSTALL_PFFASTCONV` needs `INSTALL_PFFFT`
 * `TARGET_C_ARCH` / `TARGET_CXX_ARCH` to set the target architecture: a
   `-march` value for gcc/clang (e.g. `haswell`, `armv7-a`, `rv64gcv`, or
   `native`; on PowerPC an `-mcpu` value, e.g. `7400` or `power8`); clang-cl takes

@@ -366,6 +366,11 @@ if (PFFFT_USE_TYPE_FLOAT)
   pffft_library_end(PFFASTCONV PFFASTCONV_STATIC_DEFINE
     LINK PFFFT PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
   if (INSTALL_PFFASTCONV)
+    # a project that includes pffft may install PFFFT with rules of its own
+    if (NOT INSTALL_PFFFT AND PFFFT_IS_TOPLEVEL)
+      message(FATAL_ERROR "INSTALL_PFFASTCONV=ON needs INSTALL_PFFFT=ON: libpffastconv uses libpffft, "
+                          "and pffastconv.h includes pffft.h")
+    endif()
     set(INSTALL_TARGETS ${INSTALL_TARGETS} PFFASTCONV)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffastconv.h)
   endif()
