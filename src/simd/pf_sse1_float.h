@@ -84,6 +84,7 @@ struct SseF32x4
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm_loadu_ps(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { _mm_storeu_ps(p, v); }
   static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
+  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   /* The second output is written first, here and in uninterleave2: in the
      other order Clang's loops get longer, with FMA that of

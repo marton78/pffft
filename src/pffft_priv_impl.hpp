@@ -763,7 +763,7 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
 */
 /* The radix-8 [re | im] loop writes 8 output streams l1ido vectors apart.
    Where that is a multiple of the size of one way of the L1 data cache
-   (Y_RI8_ALIASED), the 8 lines it writes in a step fall into one set, and
+   (l1_way_bytes), the 8 lines it writes in a step fall into one set, and
    with the line it reads they are more than the 8 ways of the L1 of AMD
    Zen 3 and Zen 4 hold. Against the four-lane loop there, the transforms
    whose last pass this is (N = 8192, 32768, 40960, 131072, 163840, 524288,
@@ -777,12 +777,9 @@ template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
    prefetches each output line for writing one line ahead: against the
    four-lane loop the 9V74 then -1.5 to +0.4% (gcc, clang, clang-cl),
    the 7763 +0.5 to +1.6%, the 9V45 and 6975P-C as without, the 8573C up to
-   2 points more. PFFFT_DISABLE_PREFETCH leaves these prefetches out too; a
-   build that targets Zen keeps them (PF_NO_PREFETCH is about the output
-   prefetches of the other passes, and Zen 4 is where these pay). */
-#ifndef PFFFT_DISABLE_PREFETCH
-#  define Y_RI8_ALIASED(l1ido) ((size_t) (l1ido) * sizeof(Vec) % Ops::Wide::l1_way_bytes == 0)
-#endif
+   2 points more. PFFFT_DISABLE_PREFETCH leaves these prefetches out too
+   (prefetch_code). A build that targets Zen keeps them: zen_target is about
+   the output prefetches of the other passes, and Zen 4 is where these pay. */
 /* the prefetches of the 8 output streams; written out: MSVC does not unroll
    a loop of these. A macro: with a function, Clang makes other code of the
    loops */
@@ -831,8 +828,7 @@ template <class L> struct Cplx8
       if (pf & PF_RI8) {
         /* here, not in a function of their own, where GCC makes other code of
            the loops */
-#ifdef Y_RI8_ALIASED
-        if (Y_RI8_ALIASED(l1ido)) {
+        if (prefetch_code && (size_t) l1ido * sizeof(Vec) % Ops::Wide::l1_way_bytes == 0) {
           for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
             PF_PREFETCH8;
             YPREFETCHW(ch + 4);
@@ -847,7 +843,6 @@ template <class L> struct Cplx8
           }
           return;
         }
-#endif
         for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
           PF_PREFETCH8;
           bfly_ri<Interleaved>(cc, ch, l1ido, fsign);
@@ -1250,7 +1245,6 @@ private:
 #undef PASS_ST
 #undef YPASS_ST
 #undef PF_PREFETCH8
-#undef Y_RI8_ALIASED
 
 namespace {
 /*

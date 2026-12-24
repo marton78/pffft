@@ -34,13 +34,11 @@
 
 namespace {
 
-/* this copy's backend: its scalar, its operations per number of lanes, whether
-   it has eight lanes too, and whether its passes can prefetch (PF_PREFETCH,
-   PF_ON) */
+/* this copy's backend: its scalar, its operations per number of lanes, and
+   whether it has eight lanes too */
 struct SimdBackend
 {
-  using Scalar                   = vsfscalar;
-  static constexpr bool prefetch = PF_ON;
+  using Scalar = vsfscalar;
 #ifdef PF_OPS_EIGHT
   static constexpr bool has_eight = true;
   template <int Lanes> using Ops  = std::conditional_t<Lanes == 8, PF_OPS_EIGHT, PF_OPS>;
@@ -61,6 +59,13 @@ template <class OpsT> struct WideOf<OpsT, std::void_t<typename OpsT::Wide>> : Op
 {
   static constexpr bool built = true;
 };
+
+/* whether a backend's struct has the function prefetch */
+template <class OpsT, class = void> struct HasPrefetch : std::false_type
+{};
+template <class OpsT>
+struct HasPrefetch<OpsT, std::void_t<decltype(&OpsT::prefetch)>> : std::true_type
+{};
 
 /* Whether the reorder kernels load and store pairs of scalars. PairsOf looks for
    the member store_by_pairs in the backend's struct (simd/pf_avx_double.h). A
@@ -91,9 +96,9 @@ struct Layout
   /* the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
      vectors of 16 bytes or 2 of 32 */
   static constexpr bool whole_lines = (Lanes == 4);
-  /* they have kernels that prefetch their output (PF_ALL); not with a vector
-     per cache line (PF_PREFETCH says why) */
-  static constexpr bool prefetch = BackendT::prefetch && sizeof(Vec) < 64;
+  /* they have kernels that prefetch their output (PF_ALL; PF_PREFETCH says
+     where they do not) */
+  static constexpr bool prefetch = prefetch_code && !zen_target && HasPrefetch<Ops>::value;
   /* they have kernels with two vectors per register (PF_ROWS and PF_RI*) */
   static constexpr bool wide = WideOf<Ops>::built;
   /* the reorder kernels load, and store, pairs of scalars */

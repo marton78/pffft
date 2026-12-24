@@ -162,36 +162,43 @@ extern "C" const char * FUNC_SIMD_ARCH(void) { return VARCH; }
     cache line: on a Xeon Platinum 8573C its complex transforms of 24 KiB
     to 1 MiB ran 1 to 32% slower with the prefetches than without (and so
     up to 24% slower than four lanes), at any distance from 128 to 512
-    bytes; without them they are 1 to 67% faster than four lanes. Single
+    bytes; without them they are 1 to 67% faster than four lanes. So the
+    struct of that backend (Avx512F64x8) has no prefetch(). Single
     precision with eight lanes (32-byte vectors) gains from them, as four
     lanes do.
-  The x86 SIMD headers have already included pf_fma_x86.h and _mm_prefetch.
 */
-/* the distance in bytes: a constant, which the compiler folds into the
-   instruction */
-#define PF_PREFETCH_DIST 128
-/* extend this list when compilers add later Zen targets */
+namespace {
+/* Whether the build has prefetches at all. The option PFFFT_DISABLE_PREFETCH
+   leaves them out. */
+#if defined(PFFFT_DISABLE_PREFETCH) || defined(__EMSCRIPTEN__) || defined(__wasm__)
+constexpr bool prefetch_code = false;
+#else
+constexpr bool prefetch_code = true;
+#endif
+/* Whether the compiler targets AMD Zen. The passes then do not prefetch their
+   output. Extend the list when compilers add later Zen targets. */
 #if defined(__znver1__) || defined(__znver2__) || defined(__znver3__) || \
     defined(__znver4__) || defined(__znver5__) || defined(__znver6__)
-#  define PF_NO_PREFETCH
-#endif
-#if !defined(PFFFT_DISABLE_PREFETCH) && !defined(PF_NO_PREFETCH) && defined(PFFFT_X86_HAVE_SSE) && \
-    !defined(PFFFT_SIMD_DISABLE) && !defined(__EMSCRIPTEN__) && !defined(__wasm__)
-   /* Prefetch the line PF_PREFETCH_DIST bytes after (dir = 1) or before
-      (dir = -1) p if pf. Near the ends of a pass that address lies outside
-      the array. A prefetch never faults there. C++ does not allow computing
-      such a pointer, so transform_body hides the arrays from the compiler
-      (the comment there says how).
-      An address computed with integers would be allowed everywhere. But clang
-      does not fold the offset into the instruction then, which cost an
-      instruction per prefetch and up to 5% on a Core i7-8700B. */
-#  define PF_PREFETCH(pf, p, dir) do { if constexpr (L::prefetch) { if ((pf) & PF_ALL) \
-     _mm_prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST, _MM_HINT_T0); } else (void)(pf); } while (0)
-#  define PF_ON 1
+constexpr bool zen_target = true;
 #else
-#  define PF_PREFETCH(pf, p, dir) ((void)(pf))
-#  define PF_ON 0
+constexpr bool zen_target = false;
 #endif
+/* the distance in bytes: a constant, which the compiler folds into the
+   instruction */
+constexpr int PF_PREFETCH_DIST = 128;
+} /* namespace */
+/* If pf has PF_ALL, prefetch the line PF_PREFETCH_DIST bytes after (dir = 1) or
+   before (dir = -1) p. The comment "Prefetching the output of the radix passes"
+   above says where that pays, and which passes and builds leave it out.
+   Near the ends of a pass that address lies outside the array. A prefetch
+   never faults there. C++ does not allow computing such a pointer, so
+   transform_body hides the arrays from the compiler (the comment there says
+   how).
+   An address computed with integers would be allowed everywhere. But clang
+   does not fold the offset into the instruction then, which cost an
+   instruction per prefetch and up to 5% on a Core i7-8700B. */
+#define PF_PREFETCH(pf, p, dir) do { if constexpr (L::prefetch) { if ((pf) & PF_ALL) \
+   Ops::prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST); } else (void)(pf); } while (0)
 /* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
    arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
    (bytes per array; every pass writes a whole array): PF_ALL in every pass
@@ -2041,9 +2048,6 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
 #undef RADF4_LAST
 #undef RADB4_LAST
 #undef PF_PREFETCH
-#undef PF_ON
-#undef PF_PREFETCH_DIST
-#undef PF_NO_PREFETCH
 
 
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
