@@ -35,19 +35,19 @@ Two things are compared, each on its own:
          by the instruction they go to and its relocations by the
          instruction that holds each;
   data   what each relocation in a function resolves to: a named
-         symbol by name, a local constant by its bytes and the alignment of
-         its section, a table of pointers by the bytes that its own
+         symbol by name, a local constant by its bytes (those that the
+         instruction loads, else up to the next constant) and the alignment
+         of its section, a string up to its end, a table of pointers by the bytes that its own
          relocations point to, in turn, and code by the function and the
          number of the instruction there, not counting no-ops (a table of
          functions, the jump table of a switch, a branch of RISC-V); inside
          a function whose code differs, by the function alone. Two
          functions can have the same instructions and load other constants;
          a table can hold the same bytes and relocations that differ only in
-         their addends. Named data objects are compared the same way. What is near a target but
-         need not belong to it (the bytes after a constant of unknown size,
-         a digest of its section) is compared apart: another order of the
-         functions moves the constants of a section, without changing
-         any.
+         their addends. Named data objects are compared the same way. What is
+         near a target but need not belong to it (a digest of its section) is
+         compared apart: another order of the functions moves the constants
+         of a section, without changing any.
 
 Apart from both: the names of all functions and data objects, a second name
 of a function (an alias) too, each with its binding, its visibility and the
@@ -77,10 +77,12 @@ says nothing of what the code does, or comes from the assembler:
   - in a function whose code differs, where a branch or a jump table goes
     to, and the order and number of the constants.
 Seen, but only as other data near a function's own, for review:
-  - an unnamed constant's bytes after its first 16, where the section does
-    not tell its size;
   - the alignment that one table of several in a section has lost, as long
     as the section keeps its own.
+A false alarm is possible where the size of a load is not known (32-bit Arm,
+RISC-V, WebAssembly, an address in a register) and a compiler shares one
+constant between two functions: the bytes up to the next constant count, so
+that another lane of a shared vector is other data for both functions.
 
 A function that differs in its code gets a summary: instructions, loops
 (their lengths in instructions, from the target of each backward branch
@@ -304,10 +306,7 @@ class Coff(Elf):
                 s, width = self.symbols[k], _REL_WIDTH.get(("coff", typ), 0)
                 if s["type"] == 3 and width and not self.sections[s["shndx"]]["flags"] & 4:
                     at = int.from_bytes(b[off:off + width], "little", signed=True)
-                    if at not in starts.setdefault(s["shndx"], set()):
-                        starts[s["shndx"]].add(at)
-                        self.symbols.append(dict(name=f".L{s['shndx']}.{at}", value=at, size=0, type=0, bind=0,
-                                                 shndx=s["shndx"], visibility=0))
+                    starts.setdefault(s["shndx"], set()).add(at)
         for s in self.symbols:
             if s["type"] == 1:
                 sec = self.sections[s["shndx"]]
@@ -506,7 +505,35 @@ _REL_WIDTH = {**{(40, t): 4 for t in (2, 3)},  # ARM ABS32, REL32
               **{(3, t): 4 for t in (1, 2, 3, 4, 9, 10, 43)},  # 386 32, PC32, GOT32, PLT32, GOTOFF, GOTPC, GOT32X
               ("coff", 1): 8, **{("coff", t): 4 for t in range(2, 10)},  # ADDR64, ADDR32, ADDR32NB, REL32, REL32_1 to _5
               **{("wasm", t): 4 for t in (2, 5, 8, 9, 13, 23)}, **{("wasm", t): 8 for t in (16, 19, 22)}}
-_WINDOW = 64  # bytes compared at a target whose size is unknown
+# the relocations of an instruction that finds the page of an address, for
+# another one that loads from it: AArch64's adrp, PowerPC's addis
+_PAGES = {(183, 275), (183, 276), (21, 50)}
+# the bytes that an instruction loads: on AArch64 by its relocation
+# (LDST8_ABS_LO12_NC, ...), on PowerPC and x86 by its name
+_LOADED_BY_TYPE = {(183, 278): 1, (183, 284): 2, (183, 285): 4, (183, 286): 8, (183, 299): 16}
+_LOADED_PPC = {"lfs": 4, "lxssp": 4, "lfd": 8, "lxsd": 8, "lxv": 16}
+_LOADED_X86 = ((re.compile(r"v?((mov|add|sub|mul|div|sqrt|min|max|u?comi|cmp\w*|fn?m(add|sub)\d+|broadcast)ss|movd|"
+                           r"p?broadcastd)$"), 4),
+               (re.compile(r"v?((mov|add|sub|mul|div|sqrt|min|max|u?comi|cmp\w*|fn?m(add|sub)\d+|broadcast)sd|movq|"
+                           r"p?broadcastq|mov[lh]p[sd])$"), 8))
+
+
+def _loaded(machine, typ: int, text: str) -> int | None:
+    """How many bytes an instruction loads from where its relocation points,
+    or None if that is not known. For another instruction of x86 with a
+    vector register: that register's bytes, which can be too many."""
+    text = _plain(text)
+    op = text.split(" ", 1)[0]
+    if machine == 21:
+        return _LOADED_PPC.get(op)
+    if machine not in (3, 62, "coff"):
+        return _LOADED_BY_TYPE.get((machine, typ))
+    regs = re.findall(r"%([xyz])mm", text)
+    if not regs or "cvt" in op or "pmov" in op:  # not a vector, or the memory holds another number of bytes
+        return None
+    size = {"x": 16, "y": 32, "z": 64}[max(regs)]
+    each = re.search(r"\{1to(\d+)\}", text)  # one element for all lanes
+    return size // int(each.group(1)) if each else next((n for r, n in _LOADED_X86 if r.match(op)), size)
 
 
 # GCC's number of a function's local static (twiddle.0), which counts the
@@ -530,6 +557,58 @@ class Resolver:
                 self.by_section.setdefault(s["shndx"], []).append(s)
         for v in self.by_section.values():
             v.sort(key=lambda s: s["value"])
+        self._ends = {name: [i.addr + len(i.enc) for i in f] for name, f in funcs.items()}
+        self._loads, self._starts = self._accesses()
+
+    def _accesses(self) -> tuple:
+        """What the object points to outside its code:
+        {section: {address: the bytes that each instruction loads there, None
+        if not known}}, and {section: the sorted addresses at which something
+        starts}: those, the symbols' and those in the data."""
+        loads = {}
+        for name, f in self.funcs.items():
+            for off, typ, k, add in self._relocs(f.section, f.start, self._ends[name][-1] if f else f.start):
+                sym = self.elf.symbols[k] if 0 < k < len(self.elf.symbols) else None
+                if sym and self._is_data(sym["shndx"]):
+                    at, size = self._load(name, off, typ, k, add)
+                    loads.setdefault(sym["shndx"], {}).setdefault(at, []).append(size)
+        starts = {k: {s["value"] for s in self.by_section.get(k, [])} | set(loads.get(k, ()))
+                  for k in range(len(self.elf.sections)) if self._is_data(k)}
+        known = {k: sorted(v) for k, v in starts.items()}
+        for sec, relocs in self.elf.relocs.items():
+            for off, typ, k, add in relocs if self._is_data(sec) else ():
+                sym = self.elf.symbols[k] if 0 < k < len(self.elf.symbols) else None
+                if sym and self._is_data(sym["shndx"]):
+                    # in a table of distances, how far the entry is from the table's start
+                    n = bisect.bisect_right(known[sec], off)
+                    start = known[sec][n - 1] if n else off
+                    starts[sym["shndx"]].add(sym["value"] + self.addend(sec, off, typ, add, k)
+                                             - self._distance(typ, off - start))
+        for obj in self.elf.objects().values():
+            starts.get(obj["shndx"], set()).update(self._entries(obj))
+        return loads, {k: sorted(v) for k, v in starts.items()}
+
+    def _is_data(self, shndx: int) -> bool:
+        return 0 < shndx < len(self.elf.sections) and self.elf.sections[shndx]["flags"] & 6 == 2  # loaded, not code
+
+    def _load(self, name: str, off: int, typ: int, symidx: int, add) -> tuple:
+        """(the address in its section, the bytes loaded there or None) of a
+        relocation in function name."""
+        f, ends = self.funcs[name], self._ends[name]
+        k = bisect.bisect_right(ends, off)
+        a = self.addend(f.section, off, typ, add, symidx)
+        if (self.elf.machine, typ) in _PCREL_X86:
+            # from the end of the instruction, which an immediate can be
+            # after the field (shufps $i, .LC0(%rip))
+            a += ends[k] - off
+        size = _loaded(self.elf.machine, typ, f[k].text) if k < len(ends) else None
+        if (self.elf.machine, typ) in _PAGES:
+            # the instructions that load from this page tell
+            sizes = [_loaded(self.elf.machine, t, f[bisect.bisect_right(ends, o)].text)
+                     for o, t, s, d in self._relocs(f.section, f.start, ends[-1])
+                     if (s, d) == (symidx, add) and (self.elf.machine, t) not in _PAGES]
+            size = max(sizes) if sizes and None not in sizes else None
+        return self.elf.symbols[symidx]["value"] + a, size
 
     def addend(self, sec: int, off: int, typ: int, add, symidx: int = 0):
         if add is not None:
@@ -594,12 +673,11 @@ class Resolver:
             # not this one (halfwords that only look like the ldr): go on
         return a
 
-    def describe(self, symidx: int, add: int, depth: int, seen: dict, soft=None, loose: bool = False) -> str:
-        """What a relocation points to: add bytes after a symbol. soft: a
-        list, for a relocation in a function, that gets what is near the
-        target but may not be part of it (the bytes after a target of
-        unknown size), compared apart. loose: a target in the code as
-        such, in a digest that must not change with the names of functions."""
+    def describe(self, symidx: int, add: int, depth: int, seen: dict, load=None, loose: bool = False) -> str:
+        """What a relocation points to: add bytes after a symbol. load: the
+        bytes that an instruction loads there, if known. loose: a target in
+        the code as such, in a digest that must not change with the names of
+        functions."""
         e = self.elf
         sym = e.symbols[symidx] if symidx < len(e.symbols) else None
         if sym is None or symidx == 0:
@@ -641,11 +719,7 @@ class Resolver:
         # .rodata.cst16._ZN... are both .rodata.cst16)
         label = re.sub(r"^(\.[a-z]+(?:\.[a-z]+\d*)?).*", r"\1", sec["name"]) \
             if sym["type"] == 3 or not sym["name"] or sym["name"].startswith(".L") else name
-        table = 0 if loose else self._jump_table(shndx, start)
-        size, near = (table, table) if table else self._size(shndx, start)
-        if soft is not None and near > size:
-            soft.append(self.data(shndx, start, near, depth, seen))
-        return f"{label}{self._place(shndx)}:{self.data(shndx, start, size, depth, seen, loose)}"
+        return f"{label}{self._place(shndx)}:{self.data(shndx, start, self._size(shndx, start, load), depth, seen, loose)}"
 
     def _object(self, sym: dict) -> str:
         """The name of a data object whose bytes are compared with it: a
@@ -660,76 +734,71 @@ class Resolver:
         return f"/align{self.elf.sections[shndx]['align']}" + (f"/{flags}" if flags else "")
 
     def _reltable(self, obj: dict, depth: int, seen: dict) -> str:
-        """What the entries of LLVM's relative lookup table point to: 32-bit
+        """What the entries of LLVM's relative lookup table point to, where
+        no relocation tells it."""
+        return "" if depth > 8 or not self._entries(obj) else "{" + ",".join(
+            self.data(obj["shndx"], t, self._size(obj["shndx"], t), depth + 1, seen) for t in self._entries(obj)) + "}"
+
+    def _entries(self, obj: dict) -> list:
+        """The addresses that LLVM's relative lookup table holds: 32-bit
         offsets from the table's start, resolved by the assembler where the
         targets are in the same section (no relocation tells them). The table
         is reltable.FUNCTION, or since LLVM 21 the name of the table of
         pointers that it replaces with .rel after it."""
-        if not (obj["name"].startswith("reltable.") or obj["name"].endswith(".rel")) or depth > 8:
-            return ""
-        b = self.elf.section_bytes(obj["shndx"])
+        if not re.match(r"(\.L)?reltable\.|.*\.rel$", obj["name"]) or not self._is_data(obj["shndx"]):
+            return []
+        b, out = self.elf.section_bytes(obj["shndx"]), []
         relocated = {off for off, *_ in self._relocs(obj["shndx"], obj["value"], obj["value"] + obj["size"])}
-        out = []
         for o in range(obj["value"], obj["value"] + obj["size"] - 3, 4):
             if o in relocated:
                 continue  # its relocation says where it points
             t = obj["value"] + struct.unpack_from(self.elf.end + "i", b, o)[0]
             if not 0 <= t < len(b):
                 raise Error(f"{obj['name']}: an entry points out of its section ({t})")
-            size, _ = self._size(obj["shndx"], t)
-            out.append(self.data(obj["shndx"], t, size, depth + 1, seen))
-        return "{" + ",".join(out) + "}"
+            out.append(t)
+        return out
 
-    def _size(self, shndx: int, start: int) -> tuple:
-        """(the bytes compared at an address without a data object, and the
-        bytes near it compared apart): an entry of a section of constants of
-        one size (.rodata.cst16), or of the TOC of 64-bit PowerPC (an
-        address, which the code loads: the entry after it is another
-        function's, and comes with the order of the functions); else up to
-        the next symbol, at most a vector of 16 bytes, and _WINDOW bytes
-        apart (code may index a block of constants from its start: Clang's
-        tables of offsets on AArch64)."""
-        sec = self.elf.sections[shndx]
-        if sec["entsize"] and sec["entsize"] > 1:
-            return sec["entsize"], sec["entsize"]
-        if sec["name"] == ".toc" and self.elf.is64:
-            return 8, max(0, min(sec["size"], start + _WINDOW) - start)
-        end = min(sec["size"], start + 16)
-        nxt = [o["value"] for o in self.by_section.get(shndx, []) if start < o["value"] < end]
-        if nxt:
-            end = min(nxt)
-        if self.elf.machine == "coff":  # zeros at the end may be padding
-            b = self.elf.section_bytes(shndx)
-            while end - start > 4 and not any(b[end - 4:end]):
-                end -= 4
-        return max(0, end - start), max(0, min(sec["size"], start + _WINDOW) - start)
+    def _size(self, shndx: int, start: int, load: int | None = None) -> int:
+        """The bytes compared at an address without a data object:
+          - of a string, up to its zero;
+          - in a section of constants of one size (.rodata.cst16), up to the
+            next one;
+          - in the TOC of 64-bit PowerPC, the address that the code loads (the
+            entry after it is another function's);
+          - else up to the next address at which something starts, without the
+            zeros at the end, which may be padding.
+        If the instruction loads fewer (load), those alone: GCC takes a
+        scalar out of another function's vector. Every byte must be
+        some function's own, though: the bytes that follow count too if no
+        other instruction is known to load them."""
+        sec, b = self.elf.sections[shndx], self.elf.section_bytes(shndx)
+        entry, starts = sec["entsize"], self._starts.get(shndx, [])
+        n = bisect.bisect_right(starts, start)
+        end = starts[n] if n < len(starts) else len(b)
+        if sec["flags"] & 0x20 and entry:  # SHF__STRINGS
+            zero = next((o for o in range(start, len(b), entry) if not any(b[o:o + entry])), len(b))
+            return zero + entry - start
+        if entry > 1:
+            end = start + entry - start % entry
+        elif sec["name"] == ".toc" and self.elf.is64:
+            return 8
+        # a word that a relocation fills is no padding
+        filled = [off + 4 for off, *_ in self._relocs(shndx, start, end)]
+        end = max(start + 1, start + len(b[start:end].rstrip(b"\0")), *filled) if entry <= 1 else end
+        if load:
+            at, loads = start + load, self._loads.get(shndx, {})
+            if None in loads.get(start, []):
+                return load
+            for k in starts[max(0, n - 64):n]:  # what starts further back than 64 bytes ends before
+                at = max([at, *(k + v for v in loads.get(k, []) if v and k + v > at)])
+            if at >= end:
+                return load
+        return end - start
 
     def _relocs(self, shndx: int, start: int, end: int) -> list:
         """The relocations of a section from start up to end."""
         at = self._offsets.get(shndx, [])
         return self.elf.relocs.get(shndx, [])[bisect.bisect_left(at, start):bisect.bisect_left(at, end)]
-
-    def _jump_table(self, shndx: int, start: int) -> int:
-        """The bytes of the table of targets inside one function that starts
-        here: all of a switch's, not only the first ones. 0: none."""
-        func, at, step = None, start, 0
-        for off, typ, symidx, add in self._relocs(shndx, start, self.elf.sections[shndx]["size"]):
-            if off < at:
-                continue  # another relocation of the same entry (RISC-V: ADD32, SUB32)
-            if off > at and (step or off not in (at + 4, at + 8)
-                             or any(at < o["value"] <= off for o in self.by_section.get(shndx, []))):
-                break
-            sym = self.elf.symbols[symidx]
-            if not (0 < sym["shndx"] < len(self.elf.sections) and self.elf.sections[sym["shndx"]]["flags"] & 4):
-                break
-            a = self.addend(shndx, off, typ, add, symidx) - self._distance(typ, off - start)
-            to = self.where.name(sym["shndx"], sym["value"] + a)
-            if "@" not in to or func not in (None, to.split("@")[0]):
-                break
-            func = to.split("@")[0]
-            step = 8 if (self.elf.machine, typ) in ((62, 1), (183, 257), (21, 38), (243, 2), ("coff", 1)) else 4
-            at = off + step
-        return at - start if func else 0
 
     def _distance(self, typ: int, off: int) -> int:
         return off if (self.elf.machine, typ) in _PCREL_DATA else 0
@@ -761,26 +830,20 @@ class Resolver:
         del seen[key]
         return b.hex() + ("{" + ",".join(parts) + "}" if parts else "")
 
-    def function_targets(self, shndx: int, value: int, size: int, insns: Function) -> list:
+    def function_targets(self, name: str, shndx: int, value: int, size: int) -> list:
         """What each relocation in a function points to, as
         OFFSET:TYPE:TARGET~NEAR. TARGET is the constant, table or object
-        itself; NEAR what may be reached from it but need not be (the bytes
-        after a target of unknown size, a digest of the section of local
-        data: code can reach constants by offsets that are not relocations,
+        itself; NEAR what may be reached from it but need not be (a digest of
+        the section: code can reach constants by offsets that are not relocations,
         Clang's tables of offsets, or through an addend that holds an
         instruction's bias, Arm's PC-relative REL32). Another TARGET is
         other data; another NEAR alone may be another order of functions
         or a constant changed elsewhere, for review (codegen_gate.py)."""
         out = []
-        ends = [i.addr + len(i.enc) for i in insns]
         for off, typ, symidx, add in self._relocs(shndx, value, value + size):
-            a = self.addend(shndx, off, typ, add, symidx)
-            if (self.elf.machine, typ) in _PCREL_X86:
-                # from the end of the instruction, which an immediate can be
-                # after the field (shufps $i, .LC0(%rip))
-                a += ends[bisect.bisect_right(ends, off)] - off
+            at, load = self._load(name, off, typ, symidx, add)
             near = []
-            desc = self.describe(symidx, a, 0, {}, near)
+            desc = self.describe(symidx, at - self.elf.symbols[symidx]["value"], 0, {}, load)
             sym = self.elf.symbols[symidx] if 0 < symidx < len(self.elf.symbols) else None
             if sym and 0 < sym["shndx"] < len(self.elf.sections) and sym["type"] != 2 \
                     and not self.elf.sections[sym["shndx"]]["flags"] & 4 \
@@ -871,7 +934,7 @@ class Resolver:
             f = self.funcs.get(name)
             if f is not None:
                 end = f[-1].addr + len(f[-1].enc) if f else f.start
-                out[name] = self.function_targets(s["shndx"], f.start, s["size"] or end - f.start, f)
+                out[name] = self.function_targets(name, s["shndx"], f.start, s["size"] or end - f.start)
         return out
 
 
@@ -1781,6 +1844,26 @@ VECTOR_ALIGN = ("typedef float v __attribute__((vector_size(32), aligned(16)));\
                 "void h(v *p, const v *q) { p[0] = q[0] + q[1]; }\n",
                 "typedef float v __attribute__((vector_size(32)));\n"
                 "void h(v *p, const v *q) { p[0] = q[0] + q[1]; }\n", "h: code differs")
+# two lanes of a vector of 64 bytes trade places: the last two of a shuffle's
+# index (x86-64 with AVX-512), whose first 16 bytes stay. The scalar of h can
+# come out of the middle of the constant k, which must stay one constant.
+_WIDE = ("typedef double v __attribute__((vector_size(64)));\ntypedef float w __attribute__((vector_size(64)));\n"
+         "v k(v a) { return a * (v){1, 2, 3, 4, 5, 6, 7, %d}; }\ndouble h(double x) { return x * 3.0; }\n"
+         "w f(w a) { return __builtin_shufflevector(a, a, 3, 9, 4, 1, 12, 7, 15, 2, 0, 5, 11, 6, 8, 13, %s); }\n")
+WIDE = (_WIDE % (8, "10, 14"), _WIDE % (8, "14, 10"), "f: same code, other data")
+WIDE_LAST = (_WIDE % (8, "10, 14"), _WIDE % (9, "10, 14"), "k: same code, other data")
+# the end of a long string behind a table of pointers, which the first 16
+# bytes do not tell
+_STRINGS = ("%sconst char *const tab[2] = {\"one string that is long: %s\", \"two strings that are long: Y\"};\n"
+           "%s\n")
+_STRING_OF = "const char *f(int i) { return tab[i & 1]; }"
+STRING_TABLE = (_STRINGS % ("static ", "X", _STRING_OF), _STRINGS % ("static ", "Z", _STRING_OF), "f: same code, other data")
+STRING_GLOBAL = (_STRINGS % ("", "X", "int f(void) { return 0; }"), _STRINGS % ("", "Z", "int f(void) { return 0; }"), "data object tab: differs")
+# GCC takes the scalar of f from the vector of g, where the first lane has it:
+# another lane is other data of g alone
+SHARED = ("typedef float v __attribute__((vector_size(16)));\nfloat f(float x) { return x * 14.0f; }\n"
+          "v g(v a) { return a * (v){14, %d, 13, 23}; }\n")
+SHARED = (SHARED % 24, SHARED % 25, "g: same code, other data")
 # one instruction of x86 encoded in two ways, which llvm-objdump prints the same
 ENCODING = ("void f(void) { __asm__ volatile(\".byte 0x89, 0xc3\" ::: \"ebx\"); }\n",
             "void f(void) { __asm__ volatile(\".byte 0x8b, 0xd8\" ::: \"ebx\"); }\n", "the same text, other bytes")
@@ -1928,6 +2011,12 @@ def selftest(cc: str, objdump_args=()) -> int:
     if "__x86_64__" in probe.stdout:
         cases["vector-align"] = VECTOR_ALIGN + ("c", "c", ["-mavx2"])
         cases["encoding"] = ENCODING + ("c", "c", [])
+        cases["wide"] = WIDE + ("c", "c", ["-mavx512f"])
+        cases["wide-last"] = WIDE_LAST + ("c", "c", ["-mavx512f"])
+    if any(f"#define {m} " in probe.stdout for m in ("__x86_64__", "__aarch64__", "__powerpc64__")):
+        cases["shared"] = SHARED + ("c", "c", [])
+    cases["string-table"] = STRING_TABLE + ("c", "c", [])
+    cases["string-global"] = STRING_GLOBAL + ("c", "c", [])
     cases["c-and-c++"] = (CXX_C, CXX_CPP, None, "c", "cpp", [])
     cases["scopes"] = SCOPES + ("cpp", "cpp", [])
     cases["scopes-static"] = SCOPES_STATIC + ("cpp", "cpp", [])
@@ -1973,8 +2062,8 @@ def selftest(cc: str, objdump_args=()) -> int:
         if code_only:
             print(f"{fmt}: code only; the fixtures of data and names do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table",
-                      "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
-                del cases[k]
+                      "string-table", "string-global", "shared", "wide", "wide-last", "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
+                cases.pop(k, None)
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
                                   "c", "c", [])
@@ -1998,7 +2087,8 @@ def selftest(cc: str, objdump_args=()) -> int:
             # fixture's named data object
             mine = [l for l in fails if want and want in l
                     and (name != "literal-pool" or "data differs too" in l)]
-            other = [l for l in fails if l not in mine and "data object" not in l]
+            other = [l for l in fails if l not in mine and "data object" not in l
+                     and not (name in ("shared", "wide", "wide-last") and "other data near it" in l)]
             ok = (rc == 0 and not fails) if want is None else (rc == 1 and bool(mine) and not other)
             if name == "not-renamed":
                 # without the renames, the two functions are on one side each
