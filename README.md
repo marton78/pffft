@@ -311,6 +311,18 @@ add_subdirectory(pffft)
 target_link_libraries(my_app PRIVATE PFFFT::PFFFT)
 ```
 
+Choose the target architecture (`CMAKE_OSX_ARCHITECTURES`, compiler flags)
+before `add_subdirectory()`: pffft chooses its SIMD variants when it is
+configured. If your project sets the property `OSX_ARCHITECTURES` of `PFFFT`
+afterwards, an architecture that pffft did not know gets no variants, and a
+change from x86-64 to arm64 fails to build.
+
+Other settings of the target `PFFFT` can follow later. Compile options,
+definitions and include directories reach the kernels. With CMake 3.19 or
+later, so do properties such as `INTERPROCEDURAL_OPTIMIZATION` and
+`MSVC_RUNTIME_LIBRARY` (CMake ignores the latter if your project requires a
+version older than 3.15).
+
 ### Available targets
 
 | Target | Description |

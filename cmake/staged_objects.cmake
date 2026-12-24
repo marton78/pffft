@@ -58,19 +58,43 @@ function(pffft_staged_objects out_var object_target)
     set(${out_var} "${_out}" PARENT_SCOPE)
 endfunction()
 
-function(_pffft_stage_properties target object_target)
-    get_target_property(_type ${target} TYPE)
-    set(_props "")
-    foreach (_p C_VISIBILITY_PRESET CXX_VISIBILITY_PRESET VISIBILITY_INLINES_HIDDEN POSITION_INDEPENDENT_CODE
-                INTERPROCEDURAL_OPTIMIZATION)
-        get_target_property(_v ${target} ${_p})
-        if (NOT _v STREQUAL "_v-NOTFOUND")
-            list(APPEND _props ${_p} "${_v}")
+# The properties of the library that change how its sources are compiled,
+# besides its definitions, include directories and compile options. The object
+# library starts with the values of the CMAKE_<property> variables, as the
+# library does. What is set on the library afterwards has to be handed over.
+# Left out on purpose: the language standards and their extensions, which the
+# object library chooses itself, unity builds and precompiled headers.
+function(_pffft_stage_property_names out_var)
+    set(_names
+        C_VISIBILITY_PRESET CXX_VISIBILITY_PRESET VISIBILITY_INLINES_HIDDEN POSITION_INDEPENDENT_CODE
+        COMPILE_FLAGS COMPILE_WARNING_AS_ERROR
+        MSVC_RUNTIME_LIBRARY MSVC_RUNTIME_CHECKS MSVC_DEBUG_INFORMATION_FORMAT
+        C_COMPILER_LAUNCHER CXX_COMPILER_LAUNCHER C_CLANG_TIDY CXX_CLANG_TIDY C_CPPCHECK CXX_CPPCHECK
+        C_CPPLINT CXX_CPPLINT C_INCLUDE_WHAT_YOU_USE CXX_INCLUDE_WHAT_YOU_USE)
+    # The following properties also have a form for each configuration.
+    foreach (_p INTERPROCEDURAL_OPTIMIZATION OSX_ARCHITECTURES)
+        list(APPEND _names ${_p})
+        foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
+            string(TOUPPER "${_cfg}" _cfg)
+            list(APPEND _names ${_p}_${_cfg})
+        endforeach()
+    endforeach()
+    set(${out_var} "${_names}" PARENT_SCOPE)
+endfunction()
+
+# hands the properties <props> over from <target> to <object_target>; one that
+# <target> does not have is unset
+function(_pffft_stage_properties target object_target props)
+    foreach (_p IN LISTS props)
+        get_property(_is_set TARGET ${target} PROPERTY ${_p} SET)
+        if (_is_set)
+            get_property(_v TARGET ${target} PROPERTY ${_p})
+            set_property(TARGET ${object_target} PROPERTY ${_p} "${_v}")
+        else()
+            set_property(TARGET ${object_target} PROPERTY ${_p})
         endif()
     endforeach()
-    if (_props)
-        set_target_properties(${object_target} PROPERTIES ${_props})
-    endif()
+    get_target_property(_type ${target} TYPE)
     if (_type STREQUAL "SHARED_LIBRARY" OR _type STREQUAL "MODULE_LIBRARY")
         # what CMake gives the sources of a shared library
         set_target_properties(${object_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -118,10 +142,11 @@ function(pffft_stage_objects target object_target)
     # the library's properties that the object library's compilation needs:
     # now, and again at the end of the top-level directory, after a parent
     # project has set them on the library (CMake 3.19)
-    _pffft_stage_properties(${target} ${object_target})
+    _pffft_stage_property_names(_props)
+    _pffft_stage_properties(${target} ${object_target} "${_props}")
     if (NOT CMAKE_VERSION VERSION_LESS 3.19)
         # (EVAL: a deferred call expands its arguments when it runs)
-        cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL _pffft_stage_properties [[${target}]] [[${object_target}]])")
+        cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL _pffft_stage_properties [[${target}]] [[${object_target}]] [[${_props}]])")
     endif()
     get_target_property(_type ${target} TYPE)
     if (_type STREQUAL "SHARED_LIBRARY" OR _type STREQUAL "MODULE_LIBRARY")

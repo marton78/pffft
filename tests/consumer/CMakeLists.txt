@@ -2,6 +2,8 @@
 # C and C++ with -DCONSUMER_MIXED=ON; pffft found as an installed package
 # (find_package, CMAKE_PREFIX_PATH), or built in the tree with
 # -DCONSUMER_PFFFT_SOURCE=<pffft's source directory> (add_subdirectory).
+# -DCONSUMER_UNIVERSAL=ON (macOS) builds the program and pffft for two
+# architectures, which it sets on the targets after add_subdirectory.
 cmake_minimum_required(VERSION 3.10)
 set(_langs C)
 if (CONSUMER_MIXED)
@@ -27,4 +29,7 @@ set_target_properties(consumer PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C
 target_link_libraries(consumer ${_pffastconv} ${_pffft})
 if (NOT WIN32)
   target_link_libraries(consumer m)
+endif()
+if (CONSUMER_UNIVERSAL)
+  set_target_properties(consumer ${_pffastconv} ${_pffft} PROPERTIES OSX_ARCHITECTURES "arm64;x86_64")
 endif()
