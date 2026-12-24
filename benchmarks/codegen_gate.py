@@ -31,7 +31,9 @@ stay the same):
            stack accesses are the same (codegen.py --level 2); clang-cl and
            WebAssembly compare code only (codegen.py --code-only). Other
            data (a constant, a pointer in a table, an alignment), a global
-           function or data object or an object that one side lacks fail;
+           function or data object or an object that one side lacks, a
+           global name with another binding or visibility, or another name of
+           a function (an alias) that one side lacks fail;
            other code, other data only near a function's own, and a local
            function or data object on one side are for review;
   policy   whether the compiler, with the flags of each of pffft's copies
@@ -622,12 +624,12 @@ def cmd_report(args) -> int:
                     hard = 1
                     details.append(f"### {name} {a}→{b} {lib}\n\n```\n{res}```\n")
                     continue
-                ident, lvl2, code, near, data, missing, local, objs = (int(x) for x in n.groups())
+                ident, lvl2, code, near, data, missing, local, objs, nam = (int(x) for x in n.groups())
                 # other data, a global function or data object that one side
                 # lacks, nothing compared: fail; other code, other data only
                 # near a function's own, a local function or data object on
                 # one side: for review
-                bad = data or missing or objs or "FAIL no function compared" in res \
+                bad = data or missing or objs or nam or "FAIL no function compared" in res \
                     or re.search(r"^FAIL object ", res, re.M)
                 if bad:
                     hard = 1
@@ -643,7 +645,8 @@ def cmd_report(args) -> int:
                         + (f", **{local} local on one side**" if local else "")
                         + (f", **{data} data**" if data else "")
                         + (f", **{missing} on one side**" if missing else "")
-                        + (f", **{objs} data objects**" if objs else ""))
+                        + (f", **{objs} data objects**" if objs else "")
+                        + (f", **{nam} names**" if nam else ""))
                 if "no function compared" in res:
                     cell += ", **nothing compared**"
                 code_cells.append(("❌ " if bad else "⚠️ " if rc else "✅ ") + cell

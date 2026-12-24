@@ -49,6 +49,11 @@ Two things are compared, each on its own:
          functions moves the constants of a section, without changing
          any.
 
+Apart from both, in ELF: the names of all functions and data objects, a
+second name of a function (an alias) too, each with its binding, its
+visibility and the flags of its section (write, execute, ...), and the
+functions that run before main (.init_array).
+
 The data comparison reads ELF objects only. Other formats (COFF of
 clang-cl, WebAssembly, Mach-O) fail unless --code-only is given; then each
 relocation's target goes into the code comparison by its name, which
@@ -106,6 +111,10 @@ that diff reports each as it must:
   not-renamed    the same without the renames: the functions on one side each
   aliased        one function with two names, defined under one on one side
                  and under the other on the other (ELF): identical
+  second-name    a second name of a function that B lacks (ELF): the name
+  other-aliased  a second name that belongs to another function (ELF)
+  weak           a function that is weak in B (ELF)
+  init           another function that runs before main (ELF): other data
   callee         another callee of a tail call: same code, other data
   store          another immediate in an instruction whose address a
                  relocation fills: code differs
@@ -241,6 +250,14 @@ class Elf:
         end = self.data.index(b"\0", o)
         return self.data[o:end].decode("utf-8", "replace")
 
+    def flags(self, shndx: int) -> str:
+        """The flags of a section that say how its bytes may be used: write,
+        execute, thread-local, merge, group, no bytes in the file. The
+        flags that only the linker reads for its own order stay out."""
+        s = self.sections[shndx]
+        return "".join(c for bit, c in ((1, "W"), (4, "X"), (0x400, "T"), (0x10, "M"), (0x20, "S"), (0x200, "G"))
+                       if s["flags"] & bit) + ("0" if s["type"] == 8 else "") + ("" if s["flags"] & 2 else "-")
+
     def functions(self) -> dict:
         """name -> symbol of the functions defined here."""
         return {s["name"]: s for s in self.symbols
@@ -366,7 +383,7 @@ class Resolver:
         named = sym["type"] in (1, 2) and sym["name"]  # object, function
         name = _name(sym["name"]) if sym["shndx"] == 0 or sym["name"] in _KEY else sym["name"]
         if sym["shndx"] == 0:  # undefined: an external symbol
-            return f"{name}+{add}"
+            return ("weak " if sym["bind"] == 2 else "") + f"{name}+{add}"
         if not (0 < shndx < len(e.sections)):
             return f"{name or '?'}+{add}"
         sec = e.sections[shndx]
@@ -383,18 +400,18 @@ class Resolver:
             # a local data object: all of it, and the addend apart (it can
             # hold a bias of the instruction, as Arm's PC-relative REL32 does)
             data = self.data(shndx, sym["value"], sym["size"], depth, seen, loose)
-            return f"{self._object(sym)}+{add}/align{sec['align']}:{data}" + self._reltable(sym, depth, seen)
+            return f"{self._object(sym)}+{add}{self._place(shndx)}:{data}" + self._reltable(sym, depth, seen)
         start = sym["value"] + add
         if not 0 <= start < max(1, sec["size"]):
             # not located (an addend with a bias that _thumb_pic did not
             # find, or a negative one with an index): all of the section
-            return f"{name or '?'}?+{add}/align{sec['align']}:{self.data(shndx, 0, sec['size'], depth, seen, True)}"
+            return f"{name or '?'}?+{add}{self._place(shndx)}:{self.data(shndx, 0, sec['size'], depth, seen, True)}"
         # a data object that holds the target (a section anchor's offset)
         obj = next((o for o in self.by_section.get(shndx, []) if o["type"] == 1 and o["size"]
                     and o["value"] <= start < o["value"] + o["size"]), None)
         if obj is not None:
             data = self.data(shndx, obj["value"], obj["size"], depth, seen, loose)
-            return f"{self._object(obj)}+{start - obj['value']}/align{sec['align']}:{data}" + self._reltable(obj, depth, seen)
+            return f"{self._object(obj)}+{start - obj['value']}{self._place(shndx)}:{data}" + self._reltable(obj, depth, seen)
         # a section symbol by its section's kind (.rodata.cst16 and
         # .rodata.cst16._ZN... are both .rodata.cst16)
         label = re.sub(r"^(\.[a-z]+(?:\.[a-z]+\d*)?).*", r"\1", sec["name"]) \
@@ -403,7 +420,7 @@ class Resolver:
         size, near = (table, table) if table else self._size(shndx, start)
         if soft is not None and near > size:
             soft.append(self.data(shndx, start, near, depth, seen))
-        return f"{label}/align{sec['align']}:{self.data(shndx, start, size, depth, seen, loose)}"
+        return f"{label}{self._place(shndx)}:{self.data(shndx, start, size, depth, seen, loose)}"
 
     def _object(self, sym: dict) -> str:
         """The name of a data object whose bytes are compared with it: a
@@ -411,6 +428,11 @@ class Resolver:
         bytes is as good; a variable by its key."""
         name = _name(sym["name"])
         return name if self.elf.sections[sym["shndx"]]["flags"] & 1 else re.sub(r"#\d+$", "", name)
+
+    def _place(self, shndx: int) -> str:
+        """The alignment and the flags of a section, for a description."""
+        flags = self.elf.flags(shndx)
+        return f"/align{self.elf.sections[shndx]['align']}" + (f"/{flags}" if flags else "")
 
     def _reltable(self, obj: dict, depth: int, seen: dict) -> str:
         """What the entries of LLVM's relative lookup table point to: 32-bit
@@ -587,8 +609,10 @@ class Resolver:
         self.local_objects = {key for key, sym in k.items() if objs[sym]["bind"] == 0}
         for key, sym in k.items():
             s = objs[sym]
-            align = self.elf.sections[s["shndx"]]["align"]
-            out[key] = f"align{align}:" + self.data(s["shndx"], s["value"], s["size"])
+            out[key] = self._place(s["shndx"])[1:] + ":" + self.data(s["shndx"], s["value"], s["size"])
+        for i, sec in enumerate(self.elf.sections):  # functions that run before main: no symbol leads to them
+            if sec["type"] in (14, 15, 16) or sec["name"].startswith((".ctors", ".dtors")):
+                out[f"[{sec['name']}]"] = self._place(i)[1:] + ":" + self.data(i, 0, sec["size"])
         return out
 
     def local_functions(self) -> set:
@@ -610,6 +634,11 @@ def object_keys(elf: Elf) -> dict:
     return keys(elf.objects(), ((_LOCAL_STATIC.pattern, ""),))
 
 
+def _order(sym: str) -> list:
+    # x.9 before x.10
+    return [(int(p), "") if p.isdigit() else (-1, p) for p in re.split(r"(\d+)", sym)]
+
+
 def keys(syms, rename=()) -> dict:
     """{key: symbol} of the symbols syms: the key is the source name
     (symbols.py), renamed by rename ([(regex, replacement)]); a name that
@@ -618,10 +647,7 @@ def keys(syms, rename=()) -> dict:
     that of the name it goes by: aliases())."""
     symbols.prime(syms)
     out = {}
-
-    def order(sym):  # x.9 before x.10
-        return [(int(p), "") if p.isdigit() else (-1, p) for p in re.split(r"(\d+)", sym)]
-    for sym in sorted(syms, key=lambda s: (order(_ALIAS.get(s, s)), order(s))):
+    for sym in sorted(syms, key=lambda s: (_order(_ALIAS.get(s, s)), _order(s))):
         name = _renamed(_source(sym), rename)
         k, key = 1, name
         while key in out:
@@ -902,6 +928,28 @@ def aliases(elf, rename=None) -> dict:
 def _plain(text: str) -> str:
     """The text of an instruction without the comments of llvm-objdump."""
     return re.sub(r"\s+", " ", re.split(r"//|\s#\s", text)[0].strip())
+
+
+def symbol_facts(elf: Elf, rename=()) -> dict:
+    """{name: (binding, visibility, section flags and size, key of the function)} of
+    every symbol of a function or data object that the object defines, a
+    second name of a function included. _KEY must hold the object's keys."""
+    out, bind = {}, {0: "local", 1: "global", 2: "weak", 10: "unique"}
+    syms = [s for s in elf.symbols if s["name"] and s["shndx"] and (s["type"] in (1, 2, 6, 10) or s["bind"])]
+    symbols.prime(s["name"] for s in syms)
+    for s in sorted(syms, key=lambda s: _order(s["name"])):
+        name = _LOCAL_STATIC.sub("", _renamed(symbols.source_name(s["name"]), rename))
+        k, key = 1, name
+        while key in out:
+            k += 1
+            key = f"{name}#{k}"
+        facts = bind.get(s["bind"], str(s["bind"])) + ("", " internal", " hidden", " protected")[s["visibility"]]
+        if s["shndx"] < len(elf.sections):
+            facts += f" {elf.flags(s['shndx'])}" + (f" {s['size']} bytes" if s["type"] in (1, 6) else "")
+        else:  # a number (SHN_ABS), or zeros that the linker makes room for (SHN_COMMON)
+            facts += f" section {s['shndx']:#x} value {s['value']} size {s['size']}"
+        out[key] = (facts, _name(s["name"]) if s["type"] in (2, 10) else "")
+    return out
 
 
 def _normalise(i: Insn, func: Function, where: CodeMap) -> str:
@@ -1203,13 +1251,14 @@ class ObjInfo:
             self.code = {k: code[sym] for k, sym in self.sym.items()}
             self.addrs = {k: addrs[sym] for k, sym in self.sym.items()}
             self.encs = {k: encs[sym] for k, sym in self.sym.items()}
-            self.targets, self.objects, self.resolver = None, None, None
+            self.targets, self.objects, self.resolver, self.names = None, None, None, None
             self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
             if self.format == "ELF":
                 r = self.resolver = Resolver(elf, self.raw)
                 t = r.functions()
                 self.targets = {k: t.get(sym, []) for k, sym in self.sym.items()}
                 self.objects = r.objects()
+                self.names = symbol_facts(elf, _RENAME)
                 self.local_objects = r.local_objects
                 loc = r.local_functions()
                 self.local = {k for k, sym in self.sym.items() if sym in loc}
@@ -1234,7 +1283,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
     with tempfile.TemporaryDirectory() as td:
         oa, ob = objects(a, Path(td) / "a"), objects(b, Path(td) / "b")
         failures = []
-        counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0, padding=0)
+        counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0, names=0, padding=0)
         formats = set()
 
         def one_side(what, key, info, other, level):
@@ -1324,6 +1373,19 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                         failures.append(f"{s}: data object {name}: differs: "
                                         + _first_diff([unplaced(ia.objects[name])], [unplaced(ib.objects[name])]))
                         counts["objects"] += 1
+                # the names: a second one of a function has no body of its own
+                for name in sorted(set(ia.names) | set(ib.names)):
+                    (fa, ka), (fb, kb) = ia.names.get(name, ("", "")), ib.names.get(name, ("", ""))
+                    if fa and fb and (fa, ka) == (fb, kb):
+                        continue
+                    if any(name in i.code or name in i.objects for i in (ia, ib)) and (
+                            not fa or not fb or fa == fb):
+                        continue  # a function or data object on one side, or a name with a body on one side: said above
+                    failures.append(f"{s}: name {name}: " + " | ".join(
+                        (f + (f", of {k}" if k not in ("", name) else "")) if f else "none"
+                        for f, k in ((fa, ka), (fb, kb))))
+                    counts["local" if fa.split(" ")[0] in ("", "local") and fb.split(" ")[0] in ("", "local")
+                           else "names"] += 1
         compared = sum(counts[k] for k in ("identical", "level2", "code", "near", "data"))
         if compared == 0:
             failures.append("no function compared" + (f" (objects matching '{only}')" if only else ""))
@@ -1332,7 +1394,8 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
         print(f"functions: {counts['identical']} identical, {counts['level2']} accepted at level 2, "
               f"{counts['code']} with other code, {counts['near']} with other data near theirs, "
               f"{counts['data']} with other data, {counts['missing']} on one side, "
-              f"{counts['local']} local on one side; {counts['objects']} data objects differ"
+              f"{counts['local']} local on one side; {counts['objects']} data objects differ; "
+              f"{counts['names']} names differ"
               + (f"; {counts['padding']} of them the same but for padding" if counts["padding"] else "")
               + (f"; {', '.join(sorted(formats - {'ELF'}))}: code only, constants and relocation targets "
                  "not compared" if formats - {"ELF"} else ""), file=out)
@@ -1341,7 +1404,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
 
 SUMMARY = re.compile(r"functions: (\d+) identical, (\d+) accepted at level 2, (\d+) with other code, "
                      r"(\d+) with other data near theirs, (\d+) with other data, (\d+) on one side, "
-                     r"(\d+) local on one side; (\d+) data objects differ")
+                     r"(\d+) local on one side; (\d+) data objects differ; (\d+) names differ")
 _PIECE = re.compile(r"(\.cold(\.\d+)?|#\d+)$")
 
 
@@ -1554,6 +1617,18 @@ ALIASED_A = ("__attribute__((noinline)) float k_ps(float x) { return x * 3.0f + 
 ALIASED_B = ("__attribute__((noinline)) float k_ln_ps(float x) { return x * 3.0f + 1.0f; }\n"
              "float k_ps(float x) __attribute__((alias(\"k_ln_ps\")));\n"
              "float f(float x) { return k_ps(x) * k_ln_ps(x + 1.0f); }\n")
+# a second name of a function that B lacks, or that B gives to another one
+# (ELF only)
+_SECOND = ("float k(float x) { return x * 3.0f + 1.0f; }\nfloat m(float x) { return x * 5.0f + 1.0f; }\n%s")
+_ALIAS_OF = "float %s(float x) __attribute__((%salias(\"%s\")));\n"
+SECOND_NAME = (_SECOND % (_ALIAS_OF % ("z", "", "k")), _SECOND % "", "name z: global")
+OTHER_ALIASED = (_SECOND % (_ALIAS_OF % ("z", "", "k")), _SECOND % (_ALIAS_OF % ("z", "", "m")), "name z: ")
+# a function that another object's may replace (weak) in B
+WEAK = ("int k(int x) { return x * 3; }\n", "__attribute__((weak)) int k(int x) { return x * 3; }\n", "name k: global")
+# another function that runs before main
+_INIT = "void e(int);\n%svoid p(void) { e(1); }\n%svoid q(void) { e(2); }\n"
+INIT = (_INIT % ("__attribute__((constructor)) ", ""), _INIT % ("", "__attribute__((constructor)) "),
+        "data object [.init_array]: differs")
 NAMES = {
     # clang-cl's names of instances (with llvm-undname, or without)
     "??$passf4@$0A@@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<0>",
@@ -1594,6 +1669,10 @@ def selftest(cc: str, objdump_args=()) -> int:
     cases["renamed"] = (RENAMED_C, RENAMED_CPP, None, "c", "cpp", [])
     cases["not-renamed"] = (RENAMED_C, RENAMED_CPP, "only in", "c", "cpp", [])
     cases["aliased"] = (ALIASED_A, ALIASED_B, None, "c", "c", [])
+    cases["second-name"] = SECOND_NAME + ("c", "c", [])
+    cases["other-aliased"] = OTHER_ALIASED + ("c", "c", [])
+    cases["weak"] = WEAK + ("c", "c", [])
+    cases["init"] = INIT + ("c", "c", [])
     cases["loop"] = LOOP + ("c", "c", ["-fno-tree-vectorize"])
     cases["order"] = ORDER + ("c", "c", [])
     cases["padding"] = PADDING + ("c", "c", ["-fno-tree-vectorize"])
@@ -1623,7 +1702,7 @@ def selftest(cc: str, objdump_args=()) -> int:
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table",
-                      "relative-table"):
+                      "relative-table", "second-name", "other-aliased", "weak", "init"):
                 del cases[k]
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
@@ -1657,7 +1736,7 @@ def selftest(cc: str, objdump_args=()) -> int:
             if name in ("order", "toc"):
                 # identical, or other data near the functions' own: no failure for a gate
                 n = SUMMARY.search(text)
-                ok = bool(n) and all(int(n.group(k)) == 0 for k in (3, 5, 6, 7, 8))
+                ok = bool(n) and all(int(n.group(k)) == 0 for k in (3, 5, 6, 7, 8, 9))
             if name == "padding":
                 # the no-op must have moved the branches: the code differs
                 # but for it
