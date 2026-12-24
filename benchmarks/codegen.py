@@ -14,8 +14,8 @@ belong to (symbols.py): a C++ name demangled, without its scope and
 parameters, and without the suffixes of compiler clones, so that a function
 compiled as C pairs with the same function compiled as C++ in an unnamed
 namespace. Where two functions of an object then have the same name (X::k
-and Y::k, two clones), the second is k#2, in the order of their symbols, and
-so are the calls of it and the pointers to it. A function that the object
+and Y::k, two clones), the second is k#2, in the order of their symbols.
+Calls of it and pointers to it use that name too. A function that the object
 does not define goes by its whole C++ name. --rename OLD=NEW renames A's
 functions whose name matches the regular expression OLD before pairing, and
 the targets of A's calls and relocations with them (a function that became a
@@ -37,11 +37,12 @@ Two things are compared, each on its own:
   data   what each relocation in a function resolves to: a named
          symbol by name, a local constant by its bytes (those that the
          instruction loads, else up to the next constant) and the alignment
-         of its section, a string up to its end, a table of pointers by the bytes that its own
-         relocations point to, in turn, and code by the function and the
-         number of the instruction there, not counting no-ops (a table of
-         functions, the jump table of a switch, a branch of RISC-V); inside
-         a function whose code differs, by the function alone. Two
+         of its section, a string up to its end, a table of pointers by the
+         bytes that its own relocations point to, in turn, and code by the
+         function and the number of the instruction there, not counting
+         no-ops (a table of functions, the jump table of a switch, a branch
+         of RISC-V); inside a function whose code differs, by the function
+         alone. Two
          functions can have the same instructions and load other constants;
          a table can hold the same bytes and relocations that differ only in
          their addends. Named data objects are compared the same way. What is
@@ -78,11 +79,17 @@ says nothing of what the code does, or comes from the assembler:
     to, and the order and number of the constants.
 Seen, but only as other data near a function's own, for review:
   - the alignment that one table of several in a section has lost, as long
-    as the section keeps its own.
-A false alarm is possible where the size of a load is not known (32-bit Arm,
-RISC-V, WebAssembly, an address in a register) and a compiler shares one
-constant between two functions: the bytes up to the next constant count, so
-that another lane of a shared vector is other data for both functions.
+    as the section keeps its own;
+  - more alignment of a section.
+These can fail though the function is as good as before:
+  - where the size of a load is not known (32-bit Arm, RISC-V, WebAssembly, an
+    address in a register) and a compiler shares one constant between two
+    functions: the bytes up to the next constant count, so that another lane
+    of a shared vector is other data for both functions;
+  - where the one table that needed a large alignment goes: the section is
+    aligned to less, and whether another table needed it does not show;
+  - a table without a name that holds distances from its start (Clang's, of
+    strings and of a switch): what lies between moves the targets.
 
 A function that differs in its code gets a summary: instructions, loops
 (their lengths in instructions, from the target of each backward branch
@@ -226,9 +233,12 @@ class Elf:
                 if s["type"] in (2, 10) and s["name"] and 0 < s["shndx"] < len(self.sections)}
 
     def objects(self) -> dict:
-        """name -> symbol of the data objects defined here."""
+        """name -> symbol of the data objects defined here. Not the constants
+        that the compiler numbers (.L.str.7): one more in the source gives
+        them other numbers, and what points to them compares their bytes."""
         return {s["name"]: s for s in self.symbols
-                if s["type"] in (1, 6) and s["name"] and 0 < s["shndx"] < len(self.sections) and s["size"]}
+                if s["type"] in (1, 6) and s["name"] and not s["name"].startswith(".L")
+                and 0 < s["shndx"] < len(self.sections) and s["size"]}
 
     def section_bytes(self, idx: int) -> bytes:
         s = self.sections[idx]
@@ -516,6 +526,8 @@ _LOADED_X86 = ((re.compile(r"v?((mov|add|sub|mul|div|sqrt|min|max|u?comi|cmp\w*|
                            r"p?broadcastd)$"), 4),
                (re.compile(r"v?((mov|add|sub|mul|div|sqrt|min|max|u?comi|cmp\w*|fn?m(add|sub)\d+|broadcast)sd|movq|"
                            r"p?broadcastq|mov[lh]p[sd])$"), 8))
+_LOADED_MOV = {"movb": 1, "movw": 2, "movl": 4, "movq": 8}  # into a general register
+_GOT_X86 = {(62, 9), (62, 41), (62, 42), (3, 3), (3, 43)}  # GOTPCREL, ...: an entry of the table of addresses
 
 
 def _loaded(machine, typ: int, text: str) -> int | None:
@@ -529,7 +541,11 @@ def _loaded(machine, typ: int, text: str) -> int | None:
     if machine not in (3, 62, "coff"):
         return _LOADED_BY_TYPE.get((machine, typ))
     regs = re.findall(r"%([xyz])mm", text)
-    if not regs or "cvt" in op or "pmov" in op:  # not a vector, or the memory holds another number of bytes
+    if not regs:
+        # movq (%rip), %rax loads. movl $.LC0, %eax takes the address, and
+        # movq x@GOTPCREL(%rip), %rax loads that from the table of addresses
+        return _LOADED_MOV.get(op) if "$" not in text and (machine, typ) not in _GOT_X86 else None
+    if "cvt" in op or "pmov" in op:  # the memory holds another number of bytes
         return None
     size = {"x": 16, "y": 32, "z": 64}[max(regs)]
     each = re.search(r"\{1to(\d+)\}", text)  # one element for all lanes
@@ -584,8 +600,9 @@ class Resolver:
                     start = known[sec][n - 1] if n else off
                     starts[sym["shndx"]].add(sym["value"] + self.addend(sec, off, typ, add, k)
                                              - self._distance(typ, off - start))
-        for obj in self.elf.objects().values():
-            starts.get(obj["shndx"], set()).update(self._entries(obj))
+        for obj in self.elf.symbols:
+            if obj["type"] == 1 and self._is_data(obj["shndx"]):
+                starts[obj["shndx"]].update(self._entries(obj))
         return loads, {k: sorted(v) for k, v in starts.items()}
 
     def _is_data(self, shndx: int) -> bool:
@@ -703,7 +720,8 @@ class Resolver:
             # a local data object: all of it, and the addend apart (it can
             # hold a bias of the instruction, as Arm's PC-relative REL32 does)
             data = self.data(shndx, sym["value"], sym["size"], depth, seen, loose)
-            return f"{self._object(sym)}+{add}{self._place(shndx)}:{data}" + self._reltable(sym, depth, seen)
+            return f"{self._object(sym)}+{add}{self._place(shndx, sym['value'], sym['size'], loose)}:{data}" \
+                + self._reltable(sym, depth, seen)
         start = sym["value"] + add
         if not 0 <= start < max(1, sec["size"]):
             # not located (an addend with a bias that _thumb_pic did not
@@ -714,24 +732,56 @@ class Resolver:
                     and o["value"] <= start < o["value"] + o["size"]), None)
         if obj is not None:
             data = self.data(shndx, obj["value"], obj["size"], depth, seen, loose)
-            return f"{self._object(obj)}+{start - obj['value']}{self._place(shndx)}:{data}" + self._reltable(obj, depth, seen)
+            # in: not by its own symbol. From there, GCC's code can reach
+            # what follows by offsets of its own (.LANCHOR0)
+            return f"in {self._object(obj)}+{start - obj['value']}" \
+                f"{self._place(shndx, obj['value'], obj['size'], loose)}:{data}" + self._reltable(obj, depth, seen)
         # a section symbol by its section's kind (.rodata.cst16 and
         # .rodata.cst16._ZN... are both .rodata.cst16)
         label = re.sub(r"^(\.[a-z]+(?:\.[a-z]+\d*)?).*", r"\1", sec["name"]) \
             if sym["type"] == 3 or not sym["name"] or sym["name"].startswith(".L") else name
-        return f"{label}{self._place(shndx)}:{self.data(shndx, start, self._size(shndx, start, load), depth, seen, loose)}"
+        size = self._size(shndx, start, load)
+        data = self.data(shndx, start, size, depth, seen, loose)
+        if size == load and not sec["flags"] & 0x401:  # neither writable nor thread-local
+            # its section does not matter: GCC takes it from the constant of
+            # another function that has it. A scalar needs no alignment
+            place = re.sub(r"/[A-Z]+$", "", self._place(shndx, start, size, loose)) if load > 8 else ""
+            return f"constant{place}:{data}"
+        return f"{label}{self._place(shndx, start, size, loose)}:{data}"
 
     def _object(self, sym: dict) -> str:
-        """The name of a data object whose bytes are compared with it: a
-        constant by its plain name, as another one of the same name and
-        bytes is as good; a variable by its key."""
+        """The name of a data object whose bytes are compared with it. Of
+        constants with the same bytes, one can stand for the other: their
+        names go without a number. A variable goes by its key."""
+        if sym["name"].startswith(".L"):
+            return ".L"
         name = _name(sym["name"])
         return name if self.elf.sections[sym["shndx"]]["flags"] & 1 else re.sub(r"#\d+$", "", name)
 
-    def _place(self, shndx: int) -> str:
-        """The alignment and the flags of a section, for a description."""
-        flags = self.elf.flags(shndx)
-        return f"/align{self.elf.sections[shndx]['align']}" + (f"/{flags}" if flags else "")
+    def _place(self, shndx: int, start: int = 0, size: int = 0, loose: bool = True) -> str:
+        """The alignment and the flags of a section, for a description, and in
+        parentheses the alignment that the size bytes at start may need: what
+        their address has, but no more than their size can use (a vector's 64
+        bytes at most) or, for the table of a switch, than an entry needs."""
+        align = self.elf.sections[shndx]["align"]
+        flags, need = self.elf.flags(shndx), ""
+        if not loose:
+            relocs = self._relocs(shndx, start, start + size)
+            need = min(align, start & -start or 64, 64, 1 << max(size, 1).bit_length() - 1)
+            if relocs and all(self._is_label(shndx, *x) for x in relocs):
+                at = sorted({off for off, *_ in relocs})
+                need = min(need, at[1] - at[0] if len(at) > 1 else 4)
+            need = f"({need})"
+        return f"/align{align}{need}" + (f"/{flags}" if flags else "")
+
+    def _is_label(self, shndx: int, off: int, typ: int, symidx: int, add) -> bool:
+        """Whether a relocation in data points to an instruction inside a
+        function, or holds a distance to code."""
+        sym = self.elf.symbols[symidx] if 0 < symidx < len(self.elf.symbols) else None
+        if not sym or not 0 < sym["shndx"] < len(self.elf.sections) or not self.elf.sections[sym["shndx"]]["flags"] & 4:
+            return False
+        at = sym["value"] + self.addend(shndx, off, typ, add, symidx)
+        return (self.elf.machine, typ) in _PCREL_DATA or "@" in self.where.name(sym["shndx"], at)
 
     def _reltable(self, obj: dict, depth: int, seen: dict) -> str:
         """What the entries of LLVM's relative lookup table point to, where
@@ -902,9 +952,12 @@ class Resolver:
         self.multiple = {}  # key -> what its address is a multiple of
         k = object_keys(self.elf)
         self.local_objects = {key for key, sym in k.items() if objs[sym]["bind"] == 0}
+        self.local_constants = {key for key in self.local_objects
+                                if not self.elf.sections[objs[k[key]]["shndx"]]["flags"] & 1}
         for key, sym in k.items():
             s = objs[sym]
-            out[key] = self._place(s["shndx"])[1:] + ":" + self.data(s["shndx"], s["value"], s["size"])
+            out[key] = self._place(s["shndx"], s["value"], s["size"], False)[1:] + ":" \
+                + self.data(s["shndx"], s["value"], s["size"])
             # the alignment that it has, the section's but for its place there,
             # up to what an object of its size can need (a vector's 64)
             self.multiple[key] = min(self.elf.sections[s["shndx"]]["align"], s["value"] & -s["value"] or 64,
@@ -1237,9 +1290,11 @@ def _plain(text: str) -> str:
 def symbol_facts(elf: Elf, rename=()) -> dict:
     """{name: (binding, visibility, section flags and size, key of the function)} of
     every symbol of a function or data object that the object defines, a
-    second name of a function included. _KEY must hold the object's keys."""
+    second name of a function included, but not of a local constant, which
+    its bytes tell (_pairs). _KEY must hold the object's keys."""
     out, bind = {}, {0: "local", 1: "global", 2: "weak", 10: "unique"}
-    syms = [s for s in elf.symbols if s["name"] and s["shndx"] and (s["type"] in (1, 2, 6, 10) or s["bind"])]
+    syms = [s for s in elf.symbols if s["name"] and s["shndx"] and (s["bind"] or s["type"] in (2, 10)
+            or s["type"] in (1, 6) and s["shndx"] < len(elf.sections) and elf.sections[s["shndx"]]["flags"] & 1)]
     symbols.prime(s["name"] for s in syms)
     for s in sorted(syms, key=lambda s: _order(s["name"])):
         name = _LOCAL_STATIC.sub("", symbols.renamed(symbols.source_name(s["name"]), rename))
@@ -1419,6 +1474,8 @@ def _with_reloc(text: str, insn: Insn, big: bool = False) -> str:
     # no address and no name (AArch64's adrp names its page by the symbol
     # that it falls in, which depends on where the function lies)
     text = re.sub(r"<.*>", "", text)
+    # x86: a displacement of 0 is not printed
+    text = re.sub(r"(-?0x[0-9a-f]+)?(?=\([%,])", "X", text)
     return re.sub(r"0x[0-9a-f]+|(?<=#)-?\d+", "X", text) + f" [{enc.hex()}]"
 
 
@@ -1574,6 +1631,7 @@ class ObjInfo:
                 self.objects = r.objects()
                 self.names = symbol_facts(elf, _RENAME)
                 self.local_objects, self.multiple = r.local_objects, r.multiple
+                self.local_constants = r.local_constants
                 loc = r.local_functions()
                 self.local = {k for k, sym in self.sym.items() if sym in loc}
         finally:
@@ -1644,13 +1702,16 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                     ta = unpadded_targets(ta, ca, ia.addrs[f])
                     tb = unpadded_targets(tb, cb, ib.addrs[f])
                     print(f"identical but for padding: {s}: {f}", file=out)
-                if same and ta == tb:
+                aligned = _alignment(_hard(ta), _hard(tb))
+                if same and aligned == "same" and _near(ta) == _near(tb):
                     counts["identical"] += 1
                     continue
                 if same:
-                    if _hard(ta) == _hard(tb):
+                    if aligned in ("same", "review"):
                         counts["near"] += 1
-                        failures.append(f"{s}: {f}: same code and data, other data near it: " + _first_diff(ta, tb))
+                        failures.append(f"{s}: {f}: same code and data, " + (
+                            "other data near it: " + _first_diff(_near(ta), _near(tb)) if aligned == "same" else
+                            "in a section aligned otherwise: " + _first_diff(_hard(ta), _hard(tb))))
                     else:
                         counts["data"] += 1
                         failures.append(f"{s}: {f}: same code, other data: " + _first_diff(_hard(ta), _hard(tb)))
@@ -1664,14 +1725,22 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 # other relocations, or once rather than twice: what the
                 # relocations point to is compared as a set
                 da, db = _targets(ta), _targets(tb)
-                if da != db:
-                    desc += "; data differs too: " + _first_diff(sorted(da - db) or ["-"], sorted(db - da) or ["-"])
+                # GCC reaches several objects from the first one of a
+                # section. Another one comes first where one was added: for
+                # review, as each object is compared as such too
+                moved = {k for k in set(da) ^ set(db) if k.startswith("in ")}
+                da, db = [{k: v for k, v in d.items() if k not in moved} for d in (da, db)]
+                lost = [k for k in sorted(set(da) & set(db)) if _alignment([da[k]], [db[k]]) == "less"]
+                if set(da) != set(db) or lost:
+                    desc += "; data differs too: " + (_first_diff([da[lost[0]]], [db[lost[0]]]) if lost else _first_diff(
+                        [da[k] for k in sorted(set(da) - set(db))] or ["-"],
+                        [db[k] for k in sorted(set(db) - set(da))] or ["-"]))
                     counts["data"] += 1
                     failures.append(desc)
                     continue
-                if _targets(ta, True) != _targets(tb, True):
+                if moved or set(_near(ta)) != set(_near(tb)):
                     desc += "; other data near it"
-                if level >= 2 and la == lb and sa["stack"] == sb["stack"]:
+                if level >= 2 and not moved and la == lb and sa["stack"] == sb["stack"]:
                     counts["level2"] += 1
                     print("accepted at level 2: " + desc, file=out)
                 else:
@@ -1680,16 +1749,22 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 if f in verbose:
                     _print_diff(ca, cb, out)
             if ia.objects is not None and ib.objects is not None:
-                for name in sorted(set(ia.objects) | set(ib.objects)):
-                    if name not in ia.objects or name not in ib.objects:
-                        one_side("data object", name, ia if name in ia.objects else ib, None, level)
-                    elif unplaced(ia.objects[name]) != unplaced(ib.objects[name]):
-                        failures.append(f"{s}: data object {name}: differs: "
-                                        + _first_diff([unplaced(ia.objects[name])], [unplaced(ib.objects[name])]))
+                for name, ka, kb in _pairs(ia, ib, unplaced):
+                    if ka is None or kb is None:
+                        one_side("data object", name, ib if ka is None else ia, None, level)
+                        continue
+                    ta, tb = [unplaced(ia.objects[ka])], [unplaced(ib.objects[kb])]
+                    aligned = _alignment(ta, tb)
+                    if aligned in ("other", "less"):
+                        failures.append(f"{s}: data object {name}: differs: " + _first_diff(ta, tb))
                         counts["objects"] += 1
-                    elif ib.multiple.get(name, 0) < ia.multiple.get(name, 0):
+                    elif ib.multiple.get(kb, 0) < ia.multiple.get(ka, 0):
                         failures.append(f"{s}: data object {name}: the same, but its address is a multiple of "
-                                        f"{ib.multiple[name]}, not of {ia.multiple[name]}")
+                                        f"{ib.multiple[kb]}, not of {ia.multiple[ka]}")
+                        counts["near"] += 1
+                    elif aligned == "review":
+                        failures.append(f"{s}: data object {name}: the same, in a section aligned otherwise: "
+                                        + _first_diff(ta, tb))
                         counts["near"] += 1
                 # the names: a second one of a function has no body of its own
                 for name in sorted(set(ia.names) | set(ib.names)):
@@ -1738,19 +1813,69 @@ def _hard(t: list) -> list:
     return [x.split("~", 1)[0] for x in t]
 
 
-def _targets(t: list, near: bool = False) -> set:
-    """What the relocations of a function whose code differs point to,
-    without their offsets and types (other instructions take other
-    relocation types), without what is near the targets unless near, and
-    without the jump tables into that code, which are part of it."""
-    t = [x for x in t if not re.search(r"^\d+:\d+:\..*=\[code\(.*@\)\]", x)]
-    return {x if x.startswith("pool:") else x.split(":", 2)[2] if near else x.split(":", 2)[2].split("~", 1)[0]
-            for x in t}
+def _near(t: list) -> list:
+    """What is near the relocation targets of a function."""
+    return [x.partition("~")[2] for x in t]
+
+
+_ALIGN = re.compile(r"/?align(\d+)(?:\((\d+)\))?")
+
+
+def _alignment(ta: list, tb: list) -> str:
+    """How the targets compare: other (more than the alignment of their
+    sections differs), less (one in B has less than it had in A), review
+    (another constant changed the alignment of a section for all), same."""
+    if len(ta) != len(tb) or any(_ALIGN.sub("", x) != _ALIGN.sub("", y) for x, y in zip(ta, tb)):
+        return "other"
+    pairs = [(m.groups(), n.group(1)) for x, y in zip(ta, tb) for m, n in zip(_ALIGN.finditer(x), _ALIGN.finditer(y))]
+    if any(int(b) < int(need or a) for (a, need), b in pairs):
+        return "less"
+    return "same" if all(a == b for (a, _), b in pairs) else "review"
+
+
+def _pairs(ia, ib, unplaced) -> list:
+    """[(name, A's key or None, B's key or None)] of the data objects. Of
+    local constants with the same name (GCC's CSWTCH.7, a static array of two
+    functions) those with the same bytes are a pair: their numbers count all
+    of the file. A function that loads another one of them has other data."""
+    groups = {}
+    for side, info in enumerate((ia, ib)):
+        for k in info.objects:
+            base = re.sub(r"#\d+$", "", k) if k in info.local_constants else k
+            groups.setdefault((k in info.local_constants, base), ([], []))[side].append(k)
+    out = []
+    for (_, name), (ka, kb) in sorted(groups.items(), key=lambda g: g[0][1]):
+        ka, kb = list(ka), list(kb)
+        text = {(side, k): _ALIGN.sub("", unplaced(i.objects[k]))
+                for side, i, ks in ((0, ia, ka), (1, ib, kb)) for k in ks}
+        for k in list(ka):
+            twin = next((x for x in kb if text[1, x] == text[0, k]), None)
+            if twin is not None:
+                out.append((k, k, twin))
+                ka.remove(k)
+                kb.remove(twin)
+        n = min(len(ka), len(kb))
+        out += [(a, a, b) for a, b in zip(ka, kb)] + [(k, k, None) for k in ka[n:]] + [(k, None, k) for k in kb[n:]]
+    return out
+
+
+def _targets(t: list) -> dict:
+    """{without the alignment of its section: with it} of what the relocations
+    of a function whose code differs point to, without their offsets and types
+    (other instructions take other relocation types), without what is near
+    the targets, and without the jump tables into that code, which are part
+    of it."""
+    t = [x for x in _hard(t) if not re.search(r"^\d+:\d+:\..*=\[code\(.*@\)\]", x)]
+    t = [x if x.startswith("pool:") else x.split(":", 2)[2] for x in t]
+    return {_ALIGN.sub("", x): x for x in sorted(t)}
 
 
 def _first_diff(ta: list, tb: list) -> str:
     for x, y in zip(ta, tb):
         if x != y:
+            x, y = (re.sub(r"(align\d+)\(\d+\)", r"\1", z) for z in (x, y))
+            if x == y:
+                continue  # but for their places in the section
             k = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
             k = max(0, k - 40)
             return f"{'...' if k else ''}{x[k:k + 160]} | {'...' if k else ''}{y[k:k + 160]}"
@@ -1800,10 +1925,10 @@ FIXTURES = {
     # to trade places, its bytes stay
     "relative-table": (RELATIVE_TABLE % ("3ff", "400"), RELATIVE_TABLE % ("400", "3ff"), "g: same code, other data"),
     # an alignment attribute lost: the same loads, the table aligned to less
-    "alignment": ("static const float t[8] __attribute__((aligned(64))) = {1, 2, 3, 4, 5, 6, 7, 8};\n"
-                  "float h(int i) { return t[i & 7]; }\n",
-                  "static const float t[8] = {1, 2, 3, 4, 5, 6, 7, 8};\n"
-                  "float h(int i) { return t[i & 7]; }\n", "h: same code, other data"),
+    "alignment": ("static const float t[16] __attribute__((aligned(64))) = {1, 2, 3, 4, 5, 6, 7, 8};\n"
+                  "float h(int i) { return t[i & 15]; }\n",
+                  "static const float t[16] = {1, 2, 3, 4, 5, 6, 7, 8};\n"
+                  "float h(int i) { return t[i & 15]; }\n", "h: same code, other data"),
     # the same for one table of two: the other one keeps the section's
     # alignment, and only the table's address tells
     "own-alignment": (OWN_ALIGNMENT % "__attribute__((aligned(64)))", OWN_ALIGNMENT % "",
@@ -1857,13 +1982,45 @@ WIDE_LAST = (_WIDE % (8, "10, 14"), _WIDE % (9, "10, 14"), "k: same code, other 
 _STRINGS = ("%sconst char *const tab[2] = {\"one string that is long: %s\", \"two strings that are long: Y\"};\n"
            "%s\n")
 _STRING_OF = "const char *f(int i) { return tab[i & 1]; }"
-STRING_TABLE = (_STRINGS % ("static ", "X", _STRING_OF), _STRINGS % ("static ", "Z", _STRING_OF), "f: same code, other data")
-STRING_GLOBAL = (_STRINGS % ("", "X", "int f(void) { return 0; }"), _STRINGS % ("", "Z", "int f(void) { return 0; }"), "data object tab: differs")
+STRING_TABLE = (_STRINGS % ("static ", "X", _STRING_OF), _STRINGS % ("static ", "Z", _STRING_OF),
+                "f: same code, other data")
+STRING_GLOBAL = (_STRINGS % ("", "X", "int f(void) { return 0; }"), _STRINGS % ("", "Z", "int f(void) { return 0; }"),
+                 "data object tab: differs")
 # GCC takes the scalar of f from the vector of g, where the first lane has it:
 # another lane is other data of g alone
 SHARED = ("typedef float v __attribute__((vector_size(16)));\nfloat f(float x) { return x * 14.0f; }\n"
           "v g(v a) { return a * (v){14, %d, 13, 23}; }\n")
 SHARED = (SHARED % 24, SHARED % 25, "g: same code, other data")
+# GCC takes the 16 bytes of f from the 32 of another function that has them:
+# another section, the same constant
+_HALF = ("typedef double v __attribute__((vector_size(16)));\ntypedef double w __attribute__((vector_size(32)));\n"
+         "void f(v *x) { *x = *x * (v){3, 4}; }\n%s")
+SHARED_HALF = (_HALF % "", _HALF % "__attribute__((noinline, used)) static void more(w *x) { *x = *x * (w){1, 2, 3, 4}; }\n",
+               None)
+# one more static function, with a table, a switch and strings of its own. The
+# others stay what they were, though it moves their constants, gives the
+# compiler's constants other numbers and raises the alignment of a section.
+# Nothing may fail, neither if it comes nor if it goes.
+# (Newer Clangs make k's table one of distances without a name.)
+_UNRELATED = ("extern int e(const char *);\n%s"
+              "const char *f(void) { return \"NEON\"; }\n"
+              "int g(int i, int x) {\n"
+              "  switch (i) { case 0: return e(\"zero\"); case 1: return x * 3; case 2: return e(\"two\") - x;\n"
+              "  case 3: return x ^ 5; case 4: return e(\"four, of more than 16 bytes\") + 7; case 5: return x | 9; }\n"
+              "  return 0;\n}\n"
+              "int h(unsigned i) { static const int t[7] = {3, 1, 4, 1, 5, 9, 2}; return i < 7 ? t[i] : 8; }\n"
+              "#if !defined __clang__ || __clang_major__ < 19\nconst char *k(int i) {\n"
+              "  switch (i) { case 0: return \"a\"; case 1: return \"b\"; case 2: return \"c\"; case 3: return \"d\"; }\n"
+              "  return \"none\";\n}\n#endif\n"
+              "double m(double x) { return x * 1.2345678 + 3.0; }\n")
+_MORE = ("__attribute__((noinline, used)) static int more(int i, int j) {\n"
+         "  static const float t[5] %s = {1, 2, 3, 4, 5};\n"
+         "  switch (i) {\n  case 0: return e(\"NEW\"); case 1: return (int)t[j]; case 2: return e(\"another\") - j;\n"
+         "  case 3: return j * 5; case 4: return e(\"a third, longer than 16 bytes\") + 7; case 5: return j ^ 77; }\n"
+         "  switch (j) {\n  case 0: return 17; case 1: return 4; case 2: return 99; case 3: return 1; case 4: return 70; }\n"
+         "  return e(\"4th\") + e(\"5th\");\n}\n")
+UNRELATED = (_UNRELATED % "", _UNRELATED % _MORE % "__attribute__((aligned(32)))", None)
+UNRELATED_GONE = (_UNRELATED % _MORE % "", _UNRELATED % "", None)
 # one instruction of x86 encoded in two ways, which llvm-objdump prints the same
 ENCODING = ("void f(void) { __asm__ volatile(\".byte 0x89, 0xc3\" ::: \"ebx\"); }\n",
             "void f(void) { __asm__ volatile(\".byte 0x8b, 0xd8\" ::: \"ebx\"); }\n", "the same text, other bytes")
@@ -2013,8 +2170,11 @@ def selftest(cc: str, objdump_args=()) -> int:
         cases["encoding"] = ENCODING + ("c", "c", [])
         cases["wide"] = WIDE + ("c", "c", ["-mavx512f"])
         cases["wide-last"] = WIDE_LAST + ("c", "c", ["-mavx512f"])
+        cases["shared-half"] = SHARED_HALF + ("c", "c", ["-mavx"])
     if any(f"#define {m} " in probe.stdout for m in ("__x86_64__", "__aarch64__", "__powerpc64__")):
         cases["shared"] = SHARED + ("c", "c", [])
+    cases["unrelated"] = UNRELATED + ("c", "c", [])
+    cases["unrelated-gone"] = UNRELATED_GONE + ("c", "c", [])
     cases["string-table"] = STRING_TABLE + ("c", "c", [])
     cases["string-global"] = STRING_GLOBAL + ("c", "c", [])
     cases["c-and-c++"] = (CXX_C, CXX_CPP, None, "c", "cpp", [])
@@ -2062,7 +2222,8 @@ def selftest(cc: str, objdump_args=()) -> int:
         if code_only:
             print(f"{fmt}: code only; the fixtures of data and names do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table",
-                      "string-table", "string-global", "shared", "wide", "wide-last", "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
+                      "unrelated", "unrelated-gone", "string-table", "string-global", "shared", "shared-half", "wide",
+                      "wide-last", "second-name", "other-aliased", "weak", "weak-call", "init", "own-alignment"):
                 cases.pop(k, None)
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
@@ -2094,6 +2255,10 @@ def selftest(cc: str, objdump_args=()) -> int:
                 # without the renames, the two functions are on one side each
                 # (and the caller's calls differ): the pairing is the renames'
                 ok = rc == 1 and bool(mine)
+            if name in ("unrelated", "unrelated-gone", "shared-half"):
+                # the function itself is on one side; the others may have other data nearby
+                n = SUMMARY.search(text)
+                ok = bool(n) and all(int(n.group(k)) == 0 for k in (5, 6, 8, 9)) and "function more: only in" in text
             if name in ("order", "toc"):
                 # identical, or other data near the functions' own: no failure for a gate
                 n = SUMMARY.search(text)

@@ -304,7 +304,8 @@ identical code folding makes one of `passf4_ps` and `passf4_ln_ps` where
 whole-line stores do not apply) goes by the one that comes first renamed,
 whichever llvm-objdump shows. It compares the code (llvm-objdump,
 addresses taken out) and, apart from it, what every relocation resolves to:
-constants by all their bytes and the alignment of their section, tables of
+constants by all their bytes and the alignment of their section (less than
+the constant may need fails, any other change is for review), tables of
 pointers by what the pointers point to, Arm's literal pools inside a
 function by their words; where the code differs, the data is compared as
 the set of what the relocations point to; what is only near the data a
