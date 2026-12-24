@@ -64,10 +64,15 @@
 
    - 1D transforms only, with 64-bit double precision.
 
-   - supports only transforms for inputs of length N of the form
-   N=(2^a)*(3^b)*(5^c), a >= 5, b >=0, c >= 0 (32, 48, 64, 96, 128,
-   144, 160, etc are all acceptable lengths). Performance is best for
-   128<=N<=8192.
+   - The length N of a transform is a smallest length M times factors of
+   2, 3 and 5: N = M*(2^a)*(3^b)*(5^c), with a, b, c >= 0. pffftd_min_fft_size()
+   returns M. It depends on the build and on the kind of the transform:
+     - with SIMD, or with the four-lane scalar code: M = 32 for real
+       transforms, 16 for complex ones. For example, 32, 64, 96, 128 and 160
+       are lengths of both kinds, and 16, 48, 80 and 144 of complex ones only.
+     - with the one-lane scalar code: M = 2 for real transforms, 1 for complex
+       ones.
+   The largest length is 2^26. Performance is best for 128<=N<=8192.
 
    - all (double*) pointers in the functions below are expected to
    have an "simd-compatible" alignment, that is 32 bytes on x86 and
@@ -294,14 +299,18 @@ extern "C" {
      x86-64: 32-bit floats with AVX2 and FMA, 64-bit ones with AVX-512). */
   PFFFT_EXPORT int pffftd_simd_size(void);
 
-  /* the SIMD backend (SSE1, SSE2, AVX, NEON, 4xScalar, ...) of the variant
-     that pffftd_new_setup() takes on this CPU */
+  /* the SIMD backend of the variant that pffftd_new_setup() takes on this CPU:
+     - for 32-bit floats SSE1, NEON, Helium, ALTIVEC, RVV or WASM-SIMD;
+     - for 64-bit ones SSE2, AVX, NEON, RVV or WASM-SIMD;
+     - for both, without SIMD, 4xScalar or Scalar (one lane).
+     A variant that runs some complex transforms with eight lanes has the name
+     of its four-lane backend. */
   PFFFT_EXPORT const char * pffftd_simd_arch(void);
 
   /* the SIMD variant that pffftd_new_setup() takes on this CPU: in a build
-     that dispatches at run time its backend, then its id (e.g.
-     AVX/x86_64_v3), or the backend alone for the baseline; in any other
-     build the backend */
+     that dispatches at run time its backend, then its id (with x86-64-v3
+     SSE1/x86_64_v3 for 32-bit floats, AVX/x86_64_v3 for 64-bit ones), or the
+     backend alone for the baseline; in any other build the backend */
   PFFFT_EXPORT const char * pffftd_default_variant(void);
 
   /* the SIMD variant that setup runs; NULL if setup is NULL */

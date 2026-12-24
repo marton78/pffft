@@ -1137,6 +1137,16 @@ The main changes on top of the original include:
 * CMake support
 * CTest
 
+**C++ programs that use `pffft.hpp`** and were built with a version whose
+kernels were still C need two things when they change to the C++17 one:
+* Compile all their objects with the new header. `pffft::Tuning` and
+  `pffft::TransformType` name the types of the C interface now, not copies of
+  them in `pffft::detail`. So a function that takes one of them has another
+  symbol than before. If one object defines such a function and another one
+  calls it, both must have the same header, or they do not link.
+* Write `PFFFT_REAL`, `PFFFT_COMPLEX`, `pffft_new_setup()` and the other names
+  of the C interface without `pffft::detail::`, where they do not exist any more.
+
 The original repository has also continued to evolve independently, receiving
 portability fixes and warning cleanups from various contributors. Those changes
 have been cherry-picked into this fork where applicable. See the
