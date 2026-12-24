@@ -1171,26 +1171,36 @@ void Fft<L>::cffti1_ps(int n, Scalar *wa, int *ifac) {
      one with twiddles. The last pass has ido == 1 (idot == 2 in
      cfftf1_ps), hence no twiddles, so passf8 holds only its 8 inputs
      and temporaries. Factoring by {5,3,8,4,2} instead, which makes all
-     but the last radix-8 pass one with twiddles (n = 16384: 8, 8, 8, 8),
-     made n = 16384 15-27% slower (2ce8a89), likely because a radix-8
-     butterfly with 7 twiddle multiplies holds about 40 vectors live.
+     but the last radix-8 pass one with twiddles, made complex transforms of
+     length N = 16384 with four lanes (n = N/4 = 4096: 8, 8, 8, 8) 15-27%
+     slower (2ce8a89), likely because a radix-8 butterfly with 7 twiddle
+     multiplies holds about 40 vectors live.
      Where there is also a 3, the 2 and a 3 become a radix-6 pass at the
      end instead, as twiddle-free as the radix-8 one (passf6):
      [2, 5.., 3, 3.., 4..] -> [5.., 3.., 4.., 6]. The radix-2 and a
      radix-3 pass with twiddles go away, and all the 4s stay. The other
-     factors keep their order. Without a 4, which is only possible with
-     one lane, the last pass is a 3 or a 5 at ido == 1 (idot == 2),
-     and a lone 2 with only 5s stays a radix-2 pass. The loop
-     below writes the 6 (ido == 1) only trivial twiddles, which passf6
-     does not read, as for the 8; the twiddles of all passes still take
-     2*n scalars, as sum (ip-1)*ido = n-1 for any order of the factors. */
+     factors keep their order.
+     With one lane, n may have no factor 4. Then:
+     - a 2 and a 3 still become a 6 at the end: n = 6 is [6], n = 18 is
+       [3, 6], n = 30 is [5, 6];
+     - a 2 without a 3 stays a radix-2 pass, the first: n = 2 is [2],
+       n = 10 is [2, 5];
+     - without a 2, the factors stay as they are, and the last pass is a 3
+       or a 5: n = 15 is [5, 3].
+     The loop below writes only trivial twiddles for the 6 (ido == 1), and
+     passf6 does not read them, as for the 8. The twiddles of all passes
+     still take 2*n scalars, as sum (ip-1)*ido = n-1 for any order of the
+     factors. */
   if constexpr (lanes == 8) {
-    /* Eight lanes, where n has a 3 but no lone 2 (an even power of 2: N/8 =
-       3*4^a*5^b...): one 4 becomes 2*2, a 2 to merge with the 3 below and a
-       radix-2 pass, [5.., 3.., 4.., 4] -> [2, 5.., 3.., 4.., 2] ->
-       [5.., 4.., 2, 6], as many passes. The radix-3 pass with twiddles that it
-       replaces made those lengths up to 6% less accurate than four lanes (f64
-       complex 1920). Four lanes keep their factors, and their bits. */
+    /* Eight lanes, where n = N/8 has a 3 but no lone 2 (an even power of 2):
+       the last 4 becomes 2*2. One 2 is merged with a 3 below, the other
+       stays a radix-2 pass:
+       [5.., 3, 3.., 4.., 4] -> [2, 5.., 3, 3.., 4.., 2] ->
+       [5.., 3.., 4.., 2, 6]. The number of passes stays the same, and so do
+       the other 3s: n = 144 is [3, 3, 4, 4] at first and [3, 4, 2, 6] at the
+       end. The radix-3 pass with twiddles that goes away made those lengths
+       up to 6% less accurate than four lanes (f64 complex 1920). Four lanes
+       keep their factors, and their bits. */
     if (nf >= 2 && ifac[2] != 2 && ifac[nf+1] == 4) {
       int k3 = 0;
       for (k1 = 2; k1 <= nf+1; ++k1)
