@@ -1,6 +1,6 @@
 /* One precision of test_pffft_align16.c, included with AL(name) the pffft_
    or the pffftd_ names. Returns the number of failures; adds to *tested the
-   variants it tested. any16: every variant takes 16-byte buffers (float). */
+   variants it tested. */
 
 
 /* allocates n scalars at off bytes past a 64-byte boundary */
@@ -49,30 +49,21 @@ static void AL(al16_pass)(AL_SETUP *s, int n, int cplx, int off, int nullwork, A
   AL(al16_free)(x, off); AL(al16_free)(y, off); AL(al16_free)(z, off); AL(al16_free)(h, off); AL(al16_free)(w, off);
 }
 
-static int AL_FN(const char *prec, int any16, int *tested) {
+static int AL_FN(const char *prec, int is_float, int *tested) {
   /* x86-64, where the AVX variant takes them: up to sizes that split by
-     default too; elsewhere short ones (the split tuning below splits them) */
-  static const int sizes[] = {32, 64, 96, 160, 480, 1024, 4000
+     default too; elsewhere short ones (the split tuning below splits them).
+     288 and 1152 run the passes of radix 3. */
+  static const int sizes[] = {32, 64, 96, 128, 160, 288, 480, 1024, 1152, 4000
 #if defined(__x86_64__) || defined(_M_X64)
     , 960, 1920, 65536, 100000, 1048576
 #endif
   };
-  /* the offsets past a 64-byte boundary: 16, and on 32-bit Arm 8 for
-     float, the alignment its NEON and Helium vectors have and its contract there */
-  static const int offs[] = {16
-#if defined(__arm__) && !defined(__aarch64__)
-    , 8
-#endif
-  };
-  const int noffs = any16 ? (int)(sizeof offs / sizeof offs[0]) : 1;
-  int failed = 0, k, i, c, split, op, mode, o;
+  int failed = 0, k, i, c, tuning, op, mode, off;
   for (k = 1; AL(variant_name)(k); k++) {
     const char *name = AL(variant_name)(k);
+    const int smallest = smallest_align(name, k, is_float);
     pffft_tuning_t t;
-    /* double: SSE2, and every variant above the baseline of a build that
-       dispatches (their AVX vectors are aligned to 16 bytes); not an AVX
-       baseline, which needs 32 */
-    if (!any16 && k == 1 && strcmp(name, "SSE2") != 0) {
+    if (smallest > 16) {
       printf("%s variant %d (%s): needs 32-byte buffers, not tested\n", prec, k, name);
       continue;
     }
@@ -86,15 +77,23 @@ static int AL_FN(const char *prec, int any16, int *tested) {
       }
       AL(destroy_setup)(probe);
     }
-    for (split = 0; split < 2; split++) {
-      if (split) t.split_max_real = t.split_max_complex = 1024;
+    /* 0: the default tuning; 1: the transforms split at 1 KiB; 2: they never split, and every
+       size runs the kernels that store whole cache lines */
+    for (tuning = 0; tuning < 3; tuning++) {
+      const char *what = tuning == 1 ? " split" : tuning == 2 ? " whole lines" : "";
+      if (tuning == 1) t.split_max_real = t.split_max_complex = 1024;
+      if (tuning == 2) {
+        t.split_max_real = t.split_max_complex = (size_t)-1;
+        t.whole_lines_min_real = t.whole_lines_min_complex = 0;
+      }
       for (c = 0; c < 2; c++) {
         for (i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); i++) {
           int n = sizes[i], len = c ? 2 * n : n;
           AL_SCALAR *ref[NOPS], *got[NOPS];
           AL_SETUP *s;
           if (!AL(is_valid_size)(n, c ? PFFFT_COMPLEX : PFFFT_REAL)) continue;
-          printf("%s %s %s n=%d%s\n", prec, name, c ? "cplx" : "real", n, split ? " split" : "");
+          if (tuning == 2 && n > 4000) continue; /* the short ones run all these kernels */
+          printf("%s %s %s n=%d%s\n", prec, name, c ? "cplx" : "real", n, what);
           s = AL(new_setup_tuned)(n, c ? PFFFT_COMPLEX : PFFFT_REAL, &t);
           for (op = 0; op < NOPS; op++) {
             ref[op] = (AL_SCALAR *)calloc((size_t)len, sizeof(AL_SCALAR));
@@ -105,14 +104,15 @@ static int AL_FN(const char *prec, int any16, int *tested) {
             }
           }
           AL(al16_pass)(s, n, c, 0, 0, ref);
-          for (o = 0; o < noffs; o++) {
-            /* work=NULL puts the scratch on the stack: up to 256 KiB */
-            for (mode = 0; mode < (len * (int)sizeof(AL_SCALAR) <= 262144 ? 2 : 1); mode++) {
-              AL(al16_pass)(s, n, c, offs[o], mode, got);
+          /* off: the distance of the buffers from a 64-byte boundary, in bytes */
+          for (off = 16; off >= smallest; off /= 2) {
+            /* mode 1: work is NULL, and the scratch is on the stack */
+            for (mode = 0; mode < (len * (int)sizeof(AL_SCALAR) <= MAX_STACK_BYTES ? 2 : 1); mode++) {
+              AL(al16_pass)(s, n, c, off, mode, got);
               for (op = 0; op < NOPS; op++) {
                 if (memcmp(ref[op], got[op], (size_t)len * sizeof(AL_SCALAR)) != 0) {
                   printf("FAILED: %s %s %s n=%d%s: call %d differs on %d-byte buffers%s\n", prec, name,
-                         c ? "cplx" : "real", n, split ? " split" : "", op, offs[o], mode ? " (work NULL)" : "");
+                         c ? "cplx" : "real", n, what, op, off, mode ? " (work NULL)" : "");
                   failed++;
                 }
               }
@@ -127,7 +127,7 @@ static int AL_FN(const char *prec, int any16, int *tested) {
       }
     }
     printf("%s variant %d (%s): buffers aligned to %s bytes give the same bits\n", prec, k, name,
-           noffs > 1 ? "16 and 8" : "16");
+           smallest == 4 ? "16, 8 and 4" : smallest == 8 ? "16 and 8" : "16");
     (*tested)++;
   }
   return failed;

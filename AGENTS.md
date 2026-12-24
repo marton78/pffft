@@ -286,7 +286,9 @@ the X-macro lists still build the one variant's table
 - **The tests** run once per variant (`--variant=K`, skipped where the CPU cannot
   run it; tests of both precisions run a precision's default where it has
   fewer variants; `test_simd_variants --expect-count-f32=N
-  --expect-count-f64=N`); `test_pffft_align16` checks buffers aligned to 16 bytes, and
+  --expect-count-f64=N`); `test_pffft_align16` checks buffers aligned to 16 bytes and to
+  the smallest alignment that a variant takes (4 bytes for float with NEON on 64-bit
+  Arm and with WebAssembly SIMD), and
   `check_avx_moves_<id>` that a variant's double precision has no aligned
   32-byte moves.
   `test_pfdsp` runs every pfdsp variant the CPU can run in one process

@@ -278,7 +278,7 @@ pffft_test_precisions(test_simd_variants)
 target_link_libraries(test_simd_variants PFFFT ${ASANLIB} ${MATHLIB})
 add_test(NAME test_simd_variants COMMAND test_simd_variants)
 
-# buffers aligned to 16 bytes, not 32, in every variant that takes them
+# buffers aligned to 16 bytes, and to less where a variant takes less
 add_executable( test_pffft_align16 test_pffft_align16.c test_pffft_align16_impl.h )
 pffft_test_precisions(test_pffft_align16)
 target_link_libraries(test_pffft_align16 PFFFT ${ASANLIB} ${MATHLIB})
