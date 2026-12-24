@@ -367,9 +367,9 @@ each with a fixture that it must fail on, natively on the x86-64 and arm64
 runners, with GCC's link-time optimisation, and with clang-cl (COFF):
 
 - `check_variant_comdat_pffft` (`tests/check_variant_comdat.cmake`): the
-  objects of pffft's SIMD variants and their eight-lane copies define no
-  weak or COMDAT code and no name that another object of the library
-  defines, either of which the linker may take for the other copy. Fixtures:
+  objects of pffft's SIMD variants define no weak or COMDAT code and no name
+  that another object of the library defines, either of which the linker may
+  take for the other copy. Fixtures:
   a function template that the baseline's and the variant's objects both
   instantiate, in a library of either member order; a function that both
   define.
@@ -380,12 +380,12 @@ runners, with GCC's link-time optimisation, and with clang-cl (COFF):
   platform. Fixture: a library with an object that calls `operator new`.
 - `check_lto_odr_pffft` (GCC, a build with
   `CMAKE_INTERPROCEDURAL_OPTIMIZATION`, `tests/check_lto_link.cmake`): the
-  library's objects, every variant, both precisions and the eight-lane
-  copies, link with `-Werror=odr -Werror=lto-type-mismatch` in the
-  archive's order and reversed. Fixtures: two definitions of the setup under
+  library's objects, every variant and both precisions, link with
+  `-Werror=odr -Werror=lto-type-mismatch` in the archive's order and
+  reversed. Fixtures: two definitions of the setup under
   one name (C++), a union declared differently in two objects (C).
-- `check_avx_moves_*`: no aligned 32-byte moves on memory in the AVX
-  variants.
+- `check_avx_moves_*`: no aligned 32-byte or 64-byte moves on memory in the
+  AVX variants, and code with eight lanes in those that should have it.
 
 Its `consumers` job builds and installs the libraries (Release and Debug,
 static and shared, with and without link-time optimisation; GCC and Clang

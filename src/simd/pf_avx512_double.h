@@ -46,7 +46,7 @@
     defined(__AVX512F__) && !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
 #include <immintrin.h>
 /* the vectors aligned to 16 bytes, so that the transforms take the buffers
-   that the four-lane copies take (see pf_avx_double.h): GCC, Clang and
+   that the four-lane structs take (see pf_avx_double.h): GCC, Clang and
    clang-cl then load and store them with vmovupd, which costs nothing on
    aligned data. */
 namespace {
@@ -164,11 +164,6 @@ private:
 };
 } /* namespace */
 #  define PF_OPS_EIGHT Avx512F64x8
-#  ifdef PFFFT_EIGHT_LANES /* the eight-lane copy of pffft uses this struct alone */
-#    define PF_OPS  PF_OPS_EIGHT
-#    define SIMD_SZ 8
-#    define VARCH   "AVX512"
-#  endif
 #endif
 
 #endif /* PF_AVX512_DBL_H */

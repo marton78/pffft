@@ -306,7 +306,7 @@ the X-macro lists still build the one variant's table
   (64-bit; tests on `power7` only), and a `TARGET_C_ARCH=7400` build's tests
   on `7400`.
 - **No weak or COMDAT symbols in the variant objects** of pfdsp (x86-64-v3,
-  NEON; `check_pfdsp_variant_comdat`) and of pffft with its eight-lane copies
+  NEON; `check_pfdsp_variant_comdat`) and of pffft
   (`check_variant_comdat_pffft`, `tests/link/`), and no name that another
   object defines too (`tests/check_variant_comdat.cmake`): an inline function
   of C++ or of a header

@@ -1,15 +1,16 @@
 # check_avx_moves.cmake: an AVX variant of a build that dispatches at run
-# time must not load or store vectors with aligned moves
-# of 32 or 64 bytes (vmovapd, vmovaps, vmovdqa, the non-temporal moves, on
-# ymm or zmm), which fault on the buffers aligned to 16
-# bytes that the SSE baseline takes. Disassembles the object MEMBER (<id>_f64, <id>_f32 or <id>_f32_eight) of the
-# static library LIB with OBJDUMP; moves on the stack frame (rsp, rbp) and on
+# time must not load or store vectors with aligned moves of 32 or 64 bytes
+# (vmovapd, vmovaps, vmovdqa, the non-temporal moves, on ymm or zmm), which
+# fault on the buffers aligned to 16 bytes that the SSE baseline takes.
+# Disassembles the object MEMBER (<id>_f64 or <id>_f32) of the static library
+# LIB with OBJDUMP; moves on the stack frame (rsp, rbp) and on
 # constants (rip) are fine, on rbp with an index register only where rbp holds
 # the frame. The self-test's functions are left out: they take no buffers, and
 # have arrays of their own aligned to 64 bytes, whose address the compiler may
 # keep in any register. Fails also if the object has no unaligned ymm
-# moves at all: then the check would pass for nothing.
-#   cmake -DOBJDUMP=<objdump> -DLIB=<libpffft.a> -DMEMBER=x86_64_v3_f64 -P check_avx_moves.cmake
+# moves at all: then the check would pass for nothing. EIGHT_LANES says that
+# the object must have the code with eight lanes too (EightApi).
+#   cmake -DOBJDUMP=<objdump> -DLIB=<libpffft.a> -DMEMBER=x86_64_v3_f64 -DEIGHT_LANES=OFF -P check_avx_moves.cmake
 if (NOT OBJDUMP)
   message("SKIPPED: no objdump found")
   return()
@@ -61,7 +62,7 @@ foreach (line IN LISTS lines ITEMS "\nend")
     endif()
     set(rbp_indexed "")
     set(rbp_frame FALSE)
-    # validate_<prefix>_simd_ex, <prefix>_validate_simd_ops, OpsTest's members
+    # validate_<prefix>_simd_ex, OpsTest's members
     if (line MATCHES "validate_|OpsTest")
       set(self_test TRUE)
     else()
@@ -91,4 +92,7 @@ if (n_bad GREATER 0)
 endif()
 if (n_unaligned LESS 100)
   message(FATAL_ERROR "too few unaligned ymm/zmm moves: is ${MEMBER} the AVX variant?")
+endif()
+if (EIGHT_LANES AND NOT body MATCHES "\n[0-9a-f]+ <[^\n]*EightApi")
+  message(FATAL_ERROR "${MEMBER} has no code with eight lanes")
 endif()

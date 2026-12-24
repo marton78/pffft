@@ -5,10 +5,11 @@
    macros and types that it uses. The line that instantiates a kernel, not
    its template, decides its place among the functions of the copy, on which
    GCC's folding and cloning of them depend: some kernels are instantiated
-   here, the others further down in pffft_priv_impl.h. */
+   here, the others further down in pffft_priv_impl.h, and those with eight
+   lanes after all of them. */
 
-/* the layout of this copy as a C++ type, for the kernels that are
-   templates of it */
+/* the layouts of this copy as C++ types, for the kernels that are
+   templates of them */
 #include "pffft_layout.hpp"
 
 namespace {

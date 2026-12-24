@@ -1,5 +1,5 @@
 # check_variant_comdat.cmake: the objects of a SIMD variant (pffft's
-# x86-64-v3, v4, NEON, RVV, AltiVec copies and their eight-lane companions;
+# x86-64-v3, v4, NEON, RVV, AltiVec copies;
 # pfdsp's x86-64-v3 or NEON objects) in a build that dispatches at run time
 # must define no symbol the linker may take from them in place of another
 # object's copy: no weak symbol (ELF, Mach-O) and no code in a COMDAT that

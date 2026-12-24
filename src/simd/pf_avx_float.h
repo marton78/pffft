@@ -44,7 +44,7 @@
 #if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(PFFFT_X86_HAVE_FMA) && \
     defined(__AVX2__) && !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
 #include <immintrin.h>
-/* the vectors aligned to 16 bytes, as the four-lane copy's: the transforms
+/* the vectors aligned to 16 bytes, as the four-lane struct's: the transforms
    take float buffers aligned to 16 bytes. GCC, Clang and clang-cl then load
    and store them with vmovups, which costs nothing on aligned data; with
    32, they would emit vmovaps, which faults there. (pf_avx_double.h does
@@ -180,11 +180,6 @@ private:
 };
 } /* namespace */
 #  define PF_OPS_EIGHT AvxF32x8
-#  ifdef PFFFT_EIGHT_LANES /* the eight-lane copy of pffft uses this struct alone */
-#    define PF_OPS  PF_OPS_EIGHT
-#    define SIMD_SZ 8
-#    define VARCH   "AVX2"
-#  endif
 #endif
 
 #endif /* PF_AVX_FLT_H */

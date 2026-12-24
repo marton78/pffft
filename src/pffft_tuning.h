@@ -196,7 +196,7 @@ typedef struct tuning_row {
    run there too: the Zen 1 model puts them at 7% fewer to 14% more cycles
    than the four-lane loops. */
 #define NO_WIDE_ROWS NEVER, NEVER, WIDE_ROWS_MAX
-/* The eight-lane copy of x86-64 (eight_lanes_max_complex; PF_TWIN in
+/* Eight lanes on x86-64 (eight_lanes_max_complex; new_setup() in
    pffft_priv_impl.h): complex transforms of multiples of 64 points with
    eight floats (AVX2) or doubles (AVX-512) per vector, wherever they are not
    split. Against eight_lanes_max_complex = 0, at those lengths: single

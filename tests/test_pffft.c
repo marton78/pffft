@@ -775,9 +775,9 @@ static int test_tuning(void)
 }
 
 /* Complex setups with and without eight lanes (eight_lanes_max_complex;
-   x86-64 builds for AVX2 and FMA, or AVX-512 for double): the same ordered
-   transform up to rounding, both directions, for lengths that are multiples
-   of 64 (with the factors 3 and 5 of the radix-6 plan), and the setup with
+   x86-64 builds for AVX2 and FMA, or AVX-512F and FMA for double): the same
+   ordered transform up to rounding, both directions, for lengths that are
+   multiples of 64 (with the factors 3 and 5 of the radix-6 plan), and the setup with
    eight lanes consistent with itself: transform + zreorder gives the bits of
    the ordered transform, and the unordered round trip gives x times N.
    Elsewhere both setups run four lanes and agree exactly. Returns 1 on
@@ -937,7 +937,7 @@ static int test_rows_bits(void)
    lines: CI compares a build with the 256-bit kernels (x86-64, AVX2 and FMA,
    float) with one built with PFFFT_DISABLE_WIDE. Always the default tuning
    and variant (the other options do not apply), with four lanes
-   (eight_lanes_max_complex 0): the two builds share the eight-lane copy. */
+   (eight_lanes_max_complex 0): PFFFT_DISABLE_WIDE leaves out eight lanes too. */
 static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t n)
 {
   const unsigned char *b = (const unsigned char *)p;

@@ -141,9 +141,8 @@
 #endif
 
 /* the names of this copy's functions (pffft_names.h). Those that are not
-   static are extern "C", each where it is defined: pffft_dispatch.c,
-   pffft_common.c and the other copies call them, and tools find them, by
-   these names */
+   static are extern "C", each where it is defined: pffft_dispatch.c and
+   pffft_common.c call them, and tools find them, by these names */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
    src/variants/<id>_f32.cpp (_f64.cpp), compiled with PFFFT_VARIANT_ID=<id>,
@@ -157,58 +156,18 @@
 #    define PFFFT_VARIANT_ID baseline
 #    define PFFFT_VARIANT_REQUIRES 0u
 #  endif
-#  define PFFFT_COPY_PREFIX PF_VCAT3(PFFFT_NAME_STEM, PFFFT_VARIANT_ID, _)
+#  define PFFFT_PREFIX PF_VCAT3(PFFFT_NAME_STEM, PFFFT_VARIANT_ID, _)
 #else
 #  ifdef PFFFT_VARIANT_ID
 #    error "src/variants/: a build that dispatches at run time defines PFFFT_DISPATCH"
 #  endif
-#  define PFFFT_COPY_PREFIX PFFFT_NAME_STEM
-#endif
-/* The eight-lane copy (pffft_eight.cpp, pffft_double_eight.cpp and
-   src/variants/<id>_<prec>_eight.cpp, compiled with PFFFT_EIGHT_LANES and the
-   flags of the copy it belongs to): the same code with eight lanes per
-   vector (simd/pf_avx_float.h, simd/pf_avx512_double.h), for the complex
-   transforms that its four-lane copy hands it (new_setup). Its functions
-   take the prefix of that copy followed by eight_ (pffft_eight_,
-   pffft_x86_64_v3_eight_). Where the flags do not target its backend, the
-   file is empty. The four-lane copy hands it setups (PF_TWIN) where the
-   flags target that backend and the build compiles the eight-lane file next
-   to it, which PFFFT_EIGHT_TWIN says (the CMake build defines it). */
-#ifdef PFFFT_EIGHT_LANES
-#  define PFFFT_PREFIX PF_VCAT(PFFFT_COPY_PREFIX, eight_)
-#  define PF_LANES_FIELD 1
-#else
-#  define PFFFT_PREFIX PFFFT_COPY_PREFIX
-#  if defined(PFFFT_EIGHT_TWIN) && defined(PF_OPS_EIGHT)
-#    define PF_TWIN(name) PF_VCAT3(PFFFT_COPY_PREFIX, eight_, name)
-#    define PF_LANES_FIELD 1
-#  endif
+#  define PFFFT_PREFIX PFFFT_NAME_STEM
 #endif
 #include "pffft_names.h"
 
 #ifdef PFFFT_DISPATCH
 #  define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
 #  include "pf_cpu_features.h" /* for pffft_dispatch_variant.h, with its system headers */
-#endif
-
-#ifdef PFFFT_EIGHT_LANES
-#  if SIMD_SZ == 8
-/* hidden, without a table: only its four-lane copy calls it */
-#    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
-#      pragma GCC visibility push(hidden)
-#    endif
-#    undef PFFFT_EXPORT
-#    define PFFFT_EXPORT
-#    include "pffft_priv_impl.h"
-#    if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
-#      pragma GCC visibility pop
-#    endif
-#  else
-/* the flags do not target the eight-lane backend: nothing (ISO C wants a
-   declaration in every file) */
-typedef int PF_VNAME(no_eight_lanes);
-#  endif
-#elif defined(PFFFT_DISPATCH)
 #  include "pffft_dispatch_variant.h" /* pffft_priv_impl.h as a variant: hidden, with its table */
 #else
 #  include "pffft_priv_impl.h"

@@ -189,8 +189,3 @@ template <class L> struct OpsTest
 };
 
 } /* namespace */
-
-#ifdef PFFFT_EIGHT_LANES
-/* for the self-test of the four-lane copy that this one belongs to */
-extern "C" int PF_VNAME(validate_simd_ops)(void) { return OpsTest<SimdLayout>().errors(); }
-#endif

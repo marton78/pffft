@@ -68,7 +68,7 @@
 #define PFFFT_VARIANT_TABLE_T      pffft_variant_t
 #define FUNC_ALIGNED_MALLOC        pffft_aligned_malloc
 #define FUNC_ALIGNED_FREE          pffft_aligned_free
-#if !defined(PFFFT_DISPATCH) && !defined(PFFFT_EIGHT_LANES)
+#ifndef PFFFT_DISPATCH
 /* the public pffft_new_setup_tuned() is pffft_common.c's: it checks the SIMD
    variant that the tuning asks for, then calls this */
 #  define FUNC_NEW_SETUP_TUNED     pffft_priv_new_setup_tuned
@@ -76,8 +76,8 @@
 
 #include "pffft_precision_impl.h"
 
-/* the public functions' companions: not in the eight-lane copy */
-#if !defined(PFFFT_DISPATCH) && !defined(PFFFT_EIGHT_LANES)
+/* the public functions' companions */
+#ifndef PFFFT_DISPATCH
 /* for pffft_common.c: two of the functions above under hidden names (aliases:
    no code). In an ELF shared library its calls to the exported names would
    go through the PLT, whose new entries would move all the code. */
@@ -99,4 +99,4 @@ void pffft_zconvolve_no_accu(const PFFFT_Setup *setup, const float *dft_a, const
   pffft_zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
 }
 
-#endif /* !PFFFT_DISPATCH && !PFFFT_EIGHT_LANES */
+#endif /* !PFFFT_DISPATCH */

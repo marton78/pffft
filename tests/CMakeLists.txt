@@ -343,9 +343,8 @@ set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 
 # Whether the kernels, which are C++, are compiled with PFFFT_DISABLE_WIDE:
 # the option, or the macro in the flags, options or definitions that they get
-# (in one of the configurations is enough). The eight-lane copies are then
-# empty, and single precision has no 256-bit moves. Also read by
-# link/CMakeLists.txt.
+# (in one of the configurations is enough). The variants then have no eight
+# lanes, and single precision has no 256-bit moves.
 set(PFFFT_KERNEL_FLAGS "${CMAKE_CXX_FLAGS}")
 foreach (_cfg IN LISTS CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
   string(TOUPPER "${_cfg}" _cfg)
@@ -360,10 +359,11 @@ foreach (_p COMPILE_DEFINITIONS COMPILE_OPTIONS)
   endif()
 endforeach()
 
-# the variants of an x86-64 build that dispatches at run time, and their eight-lane copies (all AVX:
-# x86-64-v3 and up; single precision runs passes at 256 bits there unless
-# PFFFT_DISABLE_WIDE is defined): no aligned 32-byte moves on memory
-# (check_avx_moves.cmake), in the static library; optimised builds only
+# the variants of an x86-64 build that dispatches at run time (all AVX:
+# x86-64-v3 and up; unless PFFFT_DISABLE_WIDE is defined, single precision runs
+# passes at 256 bits there, and variants run eight lanes): no aligned moves of
+# 32 or 64 bytes on memory (check_avx_moves.cmake), in the static library;
+# optimised builds only
 # (unoptimised code keeps locals where it likes), not with link-time
 # optimisation (the objects hold no machine code then), and not with the
 # address sanitizer (it moves locals to a stack of its own)
@@ -375,15 +375,6 @@ endforeach()
 if (NOT PFFFT_KERNEL_NO_WIDE)
   foreach (_id IN LISTS PFFFT_DISPATCH_IDS_F32)
     list(APPEND _avx_moves_members ${_id}_f32)
-  endforeach()
-  # the eight-lane copies of the variants that have one
-  foreach (_p f32 f64)
-    string(TOUPPER "${_p}" _P)
-    foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
-      if (EXISTS "${PFFFT_SOURCE_DIR}/src/variants/${_id}_${_p}_eight.cpp")
-        list(APPEND _avx_moves_members ${_id}_${_p}_eight)
-      endif()
-    endforeach()
   endforeach()
 endif()
 if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$" AND NOT BUILD_SHARED_LIBS
@@ -406,8 +397,17 @@ if (_avx_moves_members AND PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$"
     set(_avx_moves_configs CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
   endif()
   foreach (_member IN LISTS _avx_moves_members)
+    # the variants that must have code with eight lanes: all of single
+    # precision (AVX2 and FMA), those with AVX-512 of double precision
+    set(_eight OFF)
+    string(REGEX REPLACE "_f(32|64)$" "" _id "${_member}")
+    if (NOT PFFFT_KERNEL_NO_WIDE AND
+        (_member MATCHES "_f32$" OR "${PFFFT_DISPATCH_REQUIRES_${_id}}" MATCHES "PF_X86_(V4|AVX512F)"))
+      set(_eight ON)
+    endif()
     add_test(NAME check_avx_moves_${_member} ${_avx_moves_configs}
       COMMAND ${CMAKE_COMMAND} "-DOBJDUMP=${_objdump}" "-DLIB=$<TARGET_FILE:PFFFT>" -DMEMBER=${_member}
+              -DEIGHT_LANES=${_eight}
               -P "${CMAKE_CURRENT_SOURCE_DIR}/check_avx_moves.cmake"
     )
     set_tests_properties(check_avx_moves_${_member} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:")

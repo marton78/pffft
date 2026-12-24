@@ -487,9 +487,7 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
   }
 
   numErrs += OpsTest<SimdLayout>().errors();
-#ifdef PF_TWIN
-  numErrs += PF_TWIN(validate_simd_ops)();
-#endif
+  if constexpr (SimdBackend::has_eight) numErrs += OpsTest<EightLayout>().errors();
 
   return numErrs;
 }
