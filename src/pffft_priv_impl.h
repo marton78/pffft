@@ -641,8 +641,10 @@ struct Fft {
     int pf;         /* pf_flags() of the arrays of the transform */
     Thresholds thr; /* the thresholds of pf_flags(), for the blocks of split transforms */
     Thresholds thr_lv; /* thr for a sweep per level (compose 0) */
-    Pass pass[IFAC_MAX_SIZE - 2]; /* the pass plan (pass_plan), for the transform if it is not split;
-                                     unused with one lane */
+    /* The pass plan (pass_plan), for the transform if it is not split. With
+       one lane there is no plan. An array cannot be empty, so one unused
+       element remains there. */
+    Pass pass[lanes == 1 ? 1 : IFAC_MAX_SIZE - 2];
     /* new (p) Setup starts a setup's lifetime in the memory of malloc()
        (new_setup); with only this one, no other new of it compiles. Always
        inline: called, GCC warns that free() does not match it
