@@ -98,6 +98,8 @@ that diff reports each as it must:
                  table: same code, other data
   alignment      the alignment attribute of a table dropped: same code,
                  other data (the section's alignment)
+  own-alignment  the alignment attribute of one of two tables dropped: data
+                 near the functions' (the section keeps its alignment)
   vector-align   a vector type aligned to 16 bytes against its natural 32
                  (x86-64 only; vmovups becomes vmovaps): code differs
   c-and-c++      a static C function against the same function compiled as
@@ -605,11 +607,16 @@ class Resolver:
         """The named data objects: source name -> the alignment of their
         section, their bytes and what they point to."""
         out, objs = {}, self.elf.objects()
+        self.multiple = {}  # key -> what its address is a multiple of
         k = object_keys(self.elf)
         self.local_objects = {key for key, sym in k.items() if objs[sym]["bind"] == 0}
         for key, sym in k.items():
             s = objs[sym]
             out[key] = self._place(s["shndx"])[1:] + ":" + self.data(s["shndx"], s["value"], s["size"])
+            # the alignment that it has, the section's but for its place there,
+            # up to what an object of its size can need (a vector's 64)
+            self.multiple[key] = min(self.elf.sections[s["shndx"]]["align"], s["value"] & -s["value"] or 64,
+                                     64, 1 << s["size"].bit_length() - 1)
         for i, sec in enumerate(self.elf.sections):  # functions that run before main: no symbol leads to them
             if sec["type"] in (14, 15, 16) or sec["name"].startswith((".ctors", ".dtors")):
                 out[f"[{sec['name']}]"] = self._place(i)[1:] + ":" + self.data(i, 0, sec["size"])
@@ -1259,7 +1266,7 @@ class ObjInfo:
                 self.targets = {k: t.get(sym, []) for k, sym in self.sym.items()}
                 self.objects = r.objects()
                 self.names = symbol_facts(elf, _RENAME)
-                self.local_objects = r.local_objects
+                self.local_objects, self.multiple = r.local_objects, r.multiple
                 loc = r.local_functions()
                 self.local = {k for k, sym in self.sym.items() if sym in loc}
         finally:
@@ -1373,6 +1380,10 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                         failures.append(f"{s}: data object {name}: differs: "
                                         + _first_diff([unplaced(ia.objects[name])], [unplaced(ib.objects[name])]))
                         counts["objects"] += 1
+                    elif ib.multiple.get(name, 0) < ia.multiple.get(name, 0):
+                        failures.append(f"{s}: data object {name}: the same, but its address is a multiple of "
+                                        f"{ib.multiple[name]}, not of {ia.multiple[name]}")
+                        counts["near"] += 1
                 # the names: a second one of a function has no body of its own
                 for name in sorted(set(ia.names) | set(ib.names)):
                     (fa, ka), (fb, kb) = ia.names.get(name, ("", "")), ib.names.get(name, ("", ""))
@@ -1447,6 +1458,9 @@ def _print_diff(ca, cb, out):
 
 # ---- self-test ----
 
+OWN_ALIGNMENT = ("const float s[8] __attribute__((aligned(64))) = {1, 2, 3, 4, 5, 6, 7, 8};\nconst float t[12] = {1, 2, 3, 4};\n"
+                 "const float v[16] %s = {8, 7, 6, 5, 4, 3, 2, 1};\nconst float w[12] = {5, 6, 7, 8};\n"
+                 "const float x[8] __attribute__((aligned(64))) = {4, 3, 2, 1, 8, 7, 6, 5};\nint f(void) { return 0; }\n")
 RELATIVE_TABLE = ("__asm__(\".pushsection .rodata\\n.p2align 3\\n\"\n"
                   "        \".type t.rel, %%object\\nt.rel: .long .Lv1-t.rel, .Lv2-t.rel\\n.size t.rel, 8\\n\"\n"
                   "        \".Lv1: .long 0, 0x%s00000\\n.Lv2: .long 0, 0x%s00000\\n.popsection\");\n"
@@ -1482,6 +1496,10 @@ FIXTURES = {
                   "float h(int i) { return t[i & 7]; }\n",
                   "static const float t[8] = {1, 2, 3, 4, 5, 6, 7, 8};\n"
                   "float h(int i) { return t[i & 7]; }\n", "h: same code, other data"),
+    # the same for one table of two: the other one keeps the section's
+    # alignment, and only the table's address tells
+    "own-alignment": (OWN_ALIGNMENT % "__attribute__((aligned(64)))", OWN_ALIGNMENT % "",
+                      "data object v: the same, but its address is a multiple of"),
     # another callee of a tail call, in the first function of the section
     # (on 32-bit Arm, a Thumb function's odd address must not hide it)
     "callee": ("extern int h1(int); extern int h2(int);\nint w(int x) { return h1(x); }\n",
@@ -1702,7 +1720,7 @@ def selftest(cc: str, objdump_args=()) -> int:
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
             for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table",
-                      "relative-table", "second-name", "other-aliased", "weak", "init"):
+                      "relative-table", "second-name", "other-aliased", "weak", "init", "own-alignment"):
                 del cases[k]
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
