@@ -2265,12 +2265,12 @@ template <class L>
 void Fft<L>::reversed_copy(int N, const Vec *in, int in_stride, Vec *out) {
   Vec g0, g1;
   int k;
-  INTERLEAVE2(in[0], in[1], g0, g1); in += in_stride;
+  INTERLEAVE2(in[0], in[1], g0, g1);
 
   *--out = VSWAPHL(g0, g1); /* [g0l, g0h], [g1l g1h] -> [g1l, g0h] */
   for (k=1; k < N; ++k) {
     Vec h0, h1;
-    INTERLEAVE2(in[0], in[1], h0, h1); in += in_stride;
+    in += in_stride; INTERLEAVE2(in[0], in[1], h0, h1);
     *--out = VSWAPHL(g1, h0);
     *--out = VSWAPHL(h0, h1);
     g1 = h1;
