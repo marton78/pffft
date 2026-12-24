@@ -942,6 +942,13 @@ def cmd_targets(args) -> int:
 
 # ---- self-test ----
 
+# S: without a symbol table. Apple's ar cannot make one for ELF objects, and
+# leaves such objects out of the archive
+AR = (os.environ.get("AR", "ar"), "rcS")
+# Apple's compiler makes ELF objects if it is given a target. That is enough, as
+# the self-test links nothing
+SELFTEST_CC = os.environ.get("CC", "cc --target=aarch64-linux-gnu" if sys.platform == "darwin" else "cc")
+
 # test_accuracy as a program in Python: results in blocks of 4096 bytes, as
 # the C library writes them to a pipe, and a message before each case
 FAKE_ACCURACY = """\
@@ -1165,7 +1172,7 @@ def selftest_report(tmp: Path, cc: str) -> bool:
         obj = src / "f.o"
         subprocess.run([*shlex.split(cc), "-O2", "-c", str(src / "f.c"), "-o", str(obj)], check=True)
         if not (tmp / "libpffft.a").exists():
-            subprocess.run([os.environ.get("AR", "ar"), "rc", str(tmp / "libpffft.a"), str(obj)], check=True)
+            subprocess.run([*AR, str(tmp / "libpffft.a"), str(obj)], check=True)
         if "library" not in lose:
             shutil.copy2(tmp / "libpffft.a", out)
         if accuracy and runner(t) is not None:
@@ -1257,6 +1264,12 @@ def selftest_report(tmp: Path, cc: str) -> bool:
 
 
 def cmd_selftest(args) -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "f.c").write_text("int f;\n")
+        subprocess.run([*shlex.split(args.cc), "-c", "f.c", "-o", "f.o"], cwd=tmp, check=True)
+        if codegen.object_format((Path(tmp) / "f.o").read_bytes()) != "ELF":
+            raise Error(f"{args.cc} makes no ELF objects, but the self-test needs them. Apple's compiler makes "
+                        "them with --cc 'cc --target=aarch64-linux-gnu'")
     ok = True
     for part in (selftest_accuracy, selftest_directories, lambda tmp: selftest_policy(tmp, args.cc),
                  lambda tmp: selftest_report(tmp, args.cc)):
@@ -1293,7 +1306,7 @@ def main() -> None:
     h.add_argument("a")
     h.add_argument("b")
     t = sub.add_parser("selftest")
-    t.add_argument("--cc", default=os.environ.get("CC", "cc"), help="a compiler for ELF")
+    t.add_argument("--cc", default=SELFTEST_CC, help="a compiler that makes ELF objects")
     args = ap.parse_args()
     try:
         sys.exit(dict(targets=cmd_targets, build=cmd_build, report=cmd_report, hashes=cmd_hashes,

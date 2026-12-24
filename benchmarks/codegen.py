@@ -2314,6 +2314,12 @@ def selftest(cc: str, objdump_args=()) -> int:
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
                                   "c", "c", [])
+        if fmt == "Mach-O" and "__x86_64__" in probe.stdout:
+            # The code loads its constants from memory, and does not tell which.
+            # Apple's compiler uses vmovups for every load, aligned or not
+            print("Mach-O for x86-64: the fixtures order, immediate and vector-align do not apply either")
+            for k in ("order", "immediate", "vector-align"):
+                del cases[k]
         for name, (src_a, src_b, want, ext_a, ext_b, extra) in cases.items():
             dirs = []
             for side, src, ext in (("a", src_a, ext_a), ("b", src_b, ext_b)):
