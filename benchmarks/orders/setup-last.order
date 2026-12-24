@@ -8,6 +8,8 @@ decompose
 factorize_*
 cos_sin_2pi_ps
 pass_twiddles_*
+lane_twiddles
+pass_thresholds
 split_levels
 *destroy_setup
 validate*

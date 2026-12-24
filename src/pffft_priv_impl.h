@@ -700,12 +700,14 @@ struct Fft {
   }
 
   /* the setup */
+  static Thresholds pass_thresholds(pffft_transform_t transform, const pffft_tuning_t *t);
   static NEVER_INLINE(void) setup_long_path(Setup *s, size_t level_sweeps_min);
   static NEVER_INLINE(void) destroy_setup(Setup *s);
   static Setup *new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t);
 
   /* the factors and the twiddles */
   static void cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s);
+  static void lane_twiddles(int N, int Ncvec, Scalar *e);
   static bool factorize_real(int n, int *ifac, size_t radix6_max);
   static bool factorize_complex(int n, int *ifac);
   static void pass_twiddles_real(int n, const int *ifac, Scalar *wa);
@@ -1106,6 +1108,26 @@ void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
     case 1:  *c = (Scalar)-sx; *s = (Scalar)cx;  break;
     case 2:  *c = (Scalar)-cx; *s = (Scalar)-sx; break;
     default: *c = (Scalar)sx;  *s = (Scalar)-cx; break;
+  }
+}
+
+/* The twiddles that combine the lanes of a transform of length N, for the
+   reordering (finalize and preprocess): for k = 0 .. Ncvec-1 and
+   m = 1 .. lanes-1 the pair
+     cos, sin of -2*pi*m*k/N.
+   e holds a block of 2*(lanes-1) vectors for every `lanes` values of k: the
+   cosines of m = 1, one k per lane, then the sines of m = 1, the cosines of
+   m = 2 and so on. Ncvec is a multiple of lanes. One lane needs none. */
+template <class L>
+void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar *e) {
+  for (int k = 0; k < Ncvec; ++k) {
+    int i = k/lanes;
+    int j = k%lanes;
+    for (int m = 0; m < lanes-1; ++m) {
+      Scalar *c = &e[(2*(i*(lanes-1) + m) + 0) * lanes + j], *sn = &e[(2*(i*(lanes-1) + m) + 1) * lanes + j];
+      cos_sin_2pi_ps((m+1)*k, N, c, sn);
+      *sn = -*sn;
+    }
   }
 }
 
@@ -2089,6 +2111,26 @@ extern "C" void FUNC_DEFAULT_TUNING(pffft_tuning_t *tuning, size_t size) {
 }
 
 
+/* The thresholds of pf_flags(): those of the tuning t for real or for complex
+   transforms */
+template <class L>
+typename Fft<L>::Thresholds Fft<L>::pass_thresholds(pffft_transform_t transform, const pffft_tuning_t *t) {
+  Thresholds thr;
+  thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
+  thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
+  thr.compose = 0; /* setup_long_path sets it; pf_flags() copies thr before */
+  if constexpr (L::wide) {
+    thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
+    thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
+    /* real transforms have no [re | im] kernels */
+    thr.ri_min = transform == PFFFT_REAL ? (size_t)-1 : t->wide_ri_min_complex;
+    thr.ri4_max = t->wide_ri4_max_complex;
+    thr.ri6_max = t->wide_ri6_max_complex;
+    thr.ri8_max = t->wide_ri8_max_complex;
+  }
+  return thr;
+}
+
 /* The fields of the setup for transform_long, from its split and nf_odd;
    level_sweeps_min is split_level_sweeps_min_* of its tuning */
 template <class L>
@@ -2141,7 +2183,6 @@ void Fft<L>::destroy_setup(Setup *s) {
 template <class L>
 typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, const pffft_tuning_t *t) {
   Setup *s = 0;
-  int k, m;
   size_t array_bytes;
   /* validate N for negative values or potential int overflow */
   if (N < 0) {
@@ -2181,32 +2222,11 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
   s->e = (Scalar*)s->data;
   s->twiddle = (Scalar*)(s->data + (2*s->Ncvec*(lanes-1))/lanes);
 
-  for (k=0; k < s->Ncvec; ++k) {
-    int i = k/lanes;
-    int j = k%lanes;
-    for (m=0; m < lanes-1; ++m) {
-      /* cos and sin of -2*pi*(m+1)*k/N */
-      Scalar *c = &s->e[(2*(i*(lanes-1) + m) + 0) * lanes + j], *sn = &s->e[(2*(i*(lanes-1) + m) + 1) * lanes + j];
-      cos_sin_2pi_ps((m+1)*k, N, c, sn);
-      *sn = -*sn;
-    }
-  }
-
+  lane_twiddles(N, s->Ncvec, s->e);
   if (transform == PFFFT_REAL) pass_twiddles_real(N/lanes, s->ifac, s->twiddle);
   else pass_twiddles_complex(N/lanes, s->ifac, s->twiddle);
   array_bytes = 2*(size_t)s->Ncvec*sizeof(Vec);
-  s->thr.pf_min = transform == PFFFT_REAL ? t->prefetch_min_real : t->prefetch_min_complex;
-  s->thr.ln_min = transform == PFFFT_REAL ? t->whole_lines_min_real : t->whole_lines_min_complex;
-  s->thr.compose = 0; /* setup_long_path sets it; pf_flags() copies thr before */
-  if constexpr (L::wide) {
-    s->thr.rows_min = transform == PFFFT_REAL ? t->wide_rows_min_real : t->wide_rows_min_complex;
-    s->thr.rows_max = transform == PFFFT_REAL ? t->wide_rows_max_real : t->wide_rows_max_complex;
-    /* real transforms have no [re | im] kernels */
-    s->thr.ri_min = transform == PFFFT_REAL ? (size_t)-1 : t->wide_ri_min_complex;
-    s->thr.ri4_max = t->wide_ri4_max_complex;
-    s->thr.ri6_max = t->wide_ri6_max_complex;
-    s->thr.ri8_max = t->wide_ri8_max_complex;
-  }
+  s->thr = pass_thresholds(transform, t);
   s->pf = pf_flags(array_bytes, s->thr);
   s->split = 0;
   s->nf_odd = s->ifac[1] & 1;
