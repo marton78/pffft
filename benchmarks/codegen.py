@@ -22,8 +22,10 @@ Two things are compared, each on its own:
 
   code   each function's instructions, disassembled by llvm-objdump (or
          $OBJDUMP), with addresses taken out: branches inside a function
-         as FUNCTION+OFFSET, calls by name, and the operands that a
-         relocation fills in left out. Where only the no-ops inside a
+         as FUNCTION+OFFSET, calls by name, and the bits that a
+         relocation fills in left out (these bits alone: the immediate of a
+         store to a relocated address stays). An instruction whose text is
+         the same but whose bytes are not differs too. Where only the no-ops inside a
          function differ (padding that aligns a loop or a branch target,
          and so moves the branches after it), the function is identical
          but for padding: compared without them, its branches by the
@@ -93,6 +95,11 @@ that diff reports each as it must:
   aliased        one function with two names, defined under one on one side
                  and under the other on the other (ELF): identical
   callee         another callee of a tail call: same code, other data
+  store          another immediate in an instruction whose address a
+                 relocation fills: code differs
+  addend         another offset from a symbol: other data, or other code
+  encoding       one instruction encoded in two ways, which llvm-objdump
+                 prints the same (x86-64 only): code differs
   missing        a function that B lacks: only in A
   empty          two objects without functions: no function compared
   order          two functions in the other order: identical, or other
@@ -215,6 +222,11 @@ class Elf:
         end = self.data.index(b"\0", o)
         return self.data[o:end].decode("utf-8", "replace")
 
+    def function_sizes(self) -> dict:
+        """symbol -> the bytes of code of each function."""
+        return {s["name"]: s["size"] for s in self.symbols
+                if s["type"] in (2, 10) and s["name"] and 0 < s["shndx"] < len(self.sections)}
+
     def section_bytes(self, idx: int) -> bytes:
         s = self.sections[idx]
         if s["type"] == 8:  # SHT_NOBITS
@@ -226,7 +238,8 @@ class Elf:
 # instruction (but for an immediate after it), so the addend is the
 # target's offset minus 4
 _PCREL_X86 = {(62, 2), (62, 4), (62, 9), (62, 41), (62, 42), (3, 2), (3, 4)}  # (machine, type)
-_REL_WORD = {(40, 2), (40, 3), (3, 1), (3, 2)}  # ARM ABS32, REL32; 386 32, PC32
+# ARM ABS32, REL32; 386 32, PC32, GOT32, PLT32, GOTOFF, GOTPC, GOT32X
+_REL_WORD = {(40, 2), (40, 3), *((3, t) for t in (1, 2, 3, 4, 9, 10, 43))}
 _WINDOW = 64  # bytes compared at a target whose size is unknown
 
 
@@ -253,10 +266,23 @@ class Resolver:
     def addend(self, sec: int, off: int, typ: int, add, symidx: int = 0):
         if add is not None:
             return add
-        # REL (32-bit Arm and x86): the addend is in the field; read for the
-        # relocations of a data word, else taken as 0 (an instruction holds it
-        # in its encoding, which the code comparison sees)
+        # REL (32-bit Arm and x86): the addend is in the field, which the code
+        # comparison leaves out (_FIELDS). A type that is not read here counts
+        # as 0: the code comparison then has the field.
         b = self.elf.section_bytes(sec)
+        if self.elf.machine == 40 and off + 4 <= len(b):
+            w, = struct.unpack_from(self.elf.end + "I", b, off)
+            h1, h2 = struct.unpack_from(self.elf.end + "HH", b, off)
+            if typ in (1, 27, 28, 29):  # PC24, PLT32, CALL, JUMP24: words from 8 bytes further
+                return (((w & 0xFFFFFF) ^ 0x800000) - 0x800000) * 4 + 8
+            if typ in (43, 44):  # MOVW_ABS_NC, MOVT_ABS
+                return (((w >> 4 & 0xF000) | (w & 0xFFF)) ^ 0x8000) - 0x8000
+            if typ in (10, 30):  # THM_CALL, THM_JUMP24: from 4 bytes further
+                s = h1 >> 10 & 1
+                i1, i2 = 1 ^ (h2 >> 13 & 1) ^ s, 1 ^ (h2 >> 11 & 1) ^ s
+                return (s << 24 | i1 << 23 | i2 << 22 | (h1 & 0x3FF) << 12 | (h2 & 0x7FF) << 1) - (s << 25) + 4
+            if typ in (47, 48):  # THM_MOVW_ABS_NC, THM_MOVT_ABS
+                return (((h1 & 0xF) << 12 | (h1 >> 10 & 1) << 11 | (h2 >> 12 & 7) << 8 | h2 & 0xFF) ^ 0x8000) - 0x8000
         if (self.elf.machine, typ) in _REL_WORD and off + 4 <= len(b):
             a = struct.unpack_from(self.elf.end + "i", b, off)[0]
             if self.elf.machine == 40 and typ == 3 and self.elf.sections[sec]["flags"] & 4:
@@ -540,97 +566,81 @@ def objdump_tool() -> str:
 
 
 _HEADER = re.compile(r"^([0-9a-f]+) <(.+)>:$")
-_INSN = re.compile(r"^\s*([0-9a-f]+):\s+(.*)$")
+_INSN = re.compile(r"^\s*([0-9a-f]+):((?: [0-9a-f]{2,8})+) *\t(.*)$")
 _RELOC = re.compile(r"^\s*([0-9a-f]+):\s+(R_\S+|ARM64_RELOC_\S+|X86_64_RELOC_\S+|IMAGE_REL_\S+)\s*(.*)$")
 _TARGET = re.compile(r"(?:0x)?[0-9a-f]+ <([^>+]+)(\+0x[0-9a-f]+)?>")
 _SKIP_HEADER = re.compile(r"^(ltmp\d+|\$[a-z].*|\.L.*|L.*)$")
 
 
-def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None = None,
-                objdump_args=(), addrs: dict | None = None) -> dict:
-    """symbol -> list of normalised instructions, from llvm-objdump -d -r.
-    code_only: a relocation's target goes into the code, by its name.
-    raw: filled with symbol -> [address, instruction, (relocation type,
-    target) or None] of the whole function, labels and data inside it included (the
-    loops are measured on it). objdump_args: e.g. --mcpu=cortex-m55, where
-    llvm-objdump does not tell the instructions from the object (FP64 of
-    Armv8.1-M). An instruction it does not decode fails. addrs: filled
-    with symbol -> the address of each normalised line (None for a
-    relocation's), for unpadded()."""
-    p = subprocess.run([tool, "-d", "-r", "--no-show-raw-insn", *objdump_args, str(obj)],
-                       capture_output=True, text=True)
+class Insn:
+    """An instruction (or a word of data inside a function): its address,
+    its bytes in the order of the memory, its text, its relocations
+    [(offset in the section, type, target as llvm-objdump prints it)]."""
+    __slots__ = ("addr", "enc", "text", "relocs")
+
+    def __init__(self, addr, enc, text):
+        self.addr, self.enc, self.text, self.relocs = addr, enc, text, []
+
+
+class Function(list):
+    """The [Insn] of a function, the address where it starts and the name
+    that llvm-objdump gives it."""
+
+    def __init__(self, head: str, start: int):
+        super().__init__()
+        self.head, self.start = head, start
+
+
+def _encoding(words: str) -> bytes:
+    # single bytes in the order of the memory (x86, PowerPC, RISC-V, data),
+    # or halfwords and words as numbers (Arm, whose code is little-endian)
+    return b"".join(bytes.fromhex(w) if len(w) == 2 else bytes.fromhex(w)[::-1] for w in words.split())
+
+
+def read_code(obj: Path, tool: str, elf=None, objdump_args=()) -> dict:
+    """symbol -> Function, of the functions of an object, from llvm-objdump
+    -d -r -z. An ELF function is as long as its symbol says, and all of it
+    must have been read; in other formats, whose symbols have no size, the
+    padding up to the next function is left out by its instructions.
+    objdump_args: e.g. --mcpu=cortex-m55, where llvm-objdump does not tell
+    the instructions from the object (FP64 of Armv8.1-M). An instruction it
+    does not decode fails."""
+    p = subprocess.run([tool, "-d", "-r", "-z", *objdump_args, str(obj)], capture_output=True, text=True)
     if p.returncode != 0:
         raise Error(f"{tool} -d {obj}: {p.stderr.strip()}")
-    symbols.prime(re.findall(r"<([^>+]+)", p.stdout) + re.findall(r"(?m)^\s*[0-9a-f]+:\s+\S+\s+(\S+)", p.stdout))
-    funcs, cur, lines, at = {}, None, None, {}
-    raws, rlines = {}, None
-    where, alines = {}, None
-    for text in p.stdout.splitlines():
-        line = text.rstrip()
+    symbols.prime(re.findall(r"<([^>+]+)", p.stdout) + re.findall(r"(?m)^\s*[0-9a-f]+:\s+[RI]\S+\s+([^\s+-]+)", p.stdout))
+    sizes = elf.function_sizes() if elf else {}
+    funcs, cur = {}, None
+    for line in p.stdout.splitlines():
         m = _HEADER.match(line)
         if m:
             name = m.group(2)
-            if _SKIP_HEADER.match(name) and cur is not None:
-                continue
-            cur, lines, rlines, alines = name, [], [], []
-            funcs.setdefault(cur, lines)
-            raws.setdefault(cur, rlines)
-            where.setdefault(cur, alines)
-            at[cur] = int(m.group(1), 16)
+            if name not in sizes and _SKIP_HEADER.match(name) and cur is not None:
+                continue  # a label inside the function
+            if name in funcs:
+                raise Error(f"{obj}: two functions {name}")
+            cur = funcs[name] = Function(name, int(m.group(1), 16))
             continue
-        if cur is None or not line.strip():
+        if cur is None:
             continue
         m = _RELOC.match(line)
         if m:
-            # the target goes to the data comparison; here only the kind, and
-            # the instruction it fills is normalised
-            if lines:
-                lines[-1] = _with_reloc(lines[-1], m.group(2))
-            target = ""
-            if code_only:
-                t = re.match(r"(.*?)(?:([+-])(0x[0-9a-f]+|\d+))?$", m.group(3).strip())
-                add = int(t.group(3), 0) if t.group(3) else 0
-                target = " " + _name(t.group(1)) + (f"{t.group(2)}{add}" if add else "")
-            lines.append("  reloc " + m.group(2) + target)
-            alines.append(None)
-            if rlines and rlines[-1][2] is None and "RELAX" not in m.group(2):
-                rlines[-1][2] = (m.group(2), m.group(3).strip())
+            if cur:
+                cur[-1].relocs.append((int(m.group(1), 16), m.group(2), m.group(3).strip()))
             continue
         m = _INSN.match(line)
         if m:
-            text = m.group(2)
-            lines.append(f"<unknown>@{m.group(1)}" if text.startswith("<unknown>") else _normalise(text, cur))
-            alines.append(int(m.group(1), 16))
-            rlines.append([int(m.group(1), 16), text, None])
-    # the padding after a function, up to the next one's alignment
-    # PowerPC has no mapping symbols: GCC's traceback table after a
-    # function's last instruction and its jump tables inside the code read
-    # as undecoded words there, and are not an error
-    ppc = re.search(r"file format \S*powerpc", p.stdout) is not None
-    for k, v in funcs.items():
-        while v and (_PAD.match(v[-1]) or (ppc and v[-1].startswith("<unknown>"))):
-            v.pop()
-            where[k].pop()
-    unknown = sum(1 for v in funcs.values() for l in v if l.startswith("<unknown>"))
-    if unknown and not ppc:
-        raise Error(f"{obj}: llvm-objdump does not decode {unknown} instructions (give it the CPU, "
-                    "e.g. --objdump-arg=--mcpu=cortex-m55)")
-    if unknown:
-        # their bytes, which the comparison then sees (a jump table's offsets)
-        q = subprocess.run([tool, "-d", *objdump_args, str(obj)], capture_output=True, text=True)
-        words = {}
-        for line in q.stdout.splitlines():
-            m = re.match(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*<unknown>", line)
-            if m:
-                words[m.group(1)] = m.group(2).replace(" ", "")
-        for v in funcs.values():
-            for i, l in enumerate(v):
-                if l.startswith("<unknown>@"):
-                    v[i] = "<unknown> " + words.get(l[len("<unknown>@"):], "?")
+            cur.append(Insn(int(m.group(1), 16), _encoding(m.group(2)), m.group(3)))
+        elif line.startswith("Disassembly of section"):
+            cur = None
+        elif line.strip().startswith(".local "):  # WebAssembly: the function's variables
+            cur.append(Insn(cur.start, b"", line.strip()))
+        elif line.strip() and not line.strip().startswith("#"):  # WebAssembly's comments
+            raise Error(f"{obj}: not understood in llvm-objdump's output: {line.strip()}")
     # Mach-O: llvm-objdump heads the first function of a section with the
     # assembler's local label at its address (ltmp0); name it by the symbol
     # there
-    local = [k for k in funcs if _SKIP_HEADER.match(k)]
+    local = [k for k in funcs if k not in sizes and _SKIP_HEADER.match(k)]
     if local:
         nm = Path(tool).with_name(Path(tool).name.replace("objdump", "nm"))
         q = subprocess.run([str(nm) if nm.exists() or shutil.which(str(nm)) else "nm", "--defined-only", str(obj)],
@@ -641,15 +651,71 @@ def disassemble(obj: Path, tool: str, code_only: bool = False, raw: dict | None 
             if len(f) == 3 and f[1] in "TtWw" and not _SKIP_HEADER.match(f[2]):
                 named.setdefault(int(f[0], 16), f[2])
         for k in local:
-            if at.get(k) in named and named[at[k]] not in funcs:
-                funcs[named[at[k]]] = funcs.pop(k)
-                raws[named[at[k]]] = raws.pop(k)
-                where[named[at[k]]] = where.pop(k)
-    if raw is not None:
-        raw.update(raws)
-    if addrs is not None:
-        addrs.update(where)
+            real = named.get(funcs[k].start)
+            if real is not None and real not in funcs:
+                funcs[real] = funcs.pop(k)
+    # PowerPC has no mapping symbols: GCC's traceback table after a
+    # function's last instruction (left out) and its jump tables inside the
+    # code (compared by their bytes) read as undecoded words there, and are
+    # not an error
+    ppc = re.search(r"file format \S*powerpc", p.stdout) is not None
+    unknown = 0
+    for k, v in funcs.items():
+        if sizes.get(k):
+            v[:] = [i for i in v if i.addr < v.start + sizes[k]]
+            if sum(len(i.enc) for i in v) != sizes[k]:
+                raise Error(f"{obj}: {k} has {sizes[k]} bytes, llvm-objdump shows {sum(len(i.enc) for i in v)}")
+        else:
+            while v and _PAD.match(_plain(v[-1].text)):
+                v.pop()
+        while ppc and v and v[-1].text.startswith("<unknown>"):
+            v.pop()  # the traceback table, which names the language of the source
+        unknown += sum(1 for i in v if i.text.startswith("<unknown>"))
+    if unknown and not ppc:
+        raise Error(f"{obj}: llvm-objdump does not decode {unknown} instructions (give it the CPU, "
+                    "e.g. --objdump-arg=--mcpu=cortex-m55)")
+    lost = set(sizes) - set(funcs) - set(_ALIAS)
+    if lost:
+        raise Error(f"{obj}: llvm-objdump shows no code of {', '.join(sorted(lost))}")
     return funcs
+
+
+def normalised(funcs: dict, code_only: bool = False, elf=None, addrs: dict | None = None,
+               encs: dict | None = None) -> dict:
+    """symbol -> list of normalised instructions, of the functions funcs
+    (read_code). code_only: a relocation's target goes into the code, by
+    its name. addrs: filled with symbol -> the address of each normalised
+    line (None for a relocation's), for unpadded(). encs: filled with
+    symbol -> the bytes of each instruction that names no address, None for
+    the others, whose bytes depend on where things lie."""
+    big = elf is not None and elf.end == ">"
+    out = {}
+    for name, insns in funcs.items():
+        lines, at, enc = out.setdefault(name, []), [], []
+        for i in insns:
+            if i.text.startswith("<unknown>"):
+                lines.append("<unknown> " + i.enc.hex())  # PowerPC: data
+            elif i.relocs:
+                lines.append(_with_reloc(_normalise(i.text, insns.head), i, big))
+            else:
+                lines.append(_normalise(i.text, insns.head))
+            at.append(i.addr)
+            enc.append(None if i.relocs or "<" in i.text or "[pc" in i.text else i.enc)
+            for _, kind, sym in i.relocs:
+                # the target goes to the data comparison; here only the kind
+                target = ""
+                if code_only:
+                    t = re.match(r"(.*?)(?:([+-])(0x[0-9a-f]+|\d+))?$", sym)
+                    add = int(t.group(3), 0) if t.group(3) else 0
+                    target = " " + _name(t.group(1)) + (f"{t.group(2)}{add}" if add else "")
+                lines.append("  reloc " + kind + target)
+                at.append(None)
+                enc.append(None)
+        if addrs is not None:
+            addrs[name] = at
+        if encs is not None:
+            encs[name] = enc
+    return out
 
 
 _PAD = re.compile(r"^((data16 |cs |rex64 )*nop\w*|int3|xchg %ax, ?%ax|\.(short|word|byte|long) 0x0+|"
@@ -699,8 +765,13 @@ def aliases(elf, rename=None) -> dict:
     return out
 
 
+def _plain(text: str) -> str:
+    """The text of an instruction without the comments of llvm-objdump."""
+    return re.sub(r"\s+", " ", re.split(r"//|\s#\s", text)[0].strip())
+
+
 def _normalise(text: str, func: str) -> str:
-    text = re.sub(r"\s+", " ", text.split("//")[0].split(" # ")[0].strip())
+    text = _plain(text)
 
     def sub(m):
         name, off = m.group(1), m.group(2) or ""
@@ -728,6 +799,22 @@ def _kept(lines: list, addrs: list) -> tuple:
         if not drop:
             keep.append((line, a))
     return keep, [a for _, a in keep if a is not None]
+
+
+def _encoded(ia, ib, f: str) -> str:
+    """The first instruction of function f (the same text on both sides, but
+    for padding) that has other bytes: what llvm-objdump's text does not
+    tell. '' if there is none."""
+    ea, eb = [], []
+    for info, out in ((ia, ea), (ib, eb)):
+        drop = False
+        for line, a, enc in zip(info.code[f], info.addrs[f], info.encs[f]):
+            if a is not None:
+                drop = bool(_INNER_PAD.match(line))
+            if not drop:
+                out.append((line, enc))
+    return next((f"{line}: {x.hex()} | {y.hex()}" for (line, x), (_, y) in zip(ea, eb)
+                 if x is not None and y is not None and x != y), "")
 
 
 def unpadded(lines: list, addrs: list) -> list:
@@ -778,19 +865,65 @@ def unpadded_targets(targets: list, lines: list, addrs: list) -> list:
     return out
 
 
-def _with_reloc(text: str, kind: str) -> str:
+# the bits that the linker fills, by the type of the relocation: how many
+# bytes at the relocation's offset, and their mask as one number, in the
+# byte order of the code. The addend of a RELA relocation is in the
+# relocation; of a REL one (32-bit Arm and x86) it is in these bits, and
+# Resolver.addend reads it: a REL type that it does not read must not be
+# here. What is not here is not left out: a relocation of another type
+# leaves the instruction as it is.
+_THUMB2 = lambda first, second: second << 16 | first  # noqa: E731 (two halfwords)
+_FIELDS = [(re.compile(r"^(%s)$" % names), size, mask) for names, size, mask in (
+    (r"R_X86_64_(PC32|PLT32|32S?|GOT32|GOTPCREL|(REX_)?GOTPCRELX|GOTPC32|TLSGD|TLSLD|[DT]TPOFF32|GOTTPOFF)", 4, 2**32 - 1),
+    (r"R_X86_64_(64|PC64|GOTOFF64)", 8, 2**64 - 1),
+    (r"R_386_(32|PC32|PLT32|GOT32X?|GOTOFF|GOTPC)", 4, 2**32 - 1),
+    (r"R_AARCH64_(ADR_PREL_PG_HI21(_NC)?|ADR_PREL_LO21|ADR_GOT_PAGE)", 4, 0x60FFFFE0),
+    (r"R_AARCH64_(ADD_ABS_LO12_NC|LDST(8|16|32|64|128)_ABS_LO12_NC|LD64_GOT_LO12_NC)", 4, 0x003FFC00),
+    (r"R_AARCH64_(CALL26|JUMP26)", 4, 0x03FFFFFF),
+    (r"R_AARCH64_(CONDBR19|LD_PREL_LO19)", 4, 0x00FFFFE0),
+    (r"R_AARCH64_TSTBR14", 4, 0x0007FFE0),
+    (r"R_ARM_(ABS32|REL32)", 4, 2**32 - 1),
+    (r"R_ARM_(CALL|JUMP24|PC24|PLT32)", 4, 0x00FFFFFF),
+    (r"R_ARM_(MOVW_ABS_NC|MOVT_ABS)", 4, 0x000F0FFF),
+    (r"R_ARM_THM_(CALL|JUMP24)", 4, _THUMB2(0x07FF, 0x2FFF)),
+    (r"R_ARM_THM_(MOVW_ABS_NC|MOVT_ABS)", 4, _THUMB2(0x040F, 0x70FF)),
+    (r"R_PPC(64)?_REL24(_NOTOC)?", 4, 0x03FFFFFC),
+    (r"R_PPC(64)?_REL14", 4, 0x0000FFFC),
+    (r"R_PPC64_(TOC16|ADDR16|GOT16)(_LO)?_DS", 2, 0xFFFC),  # the last two bits are the instruction's
+    (r"R_PPC(64)?_(TOC16|ADDR16|REL16|GOT16)(_(LO|HI|HA))?", 2, 0xFFFF),
+    (r"R_RISCV_(PCREL_HI20|GOT_HI20|HI20|JAL)", 4, 0xFFFFF000),
+    (r"R_RISCV_(PCREL_)?LO12_I", 4, 0xFFF00000),
+    (r"R_RISCV_((PCREL_)?LO12_S|BRANCH)", 4, 0xFE000F80),
+    (r"R_RISCV_CALL(_PLT)?", 4, 0xFFFFF000),  # and the jalr after it, whose field the assembler leaves 0
+    (r"R_RISCV_RVC_BRANCH", 2, 0x1C7C),
+    (r"R_RISCV_RVC_JUMP", 2, 0x1FFC))]
+
+
+def _with_reloc(text: str, insn: Insn, big: bool = False) -> str:
+    """An instruction with relocations: its text without the operands that
+    may hold an address, and its bytes without the bits that the
+    relocations fill (_FIELDS), which hold the rest of the operands (x86's
+    movl $1, x(%rip) and movl $2, x(%rip) have the same relocation)."""
     # WebAssembly: the operand is the number of a function or a global, or an
     # address, all counted per object; the relocation names the target. The
     # number of a type stays: the relocation has no name for it.
-    if kind.startswith("R_WASM_"):
-        return text if kind == "R_WASM_TYPE_INDEX_LEB" else re.sub(r"^(\S+ )-?\w+", r"\1X", text)
-    # the fields that a relocation fills: no address, no symbolisation. That
-    # is the whole name (a C++ name holds < and >: passf4<0>) and the offset
-    # that _normalise puts after a symbol other than the function itself:
-    # AArch64's adrp names its page by the symbol it falls in, the function
-    # or the one before it, depending on where the function lies.
+    kinds = [kind for _, kind, _ in insn.relocs]
+    if kinds[0].startswith("R_WASM_"):
+        return text if kinds[0] == "R_WASM_TYPE_INDEX_LEB" else re.sub(r"^(\S+ )-?\w+", r"\1X", text)
+    enc = bytearray(insn.enc)
+    for off, kind, _ in insn.relocs:
+        size, mask = next(((n, m) for names, n, m in _FIELDS if names.match(kind)), (0, 0))
+        at = off - insn.addr
+        for k in range(size):
+            if 0 <= at + k < len(enc):
+                enc[at + k] &= ~(mask >> 8 * (size - 1 - k if big else k)) & 0xFF
+    # no address, no symbolisation: that is the whole name (a C++ name holds
+    # < and >: passf4<0>) and the offset that _normalise puts after a symbol
+    # other than the function itself: AArch64's adrp names its page by the
+    # symbol it falls in, the function or the one before it, depending on
+    # where the function lies.
     text = re.sub(r"<.*>(\+0x[0-9a-f]+)?", "", text)
-    return re.sub(r"0x[0-9a-f]+", "X", text)
+    return re.sub(r"0x[0-9a-f]+|(?<=#)-?\d+", "X", text) + f" [{enc.hex()}]"
 
 
 # ---- summaries of differing code ----
@@ -813,15 +946,17 @@ _BRANCH_RELOC = re.compile(r"BRANCH|JAL$|JUMP|CONDBR|TSTBR|PLT32|PC32|REL14|REL2
 def loop_lengths(raw: list, labels: dict) -> list:
     """The lengths in instructions of the loops of a function: from the
     target of each backward branch inside it to the branch. raw: its
-    [address, instruction, (relocation type, target)] (disassemble); labels: the
+    instructions (read_code); labels: the
     addresses of the symbols of its section, for a branch whose target a
     relocation gives (RISC-V keeps one on each branch, for relaxation)."""
     if not raw:
         return []
-    addrs = [r[0] for r in raw]
+    addrs = [i.addr for i in raw]
     start = addrs[0]
     out = []
-    for a, text, rel in raw:
+    for i in raw:
+        a, text = i.addr, i.text
+        rel = next(((kind, target) for _, kind, target in i.relocs if "RELAX" not in kind), None)
         code = re.split(r"\s[#@;]\s|\s//", text)[0].split()
         mn = code[0].lower() if code else ""
         if not mn or _CALL.match(mn) or _NOT_BRANCH.match(mn):
@@ -917,11 +1052,13 @@ class ObjInfo:
             _RENAME = tuple(rename)
             elf = Elf(data) if self.format == "ELF" else None
             _ALIAS = aliases(elf) if elf else {}
-            self.raw, addrs = {}, {}
-            code = disassemble(path, tool, code_only or self.format != "ELF", self.raw, objdump_args, addrs)
+            addrs, encs = {}, {}
+            self.raw = read_code(path, tool, elf, objdump_args)
+            code = normalised(self.raw, code_only or self.format != "ELF", elf, addrs, encs)
             self.sym = keys(code)  # key -> symbol, renamed (_RENAME)
             self.code = {k: code[sym] for k, sym in self.sym.items()}
-            self.addrs = {k: addrs.get(sym, []) for k, sym in self.sym.items()}
+            self.addrs = {k: addrs[sym] for k, sym in self.sym.items()}
+            self.encs = {k: encs[sym] for k, sym in self.sym.items()}
             self.targets, self.objects, self.resolver = None, None, None
             self.local, self.local_objects = None, set()  # keys of local symbols (ELF)
             if self.format == "ELF":
@@ -991,6 +1128,8 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                     ta = unpadded_targets(ta, ca, ia.addrs[f])
                     tb = unpadded_targets(tb, cb, ib.addrs[f])
                     print(f"identical but for padding: {s}: {f}", file=out)
+                encoded = _encoded(ia, ib, f) if same else ""
+                same = same and not encoded
                 if same and ta == tb:
                     counts["identical"] += 1
                     continue
@@ -1005,7 +1144,8 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 la, lb = ia.loops(f), ib.loops(f)
                 sa, sb = summary(ca), summary(cb)
                 desc = (f"{s}: {f}: code differs: {sa['n']} -> {sb['n']} instructions, "
-                        f"stack accesses {sa['stack']} -> {sb['stack']}, loops {la} -> {lb}")
+                        f"stack accesses {sa['stack']} -> {sb['stack']}, loops {la} -> {lb}"
+                        + (f"; the same text, other bytes: {encoded}" if encoded else ""))
                 # other code may load the same data in another order, by
                 # other relocations, or once rather than twice: what the
                 # relocations point to is compared as a set
@@ -1111,6 +1251,13 @@ FIXTURES = {
     "callee": ("extern int h1(int); extern int h2(int);\nint w(int x) { return h1(x); }\n",
                "extern int h1(int); extern int h2(int);\nint w(int x) { return h2(x); }\n",
                "w: same code, other data"),
+    # another immediate in an instruction whose address a relocation fills
+    # (x86: movl $1, x(%rip))
+    "store": ("int x;\nvoid f(void) { x = 1; }\n", "int x;\nvoid f(void) { x = 2; }\n", "f: code differs"),
+    # another offset from the same symbol, which 32-bit Arm and x86 keep in
+    # the bits that the relocation fills
+    "addend": ("extern int y[8];\nint *f(void) { return &y[3]; }\n",
+               "extern int y[8];\nint *f(void) { return &y[4]; }\n", "fix: f: "),
     # a function that only A has
     "missing": ("int p(int x) { return x + 1; }\nint q(int x) { return x * 3; }\n",
                 "int p(int x) { return x + 1; }\n", "function q: only in A"),
@@ -1124,6 +1271,9 @@ VECTOR_ALIGN = ("typedef float v __attribute__((vector_size(32), aligned(16)));\
                 "void h(v *p, const v *q) { p[0] = q[0] + q[1]; }\n",
                 "typedef float v __attribute__((vector_size(32)));\n"
                 "void h(v *p, const v *q) { p[0] = q[0] + q[1]; }\n", "h: code differs")
+# one instruction of x86 encoded in two ways, which llvm-objdump prints the same
+ENCODING = ("void f(void) { __asm__ volatile(\".byte 0x89, 0xc3\" ::: \"ebx\"); }\n",
+            "void f(void) { __asm__ volatile(\".byte 0x8b, 0xd8\" ::: \"ebx\"); }\n", "the same text, other bytes")
 # two functions in the other order: their constants move within their
 # section, none changes: for review, not other data
 ORDER = ("double f(double x) { return x * 1.5; }\ndouble g(double x) { return x + 2.0; }\n",
@@ -1228,10 +1378,13 @@ def selftest(cc: str, objdump_args=()) -> int:
     probe = subprocess.run([*cc.split(), "-dM", "-E", "-x", "c", "-"], input="", capture_output=True, text=True)
     if probe.returncode:
         raise Error(f"{cc}: {probe.stderr.strip()}")
-    pic = [] if "__x86_64__" not in probe.stdout and "__i386__" not in probe.stdout else ["-fno-pic"]
+    # absolute addresses: 32-bit Arm's movw and movt, where it has them
+    absolute = any(m in probe.stdout for m in ("__x86_64__", "__i386__", "__arm__"))
+    pic = ["-fno-pic"] if absolute else []
     cases = {k: (a, b, w, "c", "c", []) for k, (a, b, w) in FIXTURES.items()}
     if "__x86_64__" in probe.stdout:
         cases["vector-align"] = VECTOR_ALIGN + ("c", "c", ["-mavx2"])
+        cases["encoding"] = ENCODING + ("c", "c", [])
     cases["c-and-c++"] = (CXX_C, CXX_CPP, None, "c", "cpp", [])
     cases["renamed"] = (RENAMED_C, RENAMED_CPP, None, "c", "cpp", [])
     cases["not-renamed"] = (RENAMED_C, RENAMED_CPP, "only in", "c", "cpp", [])

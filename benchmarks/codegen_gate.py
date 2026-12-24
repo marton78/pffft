@@ -397,7 +397,7 @@ def probe_one(e: dict, cmd: list, obj_dir: Path) -> str:
         return f"not probed ({out[0]}: {err})"
     if p.returncode:
         return f"not probed ({p.stdout.strip()[:120]})"
-    code = codegen.disassemble(probe_o, codegen.objdump_tool(), True)
+    code = codegen.normalised(codegen.read_code(probe_o, codegen.objdump_tool()), True)
     res = []
     for kind in ("expression", "statements"):
         fn = next((v for k, v in code.items() if k.lstrip("_").startswith(f"pf_probe_{kind}")), None)
