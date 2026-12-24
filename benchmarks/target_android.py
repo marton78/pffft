@@ -80,4 +80,5 @@ class AndroidTarget(targets.Target):
                                stdout=subprocess.PIPE, text=True)
         finally:
             self.call("shell", f"rm -rf {DEVICE_DIR}", check=False)
+        self.status = p.returncode
         return targets.console_csv(p.stdout, p.returncode, cmd)

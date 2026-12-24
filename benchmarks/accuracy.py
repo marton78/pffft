@@ -2,8 +2,9 @@
 """The accuracy gate: pffft at two revisions against an exact FFT, on the same inputs.
 
     python3 benchmarks/accuracy.py REV_A REV_B [--bits] [--target T] [--sizes LIST] [--max N]
-                              [--seeds 4] [--prec LIST] [--xform LIST] [--cmake A|B|*=ARGS ...]
-                              [--tune A|B|*=SPEC ...] [-o FILE]
+                              [--seeds 4] [--prec LIST] [--xform LIST] [--common]
+                              [--cmake A|B|*=ARGS ...] [--tune A|B|*=SPEC ...]
+                              [-o FILE]
 
 A revision is anything git rev-parse understands, or '.' for the working tree.
 Each is built twice as a shared library: as configured by default, and as the
@@ -44,10 +45,15 @@ of a side are joined, the last value of a key wins); the split library
 gets SPEC,split=1k. --tune B=variant=K checks B's SIMD variant K: bench_fft
 refuses to start if B's library cannot run it on this CPU (docs/accuracy.md
 has the checks per variant). The report says which variant each library
-ran per precision. Besides the checks above, the gate fails if a library
-measured no case, if A and B have no case in common, if a library ran
-another variant than it was forced to, and, when a variant is forced, if
-A and B, or a split library and its default one, measured different cases.
+ran per precision. Besides the checks above, the gate fails if a library ran
+another variant than it was forced to.
+
+A case that only one side measured fails the gate too: A and B, and each split
+library and its default one, must have measured the same cases (precision,
+kind, length). --common judges the cases that both sides have and only prints
+the others, for revisions that take different lengths or were built with
+different precisions. Without a case in common, or if a library measured
+nothing, the gate fails with --common as well.
 """
 from __future__ import annotations
 
@@ -94,6 +100,8 @@ def main() -> None:
     ap.add_argument("--no-split", action="store_true", help="do not build and check the split libraries")
     ap.add_argument("--bits", action="store_true",
                     help="B must give A's bits in every case; no errors against the exact FFT (fast)")
+    ap.add_argument("--common", action="store_true",
+                    help="judge only the cases that both sides measured (default: a case that one side lacks fails)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print every case, not only the flagged ones")
     ap.add_argument("--cmake", action="append", default=[], metavar="A|B|*=ARGS",
                     help="CMake arguments for the libraries of A, of B, or of both with * (repeatable)")
@@ -147,6 +155,8 @@ def main() -> None:
     print(f"{meta.get('cpu')}, {meta.get('os')}, {meta.get('compiler')}; "
           f"at least {meta.get('seeds')} x 4096 points per case")
     failures = gate(meta, rows, args, tunes)
+    if target.status and not failures:  # no row shows a length that all libraries refuse, or missing memory
+        failures = "bench_fft --accuracy failed; see its messages above"
     print("\nPASSED" if not failures else f"\nFAILED: {failures}")
     sys.exit(1 if failures else 0)
 
@@ -157,8 +167,7 @@ def gate(meta, rows, args, tunes) -> str:
     its tuning SPEC."""
     ran, wrong = results.simd_summary(meta, rows, tunes, list(tunes))
     print("".join(f"{line}\n" for line in ran + [f"WARNING: {w}" for w in wrong]))
-    forced = any(results.tune_variant(tunes[label]) for label in "AB")
-    return "; ".join(x for x in [report(rows, args, list(tunes), forced)] + wrong if x)
+    return "; ".join(x for x in [report(rows, args, list(tunes))] + wrong if x)
 
 
 def read(text: str):
@@ -197,11 +206,21 @@ MEASURES = ("fwd", "bwd", "rt")
 GATED = ("fwd", "bwd")
 
 
-def report(rows, args, labels=("A", "B"), forced=False) -> str:
+def same_cases(cases, one: str, other: str, common: bool) -> str:
+    """Prints the cases that only one of two libraries measured; returns what
+    failed, or '' if there are none or common is set."""
+    only = {label: sorted(cases[label] - cases[against]) for label, against in ((one, other), (other, one))}
+    if not any(only.values()):
+        return ""
+    print(f"{one} and {other} measured different cases: "
+          + "; ".join(f"only {label}: {len(c)} ({', '.join(f'{p} {x} n={n}' for p, x, n in c[:8])}"
+                      f"{' ...' if len(c) > 8 else ''})" for label, c in only.items() if c))
+    return "" if common else f"{one} and {other} measured different cases"
+
+
+def report(rows, args, labels=("A", "B")) -> str:
     """Prints the tables; returns what failed, or '' if all passed. labels
-    are the libraries that must have measured something; forced: a SIMD
-    variant was forced, so A and B, and each split library and its default
-    one, must have measured the same cases."""
+    are the libraries that must have measured something."""
     by = {(r["engine"], r["prec"], r["xform"], r["n"]): r for r in rows}
     failed = []
 
@@ -209,14 +228,9 @@ def report(rows, args, labels=("A", "B"), forced=False) -> str:
         if not any(k[0] == label for k in by):
             print(f"{label} measured no case")
             failed.append(f"{label} measured no case")
-    cases = {label: {k[1:] for k in by if k[0] == label} for label in ("A", "B")}
-    if cases["A"] != cases["B"]:
-        only = {label: sorted(cases[label] - cases[other]) for label, other in (("A", "B"), ("B", "A"))}
-        print("A and B measured different cases: "
-              + "; ".join(f"only {label}: {len(c)} ({', '.join(f'{p} {x} n={n}' for p, x, n in c[:8])}"
-                          f"{' ...' if len(c) > 8 else ''})" for label, c in only.items() if c))
-        if forced:
-            failed.append("A and B measured different cases under a forced SIMD variant")
+    cases = {label: {k[1:] for k in by if k[0] == label} for label in ("A", "B", *labels)}
+    pairs = [("A", "B")] + [(label, f"{label}-split") for label in ("A", "B") if f"{label}-split" in labels]
+    failed += filter(None, (same_cases(cases, one, other, args.common) for one, other in pairs))
 
     bad = [r for r in rows if r["checks"]]
     for r in bad:
@@ -245,9 +259,6 @@ def report(rows, args, labels=("A", "B"), forced=False) -> str:
             print(f"  differs: {r['prec']} {r['xform']} n={r['n']}")
         if differ:
             failed.append(f"{split} differs from {label} in {len(differ)} cases")
-        if forced and split in labels and {k[1:] for k in by if k[0] == split} != cases[label]:
-            print(f"{split} and {label} measured different cases")
-            failed.append(f"{split} and {label} measured different cases under a forced SIMD variant")
 
     same = [k for k in by if k[0] == "A" and ("B", *k[1:]) in by]
     identical = sum(all(by[k][h] == by[("B", *k[1:])][h] for h in HASHES) for k in same)

@@ -129,11 +129,13 @@ class Target:
             raise Error(f"{e}\nif {src.name} is older than commit fde5014 (February 2026): pffft builds "
                         "as a shared library with its own CMake only from that commit on") from None
 
+    status = 0  # the exit status of bench_fft in the last run()
+
     def run(self, harness: object, bench_args: list, libs: dict = None) -> str:
         """Run bench_fft with bench_args and --csv -, plus --lib label=<path
         there> for each label -> library file in libs. Its stderr (progress,
-        warnings) goes to the user as it comes. Returns the CSV text; raises
-        Error if bench_fft produced none."""
+        warnings) goes to the user as it comes. Returns the CSV text and sets
+        status; raises Error if bench_fft produced no CSV."""
         raise NotImplementedError
 
 
@@ -314,6 +316,7 @@ class LocalTarget(Target):
     def run(self, harness, bench_args, libs=None):
         cmd = [str(harness), *bench_args, *lib_options(libs), "--csv", "-"]
         p = subprocess.run(cmd, stdout=subprocess.PIPE, text=True)
+        self.status = p.returncode
         return console_csv(p.stdout, p.returncode, cmd)
 
 
@@ -340,6 +343,7 @@ class RosettaTarget(Target):
         cmd = [str(harness), *bench_args, *lib_options(libs), "--csv", "-"]
         env = dict(os.environ, ROSETTA_ADVERTISE_AVX="1")
         p = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, env=env)
+        self.status = p.returncode
         return console_csv(p.stdout, p.returncode, cmd)
 
 

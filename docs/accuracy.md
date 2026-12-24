@@ -52,6 +52,11 @@ directions), and the ordered transform against `pffft_transform` +
   geometric mean over the lengths of a precision and kind exceeds 1.01
   (`--class-tol`), for `fwd` or `bwd`;
 - with `--bits`, B differs from A in one bit (then no errors are measured);
+- a case (precision, kind, length) is missing on one side: A and B, and each
+  split library and its default one, must have measured the same cases.
+  `--common` judges the cases that both sides have and only prints the
+  others, for revisions that take different lengths or were built with
+  different precisions;
 - a library measured no case, or A and B have no case in common.
 
 **Contraction.** The bitwise checks within a build (in place against out of
@@ -92,7 +97,7 @@ picks the best one the CPU runs; `--tune B=variant=K` makes B's setups run
 variant K instead (`bench_fft --tune`), and bench_fft refuses to start if
 B's library does not have K or this CPU cannot run it. The report gives the
 variant each library ran per precision, and the gate fails if one ran
-another than it was forced to, or if A and B measured different cases.
+another than it was forced to.
 Every variant is checked on its own:
 
 ```sh
