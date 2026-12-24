@@ -20,7 +20,6 @@ template Cplx6<SimdLayout>::KernelIl Cplx6<SimdLayout>::passb6_il;
 template Cplx4<SimdLayout>::KernelIl Cplx4<SimdLayout>::passb4_il;
 #endif
 
-
 /* real radix 2: Real2 (pffft_priv_impl.hpp), instantiated here for its
    place in the object (see the top of that file) */
 template Real2<SimdLayout>::Kernel Real2<SimdLayout>::radf2<0>;

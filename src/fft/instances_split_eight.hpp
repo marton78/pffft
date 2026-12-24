@@ -20,19 +20,19 @@ template SplitTop<SimdLayout>::Kernel SplitTop<SimdLayout>::split_top<5, SPLIT_T
    with two vectors per register, and only the forward one of the fused first
    passes. */
 #ifdef PF_OPS_EIGHT
-template Cplx2<EightLayout>::Kernel Cplx2<EightLayout>::passf2;
-template Cplx3<EightLayout>::Kernel Cplx3<EightLayout>::passf3<0>;
-template Cplx3<EightLayout>::Kernel Cplx3<EightLayout>::passf3<PF_ALL>;
-template Cplx4<EightLayout>::Kernel Cplx4<EightLayout>::passf4<0>;
-template Cplx4<EightLayout>::Kernel Cplx4<EightLayout>::passf4<PF_ALL>;
-template Cplx5<EightLayout>::Kernel Cplx5<EightLayout>::passf5;
-template Cplx8<EightLayout>::Kernel Cplx8<EightLayout>::passf8<0>;
-template Cplx8<EightLayout>::Kernel Cplx8<EightLayout>::passf8<PF_ALL>;
-template Cplx6<EightLayout>::Kernel Cplx6<EightLayout>::passf6<0>;
-template Cplx6<EightLayout>::Kernel Cplx6<EightLayout>::passf6<PF_ALL>;
-template Cplx8<EightLayout>::KernelIl Cplx8<EightLayout>::passb8_il;
-template Cplx6<EightLayout>::KernelIl Cplx6<EightLayout>::passb6_il;
-template Cplx4<EightLayout>::KernelIl Cplx4<EightLayout>::passb4_il;
+template Cplx2<EightLayout>::Kernel    Cplx2<EightLayout>::passf2;
+template Cplx3<EightLayout>::Kernel    Cplx3<EightLayout>::passf3<0>;
+template Cplx3<EightLayout>::Kernel    Cplx3<EightLayout>::passf3<PF_ALL>;
+template Cplx4<EightLayout>::Kernel    Cplx4<EightLayout>::passf4<0>;
+template Cplx4<EightLayout>::Kernel    Cplx4<EightLayout>::passf4<PF_ALL>;
+template Cplx5<EightLayout>::Kernel    Cplx5<EightLayout>::passf5;
+template Cplx8<EightLayout>::Kernel    Cplx8<EightLayout>::passf8<0>;
+template Cplx8<EightLayout>::Kernel    Cplx8<EightLayout>::passf8<PF_ALL>;
+template Cplx6<EightLayout>::Kernel    Cplx6<EightLayout>::passf6<0>;
+template Cplx6<EightLayout>::Kernel    Cplx6<EightLayout>::passf6<PF_ALL>;
+template Cplx8<EightLayout>::KernelIl  Cplx8<EightLayout>::passb8_il;
+template Cplx6<EightLayout>::KernelIl  Cplx6<EightLayout>::passb6_il;
+template Cplx4<EightLayout>::KernelIl  Cplx4<EightLayout>::passb4_il;
 template SplitTop<EightLayout>::Kernel SplitTop<EightLayout>::split_top<3, SPLIT_TOP_IL>;
 template SplitTop<EightLayout>::Kernel SplitTop<EightLayout>::split_top<4, SPLIT_TOP_IL>;
 template SplitTop<EightLayout>::Kernel SplitTop<EightLayout>::split_top<5, SPLIT_TOP_IL>;

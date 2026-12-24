@@ -17,20 +17,21 @@
    possible, and writes the list ifac. The factors are in the order of ntryh,
    but a 2 goes to the start of the list. Returns false if n has other factors
    too: the list then holds only those found. */
-static bool decompose(int n, int *ifac, const int *ntryh) {
+static bool decompose(int n, int* ifac, const int* ntryh)
+{
   int nl = n, nf = 0, i, j = 0;
-  for (j=0; ntryh[j]; ++j) {
+  for (j = 0; ntryh[j]; ++j) {
     int ntry = ntryh[j];
     while (nl != 1) {
       int nq = nl / ntry;
       int nr = nl - ntry * nq;
       if (nr == 0) {
         assert(2 + nf < IFAC_MAX_SIZE);
-        ifac[2+nf++] = ntry;
-        nl = nq;
+        ifac[2 + nf++] = ntry;
+        nl             = nq;
         if (ntry == 2 && nf != 1) {
           for (i = 2; i <= nf; ++i) {
-            int ib = nf - i + 2;
+            int ib       = nf - i + 2;
             ifac[ib + 1] = ifac[ib];
           }
           ifac[2] = 2;
@@ -58,25 +59,42 @@ static bool decompose(int n, int *ifac, const int *ntryh) {
   0 <= m, 0 < n, and 4*m must not overflow (n <= max_length).
 */
 template <class L>
-void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
-  int q, r, swap = 0;
+void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar* c, Scalar* s)
+{
+  int    q, r, swap = 0;
   double x, cx, sx, t;
   m %= n;
-  q = (4*m) / n;               /* the angle is (q + r/n)*pi/2, 0 <= r < n */
-  r = 4*m - q*n;
-  if (2*r > n) {               /* pi/2*r/n = pi/2 - pi/2*(n - r)/n */
-    r = n - r;
+  q  = (4 * m) / n; /* the angle is (q + r/n)*pi/2, 0 <= r < n */
+  r  = 4 * m - q * n;
+  if (2 * r > n) { /* pi/2*r/n = pi/2 - pi/2*(n - r)/n */
+    r    = n - r;
     swap = 1;
   }
-  x = (0.5*M_PI*r) / n;        /* 0 <= x <= pi/4 */
+  x  = (0.5 * M_PI * r) / n; /* 0 <= x <= pi/4 */
   cx = cos(x);
   sx = sin(x);
-  if (swap) { t = cx; cx = sx; sx = t; }
+  if (swap) {
+    t  = cx;
+    cx = sx;
+    sx = t;
+  }
   switch (q) {
-    case 0:  *c = (Scalar)cx;  *s = (Scalar)sx;  break;
-    case 1:  *c = (Scalar)-sx; *s = (Scalar)cx;  break;
-    case 2:  *c = (Scalar)-cx; *s = (Scalar)-sx; break;
-    default: *c = (Scalar)sx;  *s = (Scalar)-cx; break;
+  case 0:
+    *c = (Scalar) cx;
+    *s = (Scalar) sx;
+    break;
+  case 1:
+    *c = (Scalar) -sx;
+    *s = (Scalar) cx;
+    break;
+  case 2:
+    *c = (Scalar) -cx;
+    *s = (Scalar) -sx;
+    break;
+  default:
+    *c = (Scalar) sx;
+    *s = (Scalar) -cx;
+    break;
   }
 }
 
@@ -88,13 +106,15 @@ void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar *c, Scalar *s) {
    cosines of m = 1, one k per lane, then the sines of m = 1, the cosines of
    m = 2 and so on. Ncvec is a multiple of lanes. One lane needs none. */
 template <class L>
-void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar *e) {
+void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar* e)
+{
   for (int k = 0; k < Ncvec; ++k) {
-    int i = k/lanes;
-    int j = k%lanes;
-    for (int m = 0; m < lanes-1; ++m) {
-      Scalar *c = &e[(2*(i*(lanes-1) + m) + 0) * lanes + j], *sn = &e[(2*(i*(lanes-1) + m) + 1) * lanes + j];
-      cos_sin_2pi_ps((m+1)*k, N, c, sn);
+    int i = k / lanes;
+    int j = k % lanes;
+    for (int m = 0; m < lanes - 1; ++m) {
+      Scalar *c  = &e[(2 * (i * (lanes - 1) + m) + 0) * lanes + j],
+             *sn = &e[(2 * (i * (lanes - 1) + m) + 1) * lanes + j];
+      cos_sin_2pi_ps((m + 1) * k, N, c, sn);
       *sn = -*sn;
     }
   }
@@ -106,9 +126,10 @@ void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar *e) {
    takes a radix-6 instead of a radix-8 pass where it can (pffft_tuning_t).
    Returns false if n has a prime factor other than 2, 3 and 5. */
 template <class L>
-bool Fft<L>::factorize_real(int n, int *ifac, size_t radix6_max) {
-  static const int ntryh[] = { 4,2,3,5,0 };
-  int k1;
+bool Fft<L>::factorize_real(int n, int* ifac, size_t radix6_max)
+{
+  static const int ntryh[] = {4, 2, 3, 5, 0};
+  int              k1;
 
   if (!decompose(n, ifac, ntryh)) return false;
   int nf = ifac[1];
@@ -130,14 +151,18 @@ bool Fft<L>::factorize_real(int n, int *ifac, size_t radix6_max) {
      cache slower (N = 24576, f32 and f64: 1-5%). */
   if (nf >= 2 && ifac[2] == 2 && ifac[3] == 4) {
     int i3 = 0;
-    if ((size_t)n * sizeof(Vec) <= radix6_max)
-      for (k1 = 4; k1 <= nf+1; ++k1) if (ifac[k1] == 3) { i3 = k1; break; }
+    if ((size_t) n * sizeof(Vec) <= radix6_max)
+      for (k1 = 4; k1 <= nf + 1; ++k1)
+        if (ifac[k1] == 3) {
+          i3 = k1;
+          break;
+        }
     if (i3) {
-      for (k1 = 2; k1 < i3-1; ++k1) ifac[k1] = ifac[k1+1];
-      for (k1 = i3-1; k1 < nf; ++k1) ifac[k1] = ifac[k1+2];
+      for (k1 = 2; k1 < i3 - 1; ++k1) ifac[k1] = ifac[k1 + 1];
+      for (k1 = i3 - 1; k1 < nf; ++k1) ifac[k1] = ifac[k1 + 2];
       ifac[nf] = 6;
     } else {
-      for (k1 = 2; k1 < nf; ++k1) ifac[k1] = ifac[k1+2];
+      for (k1 = 2; k1 < nf; ++k1) ifac[k1] = ifac[k1 + 2];
       ifac[nf] = 8;
     }
     ifac[1] = --nf;
@@ -149,9 +174,10 @@ bool Fft<L>::factorize_real(int n, int *ifac, size_t radix6_max) {
    8 or a 6 is always the last factor, and there is at most one of them.
    Returns false if n has a prime factor other than 2, 3 and 5. */
 template <class L>
-bool Fft<L>::factorize_complex(int n, int *ifac) {
-  static const int ntryh[] = { 5,3,4,2,0 };
-  int k1;
+bool Fft<L>::factorize_complex(int n, int* ifac)
+{
+  static const int ntryh[] = {5, 3, 4, 2, 0};
+  int              k1;
 
   if (!decompose(n, ifac, ntryh)) return false;
   int nf = ifac[1];
@@ -190,33 +216,33 @@ bool Fft<L>::factorize_complex(int n, int *ifac) {
        end. The radix-3 pass with twiddles that goes away made those lengths
        up to 6% less accurate than four lanes (f64 complex 1920). Four lanes
        keep their factors, and their bits. */
-    if (nf >= 2 && ifac[2] != 2 && ifac[nf+1] == 4) {
+    if (nf >= 2 && ifac[2] != 2 && ifac[nf + 1] == 4) {
       int k3 = 0;
-      for (k1 = 2; k1 <= nf+1; ++k1)
+      for (k1 = 2; k1 <= nf + 1; ++k1)
         if (ifac[k1] == 3) k3 = k1;
       if (k3) {
         assert(nf + 3 <= IFAC_MAX_SIZE);
-        for (k1 = nf+1; k1 >= 2; --k1) ifac[k1+1] = ifac[k1];
-        ifac[2] = 2;
-        ifac[nf+2] = 2;
-        ifac[1] = ++nf;
+        for (k1 = nf + 1; k1 >= 2; --k1) ifac[k1 + 1] = ifac[k1];
+        ifac[2]      = 2;
+        ifac[nf + 2] = 2;
+        ifac[1]      = ++nf;
       }
     }
   }
   if (nf >= 2 && ifac[2] == 2) {
     int k3 = 0;
-    for (k1 = 3; k1 <= nf+1; ++k1)
+    for (k1 = 3; k1 <= nf + 1; ++k1)
       if (ifac[k1] == 3) k3 = k1;
     if (k3) {
       int m = 2;
-      for (k1 = 3; k1 <= nf+1; ++k1)
+      for (k1 = 3; k1 <= nf + 1; ++k1)
         if (k1 != k3) ifac[m++] = ifac[k1];
-      ifac[m] = 6;  /* m == nf */
+      ifac[m] = 6; /* m == nf */
       ifac[1] = --nf;
-    } else if (ifac[nf+1] == 4) {
-      for (k1 = 2; k1 <= nf; ++k1) ifac[k1] = ifac[k1+1];
+    } else if (ifac[nf + 1] == 4) {
+      for (k1 = 2; k1 <= nf; ++k1) ifac[k1] = ifac[k1 + 1];
       ifac[nf] = 8;
-      ifac[1] = --nf;
+      ifac[1]  = --nf;
     }
   }
   return true;
@@ -231,12 +257,14 @@ bool Fft<L>::factorize_complex(int n, int *ifac) {
    last pass has ido == 1 and so no twiddles. wa has room for n-1 scalars, the
    sum of (ip-1)*ido over the passes. */
 template <class L>
-void Fft<L>::pass_twiddles_real(int n, const int *ifac, Scalar *wa) {
+void Fft<L>::pass_twiddles_real(int n, const int* ifac, Scalar* wa)
+{
   int l1 = 1;
   for (int k = 0; k < ifac[1]; ++k) {
-    int ip = ifac[2+k], ido = n / (l1*ip);
+    int ip = ifac[2 + k], ido = n / (l1 * ip);
     for (int j = 1; j < ip; ++j) {
-      for (int i = 1; 2*i < ido; ++i) cos_sin_2pi_ps(i*j*l1, n, &wa[2*i-2], &wa[2*i-1]);
+      for (int i = 1; 2 * i < ido; ++i)
+        cos_sin_2pi_ps(i * j * l1, n, &wa[2 * i - 2], &wa[2 * i - 1]);
       wa += ido;
     }
     l1 *= ip;
@@ -251,13 +279,14 @@ void Fft<L>::pass_twiddles_real(int n, const int *ifac, Scalar *wa) {
    wa has room for 2*(n-1) scalars, twice the sum of (ip-1)*ido over the
    passes. */
 template <class L>
-void Fft<L>::pass_twiddles_complex(int n, const int *ifac, Scalar *wa) {
+void Fft<L>::pass_twiddles_complex(int n, const int* ifac, Scalar* wa)
+{
   int l1 = 1;
   for (int k = 0; k < ifac[1]; ++k) {
-    int ip = ifac[2+k], ido = n / (l1*ip);
+    int ip = ifac[2 + k], ido = n / (l1 * ip);
     for (int j = 1; j < ip; ++j) {
-      for (int i = 0; i < ido; ++i) cos_sin_2pi_ps(i*j*l1, n, &wa[2*i], &wa[2*i+1]);
-      wa += 2*ido;
+      for (int i = 0; i < ido; ++i) cos_sin_2pi_ps(i * j * l1, n, &wa[2 * i], &wa[2 * i + 1]);
+      wa += 2 * ido;
     }
     l1 *= ip;
   }

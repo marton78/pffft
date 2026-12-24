@@ -48,8 +48,8 @@ constexpr bool prefetch_code = true;
 #endif
 /* Whether the compiler targets AMD Zen. The passes then do not prefetch their
    output. Extend the list when compilers add later Zen targets. */
-#if defined(__znver1__) || defined(__znver2__) || defined(__znver3__) || \
-    defined(__znver4__) || defined(__znver5__) || defined(__znver6__)
+#if defined(__znver1__) || defined(__znver2__) || defined(__znver3__) || defined(__znver4__) || \
+    defined(__znver5__) || defined(__znver6__)
 constexpr bool zen_target = true;
 #else
 constexpr bool zen_target = false;
@@ -68,8 +68,12 @@ constexpr int PF_PREFETCH_DIST = 128;
    An address computed with integers would be allowed everywhere. But clang
    does not fold the offset into the instruction then, which cost an
    instruction per prefetch and up to 5% on a Core i7-8700B. */
-#define PF_PREFETCH(pf, p, dir) do { if constexpr (L::prefetch) { if ((pf) & PF_ALL) \
-   Ops::prefetch((const char *)(p) + (dir) * PF_PREFETCH_DIST); } else (void)(pf); } while (0)
+#define PF_PREFETCH(pf, p, dir)                                                       \
+  do {                                                                                \
+    if constexpr (L::prefetch) {                                                      \
+      if ((pf) & PF_ALL) Ops::prefetch((const char*) (p) + (dir) * PF_PREFETCH_DIST); \
+    } else (void) (pf);                                                               \
+  } while (0)
 /* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
    arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
    (bytes per array; every pass writes a whole array): PF_ALL in every pass
@@ -94,18 +98,20 @@ constexpr int PF_RI8   = 64;
    L::wide, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
    wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
 template <bool Wide>
-struct PassThresholds {
+struct PassThresholds
+{
   size_t pf_min, ln_min;
-  int compose; /* the split transform moves its data in one sweep over all
-                  levels (split_level_sweeps_min_*; setup_long_path) */
+  int    compose; /* the split transform moves its data in one sweep over all
+                     levels (split_level_sweeps_min_*; setup_long_path) */
 };
 /* written out, not derived from the other: the setup stays a type of
    standard layout */
 template <>
-struct PassThresholds<true> {
+struct PassThresholds<true>
+{
   size_t pf_min, ln_min;
   size_t rows_min, rows_max;
   size_t ri_min, ri4_max, ri6_max, ri8_max;
-  int compose;
+  int    compose;
 };
 } /* namespace */
