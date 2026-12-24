@@ -557,11 +557,6 @@ typedef struct split_pos {
 
 /* the start of a setup (Fft<L>::Setup) */
 #include "pffft_setup_head.h"
-#if defined(PF_OPS_EIGHT)
-#  define PF_SETUP_HEAD pffft_setup_head
-#elif defined(PFFFT_DISPATCH)
-#  define PF_SETUP_HEAD pffft_variant_head
-#endif
 /*
   The drivers of the transforms, as templates of the layout L
   (pffft_layout.hpp): its setups, and all functions that depend on the
@@ -628,12 +623,7 @@ struct Fft {
      (pffft_setup_head.h) comes first, before the fields whose types depend on
      the layout. */
   struct Setup {
-#ifdef PF_SETUP_HEAD
-    PF_SETUP_HEAD head;
-#endif
-#ifndef PF_OPS_EIGHT
-    int     N;      /* in the head if it has lanes (PF_SETUP_N) */
-#endif
+    pffft_setup_head head;
     /* The array of a transform has S scalars: S = N for a real transform, S = 2*N for a complex one. */
     int     Ncvec;  /* the number of complex vectors in the array, S/(2*lanes) */
     int ifac[IFAC_MAX_SIZE]; /* N/lanes, the number of its factors, and the factors (2, 3, 4, 5, 6 or 8) */
@@ -682,9 +672,7 @@ struct Fft {
   static_assert(std::is_trivially_copyable<Setup>::value, "Setup: trivially copyable");
   static_assert(std::is_trivially_destructible<Setup>::value, "Setup: freed without a destructor");
   static_assert(alignof(Setup) <= alignof(std::max_align_t), "Setup: aligned by malloc()");
-#ifdef PF_SETUP_HEAD
   static_assert(offsetof(Setup, head) == 0, "Setup: the head first");
-#endif
 
   /* the flags of the passes over arrays of `bytes` */
   static int pf_flags(size_t bytes, Thresholds t) {
@@ -849,12 +837,6 @@ using SimdFft  = Fft<SimdLayout>;
 using EightFft = Fft<EightLayout>;
 } /* namespace */
 
-#ifdef PF_OPS_EIGHT
-#  define PF_SETUP_N(s) ((s)->head.N)
-#else
-#  define PF_SETUP_N(s) ((s)->N)
-#endif
-
 /* Only this copy calls it, but it stays external: benchmarks/layout.py
    finds the copies by it. Without extern "C", a function with a parameter
    of a type of this copy (SimdFft::Setup, and Vec where it is a struct)
@@ -866,10 +848,9 @@ extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup *setup, const Scala
 #define PF_SETUP_OF(h) ((SimdFft::Setup *)(h))
 #define PF_CSETUP_OF(h) ((const SimdFft::Setup *)(h))
 
-/* Whether s is a setup of EightFft. Only a copy with eight lanes makes such
-   setups, and only its setups have the number of lanes in their head
-   (pffft_setup_head.h). Elsewhere the answer is a constant, and the compiler
-   leaves out the calls of EightApi below. */
+/* Whether s is a setup of EightFft: its head says so (pffft_setup_head.h). Only
+   a copy with eight lanes makes such setups. Elsewhere the answer is a
+   constant, and the compiler leaves out the calls of EightApi below. */
 static ALWAYS_INLINE(bool) eight_lanes(const SETUP_STRUCT *s) {
   return SimdBackend::has_eight && ((const pffft_setup_head *)s)->lanes != SimdFft::lanes;
 }
@@ -2209,11 +2190,9 @@ typename Fft<L>::Setup *Fft<L>::new_setup(int N, pffft_transform_t transform, co
     free(s);
     return 0;
   }
-#ifdef PF_OPS_EIGHT
   s->head.lanes = lanes;
-#endif
   /* assert((N % 32) == 0); */
-  PF_SETUP_N(s) = N;
+  s->head.N = N;
   s->transform = transform;
   /* nb of complex simd vectors */
   s->Ncvec = (transform == PFFFT_REAL ? N/2 : N)/lanes;
@@ -2339,7 +2318,7 @@ void Fft<L>::unreversed_copy(int N, const Vec *in, Vec *out, int out_stride) {
 template <class L>
 void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_direction_t direction) {
   if constexpr (lanes == 1) {
-    int k, N = PF_SETUP_N(setup);
+    int k, N = setup->head.N;
     if (setup->transform == PFFFT_COMPLEX) {
       for (k=0; k < 2*N; ++k) out[k] = in[k];
       return;
@@ -2357,7 +2336,7 @@ void Fft<L>::zreorder(const Setup *setup, const Scalar *in, Scalar *out, pffft_d
     }
   } else {
     int k, Ncvec = setup->Ncvec;
-    [[maybe_unused]] const int N = PF_SETUP_N(setup);
+    [[maybe_unused]] const int N = setup->head.N;
     const Vec *vin = (const Vec*)in;
     Vec *vout = (Vec*)out;
     assert(in != out && VALIGNED(in) && VALIGNED(out));
@@ -3692,7 +3671,7 @@ template <class L>
 int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar scaling) {
   if constexpr (lanes == 1) {
     int k, N2 = s->Ncvec * 2;
-    Scalar nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
+    Scalar nscaling = scaling / (Scalar)s->head.N;  /* unit-gain normalization */
     if (s->transform != PFFFT_REAL) return -1;
     out[0] = in[0] * nscaling;
     out[N2-1] = in[N2-1] * nscaling;
@@ -3709,7 +3688,7 @@ int Fft<L>::zconvert_zp(const Setup *s, const Scalar *in, Scalar *out, Scalar sc
     Scalar nscaling;
     Reg vs;
     nv = s->Ncvec * 2;
-    nscaling = scaling / (Scalar)PF_SETUP_N(s);  /* unit-gain normalization */
+    nscaling = scaling / (Scalar)s->head.N;  /* unit-gain normalization */
     vs = LD_PS1(nscaling);
     if (s->transform != PFFFT_REAL) return -1;
     assert(VALIGNED(in) && VALIGNED(out));
