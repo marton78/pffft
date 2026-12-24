@@ -86,6 +86,8 @@ that diff reports each as it must:
   constant       a changed value in a table of constants: same code, other data
   table          a pointer in a constant table that points to another
                  constant (the same bytes, another addend): same code, other data
+  relative-table two constants trade places behind LLVM's relative lookup
+                 table: same code, other data
   alignment      the alignment attribute of a table dropped: same code,
                  other data (the section's alignment)
   vector-align   a vector type aligned to 16 bytes against its natural 32
@@ -396,16 +398,20 @@ class Resolver:
     def _reltable(self, obj: dict, depth: int, seen: dict) -> str:
         """What the entries of LLVM's relative lookup table point to: 32-bit
         offsets from the table's start, resolved by the assembler where the
-        targets are in the same section (no relocation tells them)."""
-        if not obj["name"].startswith("reltable.") or depth > 4:
+        targets are in the same section (no relocation tells them). The table
+        is reltable.FUNCTION, or since LLVM 21 the name of the table of
+        pointers that it replaces with .rel after it."""
+        if not (obj["name"].startswith("reltable.") or obj["name"].endswith(".rel")) or depth > 8:
             return ""
         b = self.elf.section_bytes(obj["shndx"])
-        relocated = {off for off, *_ in self.elf.relocs.get(obj["shndx"], [])}
+        relocated = {off for off, *_ in self._relocs(obj["shndx"], obj["value"], obj["value"] + obj["size"])}
         out = []
         for o in range(obj["value"], obj["value"] + obj["size"] - 3, 4):
             if o in relocated:
                 continue  # its relocation says where it points
             t = obj["value"] + struct.unpack_from(self.elf.end + "i", b, o)[0]
+            if not 0 <= t < len(b):
+                raise Error(f"{obj['name']}: an entry points out of its section ({t})")
             size, _ = self._size(obj["shndx"], t)
             out.append(self.data(obj["shndx"], t, size, depth + 1, seen))
         return "{" + ",".join(out) + "}"
@@ -1334,6 +1340,11 @@ def _print_diff(ca, cb, out):
 
 # ---- self-test ----
 
+RELATIVE_TABLE = ("__asm__(\".pushsection .rodata\\n.p2align 3\\n\"\n"
+                  "        \".type t.rel, %%object\\nt.rel: .long .Lv1-t.rel, .Lv2-t.rel\\n.size t.rel, 8\\n\"\n"
+                  "        \".Lv1: .long 0, 0x%s00000\\n.Lv2: .long 0, 0x%s00000\\n.popsection\");\n"
+                  "extern const int t[] __asm__(\"t.rel\") __attribute__((visibility(\"hidden\")));\n"
+                  "double g(int i) { return *(const double *)((const char *)t + t[i & 1]); }\n")
 JUMP_TABLE = ("extern int e(int);\nint f(int i, int x) {\n"
               "  static const void *const t[] = {&&a, &&b, &&c, &&d, &&e, &&f, %s};\n  goto *t[i & 7];\n"
               "a: return e(x + 1) * 3;\nb: return e(x + 5) - 1;\nc: return e(x ^ 9) + 7;\nd: return e(x * 3) ^ 1;\n"
@@ -1355,6 +1366,10 @@ FIXTURES = {
               "static const double one = 1.0, two = 2.0;\n"
               "static const double *const tab[] = {&two, &one};\n"
               "double g(int i) { return *tab[i & 1]; }\n", "g: same code, other data"),
+    # the same as Clang 21 writes it for AArch64, by an assembler statement: a
+    # table t.rel of the distances from its start; the constants that it points
+    # to trade places, its bytes stay
+    "relative-table": (RELATIVE_TABLE % ("3ff", "400"), RELATIVE_TABLE % ("400", "3ff"), "g: same code, other data"),
     # an alignment attribute lost: the same loads, the table aligned to less
     "alignment": ("static const float t[8] __attribute__((aligned(64))) = {1, 2, 3, 4, 5, 6, 7, 8};\n"
                   "float h(int i) { return t[i & 7]; }\n",
@@ -1549,7 +1564,8 @@ def selftest(cc: str, objdump_args=()) -> int:
             cases["other-array"] = OTHER_ARRAY + ("c", "c", [])
         if code_only:
             print(f"{fmt}: code only; the fixtures constant, table and alignment do not apply")
-            for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table"):
+            for k in ("constant", "table", "alignment", "callee", "aliased", "function-table", "jump-table",
+                      "relative-table"):
                 del cases[k]
             cases["immediate"] = ("float f(float x) { return x * 0.5f + 0.25f; }\n",
                                   "float f(float x) { return x * 0.5f + 0.75f; }\n", "f: code differs",
