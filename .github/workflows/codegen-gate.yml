@@ -95,6 +95,7 @@ jobs:
         path: |
           gate/report.md
           gate/*/*/*.log
+          gate/*/*/result.json
           gate/*/*/accuracy.csv
 
   wasm:

@@ -270,9 +270,14 @@ checked by comparing the code itself, function by function, and the bits
 of the results. `.github/workflows/codegen-gate.yml` runs on every pull
 request, whatever its base branch, and builds three revisions: a pinned
 reference (`.github/codegen-reference`: the kernels as C++17, after the C
-tree before the port of the internals to C++), the merge base and the head. Each revision is checked
-out into the same directory and built for each target in the same build
-directory, so that no path differs.
+tree before the port of the internals to C++), the merge base and the head.
+Each revision is checked out into the same directory and built for each target
+in the same build directory, so that no path differs. The script makes both
+directories itself, in the ones that `--src` and `--work` name, and deletes
+them at the end. The results (`gate` below) can lie inside the repository:
+they do not count as part of the working tree. The script deletes results
+only in a directory that has its own file `.codegen-gate`, and no files but
+results.
 
 ```sh
 python3 benchmarks/codegen.py diff A.a B.a          # two builds of a library, function by function
@@ -331,9 +336,12 @@ tell it). Other code is for review: the job fails on it only
 with `--strict`. It fails on other data (a constant, a pointer in a table,
 an alignment), on a global function or data object or an object on one
 side only (a local one, which comes and goes with the code, and other
-data only near a function's own are for review), if a target named in
+data only near a function's own are for review), on a name with another binding
+or visibility, if a target named in
 `--targets` cannot be built here, if a revision does not build or its
-`test_accuracy` fails (its code is still compared), if nothing was
+`test_accuracy` fails (its code is still compared), if a revision or a target
+that was asked for has no results, if the results of `test_accuracy` are
+missing on one side or not complete, if nothing was
 compared, if the contraction changed (whether the compiler fuses a multiply
 and an add within one expression and across statements, probed with the
 flags of each copy: a silent change of the floating-point policy), or if

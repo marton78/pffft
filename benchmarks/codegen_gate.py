@@ -9,15 +9,19 @@ contraction, and the bits of their results.
     python3 benchmarks/codegen_gate.py report OUT --pairs ref:head,base:head [--targets T,...]
                                               [--renames FILE]
     python3 benchmarks/codegen_gate.py hashes A.csv B.csv
-    python3 benchmarks/codegen_gate.py selftest
+    python3 benchmarks/codegen_gate.py selftest [--cc CC]
 
 build checks out each revision (a commit, or . for the working tree with its
 changes) into the same directory (--src/source) and builds it for each
 target in the same build directory (--work/build), so that no path differs
 between two revisions. It creates both directories, fails if one exists, and
-deletes them at the end; it deletes nothing else outside OUT. It keeps in OUT/NAME/TARGET the static libraries, the
-compilation database, the configure log and the build time. Revisions that
-are the same commit are built once. With --accuracy it also builds
+deletes them at the end; it deletes nothing else outside OUT. In OUT, it
+deletes only a directory NAME that it made (a file .codegen-gate says so) and
+that has nothing but results. It keeps in OUT/NAME/TARGET the static libraries, the compilation database, the logs, the
+build time and result.json, which says what was asked for and how it ended. A
+target that is built again starts from nothing, and another commit under the
+same NAME deletes the results of the one before. Revisions that are the same
+commit are built once. With --accuracy it also builds
 test_accuracy and runs it, natively or under qemu-user, for the targets
 that have a command for it (not Clang's cross targets, which would need a
 linker for them, nor bare metal), into OUT/NAME/TARGET/accuracy.csv; its
@@ -62,13 +66,18 @@ and, for each ELF target, of its libraries:
 It writes OUT/report.md (also to $GITHUB_STEP_SUMMARY in a workflow) and
 exits 1 if the data, the policy or the bits changed, a global function,
 data object or export was removed (or, but an export, added), a build,
-test_accuracy or a comparison failed, or nothing was compared; other code and the other findings for review are reported, and
-fail only with --strict.
+test_accuracy or a comparison failed, or nothing was compared; other code
+and the other findings for review are reported, and fail only with --strict.
+Every pair must be there, for every target that --targets names (all: that a
+build was asked for): a revision or a target that was not built, a build that
+did not end, and results of test_accuracy on one side only fail. Only a target
+that build skipped on both sides passes, and only with --targets all.
 
 build exits 1 if a target that --targets names cannot be built here (its
 compiler missing), a build failed, or test_accuracy failed (the libraries
 are kept and report compares them); with --targets all, a target whose
-compiler is missing is skipped.
+compiler is missing is skipped. With --accuracy, a target that --targets
+names and whose qemu-user is missing counts as failed too.
 
 hashes compares two CSVs of test_accuracy: the same cases (engine,
 precision, transform, length), each with the same SIMD variant, the same
@@ -76,7 +85,7 @@ checks and the same three hashes of its results. A CSV must be complete: a
 broken row, a missing column, or a file without test_accuracy's last line
 ("all checks passed" or "FAILED") fails.
 
-selftest checks the gate itself on small examples.
+selftest checks the gate itself on small examples, compiled with --cc.
 
 The targets (targets lists them): level 1 on Clang (identical code),
 level 2 on GCC (the same loops and stack accesses); each with the cmake
@@ -85,6 +94,7 @@ options of its toolchain.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -215,17 +225,22 @@ def commit_of(rev: str, repo: Path) -> str:
     return sha
 
 
-def checkout(sha: str, src: Path, repo: Path) -> str:
+def checkout(sha: str, src: Path, repo: Path, own: set) -> str:
     """Put a commit ('': the working tree) into the new directory src; its
-    id, or worktree- and a hash of the files."""
+    id, or worktree- and a hash of the files. The untracked files in the
+    directories own, those of this script, are not part of the tree: a build
+    into the repository would else change what the next one builds."""
     src.mkdir()
     if not sha:
         import hashlib
-        files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=repo,
-                               stdout=subprocess.PIPE, check=True).stdout.decode().split("\0")
+
+        def listed(*which) -> set:
+            return set(subprocess.run(["git", "ls-files", *which, "-z"], cwd=repo, stdout=subprocess.PIPE,
+                                      check=True).stdout.decode().split("\0"))
+        files = listed("-c") | {f for f in listed("-o", "--exclude-standard") if not own & set((repo / f).parents)}
         digest = hashlib.sha1()
-        for f in sorted(set(files)):
-            if f and (repo / f).is_file() and src not in (repo / f).parents:
+        for f in sorted(files):
+            if f and (repo / f).is_file():
                 (src / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(repo / f, src / f)
                 digest.update(f.encode() + b"\0" + hashlib.sha1((src / f).read_bytes()).digest())
@@ -242,8 +257,6 @@ def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy:
     bdir = work / name
     if bdir.exists():  # the revision before
         shutil.rmtree(bdir)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "accuracy_failed").unlink(missing_ok=True)
     emu = runner(t) if accuracy else None
     tests = emu is not None
     opts = [o.replace("{src}", str(src)) for o in t["cmake"]]
@@ -284,10 +297,39 @@ def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy:
         if exe is None:
             return "no test_accuracy"
         why = run_accuracy([*emu, str(exe)], out)
-        if why:
-            # the libraries are there: report still compares their code
-            (out / "accuracy_failed").write_text(why + "\n")
+        # if it failed, the libraries are there: report still compares their code
+        write_result(out, accuracy=why or "run")
     return ""
+
+
+def without_accuracy(accuracy: str, explicit: bool) -> bool:
+    """Whether a target may lack results of test_accuracy for the reason that
+    its result.json gives (no_accuracy). A missing qemu-user is no good
+    reason for a target that --targets names."""
+    return accuracy in NO_ACCURACY or accuracy.startswith("no qemu-") and not explicit
+
+
+NO_ACCURACY = ("not asked for", "not run for this target")
+
+
+def write_result(out: Path, **facts) -> None:
+    """Add to OUT/NAME/TARGET/result.json: state (started, built, skipped,
+    failed), why (not built), accuracy (run, or why there are no results)."""
+    (out / "result.json").write_text(json.dumps({**(read_result(out) or {}), **facts}) + "\n")
+
+
+def read_result(out: Path) -> dict | None:
+    f = out / "result.json"
+    return json.loads(f.read_text()) if f.exists() else None
+
+
+def no_accuracy(t: dict, asked: bool) -> str:
+    """Why test_accuracy is not run for a target ('': it is)."""
+    if not asked:
+        return NO_ACCURACY[0]
+    if runner(t) is not None:
+        return ""
+    return f"no {t['qemu'].split()[0]}" if t.get("qemu") else NO_ACCURACY[1]
 
 
 def run_accuracy(cmd: list, out: Path) -> str:
@@ -317,10 +359,26 @@ def revisions_arg(revs: list) -> dict:
         name, sep, rev = r.partition("=")
         if not sep or not rev or not LABEL.fullmatch(name):
             raise Error(f"--rev {r}: not NAME=REV with a name of letters, digits and _ . + -")
-        if name in out:
+        if name.lower() in map(str.lower, out):  # one directory on macOS and Windows
             raise Error(f"--rev {r}: a second revision {name}")
         out[name] = rev
     return out
+
+
+# the file that build puts into each OUT/NAME that it makes, and its text: it
+# deletes no other directory there
+MARKER = ".codegen-gate"
+MARKER_TEXT = "The results of a revision. codegen_gate.py build made this directory and may delete it.\n"
+
+
+def not_a_result(d: Path) -> str:
+    """Why a directory OUT/NAME may not be deleted: it was not made by build,
+    or it has files that build did not put there ('': it may)."""
+    mark = d / MARKER
+    if d.is_symlink() or not mark.is_file() or mark.read_text(encoding="utf-8", errors="replace") != MARKER_TEXT:
+        return f"no result of this script (no {MARKER} of its own)"
+    other = sorted(p.name for p in d.iterdir() if p.name not in (MARKER, "commit", *TARGETS))
+    return f"other files among the results: {', '.join(other)}" if other else ""
 
 
 def cmd_build(args) -> int:
@@ -334,18 +392,24 @@ def cmd_build(args) -> int:
     for a, b in ((src, work), (work, src), (src, out), (work, out)):
         if a == b or a in b.parents:
             raise Error(f"{b} is inside {a}, which is deleted at the end")
+    for what, d in (("the repository", repo), ("the directory of the sources", src), ("the build directory", work)):
+        if out == d or out in d.parents:
+            raise Error(f"{what} {d} is inside {out}: the results need a directory of their own")
     for d in (src, work):
         if d.exists():
             raise Error(f"{d} exists: of another build that runs, or of one that was killed (then delete it)")
     for rname in revs:
-        if (out / rname).exists() and not (out / rname / "commit").exists():
-            raise Error(f"{out / rname} exists, and is no result of this script")
-    work.mkdir(parents=True)
-    src.parent.mkdir(parents=True, exist_ok=True)
+        why = not_a_result(out / rname) if os.path.lexists(out / rname) else ""
+        if why:
+            raise Error(f"{out / rname} exists: {why}")
+    made = []
     try:
+        for d in (src, work):
+            d.mkdir(parents=True)  # fails if another build made it since
+            made.append(d)
         return build_revisions(revs, shas, names, src, work, out, repo, args)
     finally:
-        for d in (src, work):
+        for d in made:
             shutil.rmtree(d, ignore_errors=True)
 
 
@@ -355,17 +419,30 @@ def build_revisions(revs: dict, shas: dict, names: list, src: Path, work: Path, 
     built = {}  # commit -> the name its trees were built under
     for rname, rev in revs.items():
         sha, dst = shas[rname], out / rname
-        if sha and sha in built:
-            print(f"{rname}: {rev} is {built[sha]}'s commit: its trees are shared")
-            if dst.exists():
-                shutil.rmtree(dst)
-            shutil.copytree(out / built[sha], dst)
-            continue
-        if src.exists():  # the revision before
-            shutil.rmtree(src)
-        got = checkout(sha, src, repo)
-        dst.mkdir(parents=True, exist_ok=True)
+        if sha in built:
+            got = sha
+        else:
+            shutil.rmtree(src)  # the revision before
+            got = checkout(sha, src, repo, {src, work, out})
+        # what an earlier build left under this name: of another commit all
+        # of it, of this one the targets that are built now
+        if (dst / "commit").exists() and (dst / "commit").read_text().strip() != got:
+            shutil.rmtree(dst)
+        for name in names:
+            if (dst / name).exists():
+                shutil.rmtree(dst / name)
+        if not dst.exists():
+            dst.mkdir(parents=True)
+            (dst / MARKER).write_text(MARKER_TEXT, encoding="utf-8")
         (dst / "commit").write_text(got + "\n")
+        if sha in built:
+            print(f"{rname}: {rev} is {built[sha]}'s commit: its trees are shared")
+            for name in names:
+                shutil.copytree(out / built[sha] / name, dst / name)
+            continue
+        for name in names:
+            (dst / name).mkdir()
+            write_result(dst / name, state="started", accuracy=no_accuracy(TARGETS[name], args.accuracy) or "started")
         if sha:
             built[sha] = rname
         for name in names:
@@ -373,16 +450,16 @@ def build_revisions(revs: dict, shas: dict, names: list, src: Path, work: Path, 
             why = available(t)
             if why:
                 print(f"{rname} {name}: {'not built' if explicit else 'skipped'} ({why})")
+                write_result(dst / name, state="skipped", why=why)
                 failed |= explicit
                 continue
             res = build_target(name, t, src, work, dst / name, args.accuracy)
-            acc = dst / name / "accuracy_failed"
-            print(f"{rname} {name}: {res or 'built'}" + (f"; {acc.read_text().strip()}" if acc.exists() else ""),
-                  flush=True)
-            if res:
-                (dst / name / "failed").write_text(res + "\n")
-            failed |= bool(res) or acc.exists()
-    return failed
+            write_result(dst / name, state="failed" if res else "built", why=res)
+            acc = read_result(dst / name)["accuracy"]
+            lost = not res and acc != "run" and not without_accuracy(acc, explicit)
+            print(f"{rname} {name}: {res or 'built'}" + (f"; test_accuracy: {acc}" if lost else ""), flush=True)
+            failed |= bool(res) or lost
+    return int(bool(failed))
 
 
 def targets_arg(text: str) -> list:
@@ -645,7 +722,13 @@ def compare_facts(fa: dict, fb: dict) -> tuple:
 def cmd_report(args) -> int:
     out = Path(args.out).resolve()
     pairs = [p.split(":") for p in args.pairs.split(",")]
+    for p in pairs:
+        if len(p) != 2 or not all(LABEL.fullmatch(r) for r in p):
+            raise Error(f"--pairs {args.pairs}: not A:B,...")
+    explicit = args.targets not in ("", "all")
     names = targets_arg(args.targets)
+    if not explicit:  # those that a build was asked for
+        names = [n for n in names if any(read_result(out / r / n) for p in pairs for r in p)]
     rename = read_renames(Path(args.renames))
     lines = ["# Codegen gate", ""]
     for rname in sorted({r for p in pairs for r in p}):
@@ -660,22 +743,30 @@ def cmd_report(args) -> int:
     seen, todo = {}, []
     for a, b in pairs:
         key = (commit[a], commit[b])
-        if key in seen:
+        if key in seen and all(read_result(out / r / n) for r in (a, b) for n in names):
             lines.insert(2 + len(commit), f"- {a}→{b} is {seen[key]}: the same commits")
         else:
-            seen[key] = f"{a}→{b}"
+            seen.setdefault(key, f"{a}→{b}")
             todo.append((a, b))
     pairs = todo
     for name in names:
         t = TARGETS[name]
         for a, b in pairs:
             da, db = out / a / name, out / b / name
-            if not da.exists() or not db.exists():
+            ra, rb = read_result(da), read_result(db)
+            if ra and rb and ra["state"] == rb["state"] == "skipped" and not explicit:
+                lines.append(f"| {name} | {t['level']} | {a}→{b} | skipped: {ra['why']} | | |")
                 continue
-            if (da / "failed").exists() or (db / "failed").exists():
-                why = ((da / "failed").read_text().strip() if (da / "failed").exists() else "") + " " + \
-                      ((db / "failed").read_text().strip() if (db / "failed").exists() else "")
-                lines.append(f"| {name} | {t['level']} | {a}→{b} | ❌ not built: {why.strip()} | | |")
+            why = []
+            for r, res in ((a, ra), (b, rb)):
+                if res is None:
+                    why.append(f"{r}: no result, build it first")
+                elif res["state"] == "started":
+                    why.append(f"{r}: its build did not end")
+                elif res["state"] != "built":
+                    why.append(f"{r}: {res['why']}")
+            if why:
+                lines.append(f"| {name} | {t['level']} | {a}→{b} | ❌ not built: {'; '.join(why)} | | |")
                 hard = 1
                 continue
             # code: every library both sides have
@@ -745,22 +836,21 @@ def cmd_report(args) -> int:
                     hard = 1
             # bits
             ba, bb = da / "accuracy.csv", db / "accuracy.csv"
-            accfail = [f"{r}: {(d / 'accuracy_failed').read_text().strip()}" for r, d in ((a, da), (b, db))
-                       if (d / "accuracy_failed").exists()]
-            if accfail:
-                bits = "❌ " + "; ".join(accfail)
+            if ra["accuracy"] == rb["accuracy"] and without_accuracy(ra["accuracy"], explicit):
+                bits = f"not run ({ra['accuracy']})"
+            elif not ra["accuracy"] == rb["accuracy"] == "run":
+                bits = "❌ " + "; ".join(f"{r}: {res['accuracy']}" for r, res in ((a, ra), (b, rb)))
                 hard = 1
-            elif ba.exists() and bb.exists():
+            else:
                 try:
                     d = compare_hashes(ba, bb)
-                except Error as e:
-                    d = [str(e)]
-                bits = f"✅ the same ({len(read_cases(ba))} cases)" if not d else f"❌ {len(d)} cases differ"
+                    bits = f"✅ the same ({len(read_cases(ba))} cases)" if not d else f"❌ {len(d)} cases differ"
+                except (Error, OSError) as e:
+                    d, bits = [], f"❌ {e}"
+                    hard = 1
                 if d:
                     hard = 1
                     details.append(f"### {name} {a}→{b} bits\n\n```\n" + "\n".join(d[:50]) + "\n```\n")
-            else:
-                bits = "not run"
             lines.append(f"| {name} | {t['level']} | {a}→{b} | {'<br>'.join(code_cells)} | {pol} | {bits} |")
             # exports, text size, build time, function order (ELF)
             cells = []
@@ -906,6 +996,17 @@ def tree(d: Path) -> dict:
     return {str(p.relative_to(d)): p.read_bytes() for p in d.rglob("*") if p.is_file()}
 
 
+@contextlib.contextmanager
+def stubs(**names):
+    """Functions of this script replaced for a test."""
+    real = {k: globals()[k] for k in names}
+    globals().update(names)
+    try:
+        yield
+    finally:
+        globals().update(real)
+
+
 def example_repo(d: Path, files: dict) -> Path:
     """A git repository with one commit of files (name -> text)."""
     d.mkdir()
@@ -928,12 +1029,21 @@ def selftest_directories(tmp: Path) -> bool:
         (precious / f).write_text("mine\n")
     (tmp / "gate" / "mine").mkdir(parents=True)
     (tmp / "gate" / "mine" / "a.txt").write_text("mine\n")
+    # a file commit does not make a directory a result, and a result with a
+    # file of somebody else is not deleted
+    (tmp / "gate" / "thesis").mkdir()
+    (tmp / "gate" / "thesis" / "commit").write_text("mine\n")
+    (tmp / "gate" / "notes").mkdir()
+    (tmp / "gate" / "notes" / MARKER).write_text(MARKER_TEXT)
+    (tmp / "gate" / "notes" / "a.txt").write_text("mine\n")
     before = tree(tmp)
+    one, two = list(TARGETS)[:2]
 
-    def build(revs, out="gate", src="precious", work="precious"):
+    def build(revs, out="gate", src="precious", work="precious", target=one):
         args = argparse.Namespace(out=str(tmp / out), repo=str(tmp / "repo"), src=str(tmp / src),
-                                  work=str(tmp / work), targets=next(iter(TARGETS)), rev=revs, accuracy=False)
-        return error_of(cmd_build, args)
+                                  work=str(tmp / work), targets=target, rev=revs, accuracy=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return error_of(cmd_build, args)
     ok = True
     for what, want, kw in (
             ("a revision that does not exist", "not a commit", dict(revs=["a=nonsense"])),
@@ -941,7 +1051,14 @@ def selftest_directories(tmp: Path) -> bool:
             ("an empty name", "not NAME=REV", dict(revs=["=HEAD"])),
             ("no name", "not NAME=REV", dict(revs=["HEAD"])),
             ("one name twice", "a second revision", dict(revs=["a=HEAD", "a=."])),
+            ("two names that differ in case alone", "a second revision", dict(revs=["a=HEAD", "A=."])),
             ("a name whose directory is not a result", "no result of this script", dict(revs=["mine=HEAD"])),
+            ("the same with a file commit", "no result of this script", dict(revs=["a=HEAD", "thesis=HEAD"])),
+            ("a result with other files", "a.txt", dict(revs=["notes=HEAD"])),
+            ("the sources among the results", "is inside", dict(revs=["source=HEAD"], src="gate")),
+            ("the build among the results", "is inside", dict(revs=["build=HEAD"], work="gate")),
+            ("the repository among the results", "is inside", dict(revs=["repo=HEAD"], out=".")),
+            ("the repository as the results", "is inside", dict(revs=["a=HEAD"], out="repo")),
             ("results inside the sources", "is inside", dict(revs=["a=HEAD"], out="precious/source/gate"))):
         ok &= check(want in build(**kw) and tree(tmp) == before, f"directories: {what}")
     (precious / "source").mkdir()
@@ -950,23 +1067,129 @@ def selftest_directories(tmp: Path) -> bool:
     ok &= check("exists" in build(["a=HEAD"]) and tree(tmp) == before, "directories: the source directory exists")
     shutil.rmtree(precious / "source")
     before = tree(tmp)
-    global available, build_target
-    real = available, build_target
-    available, build_target = lambda t: "", lambda *_: ""
-    try:
+    with stubs(available=lambda t: "", build_target=lambda *_: ""):
         failed = build(["a=HEAD", "b=."])
-    finally:
-        available, build_target = real
-    after = {k: v for k, v in tree(tmp).items() if k not in ("gate/a/commit", "gate/b/commit")}
+    after = {k: v for k, v in tree(tmp).items() if Path(k).parts[:2] not in (("gate", "a"), ("gate", "b"))}
     ok &= check(not failed and after == before and not (precious / "source").exists()
                 and not (precious / "build").exists() and (tmp / "gate/b/commit").read_text().startswith("worktree-"),
                 "directories: a build in a directory with other files")
+    # results inside the repository, as in README.md: untracked files, which
+    # are no part of the tree that the next build takes
+    gate = tmp / "repo" / "gate"
+    with stubs(available=lambda t: "", build_target=lambda *_: ""):
+        failed = build(["a=."], "repo/gate")
+        state = (gate / "a/commit").read_text()
+        failed = failed or build(["a=."], "repo/gate", target=two)
+        ok &= check(not failed and (gate / "a/commit").read_text() == state and (gate / "a" / one).is_dir()
+                    and (gate / "a" / two).is_dir(), "directories: a second target, results in the repository")
+        (tmp / "repo" / "new.c").write_text("int new;\n")
+        failed = build(["a=."], "repo/gate", target=two)
+        ok &= check(not failed and (gate / "a/commit").read_text() != state and not (gate / "a" / one).exists(),
+                    "directories: a new file in the repository")
+    return ok
+
+
+def selftest_report(tmp: Path, cc: str) -> bool:
+    """report misses no pair, no target and no result that a build was asked
+    for, and build leaves nothing of an earlier one."""
+    example_repo(tmp / "repo", {"include/pffft/f.h": "PFFFT_EXPORT int f(int x);\n",
+                                "f.c": "int f(int x) { return x * 3 + 1; }\n"})
+    (tmp / "accuracy.py").write_text(FAKE_ACCURACY)
+    here = {"one": "", "two": "", "three": "no compiler"}  # target -> why it cannot be built
+    lose = set()  # what a build does wrong: fails, dies, has no libraries
+
+    def fake_build(name, t, src, work, out, accuracy):
+        if "dies" in lose:
+            raise KeyboardInterrupt
+        if "fails" in lose:
+            return "build failed (build.log)"
+        shutil.copytree(src / "include" / "pffft", out / "include")
+        (out / "contraction").write_text("f: e:separate s:separate\n")
+        obj = src / "f.o"
+        subprocess.run([*shlex.split(cc), "-O2", "-c", str(src / "f.c"), "-o", str(obj)], check=True)
+        if not (tmp / "libpffft.a").exists():
+            subprocess.run([os.environ.get("AR", "ar"), "rc", str(tmp / "libpffft.a"), str(obj)], check=True)
+        if "library" not in lose:
+            shutil.copy2(tmp / "libpffft.a", out)
+        if accuracy and runner(t) is not None:
+            write_result(out, accuracy=run_accuracy([sys.executable, str(tmp / "accuracy.py"), "1"], out) or "run")
+        return ""
+
+    def build(revs, targets="one,two", accuracy=False):
+        args = argparse.Namespace(out=str(tmp / "gate"), repo=str(tmp / "repo"), src=str(tmp / "s"),
+                                  work=str(tmp / "w"), targets=targets, rev=revs, accuracy=accuracy)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return cmd_build(args)
+
+    def report(pairs="a:b", targets="one,two"):
+        """(the exit status, the report)"""
+        args = argparse.Namespace(out=str(tmp / "gate"), pairs=pairs, targets=targets, strict=False,
+                                  renames=str(tmp / "none"))
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            return cmd_report(args), text.getvalue()
+
+    def case(what, status, want, built=None, **kw):
+        rc, text = report(**kw)
+        good = rc == status and want in text and (built is None or not built)
+        if not good:
+            print(text)
+        return check(good, f"report: {what}")
+    targets = {n: dict(level=1, cc="cc", cmake=[], arch="this") for n in here}
+    targets["two"]["qemu"], targets["two"]["arch"] = "qemu-none -L /", "other"
+    with stubs(TARGETS=targets, available=lambda t: next(why for n, why in here.items() if targets[n] is t),
+               build_target=fake_build, runner=lambda t: [] if t["arch"] == "this" else None):
+        rc = build(["a=HEAD", "b=."])
+        ok = case("two targets of a pair", 0, "| two | 1 | a→b | ✅", rc)
+        ok &= case("a revision that was not built", 1, "c: no result", pairs="a:b,a:c")
+        ok &= case("a target that was not built", 1, "| three | 1 | a→b | ❌ not built: a: no result",
+                   targets="one,three")
+        ok &= case("no target of the pair at all", 1, "no library compared", pairs="c:d", targets="all")
+        ok &= case("all that was asked for", 0, "| two |", targets="all")
+        rc = build(["a=HEAD"], "one,three")
+        ok &= check(rc == 1, "report: a build of a named target without its compiler fails")
+        rc = build(["a=HEAD", "b=."], "all")
+        ok &= case("a target skipped on both sides", 0, "| three | 1 | a→b | skipped", rc, targets="all")
+        ok &= case("a skipped target that is asked for", 1, "| three | 1 | a→b | ❌", targets="three,one")
+        shutil.rmtree(tmp / "gate" / "b" / "two")
+        ok &= case("a target on one side only", 1, "| two | 1 | a→b | ❌ not built: b: no result", targets="all")
+        # results of test_accuracy
+        rc = build(["a=HEAD", "b=."], "one", accuracy=True)
+        ok &= case("the same bits", 0, "the same (88 cases)", rc, targets="one")
+        build(["b=."], "one")
+        ok &= case("test_accuracy on one side only", 1, "❌ a: run; b: not asked for", targets="one")
+        ok &= check(not (tmp / "gate/b/one/accuracy.csv").exists(), "report: no results of the build before")
+        rc = build(["a=HEAD", "b=."], "one,two", accuracy=True)
+        ok &= check(rc == 1, "report: a build of a named target without its qemu fails")
+        ok &= case("test_accuracy that could not run", 1, "❌ a: no qemu-none")
+        rc = build(["a=HEAD", "b=."], "all", accuracy=True)
+        ok &= case("the same with --targets all", 0, "not run (no qemu-none)", rc, targets="all")
+        (tmp / "gate/b/one/accuracy.csv").write_text("")
+        ok &= case("an empty result of test_accuracy", 1, "no CSV of test_accuracy", targets="one")
+        # builds that fail over one that did not
+        for how, want in (("fails", "b: build failed"), ("library", "libpffft.a only in A")):
+            build(["b=."], "one")
+            lose.add(how)
+            build(["b=."], "one")
+            lose.clear()
+            ok &= case(f"a build that {'fails' if how == 'fails' else 'has no library'}, after a good one", 1, want,
+                       targets="one")
+        lose.add("dies")
+        try:
+            build(["b=."], "one")
+        except KeyboardInterrupt:
+            pass
+        lose.clear()
+        ok &= case("a build that was stopped", 1, "b: its build did not end", targets="one")
+        build(["b=."], "one,two")
+        (tmp / "repo" / "f.c").write_text("int f(int x) { return x * 3 + 1; } /* */\n")
+        build(["b=."], "one")
+        ok &= case("the results of another state of the tree", 1, "| two | 1 | a→b | ❌ not built: b: no result")
     return ok
 
 
 def cmd_selftest(args) -> int:
     ok = True
-    for part in (selftest_accuracy, selftest_directories):
+    for part in (selftest_accuracy, selftest_directories, lambda tmp: selftest_report(tmp, args.cc)):
         with tempfile.TemporaryDirectory() as tmp:
             ok &= part(Path(tmp))
     return 0 if ok else 1
@@ -999,7 +1222,8 @@ def main() -> None:
     h = sub.add_parser("hashes")
     h.add_argument("a")
     h.add_argument("b")
-    sub.add_parser("selftest")
+    t = sub.add_parser("selftest")
+    t.add_argument("--cc", default=os.environ.get("CC", "cc"), help="a compiler for ELF")
     args = ap.parse_args()
     try:
         sys.exit(dict(targets=cmd_targets, build=cmd_build, report=cmd_report, hashes=cmd_hashes,
