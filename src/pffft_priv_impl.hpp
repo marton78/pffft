@@ -1663,12 +1663,12 @@ template <class L> struct Real3
   Real4::rowsf and rowsb do the three parts of a row before the next, with
   the same arithmetic, so the results are the same bits. Where the rows
   are long, the edge loops touch few lines, so Real4::bodyf and bodyb
-  take these loops for rows of up to RADIX4_ROWS_MAX_BYTES: against
+  take these loops for rows of up to row_max_bytes: against
   1 KiB and 512 bytes, 2 KiB was up to 3.4% faster at 8192 and 16384
   points (EPYC 7763 and 9V45) and never consistently slower.
 
   On 64-bit Arm they take them only for passes over arrays of at least
-  RADIX4_ROWS_MIN_BYTES, 64 KiB, the L1 data cache of most of its cores:
+  row_loop_min_bytes, 64 KiB, the L1 data cache of most of its cores:
   in the L1 they cost f32 real transforms 1 to 3.4% with clang
   (Neoverse N2 and V3, a MediaTek phone at 256 to 8192 points) and f64
   ones 1 to 5% on Apple's cores (they gained up to 3.2% there with gcc on
@@ -1677,28 +1677,6 @@ template <class L> struct Real3
   V3 with gcc and clang alike. On x86 they paid in the cache
   too (up to 11% with gcc on an EPYC 7763 at 64 to 512 points).
 */
-#ifndef RADIX4_ROWS_MAX_BYTES
-#  define RADIX4_ROWS_MAX_BYTES 2048
-#endif
-#ifndef RADIX4_ROWS_MIN_BYTES
-#  if defined(__aarch64__) || defined(_M_ARM64)
-#    define RADIX4_ROWS_MIN_BYTES (64 * 1024)
-#  else
-#    define RADIX4_ROWS_MIN_BYTES 0
-#  endif
-#endif
-/* whether Real4::bodyf and bodyb take the row-by-row loop for the pass,
-   whose input and output are 4*l1*ido vectors each; with a minimum of 0
-   without the size test, which gcc's -Wtype-limits flags as always true */
-#if RADIX4_ROWS_MIN_BYTES > 0
-#  define RADIX4_ROWS_LARGE(ido, l1) \
-    ((size_t) 4 * (l1) * (ido) * sizeof(Vec) >= RADIX4_ROWS_MIN_BYTES)
-#else
-#  define RADIX4_ROWS_LARGE(ido, l1) 1
-#endif
-#define RADIX4_ROWS(ido, l1)                                                  \
-  ((ido) % 2 == 0 && (size_t) (ido) * sizeof(Vec) <= RADIX4_ROWS_MAX_BYTES && \
-   RADIX4_ROWS_LARGE(ido, l1))
 
 /* the radf4 butterfly of element i = 0 of a row (Real4::rowsf and the
    plain loop of Real4::bodyf): c0..c3 are cc(0) of input blocks 0..3;
@@ -1773,7 +1751,7 @@ namespace {
   pffft_priv_impl.h:
 
     <0>                    the plain loops, or for short rows the row-by-row
-                           ones (rowsf, rowsb; see RADIX4_ROWS)
+                           ones (rowsf, rowsb; see bodyf)
     <PF_ALL>               with the prefetches (L::prefetch)
     <PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
     <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; L::wide
@@ -1788,6 +1766,17 @@ template <class L> struct Real4
   using WideVec = typename L::WideVec;
   /* whether the row kernels are built */
   static constexpr bool wide_rows = L::wide && PFFFT_WIDE_REAL_ROWS;
+  /* bodyf and bodyb take the row-by-row loop for an even ido, if a row has at
+     most row_max_bytes and the input of the pass at least row_loop_min_bytes
+     (the comment above says why). Each of them has this test in its own `if`:
+     Clang compiles the passes to larger code if an inline function returns the
+     answer. */
+  static constexpr size_t row_max_bytes = 2048;
+#if defined(__aarch64__) || defined(_M_ARM64)
+  static constexpr size_t row_loop_min_bytes = 64 * 1024;
+#else
+  static constexpr size_t row_loop_min_bytes = 0;
+#endif
   /* the type of the kernels radf4<F> and radb4<F> */
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3);
@@ -2078,7 +2067,9 @@ template <class L> struct Real4
       else rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
       return;
     }
-    if (RADIX4_ROWS(ido, l1)) {
+    if (ido % 2 == 0 && (size_t) ido * sizeof(Vec) <= row_max_bytes &&
+        (row_loop_min_bytes == 0 || (size_t) 4 * l1 * ido * sizeof(Vec) >= row_loop_min_bytes))
+    {
       rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
       return;
     }
@@ -2414,7 +2405,9 @@ template <class L> struct Real4
       else rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
       return;
     }
-    if (RADIX4_ROWS(ido, l1)) {
+    if (ido % 2 == 0 && (size_t) ido * sizeof(Vec) <= row_max_bytes &&
+        (row_loop_min_bytes == 0 || (size_t) 4 * l1 * ido * sizeof(Vec) >= row_loop_min_bytes))
+    {
       rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
       return;
     }
@@ -3193,7 +3186,7 @@ template <class L> struct Real6
   The p inputs of element m of the pass are elements m + j*M (block j) of
   what the sweep writes. The preprocess makes 4 elements, 4G to 4G+3, from
   the 8 vectors of its group G, so the backward pass needs M % 4 == 0
-  (split_top_fused). It preprocesses SPLIT_TOP_CHUNK_BYTES of each block
+  (split_top_fused). It preprocesses chunk_bytes of each block
   into tmp, the scratch array of the blocks' DFTs, then runs the pass over
   them. Read group by group, the 4p streams of the reorder (4 per block)
   made the ordered backward transform up to 12% slower than the two sweeps
@@ -3213,13 +3206,7 @@ namespace {
 constexpr int SPLIT_TOP_IL   = 0;
 constexpr int SPLIT_TOP_PRE  = 1;
 constexpr int SPLIT_TOP_RPRE = 2;
-} /* namespace */
-#ifndef SPLIT_TOP_CHUNK_BYTES
-#  define SPLIT_TOP_CHUNK_BYTES 131072 /* of each block */
-#endif
-#define SPLIT_TOP_STACK_BYTES 16384 /* the chunks of all blocks, in place */
 
-namespace {
 template <class L> struct SplitTop
 {
   using Ops    = typename L::Ops;
@@ -3235,6 +3222,11 @@ template <class L> struct SplitTop
   /* the largest of them: x in body() and the chunks that
      split_top_inplace_ps() has on the stack are made for it */
   static constexpr int max_radix = 5;
+  /* the backward modes preprocess this many bytes of each block at a time */
+  static constexpr size_t chunk_bytes = 131072;
+  /* in place they have an array of this size on the stack, for the chunks of
+     all blocks together */
+  static constexpr size_t stack_bytes = 16384;
   /* whether the layout has the backward modes */
   static constexpr bool backward = L::lanes == 4;
 
@@ -3372,7 +3364,7 @@ template <class L> struct SplitTop
         bfly(p, x, ch, i, ido, wa, fsign, pf, ne);
       }
     } else if constexpr (backward) {
-      /* the preprocess of SPLIT_TOP_CHUNK_BYTES of each block into tmp, then
+      /* the preprocess of chunk bytes of each block into tmp, then
          the pass over them: reading the 4p streams of the reorder group by
          group, or in chunks of 2 KiB, took more time than the sweep it saves */
       size_t dk = (size_t) p * M / 4, Mg = M / 4, gn;

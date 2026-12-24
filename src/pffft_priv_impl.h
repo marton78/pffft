@@ -598,6 +598,12 @@ struct Fft {
   /* the bits of Setup::top_il */
   static constexpr int TOP_IL_FWD = 1;
   static constexpr int TOP_IL_BWD = 2;
+  /* complex transforms of at least this length (N) that are not split run
+     cfftf_il_ps (if split_top_fused) and cfftb_il_ps (Setup::top_il). At
+     N = 32 the fused sweeps lost 3 to 8% on a Core i7-8700B and a Neoverse
+     N2 (and won 6% on a Xeon 6975P and on Cobalt 100 f64); at N = 48 they
+     won up to 22% (Core i7-8700B), 15% (Xeon 6975P) and 12% (EPYC 7763). */
+  static constexpr int top_il_min_length = 48;
   /* the bits of Setup::ip_compose */
   static constexpr int IP_COMPOSE_FWD = 1;
   static constexpr int IP_COMPOSE_BWD = 2;
@@ -1859,11 +1865,11 @@ void Fft<L>::split_top_ps(int p, int mode, int M, const Vec *in, Vec *ch, const 
    shortest transforms on x86 up to 19%). */
 template <class L>
 void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec *x, Vec *y, const Scalar *wa, const Vec *e, int pf) {
-  alignas(Ops::stack_align) Vec stk[SPLIT_TOP_STACK_BYTES / sizeof(Vec)];
+  alignas(Ops::stack_align) Vec stk[SplitTop<L>::stack_bytes / sizeof(Vec)];
   size_t k;
   for (k = 0; k < 2*(size_t)p*M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk,
-               SPLIT_TOP_STACK_BYTES / SplitTop<L>::max_radix, pf);
+               SplitTop<L>::stack_bytes / SplitTop<L>::max_radix, pf);
 }
 
 /*
@@ -2027,15 +2033,6 @@ typename Fft<L>::Vec *Fft<L>::cfftb_il_ps(int nf, const Pass *pass, const Vec *i
   return out;
 }
 
-/* complex transforms of at least this length (N) that are not split run
-   cfftf_il_ps (if split_top_fused) and cfftb_il_ps (setup->top_il). At
-   N = 32 the fused sweeps lost 3 to 8% on a Core i7-8700B and a Neoverse
-   N2 (and won 6% on a Xeon 6975P and on Cobalt 100 f64); at N = 48 they
-   won up to 22% (Core i7-8700B), 15% (Xeon 6975P) and 12% (EPYC 7763). */
-#ifndef PFFFT_TOP_IL_MIN_N
-#  define PFFFT_TOP_IL_MIN_N 48
-#endif
-
 #undef CFFT_PLAN_PASSES
 #undef PASSF3_BFLY
 #undef PASSF5_BFLY
@@ -2104,7 +2101,7 @@ void Fft<L>::setup_long_path(Setup *s, [[maybe_unused]] size_t level_sweeps_min)
     if (s->transform == PFFFT_REAL) s->bwd_flip = split_real_bwd_flip(s->thr.compose, s->split);
   }
   if constexpr (lanes != 1) {
-    if (s->transform == PFFFT_COMPLEX && (!has_split || !s->split) && s->Ncvec*lanes >= PFFFT_TOP_IL_MIN_N)
+    if (s->transform == PFFFT_COMPLEX && (!has_split || !s->split) && s->Ncvec*lanes >= top_il_min_length)
       s->top_il = TOP_IL_BWD | (split_top_fused(s->ifac[2], s->Ncvec / s->ifac[2]) ? TOP_IL_FWD : 0);
   }
   s->thr_lv = s->thr;
@@ -3266,7 +3263,7 @@ int Fft<L>::transform_long(const Setup *setup, const Vec *vinput, Vec *buff0, Ve
         int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
         if (vinput != a && vinput != b) {
           split_top_ps(p, mode, Ncvec/p, vinput, b, setup->twiddle, (Vec*)setup->e, a,
-                       SPLIT_TOP_CHUNK_BYTES, setup->pf & pass_flags);
+                       SplitTop<L>::chunk_bytes, setup->pf & pass_flags);
         } else {
           if (vinput == a) { a = b; b = buff[nf_odd]; } /* b is vinput */
           split_top_inplace_ps(p, mode, Ncvec/p, b, a, setup->twiddle, (Vec*)setup->e, setup->pf & pass_flags);
