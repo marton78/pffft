@@ -1,3 +1,13 @@
+/* The step of finalize.hpp fused with zreorder, for the ordered output. Also the last step of
+   the split complex transforms (split_cplx_last...).
+
+   Contract: A function computes what the two steps compute one after the other. The input and
+   the output are different arrays.
+
+   Needs: Fft, finalize_blocks.hpp, the macros of finalize.hpp, split_pos (fft.hpp).
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   The ordered transforms: zreorder fused with the step before it
   (forward) or after it (backward), which saves a sweep over the data. Each

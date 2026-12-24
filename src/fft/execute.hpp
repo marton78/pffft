@@ -1,3 +1,14 @@
+/* A transform from its input to its output: the choice of the drivers and of the steps before
+   and after them.
+
+   Contract: The input and the output can be the same array. The work array is a third one, or
+   the stack.
+
+   Needs: Fft, all drivers (split.hpp, plan.hpp) and all steps (reorder.hpp, finalize.hpp,
+   finalize_reorder.hpp).
+
+   License: see pffft_priv_impl.hpp. */
+
 /* The complex transforms of setup->top_il (not split) of transform_long:
    the forward one with cfftf_il_ps where it can, the backward one with
    cfftb_il_ps. Arguments and result as for transform_long. */

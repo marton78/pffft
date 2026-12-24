@@ -1,3 +1,15 @@
+/* Long transforms, which are split into blocks that fit in the cache. Also the calls of
+   SplitTop for the first pass of a complex one.
+
+   Contract: The result has the same bits as that of the transform that is not split. Only
+   layouts with four lanes split. split_top_fused says whether SplitTop can do the first pass.
+   Its scratch array comes from the caller, or in place from the stack.
+
+   Needs: Fft, split_pos (fft.hpp), passes.hpp for the blocks, SplitTop, RADF4_FIRST and
+   RADB4_FIRST (real_radix4.hpp), the flags (pass_policy.hpp).
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   Long transforms (issue #130).
 

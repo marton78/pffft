@@ -1,3 +1,15 @@
+/* The step between the passes and the unordered output: cplx_finalize and real_finalize after
+   the passes of the forward transform, cplx_preprocess and real_preprocess before those of the
+   backward one.
+
+   Contract: The input and the output are different arrays. A block of lanes x lanes complex
+   numbers is read before it is written.
+
+   Needs: Fft, finalize_blocks.hpp. finalize_reorder.hpp uses the macros defined here too, and
+   undefines them.
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   The 8x8 blocks of the complex finalize and preprocess of the eight-lane
   copy, each shared by its two loops (cplx_finalize and

@@ -1,3 +1,14 @@
+/* The real pass of radix 4: Real4, and the macros of its butterflies at the edges of a row.
+   instances.hpp instantiates its kernels.
+
+   Contract: As for Real2 (real_radix2_3.hpp).
+
+   Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
+   operations on two vectors per register (butterflies.hpp). split.hpp uses RADF4_FIRST and
+   RADB4_FIRST too.
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   radf4 and radb4 with an even ido, one row k at a time.
 

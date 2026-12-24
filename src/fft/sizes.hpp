@@ -1,3 +1,13 @@
+/* The lengths that a transform can have, and the other functions of the API that take no
+   setup. Also the constants M_PI, M_SQRT2 and M_SQRT1_2 for compilers whose math.h lacks them.
+
+   Contract: The functions answer for the layout that takes every transform, never for eight
+   lanes.
+
+   Needs: nothing from the files before it.
+
+   License: see pffft_priv_impl.hpp. */
+
 /* define own constants required to turn off g++ extensions .. */
 #ifndef M_PI
 #  define M_PI 3.14159265358979323846 /* pi */

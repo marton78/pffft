@@ -1,3 +1,13 @@
+/* The 4x4 blocks of the steps between the passes and the ordered output of a complex
+   transform, as macros.
+
+   Contract: The macros work on the caller's variables by name. They are for four lanes only.
+
+   Needs: nothing from the files before it. split_top.hpp, finalize.hpp and
+   finalize_reorder.hpp use the macros. finalize_reorder.hpp undefines them.
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   The 4x4 blocks of the complex finalize (after the forward passes) and
   preprocess (before the backward ones), each shared by its three loops:

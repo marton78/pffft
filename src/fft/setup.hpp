@@ -1,3 +1,12 @@
+/* Making and freeing a setup, and the default thresholds of this CPU.
+
+   Contract: new_setup returns a null pointer if the length is not valid or there is no memory.
+   Only the functions here write to a setup.
+
+   Needs: Fft, factors.hpp, plan.hpp, split.hpp.
+
+   License: see pffft_priv_impl.hpp. */
+
 /* The thresholds that depend on the CPU (pffft_tuning_t, in bytes per
    array): split_max_* for split_levels(), prefetch_min_* and whole_lines_min_*
    for pf_flags(), radix6_max for factorize_real. */

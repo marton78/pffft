@@ -1,3 +1,14 @@
+/* The macros that several kernels share: butterflies, additions with the sign of the transform
+   (VADD_FSIGN), and operations on two four-lane vectors in one register (Y...).
+
+   Contract: The macros work on the caller's variables by name. The comment above PASSF3_BFLY
+   has the rules for them and for the macros of the files after this one.
+
+   Needs: nothing from the files before it. The last file that uses a macro undefines it, but
+   for a few of the Y... macros, which stay defined.
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   a + fsign*b and a - fsign*b, for fsign == -1 or +1, as one VSUB or VADD.
   In the always-inline helpers below fsign is a constant, so the choice is

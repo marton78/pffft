@@ -1,3 +1,15 @@
+/* What the passes can do beyond their plain loops: the prefetches, the flags of a pass
+   (PF_ALL, PF_LINES, ...), and their thresholds in a setup.
+
+   Contract: A flag chooses how a pass uses the memory and the registers. The result has the
+   same bits with every flag, if the compiler contracts only within an expression
+   (butterflies.hpp).
+
+   Needs: nothing from the files before it. PF_PREFETCH works in templates of the layout L. The
+   last file that uses it, split_top.hpp, undefines it.
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   Prefetching the output of the radix passes (x86).
 

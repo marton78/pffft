@@ -1,3 +1,15 @@
+/* The instances of the kernels with four lanes (one in a build without SIMD) that do not
+   follow their templates: the complex passes of radix 8 and 6, the complex passes with
+   interleaved output, and all real passes.
+
+   Contract: The position of a kernel in this list is its place in the object, on which the
+   code that GCC makes of the kernels depends (pffft_priv_impl.hpp). A kernel that a pass can
+   call and that is not in a list still works, but it lands elsewhere.
+
+   Needs: the templates of the passes, and the flags (pass_policy.hpp).
+
+   License: see pffft_priv_impl.hpp. */
+
 /* complex radix 8 and 6: Cplx8 and Cplx6 (pffft_priv_impl.hpp),
    instantiated here for their place in the object (see the top of that
    file) */

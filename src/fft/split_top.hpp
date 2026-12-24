@@ -1,3 +1,15 @@
+/* The first pass of a complex transform, fused with the sweep over the array before it:
+   SplitTop.
+
+   Contract: The result has the same bits as that of the sweep and the pass one after the
+   other.
+
+   Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
+   butterflies of radix 3 and 5 (butterflies.hpp) and 4 (Cplx4), CPLX_PREPROCESS_4X4
+   (finalize_blocks.hpp). instances_split_eight.hpp instantiates its kernels.
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   The first pass of a split complex transform (cfft_split_blocks_ps) fused
   with the sweep before it: the UNINTERLEAVE2 of the forward transform

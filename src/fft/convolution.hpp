@@ -1,3 +1,12 @@
+/* The products of two spectra in the internal order: zconvolve and its variants, and
+   zconvert_zp.
+
+   Contract: All arrays can be the same one. The functions ..._zp are for real transforms only.
+
+   Needs: Fft.
+
+   License: see pffft_priv_impl.hpp. */
+
 /* one step of the loop of the three convolutions below: two complex
    vectors of a and b, from vector K on, multiplied, and each product x, for
    vector j of ab, passed to STORE(j, x): ZCONV_ACCUMULATE (ab += x*scaling),

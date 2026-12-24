@@ -1,3 +1,18 @@
+/* The complex passes of radix 2, 3, 4 and 5, which have twiddles: Cplx2, Cplx3, Cplx4 and
+   Cplx5, with their four-lane kernels. The comment of Cplx3 explains the structure of all pass
+   templates.
+
+   Contract: A pass reads l1*ip*ido vectors from cc and writes as many to ch, for the radix ip.
+   The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
+   number of complex ones. passb4_il is a last pass that writes its output interleaved;
+   instances.hpp instantiates it.
+
+   Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
+   butterflies of radix 3 and 5 and the operations on two vectors per register
+   (butterflies.hpp).
+
+   License: see pffft_priv_impl.hpp. */
+
 namespace {
 /*
   The complex radix-2 pass, forward (fsign = -1) and backward (+1), a

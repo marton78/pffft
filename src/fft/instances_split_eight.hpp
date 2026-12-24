@@ -1,3 +1,14 @@
+/* The instances of the kernels of SplitTop, and after them those of all kernels with eight
+   lanes.
+
+   Contract: The kernels with eight lanes come after all others, so that those keep their
+   places among each other.
+
+   Needs: the complex passes, SplitTop, SimdLayout and EightLayout (pffft_layout.hpp), PF_ALL
+   (pass_policy.hpp).
+
+   License: see pffft_priv_impl.hpp. */
+
 /* the first pass of a split complex transform, fused with the sweep before it:
    SplitTop (pffft_priv_impl.hpp), its kernels instantiated here for their place
    in the object (see the top of that file). One lane has no fused first

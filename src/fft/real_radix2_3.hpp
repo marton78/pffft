@@ -1,3 +1,13 @@
+/* The real passes of radix 2 and 3: Real2 and Real3. instances.hpp instantiates their kernels.
+
+   Contract: A pass reads l1*ip*ido vectors from cc and writes as many to ch, for the radix ip.
+   The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
+   even.
+
+   Needs: the layout (pffft_layout.hpp), PF_ALL and PF_PREFETCH (pass_policy.hpp).
+
+   License: see pffft_priv_impl.hpp. */
+
 namespace {
 /*
   The real radix-2 passes, forward and backward, a template of the layout

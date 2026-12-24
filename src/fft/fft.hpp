@@ -1,3 +1,15 @@
+/* The class template Fft: the setup of a transform and the declarations of all functions that
+   depend on the layout. Its instances SimdFft and EightFft. Before it, the types of its
+   members: the size of a list of factors, and the position in a split transform.
+
+   Contract: The files from factors.hpp to convolution.hpp define the functions, and api.hpp
+   calls them. A function that a layout does not have is declared, but not compiled.
+
+   Needs: the layout (pffft_layout.hpp), PassThresholds and the flags (pass_policy.hpp),
+   pffft_setup_head.h.
+
+   License: see pffft_priv_impl.hpp. */
+
 namespace {
 /* the size of a list of factors (decompose): the length, the number of factors,
    and at most 23 factors */

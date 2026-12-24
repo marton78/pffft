@@ -1,3 +1,14 @@
+/* The pass plan of a setup, and the drivers of the transforms that are not split. The drivers
+   read the plan.
+
+   Contract: As for passes.hpp. pass_plan runs when a setup is made. cfftf_il_ps and
+   cfftb_il_ps include the sweep that uninterleaves the input or interleaves the output.
+
+   Needs: Fft, rfftf_pass_ps, rfftb_pass_ps and cfft_pass_ps (passes.hpp), split_top_fused
+   (split.hpp), Cplx4, Cplx6, Cplx8, SplitTop.
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   The pass plan of a setup that is not split: for each pass, its radix, l1,
   ido and twiddles, stored by new_setup (pass_plan) in the order of the

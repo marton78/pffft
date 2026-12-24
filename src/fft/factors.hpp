@@ -1,3 +1,12 @@
+/* The factors of the length of a transform, and the twiddles.
+
+   Contract: The functions run when a setup is made. factorize_real and factorize_complex
+   return false if the length has a prime factor above 5.
+
+   Needs: Fft, IFAC_MAX_SIZE (fft.hpp), M_PI.
+
+   License: see pffft_priv_impl.hpp. */
+
 /*
   The factors of a transform and the twiddles of its passes. n is the length
   in vectors: complex ones for a complex transform, real ones for a real

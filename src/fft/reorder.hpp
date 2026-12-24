@@ -1,3 +1,11 @@
+/* zreorder: from the internal order of a transform's output to the canonical order, and back.
+
+   Contract: The input and the output are different arrays.
+
+   Needs: Fft.
+
+   License: see pffft_priv_impl.hpp. */
+
 /* [0 0 1 2 3 4 5 6 7 8] -> [0 8 7 6 5 4 3 2 1] */
 template <class L>
 void Fft<L>::reversed_copy(int N, const Vec* in, int in_stride, Vec* out)

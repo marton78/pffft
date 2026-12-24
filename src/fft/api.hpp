@@ -1,3 +1,13 @@
+/* The functions of the API that take or return a setup.
+
+   Contract: Each reads the head of the setup and calls the member of SimdFft or of EightFft.
+   They have C linkage, and the names of the copy (pffft_names.h).
+
+   Needs: SimdFft, EightFft and eight_lanes() (fft.hpp), and the members of Fft in the files
+   before this one.
+
+   License: see pffft_priv_impl.hpp. */
+
 /* scratch: the work array, or NULL for one on the stack */
 extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup* setup, const Scalar* input,
                                         Scalar* output, SimdFft::Vec* scratch,

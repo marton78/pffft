@@ -1,3 +1,13 @@
+/* The passes of a transform one after the other: rfftf1_ps, rfftb1_ps and cfftf1_ps.
+   rfftf_pass_ps, rfftb_pass_ps and cfft_pass_ps find the kernel for the radix of a pass.
+
+   Contract: The input may be one of the work arrays. The passes write work1 and work2 in turn,
+   and the functions return the one with the result.
+
+   Needs: Fft, the templates of the passes, the flags (pass_policy.hpp).
+
+   License: see pffft_priv_impl.hpp. */
+
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
 template <class L>
 void Fft<L>::rfftf_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, const Scalar* wa,
