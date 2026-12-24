@@ -49,7 +49,13 @@ add_test(NAME check_public_headers_double_slip
   COMMAND ${CMAKE_COMMAND} ${_pffft_headers} "-DEXTRA_DOUBLE=  /* see pffft_zreorder() */"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.cmake")
 set_tests_properties(check_public_headers_double_slip PROPERTIES
-  PASS_REGULAR_EXPRESSION "pffft_double.h uses names of single precision:.*pffft_zreorder \\(pffft_double.h has pffftd_zreorder\\)")
+  PASS_REGULAR_EXPRESSION "pffft_double.h uses names of single precision:.*pffft_zreorder \\(pffftd_zreorder is meant\\)")
+# The slip is in every place of the name: pffft_double.h then lacks the right name.
+add_test(NAME check_public_headers_double_slip_only
+  COMMAND ${CMAKE_COMMAND} ${_pffft_headers} -DSLIP_DOUBLE=destroy_setup
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.cmake")
+set_tests_properties(check_public_headers_double_slip_only PROPERTIES
+  PASS_REGULAR_EXPRESSION "pffft_double.h uses names of single precision:.*pffft_destroy_setup \\(pffftd_destroy_setup is meant\\)")
 
 ######################################################
 

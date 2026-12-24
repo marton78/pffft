@@ -12,6 +12,8 @@
 # -DEXTRA_FLOAT=<text> (-DEXTRA_DOUBLE=<text>) appends text to the
 # declarations of pffft.h (pffft_double.h) before the comparison: the tests
 # that a declaration in one header only fails.
+# -DSLIP_DOUBLE=<name> writes pffft_<name> for every pffftd_<name> in
+# pffft_double.h: the test that this fails.
 
 foreach (_v FLOAT_H DOUBLE_H)
   if (NOT EXISTS "${${_v}}")
@@ -20,6 +22,9 @@ foreach (_v FLOAT_H DOUBLE_H)
 endforeach()
 file(READ "${FLOAT_H}" _f)
 file(READ "${DOUBLE_H}" _d)
+if (SLIP_DOUBLE)
+  string(REPLACE "pffftd_${SLIP_DOUBLE}" "pffft_${SLIP_DOUBLE}" _d "${_d}")
+endif()
 
 foreach (_p FLOAT _f DOUBLE _d)
   if (_p MATCHES "^_")
@@ -34,14 +39,20 @@ endforeach()
 
 # the mapping below hides a name of single precision in pffft_double.h
 # (pffft_transform where pffftd_transform is meant, PFFFT_Setup, float):
-# none may be there
+# none may be there. The functions are those that pffft.h and pffft_types.h
+# declare, so that a name counts also where pffft_double.h has it nowhere right.
 set(_slips "")
-string(REGEX MATCHALL "pffftd_[A-Za-z0-9_]+" _dnames "${_d}")
-list(REMOVE_DUPLICATES _dnames)
-foreach (_n IN LISTS _dnames)
-  string(REPLACE "pffftd_" "pffft_" _single "${_n}")
+get_filename_component(_dir "${FLOAT_H}" DIRECTORY)
+file(READ "${_dir}/pffft_types.h" _t)
+string(REGEX MATCHALL "PFFFT_EXPORT[^;(#]*[^A-Za-z0-9_]pffft_[A-Za-z0-9_]+ *\\(" _decls "${_f}${_t}")
+if (NOT _decls)
+  message(FATAL_ERROR "check_public_headers: no function found in ${FLOAT_H}")
+endif()
+foreach (_decl IN LISTS _decls)
+  string(REGEX REPLACE ".*[^A-Za-z0-9_](pffft_[A-Za-z0-9_]+) *\\($" "\\1" _single "${_decl}")
   if (_d MATCHES "(^|[^A-Za-z0-9_])${_single}([^A-Za-z0-9_]|$)")
-    list(APPEND _slips "${_single} (pffft_double.h has ${_n})")
+    string(REPLACE "pffft_" "pffftd_" _n "${_single}")
+    list(APPEND _slips "${_single} (${_n} is meant)")
   endif()
 endforeach()
 foreach (_w PFFFT_Setup float)
