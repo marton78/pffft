@@ -12,18 +12,18 @@ contraction, and the bits of their results.
     python3 benchmarks/codegen_gate.py selftest [--cc CC]
 
 build checks out each revision (a commit, or . for the working tree with its
-changes) into the same directory (--src/source) and builds it for each
-target in the same build directory (--work/build), so that no path differs
-between two revisions. It creates both directories, fails if one exists, and
-deletes them at the end; it deletes nothing else outside OUT. In OUT, it
-deletes only a directory NAME that it made (a file .codegen-gate says so) and
-that has only directories of targets. It deletes those with all that is in
-them. It keeps in OUT/NAME/TARGET the static libraries, the compilation
-database, the logs, the build time and result.json, which says what was asked
-for and how it ended. A target that is built again starts from nothing, and
-another commit under the same NAME deletes the results of the one before.
-Revisions that are the same commit are built once. With --accuracy it also builds
-test_accuracy and runs it, natively or under qemu-user, for the targets
+changes) into the same directory (--src/source) and builds it for each target
+in the same build directory (--work/build), so that no path differs between two
+revisions. It creates both directories, fails if one exists, and deletes them
+at the end; it deletes nothing else outside OUT. In OUT, it deletes only a
+directory NAME that it made (a file .codegen-gate says so) and that has only
+directories of targets. It deletes those with all that is in them. It keeps in
+OUT/NAME/TARGET the static libraries, the compilation database, the logs, the
+build time and result.json, which says what was asked for and how it ended. A
+target that is built again starts from nothing, and another commit under the
+same NAME deletes the results of the one before. Revisions that are the same
+commit are built once. With --accuracy it also builds test_accuracy and runs
+it, natively or under qemu-user, for the targets
 that have a command for it (not Clang's cross targets, which would need a
 linker for them, nor bare metal), into OUT/NAME/TARGET/accuracy.csv; its
 progress messages go into accuracy.log.

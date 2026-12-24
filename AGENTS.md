@@ -41,6 +41,7 @@ ctest -R test_pffft_double
 ctest -R test_pfconv_lens_symetric
 ctest -R test_pf_conv                  # the kernels of bench_pf_conv_float
 ctest -R test_pfdsp                    # pfdsp's mixers, carriers and CIC against references
+ctest -R test_fused_rounding           # the multiply-adds of the SIMD backends that promise it round once
 
 # Run specific test executable directly (after build)
 ./test_fft_factors

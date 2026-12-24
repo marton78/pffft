@@ -22,7 +22,7 @@ for: a mismatch fails the build. ORDER:
     reverse        the compiler's order reversed
     seed:N         sorted by a hash of N and each function's name: functions
                    that two revisions share keep the same relative order, also
-                   those that have another name since (.github/codegen-renames)
+                   the renamed ones (.github/codegen-renames)
     file:PATH      the names in PATH (one per line, # comments) in that order,
                    the others after them in the compiler's order, or where a
                    line "*" alone stands; a name may be a pattern
@@ -69,8 +69,8 @@ def base_name(name: str) -> str:
     the suffixes of clones and of GCC's cold parts (rfftf1_ps.isra.0,
     radf4_ps.cold, split_top_ps.part.0: symbols.source_name()). So a
     function has one name whether compiled as C or C++, and the seed:N and
-    file:PATH orders place it the same way. A function that has another name
-    since has that one (symbols.current_name())."""
+    file:PATH orders place it the same way. A renamed function
+    goes by its new name (symbols.current_name())."""
     return symbols.current_name(old_name(name))
 
 
@@ -311,8 +311,8 @@ def launch(spec: str, cmd: list) -> int:
 
 
 def selftest() -> int:
-    """Two revisions share the order of their functions, whatever their
-    names are: the kernels of C, and the template instances since."""
+    """The functions of two revisions get the same order, also where a kernel
+    of C became a template instance with another name."""
     renames = {"radf4_ps": "radf4<0>", "passf4_ln_ps": "passf4<4>", "radf8_ps": "radf8",
                "split_top3_il_ps": "split_top<3, 0>", "pffftd_real_finalize": "real_finalize"}
     old = ["rfftf1_ps", "zreorder_x", *renames, "transform_internal"]

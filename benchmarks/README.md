@@ -274,13 +274,13 @@ request, whatever its base branch, and builds three revisions: a pinned
 reference (`.github/codegen-reference`: the kernels as C++17, after the C
 tree before the port of the internals to C++), the merge base and the head.
 Each revision is checked out into the same directory and built for each target
-in the same build directory, so that no path differs. The script makes both
-directories itself, in the ones that `--src` and `--work` name, and deletes
-them at the end. The results (`gate` below) can lie inside the repository:
-they do not count as part of the working tree. The script deletes results
-only in a directory `gate/NAME` that has its own file `.codegen-gate` and
-otherwise only the directories of targets. It deletes those with all that is
-in them: keep no files of your own there.
+in the same build directory, so that no path differs. The script creates both
+directories (`source` in `--src`, `build` in `--work`) and deletes them at the
+end. The results (`gate` below) can lie inside the repository: the script does
+not count them as part of the working tree. It deletes old results only in a
+directory `gate/NAME` that has the script's file `.codegen-gate` and otherwise
+only the directories of targets. It deletes those with all that is in them:
+keep no files of your own there.
 
 ```sh
 python3 benchmarks/codegen.py diff A.a B.a          # two builds of a library, function by function
@@ -335,9 +335,9 @@ padding); level 2 (GCC: x86-64, x86-64-v3, aarch64, armhf,
 ppc64le, rv64gcv, arm-none-eabi) may differ where the loops and the stack
 accesses are the same (so a constant that an instruction holds, AArch64's
 `fmov d0, #2.0`, may change there unseen by the code comparison: the bits
-tell it, and the report says where there are none). Other code is for review: the job fails on it only
-with `--strict`. It fails on other data (a constant, a pointer in a table,
-an alignment), on a global function or data object or an object on one
+tell it, and the report says where there are none). Other code is for review:
+the job fails on it only with `--strict`. It fails on other data (a constant,
+a pointer in a table, an alignment), on a global function or data object or an object on one
 side only (a local one, which comes and goes with the code, and other
 data only near a function's own are for review), on a name with another binding
 or visibility, if a target named in

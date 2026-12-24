@@ -459,9 +459,9 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   float *X, *H;
   float *Y[NUMY];
   int64_t outN[NUMY];
-  int64_t cmpN[NUMY];     /* so many outputs of Y[] were written and are compared */
-  int64_t wrongN[NUMY];   /* what a call returned instead of the right number .. */
-  int isWrongN[NUMY];     /* .. if this is set */
+  int64_t cmpN[NUMY];     /* number of outputs in Y[] that were written and are compared */
+  int64_t wrongN[NUMY];   /* the wrong number of outputs that a call returned */
+  int isWrongN[NUMY];     /* whether wrongN[] holds such a number */
   /* 256 KFloats or 16 MFloats data */
 #if 1
   const int len = testOutLen ? (1 << 18) : (1 << 24);

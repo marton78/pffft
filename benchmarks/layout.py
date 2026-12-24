@@ -24,8 +24,8 @@ the change touched. -v prints the differences of the functions named.
 Functions are paired by their names in the source, as the first form and
 loops print them, with their copy where the library tells it (see copies):
 rfftf1_ps [f32], whether it was compiled as C or as C++, and radf4<0> [f64]
-for an instance of a template. A kernel of an older revision goes by the name
-that it has since (.github/codegen-renames: radf4<0> for radf4_ps). FUNCTION
+for an instance of a template. A kernel of an older revision goes by its
+present name (.github/codegen-renames: radf4<0> for radf4_ps). FUNCTION
 is such a name, or one without its copy, which stands for the function in
 every copy. diff compares linked libraries, and code alone: a changed constant
 or table is not seen, nor a call through the PLT that goes elsewhere. On Arm
@@ -666,8 +666,8 @@ def cmd_diff(a: Path, b: Path, verbose) -> None:
 
 
 def current(name: str) -> str:
-    """A name of text_symbols() with the function's name since
-    (symbols.current_name()); what follows it stays."""
+    """A name of text_symbols() with the function's present name
+    (symbols.current_name()). What follows the name stays."""
     m = re.match(r"\w+(?!\w|<)", name)
     return symbols.current_name(m.group(0)) + name[m.end():] if m else name
 
@@ -738,7 +738,7 @@ def selftest() -> int:
     old, new = ({n: [(0x1000, "ret")]} for n in ("radf4_ps [f32]", "radf4<0> [f32]"))
     ok = "1 functions the same" in "".join(diff_lines(old, new, []))
     failed += not ok
-    print(f"{'ok' if ok else 'FAILED'}: a kernel that has another name since")
+    print(f"{'ok' if ok else 'FAILED'}: a renamed kernel")
     return 1 if failed else 0
 
 

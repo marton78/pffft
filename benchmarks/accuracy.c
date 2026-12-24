@@ -842,7 +842,7 @@ static dd ref_at(const cdd *r, int layout, size_t n, size_t i) {
 
 /* the relative RMS error rel of one input, into t as measure m */
 static void note_error(tally *t, int m, double rel, double limit) {
-  if (rel > t->max[m] || isnan(rel)) t->max[m] = rel; /* a NaN stays: nothing is larger */
+  if (rel > t->max[m] || isnan(rel)) t->max[m] = rel; /* once NaN, max stays NaN */
   if (!(rel <= limit)) t->checks |= (m == FWD ? FWD_LIMIT : m == BWD ? BWD_LIMIT : RT_LIMIT); /* NaN too */
 }
 
@@ -920,7 +920,8 @@ static void random_fill(double *v, size_t len, int f64, uint64_t *state) {
   }
 }
 
-/* fills an array that the next call must write with NaN, in either precision */
+/* fills an array with NaN, in either precision, before a call that must
+ * overwrite all of it */
 static void set_unwritten(void *p, size_t bytes) {
   memset(p, 0xff, bytes);
 }
@@ -941,7 +942,7 @@ static void measure_forward(tally *t, const api *f, const arrays *a, int n, int 
   double limit = f64 ? LIMIT_F64 : LIMIT_F32;
   void *s = make_setup(f, n, cplx);
   if (!s) {
-    /* a revision without is_valid_size() refuses a size so */
+    /* without is_valid_size(), this is how a revision refuses a size */
     t->no_setup = f->is_valid_size || BENCH_TUNE_FORCED_VARIANT(f->tune);
     return;
   }
@@ -993,7 +994,7 @@ static void measure_backward(tally *t, const api *f, const arrays *a, int n, int
   double limit = f64 ? LIMIT_F64 : LIMIT_F32;
   void *s = make_setup(f, n, cplx);
   if (!s) {
-    /* a revision without is_valid_size() refuses a size so */
+    /* without is_valid_size(), this is how a revision refuses a size */
     t->no_setup = f->is_valid_size || BENCH_TUNE_FORCED_VARIANT(f->tune);
     return;
   }

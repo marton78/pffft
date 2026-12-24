@@ -650,8 +650,8 @@ KERNELS = ("transform_internal", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
 def old_kernels(syms):
     """{name: address} of the kernels among the symbols of a layout file of
     format 1 ({name: address}: the f64 copy of a static function as NAME#2,
-    GCC's clones as NAME.isra.0), or None if there are none. A kernel that
-    has another name since has that one, with what follows it."""
+    GCC's clones as NAME.isra.0), or None if there are none. A renamed
+    kernel gets its new name. What follows the name stays."""
     if not syms:
         return None
     out = {}
@@ -667,8 +667,8 @@ def old_kernels(syms):
 
 
 def selftest() -> int:
-    """The kernels of C and the template instances since are compared with
-    each other, and a kernel of one side only is named."""
+    """The report compares a kernel of C with the template instance that
+    replaced the kernel, and names a kernel that only one side has."""
     names = [("pffft_transform_internal", "transform_internal", "pffft_transform_internal", "transform_internal"),
              ("rfftf1_ps", "rfftf1_ps", "rfftf1_ps", "rfftf1_ps"),
              ("radf4_ps", "radf4_ps", "_ZN12_GLOBAL__N_15Real4I2F4E5radf4ILi0EEEvv", "radf4<0>"),

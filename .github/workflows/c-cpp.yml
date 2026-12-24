@@ -978,7 +978,7 @@ jobs:
         x86_v4_expect AVX/x86_64_v3
         if grep -E "\(Skipped\)|Not Run" ctest.log | grep -v "test_pffft_align16" | grep -vE "$SKIP"; then echo "::error::tests skipped"; exit 1; fi
         if [ "$(uname -m)" = x86_64 ]; then
-          # a debug build keeps every inline function that a variant calls out of line
+          # in a debug build, every inline function that a variant calls is a function of its own
           for t in check_variant_comdat_pffft check_pfdsp_variant_comdat; do
             grep -qE "$t \.+ +Passed" ctest.log || { echo "::error::$t did not pass"; exit 1; }
           done

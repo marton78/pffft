@@ -60,7 +60,7 @@
                             Some backends have no madd and nmadd (see
                             PF_OPS_ARITHMETIC below). In these backends, the
                             list describes VMADD and VMSUB.
-                            tests/test_fused_rounding.c tests the first case
+                            tests/test_fused_rounding.c tests the first case.
      nmadd(a, b, c)         c - a*b, rounded like madd
      load(p), loadu(p)      from the lanes at p. p must be aligned
                             - for load, as aligned() asks;

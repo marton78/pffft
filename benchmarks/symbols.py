@@ -20,9 +20,9 @@ suffixes of compiler clones go: GCC's .isra.N, .constprop.N, .part.N,
 that GCC moved out of a function keeps its .cold: it is code of its own,
 elsewhere.
 
-current_name() is the name that a function of an older revision has since
-.github/codegen-renames (a kernel that became a template instance), so that
-two revisions share it.
+current_name() gives the present name of a function of an older revision. The
+file .github/codegen-renames has these names, for the kernels that became
+template instances. So two revisions have the same name for one kernel.
 
 Python 3.7 and later (function_order.py runs on the Raspberry Pi's).
 """
@@ -190,7 +190,7 @@ def source_name(name):
 def read_renames(path):
     """[(OLD, NEW)] of a file of renames (.github/codegen-renames): a line
     OLD=NEW per function, OLD a regular expression for its name in an older
-    revision (source_name()), NEW its name since; # starts a comment. Two
+    revision (source_name()), NEW its present name; # starts a comment. Two
     lines with one NEW fail: their functions would pair with each other's.
     A file that is not there has no renames."""
     out, seen = [], {}
