@@ -47,7 +47,7 @@ namespace {
     <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; L::wide
                            and PFFFT_WIDE_REAL_ROWS)
 
-  In the always-inline functions here, pf and vpl are arguments, not template
+  In the always-inline functions here, pf and lines are arguments, not template
   parameters as in the other passes. Their callers pass constants. With
   template parameters, Clang changes the whole-line loops of radb4 on x86-64:
   the loop for ido == 4 gets longer by 4 to 17% and uses the stack more, and
@@ -61,6 +61,8 @@ template <class L> struct Real4
   using Scalar  = typename L::Scalar;
   using Wide    = typename L::Wide;
   using WideVec = typename L::WideVec;
+  /* the vectors of a 64-byte line, 4 or 2 where the layout has PF_LINES */
+  static constexpr int per_line = 64 / sizeof(Vec);
   /* whether the row kernels are built */
   static constexpr bool wide_rows = L::wide && PFFFT_WIDE_REAL_ROWS;
   /* bodyf and bodyb take the loop block by block for an even ido, if a row has at
@@ -212,16 +214,16 @@ template <class L> struct Real4
 
   /* radf4 for an even ido, block by block. The rows ch0 and ch2 of the block
      fill from the front, ch1 and ch3 (the mirrored pairs) from the back.
-     vpl is the number of vectors per 64-byte line, or 0. vpl 0: the stores of
-     each butterfly as they come. vpl 4 (16-byte vectors, ido % 4 == 0) or 2
-     (32-byte vectors): each row in whole lines, one line per row per two pairs
-     (vpl 4) or per pair (vpl 2). In the order in which the row is filled, a
-     line starts with c0 to c3, the vector carried over from the step before
-     (the first one from firstf), so that the last line ends with e0 to e3 from
-     lastf. The lines are aligned where ch is and ido is a multiple of vpl. */
+     Without lines, the outputs of each butterfly are stored as they come.
+     With lines, each row is stored in whole 64-byte lines. ido is then a
+     multiple of per_line. A step stores one line per row, from two pairs if a
+     line has 4 vectors, from one pair if it has 2. In the order in which the
+     row is filled, a line starts with the vector carried over from the step
+     before: c0 to c3 for the rows 0 to 3, the first ones from firstf. So the
+     last line ends with e0 to e3 from lastf. The lines are aligned if ch is. */
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                   const Scalar* RESTRICT wa3, const int pf, const int vpl)
+                                   const Scalar* RESTRICT wa3, const int pf, const bool lines)
   {
     const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += ido) {
@@ -234,7 +236,7 @@ template <class L> struct Real4
       /* The first and the last elements are read from cc: with leg0, Clang keeps more addresses on
          the stack in the loops of whole lines. */
       firstf(cc[k], cc[k + l1ido], cc[k + 2 * l1ido], cc[k + 3 * l1ido], c0, c1, c2, c3);
-      if (vpl == 4) {
+      if (lines && per_line == 4) {
         /* the lines ch0[i-2 .. i+1], ch2[i-2 .. i+1], ch1[ic-2 .. ic+1], ch3[ic-2 .. ic+1]
            from the pairs i and i+2 */
         for (int i = 2; i < ido - 2; i += 4) {
@@ -269,7 +271,7 @@ template <class L> struct Real4
         /* the pair i = ido-2 (ic = 2), with the last elements */
         bflyf(leg0 + ido - 3, l1ido, wa1 + ido - 4, wa2 + ido - 4, wa3 + ido - 4, o, o + 4, o + 2,
               o + 6);
-      } else if (vpl == 2) {
+      } else if (lines) {
         /* the lines ch0[i-2 .. i-1], ch2[i-2 .. i-1], ch1[ic .. ic+1], ch3[ic .. ic+1] */
         for (int i = 2; i < ido; i += 2) {
           const int ic = ido - i;
@@ -315,7 +317,7 @@ template <class L> struct Real4
       }
       lastf(cc[ido - 1 + k], cc[ido - 1 + k + l1ido], cc[ido - 1 + k + 2 * l1ido],
             cc[ido - 1 + k + 3 * l1ido], e0, e1, e2, e3);
-      if (vpl == 4) {
+      if (lines && per_line == 4) {
         ch0[ido - 4] = c0;
         ch0[ido - 3] = o[0];
         ch0[ido - 2] = o[1];
@@ -332,7 +334,7 @@ template <class L> struct Real4
         ch3[1]       = o[6];
         ch3[2]       = o[7];
         ch3[3]       = c3;
-      } else if (vpl == 2) {
+      } else if (lines) {
         ch0[ido - 2] = c0;
         ch0[ido - 1] = e0;
         ch2[ido - 2] = c2;
@@ -423,15 +425,14 @@ template <class L> struct Real4
       }
     }
     if (ido % 2 == 0 && (pf & PF_LINES)) {
-      if (sizeof(Vec) == 16 && ido % 4 == 0) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
-      else if (sizeof(Vec) == 32) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
-      else rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+      if (ido % per_line == 0) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, true);
+      else rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
     }
     if (ido % 2 == 0 && (size_t) ido * sizeof(Vec) <= row_max_bytes &&
         (block_loop_min_bytes == 0 || (size_t) 4 * l1 * ido * sizeof(Vec) >= block_loop_min_bytes))
     {
-      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
     }
     Vec* block = ch;
@@ -510,10 +511,10 @@ template <class L> struct Real4
   }
 
   /* radb4 for an even ido, block by block. ch0 to ch3 are row k of the legs;
-     all four fill from the front. vpl, c0 to c3 and e0 to e3 as in rowsf. */
+     all four fill from the front. lines, c0 to c3 and e0 to e3 as in rowsf. */
   static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                   const Scalar* RESTRICT wa3, const int pf, const int vpl)
+                                   const Scalar* RESTRICT wa3, const int pf, const bool lines)
   {
     const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += ido) {
@@ -524,7 +525,7 @@ template <class L> struct Real4
       Vec* RESTRICT       ch3   = ch0 + 3 * l1ido;
       Reg                 o[8], q[8], c0, c1, c2, c3, e0, e1, e2, e3;
       firstb(block[0], block[2 * ido - 1], block[2 * ido], block[4 * ido - 1], c0, c1, c2, c3);
-      if (vpl == 4) {
+      if (lines && per_line == 4) {
         for (int i = 2; i < ido - 2; i += 4) {
           if (pf & PF_ALL) prefetch<L, +1>(ch0 + i - 2, ch1 + i - 2, ch2 + i - 2, ch3 + i - 2);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
@@ -551,7 +552,7 @@ template <class L> struct Real4
           c3         = q[7];
         }
         bflyb(block, ido, ido - 2, wa1, wa2, wa3, o, 2);
-      } else if (vpl == 2) {
+      } else if (lines) {
         for (int i = 2; i < ido; i += 2) {
           if (pf & PF_ALL) prefetch<L, +1>(ch0 + i - 2, ch1 + i - 2, ch2 + i - 2, ch3 + i - 2);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
@@ -587,7 +588,7 @@ template <class L> struct Real4
         }
       }
       lastb(block[ido - 1], block[ido], block[3 * ido - 1], block[3 * ido], e0, e1, e2, e3);
-      if (vpl == 4) {
+      if (lines && per_line == 4) {
         ch0[ido - 4] = c0;
         ch0[ido - 3] = o[0];
         ch0[ido - 2] = o[1];
@@ -604,7 +605,7 @@ template <class L> struct Real4
         ch3[ido - 3] = o[6];
         ch3[ido - 2] = o[7];
         ch3[ido - 1] = e3;
-      } else if (vpl == 2) {
+      } else if (lines) {
         ch0[ido - 2] = c0;
         ch0[ido - 1] = e0;
         ch1[ido - 2] = c1;
@@ -700,15 +701,14 @@ template <class L> struct Real4
       }
     }
     if (ido % 2 == 0 && (pf & PF_LINES)) {
-      if (sizeof(Vec) == 16 && ido % 4 == 0) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 4);
-      else if (sizeof(Vec) == 32) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 2);
-      else rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+      if (ido % per_line == 0) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, true);
+      else rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
     }
     if (ido % 2 == 0 && (size_t) ido * sizeof(Vec) <= row_max_bytes &&
         (block_loop_min_bytes == 0 || (size_t) 4 * l1 * ido * sizeof(Vec) >= block_loop_min_bytes))
     {
-      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, 0);
+      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
     }
     const Vec* block = cc;

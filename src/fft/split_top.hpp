@@ -98,16 +98,16 @@ template <class L> struct SplitTop
     Cplx3<L>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
   }
 
-  /* the radix-4 butterflies for e elements (x[8s..8s+7]: element s) at i:
-     Cplx4::bfly; with e = 2 each output stream gets its two elements, a
-     whole 64-byte line with 16-byte vectors, at a time */
+  /* the radix-4 butterfly for the element at i (Cplx4::bfly). With PF_LINES also the one for the
+     next element, whose inputs are x[8] to x[15]: each output stream then gets the two elements, a
+     whole 64-byte line, at a time. */
   template <int Sign>
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
-                                   const int pf, const int e)
+                                   const int pf)
   {
     Vec* y = ch + i;
     if (pf & PF_ALL) prefetch_rows<L, 4>(y, ido);
-    if (e == 1) {
+    if (!(pf & PF_LINES)) {
       Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
       return;
     }
@@ -130,13 +130,13 @@ template <class L> struct SplitTop
     Cplx5<L>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ch + i, ido);
   }
 
-  /* e elements at i (x[2p*s..]: element s); e > 1 only with p == 4 */
+  /* the butterfly of radix p for the element at i, or for two elements (bfly4) */
   template <int Sign>
   static ALWAYS_INLINE(void) bfly(const int p, const Vec* x, Vec* ch, int i, int ido,
-                                  const Scalar* wa, const int pf, const int e)
+                                  const Scalar* wa, const int pf)
   {
     if (p == 3) bfly3<Sign>(x, ch, i, ido, wa, wa + ido, pf);
-    else if (p == 4) bfly4<Sign>(x, ch, i, ido, wa, pf, e);
+    else if (p == 4) bfly4<Sign>(x, ch, i, ido, wa, pf);
     else bfly5<Sign>(x, ch, i, ido, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
   }
 
@@ -162,7 +162,7 @@ template <class L> struct SplitTop
                           x[2 * p * s + 2 * j], x[2 * p * s + 2 * j + 1]);
           }
         }
-        bfly<Sign>(p, x, ch, i, ido, wa, pf, ne);
+        bfly<Sign>(p, x, ch, i, ido, wa, pf);
       }
     } else if constexpr (backward) {
       /* the preprocess of chunk bytes of each block into tmp, then
@@ -186,7 +186,7 @@ template <class L> struct SplitTop
               x[2 * p * s + 2 * j + 1] = tmp[8 * j * C + i + 2 * s + 1];
             }
           }
-          bfly<Sign>(p, x, ch, (int) (8 * g0) + i, ido, wa, pf, ne);
+          bfly<Sign>(p, x, ch, (int) (8 * g0) + i, ido, wa, pf);
         }
       }
     }
