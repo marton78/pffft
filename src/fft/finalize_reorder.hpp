@@ -112,6 +112,7 @@ template <class L>
 template <int Blocks, class Cursor>
 void Fft<L>::cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e, bool reorder)
 {
+  assert(Blocks == 1 || reorder);
   /* one pointer per stream: GCC stores in pairs through them, but not through
      out + 2 * (q * dk + k) */
   Vec *out0 = out, *out1 = out + 2 * dk, *out2 = out + 4 * dk, *out3 = out + 6 * dk;

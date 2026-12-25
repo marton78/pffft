@@ -4,8 +4,9 @@
 
    Contract: The input and the output are different arrays.
 
-   Needs: Fft, PreprocessBlock (preprocess_block.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
-   finalize_reorder.hpp uses the macros defined here too, and undefines them.
+   Needs: Fft, PreprocessBlock (preprocess_block.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp), and
+   cplx_finalize_elements from the next file, finalize_reorder.hpp. That file uses the macros
+   defined here too, and undefines them.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -13,9 +14,9 @@
   The 8x8 blocks of the complex finalize and preprocess with eight
   lanes, each shared by its two loops (cplx_finalize and
   cplx_finalize_reorder, cplx_preprocess and cplx_reorder_preprocess).
-  Macros on the caller's named vectors r0..r7 and i0..i7, as the 4x4 blocks
-  are: with arrays of vectors (and functions that took them), Clang kept
-  the block on the stack, 66 to 100 stack accesses per block.
+  They are macros on the caller's named vectors r0..r7 and i0..i7. With
+  arrays of vectors, and functions that took them, Clang kept the block on
+  the stack: 66 to 100 stack accesses per block.
 
   DFT8_FWD: the forward DFT of length 8 of z_l = r_l + i i_l, in place, in
   natural order; with r and i swapped, the backward one. Two DFTs of length

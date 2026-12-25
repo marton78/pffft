@@ -8,6 +8,7 @@
 
    License: see pffft_priv_impl.hpp. */
 
+namespace {
 /* The eight vectors of a 4x4 block of the complex preprocess, the real and the imaginary parts of
    four elements. cplx_preprocess, cplx_reorder_preprocess and SplitTop::pre_group each load it in
    their own way. */
@@ -65,3 +66,4 @@ template <class L> struct PreprocessBlock
     out[7] = i3;
   }
 };
+} /* namespace */

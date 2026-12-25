@@ -388,8 +388,8 @@ struct Fft
 
   /* the step after the forward passes (finalize) and before the backward ones
      (preprocess) */
-  static void                cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-  static void                cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
+  static NEVER_INLINE(void)  cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
+  static NEVER_INLINE(void)  cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
   static ALWAYS_INLINE(void) real_finalize_4x4(Reg r0, Reg i0, const Vec* rest, const Vec* e,
                                                Vec* out);
   static ALWAYS_INLINE(void) real_finalize_first_block(int Ncvec, const Vec* in, const Vec* e,
@@ -442,7 +442,7 @@ struct Fft
     ALWAYS_INLINE(void)       advance() { pos.next(); }
   };
 
-  /* the same fused with the reordering */
+  /* finalize and preprocess fused with the reordering */
   static ALWAYS_INLINE(void) store_pairs(Reg a, Reg b, Scalar* p0, Scalar* p1, Scalar* p2,
                                          Scalar* p3);
   static ALWAYS_INLINE(void) load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2,
