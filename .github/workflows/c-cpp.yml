@@ -30,7 +30,7 @@ jobs:
     - name: build
       run: cmake --build build_wasm
     - name: test
-      run: ctest --test-dir build_wasm --output-on-failure
+      run: ctest --test-dir build_wasm --output-on-failure --parallel 4
 
   # 64-bit RISC-V, cross-compiled and run under qemu. TARGET_C_ARCH=none, the
   # default, must leave -march to the toolchain, as on every other target, so
@@ -41,7 +41,9 @@ jobs:
   # enables the vector extension, V, if the build machine has it. qemu takes
   # its CPU model from QEMU_CPU: build_cpu is the machine the configure-time
   # probe runs on, test_cpu the one the tests run on, so a binary built on a
-  # machine with V can be run on one without it.
+  # machine with V can be run on one without it. The builds that dispatch run
+  # every test on each CPU of vlens instead: its numbers are the CPUs' VLEN,
+  # 0 is a CPU without V. That takes long, so jobs share the CPUs.
   build_riscv64_qemu:
     name: riscv64 (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -71,24 +73,52 @@ jobs:
             dispatch: "off (TARGET_C_ARCH=auto"
           # Ubuntu 24.04's gcc 14 targets rv64gc, without V. Its default,
           # gcc 13, compiles the RVV backend to scalar code (see below).
-          - name: rv64gc toolchain, default, built with V, run without
+          - name: rv64gc toolchain, default, no V and VLEN 128
             os: ubuntu-24.04
             gcc: "-14"
             arch: none
             build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
-            test_cpu: rv64,v=false
+            vlens: 0 128
+            backend: 4xScalar
+            march: ""
+            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+          - name: rv64gc toolchain, default, VLEN 256
+            os: ubuntu-24.04
+            gcc: "-14"
+            arch: none
+            build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
+            vlens: "256"
+            backend: 4xScalar
+            march: ""
+            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+          - name: rv64gc toolchain, default, VLEN 1024
+            os: ubuntu-24.04
+            gcc: "-14"
+            arch: none
+            build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
+            vlens: "1024"
             backend: 4xScalar
             march: ""
             dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
           # the same with Clang (Ubuntu 24.04's, 18; gcc 14's cross toolchain
           # for the C and C++ libraries)
-          - name: rv64gc toolchain, Clang, default
+          - name: rv64gc toolchain, Clang, default, no V and VLEN 1024
             os: ubuntu-24.04
             gcc: "-14"
             clang: true
             arch: none
             build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
-            test_cpu: rv64,v=false
+            vlens: 0 1024
+            backend: 4xScalar
+            march: ""
+            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+          - name: rv64gc toolchain, Clang, default, VLEN 128 and 256
+            os: ubuntu-24.04
+            gcc: "-14"
+            clang: true
+            arch: none
+            build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
+            vlens: 128 256
             backend: 4xScalar
             march: ""
             dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
@@ -177,13 +207,15 @@ jobs:
       run: cmake --build build_riscv64
     - name: test
       if: matrix.test_cpu != ''
-      run: QEMU_CPU="$TEST_CPU" ctest --test-dir build_riscv64 --output-on-failure
+      run: QEMU_CPU="$TEST_CPU" ctest --test-dir build_riscv64 --output-on-failure --parallel 4
     - name: check the backend and -march
       run: bash .github/scripts/check-riscv64-build.sh build_riscv64 configure_riscv64.log
     # a build that dispatches: the variant each CPU gets, and every test on
     # each (VLEN 128, the least V has, to 1024), with V and without
     - name: the variant each CPU gets, and the tests
-      if: startsWith(matrix.dispatch, 'float:')
+      if: matrix.vlens != ''
+      env:
+        VLENS: ${{ matrix.vlens }}
       run: |
         . .github/scripts/qemu-dispatch.sh
         QEMU="qemu-riscv64 -L /usr/riscv64-linux-gnu"
@@ -194,14 +226,17 @@ jobs:
           ctest_on_cpu build_riscv64 "$1"
           echo "::endgroup::"
         }
-        check rv64,v=false 4xScalar
-        check rv64,v=true,vlen=128,vext_spec=v1.0 RVV/rv64_v
-        check rv64,v=true,vlen=256,vext_spec=v1.0 RVV/rv64_v
-        check rv64,v=true,vlen=1024,vext_spec=v1.0 RVV/rv64_v
+        for vlen in $VLENS; do
+          if [ "$vlen" = 0 ]; then
+            check rv64,v=false 4xScalar
+          else
+            check "rv64,v=true,vlen=$vlen,vext_spec=v1.0" RVV/rv64_v
+          fi
+        done
     # a build that does not dispatch has one variant per precision, the
     # baseline, everywhere
     - name: one variant
-      if: "!startsWith(matrix.dispatch, 'float:') && matrix.test_cpu != ''"
+      if: matrix.test_cpu != ''
       run: |
         QEMU_CPU="$TEST_CPU" qemu-riscv64 -L /usr/riscv64-linux-gnu build_riscv64/tests/test_simd_variants \
           --expect-count-f32=1 --expect-count-f64=1
@@ -393,11 +428,11 @@ jobs:
               -DCMAKE_EXPORT_COMPILE_COMMANDS=ON $TESTS_ONLY \
               2>&1 | tee configure_riscv64.log
             cmake --build build_riscv64 -j $(nproc)
-            QEMU_CPU="$TEST_CPU" ctest --test-dir build_riscv64 --output-on-failure
+            QEMU_CPU="$TEST_CPU" ctest --test-dir build_riscv64 --output-on-failure --parallel 4
             if [ -n "$TEST_CPU_V" ]; then
               QEMU_CPU="$TEST_CPU" build_riscv64/tests/test_simd_variants --expect-default-f32=4xScalar --expect-default-f64=4xScalar
               QEMU_CPU="$TEST_CPU_V" build_riscv64/tests/test_simd_variants --expect-default-f32=RVV/rv64_v --expect-default-f64=RVV/rv64_v
-              QEMU_CPU="$TEST_CPU_V" ctest --test-dir build_riscv64 --output-on-failure
+              QEMU_CPU="$TEST_CPU_V" ctest --test-dir build_riscv64 --output-on-failure --parallel 4
             fi
             OBJDUMP=objdump bash .github/scripts/check-riscv64-build.sh build_riscv64 configure_riscv64.log
           '
@@ -492,17 +527,21 @@ jobs:
   # library needs one). qemu's 970 and POWER5+ clear 32 bytes with dcbz,
   # where glibc's memset expects 128 (the cache line): every test runs on the
   # 32-bit CPUs and on the POWER7 (AltiVec, the variant's code without VSX),
-  # the 970 (AltiVec) and the POWER5+ (none) check the choice only.
+  # the 970 (AltiVec) and the POWER5+ (none) check the choice only. The tests
+  # take long, so three jobs per compiler share the CPUs: without AltiVec, with
+  # it, and "others", the 64-bit CPUs and the build for one CPU.
   build_ppc_qemu:
-    name: PowerPC dispatch under qemu (${{ matrix.cc }})
+    name: PowerPC dispatch under qemu (${{ matrix.cc }}, ${{ matrix.cpus }})
     runs-on: ubuntu-24.04
     container: debian:trixie
     strategy:
       fail-fast: false
       matrix:
         cc: [gcc, clang]
+        cpus: [no AltiVec, AltiVec, others]
     env:
       CC_KIND: ${{ matrix.cc }}
+      CPUS: ${{ matrix.cpus }}
     defaults:
       run:
         shell: bash
@@ -570,18 +609,24 @@ jobs:
           fi
           echo "::endgroup::"
         }
-        check build_ppc G3 4xScalar 1
-        check build_ppc 7400 ALTIVEC/ppc_altivec 1
-        check build_ppc e600 ALTIVEC/ppc_altivec 0
-        if [ "$CC_KIND" = gcc ]; then
-          check build_ppc64 power5+ 4xScalar 0
-          check build_ppc64 970 ALTIVEC/ppc_altivec 0
-          check build_ppc64 power7 ALTIVEC/ppc_altivec 1
-        fi
-        # TARGET_C_ARCH=7400: the AltiVec backend without dispatch
-        echo "::group::build_7400 -cpu 7400"
-        ctest_on_cpu build_7400 7400
-        echo "::endgroup::"
+        case "$CPUS" in
+          "no AltiVec")
+            check build_ppc G3 4xScalar 1 ;;
+          AltiVec)
+            check build_ppc 7400 ALTIVEC/ppc_altivec 1
+            check build_ppc e600 ALTIVEC/ppc_altivec 0 ;;
+          others)
+            if [ "$CC_KIND" = gcc ]; then
+              check build_ppc64 power5+ 4xScalar 0
+              check build_ppc64 970 ALTIVEC/ppc_altivec 0
+              check build_ppc64 power7 ALTIVEC/ppc_altivec 1
+            fi
+            # TARGET_C_ARCH=7400: the AltiVec backend without dispatch
+            echo "::group::build_7400 -cpu 7400"
+            ctest_on_cpu build_7400 7400
+            echo "::endgroup::" ;;
+          *) echo "::error::no CPUs named $CPUS"; exit 1 ;;
+        esac
 
   build_cortex_m55_qemu:
     runs-on: ubuntu-26.04
@@ -606,7 +651,7 @@ jobs:
       run: cmake --build build_m55
     - name: test
       # the bench_* tests allocate about 1 GiB
-      run: ctest --test-dir build_m55 --output-on-failure -E "^bench_"
+      run: ctest --test-dir build_m55 --output-on-failure --parallel 4 -E "^bench_"
 
   # Linux and macOS, natively
   # Runtime SIMD dispatch on x86-64 (cmake/simd_dispatch.cmake): one library
