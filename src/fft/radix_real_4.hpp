@@ -212,6 +212,20 @@ template <class L> struct Real4
     y1[1]         = VSUB(tr4, ti3);
   }
 
+  /* stores a line of 4 or of 2 vectors (per_line) */
+  static ALWAYS_INLINE(void) store_line(Vec* line, Reg v0, Reg v1, Reg v2, Reg v3)
+  {
+    line[0] = v0;
+    line[1] = v1;
+    line[2] = v2;
+    line[3] = v3;
+  }
+  static ALWAYS_INLINE(void) store_line(Vec* line, Reg v0, Reg v1)
+  {
+    line[0] = v0;
+    line[1] = v1;
+  }
+
   /* radf4 for an even ido, block by block. The rows ch0 and ch2 of the block
      fill from the front, ch1 and ch3 (the mirrored pairs) from the back.
      Without lines, the outputs of each butterfly are stored as they come.
@@ -247,26 +261,14 @@ template <class L> struct Real4
           }
           bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 4, o + 2, o + 6);
           bflyf(leg0 + i + 1, l1ido, wa1 + i, wa2 + i, wa3 + i, q, q + 4, q + 2, q + 6);
-          ch0[i - 2]  = c0;
-          ch0[i - 1]  = o[0];
-          ch0[i]      = o[1];
-          ch0[i + 1]  = q[0];
-          c0          = q[1];
-          ch2[i - 2]  = c2;
-          ch2[i - 1]  = o[2];
-          ch2[i]      = o[3];
-          ch2[i + 1]  = q[2];
-          c2          = q[3];
-          ch1[ic - 2] = q[5];
-          ch1[ic - 1] = o[4];
-          ch1[ic]     = o[5];
-          ch1[ic + 1] = c1;
-          c1          = q[4];
-          ch3[ic - 2] = q[7];
-          ch3[ic - 1] = o[6];
-          ch3[ic]     = o[7];
-          ch3[ic + 1] = c3;
-          c3          = q[6];
+          store_line(ch0 + i - 2, c0, o[0], o[1], q[0]);
+          c0 = q[1];
+          store_line(ch2 + i - 2, c2, o[2], o[3], q[2]);
+          c2 = q[3];
+          store_line(ch1 + ic - 2, q[5], o[4], o[5], c1);
+          c1 = q[4];
+          store_line(ch3 + ic - 2, q[7], o[6], o[7], c3);
+          c3 = q[6];
         }
         /* the pair i = ido-2 (ic = 2), with the last elements */
         bflyf(leg0 + ido - 3, l1ido, wa1 + ido - 4, wa2 + ido - 4, wa3 + ido - 4, o, o + 4, o + 2,
@@ -280,18 +282,14 @@ template <class L> struct Real4
             prefetch<L, -1>(ch1 + ic, ch3 + ic);
           }
           bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 4, o + 2, o + 6);
-          ch0[i - 2]  = c0;
-          ch0[i - 1]  = o[0];
-          c0          = o[1];
-          ch2[i - 2]  = c2;
-          ch2[i - 1]  = o[2];
-          c2          = o[3];
-          ch1[ic]     = o[5];
-          ch1[ic + 1] = c1;
-          c1          = o[4];
-          ch3[ic]     = o[7];
-          ch3[ic + 1] = c3;
-          c3          = o[6];
+          store_line(ch0 + i - 2, c0, o[0]);
+          c0 = o[1];
+          store_line(ch2 + i - 2, c2, o[2]);
+          c2 = o[3];
+          store_line(ch1 + ic, o[5], c1);
+          c1 = o[4];
+          store_line(ch3 + ic, o[7], c3);
+          c3 = o[6];
         }
       } else {
         ch0[0]       = c0;
@@ -318,31 +316,15 @@ template <class L> struct Real4
       lastf(cc[ido - 1 + k], cc[ido - 1 + k + l1ido], cc[ido - 1 + k + 2 * l1ido],
             cc[ido - 1 + k + 3 * l1ido], e0, e1, e2, e3);
       if (lines && per_line == 4) {
-        ch0[ido - 4] = c0;
-        ch0[ido - 3] = o[0];
-        ch0[ido - 2] = o[1];
-        ch0[ido - 1] = e0;
-        ch2[ido - 4] = c2;
-        ch2[ido - 3] = o[2];
-        ch2[ido - 2] = o[3];
-        ch2[ido - 1] = e2;
-        ch1[0]       = e1;
-        ch1[1]       = o[4];
-        ch1[2]       = o[5];
-        ch1[3]       = c1;
-        ch3[0]       = e3;
-        ch3[1]       = o[6];
-        ch3[2]       = o[7];
-        ch3[3]       = c3;
+        store_line(ch0 + ido - 4, c0, o[0], o[1], e0);
+        store_line(ch2 + ido - 4, c2, o[2], o[3], e2);
+        store_line(ch1, e1, o[4], o[5], c1);
+        store_line(ch3, e3, o[6], o[7], c3);
       } else if (lines) {
-        ch0[ido - 2] = c0;
-        ch0[ido - 1] = e0;
-        ch2[ido - 2] = c2;
-        ch2[ido - 1] = e2;
-        ch1[0]       = e1;
-        ch1[1]       = c1;
-        ch3[0]       = e3;
-        ch3[1]       = c3;
+        store_line(ch0 + ido - 2, c0, e0);
+        store_line(ch2 + ido - 2, c2, e2);
+        store_line(ch1, e1, c1);
+        store_line(ch3, e3, c3);
       } else {
         ch0[ido - 1] = e0;
         ch2[ido - 1] = e2;
@@ -530,44 +512,28 @@ template <class L> struct Real4
           if (pf & PF_ALL) prefetch<L, +1>(ch0 + i - 2, ch1 + i - 2, ch2 + i - 2, ch3 + i - 2);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
           bflyb(block, ido, i + 2, wa1, wa2, wa3, q, 2);
-          ch0[i - 2] = c0;
-          ch0[i - 1] = o[0];
-          ch0[i]     = o[1];
-          ch0[i + 1] = q[0];
-          c0         = q[1];
-          ch1[i - 2] = c1;
-          ch1[i - 1] = o[2];
-          ch1[i]     = o[3];
-          ch1[i + 1] = q[2];
-          c1         = q[3];
-          ch2[i - 2] = c2;
-          ch2[i - 1] = o[4];
-          ch2[i]     = o[5];
-          ch2[i + 1] = q[4];
-          c2         = q[5];
-          ch3[i - 2] = c3;
-          ch3[i - 1] = o[6];
-          ch3[i]     = o[7];
-          ch3[i + 1] = q[6];
-          c3         = q[7];
+          store_line(ch0 + i - 2, c0, o[0], o[1], q[0]);
+          c0 = q[1];
+          store_line(ch1 + i - 2, c1, o[2], o[3], q[2]);
+          c1 = q[3];
+          store_line(ch2 + i - 2, c2, o[4], o[5], q[4]);
+          c2 = q[5];
+          store_line(ch3 + i - 2, c3, o[6], o[7], q[6]);
+          c3 = q[7];
         }
         bflyb(block, ido, ido - 2, wa1, wa2, wa3, o, 2);
       } else if (lines) {
         for (int i = 2; i < ido; i += 2) {
           if (pf & PF_ALL) prefetch<L, +1>(ch0 + i - 2, ch1 + i - 2, ch2 + i - 2, ch3 + i - 2);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
-          ch0[i - 2] = c0;
-          ch0[i - 1] = o[0];
-          c0         = o[1];
-          ch1[i - 2] = c1;
-          ch1[i - 1] = o[2];
-          c1         = o[3];
-          ch2[i - 2] = c2;
-          ch2[i - 1] = o[4];
-          c2         = o[5];
-          ch3[i - 2] = c3;
-          ch3[i - 1] = o[6];
-          c3         = o[7];
+          store_line(ch0 + i - 2, c0, o[0]);
+          c0 = o[1];
+          store_line(ch1 + i - 2, c1, o[2]);
+          c1 = o[3];
+          store_line(ch2 + i - 2, c2, o[4]);
+          c2 = o[5];
+          store_line(ch3 + i - 2, c3, o[6]);
+          c3 = o[7];
         }
       } else {
         ch0[0] = c0;
@@ -589,31 +555,15 @@ template <class L> struct Real4
       }
       lastb(block[ido - 1], block[ido], block[3 * ido - 1], block[3 * ido], e0, e1, e2, e3);
       if (lines && per_line == 4) {
-        ch0[ido - 4] = c0;
-        ch0[ido - 3] = o[0];
-        ch0[ido - 2] = o[1];
-        ch0[ido - 1] = e0;
-        ch1[ido - 4] = c1;
-        ch1[ido - 3] = o[2];
-        ch1[ido - 2] = o[3];
-        ch1[ido - 1] = e1;
-        ch2[ido - 4] = c2;
-        ch2[ido - 3] = o[4];
-        ch2[ido - 2] = o[5];
-        ch2[ido - 1] = e2;
-        ch3[ido - 4] = c3;
-        ch3[ido - 3] = o[6];
-        ch3[ido - 2] = o[7];
-        ch3[ido - 1] = e3;
+        store_line(ch0 + ido - 4, c0, o[0], o[1], e0);
+        store_line(ch1 + ido - 4, c1, o[2], o[3], e1);
+        store_line(ch2 + ido - 4, c2, o[4], o[5], e2);
+        store_line(ch3 + ido - 4, c3, o[6], o[7], e3);
       } else if (lines) {
-        ch0[ido - 2] = c0;
-        ch0[ido - 1] = e0;
-        ch1[ido - 2] = c1;
-        ch1[ido - 1] = e1;
-        ch2[ido - 2] = c2;
-        ch2[ido - 1] = e2;
-        ch3[ido - 2] = c3;
-        ch3[ido - 1] = e3;
+        store_line(ch0 + ido - 2, c0, e0);
+        store_line(ch1 + ido - 2, c1, e1);
+        store_line(ch2 + ido - 2, c2, e2);
+        store_line(ch3 + ido - 2, c3, e3);
       } else {
         ch0[ido - 1] = e0;
         ch1[ido - 1] = e1;
