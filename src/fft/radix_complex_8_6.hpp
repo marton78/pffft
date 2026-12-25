@@ -13,10 +13,10 @@
     even outputs from DFT-4 of (x0+x4, x1+x5, x2+x6, x3+x7)
     odd  outputs from DFT-4 of (x0-x4, x1-x5, x2-x6, x3-x7)*W8^k
 
-  factorize_complex puts a factor 8 only last, where its ido is 1 and so
-  the ido passed here (idot of cfftf1_ps) is 2: each row is one complex vector
-  and the twiddles are all 1, as in the ido == 2 branch of radix 4. So
-  this pass takes no twiddles, and the strides are constants.
+  factorize_complex puts a factor 8 only last. There each row is one complex
+  element, so ido, which counts vectors, is 2, and the twiddles are all 1, as
+  in the ido == 2 branch of radix 4. So this pass takes no twiddles, and the
+  strides are constants.
 */
 /* The radix-8 [re | im] loop writes 8 output streams l1ido vectors apart.
    Where that is a multiple of the size of one way of the L1 data cache

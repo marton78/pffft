@@ -1285,7 +1285,7 @@ int main(int argc, char **argv)
     }
   }
   /* complex sizes whose N/SIMD_SZ has no factor 4, so that the last pass is
-     a radix-3 or radix-5 one at ido == 1 (idot == 2 in cfftf1_ps):
+     a radix-3 or radix-5 one, whose rows have one element (ido == 1):
      a single pass (3, 5), a 3 after 5s (15, 45, 75, 135, 375, 1875),
      only 3s (9, 81), only 5s (25, 125) and a lone 2 with 5s, which stays
      a radix-2 pass (10, 50, 250). As a control, a lone 2 with a 3, which

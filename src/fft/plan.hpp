@@ -5,7 +5,7 @@
    cfftb_il_ps include the sweep that uninterleaves the input or interleaves the output.
 
    Needs: Fft, rfftf_pass_ps, rfftb_pass_ps and cfft_pass_ps (passes.hpp), split_top_fused
-   (split.hpp), CplxPass (radix.hpp), SplitTop, the flags (pass_policy.hpp).
+   (split.hpp), CplxPass and RadixList (radix.hpp), SplitTop, the flags (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -158,16 +158,15 @@ typename Fft<L>::Vec* Fft<L>::cfftb_il_ps(int nf, const Pass* pass, const Vec* i
 {
   const Vec* in    = input;
   Vec*       out   = (in == work2 ? work1 : work2);
-  const int  isign = +1, pf = pf_mask & pass_flags;
+  const int  isign = +1;
+  int        pf    = pf_mask & pass_flags; /* not const: GCC 7 stops with an internal error */
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 2);
-  const int last = pass[nf - 1].ip;
-  if (last == 8) CplxPass<L, 8>::backward_il(pf, pass[nf - 1].l1, in, out);
-  else if (last == 6) CplxPass<L, 6>::backward_il(pf, pass[nf - 1].l1, in, out);
-  else {
-    assert(last == 4); /* factorize_complex puts 8, 6 or 4 last */
-    CplxPass<L, 4>::backward_il(pf, pass[nf - 1].l1, in, out);
-  }
+  /* factorize_complex puts 8, 6 or 4 last */
+  const Pass& last = pass[nf - 1];
+  RadixList<8, 6, 4>::dispatch(last.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    CplxPass<L, P>::backward_il(pf, last.l1, in, out);
+  });
   return out;
 }
 

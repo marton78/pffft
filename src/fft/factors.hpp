@@ -151,8 +151,8 @@ Factors Fft<L>::factorize_complex(int n)
   /* decompose() puts the lone factor 2, if there is one, first and the 4s
      last: [2, ..., 4]. Merge the 2 into the last 4 as one radix-8 pass:
      one pass fewer over the data, and the radix-2 pass that goes away is
-     one with twiddles. The last pass has ido == 1 (idot == 2 in
-     cfftf1_ps), hence no twiddles, so passf8 holds only its 8 inputs
+     one with twiddles. The last pass has ido == 1 (one complex
+     element per row), hence no twiddles, so passf8 holds only its 8 inputs
      and temporaries. Factoring by {5,3,8,4,2} instead, which makes all
      but the last radix-8 pass one with twiddles, made complex transforms of
      length N = 16384 with four lanes (n = N/4 = 4096: 8, 8, 8, 8) 15-27%

@@ -1,71 +1,29 @@
 /* The passes of a transform one after the other: rfftf1_ps, rfftb1_ps and cfftf1_ps.
-   rfftf_pass_ps, rfftb_pass_ps and cfft_pass_ps find the kernel for the radix of a pass.
+   rfftf_pass_ps, rfftb_pass_ps and cfft_pass_ps run the pass of a radix.
 
    Contract: The input may be one of the work arrays. The passes write work1 and work2 in turn,
    and the functions return the one with the result.
 
-   Needs: Fft, the templates of the passes, the flags (pass_policy.hpp).
+   Needs: Fft, the templates of the passes, PassRadices (radix.hpp), the flags (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 /* one radix-ip pass of the real forward FFT, as in rfftf1_ps; wa: its twiddles */
 template <class L>
 void Fft<L>::rfftf_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, const Scalar* wa,
-                           [[maybe_unused]] int pf)
+                           int pf)
 {
-  switch (ip) {
-  case 5:
-    RealPass<L, 5>::forward(pf, ido, l1, in, out, wa);
-    break;
-  case 8:
-    RealPass<L, 8>::forward(pf, ido, l1, in, out, wa);
-    break;
-  case 6:
-    RealPass<L, 6>::forward(pf, ido, l1, in, out, wa);
-    break;
-  case 4:
-    RealPass<L, 4>::forward(pf, ido, l1, in, out, wa);
-    break;
-  case 3:
-    RealPass<L, 3>::forward(pf, ido, l1, in, out, wa);
-    break;
-  case 2:
-    RealPass<L, 2>::forward(pf, ido, l1, in, out, wa);
-    break;
-  default:
-    assert(0);
-    break;
-  }
+  PassRadices::dispatch(
+      ip, [&](auto P) ALWAYS_INLINE_LAMBDA { RealPass<L, P>::forward(pf, ido, l1, in, out, wa); });
 }
 
 /* one radix-ip pass of the real backward FFT, as in rfftb1_ps */
 template <class L>
 void Fft<L>::rfftb_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, const Scalar* wa,
-                           [[maybe_unused]] int pf)
+                           int pf)
 {
-  switch (ip) {
-  case 5:
-    RealPass<L, 5>::backward(pf, ido, l1, in, out, wa);
-    break;
-  case 8:
-    RealPass<L, 8>::backward(pf, ido, l1, in, out, wa);
-    break;
-  case 6:
-    RealPass<L, 6>::backward(pf, ido, l1, in, out, wa);
-    break;
-  case 4:
-    RealPass<L, 4>::backward(pf, ido, l1, in, out, wa);
-    break;
-  case 3:
-    RealPass<L, 3>::backward(pf, ido, l1, in, out, wa);
-    break;
-  case 2:
-    RealPass<L, 2>::backward(pf, ido, l1, in, out, wa);
-    break;
-  default:
-    assert(0);
-    break;
-  }
+  PassRadices::dispatch(
+      ip, [&](auto P) ALWAYS_INLINE_LAMBDA { RealPass<L, P>::backward(pf, ido, l1, in, out, wa); });
 }
 
 /* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here */
@@ -153,31 +111,13 @@ typename Fft<L>::Vec* Fft<L>::rfftb1_ps(int n, const Vec* input_readonly, Vec* w
 /* one radix-ip pass of the complex FFT, as in cfftf1_ps; wa: its twiddles */
 template <class L>
 void Fft<L>::cfft_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, const Scalar* wa,
-                          int isign, [[maybe_unused]] int pf)
+                          int isign, int pf)
 {
-  int idot = ido + ido;
-  switch (ip) {
-  case 8:
-    CplxPass<L, 8>::call(pf, idot, l1, in, out, wa, isign);
-    break;
-  case 6:
-    CplxPass<L, 6>::call(pf, idot, l1, in, out, wa, isign);
-    break;
-  case 5:
-    CplxPass<L, 5>::call(pf, idot, l1, in, out, wa, isign);
-    break;
-  case 4:
-    CplxPass<L, 4>::call(pf, idot, l1, in, out, wa, isign);
-    break;
-  case 2:
-    CplxPass<L, 2>::call(pf, idot, l1, in, out, wa, isign);
-    break;
-  case 3:
-    CplxPass<L, 3>::call(pf, idot, l1, in, out, wa, isign);
-    break;
-  default:
-    assert(0);
-  }
+  /* The vectors per row. If each call computes them, Clang and GCC make the drivers longer. */
+  const int row = 2 * ido;
+  PassRadices::dispatch(ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    CplxPass<L, P>::call(pf, row, l1, in, out, wa, isign);
+  });
 }
 
 /* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here.
