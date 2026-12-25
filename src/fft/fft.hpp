@@ -55,17 +55,17 @@ struct SplitPos
   int    L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
   size_t M[IFAC_MAX_SIZE], off;
 
-  /* goes to element 0 of a transform of n elements with the factors ifac */
-  void                init(int n, const int* ifac, int levels);
+  /* goes to element 0 of a transform of n elements, whose first radices are given: one per level */
+  void                init(int n, const int* radices, int levels);
   ALWAYS_INLINE(void) next();
 };
 
-void SplitPos::init(int n, const int* ifac, int levels)
+void SplitPos::init(int n, const int* radices, int levels)
 {
   L   = levels;
   off = 0;
   for (int l = 0; l < levels; ++l) {
-    p[l]  = ifac[2 + l];
+    p[l]  = radices[l];
     j[l]  = 0;
     n    /= p[l];
     M[l]  = (size_t) n;

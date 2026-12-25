@@ -66,10 +66,12 @@ template <class L>
 int Fft<L>::split_levels(const Factors& factors, int vec_per_elem, size_t split_max)
 {
   const size_t elem_bytes = vec_per_elem * sizeof(Vec);
+  int          n          = factors.length(); /* of a block of the lowest level */
   int          levels     = 0;
-  for (int n = factors.length(); factors.count() - levels > 2 && n * elem_bytes > split_max;
-       ++levels)
+  while (factors.count() - levels > 2 && n * elem_bytes > split_max) {
     n /= factors.radix(levels);
+    ++levels;
+  }
   return levels;
 }
 
@@ -221,10 +223,8 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
 [[maybe_unused]] static void split_real_hi_init(SplitPos& hi, int& P, int n, const int* ifac,
                                                 int levels)
 {
-  int sub[IFAC_MAX_SIZE];
   P = ifac[2];
-  split_sub_ifac(ifac, sub);
-  hi.init(n / ifac[2], sub, levels - 1);
+  hi.init(n / P, ifac + 3, levels - 1); /* ifac + 3: the radices after the first one */
   for (int l = 0; l < levels - 1; ++l) P *= hi.p[l];
 }
 
@@ -447,9 +447,9 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const S
   return res == y + (size_t) (p - 1) * M ? y : x;
 }
 
-/* whether the composed backward real transform ends in the other array than
-   the uncomposed one: it moves the data levels + 1 + (the leaves' passes,
-   one fewer) times, that one 2*levels + (the leaves' passes) */
+/* Whether the composed backward real transform ends in the other array than the uncomposed one. The
+   uncomposed one moves the data once more per level, for the interleave of that level. The composed
+   one has a single interleave, which also does one pass of the leaves. */
 [[maybe_unused]] static bool split_real_bwd_flip(bool composed, int levels)
 {
   return composed && levels % 2 != 0;
@@ -466,14 +466,12 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
   [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftf1_ps(n, in, a, b, wa, ifac, pf);
   if (thr.compose) {
-    /* the sweep, the leaves' passes (one fewer) and one per level
-       move the data: the sweep writes x so that the result ends where the
-       uncomposed transform has it, but not over in */
-    int  r = split_real_fused(ifac, levels), nfl = ifac[1] - levels;
-    Vec* want = (nfl & 1) ? a : b;
-    Vec* x    = ((nfl + levels) & 1) ? want : (want == a ? b : a);
-    if (x == in) x = (x == a ? b : a); /* in place: the result ends in the other one */
-    split_real_dein_composed(n, ifac, levels, r, in, x);
+    /* The uncomposed transform writes a first and then moves the data once more per level than
+       this one. So with an odd number of levels this one starts in b, and both end in the same
+       array. The sweep must not write over in: then the result ends in the other array. */
+    Vec* x = levels % 2 != 0 ? b : a;
+    if (x == in) x = (x == a ? b : a);
+    split_real_dein_composed(n, ifac, levels, split_real_fused(ifac, levels), in, x);
     return rfftf_split_up_ps(n, x, x == a ? b : a, wa, ifac, levels, thr);
   }
   assert(in != a);

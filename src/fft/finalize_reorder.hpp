@@ -383,7 +383,7 @@ void Fft<L>::split_cplx_last_composed(int Ncvec, const int* ifac, int levels, co
 {
   assert(src != out);
   SplitPos pos;
-  pos.init(Ncvec, ifac, levels);
+  pos.init(Ncvec, ifac + 2, levels);
   LeafCursor cursor{src, pos};
   split_cplx_last_sweep(cursor, Ncvec, out, e, backward, reorder, lines);
 }
