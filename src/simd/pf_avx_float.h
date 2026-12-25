@@ -51,8 +51,7 @@
 namespace {
 struct AvxF32x8
 {
-  static constexpr int  lanes          = 8;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 8;
 
   using Scalar = float;
   using Vec __attribute__((aligned(16))) = __m256;
@@ -62,9 +61,10 @@ struct AvxF32x8
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = 64; /* the type aligns an array less than its registers */
-  static constexpr int arithmetic  = PF_ARITHMETIC_CALLS;
-  static constexpr int shuffles    = PF_SHUFFLES_IN_ORDER;
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = 64; /* the type aligns an array less than its registers */
+  static constexpr int arithmetic   = PF_ARITHMETIC_CALLS;
+  static constexpr int shuffles     = PF_SHUFFLES_IN_ORDER;
 
   static ALWAYS_INLINE(Vec) zero() { return _mm256_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_ps(s); }
@@ -75,7 +75,6 @@ struct AvxF32x8
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_ps(a, b, c); }
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm256_loadu_ps(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_ps(p); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)

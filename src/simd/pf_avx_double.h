@@ -41,8 +41,8 @@
 #include <immintrin.h>
 /* Two alignments matter here:
    - The interface asks for buffers aligned to 32 bytes, with every x86 backend
-     for double (pffft_double.h). aligned() checks this, and so do the
-     assertions of a debug build.
+     for double (pffft_double.h). buffer_align says so. The assertions of a
+     debug build check it.
    - The type Vec tells the compiler which addresses the instructions must take.
      The vectors of the SSE2 backend are aligned to 16 bytes, so a release build
      with that backend also runs on buffers aligned to 16 bytes, such as those of
@@ -56,8 +56,7 @@
 namespace {
 struct AvxF64x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = double;
 #ifdef PFFFT_AVX_DOUBLE_UNALIGNED
@@ -68,18 +67,15 @@ struct AvxF64x4
   static constexpr int stack_align = alignof(Vec);
 #endif
   using Reg = Vec;
-  /* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as Microsoft's
-     ABI does, where the union would keep the 32 bytes of __m256d whatever Vec
-     says; packed and aligned to 16 it has 16 in both layouts */
-#ifdef PFFFT_AVX_DOUBLE_UNALIGNED
-  union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
-#else
-  union PF_MAY_ALIAS Union
-#endif
+  /* The union has the alignment of Vec. The attribute "packed" is there for
+     clang-cl, which follows Microsoft's ABI. Without the attribute, this ABI
+     gives the union the 32 bytes of __m256d. */
+  union __attribute__((packed, aligned(alignof(Vec)))) PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int buffer_align = 32;
 
   static ALWAYS_INLINE(Vec) zero() { return _mm256_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_pd(s); }
@@ -92,7 +88,6 @@ struct AvxF64x4
 #endif
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm256_load_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_pd(p); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   /* two shuffles within the 128-bit lanes and two across them */

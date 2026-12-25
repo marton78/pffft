@@ -47,7 +47,8 @@ struct NeonF32x4
 
   using Scalar = float;
   using Reg    = float32x4_t;
-  /* The alignment of Vec is the alignment that aligned() asks for:
+  /* The alignment of Vec is also the one that the buffers must have
+     (buffer_align):
      - 64-bit Arm: 4 bytes. The instructions ldr and str take any address, so
        the transforms accept every buffer of floats. The alignment of
        float32x4_t is 16 bytes. A compiler may rely on the alignment of a type,
@@ -64,12 +65,8 @@ struct NeonF32x4
        These instructions fault on a buffer that is aligned less. */
 #  if !defined(__arm__) && defined(__ARM_FEATURE_UNALIGNED)
   using Vec __attribute__((aligned(4))) = float32x4_t;
-  static constexpr bool requires_align  = false;
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x3) == 0; }
 #  else
-  using Vec                            = float32x4_t;
-  static constexpr bool requires_align = true;
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return (uintptr_t) p % alignof(Vec) == 0; }
+  using Vec = float32x4_t;
 #  endif
   /* The union has the alignment of Vec. The attribute "packed" is there for
      clang-cl, which follows Microsoft's ABI. Without the attribute, this ABI
@@ -79,7 +76,8 @@ struct NeonF32x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Reg);
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = alignof(Reg);
 
   static ALWAYS_INLINE(Vec) zero() { return vdupq_n_f32(0); }
   /* a load that fills all lanes, so by reference: GCC for 32-bit Arm moves a

@@ -25,17 +25,10 @@ template <class L> struct OpsTest
     const volatile Scalar one = 1;
     x[0]                      = one;
     for (int k = 1; k < 8 * L::lanes; ++k) x[k] = x[k - 1] + one;
-    /* x is aligned to 64 bytes. VALIGNED must
-       - accept x;
-       - refuse an odd address;
-       - refuse x + 1 where the backend needs more than an aligned scalar
-         (requires_align), and accept x + 1 elsewhere;
-       - refuse every address that is aligned less than Vec or Union, the types
-         of the vectors in memory. The loop below checks this. */
-    bool wrong =
-        !VALIGNED(x) || VALIGNED((const char*) x + 1) || VALIGNED(x + 1) == Ops::requires_align;
-    for (size_t a = alignof(Scalar); a < alignof(Vec) || a < alignof(Union); a *= 2)
-      wrong = wrong || VALIGNED((const char*) x + a);
+    /* x is aligned to 64 bytes */
+    bool wrong = false;
+    for (int k = 0; k <= 64; ++k)
+      wrong = wrong || VALIGNED((const char*) x + k) != (k % Ops::buffer_align == 0);
     if (wrong) {
       fprintf(stderr, "VALIGNED is wrong\n");
       ++numErrs;

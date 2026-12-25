@@ -15,8 +15,7 @@
                             in alignment only:
                             - Vec is the type of a vector in memory. Every
                               pointer or reference to a buffer uses Vec. The
-                              alignment of Vec is at most the alignment that
-                              aligned() asks for.
+                              alignment of Vec is at most buffer_align.
                             - Reg is Vec in most backends. In the float
                               backends of NEON on 64-bit Arm and of WebAssembly
                               it is the compiler's own type, whose alignment is
@@ -38,8 +37,10 @@
                             not define this, but GCC and Clang do
      lanes                  the number of lanes; the header has it in SIMD_SZ
                             too, for the preprocessor
-     requires_align         whether aligned() refuses a buffer that is aligned
-                            as a scalar only
+     buffer_align           the alignment, in bytes, that the input, the output
+                            and the work array of a transform must have. It is a
+                            multiple of the alignments of Vec and of Union
+                            (pffft_layout.hpp checks this)
      stack_align            the alignment of an array of Vec on the stack, in
                             bytes: that of Vec, or more where Vec has less
                             than its registers (the AVX vectors, and float with
@@ -66,9 +67,8 @@
                             tests/test_fused_rounding.c tests the first case.
      nmadd(a, b, c)         c - a*b, rounded like madd
      load(p), loadu(p)      from the lanes at p. p must be aligned
-                            - for load, as aligned() asks;
+                            - for load, to buffer_align bytes;
                             - for loadu, as a scalar only
-     aligned(p)             whether the transforms take a buffer at p
      swap_hl(a, b)          the lower half of b and the upper half of a
      interleave2(a, b, lo, hi)
                             lo = [a0 b0 a1 b1 ...], hi the same of the upper
@@ -293,9 +293,17 @@ using v4sf_union = PF_OPS::Union;
     ar = VMADD(ar, br, t_);                    \
   } while (0)
 
+/* whether the transforms of this struct take a buffer at p */
+namespace {
+template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
+{
+  return (uintptr_t) p % OpsT::buffer_align == 0;
+}
+} /* namespace */
+#define VALIGNED(p) is_aligned<Ops>(p)
+
 #define VLOAD_ALIGNED(p)       Ops::load(p)
 #define VLOAD_UNALIGNED(p)     Ops::loadu(p)
-#define VALIGNED(p)            Ops::aligned(p)
 #define VSWAPHL(a, b)          Ops::swap_hl(a, b)
 #define VSET_LANE0(a, s)       Ops::set_lane0(a, s)
 #define VREV_S(a)              Ops::reverse(a)

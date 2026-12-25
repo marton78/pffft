@@ -107,6 +107,8 @@ struct Layout
   static constexpr bool store_by_pairs = PairsOf<Ops>::store;
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
+  static_assert(Ops::buffer_align % alignof(Vec) == 0 && Ops::buffer_align % alignof(Union) == 0,
+                "a valid buffer can be aligned less than the vectors in it");
 };
 
 /* the layout of this copy with four lanes, or with one */

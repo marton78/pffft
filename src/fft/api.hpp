@@ -164,7 +164,7 @@ struct EightApi
                                       Scalar* output, Scalar* work, pffft_direction_t direction,
                                       int ordered)
   {
-    assert(!work || EightFft::Ops::aligned(work));
+    assert(!work || is_aligned<EightFft::Ops>(work));
     if (!work)
       EightFft::transform_on_stack((const EightSetup*) setup, input, output, direction, ordered);
     else
@@ -194,14 +194,14 @@ struct EightApi
 };
 } /* namespace */
 
-/* the caller's work array must be aligned as Ops::aligned() asks; the one on the
-   stack (transform_on_stack) is aligned to Ops::stack_align, which is less in
-   some backends (SSE2 and four scalars for double, RISC-V, ...) */
+/* The caller's work array must be aligned to Ops::buffer_align bytes. The work
+   array on the stack (transform_on_stack) is aligned to Ops::stack_align. This is
+   less in some backends (SSE2 and four scalars for double, RISC-V, ...). */
 extern "C" void PF_VNAME(transform)(const SETUP_STRUCT* setup, const Scalar* input, Scalar* output,
                                     Scalar* work, pffft_direction_t direction)
 {
   if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, 0);
-  assert(!work || SimdFft::Ops::aligned(work));
+  assert(!work || is_aligned<SimdFft::Ops>(work));
   PF_VNAME(transform_internal)((const SimdSetup*) setup, input, output, (SimdFft::Vec*) work,
                                direction, 0);
 }
@@ -211,7 +211,7 @@ extern "C" void PF_VNAME(transform_ordered)(const SETUP_STRUCT* setup, const Sca
                                             pffft_direction_t direction)
 {
   if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, 1);
-  assert(!work || SimdFft::Ops::aligned(work));
+  assert(!work || is_aligned<SimdFft::Ops>(work));
   PF_VNAME(transform_internal)((const SimdSetup*) setup, input, output, (SimdFft::Vec*) work,
                                direction, 1);
 }

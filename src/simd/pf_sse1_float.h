@@ -55,8 +55,7 @@
 namespace {
 struct SseF32x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = float;
   using Vec    = __m128;
@@ -66,7 +65,8 @@ struct SseF32x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return _mm_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm_set1_ps(s); }
@@ -82,7 +82,6 @@ struct SseF32x4
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm_load_ps(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm_loadu_ps(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { _mm_storeu_ps(p, v); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   /* The second output is written first, here and in uninterleave2: in the
