@@ -2,6 +2,9 @@
    pffft_ or the pffftd_ names. Returns the number of failures. */
 static int SV_FN(const char *prec, int expect_count, const char *expect_default) {
   static const int sizes[] = {32, 64, 96, 128, 480, 1024, 2400, 16384};
+  /* Static, so it needs no memset. On the POWER5+ that qemu emulates, the memset of glibc leaves
+     some bytes as they were. */
+  static pffft_tuning_t zeroed;
   int n, k, a, b, i, failed = 0, nrun = 0, run[16];
   size_t arch_len;
   const char *def;
@@ -73,9 +76,8 @@ static int SV_FN(const char *prec, int expect_count, const char *expect_default)
            SV(variant_name)(run[nrun - 1]));
     failed++;
   }
-  memset(&t, 0, sizeof t);
-  t.size = sizeof t;
-  s = SV(new_setup_tuned)(64, PFFFT_REAL, &t);
+  zeroed.size = sizeof zeroed;
+  s = SV(new_setup_tuned)(64, PFFFT_REAL, &zeroed);
   if (!s || strcmp(SV(variant_in_use)(s), def) != 0) {
     printf("FAILED: %s: variant=0 does not run the default %s\n", prec, def);
     failed++;
