@@ -302,8 +302,9 @@ struct Fft
 
   /* the split transforms: their blocks one after the other */
   static int split_levels(const Factors& factors, int vec_per_elem, size_t split_max);
-  static NEVER_INLINE(void) split_interleave(int p, int M, int e, const Vec* src, Vec* dst);
-  static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const Vec* src, Vec* dst);
+  template <int vec_per_elem>
+  static NEVER_INLINE(void) split_interleave(int p, int M, const Vec* src, Vec* dst);
+  static NEVER_INLINE(void) split_deinterleave(int p, int M, const Vec* src, Vec* dst);
   static Vec* cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,
                             int levels, Thresholds thr);
   static Vec* cfft_split_sub_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,

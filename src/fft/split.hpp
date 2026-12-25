@@ -75,40 +75,25 @@ int Fft<L>::split_levels(const Factors& factors, int vec_per_elem, size_t split_
   return levels;
 }
 
-/* x[p*m + j] = blk_j[m]: p blocks of M elements of e vectors (e = 1 or 2) */
+/* dst[p*m + j] = block j [m]: p blocks of M elements, each of vec_per_elem vectors (1 or 2) */
 template <class L>
-void Fft<L>::split_interleave(int p, int M, int e, const Vec* src, Vec* dst)
+template <int vec_per_elem>
+void Fft<L>::split_interleave(int p, int M, const Vec* src, Vec* dst)
 {
-  if (e == 2) {
-    for (int m = 0; m < M; ++m) {
-      for (int j = 0; j < p; ++j) {
-        dst[0]  = src[2 * ((size_t) j * M + m)];
-        dst[1]  = src[2 * ((size_t) j * M + m) + 1];
-        dst    += 2;
-      }
-    }
-  } else {
-    for (int m = 0; m < M; ++m) {
-      for (int j = 0; j < p; ++j) {
-        *dst++ = src[(size_t) j * M + m];
-      }
+  for (int m = 0; m < M; ++m) {
+    for (int j = 0; j < p; ++j) {
+      const Vec* element = src + vec_per_elem * ((size_t) j * M + m);
+      for (int v = 0; v < vec_per_elem; ++v) dst[v] = element[v];
+      dst += vec_per_elem;
     }
   }
 }
 
-/* blk_j[m] = x[p*m + j] */
+/* block j [m] = src[p*m + j]: into p blocks of M elements, of one vector each */
 template <class L>
-void Fft<L>::split_deinterleave(int p, int M, int e, const Vec* src, Vec* dst)
+void Fft<L>::split_deinterleave(int p, int M, const Vec* src, Vec* dst)
 {
-  if (e == 2) {
-    for (int m = 0; m < M; ++m) {
-      for (int j = 0; j < p; ++j) {
-        dst[2 * ((size_t) j * M + m)]      = src[0];
-        dst[2 * ((size_t) j * M + m) + 1]  = src[1];
-        src                               += 2;
-      }
-    }
-  } else if (sizeof(Vec) >= 16 && M % (int) (64 / sizeof(Vec)) == 0) {
+  if (sizeof(Vec) >= 16 && M % (int) (64 / sizeof(Vec)) == 0) {
     /* vpl consecutive m of a block at a time: a whole 64-byte line of it,
        which cores that read a line before a partial write of it do not read */
     const int vpl = (int) (64 / sizeof(Vec));
@@ -120,9 +105,7 @@ void Fft<L>::split_deinterleave(int p, int M, int e, const Vec* src, Vec* dst)
     }
   } else {
     for (int m = 0; m < M; ++m) {
-      for (int j = 0; j < p; ++j) {
-        dst[(size_t) j * M + m] = *src++;
-      }
+      for (int j = 0; j < p; ++j) dst[(size_t) j * M + m] = *src++;
     }
   }
 }
@@ -153,10 +136,10 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar*
      they are (split_cplx_last_composed) */
   if (thr.compose) return res;
   if (res == b) {
-    split_interleave(p, M, 2, b, a);
+    split_interleave<2>(p, M, b, a);
     return a;
   }
-  split_interleave(p, M, 2, a, b);
+  split_interleave<2>(p, M, a, b);
   return b;
 }
 
@@ -478,7 +461,7 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
   const int p = ifac[2], M = n / p;
   int       sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
-  split_deinterleave(p, M, 1, in, a);
+  split_deinterleave(p, M, in, a);
   const Vec* res = nullptr;
   for (int j = 0; j < p; ++j) {
     res = rfftf_split_ps(M, a + (size_t) j * M, b + (size_t) j * M, a + (size_t) j * M,
@@ -518,10 +501,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
                          levels - 1, thr);
   }
   if (res == b + (size_t) (p - 1) * M) {
-    split_interleave(p, M, 1, b, a);
+    split_interleave<1>(p, M, b, a);
     return a;
   }
-  split_interleave(p, M, 1, a, b);
+  split_interleave<1>(p, M, a, b);
   return b;
 }
 
