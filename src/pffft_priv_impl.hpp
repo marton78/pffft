@@ -73,11 +73,11 @@
 
 /* the kernels of the passes, as templates of the layout */
 #include "pffft_layout.hpp"
-#include "fft/complex_radix2_to_5.hpp"
-#include "fft/complex_radix8_6.hpp"
-#include "fft/real_radix2_3.hpp"
-#include "fft/real_radix4.hpp"
-#include "fft/real_radix5_8_6.hpp"
+#include "fft/radix_complex_2_to_5.hpp"
+#include "fft/radix_complex_8_6.hpp"
+#include "fft/radix_real_2_3.hpp"
+#include "fft/radix_real_4.hpp"
+#include "fft/radix_real_5_8_6.hpp"
 #include "fft/finalize_blocks.hpp"
 #include "fft/split_top.hpp"
 #include "fft/instances.hpp"

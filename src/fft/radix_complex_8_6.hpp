@@ -1,7 +1,7 @@
 /* The complex passes of radix 8 and 6: Cplx8 and Cplx6. instances.hpp instantiates their
    four-lane kernels.
 
-   Contract: As for Cplx3 (complex_radix2_to_5.hpp), but these are always last passes and have
+   Contract: As for Cplx3 (radix_complex_2_to_5.hpp), but these are always last passes and have
    no twiddles. passb8_il and passb6_il write their output interleaved.
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the

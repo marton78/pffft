@@ -985,11 +985,16 @@ jobs:
       if: runner.arch == 'ARM64'
       run: |
         SAN="-fsanitize=alignment -fno-sanitize-recover=alignment"
-        cmake -S . -B build-align -DCMAKE_BUILD_TYPE=RelWithDebInfo $NO_BENCH_FFTS "-DCMAKE_C_FLAGS=$SAN" "-DCMAKE_CXX_FLAGS=$SAN"
-        cmake --build build-align --parallel --target test_pffft_align16
-        ctest --test-dir build-align --output-on-failure -R '^test_pffft_align16$' | tee ctest-align.log
-        # the test must have run: not skipped, not missing
-        grep -qE "test_pffft_align16 \.+ +Passed" ctest-align.log || { echo "::error::the test did not run"; exit 1; }
+        for opt in "" "-mstrict-align"; do  # with the option, float needs 16 bytes
+          dir="build-align$opt"; want="16, 8 and 4"; [ -z "$opt" ] || want="16"
+          cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=RelWithDebInfo $NO_BENCH_FFTS "-DCMAKE_C_FLAGS=$SAN $opt" "-DCMAKE_CXX_FLAGS=$SAN $opt"
+          cmake --build "$dir" --parallel --target test_pffft_align16
+          ctest --test-dir "$dir" -V -R '^test_pffft_align16$' | tee ctest-align.log
+          # the test must have run: not skipped, not missing
+          grep -qE "test_pffft_align16 \.+ +Passed" ctest-align.log || { echo "::error::the test did not run"; exit 1; }
+          grep -qF "f32 variant 1 (NEON): buffers aligned to $want bytes" ctest-align.log \
+            || { echo "::error::float needs another alignment than expected"; exit 1; }
+        done
 
   build_unix:
     runs-on: ${{ matrix.os }}

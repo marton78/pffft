@@ -52,18 +52,25 @@ struct NeonF32x4
        the transforms accept every buffer of floats. The alignment of
        float32x4_t is 16 bytes. A compiler may rely on the alignment of a type,
        so a pointer to float32x4_t must not point into such a buffer.
-     - 32-bit Arm: 8 bytes, the alignment of float32x4_t. GCC and Clang load
-       and store the vectors with vld1.64 and vst1.64 and an alignment hint of
-       64 bits. These instructions fault on a buffer that is aligned to 4 bytes
-       only. */
-#  if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+     - 64-bit Arm with -mstrict-align: 16 bytes, the alignment of float32x4_t.
+       The compiler may not use ldr and str on an address that can be aligned
+       less than the register. For a type that is aligned to 4 bytes, it loads
+       each vector in pieces, and the kernels get two to four times as long.
+       Clang does not define __ARM_FEATURE_UNALIGNED then. GCC defines it
+       always, so cmake/kernel_cxx.cmake undefines it.
+     - 32-bit Arm: the alignment of float32x4_t, which is 8 bytes. With Clang
+       for Android, it is 16 bytes. GCC and Clang load and store the vectors
+       with vld1.64 and vst1.64 and a hint that the address has this alignment.
+       These instructions fault on a buffer that is aligned less. */
+#  if (defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)) && \
+      defined(__ARM_FEATURE_UNALIGNED)
   using Vec __attribute__((aligned(4))) = float32x4_t;
   static constexpr bool requires_align  = false;
   static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x3) == 0; }
 #  else
   using Vec                            = float32x4_t;
   static constexpr bool requires_align = true;
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x7) == 0; }
+  static ALWAYS_INLINE(bool) aligned(const void* p) { return (uintptr_t) p % alignof(Vec) == 0; }
 #  endif
   /* The union has the alignment of Vec. The attribute "packed" is there for
      clang-cl, which follows Microsoft's ABI. Without the attribute, this ABI

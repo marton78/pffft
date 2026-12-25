@@ -583,10 +583,10 @@ says so:
   bare-metal builds (Cortex-M and Cortex-R: no kernel to report the CPU's
   features) and builds with `PFFFT_USE_SCALAR_VECT=OFF` (plain scalar code
   lays out the spectrum differently).
-- **Alignment:** float buffers must be aligned to 8 bytes, as `pffft.h` says:
-  with less, the NEON variants stop with a bus error, where the scalar code
-  worked. Debug builds assert the alignment (the scalar variant asserts 16
-  bytes).
+- **Alignment:** float buffers must be aligned to 8 bytes, and to 16 bytes on
+  Android, as `pffft.h` says: with less, the NEON variants stop with a bus
+  error, where the scalar code worked. Debug builds assert the alignment (the
+  scalar variant asserts 16 bytes).
 - **Speed** (float, against the same compiler's default build, mean per
   length class over the lengths of `docs/benchmarks.md`): on a Raspberry Pi 2
   (Cortex-A7, Raspberry Pi OS) +5 to +15% with GCC 14 for real transforms
@@ -954,6 +954,26 @@ by the ARM maintainer. So we recommend to **use Clang when targeting ARMv7**.
 
 `cmake` prints a reminder when it sees gcc targeting ARMv7. Note that this applies
 only to 32-bit ARM, on AArch64 both compilers are fine.
+
+### 64-bit ARM: targets without unaligned memory access
+
+Normal builds need nothing from this section: do not add `-mstrict-align` to
+them. They take float buffers aligned to 4 bytes and run at full speed.
+
+OpenBSD is the exception: Clang compiles there as with this option by default,
+so float buffers must be aligned to 16 bytes.
+
+Some targets cannot access misaligned addresses, for example boot loaders and
+firmware that runs before the MMU is on. Their code has to be compiled with
+`-mstrict-align` already. If pffft is part of such a build:
+
+- Float buffers must be aligned to 16 bytes. `pffft_aligned_malloc()` gives such
+  buffers. (The mixers of `pfdsp` still take buffers of any alignment.)
+- With CMake, no other setting is needed.
+- With GCC and without CMake, also add `-U__ARM_FEATURE_UNALIGNED`. GCC defines
+  this macro in spite of `-mstrict-align`, and pffft then cannot see that the
+  option is set. The results are still correct, but the transforms are two to
+  four times slower.
 
 ### WebAssembly: SIMD backend and Relaxed SIMD
 

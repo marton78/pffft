@@ -16,7 +16,9 @@
 #   - Clang, but not clang-cl: -fno-finite-loops, since C++ lets the
 #     compiler assume that loops end and C99 does not (clang-cl assumes it
 #     in C too);
-#   - -Werror=align-mismatch where the compiler has it (Clang).
+#   - -Werror=align-mismatch where the compiler has it (Clang);
+#   - GCC with -mstrict-align: -U__ARM_FEATURE_UNALIGNED
+#     (pffft_strict_align_options below).
 # The SIMD backend and variants follow the kernels' compiler and flags
 # (CMAKE_CXX_FLAGS; TARGET_C_ARCH and TARGET_C_EXTRA set pffft's C and C++
 # code alike); pffft_common.c and pffft_dispatch.c take CMAKE_C_FLAGS. The C
@@ -74,6 +76,24 @@ function(_pffft_check_machine_options)
   endif()
 endfunction()
 
+# pffft_strict_align_options(<out_var>): the option that tells the sources of
+# a build with -mstrict-align, or nothing. The float vectors of NEON on 64-bit
+# Arm are aligned to 16 bytes in such a build, to 4 in others
+# (src/simd/pf_neon_float.h). The sources see the difference by the macro
+# __ARM_FEATURE_UNALIGNED: Clang defines it only without -mstrict-align, but
+# GCC always. The option is found in CMAKE_CXX_FLAGS, in the flags of the
+# configurations and in add_compile_options(), also of a parent project.
+function(pffft_strict_align_options out_var)
+  _pffft_machine_options(CXX _m)
+  get_directory_property(_dir_options COMPILE_OPTIONS)
+  list(APPEND _m ${_dir_options})
+  if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND "-mstrict-align" IN_LIST _m)
+    set(${out_var} -U__ARM_FEATURE_UNALIGNED PARENT_SCOPE)
+  else()
+    set(${out_var} "" PARENT_SCOPE)
+  endif()
+endfunction()
+
 function(pffft_kernel_cxx target)
   _pffft_check_same_compilers()
   _pffft_check_machine_options()
@@ -107,6 +127,8 @@ function(pffft_kernel_cxx_flags target)
       list(APPEND _opts -Werror=align-mismatch)
     endif()
   endif()
+  pffft_strict_align_options(_strict)
+  list(APPEND _opts ${_strict})
   string(REPLACE ";" "$<SEMICOLON>" _opts "${_opts}")
   target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${_opts}>")
 endfunction()

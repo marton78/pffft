@@ -70,8 +70,13 @@
 
    - all (float*) pointers in the functions below are expected to
    have an "simd-compatible" alignment, that is 16 bytes on x86 and
-   powerpc CPUs, and 8 bytes on 32-bit ARM CPUs with NEON, where the
-   vector loads and stores fault on less, or with Helium.
+   powerpc CPUs, and wherever this list does not say otherwise:
+     - 8 bytes on 32-bit ARM CPUs with NEON (16 bytes on Android), where
+       the vector loads and stores fault on less, or with Helium;
+     - 4 bytes, the alignment of a float, on 64-bit ARM CPUs with NEON and
+       with WebAssembly SIMD. (16 bytes on OpenBSD, and in a 64-bit ARM
+       build for a target that cannot access misaligned addresses, see the
+       README.)
   
    You can allocate such buffers with the functions
    pffft_aligned_malloc / pffft_aligned_free (or with stuff like

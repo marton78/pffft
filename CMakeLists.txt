@@ -272,11 +272,11 @@ set(PFFFT_FFT_HEADERS
   src/fft/sizes.hpp
   src/fft/pass_policy.hpp
   src/fft/butterflies.hpp
-  src/fft/complex_radix2_to_5.hpp
-  src/fft/complex_radix8_6.hpp
-  src/fft/real_radix2_3.hpp
-  src/fft/real_radix4.hpp
-  src/fft/real_radix5_8_6.hpp
+  src/fft/radix_complex_2_to_5.hpp
+  src/fft/radix_complex_8_6.hpp
+  src/fft/radix_real_2_3.hpp
+  src/fft/radix_real_4.hpp
+  src/fft/radix_real_5_8_6.hpp
   src/fft/finalize_blocks.hpp
   src/fft/split_top.hpp
   src/fft/instances.hpp
