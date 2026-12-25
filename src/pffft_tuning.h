@@ -140,7 +140,7 @@ typedef struct tuning_row {
 #endif
 
 /* The row kernels of single precision at 256 bits on x86-64 (L::wide in
-   pffft_priv_impl.h; wide_rows_min_* and wide_rows_max_*), which keep 16
+   fft/butterflies.hpp; wide_rows_min_* and wide_rows_max_*), which keep 16
    streams going (8 in, 8 out) where the four-lane loop keeps 8: from the
    smallest arrays up to 32 KiB (complex N up to 4096, real up to 8192;
    where whole-line stores start at 32 KiB, they take that size).
@@ -157,7 +157,7 @@ typedef struct tuning_row {
 
 /* The [re | im] kernels of single precision at 256 bits on x86-64 (the last
    pass of complex transforms, radix 4, 6 or 8; L::wide in
-   pffft_priv_impl.h; wide_ri_min_complex, wide_ri4_max_complex,
+   fft/butterflies.hpp; wide_ri_min_complex, wide_ri4_max_complex,
    wide_ri6_max_complex and wide_ri8_max_complex): from 640 bytes (complex
    N = 80, the smallest array above 512 bytes) with no upper limit. In
    arrays of 512 bytes and less their 256-bit loads read what the sweep or
@@ -197,7 +197,7 @@ typedef struct tuning_row {
    than the four-lane loops. */
 #define NO_WIDE_ROWS NEVER, NEVER, WIDE_ROWS_MAX
 /* Eight lanes on x86-64 (eight_lanes_max_complex; new_setup() in
-   pffft_priv_impl.h): complex transforms of multiples of 64 points with
+   fft/setup.hpp): complex transforms of multiples of 64 points with
    eight floats (AVX2) or doubles (AVX-512) per vector, wherever they are not
    split. Against eight_lanes_max_complex = 0, at those lengths: single
    precision +24 to +48% on average per machine (Core i7-8700B to EPYC 9V74),

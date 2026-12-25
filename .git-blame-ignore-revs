@@ -1,0 +1,6 @@
+# Commits that only change the format of the code. GitHub skips them in its
+# blame view. For git blame, run once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format the files of the implementation with clang-format
+cab6d5d695987423e7c3b5177ea5eaebfb7995b4

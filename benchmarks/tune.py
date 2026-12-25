@@ -101,8 +101,8 @@ def lengths(lo: int, hi: int, odd=(1, 3, 5, 9, 15)) -> list:
 
 
 def last_radix(n: int) -> int:
-    """The radix of the last pass of a complex transform of n points (cffti1_ps): the lone factor 2 of n/4, if
-    there is one, goes into a radix-6 pass where n/4 has a 3, else into the last radix-4 one (radix 8)."""
+    """The radix of the last pass of a complex transform of n points (factorize_complex): the lone factor 2
+    of n/4, if there is one, goes into a radix-6 pass where n/4 has a 3, else into the last radix-4 one (radix 8)."""
     m, e = n // 4, 0
     while m % 2 == 0:
         m //= 2

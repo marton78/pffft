@@ -267,7 +267,33 @@ set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
 list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.](c|cpp)$")
 list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.](c|cpp)$")
 pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
-add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pf_stack_array.h src/pffft_priv_impl.h src/pffft_priv_impl.hpp src/pffft_layout.hpp src/pffft_validate_simd_impl.h src/pffft_validate_ops.hpp include/pffft/pffft_types.h include/pffft/pffft.hpp )
+# the implementation, in the order in which src/pffft_priv_impl.hpp includes it
+set(PFFFT_FFT_HEADERS
+  src/fft/sizes.hpp
+  src/fft/pass_policy.hpp
+  src/fft/butterflies.hpp
+  src/fft/complex_radix2_to_5.hpp
+  src/fft/complex_radix8_6.hpp
+  src/fft/real_radix2_3.hpp
+  src/fft/real_radix4.hpp
+  src/fft/real_radix5_8_6.hpp
+  src/fft/finalize_blocks.hpp
+  src/fft/split_top.hpp
+  src/fft/instances.hpp
+  src/fft/fft.hpp
+  src/fft/factors.hpp
+  src/fft/passes.hpp
+  src/fft/split.hpp
+  src/fft/instances_split_eight.hpp
+  src/fft/plan.hpp
+  src/fft/setup.hpp
+  src/fft/reorder.hpp
+  src/fft/finalize.hpp
+  src/fft/finalize_reorder.hpp
+  src/fft/execute.hpp
+  src/fft/convolution.hpp
+  src/fft/api.hpp)
+add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pf_stack_array.h src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} src/pffft_layout.hpp src/pffft_validate_simd_impl.h src/pffft_validate_ops.hpp include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)
   add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})

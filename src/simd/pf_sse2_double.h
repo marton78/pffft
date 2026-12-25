@@ -83,6 +83,7 @@ struct Sse2F64x4
     return {_mm_loadu_pd(p), _mm_loadu_pd(p + 2)};
   }
   static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
+  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   /* The shuffles are _mm_shuffle_pd throughout: with _mm_unpacklo_pd and
      _mm_unpackhi_pd, the same instructions, GCC copies more registers, and

@@ -89,6 +89,12 @@
      reverse(a)             [a3 a2 a1 a0]
      reverse_pairs(a)       [a2 a3 a0 a1]
 
+   where the passes of the transforms can prefetch their output (x86;
+   PF_PREFETCH in fft/pass_policy.hpp says why not in every backend)
+
+     prefetch(p)            a prefetch of the line at p, which need not be in
+                            an array
+
    or with eight
 
      load_transpose8(p, st, r0, .., r7)
@@ -98,7 +104,7 @@
                             the transposed rows to these places
 
    Where a register holds two vectors, the wide kernels (L::wide, see
-   pffft_priv_impl.h) need the struct Wide in the backend's:
+   fft/butterflies.hpp) need the struct Wide in the backend's:
 
      Vec, Index             the register [lo | hi] of two four-lane vectors,
                             and the indices of permute

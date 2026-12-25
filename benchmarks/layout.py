@@ -37,7 +37,7 @@ libraries, and their data too.
 The disassembly is llvm-objdump's (objdump on macOS is llvm-objdump; it reads
 ELF, Mach-O and the DLLs that MSVC links, for x86 and Arm alike).
 
-copies lists the copies of pffft_priv_impl.h in each library, the object
+copies lists the copies of pffft_priv_impl.hpp in each library, the object
 each came from and how many functions it has. A copy is a precision and a
 tag: pffft.cpp and pffft_double.cpp are the copies f32 and f64; in a build with
 SIMD variants every copy's external functions have the prefix
@@ -111,11 +111,11 @@ def numbered(fns) -> dict:
 class Fn(NamedTuple):
     """A function of a library: its address and name; the object it came
     from (the name of its source without extensions: pffft, pffft_double;
-    None if the library does not tell); the copy of pffft_priv_impl.h it is
+    None if the library does not tell); the copy of pffft_priv_impl.hpp it is
     part of (copy_name(): "f32", "f64 x86_64_v3"; None for the functions of
     no copy, e.g. pffft_common.c's; UNKNOWN for a function whose object the
     library does not tell and whose name does not either); and its base (kernel_base(), and
-    without the copy's prefix for the FUNC_* names of pffft_priv_impl.h:
+    without the copy's prefix for the FUNC_* names of pffft_priv_impl.hpp:
     transform_internal)."""
     addr: int
     name: str
@@ -126,7 +126,7 @@ class Fn(NamedTuple):
 
 UNKNOWN = "?"
 
-# the names after the prefix of the functions that each copy of pffft_priv_impl.h
+# the names after the prefix of the functions that each copy of pffft_priv_impl.hpp
 # defines with external linkage (its FUNC_* names), and pffft[d]_zconvolve_no_accu;
 # the real_* and cplx_* ones are static, and only older revisions gave them
 # the prefix
@@ -851,7 +851,7 @@ def loose(insns, code: dict, immediates: bool) -> list:
 
 def copies(fns) -> dict:
     """{copy: {prec, tag, obj, functions}} of [Fn], in the order of their
-    names: the copies of pffft_priv_impl.h in a library, the object each
+    names: the copies of pffft_priv_impl.hpp in a library, the object each
     came from (two for a copy that had a file for eight lanes) and how many
     functions it has."""
     out = {}

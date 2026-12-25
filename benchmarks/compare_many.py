@@ -63,7 +63,7 @@ or more would add nothing, as the loader puts a library at an address that
 is a multiple of the page. How far the code really moves depends on the
 compiler (layout_pad.cmake): the run prints it, and per revision and
 precision how many offsets modulo 64 the kernels of the short transforms
-took over the pads, in the copy of pffft_priv_impl.h that ran (one per
+took over the pads, in the copy of pffft_priv_impl.hpp that ran (one per
 precision, or in a build with SIMD variants the one of the variant in the
 column simd; layout.py copies). The libraries' function addresses, which
 show that each pad moved the code, are printed and, with -o FILE, saved to
@@ -439,7 +439,7 @@ def layout_report(built, bases, pads, commits) -> dict:
     objects, copies), say how far each pad moved the code against the
     smallest pad of the same revision (the groups of functions that moved by
     one amount, the largest first), warn if a pad moved nothing, moved
-    nothing or not most of a copy of pffft_priv_impl.h, or gave the layout
+    nothing or not most of a copy of pffft_priv_impl.hpp, or gave the layout
     of another pad, and return {label: {format, commit, pad, shift, symbols,
     functions, copies, source}} for the layout file. symbols ({name:
     address}, the f64 copy of a static function as NAME#2) is for the
@@ -490,7 +490,7 @@ def layout_report(built, bases, pads, commits) -> dict:
 def copy_shifts(ref, fns) -> dict:
     """{copy: how far its functions moved (layout.shift())} from the
     functions ref to the functions fns (layout.functions() of two pads),
-    for each copy of pffft_priv_impl.h in both."""
+    for each copy of pffft_priv_impl.hpp in both."""
     def by_copy(fs):
         out, twice = {}, set()
         for f in fs:
@@ -511,7 +511,7 @@ def layout_lines(places, rows, bases, pads) -> list:
     """The layout lines of the report: per revision how many offsets modulo
     64 the kernels took over the pads, and for how many of them the
     revision took the same offsets as the first one. From a layout file of
-    format 2, per precision measured and on the copy of pffft_priv_impl.h
+    format 2, per precision measured and on the copy of pffft_priv_impl.hpp
     that the revision ran (ran()), which each label's entry in places
     records; from an older one, over every copy (NAME, NAME#2) as it was
     written."""
@@ -543,7 +543,7 @@ def layout_lines(places, rows, bases, pads) -> list:
 
 
 def ran(places, rows, base, pads, prec):
-    """(copy, None): the copy of pffft_priv_impl.h that the setups of
+    """(copy, None): the copy of pffft_priv_impl.hpp that the setups of
     precision prec ran on every pad of revision base, or (None, why it is
     not known). A library with one copy of prec ran that one. With more than
     one (a build with SIMD variants), the rows' column simd names the

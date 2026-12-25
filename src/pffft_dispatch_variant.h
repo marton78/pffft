@@ -1,6 +1,6 @@
-/* Internal: pffft_priv_impl.h as one SIMD variant of a build that
+/* Internal: pffft_priv_impl.hpp as one SIMD variant of a build that
    dispatches at run time (pffft_dispatch.h). Included by
-   pffft_precision_impl.h in place of pffft_priv_impl.h, after the names
+   pffft_precision_impl.h in place of pffft_priv_impl.hpp, after the names
    (pffft_names.h, with the variant's prefix), SETUP_STRUCT,
    PFFFT_VARIANT_TABLE_T and PFFFT_VARIANT_REQUIRES. This copy's functions
    are hidden: pffft_dispatch.c has the public ones. Its setups begin with
@@ -43,19 +43,19 @@
 #undef PFFFT_EXPORT
 #define PFFFT_EXPORT
 
-#include "pffft_priv_impl.h"
+#include "pffft_priv_impl.hpp"
 
 /* the table of this variant (pffft_dispatch.h), stored in every setup it
    makes, for pffft_dispatch.c */
 PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, Scalar)
 extern "C" const PFFFT_VARIANT_TABLE_T PF_VNAME(table);
-static_assert(offsetof(PF_SETUP_HEAD, variant) == 0, "the table of the variant first in every setup");
+static_assert(offsetof(pffft_setup_head, variant) == 0, "the table of the variant first in every setup");
 
 /* a setup of this copy, with four or with eight lanes: both have the same head
    (pffft_setup_head.h), which gets the table of this variant */
 static SETUP_STRUCT *variant_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
   SETUP_STRUCT *s = FUNC_NEW_SETUP_TUNED(N, transform, tuning);
-  if (s) ((PF_SETUP_HEAD *)s)->variant = &PF_VNAME(table);
+  if (s) ((pffft_setup_head *)s)->variant = &PF_VNAME(table);
   return s;
 }
 

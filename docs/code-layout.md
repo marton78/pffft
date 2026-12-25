@@ -147,9 +147,11 @@ kernels were not shown to be sampled). Call it **layout** if the
 verdict says so. Anything else is undetermined: more pads, more launches, or
 another compiler (MSVC or Clang on x86).
 
-**Copies of the code.** The kernels are templates in `pffft_priv_impl.hpp`.
-The drivers that call them are members of the class template `Fft` in
-`pffft_priv_impl.h`. pffft compiles both once per precision: `pffft.cpp` is
+**Copies of the code.** The implementation is in the files of `src/fft/`,
+which `src/pffft_priv_impl.hpp` includes in a fixed order. The kernels are
+templates there (`complex_radix2_to_5.hpp` and the others of a radix). The
+drivers that call them are members of the class template `Fft` (`fft.hpp`).
+pffft compiles all of it once per precision: `pffft.cpp` is
 the copy f32, `pffft_double.cpp` the copy f64, and the same kernel
 (`radf4<0>`) is in both. The two files differ only in their names and
 precision; what they share, from the compiler macros to the names of the
@@ -225,7 +227,7 @@ case keeps its instruction count.
 libraries (`FILE.libs/`, with the linker's map), so that `layout.py loops
 LIB` (the loop heads modulo 64 and 32), `layout.py diff A B` (which functions two
 builds differ in, with the addresses taken out) and `layout.py copies LIB`
-(the copies of `pffft_priv_impl.h` in a library) also work on another
+(the copies of `pffft_priv_impl.hpp` in a library) also work on another
 computer, e.g. on the runners' artifacts.
 
 ## What it found

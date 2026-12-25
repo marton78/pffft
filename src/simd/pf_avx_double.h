@@ -94,6 +94,7 @@ struct AvxF64x4
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm256_load_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_pd(p); }
   static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
+  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   /* Two shuffles within the 128-bit lanes and two across them. Spelled with
      extracts and inserts of the 128-bit halves it took eight, which GCC and
@@ -141,7 +142,7 @@ struct AvxF64x4
   }
 
   /* The 128-bit halves of a vector as pairs of doubles, for the reorder
-     kernels (pffft_priv_impl.h): with them interleave2 into memory and
+     kernels (fft/finalize_reorder.hpp): with them interleave2 into memory and
      uninterleave2 from memory need no shuffle across the halves, the work of
      port 5 on Intel. The loads always go by pairs. store_by_pairs says whether
      the stores do too. Clang with AVX-512 stores whole vectors instead:

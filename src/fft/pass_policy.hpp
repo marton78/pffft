@@ -1,0 +1,129 @@
+/* What the passes can do beyond their plain loops: the prefetches, the flags of a pass
+   (PF_ALL, PF_LINES, ...), and their thresholds in a setup.
+
+   Contract: A flag chooses how a pass uses the memory and the registers. The result has the
+   same bits with every flag, if the compiler contracts only within an expression
+   (butterflies.hpp).
+
+   Needs: nothing from the files before it. PF_PREFETCH works in templates of the layout L. The
+   last file that uses it, split_top.hpp, undefines it.
+
+   License: see pffft_priv_impl.hpp. */
+
+/*
+  Prefetching the output of the radix passes (x86).
+
+  Out of L1 these passes are bound by their stores: each iteration writes to
+  2 to 8 output streams. On a Xeon 6975P-C, perf counted 40-50% of the cycles
+  of the real transform stalled on a full store buffer, with no more L1/L2
+  traffic than without the prefetches; the lines of the store misses
+  apparently do not arrive fast enough. Prefetching each output stream
+  PF_PREFETCH_DIST bytes ahead made the transforms out of L1 up to 40%
+  faster on Intel CPUs (Xeon 6975P-C, Xeon Platinum 8573C, Core i7-8700B);
+  docs/benchmarks.md has the numbers. A read prefetch measured as good as one
+  for writing (PREFETCHW), and every x86 with SSE has it.
+
+  - Passes over arrays of less than the setup's prefetch_min_real or
+    prefetch_min_complex bytes (pffft_tuning_t, half the L1 data cache on
+    Intel, 24 KiB on its Xeons) mostly stay in L1, where the
+    prefetches cost 0.5-5%. All passes of a transform write the same
+    number of vectors, so the transform picks the kernels once, with the
+    prefetches or without, both from one loop that takes pf as a constant:
+    f<PF_ALL> or f<0> (call(), callf() or callb() of the pass's template).
+    Deciding in each kernel instead cost up to 4% at small n.
+  - Not in Cplx5, where they cost more than they gave (see there).
+  - AMD Zen cores did not gain (up to 6% slower with gcc and 14% with MSVC
+    at single lengths), so their prefetch thresholds are "never"
+    (pffft_tuning.h). A build whose compiler targets Zen
+    (-march=znverN, which -march=native picks on compilers that know the
+    CPU) leaves the prefetching code out altogether, as the build option
+    PFFFT_DISABLE_PREFETCH does. That changes the layout of the rest, which
+    moved single short lengths either way (EPYC 7763 with MSVC: -9.5% to
+    +14% at n = 64 and 96).
+  - Never on WebAssembly, where Emscripten's _mm_prefetch does nothing.
+  - Not with eight lanes in double precision, with a vector per
+    cache line: on a Xeon Platinum 8573C its complex transforms of 24 KiB
+    to 1 MiB ran 1 to 32% slower with the prefetches than without (and so
+    up to 24% slower than four lanes), at any distance from 128 to 512
+    bytes; without them they are 1 to 67% faster than four lanes. So the
+    struct of that backend (Avx512F64x8) has no prefetch(). Single
+    precision with eight lanes (32-byte vectors) gains from them, as four
+    lanes do.
+*/
+namespace {
+/* Whether the build has prefetches at all. The option PFFFT_DISABLE_PREFETCH
+   leaves them out. */
+#if defined(PFFFT_DISABLE_PREFETCH) || defined(__EMSCRIPTEN__) || defined(__wasm__)
+constexpr bool prefetch_code = false;
+#else
+constexpr bool prefetch_code = true;
+#endif
+/* Whether the compiler targets AMD Zen. The passes then do not prefetch their
+   output. Extend the list when compilers add later Zen targets. */
+#if defined(__znver1__) || defined(__znver2__) || defined(__znver3__) || defined(__znver4__) || \
+    defined(__znver5__) || defined(__znver6__)
+constexpr bool zen_target = true;
+#else
+constexpr bool zen_target = false;
+#endif
+/* the distance in bytes: a constant, which the compiler folds into the
+   instruction */
+constexpr int PF_PREFETCH_DIST = 128;
+} /* namespace */
+/* If pf has PF_ALL, prefetch the line PF_PREFETCH_DIST bytes after (dir = 1) or
+   before (dir = -1) p. The comment "Prefetching the output of the radix passes"
+   above says where that pays, and which passes and builds leave it out.
+   Near the ends of a pass that address lies outside the array. A prefetch
+   never faults there. C++ does not allow computing such a pointer, so
+   transform_body hides the arrays from the compiler (the comment there says
+   how).
+   An address computed with integers would be allowed everywhere. But clang
+   does not fold the offset into the instruction then, which cost an
+   instruction per prefetch and up to 5% on a Core i7-8700B. */
+#define PF_PREFETCH(pf, p, dir)                                                       \
+  do {                                                                                \
+    if constexpr (L::prefetch) {                                                      \
+      if ((pf) & PF_ALL) Ops::prefetch((const char*) (p) + (dir) * PF_PREFETCH_DIST); \
+    } else (void) (pf);                                                               \
+  } while (0)
+/* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
+   arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
+   (bytes per array; every pass writes a whole array): PF_ALL in every pass
+   from pf_min on, PF_FIRST in the first pass of rfftb1_ps from pf_min/2 on
+   (see there). From its threshold ln_min
+   on, PF_LINES: the passes that can store whole 64-byte lines at a time
+   do. With L::wide, from rows_min up to rows_max, PF_ROWS: the radix-4
+   passes with twiddles hold two rows per 256-bit register where they can
+   and do not store whole lines; from ri_min up to ri4_max, ri6_max and
+   ri8_max, PF_RI4, PF_RI6 and PF_RI8: the last complex pass of that radix
+   holds each element [re | im] in a 256-bit register (the [re | im]
+   kernels). The flags of a pass are its pf_flags() & Fft::pass_flags. */
+namespace {
+constexpr int PF_ALL   = 1;
+constexpr int PF_FIRST = 2;
+constexpr int PF_LINES = 4;
+constexpr int PF_ROWS  = 8;
+constexpr int PF_RI4   = 16;
+constexpr int PF_RI6   = 32;
+constexpr int PF_RI8   = 64;
+/* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
+   L::wide, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
+   wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
+template <bool Wide>
+struct PassThresholds
+{
+  size_t pf_min, ln_min;
+  int    compose; /* the split transform moves its data in one sweep over all
+                     levels (split_level_sweeps_min_*; setup_long_path) */
+};
+/* written out, not derived from the other: the setup stays a type of
+   standard layout */
+template <>
+struct PassThresholds<true>
+{
+  size_t pf_min, ln_min;
+  size_t rows_min, rows_max;
+  size_t ri_min, ri4_max, ri6_max, ri8_max;
+  int    compose;
+};
+} /* namespace */

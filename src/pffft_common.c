@@ -354,7 +354,7 @@ static size_t rule_value(const tuning_rule *r, const cpu_info *c) {
   return r->bytes;
 }
 
-/* for pffft_priv_impl.h: the default thresholds on this CPU (not exported) */
+/* for fft/setup.hpp: the default thresholds on this CPU (not exported) */
 void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   cpu_info c;
   const tuning_row *r;

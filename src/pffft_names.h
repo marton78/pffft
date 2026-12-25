@@ -1,4 +1,4 @@
-/* Internal: the names of the functions of one copy of pffft_priv_impl.h:
+/* Internal: the names of the functions of one copy of pffft_priv_impl.hpp:
    every function takes the prefix PFFFT_PREFIX. A build without runtime
    dispatch has one copy per precision, with the public prefix pffft_ or
    pffftd_ (pffft.cpp, pffft_double.cpp). A build that dispatches has one copy
