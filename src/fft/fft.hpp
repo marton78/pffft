@@ -45,14 +45,11 @@ struct Factors
   }
 };
 
-} /* namespace */
-
 /* The position of element K of a split transform of L levels whose levels
    below the top did not interleave (complex) or deinterleave (real) their
    blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
    j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
    the length of the blocks of level l. next() steps from K to K + 1. */
-namespace {
 struct SplitPos
 {
   int    L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
@@ -89,14 +86,11 @@ void SplitPos::next()
     off += M[l];
   }
 }
-} /* namespace */
 
 /* The library's aligned memory, freed with aligned_free. A null pointer if there is none. api.hpp
    defines the two functions. */
-namespace {
 void* aligned_malloc(size_t bytes);
 void  aligned_free(void* memory);
-} /* namespace */
 
 /*
   The drivers of the transforms, as templates of the layout L
@@ -117,7 +111,6 @@ void  aligned_free(void* memory);
   simpler versions of the functions after the passes. All is declared for
   every layout: a member of a template that nothing uses is not compiled.
 */
-namespace {
 template <class L>
 struct Fft
 {
@@ -371,7 +364,7 @@ struct Fft
   static ALWAYS_INLINE(void) real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in,
                                                const Vec* e, Vec* out);
   static NEVER_INLINE(void)  real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-  static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, int first);
+  static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool first);
   static NEVER_INLINE(void)  real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
 
   /* the same fused with the reordering */

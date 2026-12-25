@@ -51,10 +51,10 @@
 /* the factors of the DFTs of the blocks: ifac without its first factor */
 [[maybe_unused]] static void split_sub_ifac(const int* ifac, int* sub)
 {
-  int k, nf = ifac[1];
-  sub[0] = ifac[0] / ifac[2];
-  sub[1] = nf - 1;
-  for (k = 2; k <= nf; ++k) sub[k] = ifac[k + 1];
+  const int nf = ifac[1];
+  sub[0]       = ifac[0] / ifac[2];
+  sub[1]       = nf - 1;
+  for (int k = 2; k <= nf; ++k) sub[k] = ifac[k + 1];
 }
 
 /* How deep a DFT of these factors, of elements of vec_per_elem vectors, is split:
@@ -77,18 +77,17 @@ int Fft<L>::split_levels(const Factors& factors, int vec_per_elem, size_t split_
 template <class L>
 void Fft<L>::split_interleave(int p, int M, int e, const Vec* src, Vec* dst)
 {
-  int m, j;
   if (e == 2) {
-    for (m = 0; m < M; ++m) {
-      for (j = 0; j < p; ++j) {
+    for (int m = 0; m < M; ++m) {
+      for (int j = 0; j < p; ++j) {
         dst[0]  = src[2 * ((size_t) j * M + m)];
         dst[1]  = src[2 * ((size_t) j * M + m) + 1];
         dst    += 2;
       }
     }
   } else {
-    for (m = 0; m < M; ++m) {
-      for (j = 0; j < p; ++j) {
+    for (int m = 0; m < M; ++m) {
+      for (int j = 0; j < p; ++j) {
         *dst++ = src[(size_t) j * M + m];
       }
     }
@@ -99,10 +98,9 @@ void Fft<L>::split_interleave(int p, int M, int e, const Vec* src, Vec* dst)
 template <class L>
 void Fft<L>::split_deinterleave(int p, int M, int e, const Vec* src, Vec* dst)
 {
-  int m, j;
   if (e == 2) {
-    for (m = 0; m < M; ++m) {
-      for (j = 0; j < p; ++j) {
+    for (int m = 0; m < M; ++m) {
+      for (int j = 0; j < p; ++j) {
         dst[2 * ((size_t) j * M + m)]      = src[0];
         dst[2 * ((size_t) j * M + m) + 1]  = src[1];
         src                               += 2;
@@ -112,16 +110,15 @@ void Fft<L>::split_deinterleave(int p, int M, int e, const Vec* src, Vec* dst)
     /* vpl consecutive m of a block at a time: a whole 64-byte line of it,
        which cores that read a line before a partial write of it do not read */
     const int vpl = (int) (64 / sizeof(Vec));
-    for (m = 0; m < M; m += vpl) {
-      for (j = 0; j < p; ++j) {
-        int k;
-        for (k = 0; k < vpl; ++k) dst[(size_t) j * M + m + k] = src[(size_t) k * p + j];
+    for (int m = 0; m < M; m += vpl) {
+      for (int j = 0; j < p; ++j) {
+        for (int k = 0; k < vpl; ++k) dst[(size_t) j * M + m + k] = src[(size_t) k * p + j];
       }
       src += (size_t) vpl * p;
     }
   } else {
-    for (m = 0; m < M; ++m) {
-      for (j = 0; j < p; ++j) {
+    for (int m = 0; m < M; ++m) {
+      for (int j = 0; j < p; ++j) {
         dst[(size_t) j * M + m] = *src++;
       }
     }
@@ -146,13 +143,10 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                             const int* ifac, int isign, int levels, Thresholds thr)
 {
-  Vec* res;
-  int  p, M;
   if (!levels)
     return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2 * (size_t) n * sizeof(Vec), thr));
-  p   = ifac[2];
-  M   = n / p;
-  res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr);
+  const int p = ifac[2], M = n / p;
+  Vec*      res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr);
   /* composed: the last step of the whole transform reads the blocks where
      they are (split_cplx_last_composed) */
   if (thr.compose) return res;
@@ -171,11 +165,11 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(int n, Vec* a, Vec* b, const Sca
                                                 const int* ifac, int isign, int levels,
                                                 Thresholds thr)
 {
-  int  p = ifac[2], M = n / p, j;
+  int  p = ifac[2], M = n / p;
   int  sub[IFAC_MAX_SIZE];
-  Vec* res = 0;
+  Vec* res = nullptr;
   split_sub_ifac(ifac, sub);
-  for (j = 0; j < p; ++j) {
+  for (int j = 0; j < p; ++j) {
     res = cfft_split_ps(M, b + 2 * (size_t) j * M, a + 2 * (size_t) j * M, wa + (p - 1) * 2 * M,
                         sub, isign, levels - 1, thr);
   }
@@ -222,8 +216,8 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
    hi the J' of the levels below (SplitPos of the blocks of the top level;
    none with one level). hi.off is the offset of J' plus the element in the
    block (m) that the walker advances by one per row of J'. P gets the number
-   of leaf blocks. Returned as a value, hi or P made GCC compile the two
-   sweeps to other loops, on PowerPC to longer ones. */
+   of leaf blocks. Both results are reference parameters: if the function
+   returns one of them, GCC makes longer loops on PowerPC. */
 [[maybe_unused]] static void split_real_hi_init(SplitPos& hi, int& P, int n, const int* ifac,
                                                 int levels)
 {
@@ -360,14 +354,13 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf1_from2_ps(int n, Vec* in, Vec* work1, Vec* work2,
                                               const Scalar* wa, const int* ifac, int pf_mask)
 {
-  Vec*      out = work2;
-  int       nf  = ifac[1], k1;
-  int       l2  = n / ifac[nf + 1];
-  int       iw  = n - 1 - (ifac[nf + 1] - 1);
-  const int pf  = pf_mask & pass_flags;
-  (void) pf;
+  Vec*                       out = work2;
+  int                        nf  = ifac[1];
+  int                        l2  = n / ifac[nf + 1];
+  int                        iw  = n - 1 - (ifac[nf + 1] - 1);
+  [[maybe_unused]] const int pf  = pf_mask & pass_flags;
   assert(in == work1 && nf >= 2); /* a split's leaves have 2 passes or more */
-  for (k1 = 2; k1 <= nf; ++k1) {
+  for (int k1 = 2; k1 <= nf; ++k1) {
     int kh   = nf - k1;
     int ip   = ifac[kh + 2];
     int l1   = l2 / ip;
@@ -392,15 +385,13 @@ typename Fft<L>::Vec* Fft<L>::rfftb1_but_last_ps(int n, const Vec* input_readonl
                                                  Vec* work2, const Scalar* wa, const int* ifac,
                                                  int pf_mask)
 {
-  Vec*      in       = (Vec*) input_readonly;
-  Vec*      out      = work2;
-  int       last     = ifac[1] - 1;
-  int       l1       = 1;
-  int       iw       = 0;
-  const int pf       = pf_mask & pass_flags;
-  const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
-  (void) pf;
-  (void) pf_first;
+  Vec*                       in       = (Vec*) input_readonly;
+  Vec*                       out      = work2;
+  int                        last     = ifac[1] - 1;
+  int                        l1       = 1;
+  int                        iw       = 0;
+  [[maybe_unused]] const int pf       = pf_mask & pass_flags;
+  [[maybe_unused]] const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   assert(in == work1 && last >= 1); /* a split's leaves have 2 passes or more */
   if constexpr (L::prefetch) {
     rfftb1_passes(1, 1, n, wa, ifac, pf_first, l1, iw, in, out, work1, work2);
@@ -418,14 +409,13 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(int n, Vec* x, Vec* y, const Scalar* wa,
                                                 const int* ifac, int levels, Thresholds thr)
 {
-  int  p, M, j, pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  int  sub[IFAC_MAX_SIZE];
-  Vec* res = 0;
+  [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftf1_from2_ps(n, x, x, y, wa, ifac, pf);
-  p = ifac[2];
-  M = n / p;
+  const int p = ifac[2], M = n / p;
+  int       sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
-  for (j = 0; j < p; ++j) {
+  Vec* res = nullptr;
+  for (int j = 0; j < p; ++j) {
     res = rfftf_split_up_ps(M, x + (size_t) j * M, y + (size_t) j * M, wa + (p - 1) * M, sub,
                             levels - 1, thr);
   }
@@ -444,15 +434,14 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const Scalar* wa,
                                                   const int* ifac, int levels, Thresholds thr)
 {
-  int  p, M, j, pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  int  sub[IFAC_MAX_SIZE];
-  Vec* res = 0;
+  [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftb1_but_last_ps(n, x, x, y, wa, ifac, pf);
-  p = ifac[2];
-  M = n / p;
+  const int p = ifac[2], M = n / p;
   rfftb_pass_ps(p, M, 1, x, y, wa, pf & pass_flags);
+  int sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
-  for (j = 0; j < p; ++j) {
+  Vec* res = nullptr;
+  for (int j = 0; j < p; ++j) {
     res = rfftb_split_down_ps(M, y + (size_t) j * M, x + (size_t) j * M, wa + (p - 1) * M, sub,
                               levels - 1, thr);
   }
@@ -462,9 +451,9 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const S
 /* whether the composed backward real transform ends in the other array than
    the uncomposed one: it moves the data levels + 1 + (the leaves' passes,
    one fewer) times, that one 2*levels + (the leaves' passes) */
-[[maybe_unused]] static int split_real_bwd_flip(int composed, int levels)
+[[maybe_unused]] static bool split_real_bwd_flip(bool composed, int levels)
 {
-  return composed && (levels & 1);
+  return composed && levels % 2 != 0;
 }
 
 /* The real forward FFT of length n of in, into a or b (the returned one): a if
@@ -475,10 +464,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* b, const Scalar* wa,
                                              const int* ifac, int levels, Thresholds thr)
 {
-  int        p, M, j, pf;
-  int        sub[IFAC_MAX_SIZE];
-  const Vec* res = 0;
-  pf             = pf_flags((size_t) n * sizeof(Vec), thr);
+  [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftf1_ps(n, in, a, b, wa, ifac, pf);
   if (thr.compose) {
     /* the sweep, the leaves' passes (one fewer) and one per level
@@ -492,11 +478,12 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
     return rfftf_split_up_ps(n, x, x == a ? b : a, wa, ifac, levels, thr);
   }
   assert(in != a);
-  p = ifac[2];
-  M = n / p;
+  const int p = ifac[2], M = n / p;
+  int       sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
   split_deinterleave(p, M, 1, in, a);
-  for (j = 0; j < p; ++j) {
+  const Vec* res = nullptr;
+  for (int j = 0; j < p; ++j) {
     res = rfftf_split_ps(M, a + (size_t) j * M, b + (size_t) j * M, a + (size_t) j * M,
                          wa + (p - 1) * M, sub, levels - 1, thr);
   }
@@ -515,24 +502,21 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                              const int* ifac, int levels, Thresholds thr)
 {
-  int  p, M, j, pf;
-  int  sub[IFAC_MAX_SIZE];
-  Vec* res = 0;
-  pf       = pf_flags((size_t) n * sizeof(Vec), thr);
+  [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftb1_ps(n, a, a, b, wa, ifac, pf);
   if (thr.compose) {
-    int  r = split_real_fused(ifac, levels);
-    Vec* out;
-    res = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
-    out = res == a ? b : a;
-    split_real_inter_composed(n, ifac, levels, r, res, out);
+    const int r      = split_real_fused(ifac, levels);
+    Vec*      leaves = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
+    Vec*      out    = leaves == a ? b : a;
+    split_real_inter_composed(n, ifac, levels, r, leaves, out);
     return out;
   }
-  p = ifac[2];
-  M = n / p;
+  const int p = ifac[2], M = n / p;
   rfftb_pass_ps(p, M, 1, a, b, wa, pf & pass_flags);
+  int sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
-  for (j = 0; j < p; ++j) {
+  Vec* res = nullptr;
+  for (int j = 0; j < p; ++j) {
     res = rfftb_split_ps(M, b + (size_t) j * M, a + (size_t) j * M, wa + (p - 1) * M, sub,
                          levels - 1, thr);
   }
@@ -575,8 +559,7 @@ void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec* x, Vec* y, const 
                                   const Vec* e, int pf)
 {
   alignas(Ops::stack_align) Vec stk[SplitTop<L>::stack_bytes / sizeof(Vec)];
-  size_t                        k;
-  for (k = 0; k < 2 * (size_t) p * M; ++k) y[k] = x[k];
+  for (size_t k = 0; k < 2 * (size_t) p * M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk, SplitTop<L>::stack_bytes / SplitTop<L>::max_radix, pf);
 }
 

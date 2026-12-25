@@ -42,13 +42,11 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
                                              Vec* work1, Vec* work2, int pf_mask)
 {
-  Vec*      in  = (Vec*) input_readonly;
-  Vec*      out = (in == work2 ? work1 : work2);
-  int       k;
-  const int pf = pf_mask & pass_flags; /* the same for every pass */
-  (void) pf;
+  Vec*                       in  = (Vec*) input_readonly;
+  Vec*                       out = (in == work2 ? work1 : work2);
+  [[maybe_unused]] const int pf  = pf_mask & pass_flags; /* the same for every pass */
   assert(in != out && work1 != work2);
-  for (k = nf - 1; k >= 0; --k) {
+  for (int k = nf - 1; k >= 0; --k) {
     rfftf_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa, pf);
     if (out == work2) {
       out = work1;
@@ -84,13 +82,11 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
                                              Vec* work1, Vec* work2, int pf_mask)
 {
-  Vec*      in  = (Vec*) input_readonly;
-  Vec*      out = (in == work2 ? work1 : work2);
-  const int pf  = pf_mask & pass_flags;
+  Vec*                       in  = (Vec*) input_readonly;
+  Vec*                       out = (in == work2 ? work1 : work2);
+  [[maybe_unused]] const int pf  = pf_mask & pass_flags;
   /* as in rfftb1_ps */
-  const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
-  (void) pf;
-  (void) pf_first;
+  [[maybe_unused]] const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
   assert(in != out);
   if constexpr (L::prefetch) {
     /* the first pass on its own, as in rfftb1_ps */
@@ -102,13 +98,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb1_plan_ps(int nf, const Pass* pass, const Vec
   return in;
 }
 
-/* the complex passes K1 to KL of pass (0 to nf-1: all of them), with the
-   caller's in, out, work1, work2, k, isign and pf by name. A macro, as the
-   loop that cfftf1_ps and cfftf_il_ps shared before the plan was: with an
-   always-inline function that both called, gcc for AVX-512 had made the
-   loop of cfftf1_ps (f64) one instruction longer. */
+/* The complex passes K1 to KL of pass (0 to nf-1: all of them). The macro uses the caller's
+   variables in, out, work1, work2, isign and pf. */
 #define CFFT_PLAN_PASSES(K1, KL)                                                       \
-  for (k = K1; k <= KL; k++) {                                                         \
+  for (int k = K1; k <= KL; k++) {                                                     \
     cfft_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa, isign, pf); \
     if (out == work2) {                                                                \
       out = work1;                                                                     \
@@ -124,11 +117,9 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::cfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
                                              Vec* work1, Vec* work2, int isign, int pf_mask)
 {
-  Vec*      in  = (Vec*) input_readonly;
-  Vec*      out = (in == work2 ? work1 : work2);
-  int       k;
-  const int pf = pf_mask & pass_flags; /* the same for every pass */
-  (void) pf;
+  Vec*                       in  = (Vec*) input_readonly;
+  Vec*                       out = (in == work2 ? work1 : work2);
+  [[maybe_unused]] const int pf  = pf_mask & pass_flags; /* the same for every pass */
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 1);
   return in;
@@ -146,7 +137,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::cfftf_il_ps(int nf, const Pass* pass, const Vec* in, Vec* x, Vec* y,
                                           int pf_mask)
 {
-  int       p = pass[0].ip, M = pass[0].ido, k;
+  const int p = pass[0].ip, M = pass[0].ido;
   const int isign = -1, pf = pf_mask & pass_flags;
   Vec *     work1 = x, *work2 = y, *out = y;
   assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
@@ -167,13 +158,12 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::cfftb_il_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
                                           Vec* work2, int pf_mask)
 {
-  const Vec* in  = input;
-  Vec*       out = (in == work2 ? work1 : work2);
-  int        k, last;
+  const Vec* in    = input;
+  Vec*       out   = (in == work2 ? work1 : work2);
   const int  isign = +1, pf = pf_mask & pass_flags;
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 2);
-  last = pass[nf - 1].ip;
+  const int last = pass[nf - 1].ip;
   if (last == 8) Cplx8<L>::passb8_il(pass[nf - 1].l1, in, out, pf);
   else if (last == 6) Cplx6<L>::passb6_il(pass[nf - 1].l1, in, out, pf);
   else {

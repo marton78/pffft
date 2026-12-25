@@ -8,7 +8,7 @@
 
    License: see pffft_priv_impl.hpp. */
 
-/* define own constants required to turn off g++ extensions .. */
+/* math.h has these constants as an extension of C++, which a compiler can turn off. */
 #ifndef M_PI
 #  define M_PI 3.14159265358979323846 /* pi */
 #endif
@@ -25,7 +25,7 @@ namespace {
 
 /* The smallest length of a transform. All lengths are multiples of it: the steps before and after
    the passes work on blocks of lanes * lanes complex elements, and a real transform of length N
-   has N/2 of these. */
+   has N/2 complex elements. */
 int min_fft_size(pffft_transform_t transform)
 {
   constexpr int lanes = PF_OPS::lanes;

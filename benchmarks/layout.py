@@ -572,7 +572,7 @@ def disassemble(lib: Path) -> dict:
     """{function: [(address, instruction text), ...]} for the functions of
     text_symbols(lib), the comments of the disassembler taken out. Functions
     that the linker folded onto one address (the same code: MSVC's /OPT:ICF,
-    e.g. split_leaf_odd of the f32 and the f64 object) share one list."""
+    e.g. split_sub_ifac of the f32 and the f64 object) share one list."""
     names = {}
     for n, a in text_symbols(lib).items():
         if n != "pffft_layout_pad":

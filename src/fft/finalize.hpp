@@ -313,7 +313,7 @@ void Fft<L>::real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
 }
 
 template <class L>
-void Fft<L>::real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, int first)
+void Fft<L>::real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool first)
 {
   Reg r0 = in[0], i0 = in[1], r1 = in[2], i1 = in[3], r2 = in[4], i2 = in[5], r3 = in[6],
       i3 = in[7];
@@ -422,10 +422,10 @@ void Fft<L>::real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
     REAL_PREPROCESS_GATHER(in, k);
   }
 
-  real_preprocess_4x4(in, e, out + 1, 1); /* will write only 6 values */
+  real_preprocess_4x4(in, e, out + 1, true); /* will write only 6 values */
 
   for (k = 1; k < dk; ++k) {
-    real_preprocess_4x4(in + 8 * k, e + k * 6, out - 1 + k * 8, 0);
+    real_preprocess_4x4(in + 8 * k, e + k * 6, out - 1 + k * 8, false);
   }
 
   REAL_PREPROCESS_EDGE(uout, Ncvec);

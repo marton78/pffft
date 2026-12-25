@@ -40,8 +40,7 @@ void Fft<L>::zconvolve_accumulate(const Setup* s, const Scalar* a, const Scalar*
                                   const Scalar& scaling)
 {
   if constexpr (lanes == 1) {
-    int NcvecMulTwo = 2 * s->Ncvec; /* int Ncvec = s->Ncvec; */
-    int k;                          /* was i -- but always used "2*i" - except at for() */
+    int NcvecMulTwo = 2 * s->Ncvec;
 
     if (s->transform == PFFFT_REAL) {
       /* take care of the fftpack ordering */
@@ -52,7 +51,7 @@ void Fft<L>::zconvolve_accumulate(const Setup* s, const Scalar* a, const Scalar*
       ++b;
       NcvecMulTwo -= 2;
     }
-    for (k = 0; k < NcvecMulTwo; k += 2) {
+    for (int k = 0; k < NcvecMulTwo; k += 2) {
       Scalar ar, ai, br, bi;
       ar = a[k + 0];
       ai = a[k + 1];
@@ -70,7 +69,6 @@ void Fft<L>::zconvolve_accumulate(const Setup* s, const Scalar* a, const Scalar*
 
     Scalar ar0, ai0, br0, bi0, abr0, abi0;
     Reg    vscal = LD_PS1(scaling);
-    int    i;
 
     assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
     ar0  = ((Union*) va)[0].f[0];
@@ -80,7 +78,7 @@ void Fft<L>::zconvolve_accumulate(const Setup* s, const Scalar* a, const Scalar*
     abr0 = ((Union*) vab)[0].f[0];
     abi0 = ((Union*) vab)[1].f[0];
 
-    for (i = 0; i < Ncvec; i += 2) {
+    for (int i = 0; i < Ncvec; i += 2) {
       Reg ar, ai, br, bi;
       ZCONV_STEP(2 * i, ar, ai, br, bi, ZCONV_ACCUMULATE);
     }
@@ -96,8 +94,7 @@ void Fft<L>::zconvolve_scale(const Setup* s, const Scalar* a, const Scalar* b, S
                              const Scalar& scaling)
 {
   if constexpr (lanes == 1) {
-    int NcvecMulTwo = 2 * s->Ncvec; /* int Ncvec = s->Ncvec; */
-    int k;                          /* was i -- but always used "2*i" - except at for() */
+    int NcvecMulTwo = 2 * s->Ncvec;
 
     if (s->transform == PFFFT_REAL) {
       /* take care of the fftpack ordering */
@@ -108,7 +105,7 @@ void Fft<L>::zconvolve_scale(const Setup* s, const Scalar* a, const Scalar* b, S
       ++b;
       NcvecMulTwo -= 2;
     }
-    for (k = 0; k < NcvecMulTwo; k += 2) {
+    for (int k = 0; k < NcvecMulTwo; k += 2) {
       Scalar ar, ai, br, bi;
       ar = a[k + 0];
       ai = a[k + 1];
@@ -124,7 +121,6 @@ void Fft<L>::zconvolve_scale(const Setup* s, const Scalar* a, const Scalar* b, S
     const Vec* vb    = (const Vec*) b;
     Vec*       vab   = (Vec*) ab;
     Scalar     sar, sai, sbr, sbi;
-    int        k; /* was i -- but always used "2*i" - except at for() */
     const int  NcvecMulTwo = 2 * s->Ncvec;
 
     assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
@@ -133,7 +129,7 @@ void Fft<L>::zconvolve_scale(const Setup* s, const Scalar* a, const Scalar* b, S
     sbr = ((Union*) vb)[0].f[0];
     sbi = ((Union*) vb)[1].f[0];
 
-    for (k = 0; k < NcvecMulTwo; k += 4) {
+    for (int k = 0; k < NcvecMulTwo; k += 4) {
       Reg var, vai, vbr, vbi;
       ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_SCALE);
     }
@@ -149,8 +145,7 @@ template <class L>
 void Fft<L>::zconvolve(const Setup* s, const Scalar* a, const Scalar* b, Scalar* ab)
 {
   if constexpr (lanes == 1) {
-    int NcvecMulTwo = 2 * s->Ncvec; /* int Ncvec = s->Ncvec; */
-    int k;                          /* was i -- but always used "2*i" - except at for() */
+    int NcvecMulTwo = 2 * s->Ncvec;
 
     if (s->transform == PFFFT_REAL) {
       /* take care of the fftpack ordering */
@@ -161,7 +156,7 @@ void Fft<L>::zconvolve(const Setup* s, const Scalar* a, const Scalar* b, Scalar*
       ++b;
       NcvecMulTwo -= 2;
     }
-    for (k = 0; k < NcvecMulTwo; k += 2) {
+    for (int k = 0; k < NcvecMulTwo; k += 2) {
       Scalar ar, ai, br, bi;
       ar = a[k + 0];
       ai = a[k + 1];
@@ -176,7 +171,6 @@ void Fft<L>::zconvolve(const Setup* s, const Scalar* a, const Scalar* b, Scalar*
     const Vec* vb  = (const Vec*) b;
     Vec*       vab = (Vec*) ab;
     Scalar     sar, sai, sbr, sbi;
-    int        k; /* was i -- but always used "2*i" - except at for() */
     const int  NcvecMulTwo = 2 * s->Ncvec;
 
     assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
@@ -185,7 +179,7 @@ void Fft<L>::zconvolve(const Setup* s, const Scalar* a, const Scalar* b, Scalar*
     sbr = ((Union*) vb)[0].f[0];
     sbi = ((Union*) vb)[1].f[0];
 
-    for (k = 0; k < NcvecMulTwo; k += 4) {
+    for (int k = 0; k < NcvecMulTwo; k += 4) {
       Reg var, vai, vbr, vbi;
       ZCONV_STEP(k, var, vai, vbr, vbi, ZCONV_PLAIN);
     }
@@ -208,26 +202,23 @@ template <class L>
 int Fft<L>::zconvert_zp(const Setup* s, const Scalar* in, Scalar* out, Scalar scaling)
 {
   if constexpr (lanes == 1) {
-    int    k, N2 = s->Ncvec * 2;
-    Scalar nscaling = scaling / (Scalar) s->head.N; /* unit-gain normalization */
+    const int N2       = s->Ncvec * 2;
+    Scalar    nscaling = scaling / (Scalar) s->head.N; /* unit-gain normalization */
     if (s->transform != PFFFT_REAL) return -1;
     out[0]      = in[0] * nscaling;
     out[N2 - 1] = in[N2 - 1] * nscaling;
-    for (k = 1; k < s->Ncvec; ++k) {
+    for (int k = 1; k < s->Ncvec; ++k) {
       out[2 * k - 1] = in[2 * k - 1] * nscaling;
       out[2 * k]     = 0.f;
     }
     return 0;
   } else {
-    int j, nv; /* number of simd vectors: alternating real/imag vector pairs */
     /* no RESTRICT: in may alias out by contract */
-    const Vec* vin  = (const Vec*) in;
-    Vec*       vout = (Vec*) out;
-    Scalar     nscaling;
-    Reg        vs;
-    nv       = s->Ncvec * 2;
-    nscaling = scaling / (Scalar) s->head.N; /* unit-gain normalization */
-    vs       = LD_PS1(nscaling);
+    const Vec*   vin  = (const Vec*) in;
+    Vec*         vout = (Vec*) out;
+    const int    nv = s->Ncvec * 2; /* number of simd vectors: alternating real/imag vector pairs */
+    const Scalar nscaling = scaling / (Scalar) s->head.N; /* unit-gain normalization */
+    const Reg    vs       = LD_PS1(nscaling);
     if (s->transform != PFFFT_REAL) return -1;
     assert(VALIGNED(in) && VALIGNED(out));
     /*
@@ -254,7 +245,7 @@ int Fft<L>::zconvert_zp(const Setup* s, const Scalar* in, Scalar* out, Scalar sc
       const Reg    vz         = VZERO();
       vout[1]                 = vz;
       ((Union*) vout)[1].f[0] = nyquist;
-      for (j = 2; j < nv; j += 2) {
+      for (int j = 2; j < nv; j += 2) {
         vout[j]     = VMUL(vin[j], vs);
         vout[j + 1] = vz;
       }
@@ -267,23 +258,22 @@ template <class L>
 int Fft<L>::zconvolve_zp(const Setup* s, const Scalar* x, const Scalar* hzp, Scalar* ab)
 {
   if constexpr (lanes == 1) {
-    int k, N2 = s->Ncvec * 2;
+    const int N2 = s->Ncvec * 2;
     if (s->transform != PFFFT_REAL) return -1;
     ab[0]      = x[0] * hzp[0];
     ab[N2 - 1] = x[N2 - 1] * hzp[N2 - 1];
-    for (k = 1; k < N2 - 1; k += 2) {
+    for (int k = 1; k < N2 - 1; k += 2) {
       Scalar hr = hzp[k];
       ab[k]     = x[k] * hr;
       ab[k + 1] = x[k + 1] * hr;
     }
     return 0;
   } else {
-    int j, np; /* number of real/imag vector pairs */
     /* no RESTRICT: any pair of pointers may alias by contract */
     const Vec* vx  = (const Vec*) x;
     const Vec* vh  = (const Vec*) hzp;
     Vec*       vab = (Vec*) ab;
-    np             = s->Ncvec;
+    const int  np  = s->Ncvec; /* number of real/imag vector pairs */
     if (s->transform != PFFFT_REAL) return -1;
     assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
     /*
@@ -305,7 +295,7 @@ int Fft<L>::zconvolve_zp(const Setup* s, const Scalar* x, const Scalar* hzp, Sca
       ((Union*) vab)[1].f[2] = xv1.f[2] * hv0.f[2];
       ((Union*) vab)[1].f[3] = xv1.f[3] * hv0.f[3];
     }
-    for (j = 1; j < np; ++j) {
+    for (int j = 1; j < np; ++j) {
       Reg hr         = vh[2 * j];
       vab[2 * j]     = VMUL(vx[2 * j], hr);
       vab[2 * j + 1] = VMUL(vx[2 * j + 1], hr);
