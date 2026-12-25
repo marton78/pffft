@@ -271,8 +271,8 @@ macros into functions or templates, compiling the sources as C++) are
 checked by comparing the code itself, function by function, and the bits
 of the results. `.github/workflows/codegen-gate.yml` runs on every pull
 request, whatever its base branch, and builds three revisions: a pinned
-reference (`.github/codegen-reference`: the kernels as C++17, after the C
-tree before the port of the internals to C++), the merge base and the head.
+reference (`.github/codegen-reference`: the kernels as C++17 templates), the
+merge base and the head.
 Each revision is checked out into the same directory and built for each target
 in the same build directory, so that no path differs. The script creates both
 directories (`source` in `--src`, `build` in `--work`) and deletes them at the

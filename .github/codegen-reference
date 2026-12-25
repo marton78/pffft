@@ -1,11 +1,11 @@
 # The pinned reference of the codegen gate (.github/workflows/codegen-gate.yml):
-# the kernels compiled as C++17 behind the C interface, GCC contracting
-# within one expression (-ffp-contract=on). Before, it was the C tree
-# (74e9925); the differences of the switch to C++ were explained and
-# accepted with it. Every pull request's head is compared with it, as well
-# as with its merge base, so that small accepted differences cannot add up.
-# Change it only to re-pin (a new compiler on the runners, the reference's
-# own commit replaced on merging, or a change of the code that is accepted
-# as a whole), with the change that makes it necessary or in a pull request
-# of its own.
-a3ed5422815eef23975fd1c05dccf8aed62a8ad1
+# the kernels as C++17 templates behind the C interface, in the files of
+# src/fft. The differences from the earlier references (the C code, then the
+# same code compiled as C++17) were explained and accepted. The gate compares
+# every pull request's head with this commit, as well as with its merge base,
+# so that small accepted differences cannot add up.
+# Change this commit only to re-pin: for a new compiler on the runners, if the
+# commit itself was replaced on merging, or after a change of the code that is
+# accepted as a whole. Do that with the change that makes it necessary or in a
+# pull request of its own.
+29d86a3ba7703885b8d925233ca5c16d84909460
