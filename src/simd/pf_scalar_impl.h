@@ -104,8 +104,6 @@ struct PF_SCALAR_OPS
             ::PF_SCALAR_SQRT(x.d)};
   }
 
-  /* one value at a time, the scalars as themselves: through the struct it
-     would be correct only with may_alias, which not every compiler has */
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return {p[0], p[1], p[2], p[3]}; }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v)

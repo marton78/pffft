@@ -50,7 +50,7 @@
 
    PFFFT : a Pretty Fast FFT.
 
-   This file is largerly based on the original FFTPACK implementation, modified in
+   This file is largely based on the original FFTPACK implementation, modified in
    order to take advantage of SIMD instructions of modern CPUs.
 */
 
@@ -121,7 +121,7 @@
 #endif
 
 /* 
-   vector support macros: the rest of the code is independant of
+   vector support macros: the rest of the code is independent of
    SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
    vectors should be limited to a header with a struct of functions, which
    simd/pf_ops.h describes. What the copies share

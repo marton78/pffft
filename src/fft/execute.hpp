@@ -26,7 +26,7 @@ int Fft<L>::transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0, 
        place, cfftf_il_ps would need a copy at the end, which made short
        transforms (N = 48 to 2048) 2 to 8% slower than the sweep on
        Neoverse N2 and EPYC 7763 and 9V45. The two give the same bits in
-       place and out of place, as tested with gcc, clang and MSVC; under
+       place and out of place, as tested with GCC and Clang; under
        -ffp-contract=fast they may round differently, as the split
        transforms already may. */
     if (setup->route.top_il_fwd && vinput != buff[nf_odd]) {
@@ -351,7 +351,7 @@ void Fft<L>::transform_body(const Setup* setup, const Scalar* finput, Scalar* fo
    transform with the caller's work array allocates nothing on the stack at
    run time: the array in its frame, even of one vector, cost a call of
    ___chkstk_darwin on Apple's platforms, stack-clash probes with Ubuntu's
-   gcc, __chkstk with MSVC, and a frame pointer on every call. With a call of
+   GCC, __chkstk on Windows, and a frame pointer on every call. With a call of
    transform_internal here instead of the copy, the transforms without a
    work array lost up to 11% on an M2 (f32 real 32). */
 template <class L>

@@ -2,10 +2,10 @@
 
    A backend's header defines a struct, named after the instruction set,
    the scalar and the lanes (AvxF64x4), and says which one it is in PF_OPS.
-   pf_float.h and pf_double.h include this file then. Two backends have a struct
-   with eight lanes besides (pf_avx_float.h, pf_avx512_double.h). Such a header
-   says the struct's name in PF_OPS_EIGHT. Both structs are then in one file, and
-   PF_OPS stays the one with four lanes. A struct has
+   pf_float.h and pf_double.h include this file then. Two headers define a
+   struct with eight lanes (pf_avx_float.h, pf_avx512_double.h) and say its name
+   in PF_OPS_EIGHT. The translation unit then has two structs: PF_OPS_EIGHT,
+   and PF_OPS with four lanes, which another header defines. A struct has
 
      Scalar, Vec            the types; code that is a template of the layout
                             names the vector type as a member and never

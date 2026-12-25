@@ -50,7 +50,7 @@
 
    PFFFT : a Pretty Fast FFT.
 
-   This file is largerly based on the original FFTPACK implementation, modified in
+   This file is largely based on the original FFTPACK implementation, modified in
    order to take advantage of SIMD instructions of modern CPUs.
 */
 
