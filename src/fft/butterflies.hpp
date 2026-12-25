@@ -1,5 +1,6 @@
-/* The macros that several kernels share: additions with the sign of the transform (VADD_FSIGN),
-   and operations on two four-lane vectors in one register (Y...).
+/* What several kernels share: additions with the sign of the transform (add_signed), the store of
+   an output that can be interleaved (store_row), and operations on two four-lane vectors in one
+   register (Y...).
 
    Contract: These rules hold for the macros here and in the files after this one. A macro uses
    variables of its caller by name, such as Sign, and its comment names them. A macro can
@@ -8,8 +9,7 @@
    butterfly that two loops share is an always-inline function (Cplx3::bfly) where the compilers
    make code of it that is as good as that of a macro.
 
-   Needs: nothing from the files before it. The last file that uses VADD_FSIGN and VSUB_FSIGN
-   undefines them. The other macros stay defined.
+   Needs: the layout (pffft_layout.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -35,12 +35,39 @@
   The blocks in split_top.hpp and split.hpp are other ones, which those files define.
 */
 
-/*
-  a + Sign*b and a - Sign*b as one VSUB or VADD. Sign is the sign of the transform, -1 (forward)
-  or +1 (backward), a template parameter of the functions that use them.
-*/
-#define VADD_FSIGN(a, b) (Sign < 0 ? VSUB(a, b) : VADD(a, b))
-#define VSUB_FSIGN(a, b) (Sign < 0 ? VADD(a, b) : VSUB(a, b))
+namespace {
+/* a + Sign*b and a - Sign*b as one addition or subtraction. Sign is the sign of the transform, -1
+   (forward) or +1 (backward). */
+template <class L, int Sign>
+ALWAYS_INLINE(typename L::Reg) add_signed(typename L::Reg a, typename L::Reg b)
+{
+  using Ops = typename L::Ops;
+  return Sign < 0 ? VSUB(a, b) : VADD(a, b);
+}
+template <class L, int Sign>
+ALWAYS_INLINE(typename L::Reg) sub_signed(typename L::Reg a, typename L::Reg b)
+{
+  using Ops = typename L::Ops;
+  return Sign < 0 ? VADD(a, b) : VSUB(a, b);
+}
+
+/* Stores one element of an output row at ch[at] and ch[at + 1]: the vector re of real parts and
+   the vector im of imaginary parts. With Interleaved, the real and imaginary parts alternate, as
+   the INTERLEAVE2 sweep after the backward complex transform writes them.
+   The parameter is an index and not a pointer to the row: with a pointer, Clang gives the loop of
+   passb8_il for arm64 ten more stack accesses in double precision. */
+template <class L, bool Interleaved>
+ALWAYS_INLINE(void) store_row(typename L::Vec* ch, int at, typename L::Reg re, typename L::Reg im)
+{
+  using Ops = typename L::Ops;
+  if constexpr (Interleaved) {
+    INTERLEAVE2(re, im, ch[at], ch[at + 1]);
+  } else {
+    ch[at]     = re;
+    ch[at + 1] = im;
+  }
+}
+} /* namespace */
 
 /*
   Two four-lane vectors per register (L::wide): where the SIMD backend

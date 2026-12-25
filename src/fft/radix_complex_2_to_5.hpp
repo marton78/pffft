@@ -206,10 +206,10 @@ template <class L> struct Cplx4
     d[1]    = VADD(ti2, ti3);
     Reg ci2 = VSUB(ti2, ti3);
 
-    Reg          cr1 = VADD_FSIGN(tr1, tr4);
-    Reg          cr3 = VSUB_FSIGN(tr1, tr4);
-    Reg          ci1 = VADD_FSIGN(ti1, ti4);
-    Reg          ci3 = VSUB_FSIGN(ti1, ti4);
+    Reg          cr1 = add_signed<L, Sign>(tr1, tr4);
+    Reg          cr3 = sub_signed<L, Sign>(tr1, tr4);
+    Reg          ci1 = add_signed<L, Sign>(ti1, ti4);
+    Reg          ci3 = sub_signed<L, Sign>(ti1, ti4);
     const Scalar wr1 = w1[0];
     const Scalar wi1 = Sign * w1[1];
     VCPLXMUL(cr1, ci1, LD_PS1(wr1), LD_PS1(wi1));
@@ -246,12 +246,12 @@ template <class L> struct Cplx4
 
     d[0]          = VADD(tr2, tr3);
     d[1]          = VADD(ti2, ti3);
-    d[ds]         = VADD_FSIGN(tr1, tr4);
-    d[ds + 1]     = VADD_FSIGN(ti1, ti4);
+    d[ds]         = add_signed<L, Sign>(tr1, tr4);
+    d[ds + 1]     = add_signed<L, Sign>(ti1, ti4);
     d[2 * ds]     = VSUB(tr2, tr3);
     d[2 * ds + 1] = VSUB(ti2, ti3);
-    d[3 * ds]     = VSUB_FSIGN(tr1, tr4);
-    d[3 * ds + 1] = VSUB_FSIGN(ti1, ti4);
+    d[3 * ds]     = sub_signed<L, Sign>(tr1, tr4);
+    d[3 * ds + 1] = sub_signed<L, Sign>(ti1, ti4);
   }
 
   /* Cplx4::body with E elements per step: 1, or 2 with PF_LINES

@@ -4,27 +4,12 @@
    no twiddles. passb8_il and passb6_il write their output interleaved.
 
    Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
-   operations on two vectors per register and VADD_FSIGN (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
+   operations of the butterflies (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
-/* Store output j of a last pass (ido == 1): the vector re of real and the
-   vector im of imaginary parts as two vectors, or, if the loop's template
-   argument Interleaved is true, interleaved, as the INTERLEAVE2 sweep after
-   the backward complex transform makes them (for cfftb_il_ps). YPASS_ST: the
-   same of an output [re | im] (L::wide). Both use ch and l1ido of the caller.
-   PASS_ST is a macro because, as a function, it gives Clang's loop of
-   passb8_il for arm64 ten more stack accesses in double precision. */
-#define PASS_ST(j, re, im)                                         \
-  do {                                                             \
-    if constexpr (Interleaved) {                                   \
-      const Reg re_ = re, im_ = im;                                \
-      INTERLEAVE2(re_, im_, ch[j * l1ido + 0], ch[j * l1ido + 1]); \
-    } else {                                                       \
-      ch[j * l1ido + 0] = re;                                      \
-      ch[j * l1ido + 1] = im;                                      \
-    }                                                              \
-  } while (0)
+/* store_row (butterflies.hpp) for output j as [re | im] in one register (L::wide). The macro uses
+   ch, l1ido and Interleaved of its caller. */
 #define YPASS_ST(j, X)                                                  \
   do {                                                                  \
     if constexpr (Interleaved) YSTORE(ch + j * l1ido, YIL(X, YIL_IDX)); \
@@ -66,7 +51,7 @@ namespace {
   body is its loop, passf8<F> the out-of-line kernels with the flags F, and
   call() picks one. Sign is a template parameter of body, so each multiply by W8^1 or
   W8^3 takes 2 vector multiplies instead of 4. With Interleaved, body stores
-  the outputs interleaved (PASS_ST), for passb8_il.
+  the outputs interleaved (store_row), for passb8_il.
 */
 template <class L> struct Cplx8
 {
@@ -130,17 +115,13 @@ template <class L> struct Cplx8
       /* d1 *= W8^1 = K8*(1 + Sign*j) */
       /* d2 *= W8^2 = Sign*j: in Step 4 */
       /* d3 *= W8^3 = K8*(-1 + Sign*j) */
-      Reg e1r, e1i, e3r, e3i;
-      if constexpr (fused) { /* Step 4 multiplies */
-        e1r = VSUB_FSIGN(d1r, d1i);
-        e1i = VADD_FSIGN(d1i, d1r);
-        e3r = VADD_FSIGN(d3r, d3i);
-        e3i = VSUB_FSIGN(d3i, d3r);
-      } else {
-        e1r = VMUL(LD_PS1(K8), VSUB_FSIGN(d1r, d1i));
-        e1i = VMUL(LD_PS1(K8), VADD_FSIGN(d1i, d1r));
-        e3r = VMUL(LD_PS1(nK8), VADD_FSIGN(d3r, d3i));
-        e3i = VMUL(LD_PS1(nK8), VSUB_FSIGN(d3i, d3r));
+      Reg e1r = sub_signed<L, Sign>(d1r, d1i), e1i = add_signed<L, Sign>(d1i, d1r);
+      Reg e3r = add_signed<L, Sign>(d3r, d3i), e3i = sub_signed<L, Sign>(d3i, d3r);
+      if constexpr (!fused) { /* with fused, Step 4 multiplies */
+        e1r = VMUL(LD_PS1(K8), e1r);
+        e1i = VMUL(LD_PS1(K8), e1i);
+        e3r = VMUL(LD_PS1(nK8), e3r);
+        e3i = VMUL(LD_PS1(nK8), e3i);
       }
 
       /* Step 3: DFT-4 on sums -> even outputs (0,2,4,6) */
@@ -151,40 +132,44 @@ template <class L> struct Cplx8
         const Reg t4r = VSUB(s3i, s1i);
         const Reg t3r = VADD(s1r, s3r), t3i = VADD(s1i, s3i);
 
-        PASS_ST(0, VADD(t2r, t3r), VADD(t2i, t3i));
-        PASS_ST(2, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));
-        PASS_ST(4, VSUB(t2r, t3r), VSUB(t2i, t3i));
-        PASS_ST(6, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));
+        store_row<L, Interleaved>(ch, 0, VADD(t2r, t3r), VADD(t2i, t3i));
+        store_row<L, Interleaved>(ch, 2 * l1ido, add_signed<L, Sign>(t1r, t4r),
+                                  add_signed<L, Sign>(t1i, t4i));
+        store_row<L, Interleaved>(ch, 4 * l1ido, VSUB(t2r, t3r), VSUB(t2i, t3i));
+        store_row<L, Interleaved>(ch, 6 * l1ido, sub_signed<L, Sign>(t1r, t4r),
+                                  sub_signed<L, Sign>(t1i, t4i));
       }
 
       /* Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7) */
       {
         /* d2 times Sign*j: d2r' = -Sign*d2i, d2i' = Sign*d2r */
-        const Reg t1r = VADD_FSIGN(d0r, d2i), t1i = VSUB_FSIGN(d0i, d2r);
-        const Reg t2r = VSUB_FSIGN(d0r, d2i), t2i = VADD_FSIGN(d0i, d2r);
+        const Reg t1r = add_signed<L, Sign>(d0r, d2i), t1i = sub_signed<L, Sign>(d0i, d2r);
+        const Reg t2r = sub_signed<L, Sign>(d0r, d2i), t2i = add_signed<L, Sign>(d0i, d2r);
         if constexpr (fused) {
           /* the K8 of e1 and the -K8 of e3, left out in Step 2 */
           const Reg k_ = LD_PS1(K8);
           const Reg er = VSUB(e1r, e3r), ei = VSUB(e1i, e3i); /* t3 = K8*e */
           const Reg ar = VADD(e1r, e3r), ai = VADD(e1i, e3i); /* t4 = K8*(-ai, ar) */
-          PASS_ST(1, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
-          PASS_ST(5, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));
+          store_row<L, Interleaved>(ch, l1ido, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
+          store_row<L, Interleaved>(ch, 5 * l1ido, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));
           if constexpr (Sign < 0) {
-            PASS_ST(3, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
-            PASS_ST(7, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+            store_row<L, Interleaved>(ch, 3 * l1ido, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+            store_row<L, Interleaved>(ch, 7 * l1ido, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
           } else {
-            PASS_ST(3, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
-            PASS_ST(7, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+            store_row<L, Interleaved>(ch, 3 * l1ido, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+            store_row<L, Interleaved>(ch, 7 * l1ido, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
           }
         } else {
           const Reg t4i = VSUB(e1r, e3r); /* times Sign below */
           const Reg t4r = VSUB(e3i, e1i);
           const Reg t3r = VADD(e1r, e3r), t3i = VADD(e1i, e3i);
 
-          PASS_ST(1, VADD(t2r, t3r), VADD(t2i, t3i));
-          PASS_ST(3, VADD_FSIGN(t1r, t4r), VADD_FSIGN(t1i, t4i));
-          PASS_ST(5, VSUB(t2r, t3r), VSUB(t2i, t3i));
-          PASS_ST(7, VSUB_FSIGN(t1r, t4r), VSUB_FSIGN(t1i, t4i));
+          store_row<L, Interleaved>(ch, l1ido, VADD(t2r, t3r), VADD(t2i, t3i));
+          store_row<L, Interleaved>(ch, 3 * l1ido, add_signed<L, Sign>(t1r, t4r),
+                                    add_signed<L, Sign>(t1i, t4i));
+          store_row<L, Interleaved>(ch, 5 * l1ido, VSUB(t2r, t3r), VSUB(t2i, t3i));
+          store_row<L, Interleaved>(ch, 7 * l1ido, sub_signed<L, Sign>(t1r, t4r),
+                                    sub_signed<L, Sign>(t1i, t4i));
         }
       }
     }
@@ -299,9 +284,11 @@ template <class L> struct Cplx6
     const Reg           tr = VADD(x1r, x2r), ti = VADD(x1i, x2i);
     const Reg           cr = SVMADD(taur, tr, x0r), ci = SVMADD(taur, ti, x0i);
     const Reg           ur = SVMUL(taui, VSUB(x1r, x2r)), ui = SVMUL(taui, VSUB(x1i, x2i));
-    PASS_ST(m0, VADD(x0r, tr), VADD(x0i, ti));
-    PASS_ST(m1, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));
-    PASS_ST(m2, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));
+    store_row<L, Interleaved>(ch, m0 * l1ido, VADD(x0r, tr), VADD(x0i, ti));
+    store_row<L, Interleaved>(ch, m1 * l1ido, sub_signed<L, Sign>(cr, ui),
+                              add_signed<L, Sign>(ci, ur));
+    store_row<L, Interleaved>(ch, m2 * l1ido, add_signed<L, Sign>(cr, ui),
+                              sub_signed<L, Sign>(ci, ur));
   }
 
   template <int F, int Sign, bool Interleaved>
@@ -398,7 +385,4 @@ private:
   }
 };
 } /* namespace */
-#undef PASS_ST
 #undef YPASS_ST
-#undef VADD_FSIGN
-#undef VSUB_FSIGN
