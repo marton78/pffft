@@ -414,19 +414,21 @@ struct Fft
     ALWAYS_INLINE(void)       advance() { src += 2; }
   };
   /* The elements in p blocks of M, as one level of a split transform leaves them. Element K is
-     element m = K / p of block j = K % p. */
+     element K / p of block K % p. src points to the current element, which is in block j. */
   struct BlockCursor
   {
     const Vec* src;
     int        p, M;
-    int        j = 0, m = 0;
+    int        j = 0;
 
-    ALWAYS_INLINE(const Vec*) get() const { return src + 2 * ((size_t) j * M + m); }
+    ALWAYS_INLINE(const Vec*) get() const { return src; }
     ALWAYS_INLINE(void)       advance()
     {
-      if (++j == p) {
-        j = 0;
-        ++m;
+      if (++j < p) src += 2 * (size_t) M;
+      else {
+        /* from the last block back to the first one, to its next element */
+        j    = 0;
+        src -= 2 * ((size_t) (p - 1) * M - 1);
       }
     }
   };
