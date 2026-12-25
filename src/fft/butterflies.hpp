@@ -9,8 +9,8 @@
    an always-inline function (Cplx3::bfly) where the compilers make code of it that is as good as
    that of a macro.
 
-   Needs: nothing from the files before it. The last file that uses VADD_FSIGN, VSUB_FSIGN or
-   YPASSF4_RI undefines it. The other macros stay defined.
+   Needs: nothing from the files before it. The last file that uses VADD_FSIGN and VSUB_FSIGN
+   undefines them. The other macros stay defined.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -139,16 +139,3 @@
    Cplx4::bfly2 computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
 #define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))
-/* the radix-4 butterfly of Cplx4::ri2 and Cplx4::body_il with PF_LINES,
-   without twiddles: one element, its four inputs [re | im] at c, into y0..y3 */
-#define YPASSF4_RI(c, y0, y1, y2, y3)                                                               \
-  do {                                                                                              \
-    const Scalar* c_  = (const Scalar*) (c);                                                        \
-    WideVec       c0_ = YLOAD(c_), c1_ = YLOAD(c_ + 8), c2_ = YLOAD(c_ + 16), c3_ = YLOAD(c_ + 24); \
-    WideVec       t1_ = YSUB(c0_, c2_), t2_ = YADD(c0_, c2_), t3_ = YADD(c1_, c3_),                 \
-                  t4_ = YMULI4(c1_, c3_);                                                           \
-    y0                = YADD(t2_, t3_);                                                             \
-    y1                = YADD_FSIGN(t1_, t4_);                                                       \
-    y2                = YSUB(t2_, t3_);                                                             \
-    y3                = YSUB_FSIGN(t1_, t4_);                                                       \
-  } while (0)

@@ -361,6 +361,24 @@ template <class L> struct Cplx6
   using Kernel   = void(int ido, int l1, const Vec* cc, Vec* ch, Scalar fsign);
   using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
 
+  /* a DFT-3 of x0, x1 and x2 (re, im: x0r, x0i, ..), its outputs 0, 1 and 2 stored as the outputs
+     m0, m1 and m2 of the pass. With c = x0 + taur*(x1 + x2) and u = taui*(x1 - x2): Y1 = c +
+     fsign*j*u, Y2 = c - fsign*j*u */
+  template <bool Interleaved>
+  static ALWAYS_INLINE(void) dft3(Reg x0r, Reg x0i, Reg x1r, Reg x1i, Reg x2r, Reg x2i,
+                                  const Scalar fsign, Vec* RESTRICT ch, int l1ido, const int m0,
+                                  const int m1, const int m2)
+  {
+    static const Scalar taur = (Scalar) -0.5;                   /* cos(2*pi/3) */
+    static const Scalar taui = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
+    const Reg           tr = VADD(x1r, x2r), ti = VADD(x1i, x2i);
+    const Reg           cr = SVMADD(taur, tr, x0r), ci = SVMADD(taur, ti, x0i);
+    const Reg           ur = SVMUL(taui, VSUB(x1r, x2r)), ui = SVMUL(taui, VSUB(x1i, x2i));
+    PASS_ST(m0, VADD(x0r, tr), VADD(x0i, ti));
+    PASS_ST(m1, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));
+    PASS_ST(m2, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));
+  }
+
   template <bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar fsign, const int pf)
@@ -371,9 +389,7 @@ template <class L> struct Cplx6
         return;
       }
     }
-    static const Scalar taur  = (Scalar) -0.5;                   /* cos(2*pi/3) */
-    static const Scalar taui  = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
-    const int           l1ido = 2 * l1;
+    const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
       PF_PREFETCH(pf, ch, 1);
       PF_PREFETCH(pf, ch + 1 * l1ido, 1);
@@ -397,26 +413,9 @@ template <class L> struct Cplx6
       const Reg d1r = VSUB(x2r, x5r), d1i = VSUB(x2i, x5i);
       const Reg d2r = VSUB(x4r, x1r), d2i = VSUB(x4i, x1i);
 
-      /* DFT-3 of the sums -> y0, y4, y2. With c = s0 + taur*(s1 + s2) and
-         u = taui*(s1 - s2): Y1 = c + fsign*j*u, Y2 = c - fsign*j*u */
-      {
-        const Reg tr = VADD(s1r, s2r), ti = VADD(s1i, s2i);
-        const Reg cr = SVMADD(taur, tr, s0r), ci = SVMADD(taur, ti, s0i);
-        const Reg ur = SVMUL(taui, VSUB(s1r, s2r)), ui = SVMUL(taui, VSUB(s1i, s2i));
-        PASS_ST(0, VADD(s0r, tr), VADD(s0i, ti));
-        PASS_ST(4, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));
-        PASS_ST(2, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));
-      }
-
-      /* DFT-3 of the differences -> y3, y1, y5 */
-      {
-        const Reg tr = VADD(d1r, d2r), ti = VADD(d1i, d2i);
-        const Reg cr = SVMADD(taur, tr, d0r), ci = SVMADD(taur, ti, d0i);
-        const Reg ur = SVMUL(taui, VSUB(d1r, d2r)), ui = SVMUL(taui, VSUB(d1i, d2i));
-        PASS_ST(3, VADD(d0r, tr), VADD(d0i, ti));
-        PASS_ST(1, VSUB_FSIGN(cr, ui), VADD_FSIGN(ci, ur));
-        PASS_ST(5, VADD_FSIGN(cr, ui), VSUB_FSIGN(ci, ur));
-      }
+      /* DFT-3 of the sums -> y0, y4, y2 and of the differences -> y3, y1, y5 */
+      dft3<Interleaved>(s0r, s0i, s1r, s1i, s2r, s2i, fsign, ch, l1ido, 0, 4, 2);
+      dft3<Interleaved>(d0r, d0i, d1r, d1i, d2r, d2i, fsign, ch, l1ido, 3, 1, 5);
     }
   }
 
@@ -458,17 +457,29 @@ template <class L> struct Cplx6
   }
 
 private:
-  /* body on [re | im], as Cplx8::bfly_ri: of a DFT-3, with c and u as in
-     body and w = u with its halves swapped, c + w = [cr + ui | ci + ur] and
-     c - w = [cr - ui | ci - ur] give Y1 and Y2 */
+  /* dft3 on [re | im]: with c and u as there and w = u with its halves swapped,
+     c + w = [cr + ui | ci + ur] and c - w = [cr - ui | ci - ur] give Y1 and Y2 */
+  template <bool Interleaved>
+  static ALWAYS_INLINE(void) dft3_ri(WideVec x0, WideVec x1, WideVec x2, const Scalar fsign,
+                                     Vec* RESTRICT ch, int l1ido, const int m0, const int m1,
+                                     const int m2)
+  {
+    static const Scalar taur = (Scalar) -0.5;
+    static const Scalar taui = (Scalar) 0.86602540378443864676;
+    const WideVec       t = YADD(x1, x2), c = YFMADD(YSPLAT(taur), t, x0),
+                        u = YMUL(YSPLAT(taui), YSUB(x1, x2));
+    const WideVec       w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
+    YPASS_ST(m0, YADD(x0, t));
+    YPASS_ST(m1, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
+    YPASS_ST(m2, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
+  }
+
+  /* body on [re | im], as Cplx8::bfly_ri */
   template <bool Interleaved>
   static ALWAYS_INLINE(void) body_ri(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                      const Scalar fsign, const int pf)
   {
-    static const Scalar taur  = (Scalar) -0.5;
-    static const Scalar taui  = (Scalar) 0.86602540378443864676;
-    const WideVec       ytaur = YSPLAT(taur), ytaui = YSPLAT(taui);
-    const int           l1ido = 2 * l1;
+    const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
       PF_PREFETCH(pf, ch, 1);
       PF_PREFETCH(pf, ch + 1 * l1ido, 1);
@@ -480,20 +491,9 @@ private:
       const WideVec x3 = YLOAD(cc + 6), x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10);
       const WideVec s0 = YADD(x0, x3), s1 = YADD(x2, x5), s2 = YADD(x4, x1);
       const WideVec d0 = YSUB(x0, x3), d1 = YSUB(x2, x5), d2 = YSUB(x4, x1);
-      { /* DFT-3 of the sums -> 0, 4, 2 */
-        const WideVec t = YADD(s1, s2), c = YFMADD(ytaur, t, s0), u = YMUL(ytaui, YSUB(s1, s2));
-        const WideVec w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
-        YPASS_ST(0, YADD(s0, t));
-        YPASS_ST(4, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
-        YPASS_ST(2, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
-      }
-      { /* DFT-3 of the differences -> 3, 1, 5 */
-        const WideVec t = YADD(d1, d2), c = YFMADD(ytaur, t, d0), u = YMUL(ytaui, YSUB(d1, d2));
-        const WideVec w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
-        YPASS_ST(3, YADD(d0, t));
-        YPASS_ST(1, fsign < 0 ? YLOHI(p, q) : YLOHI(q, p));
-        YPASS_ST(5, fsign < 0 ? YLOHI(q, p) : YLOHI(p, q));
-      }
+      /* DFT-3 of the sums -> y0, y4, y2 and of the differences -> y3, y1, y5 */
+      dft3_ri<Interleaved>(s0, s1, s2, fsign, ch, l1ido, 0, 4, 2);
+      dft3_ri<Interleaved>(d0, d1, d2, fsign, ch, l1ido, 3, 1, 5);
     }
   }
 

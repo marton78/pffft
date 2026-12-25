@@ -420,49 +420,52 @@ template <class L> struct Cplx4
     }
   }
 
+  /* the butterfly of ri2 (no twiddles) for the element at c, its four inputs [re | im]:
+     output j to yj */
+  static ALWAYS_INLINE(void) bfly_ri(const Vec* RESTRICT c, const Scalar fsign, WideVec& y0,
+                                     WideVec& y1, WideVec& y2, WideVec& y3)
+  {
+    const WideVec c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
+    const WideVec t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
+    y0 = YADD(t2, t3);
+    y1 = YADD_FSIGN(t1, t4);
+    y2 = YSUB(t2, t3);
+    y3 = YSUB_FSIGN(t1, t4);
+  }
+
+  /* a vector [re | im] to d; with Interleaved, as the INTERLEAVE2 sweep after the
+     transform would write it */
+  template <bool Interleaved> static ALWAYS_INLINE(void) store_ri(Vec* d, WideVec v)
+  {
+    if constexpr (Interleaved) YSTORE(d, YIL(v, YIL_IDX));
+    else YSTORE(d, v);
+  }
+
   /* Cplx4::body for ido == 2 (no twiddles): each element as [re | im] in one
-     register (see L::wide), e of them per step: 2 with PF_LINES, so that each
+     register (see L::wide), e of them per step, 1 or 2. 2 is for PF_LINES: each
      output stream gets a whole 64-byte line, its two halves stored one after
      the other, as steps() stores its four vectors. */
+  template <bool Interleaved>
   static ALWAYS_INLINE(void) ri2(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                  const Scalar fsign, const int pf, const int e)
   {
     const int l1ido = 2 * l1;
-    if (e == 2) {
-      for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
-        WideVec y0, y1, y2, y3, z0, z1, z2, z3;
-        PF_PREFETCH(pf, ch, 1);
-        PF_PREFETCH(pf, ch + 1 * l1ido, 1);
-        PF_PREFETCH(pf, ch + 2 * l1ido, 1);
-        PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-        YPASSF4_RI(cc, y0, y1, y2, y3);
-        YPASSF4_RI(cc + 8, z0, z1, z2, z3);
-        YSTORE(ch, y0);
-        YSTORE(ch + 2, z0);
-        YSTORE(ch + l1ido, y1);
-        YSTORE(ch + l1ido + 2, z1);
-        YSTORE(ch + 2 * l1ido, y2);
-        YSTORE(ch + 2 * l1ido + 2, z2);
-        YSTORE(ch + 3 * l1ido, y3);
-        YSTORE(ch + 3 * l1ido + 2, z3);
-      }
-      return;
-    }
     for (int k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
+      WideVec y0, y1, y2, y3, z0, z1, z2, z3;
       PF_PREFETCH(pf, ch, 1);
       PF_PREFETCH(pf, ch + 1 * l1ido, 1);
       PF_PREFETCH(pf, ch + 2 * l1ido, 1);
       PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-      for (int s = 0; s < e; ++s) {
-        const Scalar* c  = (const Scalar*) (cc + 8 * s);
-        Scalar*       d  = (Scalar*) (ch + 2 * s);
-        WideVec       c0 = YLOAD(c), c1 = YLOAD(c + 8), c2 = YLOAD(c + 16), c3 = YLOAD(c + 24);
-        WideVec       t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
-        YSTORE(d, YADD(t2, t3));
-        YSTORE(d + 4 * l1ido, YADD_FSIGN(t1, t4));
-        YSTORE(d + 8 * l1ido, YSUB(t2, t3));
-        YSTORE(d + 12 * l1ido, YSUB_FSIGN(t1, t4));
-      }
+      bfly_ri(cc, fsign, y0, y1, y2, y3);
+      if (e == 2) bfly_ri(cc + 8, fsign, z0, z1, z2, z3);
+      store_ri<Interleaved>(ch, y0);
+      if (e == 2) store_ri<Interleaved>(ch + 2, z0);
+      store_ri<Interleaved>(ch + l1ido, y1);
+      if (e == 2) store_ri<Interleaved>(ch + l1ido + 2, z1);
+      store_ri<Interleaved>(ch + 2 * l1ido, y2);
+      if (e == 2) store_ri<Interleaved>(ch + 2 * l1ido + 2, z2);
+      store_ri<Interleaved>(ch + 3 * l1ido, y3);
+      if (e == 2) store_ri<Interleaved>(ch + 3 * l1ido + 2, z3);
     }
   }
 
@@ -474,8 +477,8 @@ template <class L> struct Cplx4
     if constexpr (L::wide) {
       if (pf & PF_RI4) {
         assert(ido == 2);
-        if ((pf & PF_LINES) && l1 % 2 == 0) ri2(l1, cc, ch, fsign, pf, 2);
-        else ri2(l1, cc, ch, fsign, pf, 1);
+        if ((pf & PF_LINES) && l1 % 2 == 0) ri2<false>(l1, cc, ch, fsign, pf, 2);
+        else ri2<false>(l1, cc, ch, fsign, pf, 1);
         return;
       }
       if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
@@ -499,44 +502,7 @@ template <class L> struct Cplx4
     const int    l1ido = 2 * l1;
     if constexpr (L::wide) {
       if (pf & PF_RI4) {
-        /* ri2() with the outputs interleaved */
-        const typename Ops::Wide::Index il = YIL_IDX;
-        if (e == 2) {
-          for (int k = 0; k < l1ido; k += 4, ch += 4, cc += 16) {
-            WideVec y0, y1, y2, y3, z0, z1, z2, z3;
-            PF_PREFETCH(pf, ch, 1);
-            PF_PREFETCH(pf, ch + 1 * l1ido, 1);
-            PF_PREFETCH(pf, ch + 2 * l1ido, 1);
-            PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-            YPASSF4_RI(cc, y0, y1, y2, y3);
-            YPASSF4_RI(cc + 8, z0, z1, z2, z3);
-            YSTORE(ch, YIL(y0, il));
-            YSTORE(ch + 2, YIL(z0, il));
-            YSTORE(ch + l1ido, YIL(y1, il));
-            YSTORE(ch + l1ido + 2, YIL(z1, il));
-            YSTORE(ch + 2 * l1ido, YIL(y2, il));
-            YSTORE(ch + 2 * l1ido + 2, YIL(z2, il));
-            YSTORE(ch + 3 * l1ido, YIL(y3, il));
-            YSTORE(ch + 3 * l1ido + 2, YIL(z3, il));
-          }
-          return;
-        }
-        for (int k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
-          PF_PREFETCH(pf, ch, 1);
-          PF_PREFETCH(pf, ch + 1 * l1ido, 1);
-          PF_PREFETCH(pf, ch + 2 * l1ido, 1);
-          PF_PREFETCH(pf, ch + 3 * l1ido, 1);
-          for (int s = 0; s < e; ++s) {
-            const Vec*    c  = cc + 8 * s;
-            const WideVec c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
-            const WideVec t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3),
-                          t4 = YMULI4(c1, c3);
-            YSTORE(ch + 2 * s, YIL(YADD(t2, t3), il));
-            YSTORE(ch + 2 * s + l1ido, YIL(YADD_FSIGN(t1, t4), il));
-            YSTORE(ch + 2 * s + 2 * l1ido, YIL(YSUB(t2, t3), il));
-            YSTORE(ch + 2 * s + 3 * l1ido, YIL(YSUB_FSIGN(t1, t4), il));
-          }
-        }
+        ri2<true>(l1, cc, ch, fsign, pf, e);
         return;
       }
     }
@@ -791,5 +757,3 @@ template <class L> struct Cplx5
 /* instantiated here for its place in the object (see pffft_priv_impl.hpp) */
 template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
 } /* namespace */
-
-#undef YPASSF4_RI
