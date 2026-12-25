@@ -1,5 +1,4 @@
-/* The real passes of radix 5, 8 and 6: Real5, Real8 and Real6. instances.hpp instantiates
-   their kernels.
+/* The real passes of radix 5, 8 and 6: Real5, Real8 and Real6.
 
    Contract: As for Real2 (radix_real_2_3.hpp). The passes of radix 8 and 6 have no twiddles:
    they run only where ido is 1.
@@ -29,9 +28,6 @@ template <class L> struct Real5
   static constexpr Scalar minus_ti11 = -ti11;
   static constexpr Scalar tr12       = (Scalar) -0.80901699437494742410;
   static constexpr Scalar ti12       = (Scalar) 0.58778525229247312917;
-  /* the type of the kernels radf5<F> and radb5<F> */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
-                      const Scalar* wa3, const Scalar* wa4);
 
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
@@ -346,8 +342,6 @@ template <class L> struct Real8
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels radf8 and radb8<F> */
-  using Kernel = void(int l1, const Vec* cc, Vec* ch);
 
   static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
@@ -456,8 +450,6 @@ template <class L> struct Real6
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels radf6 and radb6<F> */
-  using Kernel = void(int l1, const Vec* cc, Vec* ch);
 
   static NEVER_INLINE(void) radf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {

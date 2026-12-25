@@ -279,12 +279,10 @@ set(PFFFT_FFT_HEADERS
   src/fft/radix_real_5_8_6.hpp
   src/fft/finalize_blocks.hpp
   src/fft/split_top.hpp
-  src/fft/instances.hpp
   src/fft/fft.hpp
   src/fft/factors.hpp
   src/fft/passes.hpp
   src/fft/split.hpp
-  src/fft/instances_split_eight.hpp
   src/fft/plan.hpp
   src/fft/setup.hpp
   src/fft/reorder.hpp

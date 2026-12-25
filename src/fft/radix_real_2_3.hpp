@@ -1,4 +1,4 @@
-/* The real passes of radix 2 and 3: Real2 and Real3. instances.hpp instantiates their kernels.
+/* The real passes of radix 2 and 3: Real2 and Real3.
 
    Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
    The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
@@ -23,8 +23,6 @@ template <class L> struct Real2
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels radf2<F> and radb2<F> */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1);
 
   static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const int pf)
@@ -189,9 +187,6 @@ template <class L> struct Real3
   static constexpr Scalar minus_taui   = -taui;
   static constexpr Scalar taui_2       = (Scalar) 1.7320508075688772935;
   static constexpr Scalar minus_taui_2 = -taui_2;
-  /* the type of the kernels radf3<F> and radb3<F> */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1,
-                      const Scalar* wa2);
 
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const int pf,

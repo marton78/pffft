@@ -1,4 +1,4 @@
-/* The real pass of radix 4: Real4. instances.hpp instantiates its kernels.
+/* The real pass of radix 4: Real4.
 
    Contract: As for Real2 (radix_real_2_3.hpp).
 
@@ -38,7 +38,7 @@ namespace {
   L, as Real2: bodyf and bodyb pick the loop for the flags pf of the pass,
   radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
   the flags F, and callf() and callb() pick the kernel for the pass. The
-  kernels built are those that they can pick, instantiated in instances.hpp:
+  kernels are:
 
     <0>                    the plain loops, or for short rows the ones block by
                            block (rowsf, rowsb; see bodyf)
@@ -67,9 +67,6 @@ template <class L> struct Real4
 #else
   static constexpr size_t block_loop_min_bytes = 0;
 #endif
-  /* the type of the kernels radf4<F> and radb4<F> */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
-                      const Scalar* wa3);
 
   /* The butterflies of the elements at the ends of the rows, which are not in a pair. firstf and
      firstb are for element 0 of the legs, lastf and lastb for element ido-1, with ido even. The

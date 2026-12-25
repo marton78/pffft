@@ -58,13 +58,7 @@
    instructions. It is one translation unit, of the files below in this order.
    None of them is a header of its own: each uses the macros and types of those
    before it. Before this file come pffft_precision_impl.h and what it includes:
-   the names, the precision and the SIMD backend of the copy.
-
-   The order matters for the generated code too. The line that instantiates a
-   kernel, not its template, decides the place of the kernel among the functions
-   of the copy, and GCC folds and clones the kernels depending on that place.
-   Some kernels are instantiated after their template, the others in the lists
-   instances.hpp and instances_split_eight.hpp. */
+   the names, the precision and the SIMD backend of the copy. */
 
 /* clang-format off */
 #include "fft/sizes.hpp"
@@ -80,7 +74,6 @@
 #include "fft/radix_real_5_8_6.hpp"
 #include "fft/finalize_blocks.hpp"
 #include "fft/split_top.hpp"
-#include "fft/instances.hpp"
 
 /* the setup of a transform, and the drivers, which run the passes */
 #include "pffft_setup_head.h"
@@ -88,7 +81,6 @@
 #include "fft/factors.hpp"
 #include "fft/passes.hpp"
 #include "fft/split.hpp"
-#include "fft/instances_split_eight.hpp"
 #include "fft/plan.hpp"
 #include "fft/setup.hpp"
 

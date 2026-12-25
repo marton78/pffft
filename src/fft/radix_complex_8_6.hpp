@@ -1,5 +1,4 @@
-/* The complex passes of radix 8 and 6: Cplx8 and Cplx6. instances.hpp instantiates their
-   four-lane kernels.
+/* The complex passes of radix 8 and 6: Cplx8 and Cplx6.
 
    Contract: As for Cplx3 (radix_complex_2_to_5.hpp), but these are always last passes and have
    no twiddles. passb8_il and passb6_il write their output interleaved.
@@ -77,9 +76,6 @@ template <class L> struct Cplx8
   using Reg     = typename L::Reg;
   using Scalar  = typename L::Scalar;
   using WideVec = typename L::WideVec;
-  /* the types of the kernels passf8<F>, and of passb8_il */
-  using Kernel   = void(int ido, int l1, const Vec* cc, Vec* ch, Scalar fsign);
-  using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
 
   /* With eight lanes (whose backends have FMA) the K8 products are fused
      into the additions of Step 4, as in DFT8_FWD: one rounding fewer per odd
@@ -315,9 +311,6 @@ template <class L> struct Cplx6
   using Reg     = typename L::Reg;
   using Scalar  = typename L::Scalar;
   using WideVec = typename L::WideVec;
-  /* the types of the kernels passf6<F>, and of passb6_il */
-  using Kernel   = void(int ido, int l1, const Vec* cc, Vec* ch, Scalar fsign);
-  using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
 
   /* a DFT-3 of x0, x1 and x2 (re, im: x0r, x0i, ..), its outputs 0, 1 and 2 stored as the outputs
      m0, m1 and m2 of the pass. With c = x0 + taur*(x1 + x2) and u = taui*(x1 - x2):

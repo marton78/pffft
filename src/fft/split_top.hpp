@@ -6,7 +6,7 @@
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
    butterflies of Cplx3, Cplx4 and Cplx5 (radix_complex_2_to_5.hpp), CPLX_PREPROCESS_4X4
-   (finalize_blocks.hpp). instances_split_eight.hpp instantiates its kernels.
+   (finalize_blocks.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -38,7 +38,7 @@
   four and for eight lanes (cfftf_il_ps uses it), the backward ones, those of
   the split transforms, for four only. A further radix goes into has_radix()
   (and max_radix), its butterfly into bfly(), and its kernels into
-  call_mode() and the list of instances (in instances_split_eight.hpp).
+  call_mode().
 */
 namespace {
 constexpr int SPLIT_TOP_IL   = 0;
@@ -51,9 +51,6 @@ template <class L> struct SplitTop
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels split_top<P, Mode> */
-  using Kernel = void(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e, Vec* tmp,
-                      size_t chunk, int pf);
 
   /* the radices that have kernels */
   static constexpr bool has_radix(int p) { return p == 3 || p == 4 || p == 5; }

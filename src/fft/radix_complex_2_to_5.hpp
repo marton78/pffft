@@ -4,8 +4,7 @@
 
    Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
    The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
-   number of complex ones. passb4_il is a last pass that writes its output interleaved;
-   instances.hpp instantiates it.
+   number of complex ones. passb4_il is a last pass that writes its output interleaved.
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
    operations on two vectors per register (butterflies.hpp).
@@ -25,8 +24,6 @@ template <class L> struct Cplx2
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernel */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, Scalar fsign);
 
   static NEVER_INLINE(void) passf2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, Scalar fsign)
@@ -60,8 +57,6 @@ template <class L> struct Cplx2
     }
   }
 };
-/* instantiated here for its place in the object (see pffft_priv_impl.hpp) */
-template Cplx2<SimdLayout>::Kernel Cplx2<SimdLayout>::passf2;
 } /* namespace */
 
 /*
@@ -94,9 +89,6 @@ template <class L> struct Cplx3
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels passf3<F> */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
-                      Scalar fsign);
 
   /* the radix-3 butterfly of Cplx3::body and SplitTop::bfly3 for one element: its inputs
      c[j*s], c[j*s + 1] (j = 0..2), its twiddles w1, w2 (re, im); output j to d[j*ds],
@@ -165,11 +157,6 @@ template <class L> struct Cplx3
     });
   }
 };
-/* The kernels are instantiated here, not in instances.hpp: the place decides
-   how GCC folds and clones them (see pffft_priv_impl.hpp). The list has every kernel that a
-   call() can pick; one that it does not pick in this copy leaves no code */
-template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<0>;
-template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<PF_ALL>;
 } /* namespace */
 
 namespace {
@@ -179,8 +166,7 @@ namespace {
   out-of-line kernel, which takes fsign and inlines body with its sign and
   the flags F (VADD_FSIGN and VSUB_FSIGN are then one VADD or VSUB, and
   gcc and clang make the twiddles' fsign*wa a negation), and call() picks
-  the kernel for the pass. The kernels built are those that call() can
-  pick, instantiated after the struct:
+  the kernel for the pass. The kernels are:
 
     passf4<0>                    the plain loop
     passf4<PF_ALL>               with the prefetches (L::prefetch)
@@ -197,10 +183,6 @@ template <class L> struct Cplx4
   using Reg     = typename L::Reg;
   using Scalar  = typename L::Scalar;
   using WideVec = typename L::WideVec;
-  /* the types of the kernels passf4<F>, and of passb4_il */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
-                      const Scalar* wa3, Scalar fsign);
-  using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
 
   /* The flag PF_LINES, if the pass has kernels with whole-line stores. These kernels write two
      elements per stream at a time, which are four 16-byte vectors. One element of 32-byte vectors
@@ -573,20 +555,6 @@ template <class L> struct Cplx4
     }
   }
 };
-/* the kernels, instantiated here as those of Cplx3 */
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<0>;
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL>;
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_LINES>;
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_LINES>;
-/* the row kernels (PF_ROWS), with and without the prefetches */
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ROWS>;
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_ROWS>;
-/* the [re | im] kernel of the last pass (PF_RI4; ido == 2), with and
-   without the prefetches and whole-line stores */
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_RI4>;
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_RI4>;
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_LINES | PF_RI4>;
-template Cplx4<SimdLayout>::Kernel Cplx4<SimdLayout>::passf4<PF_ALL | PF_LINES | PF_RI4>;
 } /* namespace */
 
 namespace {
@@ -608,9 +576,6 @@ template <class L> struct Cplx5
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernel */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
-                      const Scalar* wa3, const Scalar* wa4, Scalar fsign);
 
   /* the radix-5 butterfly of Cplx5::body and SplitTop::bfly5 for one element: its inputs
      c[j*s], c[j*s + 1] (j = 0..4), its twiddles w1..w4 (re, im); output j to d[j*ds],
@@ -692,6 +657,4 @@ template <class L> struct Cplx5
     }
   }
 };
-/* instantiated here for its place in the object (see pffft_priv_impl.hpp) */
-template Cplx5<SimdLayout>::Kernel Cplx5<SimdLayout>::passf5;
 } /* namespace */
