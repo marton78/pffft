@@ -113,8 +113,10 @@ template <bool Wide>
 struct PassThresholds
 {
   size_t pf_min, ln_min;
-  int    compose; /* the split transform moves its data in one sweep over all
-                     levels (split_level_sweeps_min_*; setup_long_path) */
+  int    compose; /* 0 or 1: the split transform moves its data in one sweep over
+                     all levels (split_level_sweeps_min_*; Fft::find_route). An
+                     int, as GCC makes other code of the split transforms with
+                     a bool. */
 };
 /* written out, not derived from the other: the setup stays a type of
    standard layout */

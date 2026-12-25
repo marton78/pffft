@@ -61,18 +61,10 @@
 /* the copy f32 of pffft (pffft_precision_impl.h) */
 
 /* the prefix of this copy's functions (in a build that dispatches at run
-   time, pffft_precision_impl.h adds the variant's id), and its names that
-   do not take it */
+   time, pffft_precision_impl.h adds the variant's id), and its names of types */
 #define PFFFT_NAME_STEM            pffft_
 #define SETUP_STRUCT               PFFFT_Setup
 #define PFFFT_VARIANT_TABLE_T      pffft_variant_t
-#define FUNC_ALIGNED_MALLOC        pffft_aligned_malloc
-#define FUNC_ALIGNED_FREE          pffft_aligned_free
-#ifndef PFFFT_DISPATCH
-/* the public pffft_new_setup_tuned() is pffft_common.c's: it checks the SIMD
-   variant that the tuning asks for, then calls this */
-#  define FUNC_NEW_SETUP_TUNED     pffft_priv_new_setup_tuned
-#endif
 
 #include "pffft_precision_impl.h"
 

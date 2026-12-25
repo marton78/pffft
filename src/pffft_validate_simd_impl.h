@@ -49,8 +49,8 @@
 */
 
 /* Internal: the self-test of the SIMD macros (VADD, INTERLEAVE2,
-   VTRANSPOSE4, ...), not of the transforms: FUNC_VALIDATE_SIMD_A and
-   FUNC_VALIDATE_SIMD_EX of one copy of pffft_priv_impl.hpp, which includes
+   VTRANSPOSE4, ...), not of the transforms: PF_VALIDATE_NAME(simd) and
+   PF_VALIDATE_NAME(simd_ex) of one copy of pffft_priv_impl.hpp, which includes
    this file at its end. Their names are in pffft_names.h
    (validate_pffft_simd_ex in a build without SIMD variants). */
 
@@ -84,7 +84,7 @@ static void transpose4_u(SimdLayout::Union *a, SimdLayout::Union *b, SimdLayout:
 #define assertv4(v,f0,f1,f2,f3) assert(v.f[0] == (f0) && v.f[1] == (f1) && v.f[2] == (f2) && v.f[3] == (f3))
 
 /* detect bugs with the vector support macros */
-extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A(void) {
+extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)(void) {
   using Ops = SimdLayout::Ops;
   Scalar f[16] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 };
   SimdLayout::Union a0, a1, a2, a3, t, u;
@@ -148,7 +148,7 @@ static void pffft_assert4(  vsfscalar v0, vsfscalar v1, vsfscalar v2, vsfscalar 
 #define PFFFT_ASSERT4( V, a, b, c, d, FUNCTXT )  pffft_assert4( (V).f[0], (V).f[1], (V).f[2], (V).f[3], a, b, c, d, FUNCTXT, &numErrs, __FILE__, __LINE__ )
 
 
-extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
+extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE * DbgOut)
 {
   using Ops = SimdLayout::Ops;
   int numErrs = 0;
@@ -494,11 +494,11 @@ extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE * DbgOut)
 
 #else  /* if ( SIMD_SZ == 4 ) */
 
-extern "C" PFFFT_EXPORT void FUNC_VALIDATE_SIMD_A()
+extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)()
 {
 }
 
-extern "C" PFFFT_EXPORT int FUNC_VALIDATE_SIMD_EX(FILE *)
+extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE *)
 {
   return -1;
 }
