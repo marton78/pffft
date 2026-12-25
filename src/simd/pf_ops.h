@@ -272,6 +272,27 @@ using v4sf_union = PF_OPS::Union;
 #  endif
 #endif
 
+/* a scalar f times a vector v: f*v, c + f*v and c - f*v */
+#define SVMUL(f, v)     VMUL(LD_PS1(f), v)
+#define SVMADD(f, v, c) VMADD(LD_PS1(f), v, c)
+#define SVMSUB(f, v, c) VMSUB(LD_PS1(f), v, c)
+
+/* The complex products a *= b and a *= conj(b). ar and br are vectors of real parts, ai and bi of
+   imaginary parts. As functions, they make some loops of the passes up to 8% longer: GCC for
+   64-bit Arm and Clang with SSE2, both for double. */
+#define VCPLXMUL(ar, ai, br, bi)               \
+  do {                                         \
+    const typename Ops::Reg t_ = VMUL(ar, bi); \
+    ar = VMSUB(ai, bi, VMUL(ar, br));          \
+    ai = VMADD(ai, br, t_);                    \
+  } while (0)
+#define VCPLXMULCONJ(ar, ai, br, bi)           \
+  do {                                         \
+    const typename Ops::Reg t_ = VMUL(ai, bi); \
+    ai = VMSUB(ar, bi, VMUL(ai, br));          \
+    ar = VMADD(ar, br, t_);                    \
+  } while (0)
+
 #define VLOAD_ALIGNED(p)       Ops::load(p)
 #define VLOAD_UNALIGNED(p)     Ops::loadu(p)
 #define VALIGNED(p)            Ops::aligned(p)
