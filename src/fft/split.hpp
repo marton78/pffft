@@ -12,7 +12,7 @@
    License: see pffft_priv_impl.hpp. */
 
 /*
-  Long transforms (issue #130).
+  Why long transforms are split, and how.
 
   The drivers that do not split run their passes breadth-first: each pass
   sweeps the whole array and ping-pongs between two of them. Once two arrays no
@@ -66,47 +66,34 @@ template <class L>
 int Fft<L>::split_levels(const Factors& factors, int vec_per_elem, size_t split_max)
 {
   const size_t elem_bytes = vec_per_elem * sizeof(Vec);
+  int          n          = factors.length(); /* of a block of the lowest level */
   int          levels     = 0;
-  for (int n = factors.length(); factors.count() - levels > 2 && n * elem_bytes > split_max;
-       ++levels)
+  while (factors.count() - levels > 2 && n * elem_bytes > split_max) {
     n /= factors.radix(levels);
+    ++levels;
+  }
   return levels;
 }
 
-/* x[p*m + j] = blk_j[m]: p blocks of M elements of e vectors (e = 1 or 2) */
+/* dst[p*m + j] = block j [m]: p blocks of M elements, each of vec_per_elem vectors (1 or 2) */
 template <class L>
-void Fft<L>::split_interleave(int p, int M, int e, const Vec* src, Vec* dst)
+template <int vec_per_elem>
+void Fft<L>::split_interleave(int p, int M, const Vec* src, Vec* dst)
 {
-  if (e == 2) {
-    for (int m = 0; m < M; ++m) {
-      for (int j = 0; j < p; ++j) {
-        dst[0]  = src[2 * ((size_t) j * M + m)];
-        dst[1]  = src[2 * ((size_t) j * M + m) + 1];
-        dst    += 2;
-      }
-    }
-  } else {
-    for (int m = 0; m < M; ++m) {
-      for (int j = 0; j < p; ++j) {
-        *dst++ = src[(size_t) j * M + m];
-      }
+  for (int m = 0; m < M; ++m) {
+    for (int j = 0; j < p; ++j) {
+      const Vec* element = src + vec_per_elem * ((size_t) j * M + m);
+      for (int v = 0; v < vec_per_elem; ++v) dst[v] = element[v];
+      dst += vec_per_elem;
     }
   }
 }
 
-/* blk_j[m] = x[p*m + j] */
+/* block j [m] = src[p*m + j]: into p blocks of M elements, of one vector each */
 template <class L>
-void Fft<L>::split_deinterleave(int p, int M, int e, const Vec* src, Vec* dst)
+void Fft<L>::split_deinterleave(int p, int M, const Vec* src, Vec* dst)
 {
-  if (e == 2) {
-    for (int m = 0; m < M; ++m) {
-      for (int j = 0; j < p; ++j) {
-        dst[2 * ((size_t) j * M + m)]      = src[0];
-        dst[2 * ((size_t) j * M + m) + 1]  = src[1];
-        src                               += 2;
-      }
-    }
-  } else if (sizeof(Vec) >= 16 && M % (int) (64 / sizeof(Vec)) == 0) {
+  if (sizeof(Vec) >= 16 && M % (int) (64 / sizeof(Vec)) == 0) {
     /* vpl consecutive m of a block at a time: a whole 64-byte line of it,
        which cores that read a line before a partial write of it do not read */
     const int vpl = (int) (64 / sizeof(Vec));
@@ -118,9 +105,7 @@ void Fft<L>::split_deinterleave(int p, int M, int e, const Vec* src, Vec* dst)
     }
   } else {
     for (int m = 0; m < M; ++m) {
-      for (int j = 0; j < p; ++j) {
-        dst[(size_t) j * M + m] = *src++;
-      }
+      for (int j = 0; j < p; ++j) dst[(size_t) j * M + m] = *src++;
     }
   }
 }
@@ -151,10 +136,10 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar*
      they are (split_cplx_last_composed) */
   if (thr.compose) return res;
   if (res == b) {
-    split_interleave(p, M, 2, b, a);
+    split_interleave<2>(p, M, b, a);
     return a;
   }
-  split_interleave(p, M, 2, a, b);
+  split_interleave<2>(p, M, a, b);
   return b;
 }
 
@@ -211,141 +196,111 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
   return levels && (r == 8 || r == 4) ? r : 0;
 }
 
-/* The leaf blocks of the composed sweeps, J = j_1 + p_1*J' in the order of
-   the elements: the inner loop takes j_1 (p_1 blocks M_1 apart), the walker
-   hi the J' of the levels below (SplitPos of the blocks of the top level;
-   none with one level). hi.off is the offset of J' plus the element in the
-   block (m) that the walker advances by one per row of J'. P gets the number
-   of leaf blocks. Both results are reference parameters: if the function
-   returns one of them, GCC makes longer loops on PowerPC. */
-[[maybe_unused]] static void split_real_hi_init(SplitPos& hi, int& P, int n, const int* ifac,
-                                                int levels)
-{
-  int sub[IFAC_MAX_SIZE];
-  P = ifac[2];
-  split_sub_ifac(ifac, sub);
-  hi.init(n / ifac[2], sub, levels - 1);
-  for (int l = 0; l < levels - 1; ++l) P *= hi.p[l];
-}
-
-/* The walk of split_real_dein_composed and split_real_inter_composed, in
-   their variables: rows k of the l1 rows of every leaf block, ROWS at a
-   time (hi.off is 8*k at row k); per row, the leaf blocks in the order of
-   their elements x[J + P*m], P/p1 groups (hi: the levels below the top) of
-   p1 blocks M1 apart. LIN, declared by LIN_DECL at a row, steps through the
-   linear array, one vector per block; LEAF, declared by LEAF_DECL at a
-   group, through the leaf blocks, M1 per block. The last argument is the
-   body, a block. */
-#define SPLIT_REAL_WALK(ROWS, LIN_DECL, LIN, LEAF_DECL, LEAF, ...) \
-  for (k = 0; k < l1; k += ROWS) {                                 \
-    LIN_DECL;                                                      \
-    for (Jh = 0; Jh < P / p1; ++Jh) {                              \
-      LEAF_DECL;                                                   \
-      for (j = 0; j < p1; ++j, ++LIN, LEAF += M1) __VA_ARGS__      \
-      if (levels > 1) hi.next();                                   \
-    }                                                              \
-    hi.off += levels > 1 ? 7 : 8;                                  \
-  }
-
-/* forward: the leaf blocks of the n elements of in into dst, through the
-   leaves' first pass, of radix r (8 or 4: Real8::radf8, Real4::radf4 of ido == 1) */
+/* The leaf blocks of the n elements of in into dst, through the leaves' first pass, of radix r. A
+   row of a leaf block is one butterfly of radix 8 or two of radix 4. */
 template <class L>
-void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, int r,
-                                      const Vec* RESTRICT in, Vec* RESTRICT dst)
+template <int r>
+void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, const Vec* RESTRICT in,
+                                      Vec* RESTRICT dst)
 {
-  static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2;
-  const int           p1          = ifac[2];
-  const size_t        M1          = (size_t) (n / p1);
-  SplitPos            hi;
-  int                 P, k, Jh, j;
-  split_real_hi_init(hi, P, n, ifac, levels);
-  if (r == 8) {
-    const int    l1 = n / P / 8;
-    const size_t ls = (size_t) P * l1; /* the legs' stride */
-    SPLIT_REAL_WALK(1, const Vec* cc = in + (size_t) P * k, cc, Vec* ch = dst + hi.off, ch, {
-      Reg x0 = cc[0], x1 = cc[1 * ls], x2 = cc[2 * ls], x3 = cc[3 * ls];
-      Reg x4 = cc[4 * ls], x5 = cc[5 * ls], x6 = cc[6 * ls], x7 = cc[7 * ls];
-      Reg a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
-      Reg b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
-      Reg s02 = VADD(a0, a2), s13 = VADD(a1, a3);
-      Reg t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
-      Reg t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
-      ch[0]  = VADD(s02, s13);
-      ch[1]  = VADD(b0, t1);
-      ch[2]  = VSUB(t2, b2);
-      ch[3]  = VSUB(a0, a2);
-      ch[4]  = VSUB(a3, a1);
-      ch[5]  = VSUB(b0, t1);
-      ch[6]  = VADD(b2, t2);
-      ch[7]  = VSUB(s02, s13);
-    })
-  } else {
-    /* two rows per block at a time: 8 consecutive vectors per block, as
-       radix 8 writes */
-    const int    l1 = n / P / 4;
-    const size_t ls = (size_t) P * l1;
-    assert(r == 4 && l1 % 2 == 0);
-    /* laid out by hand: clang-format takes the braces of the body for those of
-       the function */
-    /* clang-format off */
-    SPLIT_REAL_WALK(2, const Vec* cc = in + (size_t) P * k, cc, Vec* ch = dst + hi.off, ch, {
-      Real4<L>::firstf(cc, ls, ch, 1);
-      Real4<L>::firstf(cc + P, ls, ch + 4, 1);
-    })
+  [[maybe_unused]] static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2;
+  LeafGroups                           groups;
+  groups.init(n, ifac, levels);
+  const int    p1    = ifac[2];
+  const size_t M1    = (size_t) (n / p1); /* the distance of the leaf blocks of a group */
+  const int    count = groups.count;
+  const int    P     = p1 * count; /* the number of leaf blocks */
+  const int    l1    = n / P / r;
+  const size_t ls    = (size_t) P * l1; /* the distance of the inputs of a butterfly */
+  assert(l1 % (8 / r) == 0);
+  for (int k = 0; k < l1; k += 8 / r) {
+    const Vec* cc = in + (size_t) P * k;
+    for (int group = 0; group < count; ++group) {
+      /* an offset, not a pointer: after the last block it is beyond the end of the array */
+      size_t at = groups.offset();
+      for (int j = 0; j < p1; ++j, ++cc, at += M1) {
+        Vec* ch = dst + at;
+        if constexpr (r == 8) {
+          Reg x0 = cc[0], x1 = cc[1 * ls], x2 = cc[2 * ls], x3 = cc[3 * ls];
+          Reg x4 = cc[4 * ls], x5 = cc[5 * ls], x6 = cc[6 * ls], x7 = cc[7 * ls];
+          Reg a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
+          Reg b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
+          Reg s02 = VADD(a0, a2), s13 = VADD(a1, a3);
+          Reg t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
+          Reg t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
+          ch[0]  = VADD(s02, s13);
+          ch[1]  = VADD(b0, t1);
+          ch[2]  = VSUB(t2, b2);
+          ch[3]  = VSUB(a0, a2);
+          ch[4]  = VSUB(a3, a1);
+          ch[5]  = VSUB(b0, t1);
+          ch[6]  = VADD(b2, t2);
+          ch[7]  = VSUB(s02, s13);
+        } else {
+          Real4<L>::firstf(cc, ls, ch, 1);
+          Real4<L>::firstf(cc + P, ls, ch + 4, 1);
+        }
+      }
+      if (levels > 1) groups.next_group();
+    }
+    groups.next_row(levels);
   }
 }
-/* clang-format on */
 
-/* backward: the n elements of out from the leaf blocks in src, through the
-   leaves' last pass, of radix r (8 or 4: Real8::radb8, Real4::radb4 of ido == 1) */
+/* The inverse: the n elements of out from the leaf blocks in src, through the leaves' last pass, of
+   radix r */
 template <class L>
-void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, int r,
-                                       const Vec* RESTRICT src, Vec* RESTRICT out)
+template <int r>
+void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, const Vec* RESTRICT src,
+                                       Vec* RESTRICT out)
 {
-  static const Scalar two   = 2.f;
-  static const Scalar sqrt2 = (Scalar) M_SQRT2;
-  const int           p1    = ifac[2];
-  const size_t        M1    = (size_t) (n / p1);
-  SplitPos            hi;
-  int                 P, k, Jh, j;
-  split_real_hi_init(hi, P, n, ifac, levels);
-  if (r == 8) {
-    const int    l1 = n / P / 8;
-    const size_t ls = (size_t) P * l1;
-    SPLIT_REAL_WALK(1, Vec* ch = out + (size_t) P * k, ch, const Vec* cc = src + hi.off, cc, {
-      Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
-      Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
-      Reg s = VADD(x0, x4), d = VSUB(x0, x4);
-      Reg r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
-      Reg e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
-      Reg e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
-      Reg pp = VSUB(r1, r3), qq = VADD(i1, i3);
-      Reg o0     = SVMUL(two, VADD(r1, r3));
-      Reg o2     = SVMUL(two, VSUB(i3, i1));
-      Reg o1     = SVMUL(sqrt2, VSUB(pp, qq));
-      Reg o3     = SVMUL(sqrt2, VADD(pp, qq));
-      ch[0 * ls] = VADD(e0, o0);
-      ch[4 * ls] = VSUB(e0, o0);
-      ch[1 * ls] = VADD(e1, o1);
-      ch[5 * ls] = VSUB(e1, o1);
-      ch[2 * ls] = VADD(e2, o2);
-      ch[6 * ls] = VSUB(e2, o2);
-      ch[3 * ls] = VSUB(e3, o3);
-      ch[7 * ls] = VADD(e3, o3);
-    })
-  } else {
-    const int    l1 = n / P / 4;
-    const size_t ls = (size_t) P * l1;
-    assert(r == 4 && l1 % 2 == 0);
-    /* clang-format off */
-    SPLIT_REAL_WALK(2, Vec* ch = out + (size_t) P * k, ch, const Vec* cc = src + hi.off, cc, {
-      Real4<L>::firstb(cc, 1, ch, ls);
-      Real4<L>::firstb(cc + 4, 1, ch + P, ls);
-    })
+  static const Scalar                  two   = 2.f;
+  [[maybe_unused]] static const Scalar sqrt2 = (Scalar) M_SQRT2;
+  LeafGroups                           groups;
+  groups.init(n, ifac, levels);
+  const int    p1    = ifac[2];
+  const size_t M1    = (size_t) (n / p1); /* the distance of the leaf blocks of a group */
+  const int    count = groups.count;
+  const int    P     = p1 * count; /* the number of leaf blocks */
+  const int    l1    = n / P / r;
+  const size_t ls    = (size_t) P * l1; /* the distance of the outputs of a butterfly */
+  assert(l1 % (8 / r) == 0);
+  for (int k = 0; k < l1; k += 8 / r) {
+    Vec* ch = out + (size_t) P * k;
+    for (int group = 0; group < count; ++group) {
+      size_t at = groups.offset();
+      for (int j = 0; j < p1; ++j, ++ch, at += M1) {
+        const Vec* cc = src + at;
+        if constexpr (r == 8) {
+          Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
+          Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
+          Reg s = VADD(x0, x4), d = VSUB(x0, x4);
+          Reg r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
+          Reg e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
+          Reg e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
+          Reg pp = VSUB(r1, r3), qq = VADD(i1, i3);
+          Reg o0     = SVMUL(two, VADD(r1, r3));
+          Reg o2     = SVMUL(two, VSUB(i3, i1));
+          Reg o1     = SVMUL(sqrt2, VSUB(pp, qq));
+          Reg o3     = SVMUL(sqrt2, VADD(pp, qq));
+          ch[0 * ls] = VADD(e0, o0);
+          ch[4 * ls] = VSUB(e0, o0);
+          ch[1 * ls] = VADD(e1, o1);
+          ch[5 * ls] = VSUB(e1, o1);
+          ch[2 * ls] = VADD(e2, o2);
+          ch[6 * ls] = VSUB(e2, o2);
+          ch[3 * ls] = VSUB(e3, o3);
+          ch[7 * ls] = VADD(e3, o3);
+        } else {
+          Real4<L>::firstb(cc, 1, ch, ls);
+          Real4<L>::firstb(cc + 4, 1, ch + P, ls);
+        }
+      }
+      if (levels > 1) groups.next_group();
+    }
+    groups.next_row(levels);
   }
 }
-/* clang-format on */
-#undef SPLIT_REAL_WALK
 
 /* rfftf1_ps from its second pass on, the first one (radix ifac[nf+1],
    ido == 1) done: in holds its output */
@@ -447,9 +402,9 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const S
   return res == y + (size_t) (p - 1) * M ? y : x;
 }
 
-/* whether the composed backward real transform ends in the other array than
-   the uncomposed one: it moves the data levels + 1 + (the leaves' passes,
-   one fewer) times, that one 2*levels + (the leaves' passes) */
+/* Whether the composed backward real transform ends in the other array than the uncomposed one. The
+   uncomposed one moves the data once more per level, for the interleave of that level. The composed
+   one has a single interleave, which also does one pass of the leaves. */
 [[maybe_unused]] static bool split_real_bwd_flip(bool composed, int levels)
 {
   return composed && levels % 2 != 0;
@@ -466,21 +421,20 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
   [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftf1_ps(n, in, a, b, wa, ifac, pf);
   if (thr.compose) {
-    /* the sweep, the leaves' passes (one fewer) and one per level
-       move the data: the sweep writes x so that the result ends where the
-       uncomposed transform has it, but not over in */
-    int  r = split_real_fused(ifac, levels), nfl = ifac[1] - levels;
-    Vec* want = (nfl & 1) ? a : b;
-    Vec* x    = ((nfl + levels) & 1) ? want : (want == a ? b : a);
-    if (x == in) x = (x == a ? b : a); /* in place: the result ends in the other one */
-    split_real_dein_composed(n, ifac, levels, r, in, x);
+    /* The uncomposed transform writes a first and then moves the data once more per level than
+       this one. So with an odd number of levels this one starts in b, and both end in the same
+       array. The sweep must not write over in: then the result ends in the other array. */
+    Vec* x = levels % 2 != 0 ? b : a;
+    if (x == in) x = (x == a ? b : a);
+    if (split_real_fused(ifac, levels) == 8) split_real_dein_composed<8>(n, ifac, levels, in, x);
+    else split_real_dein_composed<4>(n, ifac, levels, in, x);
     return rfftf_split_up_ps(n, x, x == a ? b : a, wa, ifac, levels, thr);
   }
   assert(in != a);
   const int p = ifac[2], M = n / p;
   int       sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
-  split_deinterleave(p, M, 1, in, a);
+  split_deinterleave(p, M, in, a);
   const Vec* res = nullptr;
   for (int j = 0; j < p; ++j) {
     res = rfftf_split_ps(M, a + (size_t) j * M, b + (size_t) j * M, a + (size_t) j * M,
@@ -504,10 +458,11 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
   [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftb1_ps(n, a, a, b, wa, ifac, pf);
   if (thr.compose) {
-    const int r      = split_real_fused(ifac, levels);
-    Vec*      leaves = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
-    Vec*      out    = leaves == a ? b : a;
-    split_real_inter_composed(n, ifac, levels, r, leaves, out);
+    Vec* leaves = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
+    Vec* out    = leaves == a ? b : a;
+    if (split_real_fused(ifac, levels) == 8)
+      split_real_inter_composed<8>(n, ifac, levels, leaves, out);
+    else split_real_inter_composed<4>(n, ifac, levels, leaves, out);
     return out;
   }
   const int p = ifac[2], M = n / p;
@@ -520,10 +475,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
                          levels - 1, thr);
   }
   if (res == b + (size_t) (p - 1) * M) {
-    split_interleave(p, M, 1, b, a);
+    split_interleave<1>(p, M, b, a);
     return a;
   }
-  split_interleave(p, M, 1, a, b);
+  split_interleave<1>(p, M, a, b);
   return b;
 }
 

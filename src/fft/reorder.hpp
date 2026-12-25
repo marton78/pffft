@@ -6,45 +6,46 @@
 
    License: see pffft_priv_impl.hpp. */
 
-/* [0 0 1 2 3 4 5 6 7 8] -> [0 8 7 6 5 4 3 2 1] */
+/* Eight complex numbers in the order 0 1 2 3 4 5 6 7 become 0 7 6 5 4 3 2 1, any other count n of
+   them 0 n-1 ... 2 1. The input is N groups of four, in_stride vectors apart, each a vector of real
+   parts and one of imaginary parts. The output is pairs [re im], two per vector, and is written
+   from its end out down. */
 template <class L>
 void Fft<L>::reversed_copy(int N, const Vec* in, int in_stride, Vec* out)
 {
-  Reg g0, g1;
-  INTERLEAVE2(in[0], in[1], g0, g1);
-
-  *--out = VSWAPHL(g0, g1); /* [g0l, g0h], [g1l g1h] -> [g1l, g0h] */
+  Reg first, before; /* the pairs 0 1 of the input; the last two pairs of the group before */
+  INTERLEAVE2(in[0], in[1], first, before);
+  *--out = VSWAPHL(first, before); /* VSWAPHL([a b], [c d]) is [c b] */
   for (int k = 1; k < N; ++k) {
-    Reg h0, h1;
+    Reg lo, hi;
     in += in_stride;
-    INTERLEAVE2(in[0], in[1], h0, h1);
-    *--out = VSWAPHL(g1, h0);
-    *--out = VSWAPHL(h0, h1);
-    g1     = h1;
+    INTERLEAVE2(in[0], in[1], lo, hi);
+    *--out = VSWAPHL(before, lo);
+    *--out = VSWAPHL(lo, hi);
+    before = hi;
   }
-  *--out = VSWAPHL(g1, g0);
+  *--out = VSWAPHL(before, first);
 }
 
+/* The inverse of reversed_copy: N groups of four complex numbers, read from in up and written
+   out_stride vectors apart. The first group written is the last one in the order of the numbers, so
+   out is its address and out_stride is negative. */
 template <class L>
 void Fft<L>::unreversed_copy(int N, const Vec* in, Vec* out, int out_stride)
 {
-  Reg g0, g1, h0, h1;
-  g0 = g1 = in[0];
-  ++in;
+  Reg first = *in++, before = first; /* before: the vector before the two of this group */
   for (int k = 1; k < N; ++k) {
-    h0 = *in++;
-    h1 = *in++;
-    g1 = VSWAPHL(g1, h0);
-    h0 = VSWAPHL(h0, h1);
-    UNINTERLEAVE2(h0, g1, out[0], out[1]);
-    out += out_stride;
-    g1   = h1;
+    Reg lo = *in++, hi = *in++;
+    before = VSWAPHL(before, lo);
+    lo     = VSWAPHL(lo, hi);
+    UNINTERLEAVE2(lo, before, out[0], out[1]);
+    out    += out_stride;
+    before  = hi;
   }
-  h0 = *in++;
-  h1 = g0;
-  g1 = VSWAPHL(g1, h0);
-  h0 = VSWAPHL(h0, h1);
-  UNINTERLEAVE2(h0, g1, out[0], out[1]);
+  Reg lo = *in;
+  before = VSWAPHL(before, lo);
+  lo     = VSWAPHL(lo, first);
+  UNINTERLEAVE2(lo, before, out[0], out[1]);
 }
 
 template <class L>
@@ -68,45 +69,46 @@ void Fft<L>::zreorder(const Setup* setup, const Scalar* in, Scalar* out,
       out[N - 1] = x_N;
     }
   } else {
-    const int                  Ncvec = setup->Ncvec;
-    [[maybe_unused]] const int N     = setup->head.N;
-    const Vec*                 vin   = (const Vec*) in;
-    Vec*                       vout  = (Vec*) out;
+    const int  Ncvec = setup->Ncvec;
+    const int  dk    = Ncvec / lanes; /* the number of blocks of the internal order */
+    const Vec* vin   = (const Vec*) in;
+    Vec*       vout  = (Vec*) out;
     assert(in != out && VALIGNED(in) && VALIGNED(out));
     if (has_real && setup->transform == PFFFT_REAL) {
       if constexpr (has_real) {
-        int dk = N / 32;
+        /* The canonical order has four streams of a quarter each. Two vectors of every block of
+           eight belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down. */
+        const int quarter = 2 * dk;
         if (direction == PFFFT_FORWARD) {
+          Vec *stream0 = vout, *stream2 = vout + 2 * quarter;
           for (int k = 0; k < dk; ++k) {
-            INTERLEAVE2(vin[k * 8 + 0], vin[k * 8 + 1], vout[2 * (0 * dk + k) + 0],
-                        vout[2 * (0 * dk + k) + 1]);
-            INTERLEAVE2(vin[k * 8 + 4], vin[k * 8 + 5], vout[2 * (2 * dk + k) + 0],
-                        vout[2 * (2 * dk + k) + 1]);
+            const Vec* block = vin + 8 * k;
+            INTERLEAVE2(block[0], block[1], stream0[2 * k], stream0[2 * k + 1]);
+            INTERLEAVE2(block[4], block[5], stream2[2 * k], stream2[2 * k + 1]);
           }
-          reversed_copy(dk, vin + 2, 8, (Vec*) (out + N / 2));
-          reversed_copy(dk, vin + 6, 8, (Vec*) (out + N));
+          Vec *end1 = vout + 2 * quarter, *end3 = vout + 4 * quarter;
+          reversed_copy(dk, vin + 2, 8, end1);
+          reversed_copy(dk, vin + 6, 8, end3);
         } else {
+          const Vec *stream0 = vin, *stream1 = vin + quarter;
+          const Vec *stream2 = vin + 2 * quarter, *stream3 = vin + 3 * quarter;
           for (int k = 0; k < dk; ++k) {
-            UNINTERLEAVE2(vin[2 * (0 * dk + k) + 0], vin[2 * (0 * dk + k) + 1], vout[k * 8 + 0],
-                          vout[k * 8 + 1]);
-            UNINTERLEAVE2(vin[2 * (2 * dk + k) + 0], vin[2 * (2 * dk + k) + 1], vout[k * 8 + 4],
-                          vout[k * 8 + 5]);
+            Vec* block = vout + 8 * k;
+            UNINTERLEAVE2(stream0[2 * k], stream0[2 * k + 1], block[0], block[1]);
+            UNINTERLEAVE2(stream2[2 * k], stream2[2 * k + 1], block[4], block[5]);
           }
-          unreversed_copy(dk, (Vec*) (in + N / 4), (Vec*) (out + N - 6 * lanes), -8);
-          unreversed_copy(dk, (Vec*) (in + 3 * N / 4), (Vec*) (out + N - 2 * lanes), -8);
+          Vec* last_block = vout + 8 * (dk - 1);
+          unreversed_copy(dk, stream1, last_block + 2, -8);
+          unreversed_copy(dk, stream3, last_block + 6, -8);
         }
       }
     } else {
-      if (direction == PFFFT_FORWARD) {
-        for (int k = 0; k < Ncvec; ++k) {
-          int kk = (k / lanes) + (k % lanes) * (Ncvec / lanes);
-          INTERLEAVE2(vin[k * 2], vin[k * 2 + 1], vout[kk * 2], vout[kk * 2 + 1]);
-        }
-      } else {
-        for (int k = 0; k < Ncvec; ++k) {
-          int kk = (k / lanes) + (k % lanes) * (Ncvec / lanes);
-          UNINTERLEAVE2(vin[kk * 2], vin[kk * 2 + 1], vout[k * 2], vout[k * 2 + 1]);
-        }
+      /* element q of block k of the internal order is element k + q * dk of the canonical one */
+      for (int i = 0; i < Ncvec; ++i) {
+        const int k = i / lanes, q = i % lanes, to = k + q * dk;
+        if (direction == PFFFT_FORWARD)
+          INTERLEAVE2(vin[2 * i], vin[2 * i + 1], vout[2 * to], vout[2 * to + 1]);
+        else UNINTERLEAVE2(vin[2 * to], vin[2 * to + 1], vout[2 * i], vout[2 * i + 1]);
       }
     }
   }

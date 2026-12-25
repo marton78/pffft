@@ -72,7 +72,7 @@
 #include "fft/radix_real_2_3.hpp"
 #include "fft/radix_real_4.hpp"
 #include "fft/radix_real_5_8_6.hpp"
-#include "fft/finalize_blocks.hpp"
+#include "fft/preprocess_block.hpp"
 #include "fft/split_top.hpp"
 
 /* the setup of a transform, and the drivers, which run the passes */

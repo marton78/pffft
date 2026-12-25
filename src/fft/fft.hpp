@@ -55,17 +55,17 @@ struct SplitPos
   int    L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
   size_t M[IFAC_MAX_SIZE], off;
 
-  /* goes to element 0 of a transform of n elements with the factors ifac */
-  void                init(int n, const int* ifac, int levels);
+  /* goes to element 0 of a transform of n elements, whose first radices are given: one per level */
+  void                init(int n, const int* radices, int levels);
   ALWAYS_INLINE(void) next();
 };
 
-void SplitPos::init(int n, const int* ifac, int levels)
+void SplitPos::init(int n, const int* radices, int levels)
 {
   L   = levels;
   off = 0;
   for (int l = 0; l < levels; ++l) {
-    p[l]  = ifac[2 + l];
+    p[l]  = radices[l];
     j[l]  = 0;
     n    /= p[l];
     M[l]  = (size_t) n;
@@ -86,6 +86,33 @@ void SplitPos::next()
     off += M[l];
   }
 }
+
+/* The position of the composed real sweeps in the leaf blocks of a split transform. A sweep handles
+   eight consecutive vectors of a leaf block at a time (a row) and goes through all leaf blocks
+   before it takes the next row. The leaf blocks come in the order of their elements,
+   J = j_1 + p_1*J'. A group is the p_1 blocks with the same J'. They are M_1 vectors apart, so a
+   plain loop walks over them. `lower` gives the start of each group: it is the position in the
+   levels below the top one. With a single level there is only one group. */
+struct LeafGroups
+{
+  int      count; /* the number of groups */
+  SplitPos lower;
+
+  /* goes to the first row of the first group, for a transform of length n with the factors ifac */
+  void init(int n, const int* ifac, int levels)
+  {
+    lower.init(n / ifac[2], ifac + 3, levels - 1); /* ifac + 3: the radices after the first one */
+    count = 1;
+    for (int l = 0; l < levels - 1; ++l) count *= lower.p[l];
+  }
+  /* the first vector of the row in the first block of the group */
+  ALWAYS_INLINE(size_t) offset() const { return lower.off; }
+  /* only for a transform with several levels */
+  ALWAYS_INLINE(void) next_group() { lower.next(); }
+  /* To be called after the last group. With several levels, next_group() has then gone on to the
+     next vector of the first group, one of the eight. */
+  ALWAYS_INLINE(void) next_row(int levels) { lower.off += levels > 1 ? 7 : 8; }
+};
 
 /* The library's aligned memory, freed with aligned_free. A null pointer if there is none. api.hpp
    defines the two functions. */
@@ -302,17 +329,20 @@ struct Fft
 
   /* the split transforms: their blocks one after the other */
   static int split_levels(const Factors& factors, int vec_per_elem, size_t split_max);
-  static NEVER_INLINE(void) split_interleave(int p, int M, int e, const Vec* src, Vec* dst);
-  static NEVER_INLINE(void) split_deinterleave(int p, int M, int e, const Vec* src, Vec* dst);
+  template <int vec_per_elem>
+  static NEVER_INLINE(void) split_interleave(int p, int M, const Vec* src, Vec* dst);
+  static NEVER_INLINE(void) split_deinterleave(int p, int M, const Vec* src, Vec* dst);
   static Vec* cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,
                             int levels, Thresholds thr);
   static Vec* cfft_split_sub_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,
                                 int levels, Thresholds thr);
   static Vec* cfft_split_blocks_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac,
                                    int isign, int levels, Thresholds thr);
-  static NEVER_INLINE(void) split_real_dein_composed(int n, const int* ifac, int levels, int r,
+  template <int r>
+  static NEVER_INLINE(void) split_real_dein_composed(int n, const int* ifac, int levels,
                                                      const Vec* RESTRICT in, Vec* RESTRICT dst);
-  static NEVER_INLINE(void) split_real_inter_composed(int n, const int* ifac, int levels, int r,
+  template <int r>
+  static NEVER_INLINE(void) split_real_inter_composed(int n, const int* ifac, int levels,
                                                       const Vec* RESTRICT src, Vec* RESTRICT out);
   static NEVER_INLINE(Vec*) rfftf1_from2_ps(int n, Vec* in, Vec* work1, Vec* work2,
                                             const Scalar* wa, const int* ifac, int pf_mask);
@@ -358,46 +388,94 @@ struct Fft
 
   /* the step after the forward passes (finalize) and before the backward ones
      (preprocess) */
-  static void                cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-  static void                cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-  static ALWAYS_INLINE(void) real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in,
-                                               const Vec* e, Vec* out);
+  static NEVER_INLINE(void)  cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
+  static NEVER_INLINE(void)  cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
+  static ALWAYS_INLINE(void) real_finalize_4x4(Reg r0, Reg i0, const Vec* rest, const Vec* e,
+                                               Vec* out);
+  static ALWAYS_INLINE(void) real_finalize_first_block(int Ncvec, const Vec* in, const Vec* e,
+                                                       Vec* out);
+  static ALWAYS_INLINE(void) real_finalize_block(size_t k, const Vec* in, const Vec* e, Vec* out);
   static NEVER_INLINE(void)  real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
   static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool first);
+  static ALWAYS_INLINE(void) real_preprocess_lane0(const Vec* block0, Scalar* Xr, Scalar* Xi);
+  static ALWAYS_INLINE(void) real_preprocess_edges(const Scalar* Xr, const Scalar* Xi, int Ncvec,
+                                                   Vec* out);
+  static ALWAYS_INLINE(void) real_preprocess_block(size_t k, const Vec* in, const Vec* e, Vec* out);
   static NEVER_INLINE(void)  real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
 
-  /* the same fused with the reordering */
+  /* Three cursors over the elements of a complex transform, in the order of the elements. get()
+     gives the two vectors of the current element, advance() goes to the next one. */
+  /* the elements one after the other in an array */
+  struct ArrayCursor
+  {
+    const Vec* src;
+
+    ALWAYS_INLINE(const Vec*) get() const { return src; }
+    ALWAYS_INLINE(void)       advance() { src += 2; }
+  };
+  /* The elements in p blocks of M, as one level of a split transform leaves them. Element K is
+     element K / p of block K % p. src points to the current element, which is in block j. */
+  struct BlockCursor
+  {
+    const Vec* src;
+    int        p, M;
+    int        j = 0;
+
+    ALWAYS_INLINE(const Vec*) get() const { return src; }
+    ALWAYS_INLINE(void)       advance()
+    {
+      if (++j < p) src += 2 * (size_t) M;
+      else {
+        /* from the last block back to the first one, to its next element */
+        j    = 0;
+        src -= 2 * ((size_t) (p - 1) * M - 1);
+      }
+    }
+  };
+  /* the elements in the leaf blocks of a composed split transform */
+  struct LeafCursor
+  {
+    const Vec* src;
+    SplitPos&  pos;
+
+    ALWAYS_INLINE(const Vec*) get() const { return src + 2 * pos.off; }
+    ALWAYS_INLINE(void)       advance() { pos.next(); }
+  };
+
+  /* finalize and preprocess fused with the reordering */
   static ALWAYS_INLINE(void) store_pairs(Reg a, Reg b, Scalar* p0, Scalar* p1, Scalar* p2,
                                          Scalar* p3);
   static ALWAYS_INLINE(void) load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2,
                                         const Scalar* p3, Vec* a, Vec* b);
   static NEVER_INLINE(void)  cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                   int lines);
+                                                   bool lines);
   static NEVER_INLINE(void)  cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                      const Vec* e);
-  static ALWAYS_INLINE(void) cplx_finalize_block(const Vec* in, const Vec* e, int k, Vec* x);
-  static ALWAYS_INLINE(void) cplx_finalize_reorder_loop(int dk, const Vec* in, Vec* out,
-                                                        const Vec* e, const int nb);
-  static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const Vec* in, Vec* out,
-                                                        const Vec* e, Vec* o, const int nb);
+  template <class Cursor>
+  static ALWAYS_INLINE(void) cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x);
+  template <int Blocks, class Cursor>
+  static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e,
+                                                bool reorder);
+  template <class Cursor>
+  static ALWAYS_INLINE(void) cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e,
+                                                    bool reorder, bool lines);
+  static ALWAYS_INLINE(void) real_finalize_reorder_blocks(int dk, const Vec* in, Vec* out,
+                                                          const Vec* e, Vec* o);
+  static ALWAYS_INLINE(void) real_finalize_reorder_lines(int dk, const Vec* in, Vec* out,
+                                                         const Vec* e, Vec* o);
   static NEVER_INLINE(void)  real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                   int lines);
+                                                   bool lines);
 
   /* the last pass of a split complex transform, fused with the step after it */
-  static ALWAYS_INLINE(void) split_cplx_last_block(int p, int M, const Vec* src, const Vec* e,
-                                                   int k, int& j, int& m, Vec* x);
-  static ALWAYS_INLINE(void) split_cplx_last_loop(int p, int M, const Vec* src, Vec* out,
-                                                  const Vec* e, int reorder, const int nb);
+  template <class Cursor>
+  static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
+                                                   const Vec* e, bool backward, bool reorder,
+                                                   bool lines);
   static NEVER_INLINE(void)  split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e,
-                                             int backward, int reorder, int lines);
-  static ALWAYS_INLINE(void) split_cplx_last_cblock(const Vec* src, const Vec* e, int k,
-                                                    SplitPos& pos, Vec* x);
-  static ALWAYS_INLINE(void) split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out,
-                                                   const Vec* e, SplitPos& pos, int reorder,
-                                                   const int nb);
+                                             bool backward, bool reorder, bool lines);
   static NEVER_INLINE(void)  split_cplx_last_composed(int Ncvec, const int* ifac, int levels,
                                                       const Vec* src, Vec* out, const Vec* e,
-                                                      int backward, int reorder, int lines);
+                                                      bool backward, bool reorder, bool lines);
 
   /* the reordering fused with the step after it, for real transforms */
   static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const Vec* in, Vec* o0, Vec* o1);
@@ -408,33 +486,47 @@ struct Fft
   /* the transforms */
   static ALWAYS_INLINE(void) transform_body_1(const Setup* setup, const Scalar* finput,
                                               Scalar* foutput, Vec* scratch,
-                                              pffft_direction_t direction, int ordered);
+                                              pffft_direction_t direction, bool ordered);
   static ALWAYS_INLINE(void) transform_body_n(const Setup* setup, const Scalar* finput,
                                               Scalar* foutput, Vec* scratch,
-                                              pffft_direction_t direction, int ordered);
+                                              pffft_direction_t direction, bool ordered);
   static ALWAYS_INLINE(void) transform_body(const Setup* setup, const Scalar* finput,
                                             Scalar* foutput, Vec* scratch,
-                                            pffft_direction_t direction, int ordered);
+                                            pffft_direction_t direction, bool ordered);
   static NEVER_INLINE(void)  transform_on_stack(const Setup* setup, const Scalar* finput,
                                                 Scalar* foutput, pffft_direction_t direction,
-                                                int ordered);
+                                                bool ordered);
   static NEVER_INLINE(int)   transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0,
                                               Vec* buff1, int ib, pffft_direction_t direction,
-                                              int ordered);
+                                              bool ordered);
   static NEVER_INLINE(int)   transform_long(const Setup* setup, const Vec* vinput, Vec* buff0,
                                             Vec* buff1, int ib, pffft_direction_t direction,
-                                            int ordered);
+                                            bool ordered);
 
+  /* what a convolution writes */
+  enum class Product {
+    plain,      /* ab = a * b */
+    scaled,     /* ab = a * b * scaling */
+    accumulated /* ab = ab + a * b * scaling */
+  };
   /* The products of two transforms. zconvolve_accumulate and zconvolve_scale take the factor by
      reference: the NEON backend reads the factor through a pointer, and GCC's stack protector
      guards a function that takes the address of a local variable. A parameter by value would become
      such a variable when the function is inlined. */
+  template <Product P>
+  static ALWAYS_INLINE(Scalar) multiply_real(Scalar a, Scalar b, const Scalar& ab, Scalar scaling);
+  template <Product P>
+  static ALWAYS_INLINE(void) multiply_pair(const Vec* a, const Vec* b, Vec* ab, Reg scaling);
+  template <Product P>
+  static ALWAYS_INLINE(void) multiply_spectra(const Setup* s, const Scalar* a, const Scalar* b,
+                                              Scalar* ab, const Scalar& scaling);
   static ALWAYS_INLINE(void) zconvolve_accumulate(const Setup* s, const Scalar* a, const Scalar* b,
                                                   Scalar* ab, const Scalar& scaling);
   static ALWAYS_INLINE(void) zconvolve_scale(const Setup* s, const Scalar* a, const Scalar* b,
                                              Scalar* ab, const Scalar& scaling);
   static ALWAYS_INLINE(void) zconvolve(const Setup* s, const Scalar* a, const Scalar* b,
                                        Scalar* ab);
+  static ALWAYS_INLINE(int)  nyquist_index(const Setup* s);
   static ALWAYS_INLINE(int)  zconvert_zp(const Setup* s, const Scalar* in, Scalar* out,
                                          Scalar scaling);
   static ALWAYS_INLINE(int)  zconvolve_zp(const Setup* s, const Scalar* x, const Scalar* hzp,
