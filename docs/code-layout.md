@@ -149,7 +149,7 @@ another compiler (MSVC or Clang on x86).
 
 **Copies of the code.** The implementation is in the files of `src/fft/`,
 which `src/pffft_priv_impl.hpp` includes in a fixed order. The kernels are
-templates there (`complex_radix2_to_5.hpp` and the others of a radix). The
+templates there (`radix_complex_2_to_5.hpp` and the others of a radix). The
 drivers that call them are members of the class template `Fft` (`fft.hpp`).
 pffft compiles all of it once per precision: `pffft.cpp` is
 the copy f32, `pffft_double.cpp` the copy f64, and the same kernel

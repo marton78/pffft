@@ -1,7 +1,7 @@
 /* The real pass of radix 4: Real4, and the macros of its butterflies at the edges of a row.
    instances.hpp instantiates its kernels.
 
-   Contract: As for Real2 (real_radix2_3.hpp).
+   Contract: As for Real2 (radix_real_2_3.hpp).
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
    operations on two vectors per register (butterflies.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).

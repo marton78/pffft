@@ -1,7 +1,7 @@
 /* The real passes of radix 5, 8 and 6: Real5, Real8 and Real6. instances.hpp instantiates
    their kernels.
 
-   Contract: As for Real2 (real_radix2_3.hpp). The passes of radix 8 and 6 have no twiddles:
+   Contract: As for Real2 (radix_real_2_3.hpp). The passes of radix 8 and 6 have no twiddles:
    they run only where ido is 1.
 
    Needs: the layout (pffft_layout.hpp), PF_ALL and PF_PREFETCH (pass_policy.hpp), M_SQRT2 and

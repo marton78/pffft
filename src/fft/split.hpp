@@ -7,7 +7,7 @@
    split_top_inplace_ps has it on the stack.
 
    Needs: Fft, SplitPos (fft.hpp), passes.hpp for the blocks, SplitTop, RADF4_FIRST and
-   RADB4_FIRST (real_radix4.hpp), the flags (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
+   RADB4_FIRST (radix_real_4.hpp), the flags (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
