@@ -129,30 +129,23 @@ void Fft<L>::cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
 template <class L>
 void Fft<L>::cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
 {
-  int k, dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
+  const int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
-  for (k = 0; k < dk; ++k) {
+  for (int k = 0; k < dk; ++k) {
     if constexpr (lanes == 4) {
-      Reg r0, i0, r1, i1, r2, i2, r3, i3;
+      Reg r0 = in[8 * k + 0], i0 = in[8 * k + 1], r1 = in[8 * k + 2], i1 = in[8 * k + 3];
+      Reg r2 = in[8 * k + 4], i2 = in[8 * k + 5], r3 = in[8 * k + 6], i3 = in[8 * k + 7];
       Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-      r0 = in[8 * k + 0];
-      i0 = in[8 * k + 1];
-      r1 = in[8 * k + 2];
-      i1 = in[8 * k + 3];
-      r2 = in[8 * k + 4];
-      i2 = in[8 * k + 5];
-      r3 = in[8 * k + 6];
-      i3 = in[8 * k + 7];
       CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e[k * 6 + 0], e[k * 6 + 1], e[k * 6 + 2],
                           e[k * 6 + 3], e[k * 6 + 4], e[k * 6 + 5]);
-      *out++ = r0;
-      *out++ = i0;
-      *out++ = r1;
-      *out++ = i1;
-      *out++ = r2;
-      *out++ = i2;
-      *out++ = r3;
-      *out++ = i3;
+      out[8 * k + 0] = r0;
+      out[8 * k + 1] = i0;
+      out[8 * k + 2] = r1;
+      out[8 * k + 3] = i1;
+      out[8 * k + 4] = r2;
+      out[8 * k + 5] = i2;
+      out[8 * k + 6] = r3;
+      out[8 * k + 7] = i3;
     } else { /* eight lanes */
       BLOCK8_VARS_;
       EACH8_(LOAD8_)
@@ -161,20 +154,12 @@ void Fft<L>::cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   }
 }
 
+/* A 4x4 block of the real finalize. Its input is r0, i0 and the six vectors at rest, which follow
+   them in the array: block 0 has no r0 and i0 there. */
 template <class L>
-void Fft<L>::real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in, const Vec* e,
-                               Vec* out)
+void Fft<L>::real_finalize_4x4(Reg r0, Reg i0, const Vec* rest, const Vec* e, Vec* out)
 {
-  Reg r0, i0, r1, i1, r2, i2, r3, i3;
-  Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-  r0 = *in0;
-  i0 = *in1;
-  r1 = *in++;
-  i1 = *in++;
-  r2 = *in++;
-  i2 = *in++;
-  r3 = *in++;
-  i3 = *in++;
+  Reg r1 = rest[0], i1 = rest[1], r2 = rest[2], i2 = rest[3], r3 = rest[4], i3 = rest[5];
   VTRANSPOSE4(r0, r1, r2, r3);
   VTRANSPOSE4(i0, i1, i2, i3);
 
@@ -195,14 +180,10 @@ void Fft<L>::real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in, co
   VCPLXMUL(r2, i2, e[2], e[3]);
   VCPLXMUL(r3, i3, e[4], e[5]);
 
-  sr0 = VADD(r0, r2);
-  dr0 = VSUB(r0, r2);
-  sr1 = VADD(r1, r3);
-  dr1 = VSUB(r3, r1);
-  si0 = VADD(i0, i2);
-  di0 = VSUB(i0, i2);
-  si1 = VADD(i1, i3);
-  di1 = VSUB(i3, i1);
+  Reg sr0 = VADD(r0, r2), dr0 = VSUB(r0, r2);
+  Reg sr1 = VADD(r1, r3), dr1 = VSUB(r3, r1);
+  Reg si0 = VADD(i0, i2), di0 = VSUB(i0, i2);
+  Reg si1 = VADD(i1, i3), di1 = VSUB(i3, i1);
 
   r0 = VADD(sr0, sr1);
   r3 = VSUB(sr0, sr1);
@@ -213,19 +194,29 @@ void Fft<L>::real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in, co
   i1 = VSUB(dr1, di0);
   i2 = VADD(dr1, di0);
 
-  *out++ = r0;
-  *out++ = i0;
-  *out++ = r1;
-  *out++ = i1;
-  *out++ = r2;
-  *out++ = i2;
-  *out++ = r3;
-  *out++ = i3;
+  out[0] = r0;
+  out[1] = i0;
+  out[2] = r1;
+  out[3] = i1;
+  out[4] = r2;
+  out[5] = i2;
+  out[6] = r3;
+  out[7] = i3;
 }
 
-/* the 8 scalars of block 0 of the real finalize (real_finalize and
-   real_finalize_reorder), from cr and ci, the first and the last input
-   vector, with s = 1/sqrt(2), in the caller's xr0 .. xi3:
+/* Block k >= 1 of the real finalize, to the eight vectors at out. The passes leave the coefficients
+   in the order f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r, so the block starts one vector before
+   in + 8 * k. k is a size_t: with an int, GCC makes the loop of real_finalize_reorder_lines
+   longer. */
+template <class L>
+void Fft<L>::real_finalize_block(size_t k, const Vec* in, const Vec* e, Vec* out)
+{
+  const Vec* block = in + (8 * k - 1);
+  real_finalize_4x4(block[0], block[1], block + 2, e + 6 * k, out);
+}
+
+/* Block 0 of the real finalize, to the eight vectors at out. Lane 0 of the block comes from cr and
+   ci, the first and the last input vector, with s = 1/sqrt(2):
 
                        [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
 
@@ -242,63 +233,52 @@ void Fft<L>::real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in, co
    Nyquist coefficient X(N/2) are real, so they share one complex element: xi0
    holds X(N/2), not an imaginary part.
 
-   SET(j, x) puts x into lane 0 of output vector j: through memory in
-   real_finalize (REAL_FINALIZE_SET_MEM, which writes the caller's
-   uout), in registers in real_finalize_reorder (REAL_FINALIZE_SET_REG, which
-   sets the caller's o[]; see there why). A macro for the reason and with
-   the rules given in butterflies.hpp: an always-inline function that
-   returned the 8 scalars made real_finalize_reorder longer (clang for
-   x86-64 with SSE, with more stack accesses, and with AVX-512). */
-#define REAL_FINALIZE_EDGE(SET)                    \
-  xr0 = (cr.f[0] + cr.f[2]) + (cr.f[1] + cr.f[3]); \
-  SET(0, xr0);                                     \
-  xi0 = (cr.f[0] + cr.f[2]) - (cr.f[1] + cr.f[3]); \
-  SET(1, xi0);                                     \
-  xr2 = (cr.f[0] - cr.f[2]);                       \
-  SET(4, xr2);                                     \
-  xi2 = (cr.f[3] - cr.f[1]);                       \
-  SET(5, xi2);                                     \
-  xr1 = ci.f[0] + s * (ci.f[1] - ci.f[3]);         \
-  SET(2, xr1);                                     \
-  xi1 = -ci.f[2] - s * (ci.f[1] + ci.f[3]);        \
-  SET(3, xi1);                                     \
-  xr3 = ci.f[0] - s * (ci.f[1] - ci.f[3]);         \
-  SET(6, xr3);                                     \
-  xi3 = ci.f[2] - s * (ci.f[1] + ci.f[3]);         \
-  SET(7, xi3)
-#define REAL_FINALIZE_SET_MEM(j, x) uout[j].f[0] = x
-#define REAL_FINALIZE_SET_REG(j, x) o[j] = VSET_LANE0(o[j], x)
+   The scalars go into the vectors in registers (VSET_LANE0). With a store of
+   each scalar into the vector in memory, a load of the vector would follow,
+   which store forwarding cannot serve: a stall of 10 to 15 cycles each. */
+template <class L>
+void Fft<L>::real_finalize_first_block(int Ncvec, const Vec* in, const Vec* e, Vec* out)
+{
+  static const Scalar s = (Scalar) (M_SQRT1_2);
+  Union               cr, ci;
+  cr.v = in[0];
+  ci.v = in[Ncvec * 2 - 1];
+  Reg o[8];
+  real_finalize_4x4(VZERO(), VZERO(), in + 1, e, o);
+
+  const Scalar xr0 = (cr.f[0] + cr.f[2]) + (cr.f[1] + cr.f[3]);
+  const Scalar xi0 = (cr.f[0] + cr.f[2]) - (cr.f[1] + cr.f[3]);
+  const Scalar xr2 = (cr.f[0] - cr.f[2]);
+  const Scalar xi2 = (cr.f[3] - cr.f[1]);
+  const Scalar xr1 = ci.f[0] + s * (ci.f[1] - ci.f[3]);
+  const Scalar xi1 = -ci.f[2] - s * (ci.f[1] + ci.f[3]);
+  const Scalar xr3 = ci.f[0] - s * (ci.f[1] - ci.f[3]);
+  const Scalar xi3 = ci.f[2] - s * (ci.f[1] + ci.f[3]);
+
+  out[0] = VSET_LANE0(o[0], xr0);
+  out[1] = VSET_LANE0(o[1], xi0);
+  out[2] = VSET_LANE0(o[2], xr1);
+  out[3] = VSET_LANE0(o[3], xi1);
+  out[4] = VSET_LANE0(o[4], xr2);
+  out[5] = VSET_LANE0(o[5], xi2);
+  out[6] = VSET_LANE0(o[6], xr3);
+  out[7] = VSET_LANE0(o[7], xi3);
+}
 
 template <class L>
 void Fft<L>::real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
 {
-  int k, dk = Ncvec / lanes; /* number of 4x4 matrix blocks */
-  /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
-
-  Union               cr, ci, *uout = (Union*) out;
-  Reg                 save = in[7], zero = VZERO();
-  Scalar              xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
-  static const Scalar s = (Scalar) (M_SQRT1_2);
-
-  cr.v = in[0];
-  ci.v = in[Ncvec * 2 - 1];
+  const int dk = Ncvec / lanes; /* number of 4x4 matrix blocks */
   assert(in != out);
-  real_finalize_4x4(&zero, &zero, in + 1, e, out);
-
-  REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_MEM);
-
-  for (k = 1; k < dk; ++k) {
-    Reg save_next = in[8 * k + 7];
-    real_finalize_4x4(&save, &in[8 * k + 0], in + 8 * k + 1, e + k * 6, out + k * 8);
-    save = save_next;
-  }
+  real_finalize_first_block(Ncvec, in, e, out);
+  for (int k = 1; k < dk; ++k) real_finalize_block(k, in, e, out + 8 * k);
 }
 
+/* A 4x4 block of the real preprocess. first: block 0 has no r0 and i0, so only the six vectors
+   after them go to out. */
 template <class L>
 void Fft<L>::real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool first)
 {
-  Reg r0 = in[0], i0 = in[1], r1 = in[2], i1 = in[3], r2 = in[4], i2 = in[5], r3 = in[6],
-      i3 = in[7];
   /*
     transformation for each column is:
 
@@ -312,19 +292,15 @@ void Fft<L>::real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool fir
     [0   1  -1   0   1   0   0   1]   [i3]
   */
 
-  Reg sr0 = VADD(r0, r3), dr0 = VSUB(r0, r3);
-  Reg sr1 = VADD(r1, r2), dr1 = VSUB(r1, r2);
-  Reg si0 = VADD(i0, i3), di0 = VSUB(i0, i3);
-  Reg si1 = VADD(i1, i2), di1 = VSUB(i1, i2);
+  Reg sr0 = VADD(in[0], in[6]), dr0 = VSUB(in[0], in[6]);
+  Reg sr1 = VADD(in[2], in[4]), dr1 = VSUB(in[2], in[4]);
+  Reg si0 = VADD(in[1], in[7]), di0 = VSUB(in[1], in[7]);
+  Reg si1 = VADD(in[3], in[5]), di1 = VSUB(in[3], in[5]);
 
-  r0 = VADD(sr0, sr1);
-  r2 = VSUB(sr0, sr1);
-  r1 = VSUB(dr0, si1);
-  r3 = VADD(dr0, si1);
-  i0 = VSUB(di0, di1);
-  i2 = VADD(di0, di1);
-  i1 = VSUB(si0, dr1);
-  i3 = VADD(si0, dr1);
+  Reg r0 = VADD(sr0, sr1), r2 = VSUB(sr0, sr1);
+  Reg r1 = VSUB(dr0, si1), r3 = VADD(dr0, si1);
+  Reg i0 = VSUB(di0, di1), i2 = VADD(di0, di1);
+  Reg i1 = VSUB(si0, dr1), i3 = VADD(si0, dr1);
 
   VCPLXMULCONJ(r1, i1, e[0], e[1]);
   VCPLXMULCONJ(r2, i2, e[2], e[3]);
@@ -337,23 +313,27 @@ void Fft<L>::real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool fir
     *out++ = r0;
     *out++ = i0;
   }
-  *out++ = r1;
-  *out++ = i1;
-  *out++ = r2;
-  *out++ = i2;
-  *out++ = r3;
-  *out++ = i3;
+  out[0] = r1;
+  out[1] = i1;
+  out[2] = r2;
+  out[3] = i2;
+  out[4] = r3;
+  out[5] = i3;
 }
 
-/* the edges of the real preprocess (real_preprocess and
-   real_reorder_preprocess), in the caller's Xr, Xi (Union) and scalars
-   cr0 .. ci3. REAL_PREPROCESS_GATHER: lane 0 of vectors 2q and 2q+1 of
-   block 0, src, before it is preprocessed, for q = 0..3.
-   REAL_PREPROCESS_EDGE: from those, with s = sqrt(2), the 4 lanes of the
-   first output vector (cr0..cr3) and of the last (ci0..ci3), uout[0] and
-   uout[2*Ncvec-1]. The columns are the values that REAL_FINALIZE_EDGE writes:
-   Xr0 = X(0), Xi0 = X(N/2), and Xrq and Xiq are the real and the imaginary part
-   of X(q*N/8) for q = 1..3.
+/* The coefficients X(q*N/8), q = 0..4, for real_preprocess_edges: lane 0 of the eight vectors of
+   block 0, before that block is preprocessed. Xr[0] = X(0) and Xi[0] = X(N/2), both real; Xr[q] and
+   Xi[q] are the real and the imaginary part of X(q*N/8) for q = 1..3. */
+template <class L>
+void Fft<L>::real_preprocess_lane0(const Vec* block0, Scalar* Xr, Scalar* Xi)
+{
+  for (int q = 0; q < 4; ++q) {
+    Xr[q] = ((const Scalar*) block0)[8 * q];
+    Xi[q] = ((const Scalar*) block0)[8 * q + 4];
+  }
+}
+
+/* The first and the last vector of the output of the real preprocess, cr and ci, with s = sqrt(2):
 
           [Xr0 Xr1 Xr2 Xr3 Xi0 Xi1 Xi2 Xi3]
 
@@ -364,55 +344,43 @@ void Fft<L>::real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool fir
     [ci0] [0   2   0   2   0   0   0   0]
     [ci1] [0   s   0  -s   0  -s   0  -s]
     [ci2] [0   0   0   0   0  -2   0   2]
-    [ci3] [0  -s   0   s   0  -s   0  -s]
+    [ci3] [0  -s   0   s   0  -s   0  -s] */
+template <class L>
+void Fft<L>::real_preprocess_edges(const Scalar* Xr, const Scalar* Xi, int Ncvec, Vec* out)
+{
+  static const Scalar s = (Scalar) M_SQRT2;
 
-   Macros for the reason and with the rules given in butterflies.hpp: as
-   always-inline functions they gave gcc for x86-64 longer entry code, with
-   more stack accesses. */
-#define REAL_PREPROCESS_GATHER(src, q) \
-  Xr.f[q] = ((Scalar*) src)[8 * q];    \
-  Xi.f[q] = ((Scalar*) src)[8 * q + 4]
-#define REAL_PREPROCESS_EDGE(uout, Ncvec)                                        \
-  cr0                      = (Xr.f[0] + Xi.f[0]) + 2 * Xr.f[2];                  \
-  uout[0].f[0]             = cr0;                                                \
-  cr1                      = (Xr.f[0] - Xi.f[0]) - 2 * Xi.f[2];                  \
-  uout[0].f[1]             = cr1;                                                \
-  cr2                      = (Xr.f[0] + Xi.f[0]) - 2 * Xr.f[2];                  \
-  uout[0].f[2]             = cr2;                                                \
-  cr3                      = (Xr.f[0] - Xi.f[0]) + 2 * Xi.f[2];                  \
-  uout[0].f[3]             = cr3;                                                \
-  ci0                      = 2 * (Xr.f[1] + Xr.f[3]);                            \
-  uout[2 * Ncvec - 1].f[0] = ci0;                                                \
-  ci1                      = s * (Xr.f[1] - Xr.f[3]) - s * (Xi.f[1] + Xi.f[3]);  \
-  uout[2 * Ncvec - 1].f[1] = ci1;                                                \
-  ci2                      = 2 * (Xi.f[3] - Xi.f[1]);                            \
-  uout[2 * Ncvec - 1].f[2] = ci2;                                                \
-  ci3                      = -s * (Xr.f[1] - Xr.f[3]) - s * (Xi.f[1] + Xi.f[3]); \
-  uout[2 * Ncvec - 1].f[3] = ci3
+  Scalar* cr = (Scalar*) out;
+  cr[0]      = (Xr[0] + Xi[0]) + 2 * Xr[2];
+  cr[1]      = (Xr[0] - Xi[0]) - 2 * Xi[2];
+  cr[2]      = (Xr[0] + Xi[0]) - 2 * Xr[2];
+  cr[3]      = (Xr[0] - Xi[0]) + 2 * Xi[2];
+  Scalar* ci = (Scalar*) (out + (2 * Ncvec - 1));
+  ci[0]      = 2 * (Xr[1] + Xr[3]);
+  ci[1]      = s * (Xr[1] - Xr[3]) - s * (Xi[1] + Xi[3]);
+  ci[2]      = 2 * (Xi[3] - Xi[1]);
+  ci[3]      = -s * (Xr[1] - Xr[3]) - s * (Xi[1] + Xi[3]);
+}
+
+/* Block k >= 1 of the real preprocess, from the eight vectors at in. It starts one vector before
+   out + 8 * k, as in real_finalize_block. */
+template <class L>
+void Fft<L>::real_preprocess_block(size_t k, const Vec* in, const Vec* e, Vec* out)
+{
+  real_preprocess_4x4(in, e + 6 * k, out + (8 * k - 1), false);
+}
 
 template <class L>
 void Fft<L>::real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
 {
-  int k, dk = Ncvec / lanes; /* number of 4x4 matrix blocks */
-  /* fftpack order is f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r */
-
-  Union               Xr, Xi, *uout = (Union*) out;
-  Scalar              cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
-  static const Scalar s = (Scalar) M_SQRT2;
+  const int dk = Ncvec / lanes; /* number of 4x4 matrix blocks */
   assert(in != out);
-  for (k = 0; k < 4; ++k) {
-    REAL_PREPROCESS_GATHER(in, k);
-  }
-
-  real_preprocess_4x4(in, e, out + 1, true); /* will write only 6 values */
-
-  for (k = 1; k < dk; ++k) {
-    real_preprocess_4x4(in + 8 * k, e + k * 6, out - 1 + k * 8, false);
-  }
-
-  REAL_PREPROCESS_EDGE(uout, Ncvec);
+  Scalar Xr[4], Xi[4];
+  real_preprocess_lane0(in, Xr, Xi);
+  real_preprocess_4x4(in, e, out + 1, true);
+  for (int k = 1; k < dk; ++k) real_preprocess_block(k, in + 8 * k, e, out);
+  real_preprocess_edges(Xr, Xi, Ncvec, out);
 }
 
 #undef STORE8_
 #undef LOAD8_
-#undef REAL_FINALIZE_SET_MEM

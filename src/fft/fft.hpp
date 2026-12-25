@@ -360,10 +360,17 @@ struct Fft
      (preprocess) */
   static void                cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
   static void                cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-  static ALWAYS_INLINE(void) real_finalize_4x4(const Vec* in0, const Vec* in1, const Vec* in,
-                                               const Vec* e, Vec* out);
+  static ALWAYS_INLINE(void) real_finalize_4x4(Reg r0, Reg i0, const Vec* rest, const Vec* e,
+                                               Vec* out);
+  static ALWAYS_INLINE(void) real_finalize_first_block(int Ncvec, const Vec* in, const Vec* e,
+                                                       Vec* out);
+  static ALWAYS_INLINE(void) real_finalize_block(size_t k, const Vec* in, const Vec* e, Vec* out);
   static NEVER_INLINE(void)  real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
   static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool first);
+  static ALWAYS_INLINE(void) real_preprocess_lane0(const Vec* block0, Scalar* Xr, Scalar* Xi);
+  static ALWAYS_INLINE(void) real_preprocess_edges(const Scalar* Xr, const Scalar* Xi, int Ncvec,
+                                                   Vec* out);
+  static ALWAYS_INLINE(void) real_preprocess_block(size_t k, const Vec* in, const Vec* e, Vec* out);
   static NEVER_INLINE(void)  real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
 
   /* Three cursors over the elements of a complex transform, in the order of the elements. get()
@@ -420,8 +427,10 @@ struct Fft
   template <class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e,
                                                     int reorder, int lines);
-  static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const Vec* in, Vec* out,
-                                                        const Vec* e, Vec* o, const int nb);
+  static ALWAYS_INLINE(void) real_finalize_reorder_blocks(int dk, const Vec* in, Vec* out,
+                                                          const Vec* e, Vec* o);
+  static ALWAYS_INLINE(void) real_finalize_reorder_lines(int dk, const Vec* in, Vec* out,
+                                                         const Vec* e, Vec* o);
   static NEVER_INLINE(void)  real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
                                                    int lines);
 

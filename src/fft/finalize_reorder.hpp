@@ -145,13 +145,13 @@ void Fft<L>::cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec
 template <class L>
 void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
 {
-  int k, dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
+  const int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
   if constexpr (lanes == 4) {
-    Reg        r0, i0, r1, i1, r2, i2, r3, i3;
-    Reg        sr0, dr0, sr1, dr1, si0, di0, si1, di1;
     const Vec *in0 = in, *in1 = in + 2 * dk, *in2 = in + 4 * dk, *in3 = in + 6 * dk;
-    for (k = 0; k < dk; ++k) {
+    for (int k = 0; k < dk; ++k) {
+      Reg r0, i0, r1, i1, r2, i2, r3, i3;
+      Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
       UNINTERLEAVE2_FROM(in0 + 2 * k, r0, i0);
       UNINTERLEAVE2_FROM(in1 + 2 * k, r1, i1);
       UNINTERLEAVE2_FROM(in2 + 2 * k, r2, i2);
@@ -168,7 +168,7 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out, const V
       out[8 * k + 7] = i3;
     }
   } else { /* eight lanes */
-    for (k = 0; k < dk; ++k) {
+    for (int k = 0; k < dk; ++k) {
       BLOCK8_VARS_;
       EACH8_(UNINTERLEAVE8_)
       CPLX_PREPROCESS_8X8(e + 14 * k, out + 16 * k);
@@ -184,115 +184,119 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out, const V
 #undef DFT8_FWD
 #undef DFT4_FWD_
 
-/* the loop of real_finalize_reorder without L::store_by_pairs, nb blocks per
-   step (a constant); o:
-   block 0, which the caller has computed. Each stream gets its vectors in
-   ascending order, 2*nb at a time: with nb = 2 (PF_LINES, 16-byte vectors,
-   dk even) or 32-byte vectors a whole 64-byte line. The backward streams lie
-   a vector off the lines (block 0 writes one vector), so each step writes
-   the vector of the block before (carried in ca, cb), its own and the first
-   of the next block, or that of the last vector, which comes from block 0
-   (fa0, fb0). */
+/*
+  The two forward and the two backward streams of real_finalize_reorder without L::store_by_pairs,
+  from o[0..7], block 0, which the caller has computed. A backward stream is filled from its end. It
+  is shifted by one pair, as zreorder's reversed_copy leaves it: a vector takes a pair of the block
+  before, and the first pair of block 0 goes to the other end. So a loop carries for each backward
+  stream the next vector to write (carry_c, carry_d) and the last pairs (last_c, last_d), and at the
+  end needs the first pairs of block 0 (first_c, first_d).
+*/
+
+/* one block per step */
 template <class L>
-void Fft<L>::real_finalize_reorder_loop(int dk, const Vec* in, Vec* out, const Vec* e, Vec* o,
-                                        const int nb)
+void Fft<L>::real_finalize_reorder_blocks(int dk, const Vec* in, Vec* out, const Vec* e, Vec* o)
 {
-  Vec *fa = out, *fb = out + 4 * dk;          /* forward streams */
-  Vec *ra = out + 4 * dk, *rb = out + 8 * dk; /* backward streams, filled from the end */
-  Reg  q[8], ga0, ga1, gb0, gb1, ca, cb, ha, hb, fa0, fb0, a0, a1, b0, b1;
-  Reg  x0, x1, y0, y1, h0, h1, n0, n1, j0, j1, m0, m1;
-  int  k;
-  INTERLEAVE2(o[2], o[3], ga0, ga1);
-  ca  = VSWAPHL(ga0, ga1);
-  ha  = ga1;
-  fa0 = ga0;
-  INTERLEAVE2(o[6], o[7], gb0, gb1);
-  cb  = VSWAPHL(gb0, gb1);
-  hb  = gb1;
-  fb0 = gb0;
+  Vec *a = out, *b = out + 4 * dk;          /* forward streams */
+  Vec *c = out + 4 * dk, *d = out + 8 * dk; /* backward streams, from the end */
+  Reg  first_c, last_c, first_d, last_d;
+  INTERLEAVE2(o[0], o[1], a[0], a[1]);
+  INTERLEAVE2(o[4], o[5], b[0], b[1]);
+  INTERLEAVE2(o[2], o[3], first_c, last_c);
+  INTERLEAVE2(o[6], o[7], first_d, last_d);
+  Reg carry_c = VSWAPHL(first_c, last_c), carry_d = VSWAPHL(first_d, last_d);
+  a += 2;
+  b += 2;
+  for (int k = 1; k < dk; ++k) {
+    Reg a0, a1, b0, b1, c0, c1, d0, d1;
+    real_finalize_block(k, in, e, o);
+    INTERLEAVE2(o[0], o[1], a0, a1);
+    INTERLEAVE2(o[4], o[5], b0, b1);
+    INTERLEAVE2(o[2], o[3], c0, c1);
+    INTERLEAVE2(o[6], o[7], d0, d1);
+    a[0]     = a0;
+    a[1]     = a1;
+    a       += 2;
+    b[0]     = b0;
+    b[1]     = b1;
+    b       += 2;
+    c       -= 2;
+    c[0]     = VSWAPHL(last_c, c0);
+    c[1]     = carry_c;
+    d       -= 2;
+    d[0]     = VSWAPHL(last_d, d0);
+    d[1]     = carry_d;
+    carry_c  = VSWAPHL(c0, c1);
+    last_c   = c1;
+    carry_d  = VSWAPHL(d0, d1);
+    last_d   = d1;
+  }
+  c[-2] = VSWAPHL(last_c, first_c);
+  c[-1] = carry_c;
+  d[-2] = VSWAPHL(last_d, first_d);
+  d[-1] = carry_d;
+}
+
+/* Two blocks per step, for PF_LINES with 16-byte vectors and an even dk: each stream gets a whole
+   64-byte line at a time. The backward streams lie a vector off the lines, so a step writes the
+   carried vector, those of its own block and the first of the next block. */
+template <class L>
+void Fft<L>::real_finalize_reorder_lines(int dk, const Vec* in, Vec* out, const Vec* e, Vec* o)
+{
+  Vec *a = out, *b = out + 4 * dk;          /* forward streams */
+  Vec *c = out + 4 * dk, *d = out + 8 * dk; /* backward streams, from the end */
+  Reg  a0, a1, b0, b1, first_c, last_c, first_d, last_d;
   INTERLEAVE2(o[0], o[1], a0, a1);
   INTERLEAVE2(o[4], o[5], b0, b1);
-  if (nb == 1) {
-    fa[0]  = a0;
-    fa[1]  = a1;
-    fa    += 2;
-    fb[0]  = b0;
-    fb[1]  = b1;
-    fb    += 2;
-    for (k = 1; k < dk; ++k) {
-      real_finalize_4x4(&in[8 * k - 1], &in[8 * k + 0], in + 8 * k + 1, e + k * 6, o);
-      INTERLEAVE2(o[0], o[1], x0, x1);
-      INTERLEAVE2(o[4], o[5], y0, y1);
-      INTERLEAVE2(o[2], o[3], h0, h1);
-      INTERLEAVE2(o[6], o[7], n0, n1);
-      fa[0]  = x0;
-      fa[1]  = x1;
-      fa    += 2;
-      fb[0]  = y0;
-      fb[1]  = y1;
-      fb    += 2;
-      ra    -= 2;
-      ra[0]  = VSWAPHL(ha, h0);
-      ra[1]  = ca;
-      rb    -= 2;
-      rb[0]  = VSWAPHL(hb, n0);
-      rb[1]  = cb;
-      ca     = VSWAPHL(h0, h1);
-      ha     = h1;
-      cb     = VSWAPHL(n0, n1);
-      hb     = n1;
-    }
-    ra    -= 2;
-    ra[0]  = VSWAPHL(ha, fa0);
-    ra[1]  = ca;
-    rb    -= 2;
-    rb[0]  = VSWAPHL(hb, fb0);
-    rb[1]  = cb;
-    return;
-  }
-  /* the steps take blocks k and k+1 (k odd), the last one block dk-1 */
-  for (k = 1; k < dk; k += 2) {
-    real_finalize_4x4(&in[8 * k - 1], &in[8 * k + 0], in + 8 * k + 1, e + k * 6, o);
-    INTERLEAVE2(o[0], o[1], x0, x1);
-    INTERLEAVE2(o[4], o[5], y0, y1);
-    INTERLEAVE2(o[2], o[3], h0, h1);
-    INTERLEAVE2(o[6], o[7], n0, n1);
+  INTERLEAVE2(o[2], o[3], first_c, last_c);
+  INTERLEAVE2(o[6], o[7], first_d, last_d);
+  Reg carry_c = VSWAPHL(first_c, last_c), carry_d = VSWAPHL(first_d, last_d);
+  /* the steps take blocks k and k + 1 (k odd), the last one block dk - 1 */
+  for (int k = 1; k < dk; k += 2) {
+    Reg q[8];
+    Reg a2, a3, b2, b3, c0, c1, d0, d1; /* of block k */
+    Reg c2, c3, d2, d3;                 /* of block k + 1 */
+    real_finalize_block(k, in, e, o);
+    INTERLEAVE2(o[0], o[1], a2, a3);
+    INTERLEAVE2(o[4], o[5], b2, b3);
+    INTERLEAVE2(o[2], o[3], c0, c1);
+    INTERLEAVE2(o[6], o[7], d0, d1);
     if (k + 1 < dk) {
-      real_finalize_4x4(&in[8 * k + 7], &in[8 * k + 8], in + 8 * k + 9, e + k * 6 + 6, q);
-      INTERLEAVE2(q[2], q[3], j0, j1);
-      INTERLEAVE2(q[6], q[7], m0, m1);
+      real_finalize_block(k + 1, in, e, q);
+      INTERLEAVE2(q[2], q[3], c2, c3);
+      INTERLEAVE2(q[6], q[7], d2, d3);
     } else {
-      j0 = fa0;
-      m0 = fb0;
-      j1 = m1 = VZERO(); /* j1, m1 unused */
+      c2 = first_c;
+      d2 = first_d;
+      c3 = d3 = VZERO(); /* unused */
     }
-    fa[0]  = a0;
-    fa[1]  = a1;
-    fa[2]  = x0;
-    fa[3]  = x1;
-    fa    += 4;
-    fb[0]  = b0;
-    fb[1]  = b1;
-    fb[2]  = y0;
-    fb[3]  = y1;
-    fb    += 4;
-    ra    -= 4;
-    ra[0]  = VSWAPHL(h1, j0);
-    ra[1]  = VSWAPHL(h0, h1);
-    ra[2]  = VSWAPHL(ha, h0);
-    ra[3]  = ca;
-    rb    -= 4;
-    rb[0]  = VSWAPHL(n1, m0);
-    rb[1]  = VSWAPHL(n0, n1);
-    rb[2]  = VSWAPHL(hb, n0);
-    rb[3]  = cb;
+    a[0]  = a0;
+    a[1]  = a1;
+    a[2]  = a2;
+    a[3]  = a3;
+    a    += 4;
+    b[0]  = b0;
+    b[1]  = b1;
+    b[2]  = b2;
+    b[3]  = b3;
+    b    += 4;
+    c    -= 4;
+    c[0]  = VSWAPHL(c1, c2);
+    c[1]  = VSWAPHL(c0, c1);
+    c[2]  = VSWAPHL(last_c, c0);
+    c[3]  = carry_c;
+    d    -= 4;
+    d[0]  = VSWAPHL(d1, d2);
+    d[1]  = VSWAPHL(d0, d1);
+    d[2]  = VSWAPHL(last_d, d0);
+    d[3]  = carry_d;
     if (k + 1 < dk) {
       INTERLEAVE2(q[0], q[1], a0, a1);
       INTERLEAVE2(q[4], q[5], b0, b1);
-      ca = VSWAPHL(j0, j1);
-      ha = j1;
-      cb = VSWAPHL(m0, m1);
-      hb = m1;
+      carry_c = VSWAPHL(c2, c3);
+      last_c  = c3;
+      carry_d = VSWAPHL(d2, d3);
+      last_d  = d3;
     }
   }
 }
@@ -300,50 +304,37 @@ void Fft<L>::real_finalize_reorder_loop(int dk, const Vec* in, Vec* out, const V
 /* real_finalize, then zreorder forward. The finalize writes a
    block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
    forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
-   and out + N, as reversed_copy does (real_finalize_reorder_loop). lines
-   (PF_LINES): each stream a whole 64-byte line at a time. */
+   and out + N, as reversed_copy does. lines (PF_LINES): each stream gets a
+   whole 64-byte line at a time. */
 template <class L>
-void Fft<L>::real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e, int lines)
+void Fft<L>::real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
+                                   [[maybe_unused]] int lines)
 {
-  int                 dk = Ncvec / lanes; /* number of 4x4 matrix blocks */
-  Reg                 o[8];
-  Reg                 cr_v = in[0], ci_v = in[Ncvec * 2 - 1], zero = VZERO();
-  Scalar              xr0, xi0, xr1, xi1, xr2, xi2, xr3, xi3;
-  Union               cr, ci;
-  static const Scalar s = (Scalar) (M_SQRT1_2);
+  const int dk = Ncvec / lanes; /* number of 4x4 matrix blocks */
   assert(in != out);
-  cr.v = cr_v;
-  ci.v = ci_v;
+  Reg o[8];
+  real_finalize_first_block(Ncvec, in, e, o);
 
-  /* block 0, as real_finalize, with its lanes 0 set in registers
-     (VSET_LANE0): set through memory, GCC and MSVC kept o[] there and loaded
-     each vector right after the store of its lane, which store forwarding
-     cannot serve, a stall of 10 to 15 cycles per vector */
-  real_finalize_4x4(&zero, &zero, in + 1, e, o);
-  REAL_FINALIZE_EDGE(REAL_FINALIZE_SET_REG);
-
-  if constexpr (L::store_by_pairs) {
-    (void) lines; /* each stream gets a whole line per block */
+  if constexpr (L::store_by_pairs) { /* each stream gets a whole line per block */
     /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m scalars each */
     Scalar *A = (Scalar*) out, *C = (Scalar*) (out + 2 * dk), *B = (Scalar*) (out + 4 * dk),
            *D   = (Scalar*) (out + 6 * dk);
     const int m = 8 * dk;
-    int       k;
     INTERLEAVE2_TO(o[0], o[1], A);
     INTERLEAVE2_TO(o[4], o[5], B);
     store_pairs(o[2], o[3], C, C + m - 2, C + m - 4, C + m - 6);
     store_pairs(o[6], o[7], D, D + m - 2, D + m - 4, D + m - 6);
-    for (k = 1; k < dk; ++k) {
+    for (int k = 1; k < dk; ++k) {
       Scalar *c = C + m - 8 * k, *d = D + m - 8 * k;
-      real_finalize_4x4(&in[8 * k - 1], &in[8 * k + 0], in + 8 * k + 1, e + k * 6, o);
+      real_finalize_block(k, in, e, o);
       INTERLEAVE2_TO(o[0], o[1], A + 8 * k);
       INTERLEAVE2_TO(o[4], o[5], B + 8 * k);
       store_pairs(o[2], o[3], c, c - 2, c - 4, c - 6);
       store_pairs(o[6], o[7], d, d - 2, d - 4, d - 6);
     }
   } else {
-    if (lines && sizeof(Vec) == 16 && dk % 2 == 0) real_finalize_reorder_loop(dk, in, out, e, o, 2);
-    else real_finalize_reorder_loop(dk, in, out, e, o, 1);
+    if (lines && sizeof(Vec) == 16 && dk % 2 == 0) real_finalize_reorder_lines(dk, in, out, e, o);
+    else real_finalize_reorder_blocks(dk, in, out, e, o);
   }
 }
 
@@ -420,33 +411,23 @@ void Fft<L>::zreorder_backward_block(int k, int dk, const Vec* in, Vec* blk)
   }
 }
 
-/* zreorder backward, then real_preprocess. Block 0, which also
-   gives the scalars of the edges, comes before the loop, which then holds
-   nothing but the other blocks. */
+/* zreorder backward, then real_preprocess */
 template <class L>
 void Fft<L>::real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
 {
-  int                 k, q, dk      = Ncvec / lanes; /* number of 4x4 matrix blocks */
-  Union               Xr, Xi, *uout = (Union*) out;
-  Reg                 blk[8];
-  Scalar              cr0, ci0, cr1, ci1, cr2, ci2, cr3, ci3;
-  static const Scalar s = (Scalar) M_SQRT2;
+  const int dk = Ncvec / lanes; /* number of 4x4 matrix blocks */
   assert(in != out);
+  Reg blk[8];
   zreorder_backward_block(0, dk, in, blk);
-  for (q = 0; q < 4; ++q) {
-    REAL_PREPROCESS_GATHER(blk, q);
-  }
-  real_preprocess_4x4(blk, e, out + 1, true); /* will write only 6 values */
-  for (k = 1; k < dk; ++k) {
+  Scalar Xr[4], Xi[4];
+  real_preprocess_lane0(blk, Xr, Xi);
+  real_preprocess_4x4(blk, e, out + 1, true);
+  for (int k = 1; k < dk; ++k) {
     zreorder_backward_block(k, dk, in, blk);
-    real_preprocess_4x4(blk, e + k * 6, out - 1 + k * 8, false);
+    real_preprocess_block(k, blk, e, out);
   }
-  REAL_PREPROCESS_EDGE(uout, Ncvec);
+  real_preprocess_edges(Xr, Xi, Ncvec, out);
 }
 
 #undef CPLX_FINALIZE_4X4
 #undef CPLX_PREPROCESS_4X4
-#undef REAL_FINALIZE_EDGE
-#undef REAL_FINALIZE_SET_REG
-#undef REAL_PREPROCESS_GATHER
-#undef REAL_PREPROCESS_EDGE
