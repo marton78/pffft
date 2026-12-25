@@ -216,8 +216,10 @@ void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, const 
   for (int k = 0; k < l1; k += 8 / r) {
     const Vec* cc = in + (size_t) P * k;
     for (int group = 0; group < count; ++group) {
-      Vec* ch = dst + groups.offset();
-      for (int j = 0; j < p1; ++j, ++cc, ch += M1) {
+      /* an offset, not a pointer: after the last block it is beyond the end of the array */
+      size_t at = groups.offset();
+      for (int j = 0; j < p1; ++j, ++cc, at += M1) {
+        Vec* ch = dst + at;
         if constexpr (r == 8) {
           Reg x0 = cc[0], x1 = cc[1 * ls], x2 = cc[2 * ls], x3 = cc[3 * ls];
           Reg x4 = cc[4 * ls], x5 = cc[5 * ls], x6 = cc[6 * ls], x7 = cc[7 * ls];
@@ -266,8 +268,9 @@ void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, const
   for (int k = 0; k < l1; k += 8 / r) {
     Vec* ch = out + (size_t) P * k;
     for (int group = 0; group < count; ++group) {
-      const Vec* cc = src + groups.offset();
-      for (int j = 0; j < p1; ++j, ++ch, cc += M1) {
+      size_t at = groups.offset();
+      for (int j = 0; j < p1; ++j, ++ch, at += M1) {
+        const Vec* cc = src + at;
         if constexpr (r == 8) {
           Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
           Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];

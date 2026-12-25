@@ -115,7 +115,7 @@ void Fft<L>::cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   assert(in != out);
   if constexpr (lanes == 4) {
     ArrayCursor cursor{in};
-    cplx_finalize_elements(cursor, dk, out, e, 0, 0);
+    cplx_finalize_elements(cursor, dk, out, e, false, false);
   } else { /* eight lanes */
     for (int k = 0; k < dk; ++k) {
       BLOCK8_VARS_;
