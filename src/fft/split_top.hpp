@@ -5,7 +5,7 @@
    other.
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
-   butterflies of radix 3 and 5 (butterflies.hpp) and 4 (Cplx4), CPLX_PREPROCESS_4X4
+   butterflies of Cplx3, Cplx4 and Cplx5 (radix_complex_2_to_5.hpp), CPLX_PREPROCESS_4X4
    (finalize_blocks.hpp). instances_split_eight.hpp instantiates its kernels.
 
    License: see pffft_priv_impl.hpp. */
@@ -17,9 +17,9 @@
   cplx_reorder_preprocess (SPLIT_TOP_RPRE) of the backward one. That saves
   a sweep over the array, which out of cache made 4 to 7% of a transform.
   The butterflies are those of Cplx3, Cplx4 and Cplx5 with l1 == 1, for
-  the same results bit for bit (PASSF3_BFLY, Cplx4::bfly, PASSF5_BFLY),
-  in a loop of their own rather than a load option of those loops: that
-  cost double-precision complex transforms in cache up to 3.4% on an M2.
+  the same results bit for bit (their functions bfly), in a loop of their
+  own rather than a load option of those loops: that cost double-precision
+  complex transforms in cache up to 3.4% on an M2.
 
   The p inputs of element m of the pass are elements m + j*M (block j) of
   what the sweep writes. The preprocess makes 4 elements, 4G to 4G+3, from
@@ -110,15 +110,10 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) bfly3(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const Scalar fsign, const int pf)
   {
-    static const Scalar taur = (Scalar) -0.5;
-    Scalar              taui = (Scalar) 0.86602540378443864676 * fsign;
-    Reg                 tr2, ti2, cr2, ci2, cr3, ci3, dr2, di2, dr3, di3;
-    Scalar              wr1, wi1, wr2, wi2;
     PF_PREFETCH(pf, ch + i, 1);
     PF_PREFETCH(pf, ch + i + ido, 1);
     PF_PREFETCH(pf, ch + i + 2 * ido, 1);
-    PASSF3_BFLY(x[0], x[1], x[2], x[3], x[4], x[5], wa1, wa2, i, ch[i], ch[i + 1], ch[i + ido],
-                ch[i + ido + 1], ch[i + 2 * ido], ch[i + 2 * ido + 1]);
+    Cplx3<L>::bfly(x, 2, wa1 + i, wa2 + i, fsign, ch + i, ido);
   }
 
   /* the radix-4 butterflies for e elements (x[8s..8s+7]: element s) at i:
@@ -150,22 +145,7 @@ template <class L> struct SplitTop
                                    const Scalar* wa2, const Scalar* wa3, const Scalar* wa4,
                                    const Scalar fsign)
   {
-    static const Scalar tr11 = (Scalar) 0.30901699437494742410;
-    const Scalar        ti11 = (Scalar) 0.95105651629515357212 * fsign;
-    static const Scalar tr12 = (Scalar) -0.80901699437494742410;
-    const Scalar        ti12 = (Scalar) 0.58778525229247312917 * fsign;
-    Reg ci2, ci3, ci4, ci5, di3, di4, di5, di2, cr2, cr3, cr5, cr4, ti2, ti3, ti4, ti5, dr3, dr4,
-        dr5, dr2, tr2, tr3, tr4, tr5;
-    Scalar wr1, wi1, wr2, wi2, wr3, wi3, wr4, wi4;
-    /* Cplx5::body's cc_ref(i-1, j) and cc_ref(i, j) */
-#define xr(j) x[2 * ((j) - 1)]
-#define xi(j) x[2 * ((j) - 1) + 1]
-    PASSF5_BFLY(xr(1), xi(1), xr(2), xi(2), xr(3), xi(3), xr(4), xi(4), xr(5), xi(5), wa1, wa2, wa3,
-                wa4, i, ch[i], ch[i + 1], ch[i + ido], ch[i + ido + 1], ch[i + 2 * ido],
-                ch[i + 2 * ido + 1], ch[i + 3 * ido], ch[i + 3 * ido + 1], ch[i + 4 * ido],
-                ch[i + 4 * ido + 1]);
-#undef xr
-#undef xi
+    Cplx5<L>::bfly(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, fsign, ch + i, ido);
   }
 
   /* e elements at i (x[2p*s..]: element s); e > 1 only with p == 4 */
@@ -280,6 +260,4 @@ private:
 };
 } /* namespace */
 
-#undef PASSF3_BFLY
-#undef PASSF5_BFLY
 #undef PF_PREFETCH

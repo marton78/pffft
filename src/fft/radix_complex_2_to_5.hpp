@@ -8,8 +8,7 @@
    instances.hpp instantiates it.
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
-   butterflies of radix 3 and 5 and the operations on two vectors per register
-   (butterflies.hpp).
+   operations on two vectors per register (butterflies.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -106,26 +105,48 @@ template <class L> struct Cplx3
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       Scalar fsign);
 
+  /* the radix-3 butterfly of Cplx3::body and SplitTop::bfly3 for one element: its inputs
+     c[j*s], c[j*s + 1] (j = 0..2), its twiddles w1, w2 (re, im); output j to d[j*ds],
+     d[j*ds + 1]. c and d are not RESTRICT, as in Cplx5::bfly. */
+  static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2,
+                                  const Scalar fsign, Vec* d, int ds)
+  {
+    static const Scalar taur = (Scalar) -0.5;                    /* cos(2*pi/3)   */
+    const Scalar taui = (Scalar) 0.86602540378443864676 * fsign; /* sin(2*pi/3) = sqrt(3)/2 */
+    const Reg    tr1  = VADD(c[s], c[2 * s]);
+    const Reg    cr1  = SVMADD(taur, tr1, c[0]);
+    d[0]              = VADD(c[0], tr1);
+    const Reg ti1     = VADD(c[s + 1], c[2 * s + 1]);
+    const Reg ci1     = SVMADD(taur, ti1, c[1]);
+    d[1]              = VADD(c[1], ti1);
+    const Reg    cr2  = SVMUL(taui, VSUB(c[s], c[2 * s]));
+    const Reg    ci2  = SVMUL(taui, VSUB(c[s + 1], c[2 * s + 1]));
+    Reg          dr1  = VSUB(cr1, ci2);
+    Reg          dr2  = VADD(cr1, ci2);
+    Reg          di1  = VADD(ci1, cr2);
+    Reg          di2  = VSUB(ci1, cr2);
+    const Scalar wr1 = w1[0], wi1 = fsign * w1[1];
+    const Scalar wr2 = w2[0], wi2 = fsign * w2[1];
+    VCPLXMUL(dr1, di1, LD_PS1(wr1), LD_PS1(wi1));
+    d[ds]     = dr1;
+    d[ds + 1] = di1;
+    VCPLXMUL(dr2, di2, LD_PS1(wr2), LD_PS1(wi2));
+    d[2 * ds]     = dr2;
+    d[2 * ds + 1] = di2;
+  }
+
   static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar fsign,
                                   const int pf)
   {
-    static const Scalar taur = (Scalar) -0.5;                    /* cos(2*pi/3)   */
-    const Scalar taui = (Scalar) 0.86602540378443864676 * fsign; /* sin(2*pi/3) = sqrt(3)/2 */
-    /* the temporaries of PASSF3_BFLY: here, not in the loop, where GCC
-       picks another loop test for armhf */
-    Reg       tr2, ti2, cr2, ci2, cr3, ci3, dr2, di2, dr3, di3;
     const int l1ido = l1 * ido;
-    Scalar    wr1, wi1, wr2, wi2;
     assert(ido >= 2);
     for (int k = 0; k < l1ido; k += ido, cc += 3 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
         PF_PREFETCH(pf, ch + i, 1);
         PF_PREFETCH(pf, ch + i + l1ido, 1);
         PF_PREFETCH(pf, ch + i + 2 * l1ido, 1);
-        PASSF3_BFLY(cc[i], cc[i + 1], cc[i + ido], cc[i + ido + 1], cc[i + 2 * ido],
-                    cc[i + 2 * ido + 1], wa1, wa2, i, ch[i], ch[i + 1], ch[i + l1ido],
-                    ch[i + l1ido + 1], ch[i + 2 * l1ido], ch[i + 2 * l1ido + 1]);
+        bfly(cc + i, ido, wa1 + i, wa2 + i, fsign, ch + i, l1ido);
       }
     }
   }
@@ -687,30 +708,71 @@ template <class L> struct Cplx5
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3, const Scalar* wa4, Scalar fsign);
 
-  static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
-                                  const Scalar* wa4, const Scalar fsign)
+  /* the radix-5 butterfly of Cplx5::body and SplitTop::bfly5 for one element: its inputs
+     c[j*s], c[j*s + 1] (j = 0..4), its twiddles w1..w4 (re, im); output j to d[j*ds],
+     d[j*ds + 1]. c and d are not RESTRICT: with it, GCC for arm64 makes the loop of
+     SplitTop::body a sixth longer in double precision. */
+  static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2,
+                                  const Scalar* w3, const Scalar* w4, const Scalar fsign, Vec* d,
+                                  int ds)
   {
     static const Scalar tr11 = (Scalar) 0.30901699437494742410; /* cos(2*pi/5) = (sqrt(5)-1)/4 */
     const Scalar        ti11 = (Scalar) 0.95105651629515357212 * fsign; /* sin(2*pi/5) */
     static const Scalar tr12 = (Scalar) -0.80901699437494742410; /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
     const Scalar        ti12 = (Scalar) 0.58778525229247312917 * fsign; /* sin(4*pi/5) */
-    /* the temporaries of PASSF5_BFLY */
-    Reg ci2, ci3, ci4, ci5, di3, di4, di5, di2, cr2, cr3, cr5, cr4, ti2, ti3, ti4, ti5, dr3, dr4,
-        dr5, dr2, tr2, tr3, tr4, tr5;
-    Scalar wr1, wi1, wr2, wi2, wr3, wi3, wr4, wi4;
+    const Reg           ti4  = VSUB(c[s + 1], c[4 * s + 1]);
+    const Reg           ti1  = VADD(c[s + 1], c[4 * s + 1]);
+    const Reg           ti3  = VSUB(c[2 * s + 1], c[3 * s + 1]);
+    const Reg           ti2  = VADD(c[2 * s + 1], c[3 * s + 1]);
+    const Reg           tr4  = VSUB(c[s], c[4 * s]);
+    const Reg           tr1  = VADD(c[s], c[4 * s]);
+    const Reg           tr3  = VSUB(c[2 * s], c[3 * s]);
+    const Reg           tr2  = VADD(c[2 * s], c[3 * s]);
+    d[0]                     = VADD(c[0], VADD(tr1, tr2));
+    d[1]                     = VADD(c[1], VADD(ti1, ti2));
+    const Reg    cr1         = VADD(c[0], SVMADD(tr11, tr1, SVMUL(tr12, tr2)));
+    const Reg    ci1         = VADD(c[1], SVMADD(tr11, ti1, SVMUL(tr12, ti2)));
+    const Reg    cr2         = VADD(c[0], SVMADD(tr12, tr1, SVMUL(tr11, tr2)));
+    const Reg    ci2         = VADD(c[1], SVMADD(tr12, ti1, SVMUL(tr11, ti2)));
+    const Reg    cr4         = SVMADD(ti11, tr4, SVMUL(ti12, tr3));
+    const Reg    ci4         = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
+    const Reg    cr3         = SVMSUB(ti11, tr3, SVMUL(ti12, tr4));
+    const Reg    ci3         = SVMSUB(ti11, ti3, SVMUL(ti12, ti4));
+    Reg          dr2         = VSUB(cr2, ci3);
+    Reg          dr3         = VADD(cr2, ci3);
+    Reg          di2         = VADD(ci2, cr3);
+    Reg          di3         = VSUB(ci2, cr3);
+    Reg          dr4         = VADD(cr1, ci4);
+    Reg          dr1         = VSUB(cr1, ci4);
+    Reg          di4         = VSUB(ci1, cr4);
+    Reg          di1         = VADD(ci1, cr4);
+    const Scalar wr1 = w1[0], wi1 = fsign * w1[1];
+    const Scalar wr2 = w2[0], wi2 = fsign * w2[1];
+    const Scalar wr3 = w3[0], wi3 = fsign * w3[1];
+    const Scalar wr4 = w4[0], wi4 = fsign * w4[1];
+    VCPLXMUL(dr1, di1, LD_PS1(wr1), LD_PS1(wi1));
+    d[ds]     = dr1;
+    d[ds + 1] = di1;
+    VCPLXMUL(dr2, di2, LD_PS1(wr2), LD_PS1(wi2));
+    d[2 * ds]     = dr2;
+    d[2 * ds + 1] = di2;
+    VCPLXMUL(dr3, di3, LD_PS1(wr3), LD_PS1(wi3));
+    d[3 * ds]     = dr3;
+    d[3 * ds + 1] = di3;
+    VCPLXMUL(dr4, di4, LD_PS1(wr4), LD_PS1(wi4));
+    d[4 * ds]     = dr4;
+    d[4 * ds + 1] = di4;
+  }
 
+  static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                  const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
+                                  const Scalar* wa4, const Scalar fsign)
+  {
     const int l1ido = l1 * ido;
     assert(ido >= 2);
     for (int k = 0; k < l1ido; k += ido, cc += 5 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
-        /* the element: leg j of the input at x + j*ido, of the output at y + j*l1ido */
-        const Vec* x = cc + i;
-        Vec*       y = ch + i;
-        PASSF5_BFLY(x[0], x[1], x[ido], x[ido + 1], x[2 * ido], x[2 * ido + 1], x[3 * ido],
-                    x[3 * ido + 1], x[4 * ido], x[4 * ido + 1], wa1, wa2, wa3, wa4, i, y[0], y[1],
-                    y[l1ido], y[l1ido + 1], y[2 * l1ido], y[2 * l1ido + 1], y[3 * l1ido],
-                    y[3 * l1ido + 1], y[4 * l1ido], y[4 * l1ido + 1]);
+        bfly(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, wa4 + i, fsign, ch + i, l1ido);
       }
     }
   }

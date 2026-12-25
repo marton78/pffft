@@ -1,11 +1,16 @@
-/* The macros that several kernels share: butterflies, additions with the sign of the transform
-   (VADD_FSIGN), and operations on two four-lane vectors in one register (Y...).
+/* The macros that several kernels share: additions with the sign of the transform (VADD_FSIGN),
+   and operations on two four-lane vectors in one register (Y...).
 
-   Contract: The macros work on the caller's variables by name. The comment above PASSF3_BFLY
-   has the rules for them and for the macros of the files after this one.
+   Contract: These rules hold for the macros here and in the files after this one. A macro uses
+   variables of its caller by name, such as fsign, and its comment names them. A macro can
+   evaluate an operand more than once and does not put operands in parentheses, so the operands
+   must be variables or array elements. A macro of several statements needs braces around it, and
+   one that declares variables can stand only once in a block. A butterfly that two loops share is
+   an always-inline function (Cplx3::bfly) where the compilers make code of it that is as good as
+   that of a macro.
 
-   Needs: nothing from the files before it. The last file that uses VADD_FSIGN, VSUB_FSIGN,
-   YPASSF4_RI or a ..._BFLY macro undefines it. The other macros stay defined.
+   Needs: nothing from the files before it. The last file that uses VADD_FSIGN, VSUB_FSIGN or
+   YPASSF4_RI undefines it. The other macros stay defined.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -147,104 +152,3 @@
     y2                = YSUB(t2_, t3_);                                                             \
     y3                = YSUB_FSIGN(t1_, t4_);                                                       \
   } while (0)
-
-/*
-  Butterfly macros. Where two loops compute the same butterfly (a pass
-  kernel and the fused split top pass, or the row kernel and the plain
-  loop of a real pass), they share it through a macro (the ones named
-  ..._BFLY, and the radix-4 edge ones). Each expands to exactly the
-  statements its callers had before, so every compiler gets the same
-  program. An always-inline function with the same body (taking element
-  addresses, or pointer and stride as Cplx4::bfly does) changed the
-  callers' code on almost every compiler: longer inner loops and new
-  spills. With MSVC for x64 and AVX2, for example, the inner loops of
-  complex radix 3 got 6 to 9 stack accesses per step where they had none.
-
-  The rules for these macros: they work on the caller's locals by name
-  (the temporaries, the constants taur, taui, fsign ...), as VADD_FSIGN
-  does. They evaluate their operands more than once and do not put them
-  in parentheses, so pass array elements and variables, nothing with side
-  effects or operators of low precedence. Each is a sequence of
-  statements: use it as a whole statement inside braces, and one that
-  declares variables at most once per block.
-*/
-
-/* the radix-3 butterfly of Cplx3::body and SplitTop::bfly3 for one
-   element: input j is (cjr, cji), the twiddles w1[k], w1[k+1] and w2[k],
-   w2[k+1] (re, im), output j goes to (djr, dji) */
-#define PASSF3_BFLY(c0r, c0i, c1r, c1i, c2r, c2i, w1, w2, k, d0r, d0i, d1r, d1i, d2r, d2i) \
-  tr2 = VADD(c1r, c2r);                                                                    \
-  cr2 = SVMADD(taur, tr2, c0r);                                                            \
-  d0r = VADD(c0r, tr2);                                                                    \
-  ti2 = VADD(c1i, c2i);                                                                    \
-  ci2 = SVMADD(taur, ti2, c0i);                                                            \
-  d0i = VADD(c0i, ti2);                                                                    \
-  cr3 = SVMUL(taui, VSUB(c1r, c2r));                                                       \
-  ci3 = SVMUL(taui, VSUB(c1i, c2i));                                                       \
-  dr2 = VSUB(cr2, ci3);                                                                    \
-  dr3 = VADD(cr2, ci3);                                                                    \
-  di2 = VADD(ci2, cr3);                                                                    \
-  di3 = VSUB(ci2, cr3);                                                                    \
-  wr1 = w1[k];                                                                             \
-  wi1 = fsign * w1[k + 1];                                                                 \
-  wr2 = w2[k];                                                                             \
-  wi2 = fsign * w2[k + 1];                                                                 \
-  VCPLXMUL(dr2, di2, LD_PS1(wr1), LD_PS1(wi1));                                            \
-  d1r = dr2;                                                                               \
-  d1i = di2;                                                                               \
-  VCPLXMUL(dr3, di3, LD_PS1(wr2), LD_PS1(wi2));                                            \
-  d2r = dr3;                                                                               \
-  d2i = di3
-
-/* the radix-5 butterfly of Cplx5::body and SplitTop::bfly5 for one
-   element: input j (j = 1..5) is (xjr, xji), the twiddles w1[k], w1[k+1]
-   .. w4[k], w4[k+1] (re, im), output j goes to (yjr, yji); tr11, ti11,
-   tr12, ti12 are the caller's constants */
-#define PASSF5_BFLY(x1r, x1i, x2r, x2i, x3r, x3i, x4r, x4i, x5r, x5i, w1, w2, w3, w4, k, y1r, y1i, \
-                    y2r, y2i, y3r, y3i, y4r, y4i, y5r, y5i)                                        \
-  ti5 = VSUB(x2i, x5i);                                                                            \
-  ti2 = VADD(x2i, x5i);                                                                            \
-  ti4 = VSUB(x3i, x4i);                                                                            \
-  ti3 = VADD(x3i, x4i);                                                                            \
-  tr5 = VSUB(x2r, x5r);                                                                            \
-  tr2 = VADD(x2r, x5r);                                                                            \
-  tr4 = VSUB(x3r, x4r);                                                                            \
-  tr3 = VADD(x3r, x4r);                                                                            \
-  y1r = VADD(x1r, VADD(tr2, tr3));                                                                 \
-  y1i = VADD(x1i, VADD(ti2, ti3));                                                                 \
-  cr2 = VADD(x1r, SVMADD(tr11, tr2, SVMUL(tr12, tr3)));                                            \
-  ci2 = VADD(x1i, SVMADD(tr11, ti2, SVMUL(tr12, ti3)));                                            \
-  cr3 = VADD(x1r, SVMADD(tr12, tr2, SVMUL(tr11, tr3)));                                            \
-  ci3 = VADD(x1i, SVMADD(tr12, ti2, SVMUL(tr11, ti3)));                                            \
-  cr5 = SVMADD(ti11, tr5, SVMUL(ti12, tr4));                                                       \
-  ci5 = SVMADD(ti11, ti5, SVMUL(ti12, ti4));                                                       \
-  cr4 = SVMSUB(ti11, tr4, SVMUL(ti12, tr5));                                                       \
-  ci4 = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));                                                       \
-  dr3 = VSUB(cr3, ci4);                                                                            \
-  dr4 = VADD(cr3, ci4);                                                                            \
-  di3 = VADD(ci3, cr4);                                                                            \
-  di4 = VSUB(ci3, cr4);                                                                            \
-  dr5 = VADD(cr2, ci5);                                                                            \
-  dr2 = VSUB(cr2, ci5);                                                                            \
-  di5 = VSUB(ci2, cr5);                                                                            \
-  di2 = VADD(ci2, cr5);                                                                            \
-  wr1 = w1[k];                                                                                     \
-  wi1 = fsign * w1[k + 1];                                                                         \
-  wr2 = w2[k];                                                                                     \
-  wi2 = fsign * w2[k + 1];                                                                         \
-  wr3 = w3[k];                                                                                     \
-  wi3 = fsign * w3[k + 1];                                                                         \
-  wr4 = w4[k];                                                                                     \
-  wi4 = fsign * w4[k + 1];                                                                         \
-  VCPLXMUL(dr2, di2, LD_PS1(wr1), LD_PS1(wi1));                                                    \
-  y2r = dr2;                                                                                       \
-  y2i = di2;                                                                                       \
-  VCPLXMUL(dr3, di3, LD_PS1(wr2), LD_PS1(wi2));                                                    \
-  y3r = dr3;                                                                                       \
-  y3i = di3;                                                                                       \
-  VCPLXMUL(dr4, di4, LD_PS1(wr3), LD_PS1(wi3));                                                    \
-  y4r = dr4;                                                                                       \
-  y4i = di4;                                                                                       \
-  VCPLXMUL(dr5, di5, LD_PS1(wr4), LD_PS1(wi4));                                                    \
-  y5r = dr5;                                                                                       \
-  y5i = di5
