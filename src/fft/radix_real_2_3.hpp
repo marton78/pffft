@@ -213,13 +213,11 @@ template <class L> struct Real3
           prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
           prefetch<L, -1>(ch1 + ic - 1);
         }
-        const Reg wr1 = LD_PS1(wa1[i - 2]), wi1 = LD_PS1(wa1[i - 1]);
-        Reg       dr1 = x1[0], di1 = x1[1];
-        VCPLXMULCONJ(dr1, di1, wr1, wi1);
+        Reg dr1 = x1[0], di1 = x1[1];
+        VCPLXMULCONJ(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
 
-        const Reg wr2 = LD_PS1(wa2[i - 2]), wi2 = LD_PS1(wa2[i - 1]);
-        Reg       dr2 = x2[0], di2 = x2[1];
-        VCPLXMULCONJ(dr2, di2, wr2, wi2);
+        Reg dr2 = x2[0], di2 = x2[1];
+        VCPLXMULCONJ(dr2, di2, LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]));
 
         const Reg cr1 = VADD(dr1, dr2);
         const Reg ci1 = VADD(di1, di2);

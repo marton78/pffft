@@ -184,16 +184,11 @@ template <class L> struct Real4
                                    Vec* RESTRICT y3)
   {
     Reg cr1 = x[s], ci1 = x[s + 1];
-    Reg wr = LD_PS1(w1[0]), wi = LD_PS1(w1[1]);
-    VCPLXMULCONJ(cr1, ci1, wr, wi);
+    VCPLXMULCONJ(cr1, ci1, LD_PS1(w1[0]), LD_PS1(w1[1]));
     Reg cr2 = x[2 * s], ci2 = x[2 * s + 1];
-    wr = LD_PS1(w2[0]);
-    wi = LD_PS1(w2[1]);
-    VCPLXMULCONJ(cr2, ci2, wr, wi);
+    VCPLXMULCONJ(cr2, ci2, LD_PS1(w2[0]), LD_PS1(w2[1]));
     Reg cr3 = x[3 * s], ci3 = x[3 * s + 1];
-    wr = LD_PS1(w3[0]);
-    wi = LD_PS1(w3[1]);
-    VCPLXMULCONJ(cr3, ci3, wr, wi);
+    VCPLXMULCONJ(cr3, ci3, LD_PS1(w3[0]), LD_PS1(w3[1]));
     const Reg tr1 = VADD(cr1, cr3);
     const Reg tr4 = VSUB(cr3, cr1);
     const Reg tr2 = VADD(x[0], cr2);
