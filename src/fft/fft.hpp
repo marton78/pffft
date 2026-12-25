@@ -425,16 +425,30 @@ struct Fft
                                             Vec* buff1, int ib, pffft_direction_t direction,
                                             int ordered);
 
+  /* what a convolution writes */
+  enum class Product {
+    plain,      /* ab = a * b */
+    scaled,     /* ab = a * b * scaling */
+    accumulated /* ab = ab + a * b * scaling */
+  };
   /* The products of two transforms. zconvolve_accumulate and zconvolve_scale take the factor by
      reference: the NEON backend reads the factor through a pointer, and GCC's stack protector
      guards a function that takes the address of a local variable. A parameter by value would become
      such a variable when the function is inlined. */
+  template <Product P>
+  static ALWAYS_INLINE(Scalar) multiply_real(Scalar a, Scalar b, const Scalar& ab, Scalar scaling);
+  template <Product P>
+  static ALWAYS_INLINE(void) multiply_pair(const Vec* a, const Vec* b, Vec* ab, Reg scaling);
+  template <Product P>
+  static ALWAYS_INLINE(void) multiply_spectra(const Setup* s, const Scalar* a, const Scalar* b,
+                                              Scalar* ab, const Scalar& scaling);
   static ALWAYS_INLINE(void) zconvolve_accumulate(const Setup* s, const Scalar* a, const Scalar* b,
                                                   Scalar* ab, const Scalar& scaling);
   static ALWAYS_INLINE(void) zconvolve_scale(const Setup* s, const Scalar* a, const Scalar* b,
                                              Scalar* ab, const Scalar& scaling);
   static ALWAYS_INLINE(void) zconvolve(const Setup* s, const Scalar* a, const Scalar* b,
                                        Scalar* ab);
+  static ALWAYS_INLINE(int)  nyquist_index(const Setup* s);
   static ALWAYS_INLINE(int)  zconvert_zp(const Setup* s, const Scalar* in, Scalar* out,
                                          Scalar scaling);
   static ALWAYS_INLINE(int)  zconvolve_zp(const Setup* s, const Scalar* x, const Scalar* hzp,
