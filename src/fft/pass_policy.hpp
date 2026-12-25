@@ -194,7 +194,7 @@ struct PassThresholds
   size_t pf_min, ln_min;
   /* 1: the split transform moves its data in one sweep over all levels
      (split_level_sweeps_min_*; Fft::find_route). 0: it has a sweep per level. */
-  int compose;
+  bool compose;
 };
 /* written out, not derived from the other: the setup stays a type of
    standard layout */
@@ -204,6 +204,6 @@ struct PassThresholds<true>
   size_t pf_min, ln_min;
   size_t rows_min, rows_max;
   size_t ri_min, ri4_max, ri6_max, ri8_max;
-  int    compose;
+  bool   compose;
 };
 } /* namespace */
