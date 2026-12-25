@@ -42,8 +42,9 @@ extern "C" const char* PF_VNAME(simd_arch)(void) { return VARCH; }
 /* ---- the setups ---- */
 
 /* The two types behind a pointer of the public type. The functions below convert it with a cast.
-   With a function for the cast, GCC 14 vectorizes only half of the loops of the convolutions of
-   double on 64-bit Arm. */
+   GCC 14 is sensitive to the form: it vectorizes only half of the convolution loops for double in
+   some builds without SIMD and on 64-bit Arm if a function does the cast, if the cast is in the
+   call of zconvolve, or if the convolutions test eight_lanes() alone. */
 using SimdSetup  = SimdFft::Setup;
 using EightSetup = EightFft::Setup;
 
@@ -71,7 +72,8 @@ static pffft_tuning_t complete_tuning(const pffft_tuning_t* tuning)
 {
   pffft_tuning_t t    = cpu_tuning();
   size_t         size = tuning->size < sizeof t ? tuning->size : sizeof t;
-  /* Copy only whole fields. Each field is a size_t, but for two ints that fill one or two. */
+  /* Copy only whole fields. Each field is a size_t, except two ints: together they
+     fill one size_t or two. */
   memcpy(&t, tuning, size - size % sizeof(size_t));
   return t;
 }
@@ -86,10 +88,13 @@ extern "C" void PF_VNAME(default_tuning)(pffft_tuning_t* tuning, size_t size)
   tuning->size = size;
 }
 
-/* a setup with eight lanes or with those of SimdFft, for the thresholds t */
-static ALWAYS_INLINE(SETUP_STRUCT*) new_setup(int N, pffft_transform_t transform,
-                                              const pffft_tuning_t& t)
+/* A setup with eight lanes or with those of SimdFft, for the thresholds t. A null pointer if the
+   length is not valid or if there is no memory. */
+static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& t)
 {
+  /* int indices would overflow for a longer transform */
+  assert(N <= SimdFft::max_length);
+  if (N > SimdFft::max_length || !is_valid_size(N, transform)) return nullptr;
   if constexpr (SimdBackend::has_eight) {
     /* Eight lanes take the complex transforms
        - whose length is a multiple of 64 (8*8);
@@ -116,15 +121,15 @@ extern "C" SETUP_STRUCT* PF_VNAME(priv_new_setup_tuned)(int N, pffft_transform_t
                                                         const pffft_tuning_t* tuning)
 {
   if (!tuning) return new_setup(N, transform, cpu_tuning());
-  if (!tuning->size) return 0;
+  if (!tuning->size) return nullptr;
   return new_setup(N, transform, complete_tuning(tuning));
 }
 
 extern "C" void PF_VNAME(destroy_setup)(SETUP_STRUCT* s)
 {
   if (!s) return;
-  if (eight_lanes(s)) return EightFft::destroy_setup((EightSetup*) s);
-  SimdFft::destroy_setup((SimdSetup*) s);
+  if (eight_lanes(s)) delete (EightSetup*) s;
+  else delete (SimdSetup*) s;
 }
 
 /* ---- the transforms and the convolutions ---- */
@@ -219,10 +224,8 @@ extern "C" void PF_VNAME(zreorder)(const SETUP_STRUCT* s, const Scalar* in, Scal
   SimdFft::zreorder((const SimdSetup*) s, in, out, direction);
 }
 
-/* The three convolutions below also test has_eight. eight_lanes() alone gives the
-   same result, but then GCC 14 vectorizes only half of their loops in the
-   four-lane scalar code for double. On 64-bit Arm without SIMD, the code of
-   zconvolve_accumulate would have 472 bytes instead of 280. */
+/* The three convolutions below also test has_eight. eight_lanes() alone gives the same result, but
+   see the comment at SimdSetup. */
 extern "C" void PF_VNAME(zconvolve_accumulate)(const SETUP_STRUCT* s, const Scalar* a,
                                                const Scalar* b, Scalar* ab, Scalar scaling)
 {
@@ -243,10 +246,7 @@ extern "C" void PF_VNAME(zconvolve)(const SETUP_STRUCT* s, const Scalar* a, cons
                                     Scalar* ab)
 {
   if (SimdBackend::has_eight && eight_lanes(s)) return EightApi::zconvolve(s, a, b, ab);
-  /* Keep the converted pointer in a variable of its own. If the call below
-     converts the pointer, GCC 14 vectorizes only half of the loop in the
-     four-lane scalar code for double. The loop then has 90 instructions
-     instead of 49 on PowerPC, and 47 instead of 33 on 64-bit Arm. */
+  /* a variable of its own, see the comment at SimdSetup */
   const SimdSetup* setup = (const SimdSetup*) s;
   SimdFft::zconvolve(setup, a, b, ab);
 }

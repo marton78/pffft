@@ -1,56 +1,40 @@
 /* The factors of the length of a transform, and the twiddles.
 
-   Contract: The functions run when a setup is made. factorize_real and factorize_complex
-   return false if the length has a prime factor above 5.
+   Contract: The functions run when a setup is made. The length has no prime factor above 5
+   (is_valid_size).
 
-   Needs: Fft, IFAC_MAX_SIZE (fft.hpp), M_PI (sizes.hpp).
+   Needs: Fft, Factors (fft.hpp), M_PI (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 /*
   The factors of a transform and the twiddles of its passes. n is the length
   in vectors: complex ones for a complex transform, real ones for a real
-  transform.
+  transform. It is the length of the list of factors.
 
-  A list of factors, ifac, has IFAC_MAX_SIZE elements: ifac[0] is n, ifac[1]
-  the number of factors, and the factors start at ifac[2]. Each factor is the
-  radix of a pass. The complex transforms and the backward real one run the
-  passes in the order of the list, the forward real transform in the reverse
-  order. The pass of factor ip has
+  The complex transforms and the backward real one run the passes in the
+  order of the list, the forward real transform in the reverse order. The pass
+  of factor ip has
     l1   the product of the factors before ip,
     ido  n / (l1*ip), the product of the factors after ip,
   in all transforms.
 */
 
-/* Divides n by the numbers in ntryh (0 ends them), by each one as often as
-   possible, and writes the list ifac. The factors are in the order of ntryh,
-   but a 2 goes to the start of the list. Returns false if n has other factors
-   too: the list then holds only those found. */
-static bool decompose(int n, int* ifac, const int* ntryh)
+/* The factors of n, which are among the four of radices: each as often as possible, in the order of
+   radices, but a 2 goes to the start of the list. */
+static Factors decompose(int n, const int (&radices)[4])
 {
-  int nl = n, nf = 0, i, j = 0;
-  for (j = 0; ntryh[j]; ++j) {
-    int ntry = ntryh[j];
-    while (nl != 1) {
-      int nq = nl / ntry;
-      int nr = nl - ntry * nq;
-      if (nr == 0) {
-        assert(2 + nf < IFAC_MAX_SIZE);
-        ifac[2 + nf++] = ntry;
-        nl             = nq;
-        if (ntry == 2 && nf != 1) {
-          for (i = 2; i <= nf; ++i) {
-            int ib       = nf - i + 2;
-            ifac[ib + 1] = ifac[ib];
-          }
-          ifac[2] = 2;
-        }
-      } else break;
+  Factors factors;
+  factors.ifac[0] = n;
+  factors.ifac[1] = 0;
+  for (int radix : radices) {
+    for (; n % radix == 0; n /= radix) {
+      if (radix == 2) factors.push_front(2);
+      else factors.push_back(radix);
     }
   }
-  ifac[0] = n;
-  ifac[1] = nf;
-  return nl == 1;
+  assert(n == 1);
+  return factors;
 }
 
 /*
@@ -68,42 +52,25 @@ static bool decompose(int n, int* ifac, const int* ntryh)
   0 <= m, 0 < n, and 4*m must not overflow (n <= max_length).
 */
 template <class L>
-void Fft<L>::cos_sin_2pi_ps(int m, int n, Scalar* c, Scalar* s)
+typename Fft<L>::CosSin Fft<L>::cos_sin_2pi_ps(int m, int n)
 {
-  int    q, r, swap = 0;
-  double x, cx, sx, t;
-  m %= n;
-  q  = (4 * m) / n; /* the angle is (q + r/n)*pi/2, 0 <= r < n */
-  r  = 4 * m - q * n;
-  if (2 * r > n) { /* pi/2*r/n = pi/2 - pi/2*(n - r)/n */
-    r    = n - r;
-    swap = 1;
-  }
-  x  = (0.5 * M_PI * r) / n; /* 0 <= x <= pi/4 */
-  cx = cos(x);
-  sx = sin(x);
-  if (swap) {
-    t  = cx;
-    cx = sx;
-    sx = t;
-  }
+  m           %= n;
+  const int q  = (4 * m) / n; /* the angle is (q + r/n)*pi/2, 0 <= r < n */
+  const int r  = 4 * m - q * n;
+  /* above pi/4: pi/2*r/n = pi/2 - pi/2*(n - r)/n */
+  const bool   swap = 2 * r > n;
+  const double x    = (0.5 * M_PI * (swap ? n - r : r)) / n; /* 0 <= x <= pi/4 */
+  const double cx = cos(x), sx = sin(x);
+  const Scalar c = (Scalar) (swap ? sx : cx), s = (Scalar) (swap ? cx : sx);
   switch (q) {
   case 0:
-    *c = (Scalar) cx;
-    *s = (Scalar) sx;
-    break;
+    return {c, s};
   case 1:
-    *c = (Scalar) -sx;
-    *s = (Scalar) cx;
-    break;
+    return {-s, c};
   case 2:
-    *c = (Scalar) -cx;
-    *s = (Scalar) -sx;
-    break;
+    return {-c, -s};
   default:
-    *c = (Scalar) sx;
-    *s = (Scalar) -cx;
-    break;
+    return {s, -c};
   }
 }
 
@@ -121,10 +88,9 @@ void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar* e)
     int i = k / lanes;
     int j = k % lanes;
     for (int m = 0; m < lanes - 1; ++m) {
-      Scalar *c  = &e[(2 * (i * (lanes - 1) + m) + 0) * lanes + j],
-             *sn = &e[(2 * (i * (lanes - 1) + m) + 1) * lanes + j];
-      cos_sin_2pi_ps((m + 1) * k, N, c, sn);
-      *sn = -*sn;
+      const CosSin w                                 = cos_sin_2pi_ps((m + 1) * k, N);
+      e[(2 * (i * (lanes - 1) + m) + 0) * lanes + j] = w.cos;
+      e[(2 * (i * (lanes - 1) + m) + 1) * lanes + j] = -w.sin;
     }
   }
 }
@@ -132,16 +98,11 @@ void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar* e)
 /* The factors of a real transform of n vectors, 8, 6, 5, 4, 3 or 2 each. An 8
    or a 6 is always the last factor, and there is at most one of them.
    radix6_max is the largest transform, in bytes per array of n vectors, that
-   takes a radix-6 instead of a radix-8 pass where it can (pffft_tuning_t).
-   Returns false if n has a prime factor other than 2, 3 and 5. */
+   takes a radix-6 instead of a radix-8 pass where it can (pffft_tuning_t). */
 template <class L>
-bool Fft<L>::factorize_real(int n, int* ifac, size_t radix6_max)
+Factors Fft<L>::factorize_real(int n, size_t radix6_max)
 {
-  static const int ntryh[] = {4, 2, 3, 5, 0};
-  int              k1;
-
-  if (!decompose(n, ifac, ntryh)) return false;
-  int nf = ifac[1];
+  Factors factors = decompose(n, {4, 2, 3, 5});
 
   /* decompose() puts the lone factor 2, if there is one, first, then the
      4s, then the 3s and 5s: [2, 4, ..., 3, ..., 5, ...]. Merge the 2 and a
@@ -158,38 +119,31 @@ bool Fft<L>::factorize_real(int n, int* ifac, size_t radix6_max)
      faster than the radix-8 merge (transform length N = 384, i.e.
      n = 96: f32 8-10% on two Xeons, 1% on an Apple M2; f64 3-9%), out of
      cache slower (N = 24576, f32 and f64: 1-5%). */
-  if (nf >= 2 && ifac[2] == 2 && ifac[3] == 4) {
-    int i3 = 0;
-    if ((size_t) n * sizeof(Vec) <= radix6_max)
-      for (k1 = 4; k1 <= nf + 1; ++k1)
-        if (ifac[k1] == 3) {
-          i3 = k1;
-          break;
-        }
-    if (i3) {
-      for (k1 = 2; k1 < i3 - 1; ++k1) ifac[k1] = ifac[k1 + 1];
-      for (k1 = i3 - 1; k1 < nf; ++k1) ifac[k1] = ifac[k1 + 2];
-      ifac[nf] = 6;
-    } else {
-      for (k1 = 2; k1 < nf; ++k1) ifac[k1] = ifac[k1 + 2];
-      ifac[nf] = 8;
-    }
-    ifac[1] = --nf;
+  if (factors.count() >= 2 && factors.radix(0) == 2 && factors.radix(1) == 4) {
+    int k3 = 2; /* the first 3, if there is one */
+    while (k3 < factors.count() && factors.radix(k3) != 3) ++k3;
+    const bool radix6 = k3 < factors.count() && (size_t) n * sizeof(Vec) <= radix6_max;
+    factors.erase(radix6 ? k3 : 1);
+    factors.erase(0);
+    factors.push_back(radix6 ? 6 : 8);
   }
-  return true;
+  return factors;
+}
+
+/* the position of the last factor 3, or -1 */
+static int last_radix3(const Factors& factors)
+{
+  int k = factors.count() - 1;
+  while (k >= 0 && factors.radix(k) != 3) --k;
+  return k;
 }
 
 /* The factors of a complex transform of n vectors, 8, 6, 5, 4, 3 or 2 each. An
-   8 or a 6 is always the last factor, and there is at most one of them.
-   Returns false if n has a prime factor other than 2, 3 and 5. */
+   8 or a 6 is always the last factor, and there is at most one of them. */
 template <class L>
-bool Fft<L>::factorize_complex(int n, int* ifac)
+Factors Fft<L>::factorize_complex(int n)
 {
-  static const int ntryh[] = {5, 3, 4, 2, 0};
-  int              k1;
-
-  if (!decompose(n, ifac, ntryh)) return false;
-  int nf = ifac[1];
+  Factors factors = decompose(n, {5, 3, 4, 2});
 
   /* decompose() puts the lone factor 2, if there is one, first and the 4s
      last: [2, ..., 4]. Merge the 2 into the last 4 as one radix-8 pass:
@@ -225,40 +179,27 @@ bool Fft<L>::factorize_complex(int n, int* ifac)
        end. The radix-3 pass with twiddles that goes away made those lengths
        up to 6% less accurate than four lanes (f64 complex 1920). Four lanes
        keep their factors, and their bits. */
-    if (nf >= 2 && ifac[2] != 2 && ifac[nf + 1] == 4) {
-      int k3 = 0;
-      for (k1 = 2; k1 <= nf + 1; ++k1)
-        if (ifac[k1] == 3) k3 = k1;
-      if (k3) {
-        assert(nf + 3 <= IFAC_MAX_SIZE);
-        for (k1 = nf + 1; k1 >= 2; --k1) ifac[k1 + 1] = ifac[k1];
-        ifac[2]      = 2;
-        ifac[nf + 2] = 2;
-        ifac[1]      = ++nf;
-      }
+    if (factors.count() >= 2 && factors.radix(0) != 2 && factors.radix(factors.count() - 1) == 4 &&
+        last_radix3(factors) >= 0)
+    {
+      factors.erase(factors.count() - 1);
+      factors.push_back(2);
+      factors.push_front(2);
     }
   }
-  if (nf >= 2 && ifac[2] == 2) {
-    int k3 = 0;
-    for (k1 = 3; k1 <= nf + 1; ++k1)
-      if (ifac[k1] == 3) k3 = k1;
-    if (k3) {
-      int m = 2;
-      for (k1 = 3; k1 <= nf + 1; ++k1)
-        if (k1 != k3) ifac[m++] = ifac[k1];
-      ifac[m] = 6; /* m == nf */
-      ifac[1] = --nf;
-    } else if (ifac[nf + 1] == 4) {
-      for (k1 = 2; k1 <= nf; ++k1) ifac[k1] = ifac[k1 + 1];
-      ifac[nf] = 8;
-      ifac[1]  = --nf;
+  if (factors.count() >= 2 && factors.radix(0) == 2) {
+    const int k3 = last_radix3(factors), last = factors.count() - 1;
+    if (k3 >= 0 || factors.radix(last) == 4) {
+      factors.erase(k3 >= 0 ? k3 : last);
+      factors.erase(0);
+      factors.push_back(k3 >= 0 ? 6 : 8);
     }
   }
-  return true;
+  return factors;
 }
 
-/* The twiddles of the passes of a real transform of n vectors with the
-   factors ifac, as rfftf1_ps, rfftb1_ps and pass_plan take them: pass after
+/* The twiddles of the passes of a real transform of n vectors with these
+   factors, as rfftf1_ps, rfftb1_ps and pass_plan take them: pass after
    pass in the order of the factors, and for each pass the legs j = 1..ip-1, of
    ido scalars each. A leg holds the pairs
      cos, sin of 2*pi*i*j*l1/n    for i = 1 .. (ido-1)/2.
@@ -266,35 +207,44 @@ bool Fft<L>::factorize_complex(int n, int* ifac)
    last pass has ido == 1 and so no twiddles. wa has room for n-1 scalars, the
    sum of (ip-1)*ido over the passes. */
 template <class L>
-void Fft<L>::pass_twiddles_real(int n, const int* ifac, Scalar* wa)
+void Fft<L>::pass_twiddles_real(const Factors& factors, Scalar* wa)
 {
-  int l1 = 1;
-  for (int k = 0; k < ifac[1]; ++k) {
-    int ip = ifac[2 + k], ido = n / (l1 * ip);
+  const int n  = factors.length();
+  int       l1 = 1;
+  for (int k = 0; k < factors.count(); ++k) {
+    const int ip = factors.radix(k), ido = n / (l1 * ip);
     for (int j = 1; j < ip; ++j) {
-      for (int i = 1; 2 * i < ido; ++i)
-        cos_sin_2pi_ps(i * j * l1, n, &wa[2 * i - 2], &wa[2 * i - 1]);
+      for (int i = 1; 2 * i < ido; ++i) {
+        const CosSin w = cos_sin_2pi_ps(i * j * l1, n);
+        wa[2 * i - 2]  = w.cos;
+        wa[2 * i - 1]  = w.sin;
+      }
       wa += ido;
     }
     l1 *= ip;
   }
 }
 
-/* The twiddles of the passes of a complex transform of n vectors with the
-   factors ifac, as cfftf1_ps and pass_plan take them: pass after pass in the
+/* The twiddles of the passes of a complex transform of n vectors with these
+   factors, as cfftf1_ps and pass_plan take them: pass after pass in the
    order of the factors, and for each pass the legs j = 1..ip-1, of ido pairs
    each. A leg holds the pairs
      cos, sin of 2*pi*i*j*l1/n    for i = 0 .. ido-1.
    wa has room for 2*(n-1) scalars, twice the sum of (ip-1)*ido over the
    passes. */
 template <class L>
-void Fft<L>::pass_twiddles_complex(int n, const int* ifac, Scalar* wa)
+void Fft<L>::pass_twiddles_complex(const Factors& factors, Scalar* wa)
 {
-  int l1 = 1;
-  for (int k = 0; k < ifac[1]; ++k) {
-    int ip = ifac[2 + k], ido = n / (l1 * ip);
+  const int n  = factors.length();
+  int       l1 = 1;
+  for (int k = 0; k < factors.count(); ++k) {
+    const int ip = factors.radix(k), ido = n / (l1 * ip);
     for (int j = 1; j < ip; ++j) {
-      for (int i = 0; i < ido; ++i) cos_sin_2pi_ps(i * j * l1, n, &wa[2 * i], &wa[2 * i + 1]);
+      for (int i = 0; i < ido; ++i) {
+        const CosSin w = cos_sin_2pi_ps(i * j * l1, n);
+        wa[2 * i]      = w.cos;
+        wa[2 * i + 1]  = w.sin;
+      }
       wa += 2 * ido;
     }
     l1 *= ip;

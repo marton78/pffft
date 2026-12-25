@@ -27,7 +27,7 @@ int SPLIT_DEPTH_FN(int n, int cplx, size_t split_max_real, size_t split_max_comp
   t.split_max_complex = split_max_complex;
   s = SPLIT_NEW(n, cplx ? PFFFT_COMPLEX : PFFFT_REAL, &t);
   if (!s) return -1;
-  depth = ((const SimdSetup *)s)->split;
+  depth = ((const SimdSetup *)s)->route.split;
   SPLIT_DESTROY(s);
   return depth;
 }

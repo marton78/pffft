@@ -11,30 +11,30 @@
 
 /*
   The pass plan of a setup that is not split: for each pass, its radix, l1,
-  ido and twiddles, stored by new_setup (pass_plan) in the order of the
-  factors, ifac[2] first. The drivers below read them instead of dividing
-  per pass, as rfftf1_ps, rfftb1_ps and cfftf1_ps do (l1 = l2/ip and
-  ido = n/l2, a division of some 10 to 26 cycles on the way to the
-  addresses of each pass). The real forward transform runs the factors last
-  to first, the backward one and the complex ones first to last; both real
+  ido and twiddles, in the order of the factors (pass_plan). The drivers below read them instead of
+  dividing per pass, as rfftf1_ps, rfftb1_ps and cfftf1_ps do (l1 = l2/ip and ido = n/l2, a division
+  of some 10 to 26 cycles on the way to the addresses of each pass). The real forward transform runs
+  the factors last to first, the backward one and the complex ones first to last; both real
   directions take the same twiddles per factor (the forward offsets count
   down from n-1, and the passes' twiddles add up to n-1).
 */
-/* the passes of the transform of length n (in vectors: n complex ones if
-   cplx, else n real ones) with factors ifac and twiddles wa */
+/* wa: the twiddles of the passes. vec_per_elem: the vectors of an element, 1 real, 2 complex. */
 template <class L>
-void Fft<L>::pass_plan(int n, const int* ifac, const Scalar* wa, int cplx, Pass* pass)
+typename Fft<L>::Plan Fft<L>::pass_plan([[maybe_unused]] const Factors& factors,
+                                        [[maybe_unused]] const Scalar*  wa,
+                                        [[maybe_unused]] int            vec_per_elem)
 {
-  int k, nf = ifac[1], l1 = 1, iw = 0;
-  for (k = 0; k < nf; ++k) {
-    int ip = ifac[k + 2], ido = n / (ip * l1);
-    pass[k].wa   = wa + iw;
-    pass[k].ip   = ip;
-    pass[k].l1   = l1;
-    pass[k].ido  = ido;
-    iw          += (ip - 1) * ido * (cplx ? 2 : 1);
-    l1          *= ip;
+  Plan plan;
+  if constexpr (lanes != 1) {
+    int l1 = 1;
+    for (int k = 0; k < factors.count(); ++k) {
+      const int ip = factors.radix(k), ido = factors.length() / (ip * l1);
+      plan.pass[k]  = {wa, ip, l1, ido};
+      wa           += (ip - 1) * ido * vec_per_elem;
+      l1           *= ip;
+    }
   }
+  return plan;
 }
 
 /* rfftf1_ps with the nf passes of pass */
@@ -136,7 +136,7 @@ typename Fft<L>::Vec* Fft<L>::cfftf1_plan_ps(int nf, const Pass* pass, const Vec
 }
 
 /* The forward complex transform of a setup that is not split, from the
-   interleaved input in: the first pass (radix p = ifac[2], l1 == 1) reads in
+   interleaved input in: the first pass (the first factor, l1 == 1) reads in
    as split_top_ps does, into x, so there is no sweep of its own that
    uninterleaves in first. The other passes then run as in cfftf1_plan_ps,
    from x, with y as the other array. Returns x or y, the one with the

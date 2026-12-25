@@ -99,13 +99,6 @@
 ^radb6_ps$=radb6<0>
 ^radb6_pf_ps$=radb6<1>
 
-# Left out on purpose: destroy_setup. Its code moved from the entry point of the
-# API into a static function with this plain name, which the entry point calls.
-# Both names exist now: a rename would also take the old one from the entry
-# points in pffft_dispatch.c, the variants' tables and the callers, which did not
-# change. So the gate says that the entry point's code differs and that the
-# static function is only in the newer revision.
-
 # makes a setup for a tuning: the copies of a build that dispatches at run time
 # now use the name that the copy of any other build has
 ^(pffftd?_\w+_)(?<!priv_)new_setup_tuned$=\1priv_new_setup_tuned

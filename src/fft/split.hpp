@@ -57,18 +57,20 @@
   for (k = 2; k <= nf; ++k) sub[k] = ifac[k + 1];
 }
 
-/* How deep a DFT of length n, of elements of vec_per_elem vectors, is split:
+/* How deep a DFT of these factors, of elements of vec_per_elem vectors, is split:
    into blocks while an array takes more than split_max bytes and the blocks
    have two passes or more. All blocks of a level have the same length and
-   factors, so the setup stores the number and the transforms count it down
-   (levels). */
+   factors (split_sub_ifac), so the setup stores the number and the
+   transforms count it down (levels). */
 template <class L>
-int Fft<L>::split_levels(int n, const int* ifac, size_t vec_per_elem, size_t split_max)
+int Fft<L>::split_levels(const Factors& factors, int vec_per_elem, size_t split_max)
 {
-  int sub[IFAC_MAX_SIZE];
-  if (ifac[1] <= 2 || (size_t) n * vec_per_elem * sizeof(Vec) <= split_max) return 0;
-  split_sub_ifac(ifac, sub);
-  return 1 + split_levels(sub[0], sub, vec_per_elem, split_max);
+  const size_t elem_bytes = vec_per_elem * sizeof(Vec);
+  int          levels     = 0;
+  for (int n = factors.length(); factors.count() - levels > 2 && n * elem_bytes > split_max;
+       ++levels)
+    n /= factors.radix(levels);
+  return levels;
 }
 
 /* x[p*m + j] = blk_j[m]: p blocks of M elements of e vectors (e = 1 or 2) */
@@ -205,7 +207,7 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
   J + P*m. The backward transform interleaves once, from them. The sweeps
   also do the leaves' first forward pass (their last backward one, ido ==
   1), of radix 8 or 4; where it has another radix the split is not
-  composed (setup_long_path).
+  composed (find_route).
 */
 
 /* the radix of the leaves' pass the sweeps do, 0 for none */
@@ -540,20 +542,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
   return b;
 }
 
-/* the number of passes of the blocks' FFTs after levels split levels, odd or
-   even */
-[[maybe_unused]] static int split_leaf_odd(const int* ifac, int levels)
-{
-  int sub[IFAC_MAX_SIZE];
-  if (!levels) return ifac[1] & 1;
-  split_sub_ifac(ifac, sub);
-  return split_leaf_odd(sub, levels - 1);
-}
-
 /* whether split_top_ps does the first pass of a split complex transform with
    p = ifac[2] of n = p*M (else the sweep and cfft_pass_ps do) */
 template <class L>
-int Fft<L>::split_top_fused(int p, int M)
+bool Fft<L>::split_top_fused(int p, int M)
 {
   return SplitTop<L>::has_radix(p) && M % 4 == 0;
 }

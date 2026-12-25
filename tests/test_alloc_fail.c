@@ -56,6 +56,13 @@ static int test(const char *name, void *(*new_setup)(void), void (*destroy)(void
 
 static void *new_real(void) { return pffft_new_setup(1024, PFFFT_REAL); }
 static void *new_complex(void) { return pffft_new_setup(1024, PFFFT_COMPLEX); }
+/* a caller's own tuning */
+static void *new_tuned(void) {
+  pffft_tuning_t t;
+  pffft_default_tuning(&t, sizeof t);
+  t.split_max_real = 1024;
+  return pffft_new_setup_tuned(4096, PFFFT_REAL, &t);
+}
 static void destroy_pffft(void *s) { pffft_destroy_setup((PFFFT_Setup *)s); }
 
 static void *new_conv(void) {
@@ -69,6 +76,7 @@ int main(void) {
   int errors = 0;
   errors += test("pffft_new_setup real", new_real, destroy_pffft);
   errors += test("pffft_new_setup complex", new_complex, destroy_pffft);
+  errors += test("pffft_new_setup_tuned", new_tuned, destroy_pffft);
   errors += test("pffastconv_new_setup", new_conv, destroy_conv);
   printf("%s\n", errors ? "FAILED" : "passed");
   return errors ? 1 : 0;
