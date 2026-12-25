@@ -10,6 +10,19 @@
    License: see pffft_priv_impl.hpp. */
 
 /*
+  Names in the radix kernels. A pass of radix p has p*l1 rows of ido vectors on each of its two
+  sides. One side has them as l1 blocks of p rows each, the other as p legs of l1 rows each. Row j
+  of block k and row k of leg j belong together. The forward real passes read legs and write
+  blocks, all other passes read blocks and write legs.
+
+  In the real passes, a pair is the elements i-1 and i of a row, and the mirrored pair is the
+  elements ic-1 and ic, with ic = ido - i. In the code, leg0 points to row k of leg 0 and block to
+  block k, so row k of leg j is at leg0 + j*l1ido and row j of the block at block + j*ido. cc0, cc1,
+  .. and ch0, ch1, .. point to such rows of the input and the output, x0, x1, .. and y0, y1, .. to
+  their pairs. The blocks in split_top.hpp and split.hpp are other ones, which those files define.
+*/
+
+/*
   a + fsign*b and a - fsign*b, for fsign == -1 or +1, as one VSUB or VADD.
   In the always-inline helpers below fsign is a constant, so the choice is
   made at compile time, with any compiler (MSVC, for one, does not fold a
@@ -32,12 +45,11 @@
   FMAs in the four-lane loops of radix 6 than in their [re | im] kernel, and
   the bits differ where that pass runs. Two ways to pair the vectors:
 
-  - Rows k and k+1 of a pass with twiddles: the same element of two rows,
-    which share the twiddles. They lie ido or 4*ido vectors apart, so each
-    register is loaded as two halves (YLOAD2; on x86 a load and a
-    vinsertf128 from memory) and stored as two (YSTORE2; a store and a
-    vextractf128 to memory): no shuffles between registers. A pass with
-    l1 == 1 has no second row.
+  - Two rows per register, in a pass with twiddles: the same element of a row
+    of block k and of block k+1, which share the twiddles. They lie ido or 4*ido vectors apart, so
+  each register is loaded as two halves (YLOAD2; on x86 a load and a vinsertf128 from memory) and
+  stored as two (YSTORE2; a store and a vextractf128 to memory): no shuffles between registers. A
+  pass with l1 == 1 has no second block.
   - [re | im], the two vectors of one complex element as they lie in
     memory, in the passes without twiddles (the last complex pass, ido == 1):
     256-bit loads and stores, and in radix 4 one shuffle per butterfly for
@@ -96,7 +108,7 @@
    Real4 whose flags F have PF_ROWS hold the rows two per register, the
    others are the four-lane loops. call(), callf() and callb() pick a row
    kernel where the passes pair rows (PF_ROWS without PF_LINES) and the pass
-   has two rows to pair. */
+   has two blocks to pair. */
 /* The real row kernels (radf4, radb4) are left out with gcc: its code for
    them lost on Intel and AMD alike, where clang's and MSVC's won up to 13%.
    At real N = 256, gcc's radf4 kernel alone was 2.5% slower at every

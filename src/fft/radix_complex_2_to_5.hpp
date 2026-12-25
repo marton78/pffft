@@ -35,23 +35,27 @@ template <class L> struct Cplx2
     const int l1ido = l1 * ido;
     if (ido <= 2) {
       for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 2 * ido) {
-        ch[0]         = VADD(cc[0], cc[ido + 0]);
-        ch[l1ido]     = VSUB(cc[0], cc[ido + 0]);
-        ch[1]         = VADD(cc[1], cc[ido + 1]);
-        ch[l1ido + 1] = VSUB(cc[1], cc[ido + 1]);
+        const Vec* cc1 = cc + ido;
+        Vec*       ch1 = ch + l1ido;
+        ch[0]          = VADD(cc[0], cc1[0]);
+        ch1[0]         = VSUB(cc[0], cc1[0]);
+        ch[1]          = VADD(cc[1], cc1[1]);
+        ch1[1]         = VSUB(cc[1], cc1[1]);
       }
     } else {
       for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 2 * ido) {
+        const Vec* cc1 = cc + ido;
+        Vec*       ch1 = ch + l1ido;
         for (int i = 0; i < ido - 1; i += 2) {
-          Reg       tr2 = VSUB(cc[i + 0], cc[i + ido + 0]);
-          Reg       ti2 = VSUB(cc[i + 1], cc[i + ido + 1]);
+          Reg       dr1 = VSUB(cc[i], cc1[i]);
+          Reg       di1 = VSUB(cc[i + 1], cc1[i + 1]);
           const Reg wr  = LD_PS1(wa1[i]);
           const Reg wi  = VMUL(LD_PS1(fsign), LD_PS1(wa1[i + 1]));
-          ch[i]         = VADD(cc[i + 0], cc[i + ido + 0]);
-          ch[i + 1]     = VADD(cc[i + 1], cc[i + ido + 1]);
-          VCPLXMUL(tr2, ti2, wr, wi);
-          ch[i + l1ido]     = tr2;
-          ch[i + l1ido + 1] = ti2;
+          ch[i]         = VADD(cc[i], cc1[i]);
+          ch[i + 1]     = VADD(cc[i + 1], cc1[i + 1]);
+          VCPLXMUL(dr1, di1, wr, wi);
+          ch1[i]     = dr1;
+          ch1[i + 1] = di1;
         }
       }
     }
@@ -206,31 +210,31 @@ template <class L> struct Cplx4
     const Reg ti3 = VADD(c[s + 1], c[3 * s + 1]);
 
     d[0]    = VADD(tr2, tr3);
-    Reg cr3 = VSUB(tr2, tr3);
+    Reg cr2 = VSUB(tr2, tr3);
     d[1]    = VADD(ti2, ti3);
-    Reg ci3 = VSUB(ti2, ti3);
+    Reg ci2 = VSUB(ti2, ti3);
 
-    Reg          cr2 = VADD_FSIGN(tr1, tr4);
-    Reg          cr4 = VSUB_FSIGN(tr1, tr4);
-    Reg          ci2 = VADD_FSIGN(ti1, ti4);
-    Reg          ci4 = VSUB_FSIGN(ti1, ti4);
+    Reg          cr1 = VADD_FSIGN(tr1, tr4);
+    Reg          cr3 = VSUB_FSIGN(tr1, tr4);
+    Reg          ci1 = VADD_FSIGN(ti1, ti4);
+    Reg          ci3 = VSUB_FSIGN(ti1, ti4);
     const Scalar wr1 = w1[0];
     const Scalar wi1 = fsign * w1[1];
-    VCPLXMUL(cr2, ci2, LD_PS1(wr1), LD_PS1(wi1));
+    VCPLXMUL(cr1, ci1, LD_PS1(wr1), LD_PS1(wi1));
     const Scalar wr2 = w2[0];
     const Scalar wi2 = fsign * w2[1];
-    d[ds]            = cr2;
-    d[ds + 1]        = ci2;
+    d[ds]            = cr1;
+    d[ds + 1]        = ci1;
 
-    VCPLXMUL(cr3, ci3, LD_PS1(wr2), LD_PS1(wi2));
+    VCPLXMUL(cr2, ci2, LD_PS1(wr2), LD_PS1(wi2));
     const Scalar wr3 = w3[0];
     const Scalar wi3 = fsign * w3[1];
-    d[2 * ds]        = cr3;
-    d[2 * ds + 1]    = ci3;
+    d[2 * ds]        = cr2;
+    d[2 * ds + 1]    = ci2;
 
-    VCPLXMUL(cr4, ci4, LD_PS1(wr3), LD_PS1(wi3));
-    d[3 * ds]     = cr4;
-    d[3 * ds + 1] = ci4;
+    VCPLXMUL(cr3, ci3, LD_PS1(wr3), LD_PS1(wi3));
+    d[3 * ds]     = cr3;
+    d[3 * ds + 1] = ci3;
   }
 
   /* the butterfly of Cplx4::body with ido == 2 (no twiddles) for the block c:
@@ -313,44 +317,45 @@ template <class L> struct Cplx4
     }
   }
 
-  /* Cplx4::body for ido > 2 and an even l1: rows k and k+1 in each register
-     (see L::wide). Input j of element i/2 of row k is cc[i + j*ido], of row
-     k+1 cc[i + (j+4)*ido]; output j goes to ch[i + j*l1ido], of row k+1 to
-     ch[i + j*l1ido + ido]. Three input and four output pointers, stepped
-     together, keep the sixteen streams in registers with gcc and MSVC. */
+  /* Cplx4::body for ido > 2 and an even l1: the same row of the blocks k and
+     k+1 in each register (see L::wide). Input j of element i/2 of block k is
+     cc[i + j*ido], of block k+1 cc[i + (j+4)*ido]; output j goes to
+     ch[i + j*l1ido], of block k+1 to ch[i + j*l1ido + ido]. The loop steps only three input and
+     four output pointers and addresses all sixteen streams from them, so that no address has to be
+     reloaded from the stack. */
   static ALWAYS_INLINE(void) rows2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                    const Scalar fsign, const int pf)
   {
     const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
-      /* block m = 0..7 (input j of row k, then of row k+1) at cc + m*ido */
-      const Vec* b0 = cc;
-      const Vec* b3 = cc + 3 * ido;
-      const Vec* b6 = cc + 6 * ido;
-      Vec*       o0 = ch;
-      Vec*       o1 = ch + l1ido;
-      Vec*       o2 = ch + 2 * l1ido;
-      Vec*       o3 = ch + 3 * l1ido;
+      /* the rows 0, 3 and 6 of the eight of the blocks k and k+1 */
+      const Vec* x0 = cc;
+      const Vec* x3 = cc + 3 * ido;
+      const Vec* x6 = cc + 6 * ido;
+      Vec*       y0 = ch;
+      Vec*       y1 = ch + l1ido;
+      Vec*       y2 = ch + 2 * l1ido;
+      Vec*       y3 = ch + 3 * l1ido;
       for (int i  = 0; i < ido - 1;
-           i += 2, b0 += 2, b3 += 2, b6 += 2, o0 += 2, o1 += 2, o2 += 2, o3 += 2)
+           i += 2, x0 += 2, x3 += 2, x6 += 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
-        PF_PREFETCH(pf, o0, 1);
-        PF_PREFETCH(pf, o0 + ido, 1);
-        PF_PREFETCH(pf, o1, 1);
-        PF_PREFETCH(pf, o1 + ido, 1);
-        PF_PREFETCH(pf, o2, 1);
-        PF_PREFETCH(pf, o2 + ido, 1);
-        PF_PREFETCH(pf, o3, 1);
-        PF_PREFETCH(pf, o3 + ido, 1);
-        const WideVec x0r = YLOAD2(b0, b0 + 4 * ido);
-        const WideVec x0i = YLOAD2(b0 + 1, b0 + 4 * ido + 1);
-        const WideVec x1r = YLOAD2(b0 + ido, b3 + 2 * ido);
-        const WideVec x1i = YLOAD2(b0 + ido + 1, b3 + 2 * ido + 1);
-        const WideVec x2r = YLOAD2(b0 + 2 * ido, b6);
-        const WideVec x2i = YLOAD2(b0 + 2 * ido + 1, b6 + 1);
-        const WideVec x3r = YLOAD2(b3, b3 + 4 * ido);
-        const WideVec x3i = YLOAD2(b3 + 1, b3 + 4 * ido + 1);
+        PF_PREFETCH(pf, y0, 1);
+        PF_PREFETCH(pf, y0 + ido, 1);
+        PF_PREFETCH(pf, y1, 1);
+        PF_PREFETCH(pf, y1 + ido, 1);
+        PF_PREFETCH(pf, y2, 1);
+        PF_PREFETCH(pf, y2 + ido, 1);
+        PF_PREFETCH(pf, y3, 1);
+        PF_PREFETCH(pf, y3 + ido, 1);
+        const WideVec x0r = YLOAD2(x0, x0 + 4 * ido);
+        const WideVec x0i = YLOAD2(x0 + 1, x0 + 4 * ido + 1);
+        const WideVec x1r = YLOAD2(x0 + ido, x3 + 2 * ido);
+        const WideVec x1i = YLOAD2(x0 + ido + 1, x3 + 2 * ido + 1);
+        const WideVec x2r = YLOAD2(x0 + 2 * ido, x6);
+        const WideVec x2i = YLOAD2(x0 + 2 * ido + 1, x6 + 1);
+        const WideVec x3r = YLOAD2(x3, x3 + 4 * ido);
+        const WideVec x3i = YLOAD2(x3 + 1, x3 + 4 * ido + 1);
         /* as bfly */
         const WideVec tr1 = YSUB(x0r, x2r);
         const WideVec tr2 = YADD(x0r, x2r);
@@ -360,36 +365,36 @@ template <class L> struct Cplx4
         const WideVec ti4 = YSUB(x1r, x3r);
         const WideVec tr3 = YADD(x1r, x3r);
         const WideVec ti3 = YADD(x1i, x3i);
-        YSTORE2(o0, o0 + ido, YADD(tr2, tr3));
-        YSTORE2(o0 + 1, o0 + ido + 1, YADD(ti2, ti3));
-        WideVec cr3 = YSUB(tr2, tr3);
-        WideVec ci3 = YSUB(ti2, ti3);
-        WideVec cr2 = YADD_FSIGN(tr1, tr4);
-        WideVec cr4 = YSUB_FSIGN(tr1, tr4);
-        WideVec ci2 = YADD_FSIGN(ti1, ti4);
-        WideVec ci4 = YSUB_FSIGN(ti1, ti4);
+        YSTORE2(y0, y0 + ido, YADD(tr2, tr3));
+        YSTORE2(y0 + 1, y0 + ido + 1, YADD(ti2, ti3));
+        WideVec cr2 = YSUB(tr2, tr3);
+        WideVec ci2 = YSUB(ti2, ti3);
+        WideVec cr1 = YADD_FSIGN(tr1, tr4);
+        WideVec cr3 = YSUB_FSIGN(tr1, tr4);
+        WideVec ci1 = YADD_FSIGN(ti1, ti4);
+        WideVec ci3 = YSUB_FSIGN(ti1, ti4);
         WideVec wr  = YSET1(wa1 + i);
         WideVec wi  = YSET1(wa1 + i + 1);
-        YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
-        YSTORE2(o1, o1 + ido, cr2);
-        YSTORE2(o1 + 1, o1 + ido + 1, ci2);
+        YCPLXMUL_FSIGN(cr1, ci1, wr, wi);
+        YSTORE2(y1, y1 + ido, cr1);
+        YSTORE2(y1 + 1, y1 + ido + 1, ci1);
         wr = YSET1(wa2 + i);
         wi = YSET1(wa2 + i + 1);
-        YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
-        YSTORE2(o2, o2 + ido, cr3);
-        YSTORE2(o2 + 1, o2 + ido + 1, ci3);
+        YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
+        YSTORE2(y2, y2 + ido, cr2);
+        YSTORE2(y2 + 1, y2 + ido + 1, ci2);
         wr = YSET1(wa3 + i);
         wi = YSET1(wa3 + i + 1);
-        YCPLXMUL_FSIGN(cr4, ci4, wr, wi);
-        YSTORE2(o3, o3 + ido, cr4);
-        YSTORE2(o3 + 1, o3 + ido + 1, ci4);
-        Y_KEEP(b0);
-        Y_KEEP(b3);
-        Y_KEEP(b6);
-        Y_KEEP(o0);
-        Y_KEEP(o1);
-        Y_KEEP(o2);
-        Y_KEEP(o3);
+        YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
+        YSTORE2(y3, y3 + ido, cr3);
+        YSTORE2(y3 + 1, y3 + ido + 1, ci3);
+        Y_KEEP(x0);
+        Y_KEEP(x3);
+        Y_KEEP(x6);
+        Y_KEEP(y0);
+        Y_KEEP(y1);
+        Y_KEEP(y2);
+        Y_KEEP(y3);
       }
     }
   }
@@ -576,7 +581,7 @@ template <class L> struct Cplx4
   /* The kernel for the pass:
      - the [re | im] kernel, if ido == 2 and pf has PF_RI4;
      - else the row kernel, if pf has PF_ROWS without PF_LINES and the pass
-       has two rows to pair (ido > 2, l1 even);
+       has two blocks to pair (ido > 2, l1 even);
      - else the ordinary loop, on the vectors of the layout (L::Vec).
      The first two exist only in a layout with L::wide. Any other layout,
      whatever its number of lanes, always takes the ordinary loop.
@@ -695,22 +700,19 @@ template <class L> struct Cplx5
         dr5, dr2, tr2, tr3, tr4, tr5;
     Scalar wr1, wi1, wr2, wi2, wr3, wi3, wr4, wi4;
 
-    /* indexed by macros, l1 * ido not taken out of the loop: written as in Cplx3,
-       Apple's Clang compiles it to other code */
-#define cc_ref(a_1, a_2) cc[(a_2 - 1) * ido + a_1 + 1]
-#define ch_ref(a_1, a_3) ch[(a_3 - 1) * l1 * ido + a_1 + 1]
+    const int l1ido = l1 * ido;
     assert(ido >= 2);
-    for (int k = 0; k < l1; ++k, cc += 5 * ido, ch += ido) {
+    for (int k = 0; k < l1ido; k += ido, cc += 5 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
-        PASSF5_BFLY(cc_ref(i - 1, 1), cc_ref(i, 1), cc_ref(i - 1, 2), cc_ref(i, 2),
-                    cc_ref(i - 1, 3), cc_ref(i, 3), cc_ref(i - 1, 4), cc_ref(i, 4),
-                    cc_ref(i - 1, 5), cc_ref(i, 5), wa1, wa2, wa3, wa4, i, ch_ref(i - 1, 1),
-                    ch_ref(i, 1), ch_ref(i - 1, 2), ch_ref(i, 2), ch_ref(i - 1, 3), ch_ref(i, 3),
-                    ch_ref(i - 1, 4), ch_ref(i, 4), ch_ref(i - 1, 5), ch_ref(i, 5));
+        /* the element: leg j of the input at x + j*ido, of the output at y + j*l1ido */
+        const Vec* x = cc + i;
+        Vec*       y = ch + i;
+        PASSF5_BFLY(x[0], x[1], x[ido], x[ido + 1], x[2 * ido], x[2 * ido + 1], x[3 * ido],
+                    x[3 * ido + 1], x[4 * ido], x[4 * ido + 1], wa1, wa2, wa3, wa4, i, y[0], y[1],
+                    y[l1ido], y[l1ido + 1], y[2 * l1ido], y[2 * l1ido + 1], y[3 * l1ido],
+                    y[3 * l1ido + 1], y[4 * l1ido], y[4 * l1ido + 1]);
       }
     }
-#undef ch_ref
-#undef cc_ref
   }
 
   static NEVER_INLINE(void) passf5(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,

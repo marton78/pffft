@@ -31,30 +31,43 @@ template <class L> struct Real2
   {
     static const Scalar minus_one = -1;
     const int           l1ido     = l1 * ido;
-    for (int k = 0; k < l1ido; k += ido) {
-      const Reg a = cc[k], b = cc[k + l1ido];
-      ch[2 * k]             = VADD(a, b);
-      ch[2 * (k + ido) - 1] = VSUB(a, b);
+    Vec*                block     = ch;
+    for (int k = 0; k < l1ido; k += ido, block += 2 * ido) {
+      const Vec* leg0 = cc + k;
+      const Reg  x0 = leg0[0], x1 = leg0[l1ido];
+      block[0]           = VADD(x0, x1);
+      block[2 * ido - 1] = VSUB(x0, x1);
     }
     if (ido < 2) return;
     if (ido != 2) {
       for (int k = 0; k < l1ido; k += ido) {
+        /* row k of the legs 0 and 1 */
+        const Vec* cc0 = cc + k;
+        const Vec* cc1 = cc + k + l1ido;
+        /* the rows 0 and 1 of the block */
+        Vec* ch0 = ch + 2 * k;
+        Vec* ch1 = ch + 2 * k + ido;
         for (int i = 2; i < ido; i += 2) {
-          PF_PREFETCH(pf, ch + i - 1 + 2 * k, 1);
-          PF_PREFETCH(pf, ch + 2 * (k + ido) - i - 1, -1);
-          Reg       tr2 = cc[i - 1 + k + l1ido], ti2 = cc[i + k + l1ido];
-          const Reg br = cc[i - 1 + k], bi = cc[i + k];
-          VCPLXMULCONJ(tr2, ti2, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
-          ch[i + 2 * k]             = VADD(bi, ti2);
-          ch[2 * (k + ido) - i]     = VSUB(ti2, bi);
-          ch[i - 1 + 2 * k]         = VADD(br, tr2);
-          ch[2 * (k + ido) - i - 1] = VSUB(br, tr2);
+          const int  ic = ido - i;
+          const Vec* x0 = cc0 + i - 1;
+          const Vec* x1 = cc1 + i - 1;
+          Vec*       y0 = ch0 + i - 1;
+          Vec*       y1 = ch1 + ic - 1;
+          PF_PREFETCH(pf, ch0 + i - 1, 1);
+          PF_PREFETCH(pf, ch1 + ic - 1, -1);
+          Reg       dr1 = x1[0], di1 = x1[1];
+          const Reg br = x0[0], bi = x0[1];
+          VCPLXMULCONJ(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
+          y0[1] = VADD(bi, di1);
+          y1[1] = VSUB(di1, bi);
+          y0[0] = VADD(br, dr1);
+          y1[0] = VSUB(br, dr1);
         }
       }
       if (ido % 2 == 1) return;
     }
     for (int k = 0; k < l1ido; k += ido) {
-      ch[2 * k + ido]     = SVMUL(minus_one, cc[ido - 1 + k + l1ido]);
+      ch[2 * k + ido]     = SVMUL(minus_one, cc[k + l1ido + ido - 1]);
       ch[2 * k + ido - 1] = cc[k + ido - 1];
     }
   }
@@ -64,34 +77,47 @@ template <class L> struct Real2
   {
     static const Scalar minus_two = -2;
     const int           l1ido     = l1 * ido;
-    for (int k = 0; k < l1ido; k += ido) {
-      const Reg a = cc[2 * k], b = cc[2 * (k + ido) - 1];
-      ch[k]         = VADD(a, b);
-      ch[k + l1ido] = VSUB(a, b);
+    const Vec*          block     = cc;
+    for (int k = 0; k < l1ido; k += ido, block += 2 * ido) {
+      Vec*      leg0 = ch + k;
+      const Reg x0 = block[0], x1 = block[2 * ido - 1];
+      leg0[0]     = VADD(x0, x1);
+      leg0[l1ido] = VSUB(x0, x1);
     }
     if (ido < 2) return;
     if (ido != 2) {
       for (int k = 0; k < l1ido; k += ido) {
+        /* the rows 0 and 1 of the block */
+        const Vec* cc0 = cc + 2 * k;
+        const Vec* cc1 = cc + 2 * k + ido;
+        /* row k of the legs 0 and 1 */
+        Vec* ch0 = ch + k;
+        Vec* ch1 = ch + k + l1ido;
         for (int i = 2; i < ido; i += 2) {
-          PF_PREFETCH(pf, ch + i - 1 + k, 1);
-          PF_PREFETCH(pf, ch + i - 1 + k + l1ido, 1);
-          const Reg a = cc[i - 1 + 2 * k], b = cc[2 * (k + ido) - i - 1];
-          const Reg c = cc[i + 0 + 2 * k], d = cc[2 * (k + ido) - i + 0];
-          ch[i - 1 + k] = VADD(a, b);
-          Reg tr2       = VSUB(a, b);
-          ch[i + 0 + k] = VSUB(c, d);
-          Reg ti2       = VADD(c, d);
-          VCPLXMUL(tr2, ti2, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
-          ch[i - 1 + k + l1ido] = tr2;
-          ch[i + 0 + k + l1ido] = ti2;
+          const int  ic = ido - i;
+          const Vec* x0 = cc0 + i - 1;
+          const Vec* x1 = cc1 + ic - 1;
+          Vec*       y0 = ch0 + i - 1;
+          Vec*       y1 = ch1 + i - 1;
+          PF_PREFETCH(pf, ch0 + i - 1, 1);
+          PF_PREFETCH(pf, ch1 + i - 1, 1);
+          const Reg a = x0[0], b = x1[0];
+          const Reg c = x0[1], d = x1[1];
+          y0[0]   = VADD(a, b);
+          Reg dr1 = VSUB(a, b);
+          y0[1]   = VSUB(c, d);
+          Reg di1 = VADD(c, d);
+          VCPLXMUL(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
+          y1[0] = dr1;
+          y1[1] = di1;
         }
       }
       if (ido % 2 == 1) return;
     }
     for (int k = 0; k < l1ido; k += ido) {
-      const Reg a = cc[2 * k + ido - 1], b = cc[2 * k + ido];
-      ch[k + ido - 1]         = VADD(a, a);
-      ch[k + ido - 1 + l1ido] = SVMUL(minus_two, b);
+      const Reg x0 = cc[2 * k + ido - 1], x1 = cc[2 * k + ido];
+      ch[k + ido - 1]         = VADD(x0, x0);
+      ch[k + l1ido + ido - 1] = SVMUL(minus_two, x1);
     }
   }
 
@@ -269,10 +295,14 @@ template <class L> struct Real3
     static const Scalar taur = (Scalar) -0.5;                   /* cos(2*pi/3)   */
     static const Scalar taui = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
     for (int k = 0; k < l1; k++) {
-      const Reg cr2         = VADD(cc[(k + l1) * ido], cc[(k + 2 * l1) * ido]);
-      ch[3 * k * ido]       = VADD(cc[k * ido], cr2);
-      ch[(3 * k + 2) * ido] = SVMUL(taui, VSUB(cc[(k + l1 * 2) * ido], cc[(k + l1) * ido]));
-      ch[ido - 1 + (3 * k + 1) * ido] = SVMADD(taur, cr2, cc[k * ido]);
+      const Reg x0 = cc[k * ido], x1 = cc[(k + l1) * ido], x2 = cc[(k + 2 * l1) * ido];
+      Vec*      ch0 = ch + 3 * k * ido;
+      Vec*      ch1 = ch + (3 * k + 1) * ido;
+      Vec*      ch2 = ch + (3 * k + 2) * ido;
+      const Reg cr2 = VADD(x1, x2);
+      ch0[0]        = VADD(x0, cr2);
+      ch2[0]        = SVMUL(taui, VSUB(x2, x1));
+      ch1[ido - 1]  = SVMADD(taur, cr2, x0);
     }
     if (ido == 1) return;
     if (ido == 3) {
@@ -308,31 +338,35 @@ template <class L> struct Real3
     static const Scalar minus_taui_2 = (Scalar) -1.7320508075688772935;
     /* the temporaries of RADB3_BFLY */
     Reg ci2, ci3, di2, di3, cr2, cr3, dr2, dr3, ti2, tr2;
-    int i; /* here, not in the loop, where Clang makes other code of it */
     for (int k = 0; k < l1; k++) {
-      for (i = 2; i < ido; i += 2) {
+      /* the rows 0, 1 and 2 of the input */
+      const Vec* cc0 = cc + 3 * k * ido;
+      const Vec* cc1 = cc + (3 * k + 1) * ido;
+      const Vec* cc2 = cc + (3 * k + 2) * ido;
+      /* the legs 0, 1 and 2 of the output */
+      Vec* ch0 = ch + k * ido;
+      Vec* ch1 = ch + (k + l1) * ido;
+      Vec* ch2 = ch + (k + 2 * l1) * ido;
+      for (int i = 2; i < ido; i += 2) {
         const int ic = ido - i;
-        PF_PREFETCH(pf, ch + i - 1 + k * ido, 1);
-        PF_PREFETCH(pf, ch + i - 1 + (k + l1) * ido, 1);
-        PF_PREFETCH(pf, ch + i - 1 + (k + 2 * l1) * ido, 1);
-        RADB3_BFLY(cc[i - 1 + 3 * k * ido], cc[i + 3 * k * ido], cc[ic - 1 + (3 * k + 1) * ido],
-                   cc[ic + (3 * k + 1) * ido], cc[i - 1 + (3 * k + 2) * ido],
-                   cc[i + (3 * k + 2) * ido], LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]),
-                   LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]), ch[i - 1 + k * ido], ch[i + k * ido],
-                   ch[i - 1 + (k + l1) * ido], ch[i + (k + l1) * ido],
-                   ch[i - 1 + (k + 2 * l1) * ido], ch[i + (k + 2 * l1) * ido]);
+        PF_PREFETCH(pf, ch0 + i - 1, 1);
+        PF_PREFETCH(pf, ch1 + i - 1, 1);
+        PF_PREFETCH(pf, ch2 + i - 1, 1);
+        RADB3_BFLY(cc0[i - 1], cc0[i], cc1[ic - 1], cc1[ic], cc2[i - 1], cc2[i], LD_PS1(wa1[i - 2]),
+                   LD_PS1(wa1[i - 1]), LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]), ch0[i - 1], ch0[i],
+                   ch1[i - 1], ch1[i], ch2[i - 1], ch2[i]);
       }
       if (even) {
         /* the Nyquist terms, from Re X0, Im X0 and X1 (see above):
            x0 = 2 Re X0 + X1, x1, x2 = +-(Re X0 - X1) - sqrt(3) Im X0 */
-        const Reg r                      = cc[ido - 1 + 3 * k * ido];
-        const Reg im                     = cc[(3 * k + 1) * ido];
-        const Reg q                      = cc[ido - 1 + (3 * k + 2) * ido];
-        const Reg d                      = VSUB(r, q);
-        const Reg w                      = SVMUL(minus_taui_2, im);
-        ch[ido - 1 + k * ido]            = VADD(VADD(r, r), q);
-        ch[ido - 1 + (k + l1) * ido]     = VADD(d, w);
-        ch[ido - 1 + (k + 2 * l1) * ido] = VSUB(w, d);
+        const Reg r  = cc0[ido - 1];
+        const Reg im = cc1[0];
+        const Reg q  = cc2[ido - 1];
+        const Reg d  = VSUB(r, q);
+        const Reg w  = SVMUL(minus_taui_2, im);
+        ch0[ido - 1] = VADD(VADD(r, r), q);
+        ch1[ido - 1] = VADD(d, w);
+        ch2[ido - 1] = VSUB(w, d);
       }
     }
   }
@@ -344,11 +378,14 @@ template <class L> struct Real3
     static const Scalar taui   = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
     static const Scalar taui_2 = (Scalar) 1.7320508075688772935;  /* 2*sin(2*pi/3) = sqrt(3) */
     for (int k = 0; k < l1; k++) {
-      Reg tr2                = cc[ido - 1 + (3 * k + 1) * ido];
-      tr2                    = VADD(tr2, tr2);
-      const Reg cr2          = SVMADD(taur, tr2, cc[3 * k * ido]);
-      ch[k * ido]            = VADD(cc[3 * k * ido], tr2);
-      const Reg ci3          = SVMUL(taui_2, cc[(3 * k + 2) * ido]);
+      const Vec* cc0         = cc + 3 * k * ido;
+      const Vec* cc1         = cc + (3 * k + 1) * ido;
+      const Vec* cc2         = cc + (3 * k + 2) * ido;
+      const Reg  x0          = cc0[0];
+      const Reg  tr2         = VADD(cc1[ido - 1], cc1[ido - 1]);
+      const Reg  cr2         = SVMADD(taur, tr2, x0);
+      const Reg  ci3         = SVMUL(taui_2, cc2[0]);
+      ch[k * ido]            = VADD(x0, tr2);
       ch[(k + l1) * ido]     = VSUB(cr2, ci3);
       ch[(k + 2 * l1) * ido] = VADD(cr2, ci3);
     }
