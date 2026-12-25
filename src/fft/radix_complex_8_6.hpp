@@ -234,28 +234,16 @@ template <class L> struct Cplx8
   /* the backward pass with its output interleaved, as Cplx4::passb4_il */
   static NEVER_INLINE(void) passb8_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
-    if constexpr (L::wide) {
-      if (pf & PF_RI8) {
-        call_il<PF_RI8>(pf, l1, cc, ch);
-        return;
-      }
-    }
-    call_il<0>(pf, l1, cc, ch);
+    with_flags<L, 0, PF_RI8 | PF_ALL>(
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body<true>(l1, cc, ch, +1, flags); });
   }
 
-  /* The kernel for the pass: the [re | im] kernel if the layout has it
-     (L::wide) and pf has PF_RI8, else the ordinary loop, on the vectors of the
-     layout (L::Vec). The kernel prefetches if the layout does (L::prefetch)
-     and pf has PF_ALL. */
+  /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   Scalar fsign)
   {
-    if constexpr (L::wide) {
-      if (pf & PF_RI8) call_pf<PF_RI8>(pf, ido, l1, cc, ch, fsign);
-      else call_pf<0>(pf, ido, l1, cc, ch, fsign);
-    } else {
-      call_pf<0>(pf, ido, l1, cc, ch, fsign);
-    }
+    with_flags<L, 0, PF_RI8 | PF_ALL>(
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf8<flags>(ido, l1, cc, ch, fsign); });
   }
 
 private:
@@ -299,33 +287,6 @@ private:
       YPASS_ST(3, YADD_FSIGN(t1, t4));
       YPASS_ST(5, YSUB(t2, t3));
       YPASS_ST(7, YSUB_FSIGN(t1, t4));
-    }
-  }
-
-  /* passf8<Base | PF_ALL> if pf has PF_ALL and the layout prefetches,
-     else passf8<Base> */
-  template <int Base>
-  static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
-                                     const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
-  {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) passf8<Base | PF_ALL>(ido, l1, cc, ch, fsign);
-      else passf8<Base>(ido, l1, cc, ch, fsign);
-    } else {
-      passf8<Base>(ido, l1, cc, ch, fsign);
-    }
-  }
-  /* the loop of passb8_il with the flags Base, and PF_ALL if pf has it and
-     the layout prefetches */
-  template <int Base>
-  static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch)
-  {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) body<true>(l1, cc, ch, +1, Base | PF_ALL);
-      else body<true>(l1, cc, ch, +1, Base);
-    } else {
-      body<true>(l1, cc, ch, +1, Base);
     }
   }
 };
@@ -431,26 +392,16 @@ template <class L> struct Cplx6
   /* the backward pass with its output interleaved, as Cplx4::passb4_il */
   static NEVER_INLINE(void) passb6_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
-    if constexpr (L::wide) {
-      if (pf & PF_RI6) {
-        call_il<PF_RI6>(pf, l1, cc, ch);
-        return;
-      }
-    }
-    call_il<0>(pf, l1, cc, ch);
+    with_flags<L, 0, PF_RI6 | PF_ALL>(
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body<true>(l1, cc, ch, +1, flags); });
   }
 
-  /* the kernel for the pass: as Cplx8::call(), with PF_RI6 in place of
-     PF_RI8 */
+  /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   Scalar fsign)
   {
-    if constexpr (L::wide) {
-      if (pf & PF_RI6) call_pf<PF_RI6>(pf, ido, l1, cc, ch, fsign);
-      else call_pf<0>(pf, ido, l1, cc, ch, fsign);
-    } else {
-      call_pf<0>(pf, ido, l1, cc, ch, fsign);
-    }
+    with_flags<L, 0, PF_RI6 | PF_ALL>(
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf6<flags>(ido, l1, cc, ch, fsign); });
   }
 
 private:
@@ -491,33 +442,6 @@ private:
       /* DFT-3 of the sums -> y0, y4, y2 and of the differences -> y3, y1, y5 */
       dft3_ri<Interleaved>(s0, s1, s2, fsign, ch, l1ido, 0, 4, 2);
       dft3_ri<Interleaved>(d0, d1, d2, fsign, ch, l1ido, 3, 1, 5);
-    }
-  }
-
-  /* passf6<Base | PF_ALL> if pf has PF_ALL and the layout prefetches,
-     else passf6<Base> */
-  template <int Base>
-  static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
-                                     const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
-  {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) passf6<Base | PF_ALL>(ido, l1, cc, ch, fsign);
-      else passf6<Base>(ido, l1, cc, ch, fsign);
-    } else {
-      passf6<Base>(ido, l1, cc, ch, fsign);
-    }
-  }
-  /* the loop of passb6_il with the flags Base, and PF_ALL if pf has it and
-     the layout prefetches */
-  template <int Base>
-  static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch)
-  {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) body<true>(l1, cc, ch, +1, Base | PF_ALL);
-      else body<true>(l1, cc, ch, +1, Base);
-    } else {
-      body<true>(l1, cc, ch, +1, Base);
     }
   }
 };

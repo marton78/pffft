@@ -425,7 +425,8 @@ template <class L> struct Real4
   {
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
-      if ((pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+      if (pf & PF_ROWS) {
+        assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
         return;
       }
@@ -726,7 +727,8 @@ template <class L> struct Real4
   {
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
-      if ((pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
+      if (pf & PF_ROWS) {
+        assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
         return;
       }
@@ -784,78 +786,38 @@ template <class L> struct Real4
     bodyb(ido, l1, cc, ch, wa1, wa2, wa3, F);
   }
 
-  /* the forward (backward) kernel for the pass: where pf has PF_ROWS without
-     PF_LINES and the pass has two blocks to pair (ido even and > 2, l1 even),
-     the row kernel, if it is built; else the ordinary loop, with whole-line
-     stores if pf has PF_LINES. Each with the prefetches if pf has PF_ALL,
-     where they are built. The order of the tests is that of Cplx4::call, on
-     the same ido and l1 that the kernel gets. */
+  /* the kernel for the flags pf of the pass (with_kernel_flags) */
   static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
                                    const Scalar* wa3)
   {
-    call<true>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+    with_kernel_flags(pf, ido, l1, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+      radf4<flags>(ido, l1, cc, ch, wa1, wa2, wa3);
+    });
   }
   static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
                                    const Scalar* wa3)
   {
-    call<false>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+    with_kernel_flags(pf, ido, l1, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+      radb4<flags>(ido, l1, cc, ch, wa1, wa2, wa3);
+    });
   }
 
 private:
-  /* callf() or callb(). Their branches end in one place (else, no early
-     returns): with returns gcc makes some of its callers about 40
-     instructions longer. */
-  template <bool Forward>
-  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
+  /* Calls call(FlagSet<F>{}), as with_flags(). F has PF_ROWS if pf has PF_ROWS without PF_LINES and
+     the pass has two blocks to pair (ido even and > 2, l1 even). Else F has PF_LINES if pf has
+     it. */
+  template <class Call>
+  static ALWAYS_INLINE(void) with_kernel_flags(int pf, int ido, int l1, const Call& call)
   {
-    if constexpr (wide_rows) {
-      if ((pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
-        call_pf<Forward, PF_ROWS>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
-      } else {
-        call_ln<Forward>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
-      }
+    if (wide_rows && (pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido % 2 == 0 && ido > 2 &&
+        l1 % 2 == 0)
+    {
+      with_flags<L, PF_ROWS, PF_ALL>(pf, call);
     } else {
-      call_ln<Forward>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
+      with_flags<L, 0, PF_LINES | PF_ALL>(pf, call);
     }
-  }
-  /* with whole-line stores if pf has PF_LINES and the layout stores whole
-     lines */
-  template <bool Forward>
-  static ALWAYS_INLINE(void) call_ln(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                     const Scalar* wa3)
-  {
-    if constexpr (L::whole_lines) {
-      if (pf & PF_LINES) call_pf<Forward, PF_LINES>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
-      else call_pf<Forward, 0>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
-    } else {
-      call_pf<Forward, 0>(pf, ido, l1, cc, ch, wa1, wa2, wa3);
-    }
-  }
-  /* the kernel <Base | PF_ALL> if pf has PF_ALL and the layout prefetches,
-     else <Base> */
-  template <bool Forward, int Base>
-  static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
-                                     const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa1,
-                                     const Scalar* wa2, const Scalar* wa3)
-  {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) run<Forward, Base | PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3);
-      else run<Forward, Base>(ido, l1, cc, ch, wa1, wa2, wa3);
-    } else {
-      run<Forward, Base>(ido, l1, cc, ch, wa1, wa2, wa3);
-    }
-  }
-  /* radf4<F> or radb4<F> */
-  template <bool Forward, int F>
-  static ALWAYS_INLINE(void) run(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                 const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
-  {
-    if constexpr (Forward) radf4<F>(ido, l1, cc, ch, wa1, wa2, wa3);
-    else radb4<F>(ido, l1, cc, ch, wa1, wa2, wa3);
   }
 };
 } /* namespace */

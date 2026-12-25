@@ -34,11 +34,11 @@
   A template of the layout L, as Cplx3: body is the loop for a radix p and
   a mode; split_top<P, Mode>, out of line, is the kernel for one radix and
   mode, and inlines body once for each set of flags that the radix has;
-  call() and call_il() pick the kernel for p. The forward mode is built for
+  call() and call_mode() pick the kernel for p. The forward mode is built for
   four and for eight lanes (cfftf_il_ps uses it), the backward ones, those of
   the split transforms, for four only. A further radix goes into has_radix()
-  (and max_radix), its butterfly into bfly(), and its kernels into call(),
-  call_il() and the list of instances (in instances_split_eight.hpp).
+  (and max_radix), its butterfly into bfly(), and its kernels into
+  call_mode() and the list of instances (in instances_split_eight.hpp).
 */
 namespace {
 constexpr int SPLIT_TOP_IL   = 0;
@@ -166,10 +166,9 @@ template <class L> struct SplitTop
                                   const Scalar fsign, const int pf)
   {
     const int ido = 2 * M;
-    /* elements per step: 2 with PF_LINES, p == 4 and 16-byte vectors, so that
-       each output stream gets a whole 64-byte line at a time (ido = 2M, a
-       multiple of 8: split_top_fused) */
-    const int ne = (pf & PF_LINES) && p == 4 && sizeof(Vec) == 16 ? 2 : 1;
+    /* elements per step: 2 with PF_LINES (only in radix 4, Cplx4::lines), so that each output
+       stream gets a whole 64-byte line at a time (ido = 2M, a multiple of 8: split_top_fused) */
+    const int ne = pf & PF_LINES ? 2 : 1;
     Reg       x[2 * max_radix * 2];
     if (mode == SPLIT_TOP_IL) {
       for (int i = 0; i < ido; i += 2 * ne) {
@@ -209,8 +208,7 @@ template <class L> struct SplitTop
     }
   }
 
-  /* the pass for radix P and mode Mode with the flags pf: only P == 4 has a
-     PF_LINES version */
+  /* the pass for radix P and mode Mode with the flags pf: only P == 4 can store whole lines */
   template <int P, int Mode>
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
                                       Vec* tmp, size_t chunk, [[maybe_unused]] int pf)
@@ -218,42 +216,29 @@ template <class L> struct SplitTop
     static_assert(has_radix(P) && (Mode == SPLIT_TOP_IL || backward), "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
     constexpr Scalar fsign = Mode == SPLIT_TOP_IL ? -1 : +1;
-    if (L::prefetch && (pf & PF_ALL)) {
-      if (L::whole_lines && P == 4 && (pf & PF_LINES))
-        body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_ALL | PF_LINES);
-      else body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_ALL);
-    } else {
-      if (L::whole_lines && P == 4 && (pf & PF_LINES))
-        body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_LINES);
-      else body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, 0);
-    }
+    constexpr int    lines = P == 4 ? Cplx4<L>::lines : 0;
+    with_flags<L, 0, lines | PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+      body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, flags);
+    });
   }
 
-  /* the kernel for radix p in mode SPLIT_TOP_IL */
-  static ALWAYS_INLINE(void) call_il(int p, int M, const Vec* in, Vec* ch, const Scalar* wa, int pf)
+  /* the kernel for radix p in the mode Mode */
+  template <int Mode>
+  static ALWAYS_INLINE(void) call_mode(int p, int M, const Vec* in, Vec* ch, const Scalar* wa,
+                                       const Vec* e, Vec* tmp, size_t chunk, int pf)
   {
-    if (p == 3) split_top<3, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
-    else if (p == 4) split_top<4, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
-    else split_top<5, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
+    if (p == 3) split_top<3, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
+    else if (p == 4) split_top<4, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
+    else split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
   }
 
   /* the kernel for radix p and mode, any of the three */
   static ALWAYS_INLINE(void) call(int p, int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
                                   const Vec* e, Vec* tmp, size_t chunk, int pf)
   {
-    if (p == 3) call_mode<3>(mode, M, in, ch, wa, e, tmp, chunk, pf);
-    else if (p == 4) call_mode<4>(mode, M, in, ch, wa, e, tmp, chunk, pf);
-    else call_mode<5>(mode, M, in, ch, wa, e, tmp, chunk, pf);
-  }
-
-private:
-  template <int P>
-  static ALWAYS_INLINE(void) call_mode(int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
-                                       const Vec* e, Vec* tmp, size_t chunk, int pf)
-  {
-    if (mode == SPLIT_TOP_IL) split_top<P, SPLIT_TOP_IL>(M, in, ch, wa, e, tmp, chunk, pf);
-    else if (mode == SPLIT_TOP_PRE) split_top<P, SPLIT_TOP_PRE>(M, in, ch, wa, e, tmp, chunk, pf);
-    else split_top<P, SPLIT_TOP_RPRE>(M, in, ch, wa, e, tmp, chunk, pf);
+    if (mode == SPLIT_TOP_IL) call_mode<SPLIT_TOP_IL>(p, M, in, ch, wa, e, tmp, chunk, pf);
+    else if (mode == SPLIT_TOP_PRE) call_mode<SPLIT_TOP_PRE>(p, M, in, ch, wa, e, tmp, chunk, pf);
+    else call_mode<SPLIT_TOP_RPRE>(p, M, in, ch, wa, e, tmp, chunk, pf);
   }
 };
 } /* namespace */

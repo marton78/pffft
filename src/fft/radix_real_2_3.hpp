@@ -134,27 +134,18 @@ template <class L> struct Real2
     bodyb(ido, l1, cc, ch, wa1, F);
   }
 
-  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the layout
-     prefetches, else <0> */
+  /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) radf2<PF_ALL>(ido, l1, cc, ch, wa1);
-      else radf2<0>(ido, l1, cc, ch, wa1);
-    } else {
-      radf2<0>(ido, l1, cc, ch, wa1);
-    }
+    with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
+                                     ALWAYS_INLINE_LAMBDA { radf2<flags>(ido, l1, cc, ch, wa1); });
   }
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) radb2<PF_ALL>(ido, l1, cc, ch, wa1);
-      else radb2<0>(ido, l1, cc, ch, wa1);
-    } else {
-      radb2<0>(ido, l1, cc, ch, wa1);
-    }
+    with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
+                                     ALWAYS_INLINE_LAMBDA { radb2<flags>(ido, l1, cc, ch, wa1); });
   }
 };
 } /* namespace */
@@ -383,27 +374,18 @@ template <class L> struct Real3
     bodyb(ido, l1, cc, ch, wa1, wa2, F);
   }
 
-  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the layout
-     prefetches, else <0> */
+  /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) radf3<PF_ALL>(ido, l1, cc, ch, wa1, wa2);
-      else radf3<0>(ido, l1, cc, ch, wa1, wa2);
-    } else {
-      radf3<0>(ido, l1, cc, ch, wa1, wa2);
-    }
+    with_flags<L, 0, PF_ALL>(
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radf3<flags>(ido, l1, cc, ch, wa1, wa2); });
   }
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) radb3<PF_ALL>(ido, l1, cc, ch, wa1, wa2);
-      else radb3<0>(ido, l1, cc, ch, wa1, wa2);
-    } else {
-      radb3<0>(ido, l1, cc, ch, wa1, wa2);
-    }
+    with_flags<L, 0, PF_ALL>(
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radb3<flags>(ido, l1, cc, ch, wa1, wa2); });
   }
 };
 } /* namespace */

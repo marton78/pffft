@@ -155,18 +155,14 @@ template <class L> struct Cplx3
     }
   }
 
-  /* passf3<PF_ALL> if pf has PF_ALL and the layout prefetches, else
-     passf3<0> */
+  /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) call([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
                                   Scalar fsign)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) passf3<PF_ALL>(ido, l1, cc, ch, wa1, wa2, fsign);
-      else passf3<0>(ido, l1, cc, ch, wa1, wa2, fsign);
-    } else {
-      passf3<0>(ido, l1, cc, ch, wa1, wa2, fsign);
-    }
+    with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+      passf3<flags>(ido, l1, cc, ch, wa1, wa2, fsign);
+    });
   }
 };
 /* The kernels are instantiated here, not in instances.hpp: the place decides
@@ -188,7 +184,7 @@ namespace {
 
     passf4<0>                    the plain loop
     passf4<PF_ALL>               with the prefetches (L::prefetch)
-    passf4<PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
+    passf4<PF_LINES>, + PF_ALL   whole-line stores (lines)
     passf4<PF_ROWS>, + PF_ALL    the row kernels (L::wide)
     passf4<PF_RI4>, + PF_ALL, + PF_LINES, + both
                                  the [re | im] kernels of the last pass
@@ -205,6 +201,11 @@ template <class L> struct Cplx4
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3, Scalar fsign);
   using KernelIl = void(int l1, const Vec* cc, Vec* ch, int pf);
+
+  /* The flag PF_LINES, if the pass has kernels with whole-line stores. These kernels write two
+     elements per stream at a time, which are four 16-byte vectors. One element of 32-byte vectors
+     is already a whole line, so there the other kernels store whole lines too. */
+  static constexpr int lines = sizeof(Vec) == 16 ? PF_LINES : 0;
 
   /* the radix-4 butterfly of Cplx4::body (and SplitTop::bfly4) for one element:
      its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
@@ -467,17 +468,18 @@ template <class L> struct Cplx4
     /* fsign == -1 for forward transform and +1 for backward transform */
     if constexpr (L::wide) {
       if (pf & PF_RI4) {
-        assert(ido == 2);
+        assume(ido == 2);
         if ((pf & PF_LINES) && l1 % 2 == 0) ri2<false>(l1, cc, ch, fsign, pf, 2);
         else ri2<false>(l1, cc, ch, fsign, pf, 1);
         return;
       }
-      if ((pf & PF_ROWS) && ido > 2 && l1 % 2 == 0) {
+      if (pf & PF_ROWS) {
+        assume(ido > 2 && l1 % 2 == 0);
         rows2(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf);
         return;
       }
     }
-    if ((pf & PF_LINES) && sizeof(Vec) == 16 && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0))
+    if ((pf & PF_LINES) && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0))
       steps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 2);
     else steps(ido, l1, cc, ch, wa1, wa2, wa3, fsign, pf, 1);
   }
@@ -543,86 +545,31 @@ template <class L> struct Cplx4
      loops are all in this one kernel. */
   static NEVER_INLINE(void) passb4_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
-    /* two elements per step (the last argument) for whole-line stores */
-    if constexpr (L::wide) {
-      if (pf & PF_RI4) {
-        if ((pf & PF_LINES) && l1 % 2 == 0) call_il<PF_RI4>(pf, l1, cc, ch, 2);
-        else call_il<PF_RI4>(pf, l1, cc, ch, 1);
-        return;
-      }
-    }
-    if (L::whole_lines && (pf & PF_LINES) && sizeof(Vec) == 16 && l1 % 2 == 0)
-      call_il<0>(pf, l1, cc, ch, 2);
-    else call_il<0>(pf, l1, cc, ch, 1);
+    /* a step with whole lines takes two blocks */
+    if (l1 % 2 == 1) pf &= ~PF_LINES;
+    with_flags<L, 0, PF_RI4 | lines | PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+      body_il(l1, cc, ch, flags, flags & PF_LINES ? 2 : 1);
+    });
   }
 
-  /* The kernel for the pass:
-     - the [re | im] kernel, if ido == 2 and pf has PF_RI4;
-     - else the row kernel, if pf has PF_ROWS without PF_LINES and the pass
-       has two blocks to pair (ido > 2, l1 even);
-     - else the ordinary loop, on the vectors of the layout (L::Vec).
-     The first two exist only in a layout with L::wide. Any other layout,
-     whatever its number of lanes, always takes the ordinary loop.
-     The kernel stores whole lines if pf has PF_LINES (the row kernel never
-     does), and it prefetches if pf has PF_ALL. Both need a layout that
-     has them (L::whole_lines, L::prefetch). */
+  /* the kernel for the flags pf of the pass:
+     - the [re | im] kernel, if pf has PF_RI4 and ido == 2;
+     - else the row kernel, if pf has PF_ROWS without PF_LINES and the pass has two blocks to pair
+       (ido > 2, l1 even);
+     - else the ordinary loop. */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   Scalar fsign)
   {
-    if constexpr (L::wide) {
-      if (ido == 2 && (pf & PF_RI4)) {
-        call_ln<PF_RI4>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-      } else if ((pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido > 2 && l1 % 2 == 0) {
-        call_pf<PF_ROWS>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-      } else {
-        call_ln<0>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-      }
+    const auto kernel = [&](auto flags) ALWAYS_INLINE_LAMBDA {
+      passf4<flags>(ido, l1, cc, ch, wa1, wa2, wa3, fsign);
+    };
+    if (L::wide && ido == 2 && (pf & PF_RI4)) {
+      with_flags<L, PF_RI4, lines | PF_ALL>(pf, kernel);
+    } else if (L::wide && (pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido > 2 && l1 % 2 == 0) {
+      with_flags<L, PF_ROWS, PF_ALL>(pf, kernel);
     } else {
-      call_ln<0>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-    }
-  }
-
-private:
-  /* passf4<Base | PF_ALL> if pf has PF_ALL and the layout prefetches,
-     else passf4<Base> */
-  template <int Base>
-  static ALWAYS_INLINE(void) call_pf([[maybe_unused]] int pf, int ido, int l1,
-                                     const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa1,
-                                     const Scalar* wa2, const Scalar* wa3, Scalar fsign)
-  {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) passf4<Base | PF_ALL>(ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-      else passf4<Base>(ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-    } else {
-      passf4<Base>(ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-    }
-  }
-  /* call_pf<Base | PF_LINES> if pf has PF_LINES and the layout stores
-     whole lines, else call_pf<Base> */
-  template <int Base>
-  static ALWAYS_INLINE(void) call_ln(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                     const Scalar* wa3, Scalar fsign)
-  {
-    if constexpr (L::whole_lines) {
-      if (pf & PF_LINES) call_pf<Base | PF_LINES>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-      else call_pf<Base>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-    } else {
-      call_pf<Base>(pf, ido, l1, cc, ch, wa1, wa2, wa3, fsign);
-    }
-  }
-  /* body_il with the flags Base, and PF_ALL if pf has it and the layout
-     prefetches */
-  template <int Base>
-  static ALWAYS_INLINE(void) call_il([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch, const int e)
-  {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) body_il(l1, cc, ch, Base | PF_ALL, e);
-      else body_il(l1, cc, ch, Base, e);
-    } else {
-      body_il(l1, cc, ch, Base, e);
+      with_flags<L, 0, lines | PF_ALL>(pf, kernel);
     }
   }
 };

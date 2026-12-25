@@ -130,8 +130,7 @@ struct Fft
   static constexpr bool has_split  = lanes == 4;
   static constexpr int  max_length = 1 << 26; /* of a transform: new_setup in api.hpp checks it */
   /* those of the flags of pf_flags() that the passes take */
-  static constexpr int pass_flags =
-      PF_ALL | PF_LINES | (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
+  static constexpr int pass_flags = layout_flags<L>;
   /* complex transforms of at least this length (N) that are not split run
      cfftf_il_ps (if split_top_fused) and cfftb_il_ps (transform_top_il). At
      N = 32 the fused sweeps lost 3 to 8% on a Core i7-8700B and a Neoverse
