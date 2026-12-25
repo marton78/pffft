@@ -12,9 +12,11 @@
    The smallest alignment that a variant takes (smallest_align):
    - Scalar, one lane: the alignment of a scalar.
    - float, NEON on 64-bit Arm and WebAssembly SIMD: 4 bytes.
-   - float, 32-bit Arm: 8 bytes. NEON and Helium vectors are aligned to 8 bytes
-     there. GCC and Clang load and store the NEON vectors with vld1.64 and
-     vst1.64 and an alignment hint. These instructions fault on less.
+   - float, NEON on 64-bit Arm in a build with -mstrict-align: 16 bytes.
+   - float, 32-bit Arm: 8 bytes, on Android 16. NEON and Helium vectors have
+     this alignment there. GCC and Clang load and store the NEON vectors with
+     vld1.64 and vst1.64 and an alignment hint. These instructions fault on
+     less.
    - float, all others: 16 bytes.
    - double, SSE2, NEON and WebAssembly SIMD: 16 bytes.
    - double, variants above the baseline in a build that dispatches at run
@@ -52,7 +54,14 @@
 static int smallest_align(const char *name, int k, int is_float) {
   if (strcmp(name, "Scalar") == 0) return is_float ? 4 : 8;
 #if defined(__arm__) && !defined(__aarch64__)
+#  ifdef __ANDROID__
+  if (is_float) return 16;
+#  else
   if (is_float) return 8;
+#  endif
+#endif
+#if defined(__aarch64__) && !defined(__ARM_FEATURE_UNALIGNED) /* -mstrict-align */
+  if (strcmp(name, "NEON") == 0) return 16;
 #endif
   if (strcmp(name, "NEON") == 0 || strcmp(name, "WASM-SIMD") == 0) return is_float ? 4 : 16;
   /* k > 1: a build that dispatches gives the AVX vectors of double an alignment of 16 bytes */

@@ -125,11 +125,17 @@ set(_allowed_d4 [=[  /* the same as the pffft_ functions of pffft_types.h, which
   PFFFT_EXPORT void pffft_aligned_free(void *);
 ]=])
 # The alignment on ARM and WebAssembly:
-# - 32-bit ARM: float needs 8 bytes. Double has no SIMD backend there.
+# - 32-bit ARM: float needs 8 bytes, 16 on Android. Double has no SIMD backend there.
 # - 64-bit ARM and WebAssembly: double needs 16 bytes. Float takes every buffer
-#   of floats.
-set(_allowed_f5 [=[   powerpc CPUs, and 8 bytes on 32-bit ARM CPUs with NEON, where the
-   vector loads and stores fault on less, or with Helium.]=])
+#   of floats, but not in a build for 64-bit ARM with -mstrict-align,
+#   for targets that cannot access misaligned addresses.
+set(_allowed_f5 [=[   powerpc CPUs, and wherever this list does not say otherwise:
+     - 8 bytes on 32-bit ARM CPUs with NEON (16 bytes on Android), where
+       the vector loads and stores fault on less, or with Helium;
+     - 4 bytes, the alignment of a float, on 64-bit ARM CPUs with NEON and
+       with WebAssembly SIMD. (16 bytes on OpenBSD, and in a 64-bit ARM
+       build for a target that cannot access misaligned addresses, see the
+       README.)]=])
 set(_allowed_d5 [=[   powerpc CPUs, and 16 bytes on 64-bit ARM CPUs with NEON and with
    WebAssembly SIMD.]=])
 set(_n_allowed 5)
