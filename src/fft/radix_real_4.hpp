@@ -1,11 +1,9 @@
-/* The real pass of radix 4: Real4, and the macros of its butterflies at the ends of a row.
-   instances.hpp instantiates its kernels.
+/* The real pass of radix 4: Real4. instances.hpp instantiates its kernels.
 
    Contract: As for Real2 (radix_real_2_3.hpp).
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
    operations on two vectors per register (butterflies.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
-   split.hpp uses RADF4_FIRST and RADB4_FIRST too, and undefines them.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -33,69 +31,6 @@
   V3 with gcc and clang alike. On x86 they paid in the cache
   too (up to 11% with gcc on an EPYC 7763 at 64 to 512 points).
 */
-
-/* the radf4 butterfly of element i = 0 of a row (Real4::rowsf and the
-   plain loop of Real4::bodyf): c0..c3 are cc(0) of the legs 0..3;
-   o0 and o2 get ch(0) of the rows 0 and 2 of the block, o1 and o3 ch(ido-1) of
-   the rows 1 and 3. It declares a0..a3, tr1 and tr2 in the caller's block. */
-#define RADF4_FIRST(c0, c1, c2, c3, o0, o1, o2, o3) \
-  Reg a0 = c0, a1 = c1;                             \
-  Reg a2 = c2, a3 = c3;                             \
-  Reg tr1 = VADD(a1, a3);                           \
-  Reg tr2 = VADD(a0, a2);                           \
-  o1      = VSUB(a0, a2);                           \
-  o2      = VSUB(a3, a1);                           \
-  o0      = VADD(tr1, tr2);                         \
-  o3      = VSUB(tr2, tr1)
-
-/* the radb4 butterfly of element i = 0 of a row (Real4::rowsb and the
-   plain loop of Real4::bodyb): a_ and c_ are cc(0) of the rows 0
-   and 2 of the block, b_ and d_ cc(ido-1) of the rows 3 and 1; o0..o3 get ch(0)
-   of the legs 0..3. It declares a, b, c and d in the caller's block, uses its
-   constant two and sets its tr1..tr4, which the caller declares. */
-#define RADB4_FIRST(a_, b_, c_, d_, o0, o1, o2, o3) \
-  Reg a = a_, b = b_;                               \
-  Reg c = c_, d = d_;                               \
-  tr3 = SVMUL(two, d);                              \
-  tr2 = VADD(a, b);                                 \
-  tr1 = VSUB(a, b);                                 \
-  tr4 = SVMUL(two, c);                              \
-  o0  = VADD(tr2, tr3);                             \
-  o2  = VSUB(tr2, tr3);                             \
-  o1  = VSUB(tr1, tr4);                             \
-  o3  = VADD(tr1, tr4)
-
-/* the radf4 butterfly of element i = ido-1 of a row, ido even (Real4::rowsf
-   and the plain loop of Real4::bodyf): a_ and b_ are cc(ido-1) of the
-   legs 1 and 3, c_ and d_ of the legs 0 and 2; o0 and o2 get ch(ido-1) of
-   the rows 0 and 2 of the block, o1 and o3 ch(0) of the rows 1 and 3. It declares a,
-   b, c, d, ti1 and tr1 in the caller's block and uses its minus_hsqt2. */
-#define RADF4_LAST(a_, b_, c_, d_, o0, o1, o2, o3) \
-  Reg a = a_, b = b_;                              \
-  Reg c = c_, d = d_;                              \
-  Reg ti1 = SVMUL(minus_hsqt2, VADD(a, b));        \
-  Reg tr1 = SVMUL(minus_hsqt2, VSUB(b, a));        \
-  o0      = VADD(tr1, c);                          \
-  o2      = VSUB(c, tr1);                          \
-  o1      = VSUB(ti1, d);                          \
-  o3      = VADD(ti1, d)
-
-/* the radb4 butterfly of element i = ido-1 of a row, ido even (Real4::rowsb
-   and the plain loop of Real4::bodyb): a_ and b_ are cc(0) of the rows
-   1 and 3 of the block, c_ and d_ cc(ido-1) of the rows 0 and 2; o0..o3 get
-   ch(ido-1) of the legs 0..3. It declares a, b, c, d, tr1, tr2, ti1 and ti2 in the
-   caller's block and uses its minus_sqrt2. */
-#define RADB4_LAST(a_, b_, c_, d_, o0, o1, o2, o3) \
-  Reg c = c_, d = d_;                              \
-  Reg a = a_, b = b_;                              \
-  Reg tr1 = VSUB(c, d);                            \
-  Reg tr2 = VADD(c, d);                            \
-  Reg ti1 = VADD(b, a);                            \
-  Reg ti2 = VSUB(b, a);                            \
-  o0      = VADD(tr2, tr2);                        \
-  o1      = SVMUL(minus_sqrt2, VSUB(ti1, tr1));    \
-  o2      = VADD(ti2, ti2);                        \
-  o3      = SVMUL(minus_sqrt2, VADD(ti1, tr1))
 
 namespace {
 /*
@@ -135,6 +70,101 @@ template <class L> struct Real4
   /* the type of the kernels radf4<F> and radb4<F> */
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3);
+
+  /* The butterflies of the elements at the ends of the rows, which are not in a pair. firstf and
+     firstb are for element 0 of the legs, lastf and lastb for element ido-1, with ido even. The
+     input j is xj, the output j is yj. The versions with leg0 and block do the loads and the
+     stores too. */
+
+  /* On the block, 0 and 2 are the first elements of the rows 0 and 2, 1 and 3 the last elements of
+     the rows 1 and 3. l1ido is a ptrdiff_t because split.hpp computes this distance in 64 bits. */
+  static ALWAYS_INLINE(void) firstf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
+                                    Reg& y3)
+  {
+    const Reg tr1 = VADD(x1, x3);
+    const Reg tr2 = VADD(x0, x2);
+    y1            = VSUB(x0, x2);
+    y2            = VSUB(x3, x1);
+    y0            = VADD(tr1, tr2);
+    y3            = VSUB(tr2, tr1);
+  }
+  static ALWAYS_INLINE(void) firstf(const Vec* leg0, ptrdiff_t l1ido, Vec* block, int ido)
+  {
+    Reg y0, y1, y2, y3;
+    firstf(leg0[0], leg0[l1ido], leg0[2 * l1ido], leg0[3 * l1ido], y0, y1, y2, y3);
+    block[0]           = y0;
+    block[2 * ido - 1] = y1;
+    block[2 * ido]     = y2;
+    block[4 * ido - 1] = y3;
+  }
+  /* On the block, 0 and 2 are the last elements of the rows 0 and 2, 1 and 3 the first elements of
+     the rows 1 and 3. */
+  static ALWAYS_INLINE(void) lastf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
+                                   Reg& y3)
+  {
+    static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
+    const Reg           ti1         = SVMUL(minus_hsqt2, VADD(x1, x3));
+    const Reg           tr1         = SVMUL(minus_hsqt2, VSUB(x3, x1));
+    y0                              = VADD(tr1, x0);
+    y2                              = VSUB(x0, tr1);
+    y1                              = VSUB(ti1, x2);
+    y3                              = VADD(ti1, x2);
+  }
+  static ALWAYS_INLINE(void) lastf(const Vec* leg0, int l1ido, Vec* block, int ido)
+  {
+    Reg        y0, y1, y2, y3;
+    const Vec* last = leg0 + ido - 1;
+    lastf(last[0], last[l1ido], last[2 * l1ido], last[3 * l1ido], y0, y1, y2, y3);
+    block[ido - 1]     = y0;
+    block[ido]         = y1;
+    block[3 * ido - 1] = y2;
+    block[3 * ido]     = y3;
+  }
+  static ALWAYS_INLINE(void) firstb(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
+                                    Reg& y3)
+  {
+    static const Scalar two = 2;
+    const Reg           tr3 = SVMUL(two, x1);
+    const Reg           tr2 = VADD(x0, x3);
+    const Reg           tr1 = VSUB(x0, x3);
+    const Reg           tr4 = SVMUL(two, x2);
+    y0                      = VADD(tr2, tr3);
+    y2                      = VSUB(tr2, tr3);
+    y1                      = VSUB(tr1, tr4);
+    y3                      = VADD(tr1, tr4);
+  }
+  static ALWAYS_INLINE(void) firstb(const Vec* block, int ido, Vec* leg0, ptrdiff_t l1ido)
+  {
+    Reg y0, y1, y2, y3;
+    firstb(block[0], block[2 * ido - 1], block[2 * ido], block[4 * ido - 1], y0, y1, y2, y3);
+    leg0[0]         = y0;
+    leg0[l1ido]     = y1;
+    leg0[2 * l1ido] = y2;
+    leg0[3 * l1ido] = y3;
+  }
+  static ALWAYS_INLINE(void) lastb(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
+                                   Reg& y3)
+  {
+    static const Scalar minus_sqrt2 = (Scalar) -M_SQRT2; /* -2*sin(pi/4) = -sqrt(2) */
+    const Reg           tr1         = VSUB(x0, x2);
+    const Reg           tr2         = VADD(x0, x2);
+    const Reg           ti1         = VADD(x3, x1);
+    const Reg           ti2         = VSUB(x3, x1);
+    y0                              = VADD(tr2, tr2);
+    y1                              = SVMUL(minus_sqrt2, VSUB(ti1, tr1));
+    y2                              = VADD(ti2, ti2);
+    y3                              = SVMUL(minus_sqrt2, VADD(ti1, tr1));
+  }
+  static ALWAYS_INLINE(void) lastb(const Vec* block, int ido, Vec* leg0, int l1ido)
+  {
+    Reg y0, y1, y2, y3;
+    lastb(block[ido - 1], block[ido], block[3 * ido - 1], block[3 * ido], y0, y1, y2, y3);
+    Vec* last       = leg0 + ido - 1;
+    last[0]         = y0;
+    last[l1ido]     = y1;
+    last[2 * l1ido] = y2;
+    last[3 * l1ido] = y3;
+  }
 
   /* the butterfly of radf4 for the pair at x of leg 0; the other legs follow at a distance of s.
      w1 to w3 are the twiddles (re, im) of the pair. y0 and y2 are the pairs of the rows 0 and 2 of
@@ -181,14 +211,13 @@ template <class L> struct Real4
      ido % 4 == 0) or 2 (32-byte vectors): each row in whole 64-byte lines,
      one line per row per two pairs (vpl 4) or per pair (vpl 2). A line starts
      with c0 to c3, the vector carried over from the step before (the first
-     one for element 0), so that the last line ends with e0 to e3, the last elements.
+     one from firstf), so that the last line ends with e0 to e3 from lastf.
      The lines are aligned where ch is and ido is a multiple of vpl. */
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int pf, const int vpl)
   {
-    static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
-    const int           l1ido       = l1 * ido;
+    const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += ido) {
       const Vec* RESTRICT leg0 = cc + k;
       Vec* RESTRICT       ch0  = ch + 4 * k;
@@ -196,9 +225,9 @@ template <class L> struct Real4
       Vec* RESTRICT       ch2  = ch0 + 2 * ido;
       Vec* RESTRICT       ch3  = ch0 + 3 * ido;
       Reg                 o[8], q[8], c0, c1, c2, c3, e0, e1, e2, e3;
-      {
-        RADF4_FIRST(cc[k], cc[k + l1ido], cc[k + 2 * l1ido], cc[k + 3 * l1ido], c0, c1, c2, c3);
-      }
+      /* The first and the last elements are read from cc: with leg0, Clang keeps more addresses on
+         the stack in the loops of whole lines. */
+      firstf(cc[k], cc[k + l1ido], cc[k + 2 * l1ido], cc[k + 3 * l1ido], c0, c1, c2, c3);
       if (vpl == 4) {
         /* the lines ch0[i-2 .. i+1], ch2[i-2 .. i+1], ch1[ic-2 .. ic+1], ch3[ic-2 .. ic+1]
            from the pairs i and i+2 */
@@ -278,10 +307,8 @@ template <class L> struct Real4
           ch1[ic]     = o[5];
         }
       }
-      {
-        RADF4_LAST(cc[ido - 1 + k + l1ido], cc[ido - 1 + k + 3 * l1ido], cc[ido - 1 + k],
-                   cc[ido - 1 + k + 2 * l1ido], e0, e1, e2, e3);
-      }
+      lastf(cc[ido - 1 + k], cc[ido - 1 + k + l1ido], cc[ido - 1 + k + 2 * l1ido],
+            cc[ido - 1 + k + 3 * l1ido], e0, e1, e2, e3);
       if (vpl == 4) {
         ch0[ido - 4] = c0;
         ch0[ido - 3] = o[0];
@@ -325,8 +352,7 @@ template <class L> struct Real4
                                     const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                     const Scalar* RESTRICT wa3, const int pf)
   {
-    static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
-    const int           l1ido       = l1 * ido;
+    const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += 2 * ido) {
       const Vec*    leg0  = cc + k;
       Vec* RESTRICT block = ch + 4 * k;
@@ -335,12 +361,8 @@ template <class L> struct Real4
       /* the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3 */
       Vec *y0 = block + 1, *y2 = block + 2 * ido + 1;
       Vec *y1 = block + 2 * ido - 3, *y3 = block + 4 * ido - 3;
-      for (int r = 0; r < 2; ++r) {
-        const Vec* p = leg0 + r * ido;
-        Vec*       o = block + 4 * r * ido;
-        RADF4_FIRST(p[0], p[l1ido], p[2 * l1ido], p[3 * l1ido], o[0], o[2 * ido - 1], o[2 * ido],
-                    o[4 * ido - 1]);
-      }
+      firstf(leg0, l1ido, block, ido);
+      firstf(leg0 + ido, l1ido, block + 4 * ido, ido);
       for (int i = 2; i < ido; i += 2, x0 += 2, x2 += 2, y0 += 2, y2 += 2, y1 -= 2, y3 -= 2) {
         PF_PREFETCH(pf, y0, 1);
         PF_PREFETCH(pf, y0 + 4 * ido, 1);
@@ -390,12 +412,8 @@ template <class L> struct Real4
         Y_KEEP(y1);
         Y_KEEP(y3);
       }
-      for (int r = 0; r < 2; ++r) {
-        const Vec* p = leg0 + r * ido;
-        Vec*       o = block + 4 * r * ido;
-        RADF4_LAST(p[ido - 1 + l1ido], p[ido - 1 + 3 * l1ido], p[ido - 1], p[ido - 1 + 2 * l1ido],
-                   o[ido - 1], o[ido], o[3 * ido - 1], o[3 * ido]);
-      }
+      lastf(leg0, l1ido, block, ido);
+      lastf(leg0 + ido, l1ido, block + 4 * ido, ido);
     }
   }
 
@@ -403,8 +421,7 @@ template <class L> struct Real4
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int pf)
   {
-    static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
-    const int           l1ido       = l1 * ido;
+    const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
       if ((pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
         rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
@@ -424,11 +441,7 @@ template <class L> struct Real4
       return;
     }
     Vec* block = ch;
-    for (int k = 0; k < l1ido; k += ido, block += 4 * ido) {
-      const Vec* leg0 = cc + k;
-      RADF4_FIRST(leg0[0], leg0[l1ido], leg0[2 * l1ido], leg0[3 * l1ido], block[0],
-                  block[2 * ido - 1], block[2 * ido], block[4 * ido - 1]);
-    }
+    for (int k = 0; k < l1ido; k += ido, block += 4 * ido) firstf(cc + k, l1ido, block, ido);
     if (ido < 2) return;
     if (ido == 3) {
       /* one pair per row: i = 2, ic = 1 */
@@ -457,13 +470,7 @@ template <class L> struct Real4
       }
       if (ido % 2 == 1) return;
     }
-    block = ch;
-    for (int k = 0; k < l1ido; k += ido, block += 4 * ido) {
-      const Vec* leg0 = cc + k;
-      RADF4_LAST(leg0[ido - 1 + l1ido], leg0[ido - 1 + 3 * l1ido], leg0[ido - 1],
-                 leg0[ido - 1 + 2 * l1ido], block[ido - 1], block[ido], block[3 * ido - 1],
-                 block[3 * ido]);
-    }
+    for (int k = 0; k < l1ido; k += ido) lastf(cc + k, l1ido, ch + 4 * k, ido);
   }
 
   /* the butterfly of radb4 for the pair (i-1, i) of the legs: the pair of leg j goes to d[j*ds],
@@ -514,9 +521,7 @@ template <class L> struct Real4
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int pf, const int vpl)
   {
-    static const Scalar minus_sqrt2 = (Scalar) -M_SQRT2; /* -2*sin(pi/4) = -sqrt(2) */
-    static const Scalar two         = 2;
-    const int           l1ido       = l1 * ido;
+    const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += ido) {
       const Vec* RESTRICT block = cc + 4 * k;
       Vec* RESTRICT       ch0   = ch + k;
@@ -524,11 +529,7 @@ template <class L> struct Real4
       Vec* RESTRICT       ch2   = ch0 + 2 * l1ido;
       Vec* RESTRICT       ch3   = ch0 + 3 * l1ido;
       Reg                 o[8], q[8], c0, c1, c2, c3, e0, e1, e2, e3;
-      {
-        Reg tr1, tr2, tr3, tr4;
-        RADB4_FIRST(block[0], block[4 * ido - 1], block[2 * ido], block[2 * ido - 1], c0, c1, c2,
-                    c3);
-      }
+      firstb(block[0], block[2 * ido - 1], block[2 * ido], block[4 * ido - 1], c0, c1, c2, c3);
       if (vpl == 4) {
         for (int i = 2; i < ido - 2; i += 4) {
           PF_PREFETCH(pf, ch0 + i - 2, 1);
@@ -600,9 +601,7 @@ template <class L> struct Real4
           ch3[i]     = o[7];
         }
       }
-      {
-        RADB4_LAST(block[ido], block[3 * ido], block[ido - 1], block[3 * ido - 1], e0, e1, e2, e3);
-      }
+      lastb(block[ido - 1], block[ido], block[3 * ido - 1], block[3 * ido], e0, e1, e2, e3);
       if (vpl == 4) {
         ch0[ido - 4] = c0;
         ch0[ido - 3] = o[0];
@@ -646,8 +645,6 @@ template <class L> struct Real4
                                     const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                     const Scalar* RESTRICT wa3, const int pf)
   {
-    static const Scalar minus_sqrt2 = (Scalar) -M_SQRT2; /* -2*sin(pi/4) = -sqrt(2) */
-    static const Scalar two         = 2;
     /* YCPLXMUL_FSIGN as VCPLXMUL with the twiddles as they are */
     const Scalar fsign = +1;
     const int    l1ido = l1 * ido;
@@ -659,13 +656,8 @@ template <class L> struct Real4
       const Vec *x3 = block + 4 * ido - 3, *x1 = block + 2 * ido - 3;
       /* the pairs of the legs */
       Vec *y0 = leg0 + 1, *y1 = y0 + l1ido, *y2 = y0 + 2 * l1ido, *y3 = y0 + 3 * l1ido;
-      for (int r = 0; r < 2; ++r) {
-        const Vec* p = block + 4 * r * ido;
-        Vec*       o = leg0 + r * ido;
-        Reg        tr1, tr2, tr3, tr4;
-        RADB4_FIRST(p[0], p[4 * ido - 1], p[2 * ido], p[2 * ido - 1], o[0], o[l1ido], o[2 * l1ido],
-                    o[3 * l1ido]);
-      }
+      firstb(block, ido, leg0, l1ido);
+      firstb(block + 4 * ido, ido, leg0 + ido, l1ido);
       for (int i  = 2; i < ido;
            i += 2, x0 += 2, x2 += 2, x3 -= 2, x1 -= 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
@@ -721,12 +713,8 @@ template <class L> struct Real4
         Y_KEEP(y2);
         Y_KEEP(y3);
       }
-      for (int r = 0; r < 2; ++r) {
-        const Vec* p = block + 4 * r * ido;
-        Vec*       o = leg0 + r * ido;
-        RADB4_LAST(p[ido], p[3 * ido], p[ido - 1], p[3 * ido - 1], o[ido - 1], o[ido - 1 + l1ido],
-                   o[ido - 1 + 2 * l1ido], o[ido - 1 + 3 * l1ido]);
-      }
+      lastb(block, ido, leg0, l1ido);
+      lastb(block + 4 * ido, ido, leg0 + ido, l1ido);
     }
   }
 
@@ -734,9 +722,7 @@ template <class L> struct Real4
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int pf)
   {
-    static const Scalar minus_sqrt2 = (Scalar) -M_SQRT2; /* -2*sin(pi/4) = -sqrt(2) */
-    static const Scalar two         = 2;
-    const int           l1ido       = l1 * ido;
+    const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
       if ((pf & PF_ROWS) && ido % 2 == 0 && ido > 2 && l1 % 2 == 0) {
         rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
@@ -756,12 +742,7 @@ template <class L> struct Real4
       return;
     }
     const Vec* block = cc;
-    for (int k = 0; k < l1ido; k += ido, block += 4 * ido) {
-      Vec* leg0 = ch + k;
-      Reg  tr1, tr2, tr3, tr4;
-      RADB4_FIRST(block[0], block[4 * ido - 1], block[2 * ido], block[2 * ido - 1], leg0[0],
-                  leg0[l1ido], leg0[2 * l1ido], leg0[3 * l1ido]);
-    }
+    for (int k = 0; k < l1ido; k += ido, block += 4 * ido) firstb(block, ido, ch + k, l1ido);
     if (ido < 2) return;
     if (ido == 3) {
       /* one pair per row: i = 2, ic = 1 */
@@ -783,12 +764,7 @@ template <class L> struct Real4
       }
       if (ido % 2 == 1) return;
     }
-    block = cc;
-    for (int k = 0; k < l1ido; k += ido, block += 4 * ido) {
-      Vec* leg0 = ch + k;
-      RADB4_LAST(block[ido], block[3 * ido], block[ido - 1], block[3 * ido - 1], leg0[ido - 1],
-                 leg0[ido - 1 + l1ido], leg0[ido - 1 + 2 * l1ido], leg0[ido - 1 + 3 * l1ido]);
-    }
+    for (int k = 0; k < l1ido; k += ido) lastb(cc + 4 * k, ido, ch + k, l1ido);
   }
 
   template <int F>
@@ -881,5 +857,3 @@ private:
   }
 };
 } /* namespace */
-#undef RADF4_LAST
-#undef RADB4_LAST

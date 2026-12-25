@@ -6,8 +6,8 @@
    The backward first pass needs a scratch array: split_top_ps gets it from the caller,
    split_top_inplace_ps has it on the stack.
 
-   Needs: Fft, SplitPos (fft.hpp), passes.hpp for the blocks, SplitTop, RADF4_FIRST and
-   RADB4_FIRST (radix_real_4.hpp), the flags (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
+   Needs: Fft, SplitPos (fft.hpp), passes.hpp for the blocks, SplitTop, Real4 (radix_real_4.hpp),
+   the flags (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -289,8 +289,8 @@ void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, int r,
        the function */
     /* clang-format off */
     SPLIT_REAL_WALK(2, const Vec* cc = in + (size_t) P * k, cc, Vec* ch = dst + hi.off, ch, {
-      { RADF4_FIRST(cc[0], cc[ls], cc[2 * ls], cc[3 * ls], ch[0], ch[1], ch[2], ch[3]); }
-      { RADF4_FIRST(cc[P], cc[P + ls], cc[P + 2 * ls], cc[P + 3 * ls], ch[4], ch[5], ch[6], ch[7]); }
+      Real4<L>::firstf(cc, ls, ch, 1);
+      Real4<L>::firstf(cc + P, ls, ch + 4, 1);
     })
   }
 }
@@ -336,12 +336,11 @@ void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, int r
   } else {
     const int    l1 = n / P / 4;
     const size_t ls = (size_t) P * l1;
-    Reg          tr1, tr2, tr3, tr4;
     assert(r == 4 && l1 % 2 == 0);
     /* clang-format off */
     SPLIT_REAL_WALK(2, Vec* ch = out + (size_t) P * k, ch, const Vec* cc = src + hi.off, cc, {
-      { RADB4_FIRST(cc[0], cc[3], cc[2], cc[1], ch[0], ch[ls], ch[2 * ls], ch[3 * ls]); }
-      { RADB4_FIRST(cc[4], cc[7], cc[6], cc[5], ch[P], ch[P + ls], ch[P + 2 * ls], ch[P + 3 * ls]); }
+      Real4<L>::firstb(cc, 1, ch, ls);
+      Real4<L>::firstb(cc + 4, 1, ch + P, ls);
     })
   }
 }
@@ -562,6 +561,3 @@ void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec* x, Vec* y, const 
   for (size_t k = 0; k < 2 * (size_t) p * M; ++k) y[k] = x[k];
   split_top_ps(p, mode, M, y, x, wa, e, stk, SplitTop<L>::stack_bytes / SplitTop<L>::max_radix, pf);
 }
-
-#undef RADF4_FIRST
-#undef RADB4_FIRST
