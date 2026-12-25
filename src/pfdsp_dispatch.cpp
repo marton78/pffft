@@ -107,16 +107,13 @@ const char *pfdsp_default_variant(void) { return pfdsp_variants[pfdsp_best() - 1
 
 #else /* one variant */
 
-#include "simd/pf_fma_x86.h" /* PFFFT_X86_HAVE_FMA */
-
 /* x86-64-v3 has more than AVX2 and FMA (BMI1, BMI2, LZCNT, MOVBE, F16C),
-   but those two are what the compiler can use in this code
-   (PFFFT_X86_HAVE_FMA: pf_fma_x86.h). ARM64EC defines _M_X64, but is Arm
-   code. */
+   but those two are what the compiler can use in this code. ARM64EC defines
+   _M_X64, but is Arm code. */
 #if defined(PFFFT_SIMD_DISABLE)
 #  define PFDSP_BUILD_NAME "scalar"
 #elif !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
-#  if defined(__AVX2__) && defined(PFFFT_X86_HAVE_FMA)
+#  if defined(__AVX2__) && defined(__FMA__)
 #    define PFDSP_BUILD_NAME "x86-64-v3"
 #  else
 #    define PFDSP_BUILD_NAME "x86-64"

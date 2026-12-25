@@ -41,9 +41,8 @@
   wider kernels of float. It needs AVX-512F and FMA, no other extension of
   AVX-512.
 */
-#include "pf_fma_x86.h"
-#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(PFFFT_X86_HAVE_FMA) && \
-    defined(__AVX512F__) && !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
+#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(__FMA__) && \
+    defined(__AVX512F__) && defined(__x86_64__)
 #include <immintrin.h>
 /* the vectors aligned to 16 bytes, so that the transforms take the buffers
    that the four-lane structs take (see pf_avx_double.h): GCC, Clang and
@@ -56,17 +55,9 @@ struct Avx512F64x8
   static constexpr bool requires_align = true;
 
   using Scalar = double;
-#  if defined(__GNUC__) || defined(__clang__)
   using Vec __attribute__((aligned(16))) = __m512d;
-#  else
-  using Vec = __m512d;
-#  endif
   using Reg = Vec;
-#  if defined(__GNUC__) || defined(__clang__)
   union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
-#  else
-  union PF_MAY_ALIAS Union
-#  endif
   {
     Vec    v;
     Scalar f[lanes];

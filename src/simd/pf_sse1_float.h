@@ -34,11 +34,10 @@
 #define PF_SSE1_FLT_H
 
 /* SSE, float, 4 lanes */
-#include "pf_fma_x86.h" /* PFFFT_X86_HAVE_SSE */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE)
+#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__SSE__)
 
 #include <xmmintrin.h>
-#ifdef PFFFT_X86_HAVE_FMA /* pf_fma_x86.h */
+#ifdef __FMA__
 #  include <immintrin.h>
 /*
   Two four-lane vectors in one register (PF_V8SF; see L::wide in
@@ -48,7 +47,7 @@
   with 8 vector registers, the kernels' 16 streams would spill.
   PFFFT_DISABLE_WIDE leaves them out.
 */
-#  if defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && (defined(__x86_64__) || defined(_M_X64))
+#  if defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && defined(__x86_64__)
 #    define PF_V8SF 1
 #  endif
 #endif
@@ -76,7 +75,7 @@ struct SseF32x4
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return _mm_mul_ps(a, b); }
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b) { return _mm_div_ps(a, b); }
   static ALWAYS_INLINE(Vec) sqrt(Vec a) { return _mm_sqrt_ps(a); }
-#  ifdef PFFFT_X86_HAVE_FMA
+#  ifdef __FMA__
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm_fmadd_ps(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm_fnmadd_ps(a, b, c); }
 #  endif
@@ -171,7 +170,7 @@ struct SseF32x4
 };
 } /* namespace */
 #  define PF_OPS SseF32x4
-#  ifndef PFFFT_X86_HAVE_FMA
+#  ifndef __FMA__
 #    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
 

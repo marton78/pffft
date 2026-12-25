@@ -37,8 +37,8 @@
    The architecture alone does not imply NEON: it is optional on ARMv7 and can
    be disabled on AArch64 (+nosimd). The compiler defines __ARM_NEON when it may
    emit NEON; not the legacy __ARM_NEON__, which Apple clang keeps defining with
-   +nosimd. MSVC defines only _M_ARM64. */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && (defined(__ARM_NEON) || defined(_M_ARM64))
+   +nosimd. The compiler defines __arm__ for 32-bit Arm only. */
+#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__ARM_NEON)
 #  include <arm_neon.h>
 namespace {
 struct NeonF32x4
@@ -62,8 +62,7 @@ struct NeonF32x4
        for Android, it is 16 bytes. GCC and Clang load and store the vectors
        with vld1.64 and vst1.64 and a hint that the address has this alignment.
        These instructions fault on a buffer that is aligned less. */
-#  if (defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)) && \
-      defined(__ARM_FEATURE_UNALIGNED)
+#  if !defined(__arm__) && defined(__ARM_FEATURE_UNALIGNED)
   using Vec __attribute__((aligned(4))) = float32x4_t;
   static constexpr bool requires_align  = false;
   static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x3) == 0; }
@@ -89,17 +88,16 @@ struct NeonF32x4
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return vaddq_f32(a, b); }
   static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return vsubq_f32(a, b); }
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return vmulq_f32(a, b); }
-/* Use true fused multiply-add when available (AArch64 always, ARMv7 with VFPv4+).
-   MSVC for ARM64 defines none of the GCC/Clang macros, only _M_ARM64. */
-#  if defined(__aarch64__) || defined(__arm64__) || defined(__ARM_FEATURE_FMA) || defined(_M_ARM64)
+/* the fused multiply-add where there is one: on 64-bit Arm always, on 32-bit
+   Arm with VFPv4 */
+#  if !defined(__arm__) || defined(__ARM_FEATURE_FMA)
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return vfmaq_f32(c, a, b); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vfmsq_f32(c, a, b); }
 #  else
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return vmlaq_f32(c, a, b); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vmlsq_f32(c, a, b); }
 #  endif
-/* AArch64; clang's ARM64EC defines __ARM_NEON and _M_ARM64EC, not __aarch64__ */
-#  if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+#  ifndef __arm__
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b) { return vdivq_f32(a, b); }
   static ALWAYS_INLINE(Vec) sqrt(Vec a) { return vsqrtq_f32(a); }
 #  else
@@ -140,17 +138,15 @@ struct NeonF32x4
     even                  = t.val[0];
     odd                   = t.val[1];
   }
-/* ARMv7: use inline asm (vtrn+vswp) which is faster than intrinsics.
-   AArch64: use intrinsics (the 32-bit asm syntax is invalid there). */
-#  if defined(__arm__) && !defined(__aarch64__) && !defined(__arm64__) && \
-      (defined(__GNUC__) || defined(__clang__))
+#  ifdef __arm__
+  /* inline asm (vtrn, vswp), which is faster than intrinsics */
   static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
   {
     __asm__("vtrn.32 %q0, %q1;\n vtrn.32 %q2,%q3\n vswp %f0,%e2\n vswp %f1,%e3"
             : "+w"(r0), "+w"(r1), "+w"(r2), "+w"(r3));
   }
-#  elif defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
-  /* AArch64: use trn1/trn2 at 32-bit and 64-bit granularity.
+#  else
+  /* trn1/trn2 at 32-bit and 64-bit granularity.
      This avoids float32x4x2_t struct intermediates from vzipq, giving
      the compiler single-vector results and better register allocation.
      Step 1: trn1/trn2.4s transpose pairs of 32-bit elements.
@@ -165,19 +161,6 @@ struct NeonF32x4
     r2                   = vreinterpretq_f32_f64(vtrn2q_f64(t0, t2));
     r1                   = vreinterpretq_f32_f64(vtrn1q_f64(t1, t3));
     r3                   = vreinterpretq_f32_f64(vtrn2q_f64(t1, t3));
-  }
-#  else
-  /* Fallback for compilers without the ARMv7 inline asm or AArch64 intrinsics paths */
-  static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
-  {
-    const float32x4x2_t t0 = vzipq_f32(r0, r2);
-    const float32x4x2_t t1 = vzipq_f32(r1, r3);
-    const float32x4x2_t u0 = vzipq_f32(t0.val[0], t1.val[0]);
-    const float32x4x2_t u1 = vzipq_f32(t0.val[1], t1.val[1]);
-    r0                     = u0.val[0];
-    r1                     = u0.val[1];
-    r2                     = u1.val[0];
-    r3                     = u1.val[1];
   }
 #  endif
 

@@ -39,7 +39,6 @@
 /* AVX, double, 4 lanes: the operations as pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__AVX__)
 #include <immintrin.h>
-#include "pf_fma_x86.h"
 /* Two alignments matter here:
    - The interface asks for buffers aligned to 32 bytes, with every x86 backend
      for double (pffft_double.h). aligned() checks this, and so do the
@@ -61,7 +60,7 @@ struct AvxF64x4
   static constexpr bool requires_align = true;
 
   using Scalar = double;
-#if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
+#ifdef PFFFT_AVX_DOUBLE_UNALIGNED
   using Vec __attribute__((aligned(16))) = __m256d;
   static constexpr int stack_align       = 64; /* the type aligns an array less than its registers */
 #else
@@ -72,7 +71,7 @@ struct AvxF64x4
   /* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as Microsoft's
      ABI does, where the union would keep the 32 bytes of __m256d whatever Vec
      says; packed and aligned to 16 it has 16 in both layouts */
-#if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
+#ifdef PFFFT_AVX_DOUBLE_UNALIGNED
   union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
 #else
   union PF_MAY_ALIAS Union
@@ -87,7 +86,7 @@ struct AvxF64x4
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return _mm256_add_pd(a, b); }
   static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return _mm256_sub_pd(a, b); }
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return _mm256_mul_pd(a, b); }
-#ifdef PFFFT_X86_HAVE_FMA /* pf_fma_x86.h */
+#ifdef __FMA__
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm256_fmadd_pd(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_pd(a, b, c); }
 #endif
@@ -96,9 +95,7 @@ struct AvxF64x4
   static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
-  /* Two shuffles within the 128-bit lanes and two across them. Spelled with
-     extracts and inserts of the 128-bit halves it took eight, which GCC and
-     MSVC emit as written (Clang merges some of them). */
+  /* two shuffles within the 128-bit lanes and two across them */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const Vec even = _mm256_unpacklo_pd(a, b); /* a0 b0 a2 b2 */
@@ -177,7 +174,7 @@ struct AvxF64x4
 };
 } /* namespace */
 #  define PF_OPS AvxF64x4
-#  ifndef PFFFT_X86_HAVE_FMA
+#  ifndef __FMA__
 #    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
 

@@ -39,7 +39,7 @@
 /* NEON of 64-bit Arm, double, 4 lanes in two registers: the operations as
    pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && \
-    ((defined(__ARM_NEON) && (defined(__aarch64__) || defined(__arm64__))) || defined(_M_ARM64))
+    defined(__ARM_NEON) && defined(__aarch64__)
 #  include "pf_may_alias.h"
 #  include <arm_neon.h>
 namespace {

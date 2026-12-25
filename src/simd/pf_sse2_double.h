@@ -38,8 +38,7 @@
 
 /* SSE2, double, 4 lanes in two registers: the operations as pf_ops.h
    describes them */
-#include "pf_fma_x86.h" /* PFFFT_X86_HAVE_SSE2 */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE2)
+#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__SSE2__)
 #  include "pf_may_alias.h"
 #  include <emmintrin.h>
 namespace {

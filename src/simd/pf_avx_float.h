@@ -40,9 +40,8 @@
   other 256-bit kernels of float. 32-bit x86, with 8 vector registers,
   does not get it.
 */
-#include "pf_fma_x86.h"
-#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(PFFFT_X86_HAVE_FMA) && \
-    defined(__AVX2__) && !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
+#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(__FMA__) && \
+    defined(__AVX2__) && defined(__x86_64__)
 #include <immintrin.h>
 /* the vectors aligned to 16 bytes, as the four-lane struct's: the transforms
    take float buffers aligned to 16 bytes. GCC, Clang and clang-cl then load
@@ -56,17 +55,9 @@ struct AvxF32x8
   static constexpr bool requires_align = true;
 
   using Scalar = float;
-#  if defined(__GNUC__) || defined(__clang__)
   using Vec __attribute__((aligned(16))) = __m256;
-#  else
-  using Vec = __m256;
-#  endif
   using Reg = Vec;
-#  if defined(__GNUC__) || defined(__clang__)
   union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
-#  else
-  union PF_MAY_ALIAS Union
-#  endif
   {
     Vec    v;
     Scalar f[lanes];
