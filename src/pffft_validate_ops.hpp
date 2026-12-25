@@ -4,9 +4,9 @@
    the pairs where the backend has them, but not the prefetch, which has no
    result.
 
-   The expected lanes are strings, and there are no constants of type Scalar:
-   the compiler puts those of a file together, and the ones here would move
-   those of the transforms. */
+   The expected values are integers. There are no constants of type Scalar: the
+   compiler puts those of a file together, and the ones here would move those of
+   the transforms. */
 
 namespace {
 
@@ -50,61 +50,59 @@ template <class L> struct OpsTest
       ++numErrs;
     }
   }
-  /* want: integers, one space between them (no strtol: the library uses few
-     functions of the C runtime, see tests/check_runtime_refs.cmake) */
-  NEVER_INLINE(void) expect(const char* op, const Scalar* got, const char* want)
+  /* the first n lanes of op's result */
+  NEVER_INLINE(void) expect(const char* op, const Scalar* got, const int* want, int n)
   {
-    for (int k = 0;; ++k) {
-      const bool negative = *want == '-';
-      int        n        = 0;
-      for (want += negative; *want >= '0'; ++want) n = 10 * n + (*want - '0');
-      expect(op, k, got[k], negative ? -n : n);
-      if (!*want++) break;
-    }
+    for (int k = 0; k < n; ++k) expect(op, k, got[k], want[k]);
   }
-  void expect(const char* op, Vec v, const char* want)
+  template <int N> void expect(const char* op, const Scalar* got, const int (&want)[N])
   {
+    expect(op, got, want, N);
+  }
+  template <int N> void expect(const char* op, Vec v, const int (&want)[N])
+  {
+    static_assert(N == L::lanes, "one expected value for each lane");
     Union u;
     u.v = v;
-    expect(op, u.f, want);
+    expect(op, u.f, want, N);
   }
 
   void four_lanes()
   {
     const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 4), c = VLOAD_ALIGNED(x + 8);
-    expect("VLOAD_ALIGNED", b, "5 6 7 8");
-    expect("VLOAD_UNALIGNED", VLOAD_UNALIGNED(x + 1), "2 3 4 5");
-    expect("VMSUB", VMSUB(a, b, c), "4 -2 -10 -20");
-    expect("VSET_LANE0", VSET_LANE0(a, x[8]), "9 2 3 4");
+    expect("VLOAD_ALIGNED", b, {5, 6, 7, 8});
+    expect("VLOAD_UNALIGNED", VLOAD_UNALIGNED(x + 1), {2, 3, 4, 5});
+    expect("VMSUB", VMSUB(a, b, c), {4, -2, -10, -20});
+    expect("VSET_LANE0", VSET_LANE0(a, x[8]), {9, 2, 3, 4});
 #ifndef PFFFT_PRECISION_DOUBLE
     VSTORE_UNALIGNED(out + 1, a);
-    expect("VSTORE_UNALIGNED", out + 1, "1 2 3 4");
-    expect("VDIV", VDIV(VMUL(a, b), b), "1 2 3 4");
-    expect("VSQRT", VSQRT(VMUL(b, b)), "5 6 7 8");
+    expect("VSTORE_UNALIGNED", out + 1, {1, 2, 3, 4});
+    expect("VDIV", VDIV(VMUL(a, b), b), {1, 2, 3, 4});
+    expect("VSQRT", VSQRT(VMUL(b, b)), {5, 6, 7, 8});
 #endif
   }
 
   void eight_lanes()
   {
     const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 8), c = VLOAD_ALIGNED(x + 16);
-    expect("VLOAD_ALIGNED", b, "9 10 11 12 13 14 15 16");
-    expect("VLOAD_UNALIGNED", VLOAD_UNALIGNED(x + 1), "2 3 4 5 6 7 8 9");
-    expect("VZERO", VZERO(), "0 0 0 0 0 0 0 0");
-    expect("LD_PS1", LD_PS1(x[4]), "5 5 5 5 5 5 5 5");
-    expect("VADD", VADD(a, b), "10 12 14 16 18 20 22 24");
-    expect("VSUB", VSUB(VADD(a, a), b), "-7 -6 -5 -4 -3 -2 -1 0");
-    expect("VMUL", VMUL(a, b), "9 20 33 48 65 84 105 128");
-    expect("VMADD", VMADD(a, b, c), "26 38 52 68 86 106 128 152");
-    expect("VMSUB", VMSUB(a, b, c), "8 -2 -14 -28 -44 -62 -82 -104");
-    expect("VSWAPHL", VSWAPHL(a, b), "9 10 11 12 5 6 7 8");
+    expect("VLOAD_ALIGNED", b, {9, 10, 11, 12, 13, 14, 15, 16});
+    expect("VLOAD_UNALIGNED", VLOAD_UNALIGNED(x + 1), {2, 3, 4, 5, 6, 7, 8, 9});
+    expect("VZERO", VZERO(), {0, 0, 0, 0, 0, 0, 0, 0});
+    expect("LD_PS1", LD_PS1(x[4]), {5, 5, 5, 5, 5, 5, 5, 5});
+    expect("VADD", VADD(a, b), {10, 12, 14, 16, 18, 20, 22, 24});
+    expect("VSUB", VSUB(VADD(a, a), b), {-7, -6, -5, -4, -3, -2, -1, 0});
+    expect("VMUL", VMUL(a, b), {9, 20, 33, 48, 65, 84, 105, 128});
+    expect("VMADD", VMADD(a, b, c), {26, 38, 52, 68, 86, 106, 128, 152});
+    expect("VMSUB", VMSUB(a, b, c), {8, -2, -14, -28, -44, -62, -82, -104});
+    expect("VSWAPHL", VSWAPHL(a, b), {9, 10, 11, 12, 5, 6, 7, 8});
 
     Vec p, q;
     INTERLEAVE2(a, b, p, q);
-    expect("INTERLEAVE2 lo", p, "1 9 2 10 3 11 4 12");
-    expect("INTERLEAVE2 hi", q, "5 13 6 14 7 15 8 16");
+    expect("INTERLEAVE2 lo", p, {1, 9, 2, 10, 3, 11, 4, 12});
+    expect("INTERLEAVE2 hi", q, {5, 13, 6, 14, 7, 15, 8, 16});
     UNINTERLEAVE2(a, b, p, q);
-    expect("UNINTERLEAVE2 even", p, "1 3 5 7 9 11 13 15");
-    expect("UNINTERLEAVE2 odd", q, "2 4 6 8 10 12 14 16");
+    expect("UNINTERLEAVE2 even", p, {1, 3, 5, 7, 9, 11, 13, 15});
+    expect("UNINTERLEAVE2 odd", q, {2, 4, 6, 8, 10, 12, 14, 16});
 
     Vec rows[16], back[16], r[8]; /* 8 rows, one vector apart */
     for (int s = 0; s < 8; ++s) rows[2 * s] = VLOAD_ALIGNED(x + 8 * s);
@@ -128,13 +126,13 @@ template <class L> struct OpsTest
     const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 4);
     Vec       p, q;
     Ops::pairs(a, b, p, q);
-    expect("pairs lo", p, "1 5 3 7");
-    expect("pairs hi", q, "2 6 4 8");
+    expect("pairs lo", p, {1, 5, 3, 7});
+    expect("pairs hi", q, {2, 6, 4, 8});
     Ops::store_pair_lo(out, a);
-    expect("store_pair_lo", out, "1 2");
+    expect("store_pair_lo", out, {1, 2});
     Ops::store_pair_hi(out, a);
-    expect("store_pair_hi", out, "3 4");
-    expect("load_pairs", Ops::load_pairs(x + 6, x + 2), "7 8 3 4");
+    expect("store_pair_hi", out, {3, 4});
+    expect("load_pairs", Ops::load_pairs(x + 6, x + 2), {7, 8, 3, 4});
   }
 
   void wide()
@@ -143,39 +141,39 @@ template <class L> struct OpsTest
 
     const Scalar *const a = x, *const b = x + 8, *const c = x + 16;
     Wide::store(out + 1, Wide::load(x + 1));
-    expect("Wide::load, Wide::store", out + 1, "2 3 4 5 6 7 8 9");
+    expect("Wide::load, Wide::store", out + 1, {2, 3, 4, 5, 6, 7, 8, 9});
     Wide::store(out, Wide::add(Wide::load(a), Wide::load(b)));
-    expect("Wide::add", out, "10 12 14 16 18 20 22 24");
+    expect("Wide::add", out, {10, 12, 14, 16, 18, 20, 22, 24});
     Wide::store(out, Wide::sub(Wide::load(b), Wide::load(a)));
-    expect("Wide::sub", out, "8 8 8 8 8 8 8 8");
+    expect("Wide::sub", out, {8, 8, 8, 8, 8, 8, 8, 8});
     Wide::store(out, Wide::mul(Wide::load(a), Wide::load(b)));
-    expect("Wide::mul", out, "9 20 33 48 65 84 105 128");
+    expect("Wide::mul", out, {9, 20, 33, 48, 65, 84, 105, 128});
     Wide::store(out, Wide::madd(Wide::load(a), Wide::load(b), Wide::load(c)));
-    expect("Wide::madd", out, "26 38 52 68 86 106 128 152");
+    expect("Wide::madd", out, {26, 38, 52, 68, 86, 106, 128, 152});
     Wide::store(out, Wide::msub(Wide::load(a), Wide::load(b), Wide::load(c)));
-    expect("Wide::msub", out, "-8 2 14 28 44 62 82 104");
+    expect("Wide::msub", out, {-8, 2, 14, 28, 44, 62, 82, 104});
     Wide::store(out, Wide::nmadd(Wide::load(a), Wide::load(b), Wide::load(c)));
-    expect("Wide::nmadd", out, "8 -2 -14 -28 -44 -62 -82 -104");
+    expect("Wide::nmadd", out, {8, -2, -14, -28, -44, -62, -82, -104});
     Wide::store(out, Wide::load1(x + 4));
-    expect("Wide::load1", out, "5 5 5 5 5 5 5 5");
+    expect("Wide::load1", out, {5, 5, 5, 5, 5, 5, 5, 5});
     Wide::store(out, Wide::set1(x[5]));
-    expect("Wide::set1", out, "6 6 6 6 6 6 6 6");
+    expect("Wide::set1", out, {6, 6, 6, 6, 6, 6, 6, 6});
     Wide::store(out, Wide::lohi(Wide::load(a), Wide::load(b)));
-    expect("Wide::lohi", out, "1 2 3 4 13 14 15 16");
+    expect("Wide::lohi", out, {1, 2, 3, 4, 13, 14, 15, 16});
     Wide::store(out, Wide::hilo(Wide::load(a), Wide::load(b)));
-    expect("Wide::hilo", out, "5 6 7 8 9 10 11 12");
+    expect("Wide::hilo", out, {5, 6, 7, 8, 9, 10, 11, 12});
     Wide::store(out, Wide::swap(Wide::load(a)));
-    expect("Wide::swap", out, "5 6 7 8 1 2 3 4");
+    expect("Wide::swap", out, {5, 6, 7, 8, 1, 2, 3, 4});
     Wide::store(out, Wide::permute(Wide::load(a), Wide::interleave_index()));
-    expect("Wide::permute", out, "1 5 2 6 3 7 4 8");
+    expect("Wide::permute", out, {1, 5, 2, 6, 3, 7, 4, 8});
 
     const Vec lo = VLOAD_ALIGNED(x), hi = VLOAD_ALIGNED(x + 12);
     Wide::store(out, Wide::load2(&lo, &hi));
-    expect("Wide::load2", out, "1 2 3 4 13 14 15 16");
+    expect("Wide::load2", out, {1, 2, 3, 4, 13, 14, 15, 16});
     Vec p, q;
     Wide::store2(&p, &q, Wide::load(x));
-    expect("Wide::store2 lo", p, "1 2 3 4");
-    expect("Wide::store2 hi", q, "5 6 7 8");
+    expect("Wide::store2 lo", p, {1, 2, 3, 4});
+    expect("Wide::store2 hi", q, {5, 6, 7, 8});
   }
 
   int numErrs = 0;
