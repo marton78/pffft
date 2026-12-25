@@ -87,6 +87,33 @@ void SplitPos::next()
   }
 }
 
+/* The position of the composed real sweeps in the leaf blocks of a split transform. A sweep handles
+   eight consecutive vectors of a leaf block at a time (a row) and goes through all leaf blocks
+   before it takes the next row. The leaf blocks come in the order of their elements,
+   J = j_1 + p_1*J'. A group is the p_1 blocks with the same J'. They are M_1 vectors apart, so a
+   plain loop walks over them. `lower` gives the start of each group: it is the position in the
+   levels below the top one. With a single level there is only one group. */
+struct LeafGroups
+{
+  int      count; /* the number of groups */
+  SplitPos lower;
+
+  /* goes to the first row of the first group, for a transform of length n with the factors ifac */
+  void init(int n, const int* ifac, int levels)
+  {
+    lower.init(n / ifac[2], ifac + 3, levels - 1); /* ifac + 3: the radices after the first one */
+    count = 1;
+    for (int l = 0; l < levels - 1; ++l) count *= lower.p[l];
+  }
+  /* the first vector of the row in the first block of the group */
+  ALWAYS_INLINE(size_t) offset() const { return lower.off; }
+  /* only for a transform with several levels */
+  ALWAYS_INLINE(void) next_group() { lower.next(); }
+  /* To be called after the last group. With several levels, next_group() has then gone on to the
+     next vector of the first group, one of the eight. */
+  ALWAYS_INLINE(void) next_row(int levels) { lower.off += levels > 1 ? 7 : 8; }
+};
+
 /* The library's aligned memory, freed with aligned_free. A null pointer if there is none. api.hpp
    defines the two functions. */
 void* aligned_malloc(size_t bytes);
@@ -311,9 +338,11 @@ struct Fft
                                 int levels, Thresholds thr);
   static Vec* cfft_split_blocks_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac,
                                    int isign, int levels, Thresholds thr);
-  static NEVER_INLINE(void) split_real_dein_composed(int n, const int* ifac, int levels, int r,
+  template <int r>
+  static NEVER_INLINE(void) split_real_dein_composed(int n, const int* ifac, int levels,
                                                      const Vec* RESTRICT in, Vec* RESTRICT dst);
-  static NEVER_INLINE(void) split_real_inter_composed(int n, const int* ifac, int levels, int r,
+  template <int r>
+  static NEVER_INLINE(void) split_real_inter_composed(int n, const int* ifac, int levels,
                                                       const Vec* RESTRICT src, Vec* RESTRICT out);
   static NEVER_INLINE(Vec*) rfftf1_from2_ps(int n, Vec* in, Vec* work1, Vec* work2,
                                             const Scalar* wa, const int* ifac, int pf_mask);
