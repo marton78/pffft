@@ -284,18 +284,20 @@ template <class L> struct Cplx4
     }
     for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 4 * ido) {
       for (int i = 0; i < ido - 1; i += 2 * E) {
-        if (F & PF_ALL) prefetch_rows<L, 4>(ch + i, l1ido);
+        const Vec* x = cc + i;
+        Vec*       y = ch + i;
+        if (F & PF_ALL) prefetch_rows<L, 4>(y, l1ido);
         if constexpr (E == 1) {
-          bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, ch + i, l1ido);
+          bfly<Sign>(x, ido, wa1 + i, wa2 + i, wa3 + i, y, l1ido);
         } else {
           Reg o[8], q[8];
-          bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, o, 2);
-          bfly<Sign>(cc + i + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, q, 2);
+          bfly<Sign>(x, ido, wa1 + i, wa2 + i, wa3 + i, o, 2);
+          bfly<Sign>(x + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, q, 2);
           for (int j = 0; j < 4; ++j) {
-            ch[i + j * l1ido]     = o[2 * j];
-            ch[i + j * l1ido + 1] = o[2 * j + 1];
-            ch[i + j * l1ido + 2] = q[2 * j];
-            ch[i + j * l1ido + 3] = q[2 * j + 1];
+            y[j * l1ido]     = o[2 * j];
+            y[j * l1ido + 1] = o[2 * j + 1];
+            y[j * l1ido + 2] = q[2 * j];
+            y[j * l1ido + 3] = q[2 * j + 1];
           }
         }
       }

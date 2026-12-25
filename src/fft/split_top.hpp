@@ -105,20 +105,21 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
                                    const int pf, const int e)
   {
-    Reg o[8], q[8];
-    if (pf & PF_ALL) prefetch_rows<L, 4>(ch + i, ido);
+    Vec* y = ch + i;
+    if (pf & PF_ALL) prefetch_rows<L, 4>(y, ido);
     if (e == 1) {
-      Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, ch + i, ido);
+      Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
       return;
     }
+    Reg o[8], q[8];
     Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, o, 2);
     Cplx4<L>::template bfly<Sign>(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2 * ido + i + 2, q,
                                   2);
     for (int j = 0; j < 4; ++j) {
-      ch[i + j * ido]     = o[2 * j];
-      ch[i + j * ido + 1] = o[2 * j + 1];
-      ch[i + j * ido + 2] = q[2 * j];
-      ch[i + j * ido + 3] = q[2 * j + 1];
+      y[j * ido]     = o[2 * j];
+      y[j * ido + 1] = o[2 * j + 1];
+      y[j * ido + 2] = q[2 * j];
+      y[j * ido + 3] = q[2 * j + 1];
     }
   }
 
