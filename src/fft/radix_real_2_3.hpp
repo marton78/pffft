@@ -1,4 +1,4 @@
-/* The real passes of radix 2 and 3: Real2 and Real3. instances.hpp instantiates their kernels.
+/* The real passes of radix 2 and 3: Real2 and Real3.
 
    Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
    The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
@@ -11,11 +11,10 @@
 namespace {
 /*
   The real radix-2 passes, forward and backward, a template of the layout
-  L, as Cplx3: bodyf and bodyb are their loops, which take the flags pf of
-  the pass (PF_ALL: the prefetches); radf2<F> and radb2<F>, out of line, are
-  the kernels that a pass calls, which inline them with the flags F as a
-  constant; callf() and callb() pick the kernel for the flags pf of the
-  pass.
+  L, as Cplx3: bodyf and bodyb are their loops, templates of the flags F
+  (PF_ALL: the prefetches); radf2<F> and radb2<F>, out of line, are the
+  kernels that a pass calls; callf() and callb() pick the kernel for the
+  flags pf of the pass.
 */
 template <class L> struct Real2
 {
@@ -23,11 +22,10 @@ template <class L> struct Real2
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels radf2<F> and radb2<F> */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1);
 
+  template <int F>
   static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, const int pf)
+                                   const Scalar* wa1)
   {
     static const Scalar minus_one = -1;
     const int           l1ido     = l1 * ido;
@@ -53,8 +51,8 @@ template <class L> struct Real2
           const Vec* x1 = cc1 + i - 1;
           Vec*       y0 = ch0 + i - 1;
           Vec*       y1 = ch1 + ic - 1;
-          PF_PREFETCH(pf, ch0 + i - 1, 1);
-          PF_PREFETCH(pf, ch1 + ic - 1, -1);
+          PF_PREFETCH(F, ch0 + i - 1, 1);
+          PF_PREFETCH(F, ch1 + ic - 1, -1);
           Reg       dr1 = x1[0], di1 = x1[1];
           const Reg br = x0[0], bi = x0[1];
           VCPLXMULCONJ(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
@@ -72,8 +70,9 @@ template <class L> struct Real2
     }
   }
 
+  template <int F>
   static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, const int pf)
+                                   const Scalar* wa1)
   {
     static const Scalar minus_two = -2;
     const int           l1ido     = l1 * ido;
@@ -99,8 +98,8 @@ template <class L> struct Real2
           const Vec* x1 = cc1 + ic - 1;
           Vec*       y0 = ch0 + i - 1;
           Vec*       y1 = ch1 + i - 1;
-          PF_PREFETCH(pf, ch0 + i - 1, 1);
-          PF_PREFETCH(pf, ch1 + i - 1, 1);
+          PF_PREFETCH(F, ch0 + i - 1, 1);
+          PF_PREFETCH(F, ch1 + i - 1, 1);
           const Reg a = x0[0], b = x1[0];
           const Reg c = x0[1], d = x1[1];
           y0[0]   = VADD(a, b);
@@ -125,36 +124,27 @@ template <class L> struct Real2
   static NEVER_INLINE(void) radf2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1)
   {
-    bodyf(ido, l1, cc, ch, wa1, F);
+    bodyf<F>(ido, l1, cc, ch, wa1);
   }
   template <int F>
   static NEVER_INLINE(void) radb2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1)
   {
-    bodyb(ido, l1, cc, ch, wa1, F);
+    bodyb<F>(ido, l1, cc, ch, wa1);
   }
 
-  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the layout
-     prefetches, else <0> */
-  static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1)
+  /* the kernel for the flags pf of the pass */
+  static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) radf2<PF_ALL>(ido, l1, cc, ch, wa1);
-      else radf2<0>(ido, l1, cc, ch, wa1);
-    } else {
-      radf2<0>(ido, l1, cc, ch, wa1);
-    }
+    with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
+                                     ALWAYS_INLINE_LAMBDA { radf2<flags>(ido, l1, cc, ch, wa); });
   }
-  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1)
+  static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) radb2<PF_ALL>(ido, l1, cc, ch, wa1);
-      else radb2<0>(ido, l1, cc, ch, wa1);
-    } else {
-      radb2<0>(ido, l1, cc, ch, wa1);
-    }
+    with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
+                                     ALWAYS_INLINE_LAMBDA { radb2<flags>(ido, l1, cc, ch, wa); });
   }
 };
 } /* namespace */
@@ -164,10 +154,8 @@ namespace {
   The real radix-3 passes, forward and backward, a template of the layout
   L, as Real2: bodyf and bodyb, the kernels radf3<F> and radb3<F> that a
   pass calls, and callf() and callb(), which pick them. rowsf and rowsb
-  are the i-loops of bodyf and bodyb over all k; with even (ido even),
+  are the i-loops of bodyf and bodyb over all k; with Even (ido even),
   each k ends with its Nyquist terms, while its rows are still in cache.
-  even is a constant, as pf is, so the odd-ido loop compiles as if the
-  tail were not there.
 
   The odd-radix passes, Real3 and Real5, take an even ido too, so that
   factorize_real can put a radix-8 or radix-6 pass last, after the 3s and 5s.
@@ -198,13 +186,10 @@ template <class L> struct Real3
   static constexpr Scalar minus_taui   = -taui;
   static constexpr Scalar taui_2       = (Scalar) 1.7320508075688772935;
   static constexpr Scalar minus_taui_2 = -taui_2;
-  /* the type of the kernels radf3<F> and radb3<F> */
-  using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1,
-                      const Scalar* wa2);
 
+  template <int F, bool Even>
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, const Scalar* wa2, const int pf,
-                                   const int even)
+                                   const Scalar* wa1, const Scalar* wa2)
   {
     for (int k = 0; k < l1; k++) {
       /* row k of the legs 0, 1 and 2 */
@@ -223,9 +208,9 @@ template <class L> struct Real3
         Vec*       y0 = ch0 + i - 1;
         Vec*       y1 = ch1 + ic - 1;
         Vec*       y2 = ch2 + i - 1;
-        PF_PREFETCH(pf, ch0 + i - 1, 1);
-        PF_PREFETCH(pf, ch2 + i - 1, 1);
-        PF_PREFETCH(pf, ch1 + ic - 1, -1);
+        PF_PREFETCH(F, ch0 + i - 1, 1);
+        PF_PREFETCH(F, ch2 + i - 1, 1);
+        PF_PREFETCH(F, ch1 + ic - 1, -1);
         const Reg wr1 = LD_PS1(wa1[i - 2]), wi1 = LD_PS1(wa1[i - 1]);
         Reg       dr1 = x1[0], di1 = x1[1];
         VCPLXMULCONJ(dr1, di1, wr1, wi1);
@@ -247,7 +232,7 @@ template <class L> struct Real3
         y2[1]         = VADD(ti1, ti2);
         y1[1]         = VSUB(ti2, ti1);
       }
-      if (even) {
+      if constexpr (Even) {
         /* the Nyquist terms x_j (see above): with W = exp(-i*pi/3),
            X0 = x0 + x1 W + x2 W^2 = x0 + (x1 - x2)/2 - i sin(pi/3) (x1 + x2)
            and X1 = x0 - x1 + x2 */
@@ -262,8 +247,9 @@ template <class L> struct Real3
     }
   }
 
+  template <int F>
   static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, const Scalar* wa2, const int pf)
+                                   const Scalar* wa1, const Scalar* wa2)
   {
     const int l1ido = l1 * ido;
     Vec*      block = ch;
@@ -278,17 +264,17 @@ template <class L> struct Real3
     if (ido == 1) return;
     if (ido == 3) {
       /* one pair per row: with ido as a constant, the i-loop goes away */
-      rowsf(3, l1, cc, ch, wa1, wa2, 0, 0);
+      rowsf<0, false>(3, l1, cc, ch, wa1, wa2);
     } else if (ido & 1) {
-      rowsf(ido, l1, cc, ch, wa1, wa2, pf, 0);
+      rowsf<F, false>(ido, l1, cc, ch, wa1, wa2);
     } else {
-      rowsf(ido, l1, cc, ch, wa1, wa2, pf, 1);
+      rowsf<F, true>(ido, l1, cc, ch, wa1, wa2);
     }
   }
 
+  template <int F, bool Even>
   static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, const Scalar* wa2, const int pf,
-                                   const int even)
+                                   const Scalar* wa1, const Scalar* wa2)
   {
     for (int k = 0; k < l1; k++) {
       /* the rows 0, 1 and 2 of the block */
@@ -307,9 +293,9 @@ template <class L> struct Real3
         Vec*       y0 = ch0 + i - 1;
         Vec*       y1 = ch1 + i - 1;
         Vec*       y2 = ch2 + i - 1;
-        PF_PREFETCH(pf, ch0 + i - 1, 1);
-        PF_PREFETCH(pf, ch1 + i - 1, 1);
-        PF_PREFETCH(pf, ch2 + i - 1, 1);
+        PF_PREFETCH(F, ch0 + i - 1, 1);
+        PF_PREFETCH(F, ch1 + i - 1, 1);
+        PF_PREFETCH(F, ch2 + i - 1, 1);
         const Reg tr1 = VADD(x2[0], x1[0]);
         const Reg cr1 = SVMADD(taur, tr1, x0[0]);
         y0[0]         = VADD(x0[0], tr1);
@@ -329,7 +315,7 @@ template <class L> struct Real3
         y2[0] = dr2;
         y2[1] = di2;
       }
-      if (even) {
+      if constexpr (Even) {
         /* the Nyquist terms, from Re X0, Im X0 and X1 (see above):
            x0 = 2 Re X0 + X1, x1, x2 = +-(Re X0 - X1) - sqrt(3) Im X0 */
         const Reg r  = cc0[ido - 1];
@@ -344,8 +330,9 @@ template <class L> struct Real3
     }
   }
 
+  template <int F>
   static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, const Scalar* wa2, const int pf)
+                                   const Scalar* wa1, const Scalar* wa2)
   {
     const int  l1ido = l1 * ido;
     const Vec* block = cc;
@@ -362,11 +349,11 @@ template <class L> struct Real3
     if (ido == 1) return;
     if (ido == 3) {
       /* one pair per row: with ido as a constant, the i-loop goes away */
-      rowsb(3, l1, cc, ch, wa1, wa2, 0, 0);
+      rowsb<0, false>(3, l1, cc, ch, wa1, wa2);
     } else if (ido & 1) {
-      rowsb(ido, l1, cc, ch, wa1, wa2, pf, 0);
+      rowsb<F, false>(ido, l1, cc, ch, wa1, wa2);
     } else {
-      rowsb(ido, l1, cc, ch, wa1, wa2, pf, 1);
+      rowsb<F, true>(ido, l1, cc, ch, wa1, wa2);
     }
   }
 
@@ -374,36 +361,27 @@ template <class L> struct Real3
   static NEVER_INLINE(void) radf3(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2)
   {
-    bodyf(ido, l1, cc, ch, wa1, wa2, F);
+    bodyf<F>(ido, l1, cc, ch, wa1, wa2);
   }
   template <int F>
   static NEVER_INLINE(void) radb3(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2)
   {
-    bodyb(ido, l1, cc, ch, wa1, wa2, F);
+    bodyb<F>(ido, l1, cc, ch, wa1, wa2);
   }
 
-  /* the forward (backward) kernel <PF_ALL> if pf has PF_ALL and the layout
-     prefetches, else <0> */
-  static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
+  /* the kernel for the flags pf of the pass */
+  static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) radf3<PF_ALL>(ido, l1, cc, ch, wa1, wa2);
-      else radf3<0>(ido, l1, cc, ch, wa1, wa2);
-    } else {
-      radf3<0>(ido, l1, cc, ch, wa1, wa2);
-    }
+    with_flags<L, 0, PF_ALL>(
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radf3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
-  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
+  static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
-    if constexpr (L::prefetch) {
-      if (pf & PF_ALL) radb3<PF_ALL>(ido, l1, cc, ch, wa1, wa2);
-      else radb3<0>(ido, l1, cc, ch, wa1, wa2);
-    } else {
-      radb3<0>(ido, l1, cc, ch, wa1, wa2);
-    }
+    with_flags<L, 0, PF_ALL>(
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radb3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
 };
 } /* namespace */

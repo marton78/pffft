@@ -1,5 +1,6 @@
 /* What the passes can do beyond their plain loops: the prefetches, the flags of a pass
-   (PF_ALL, PF_LINES, ...), and their thresholds in a setup.
+   (PF_ALL, PF_LINES, ...), their thresholds in a setup, and with_flags(), which finds the kernel
+   for the flags of a pass.
 
    Contract: A flag chooses how a pass uses the memory and the registers. The result has the
    same bits with every flag, if the compiler contracts only within an expression
@@ -28,8 +29,8 @@
     Intel, 24 KiB on its Xeons) mostly stay in L1, where the
     prefetches cost 0.5-5%. All passes of a transform write the same
     number of vectors, so the transform picks the kernels once, with the
-    prefetches or without, both from one loop that takes pf as a constant:
-    f<PF_ALL> or f<0> (call(), callf() or callb() of the pass's template).
+    prefetches or without, both from one loop: f<PF_ALL> or
+    f<0> (call(), callf() or callb() of the pass's template).
     Deciding in each kernel instead cost up to 4% at small n.
   - Not in Cplx5, where they cost more than they gave (see there).
   - AMD Zen cores did not gain (up to 6% slower with gcc and 14% with MSVC
@@ -106,6 +107,49 @@ constexpr int PF_ROWS  = 8;
 constexpr int PF_RI4   = 16;
 constexpr int PF_RI6   = 32;
 constexpr int PF_RI8   = 64;
+/* The flags of a kernel are a template argument, F. So the compiler makes a function of its own for
+   each set of flags, without tests of flags in its loops. The flags pf of a pass are known only at
+   run time. with_flags() turns them into the template argument.
+
+   Example:
+     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf3<flags>(l1); });
+   calls passf3<PF_ALL>(l1) if pf has PF_ALL and the layout L has prefetches, else passf3<0>(l1). */
+
+/* the flags whose kernels exist in the layout L */
+template <class L>
+constexpr int layout_flags = (L::prefetch ? PF_ALL : 0) | (L::whole_lines ? PF_LINES : 0) |
+                             (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
+
+/* The flags F as a type. The value of an object of this type is a constant, so the object can be a
+   template argument. */
+template <int F> struct FlagSet
+{
+  constexpr operator int() const { return F; }
+};
+
+/* Calls call(FlagSet<F>{}). F has the flags Always and those flags of Choice that pf has, each only
+   if the layout L has it. pf is tested once per flag of Choice. */
+template <class L, int Always, int Choice, class Call>
+ALWAYS_INLINE(void) with_flags([[maybe_unused]] int pf, const Call& call)
+{
+  constexpr int always = Always & layout_flags<L>, choice = Choice & layout_flags<L>;
+  if constexpr (choice == 0) {
+    call(FlagSet<always>{});
+  } else {
+    constexpr int flag = choice & -choice; /* the lowest one */
+    if (pf & flag) with_flags<L, always | flag, choice - flag>(pf, call);
+    else with_flags<L, always, choice - flag>(pf, call);
+  }
+}
+
+/* Tells the compiler that condition is true. A kernel uses this function for what the choice of the
+   kernel guarantees. If the condition is false, the behaviour is undefined. So each kernel has an
+   assert with the same condition, which stops a Debug build. */
+ALWAYS_INLINE(void) assume(bool condition)
+{
+  if (!condition) __builtin_unreachable();
+}
+
 /* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
    L::wide, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
    wide_ri_min_complex and wide_ri*_max_complex of its tuning) */

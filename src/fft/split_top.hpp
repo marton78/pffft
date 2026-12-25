@@ -6,7 +6,7 @@
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
    butterflies of Cplx3, Cplx4 and Cplx5 (radix_complex_2_to_5.hpp), CPLX_PREPROCESS_4X4
-   (finalize_blocks.hpp). instances_split_eight.hpp instantiates its kernels.
+   (finalize_blocks.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -31,14 +31,17 @@
   on an M2, and chunks of 2 KiB were still slower. Chunks of 64 to 512 KiB
   were about equally fast on the M2, of 16 to 256 KiB on a MediaTek MT6878.
 
-  A template of the layout L, as Cplx3: body is the loop for a radix p and
-  a mode; split_top<P, Mode>, out of line, is the kernel for one radix and
+  A template of the layout L, as Cplx3. body is the loop. It takes the radix
+  p, the mode and the flags pf as arguments, and split_top passes constants
+  for them. With template parameters instead, GCC makes the whole-line loop
+  of split_top<4, SPLIT_TOP_IL> for SSE2 with five more stack accesses.
+  split_top<P, Mode>, out of line, is the kernel for one radix and
   mode, and inlines body once for each set of flags that the radix has;
-  call() and call_il() pick the kernel for p. The forward mode is built for
+  call() and call_mode() pick the kernel for p. The forward mode is built for
   four and for eight lanes (cfftf_il_ps uses it), the backward ones, those of
   the split transforms, for four only. A further radix goes into has_radix()
-  (and max_radix), its butterfly into bfly(), and its kernels into call(),
-  call_il() and the list of instances (in instances_split_eight.hpp).
+  (and max_radix), its butterfly into bfly(), and its kernels into
+  call_mode().
 */
 namespace {
 constexpr int SPLIT_TOP_IL   = 0;
@@ -51,9 +54,6 @@ template <class L> struct SplitTop
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the type of the kernels split_top<P, Mode> */
-  using Kernel = void(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e, Vec* tmp,
-                      size_t chunk, int pf);
 
   /* the radices that have kernels */
   static constexpr bool has_radix(int p) { return p == 3 || p == 4 || p == 5; }
@@ -107,20 +107,22 @@ template <class L> struct SplitTop
 
   /* the butterflies of Cplx3::body, Cplx4::body and Cplx5::body for
      element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
+  template <int Sign>
   static ALWAYS_INLINE(void) bfly3(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
-                                   const Scalar* wa2, const Scalar fsign, const int pf)
+                                   const Scalar* wa2, const int pf)
   {
     PF_PREFETCH(pf, ch + i, 1);
     PF_PREFETCH(pf, ch + i + ido, 1);
     PF_PREFETCH(pf, ch + i + 2 * ido, 1);
-    Cplx3<L>::bfly(x, 2, wa1 + i, wa2 + i, fsign, ch + i, ido);
+    Cplx3<L>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
   }
 
   /* the radix-4 butterflies for e elements (x[8s..8s+7]: element s) at i:
      Cplx4::bfly; with e = 2 each output stream gets its two elements, a
      whole 64-byte line with 16-byte vectors, at a time */
+  template <int Sign>
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
-                                   const Scalar fsign, const int pf, const int e)
+                                   const int pf, const int e)
   {
     Reg o[8], q[8];
     PF_PREFETCH(pf, ch + i, 1);
@@ -128,11 +130,12 @@ template <class L> struct SplitTop
     PF_PREFETCH(pf, ch + i + 2 * ido, 1);
     PF_PREFETCH(pf, ch + i + 3 * ido, 1);
     if (e == 1) {
-      Cplx4<L>::bfly(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, fsign, ch + i, ido);
+      Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, ch + i, ido);
       return;
     }
-    Cplx4<L>::bfly(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, fsign, o, 2);
-    Cplx4<L>::bfly(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2 * ido + i + 2, fsign, q, 2);
+    Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, o, 2);
+    Cplx4<L>::template bfly<Sign>(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2 * ido + i + 2, q,
+                                  2);
     for (int j = 0; j < 4; ++j) {
       ch[i + j * ido]     = o[2 * j];
       ch[i + j * ido + 1] = o[2 * j + 1];
@@ -141,35 +144,36 @@ template <class L> struct SplitTop
     }
   }
 
+  template <int Sign>
   static ALWAYS_INLINE(void) bfly5(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
-                                   const Scalar* wa2, const Scalar* wa3, const Scalar* wa4,
-                                   const Scalar fsign)
+                                   const Scalar* wa2, const Scalar* wa3, const Scalar* wa4)
   {
-    Cplx5<L>::bfly(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, fsign, ch + i, ido);
+    Cplx5<L>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ch + i, ido);
   }
 
   /* e elements at i (x[2p*s..]: element s); e > 1 only with p == 4 */
+  template <int Sign>
   static ALWAYS_INLINE(void) bfly(const int p, const Vec* x, Vec* ch, int i, int ido,
-                                  const Scalar* wa, const Scalar fsign, const int pf, const int e)
+                                  const Scalar* wa, const int pf, const int e)
   {
-    if (p == 3) bfly3(x, ch, i, ido, wa, wa + ido, fsign, pf);
-    else if (p == 4) bfly4(x, ch, i, ido, wa, fsign, pf, e);
-    else bfly5(x, ch, i, ido, wa, wa + ido, wa + 2 * ido, wa + 3 * ido, fsign);
+    if (p == 3) bfly3<Sign>(x, ch, i, ido, wa, wa + ido, pf);
+    else if (p == 4) bfly4<Sign>(x, ch, i, ido, wa, pf, e);
+    else bfly5<Sign>(x, ch, i, ido, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
   }
 
   /* the radix-p pass with l1 == 1 over the p blocks of M elements of what the
-     sweep of mode would write from in, into ch; wa, fsign as for the kernels
+     sweep of mode would write from in, into ch; wa as for the kernels
      of Cplx3, Cplx4 and Cplx5 */
+  template <int Sign>
   static ALWAYS_INLINE(void) body(const int p, const int mode, int M, const Vec* in, Vec* ch,
                                   const Scalar* wa, [[maybe_unused]] const Vec* e,
                                   [[maybe_unused]] Vec* tmp, [[maybe_unused]] size_t chunk,
-                                  const Scalar fsign, const int pf)
+                                  const int pf)
   {
     const int ido = 2 * M;
-    /* elements per step: 2 with PF_LINES, p == 4 and 16-byte vectors, so that
-       each output stream gets a whole 64-byte line at a time (ido = 2M, a
-       multiple of 8: split_top_fused) */
-    const int ne = (pf & PF_LINES) && p == 4 && sizeof(Vec) == 16 ? 2 : 1;
+    /* elements per step: 2 with PF_LINES (only in radix 4, Cplx4::lines), so that each output
+       stream gets a whole 64-byte line at a time (ido = 2M, a multiple of 8: split_top_fused) */
+    const int ne = pf & PF_LINES ? 2 : 1;
     Reg       x[2 * max_radix * 2];
     if (mode == SPLIT_TOP_IL) {
       for (int i = 0; i < ido; i += 2 * ne) {
@@ -179,7 +183,7 @@ template <class L> struct SplitTop
                           x[2 * p * s + 2 * j], x[2 * p * s + 2 * j + 1]);
           }
         }
-        bfly(p, x, ch, i, ido, wa, fsign, pf, ne);
+        bfly<Sign>(p, x, ch, i, ido, wa, pf, ne);
       }
     } else if constexpr (backward) {
       /* the preprocess of chunk bytes of each block into tmp, then
@@ -203,57 +207,43 @@ template <class L> struct SplitTop
               x[2 * p * s + 2 * j + 1] = tmp[8 * j * C + i + 2 * s + 1];
             }
           }
-          bfly(p, x, ch, (int) (8 * g0) + i, ido, wa, fsign, pf, ne);
+          bfly<Sign>(p, x, ch, (int) (8 * g0) + i, ido, wa, pf, ne);
         }
       }
     }
   }
 
-  /* the pass for radix P and mode Mode with the flags pf: only P == 4 has a
-     PF_LINES version */
+  /* the pass for radix P and mode Mode with the flags pf: only P == 4 can store whole lines */
   template <int P, int Mode>
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
-                                      Vec* tmp, size_t chunk, [[maybe_unused]] int pf)
+                                      Vec* tmp, size_t chunk, int pf)
   {
     static_assert(has_radix(P) && (Mode == SPLIT_TOP_IL || backward), "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
-    constexpr Scalar fsign = Mode == SPLIT_TOP_IL ? -1 : +1;
-    if (L::prefetch && (pf & PF_ALL)) {
-      if (L::whole_lines && P == 4 && (pf & PF_LINES))
-        body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_ALL | PF_LINES);
-      else body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_ALL);
-    } else {
-      if (L::whole_lines && P == 4 && (pf & PF_LINES))
-        body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, PF_LINES);
-      else body(P, Mode, M, in, ch, wa, e, tmp, chunk, fsign, 0);
-    }
+    constexpr int Sign  = Mode == SPLIT_TOP_IL ? -1 : +1;
+    constexpr int lines = P == 4 ? Cplx4<L>::lines : 0;
+    with_flags<L, 0, lines | PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+      body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, flags);
+    });
   }
 
-  /* the kernel for radix p in mode SPLIT_TOP_IL */
-  static ALWAYS_INLINE(void) call_il(int p, int M, const Vec* in, Vec* ch, const Scalar* wa, int pf)
+  /* the kernel for radix p in the mode Mode */
+  template <int Mode>
+  static ALWAYS_INLINE(void) call_mode(int p, int M, const Vec* in, Vec* ch, const Scalar* wa,
+                                       const Vec* e, Vec* tmp, size_t chunk, int pf)
   {
-    if (p == 3) split_top<3, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
-    else if (p == 4) split_top<4, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
-    else split_top<5, SPLIT_TOP_IL>(M, in, ch, wa, 0, 0, 0, pf);
+    if (p == 3) split_top<3, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
+    else if (p == 4) split_top<4, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
+    else split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
   }
 
   /* the kernel for radix p and mode, any of the three */
   static ALWAYS_INLINE(void) call(int p, int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
                                   const Vec* e, Vec* tmp, size_t chunk, int pf)
   {
-    if (p == 3) call_mode<3>(mode, M, in, ch, wa, e, tmp, chunk, pf);
-    else if (p == 4) call_mode<4>(mode, M, in, ch, wa, e, tmp, chunk, pf);
-    else call_mode<5>(mode, M, in, ch, wa, e, tmp, chunk, pf);
-  }
-
-private:
-  template <int P>
-  static ALWAYS_INLINE(void) call_mode(int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
-                                       const Vec* e, Vec* tmp, size_t chunk, int pf)
-  {
-    if (mode == SPLIT_TOP_IL) split_top<P, SPLIT_TOP_IL>(M, in, ch, wa, e, tmp, chunk, pf);
-    else if (mode == SPLIT_TOP_PRE) split_top<P, SPLIT_TOP_PRE>(M, in, ch, wa, e, tmp, chunk, pf);
-    else split_top<P, SPLIT_TOP_RPRE>(M, in, ch, wa, e, tmp, chunk, pf);
+    if (mode == SPLIT_TOP_IL) call_mode<SPLIT_TOP_IL>(p, M, in, ch, wa, e, tmp, chunk, pf);
+    else if (mode == SPLIT_TOP_PRE) call_mode<SPLIT_TOP_PRE>(p, M, in, ch, wa, e, tmp, chunk, pf);
+    else call_mode<SPLIT_TOP_RPRE>(p, M, in, ch, wa, e, tmp, chunk, pf);
   }
 };
 } /* namespace */

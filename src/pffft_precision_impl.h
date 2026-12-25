@@ -112,6 +112,8 @@
 #  define NEVER_INLINE(return_type) __declspec(noinline) return_type
 #  define RESTRICT __restrict
 #endif
+/* ALWAYS_INLINE for a lambda. It stands between the parameters and the body. */
+#define ALWAYS_INLINE_LAMBDA __attribute__ ((always_inline))
 #include "pf_stack_array.h"
 
 #ifdef COMPILER_MSVC
