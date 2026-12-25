@@ -8,14 +8,6 @@
 
    License: see pffft_priv_impl.hpp. */
 
-/* store_row (butterflies.hpp) for output j as [re | im] in one register (L::wide). The macro uses
-   ch, l1ido and Interleaved of its caller. */
-#define YPASS_ST(j, X)                                                  \
-  do {                                                                  \
-    if constexpr (Interleaved) YSTORE(ch + j * l1ido, YIL(X, YIL_IDX)); \
-    else YSTORE(ch + j * l1ido, X);                                     \
-  } while (0)
-
 /*
   The radix-8 DFT with the sign Sign, -1 forward and +1 backward, as two radix-4 DFTs:
     even outputs from DFT-4 of (x0+x4, x1+x5, x2+x6, x3+x7)
@@ -59,6 +51,7 @@ template <class L> struct Cplx8
   using Vec     = typename L::Vec;
   using Reg     = typename L::Reg;
   using Scalar  = typename L::Scalar;
+  using Wide    = typename L::Wide;
   using WideVec = typename L::WideVec;
 
   /* With eight lanes (whose backends have FMA) the K8 products are fused
@@ -207,41 +200,46 @@ private:
      register, the same operations per element. A pair of results with
      opposite signs, such as K8*(a + b) and K8*(b - a), takes one half of
      the sum and one of the difference of the element and its halves swapped
-     (YLOHI). */
+     (Wide::lohi). */
   template <int Sign, bool Interleaved>
   static ALWAYS_INLINE(void) bfly_ri(const Vec* RESTRICT cc, Vec* RESTRICT ch, int l1ido)
   {
     static const Scalar K8  = (Scalar) M_SQRT1_2;
-    const WideVec       yK8 = YSPLAT(K8), ynK8 = YSPLAT(-K8);
-    const WideVec       x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4), x3 = YLOAD(cc + 6);
-    const WideVec x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10), x6 = YLOAD(cc + 12), x7 = YLOAD(cc + 14);
-    const WideVec s0 = YADD(x0, x4), s1 = YADD(x1, x5), s2 = YADD(x2, x6), s3 = YADD(x3, x7);
-    WideVec       d0 = YSUB(x0, x4), d1 = YSUB(x1, x5), d2 = YSUB(x2, x6), d3 = YSUB(x3, x7);
+    const WideVec       yK8 = Wide::set1(K8), ynK8 = Wide::set1(-K8);
+    const WideVec       x0 = Wide::load(cc), x1 = Wide::load(cc + 2), x2 = Wide::load(cc + 4),
+                        x3 = Wide::load(cc + 6);
+    const WideVec       x4 = Wide::load(cc + 8), x5 = Wide::load(cc + 10), x6 = Wide::load(cc + 12),
+                        x7 = Wide::load(cc + 14);
+    const WideVec       s0 = Wide::add(x0, x4), s1 = Wide::add(x1, x5), s2 = Wide::add(x2, x6),
+                        s3 = Wide::add(x3, x7);
+    WideVec             d0 = Wide::sub(x0, x4), d1 = Wide::sub(x1, x5), d2 = Wide::sub(x2, x6),
+                        d3 = Wide::sub(x3, x7);
     { /* d1 = [a | b] times W8^1: K8*[a + b | b - a] (Sign -1), K8*[a - b | b + a] */
-      const WideVec w = YSWAP(d1), p = YADD(d1, w), q = YSUB(d1, w);
-      d1 = YMUL(yK8, Sign < 0 ? YLOHI(p, q) : YLOHI(q, p));
+      const WideVec w = Wide::swap(d1), p = Wide::add(d1, w), q = Wide::sub(d1, w);
+      d1 = Wide::mul(yK8, Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p));
     }
     { /* d3 times W8^3: -K8*[a - b | b + a] (Sign -1), -K8*[a + b | b - a] */
-      const WideVec w = YSWAP(d3), p = YADD(d3, w), q = YSUB(d3, w);
-      d3 = YMUL(ynK8, Sign < 0 ? YLOHI(q, p) : YLOHI(p, q));
+      const WideVec w = Wide::swap(d3), p = Wide::add(d3, w), q = Wide::sub(d3, w);
+      d3 = Wide::mul(ynK8, Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q));
     }
     { /* DFT-4 of the sums -> outputs 0, 2, 4, 6 */
-      const WideVec t1 = YSUB(s0, s2), t2 = YADD(s0, s2), t3 = YADD(s1, s3), t4 = YMULI4(s1, s3);
-      YPASS_ST(0, YADD(t2, t3));
-      YPASS_ST(2, YADD_FSIGN(t1, t4));
-      YPASS_ST(4, YSUB(t2, t3));
-      YPASS_ST(6, YSUB_FSIGN(t1, t4));
+      const WideVec t1 = Wide::sub(s0, s2), t2 = Wide::add(s0, s2), t3 = Wide::add(s1, s3),
+                    t4 = wide_sub_times_i<L>(s1, s3);
+      wide_store_row<L, Interleaved>(ch, 0, Wide::add(t2, t3));
+      wide_store_row<L, Interleaved>(ch, 2 * l1ido, wide_add_signed<L, Sign>(t1, t4));
+      wide_store_row<L, Interleaved>(ch, 4 * l1ido, Wide::sub(t2, t3));
+      wide_store_row<L, Interleaved>(ch, 6 * l1ido, wide_sub_signed<L, Sign>(t1, t4));
     }
     { /* DFT-4 of the differences -> 1, 3, 5, 7; d2 times Sign*i:
          d0 + w = [d0r + d2i | d0i + d2r], d0 - w = [d0r - d2i | d0i - d2r] */
-      const WideVec w = YSWAP(d2), p = YADD(d0, w), q = YSUB(d0, w);
-      const WideVec t1 = Sign < 0 ? YLOHI(q, p) : YLOHI(p, q);
-      const WideVec t2 = Sign < 0 ? YLOHI(p, q) : YLOHI(q, p);
-      const WideVec t3 = YADD(d1, d3), t4 = YMULI4(d1, d3);
-      YPASS_ST(1, YADD(t2, t3));
-      YPASS_ST(3, YADD_FSIGN(t1, t4));
-      YPASS_ST(5, YSUB(t2, t3));
-      YPASS_ST(7, YSUB_FSIGN(t1, t4));
+      const WideVec w = Wide::swap(d2), p = Wide::add(d0, w), q = Wide::sub(d0, w);
+      const WideVec t1 = Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q);
+      const WideVec t2 = Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p);
+      const WideVec t3 = Wide::add(d1, d3), t4 = wide_sub_times_i<L>(d1, d3);
+      wide_store_row<L, Interleaved>(ch, l1ido, Wide::add(t2, t3));
+      wide_store_row<L, Interleaved>(ch, 3 * l1ido, wide_add_signed<L, Sign>(t1, t4));
+      wide_store_row<L, Interleaved>(ch, 5 * l1ido, Wide::sub(t2, t3));
+      wide_store_row<L, Interleaved>(ch, 7 * l1ido, wide_sub_signed<L, Sign>(t1, t4));
     }
   }
 };
@@ -269,6 +267,7 @@ template <class L> struct Cplx6
   using Vec     = typename L::Vec;
   using Reg     = typename L::Reg;
   using Scalar  = typename L::Scalar;
+  using Wide    = typename L::Wide;
   using WideVec = typename L::WideVec;
 
   /* a DFT-3 of x0, x1 and x2 (re, im: x0r, x0i, ..), its outputs 0, 1 and 2 stored as the outputs
@@ -359,12 +358,12 @@ private:
   {
     static const Scalar taur = (Scalar) -0.5;
     static const Scalar taui = (Scalar) 0.86602540378443864676;
-    const WideVec       t = YADD(x1, x2), c = YFMADD(YSPLAT(taur), t, x0),
-                        u = YMUL(YSPLAT(taui), YSUB(x1, x2));
-    const WideVec       w = YSWAP(u), p = YADD(c, w), q = YSUB(c, w);
-    YPASS_ST(m0, YADD(x0, t));
-    YPASS_ST(m1, Sign < 0 ? YLOHI(p, q) : YLOHI(q, p));
-    YPASS_ST(m2, Sign < 0 ? YLOHI(q, p) : YLOHI(p, q));
+    const WideVec       t = Wide::add(x1, x2), c = Wide::madd(Wide::set1(taur), t, x0),
+                        u = Wide::mul(Wide::set1(taui), Wide::sub(x1, x2));
+    const WideVec       w = Wide::swap(u), p = Wide::add(c, w), q = Wide::sub(c, w);
+    wide_store_row<L, Interleaved>(ch, m0 * l1ido, Wide::add(x0, t));
+    wide_store_row<L, Interleaved>(ch, m1 * l1ido, Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p));
+    wide_store_row<L, Interleaved>(ch, m2 * l1ido, Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q));
   }
 
   /* body on [re | im], as Cplx8::bfly_ri */
@@ -374,10 +373,10 @@ private:
     const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
       if (F & PF_ALL) prefetch_rows<L, 6>(ch, l1ido);
-      const WideVec x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4);
-      const WideVec x3 = YLOAD(cc + 6), x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10);
-      const WideVec s0 = YADD(x0, x3), s1 = YADD(x2, x5), s2 = YADD(x4, x1);
-      const WideVec d0 = YSUB(x0, x3), d1 = YSUB(x2, x5), d2 = YSUB(x4, x1);
+      const WideVec x0 = Wide::load(cc), x1 = Wide::load(cc + 2), x2 = Wide::load(cc + 4);
+      const WideVec x3 = Wide::load(cc + 6), x4 = Wide::load(cc + 8), x5 = Wide::load(cc + 10);
+      const WideVec s0 = Wide::add(x0, x3), s1 = Wide::add(x2, x5), s2 = Wide::add(x4, x1);
+      const WideVec d0 = Wide::sub(x0, x3), d1 = Wide::sub(x2, x5), d2 = Wide::sub(x4, x1);
       /* DFT-3 of the sums -> y0, y4, y2 and of the differences -> y3, y1, y5 */
       dft3_ri<Sign, Interleaved>(s0, s1, s2, ch, l1ido, 0, 4, 2);
       dft3_ri<Sign, Interleaved>(d0, d1, d2, ch, l1ido, 3, 1, 5);
@@ -385,4 +384,3 @@ private:
   }
 };
 } /* namespace */
-#undef YPASS_ST

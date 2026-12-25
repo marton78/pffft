@@ -338,22 +338,4 @@ using v4sf_union = PF_OPS::Union;
 #define VSTORE_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
   Ops::store_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)
 
-#define YADD(a, b)         Ops::Wide::add(a, b)
-#define YSUB(a, b)         Ops::Wide::sub(a, b)
-#define YMUL(a, b)         Ops::Wide::mul(a, b)
-#define YFMADD(a, b, c)    Ops::Wide::madd(a, b, c)
-#define YFMSUB(a, b, c)    Ops::Wide::msub(a, b, c)
-#define YFNMADD(a, b, c)   Ops::Wide::nmadd(a, b, c)
-#define YSET1(p)           Ops::Wide::load1(p)
-#define YSPLAT(s)          Ops::Wide::set1(s)
-#define YLOAD(p)           Ops::Wide::load(p)
-#define YSTORE(p, v)       Ops::Wide::store(p, v)
-#define YLOAD2(lo, hi)     Ops::Wide::load2(lo, hi)
-#define YSTORE2(lo, hi, v) Ops::Wide::store2(lo, hi, v)
-#define YLOHI(a, b)        Ops::Wide::lohi(a, b)
-#define YHILO(a, b)        Ops::Wide::hilo(a, b)
-#define YSWAP(a)           Ops::Wide::swap(a)
-#define YIL_IDX            Ops::Wide::interleave_index()
-#define YIL(v, idx)        Ops::Wide::permute(v, idx)
-
 #endif

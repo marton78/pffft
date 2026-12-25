@@ -1,4 +1,4 @@
-/* Internal: the operations of the SIMD backend (VMSUB, YADD, ...) that the
+/* Internal: the operations of the SIMD backend (VMSUB, Wide::add, ...) that the
    self-test in pffft_validate_simd_impl.h does not cover otherwise, on numbered
    lanes: with four lanes the rest of them, with eight all; the wide ones and
    the pairs where the backend has them, but not the prefetch, which has no
@@ -146,41 +146,43 @@ template <class L> struct OpsTest
 
   void wide()
   {
+    using Wide = typename L::Wide;
+
     const Scalar *const a = x, *const b = x + 8, *const c = x + 16;
-    YSTORE(out + 1, YLOAD(x + 1));
-    expect("YLOAD, YSTORE", out + 1, "2 3 4 5 6 7 8 9");
-    YSTORE(out, YADD(YLOAD(a), YLOAD(b)));
-    expect("YADD", out, "10 12 14 16 18 20 22 24");
-    YSTORE(out, YSUB(YLOAD(b), YLOAD(a)));
-    expect("YSUB", out, "8 8 8 8 8 8 8 8");
-    YSTORE(out, YMUL(YLOAD(a), YLOAD(b)));
-    expect("YMUL", out, "9 20 33 48 65 84 105 128");
-    YSTORE(out, YFMADD(YLOAD(a), YLOAD(b), YLOAD(c)));
-    expect("YFMADD", out, "26 38 52 68 86 106 128 152");
-    YSTORE(out, YFMSUB(YLOAD(a), YLOAD(b), YLOAD(c)));
-    expect("YFMSUB", out, "-8 2 14 28 44 62 82 104");
-    YSTORE(out, YFNMADD(YLOAD(a), YLOAD(b), YLOAD(c)));
-    expect("YFNMADD", out, "8 -2 -14 -28 -44 -62 -82 -104");
-    YSTORE(out, YSET1(x + 4));
-    expect("YSET1", out, "5 5 5 5 5 5 5 5");
-    YSTORE(out, YSPLAT(x[5]));
-    expect("YSPLAT", out, "6 6 6 6 6 6 6 6");
-    YSTORE(out, YLOHI(YLOAD(a), YLOAD(b)));
-    expect("YLOHI", out, "1 2 3 4 13 14 15 16");
-    YSTORE(out, YHILO(YLOAD(a), YLOAD(b)));
-    expect("YHILO", out, "5 6 7 8 9 10 11 12");
-    YSTORE(out, YSWAP(YLOAD(a)));
-    expect("YSWAP", out, "5 6 7 8 1 2 3 4");
-    YSTORE(out, YIL(YLOAD(a), YIL_IDX));
-    expect("YIL", out, "1 5 2 6 3 7 4 8");
+    Wide::store(out + 1, Wide::load(x + 1));
+    expect("Wide::load, Wide::store", out + 1, "2 3 4 5 6 7 8 9");
+    Wide::store(out, Wide::add(Wide::load(a), Wide::load(b)));
+    expect("Wide::add", out, "10 12 14 16 18 20 22 24");
+    Wide::store(out, Wide::sub(Wide::load(b), Wide::load(a)));
+    expect("Wide::sub", out, "8 8 8 8 8 8 8 8");
+    Wide::store(out, Wide::mul(Wide::load(a), Wide::load(b)));
+    expect("Wide::mul", out, "9 20 33 48 65 84 105 128");
+    Wide::store(out, Wide::madd(Wide::load(a), Wide::load(b), Wide::load(c)));
+    expect("Wide::madd", out, "26 38 52 68 86 106 128 152");
+    Wide::store(out, Wide::msub(Wide::load(a), Wide::load(b), Wide::load(c)));
+    expect("Wide::msub", out, "-8 2 14 28 44 62 82 104");
+    Wide::store(out, Wide::nmadd(Wide::load(a), Wide::load(b), Wide::load(c)));
+    expect("Wide::nmadd", out, "8 -2 -14 -28 -44 -62 -82 -104");
+    Wide::store(out, Wide::load1(x + 4));
+    expect("Wide::load1", out, "5 5 5 5 5 5 5 5");
+    Wide::store(out, Wide::set1(x[5]));
+    expect("Wide::set1", out, "6 6 6 6 6 6 6 6");
+    Wide::store(out, Wide::lohi(Wide::load(a), Wide::load(b)));
+    expect("Wide::lohi", out, "1 2 3 4 13 14 15 16");
+    Wide::store(out, Wide::hilo(Wide::load(a), Wide::load(b)));
+    expect("Wide::hilo", out, "5 6 7 8 9 10 11 12");
+    Wide::store(out, Wide::swap(Wide::load(a)));
+    expect("Wide::swap", out, "5 6 7 8 1 2 3 4");
+    Wide::store(out, Wide::permute(Wide::load(a), Wide::interleave_index()));
+    expect("Wide::permute", out, "1 5 2 6 3 7 4 8");
 
     const Vec lo = VLOAD_ALIGNED(x), hi = VLOAD_ALIGNED(x + 12);
-    YSTORE(out, YLOAD2(&lo, &hi));
-    expect("YLOAD2", out, "1 2 3 4 13 14 15 16");
+    Wide::store(out, Wide::load2(&lo, &hi));
+    expect("Wide::load2", out, "1 2 3 4 13 14 15 16");
     Vec p, q;
-    YSTORE2(&p, &q, YLOAD(x));
-    expect("YSTORE2 lo", p, "1 2 3 4");
-    expect("YSTORE2 hi", q, "5 6 7 8");
+    Wide::store2(&p, &q, Wide::load(x));
+    expect("Wide::store2 lo", p, "1 2 3 4");
+    expect("Wide::store2 hi", q, "5 6 7 8");
   }
 
   int numErrs = 0;

@@ -99,17 +99,18 @@ template <class Ops> struct WideTest<Ops, std::void_t<typename Ops::Wide>>
 {
   static int errors(const Inputs& in)
   {
-    using Vec                 = typename Ops::Wide::Vec;
+    using Wide                = typename Ops::Wide;
+    using Vec                 = typename Wide::Vec;
     static constexpr int size = sizeof(Vec) / sizeof(Scalar);
     static_assert(ONE_ROUNDING && size <= max_lanes, "the 256-bit kernels need FMA");
-    const Vec a = YLOAD(in.a), b = YLOAD(in.b);
+    const Vec a = Wide::load(in.a), b = Wide::load(in.b);
     Scalar    got[max_lanes];
-    YSTORE(got, YFMADD(a, b, YLOAD(in.minus_one)));
-    int wrong = check("YFMADD", got, in, -1, size);
-    YSTORE(got, YFMSUB(a, b, YLOAD(in.one)));
-    wrong += check("YFMSUB", got, in, -1, size);
-    YSTORE(got, YFNMADD(a, b, YLOAD(in.one)));
-    return wrong + check("YFNMADD", got, in, 1, size);
+    Wide::store(got, Wide::madd(a, b, Wide::load(in.minus_one)));
+    int wrong = check("Wide::madd", got, in, -1, size);
+    Wide::store(got, Wide::msub(a, b, Wide::load(in.one)));
+    wrong += check("Wide::msub", got, in, -1, size);
+    Wide::store(got, Wide::nmadd(a, b, Wide::load(in.one)));
+    return wrong + check("Wide::nmadd", got, in, 1, size);
   }
 };
 

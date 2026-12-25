@@ -177,6 +177,7 @@ template <class L> struct Cplx4
   using Vec     = typename L::Vec;
   using Reg     = typename L::Reg;
   using Scalar  = typename L::Scalar;
+  using Wide    = typename L::Wide;
   using WideVec = typename L::WideVec;
 
   /* The flag PF_LINES, if the pass has kernels with whole-line stores. These kernels write two
@@ -328,46 +329,40 @@ template <class L> struct Cplx4
            i += 2, x0 += 2, x3 += 2, x6 += 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
         if (F & PF_ALL) prefetch<L, +1>(y0, y0 + ido, y1, y1 + ido, y2, y2 + ido, y3, y3 + ido);
-        const WideVec x0r = YLOAD2(x0, x0 + 4 * ido);
-        const WideVec x0i = YLOAD2(x0 + 1, x0 + 4 * ido + 1);
-        const WideVec x1r = YLOAD2(x0 + ido, x3 + 2 * ido);
-        const WideVec x1i = YLOAD2(x0 + ido + 1, x3 + 2 * ido + 1);
-        const WideVec x2r = YLOAD2(x0 + 2 * ido, x6);
-        const WideVec x2i = YLOAD2(x0 + 2 * ido + 1, x6 + 1);
-        const WideVec x3r = YLOAD2(x3, x3 + 4 * ido);
-        const WideVec x3i = YLOAD2(x3 + 1, x3 + 4 * ido + 1);
+        const WideVec x0r = Wide::load2(x0, x0 + 4 * ido);
+        const WideVec x0i = Wide::load2(x0 + 1, x0 + 4 * ido + 1);
+        const WideVec x1r = Wide::load2(x0 + ido, x3 + 2 * ido);
+        const WideVec x1i = Wide::load2(x0 + ido + 1, x3 + 2 * ido + 1);
+        const WideVec x2r = Wide::load2(x0 + 2 * ido, x6);
+        const WideVec x2i = Wide::load2(x0 + 2 * ido + 1, x6 + 1);
+        const WideVec x3r = Wide::load2(x3, x3 + 4 * ido);
+        const WideVec x3i = Wide::load2(x3 + 1, x3 + 4 * ido + 1);
         /* as bfly */
-        const WideVec tr1 = YSUB(x0r, x2r);
-        const WideVec tr2 = YADD(x0r, x2r);
-        const WideVec ti1 = YSUB(x0i, x2i);
-        const WideVec ti2 = YADD(x0i, x2i);
-        const WideVec tr4 = YSUB(x3i, x1i);
-        const WideVec ti4 = YSUB(x1r, x3r);
-        const WideVec tr3 = YADD(x1r, x3r);
-        const WideVec ti3 = YADD(x1i, x3i);
-        YSTORE2(y0, y0 + ido, YADD(tr2, tr3));
-        YSTORE2(y0 + 1, y0 + ido + 1, YADD(ti2, ti3));
-        WideVec cr2 = YSUB(tr2, tr3);
-        WideVec ci2 = YSUB(ti2, ti3);
-        WideVec cr1 = YADD_FSIGN(tr1, tr4);
-        WideVec cr3 = YSUB_FSIGN(tr1, tr4);
-        WideVec ci1 = YADD_FSIGN(ti1, ti4);
-        WideVec ci3 = YSUB_FSIGN(ti1, ti4);
-        WideVec wr  = YSET1(wa1 + i);
-        WideVec wi  = YSET1(wa1 + i + 1);
-        YCPLXMUL_FSIGN(cr1, ci1, wr, wi);
-        YSTORE2(y1, y1 + ido, cr1);
-        YSTORE2(y1 + 1, y1 + ido + 1, ci1);
-        wr = YSET1(wa2 + i);
-        wi = YSET1(wa2 + i + 1);
-        YCPLXMUL_FSIGN(cr2, ci2, wr, wi);
-        YSTORE2(y2, y2 + ido, cr2);
-        YSTORE2(y2 + 1, y2 + ido + 1, ci2);
-        wr = YSET1(wa3 + i);
-        wi = YSET1(wa3 + i + 1);
-        YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
-        YSTORE2(y3, y3 + ido, cr3);
-        YSTORE2(y3 + 1, y3 + ido + 1, ci3);
+        const WideVec tr1 = Wide::sub(x0r, x2r);
+        const WideVec tr2 = Wide::add(x0r, x2r);
+        const WideVec ti1 = Wide::sub(x0i, x2i);
+        const WideVec ti2 = Wide::add(x0i, x2i);
+        const WideVec tr4 = Wide::sub(x3i, x1i);
+        const WideVec ti4 = Wide::sub(x1r, x3r);
+        const WideVec tr3 = Wide::add(x1r, x3r);
+        const WideVec ti3 = Wide::add(x1i, x3i);
+        Wide::store2(y0, y0 + ido, Wide::add(tr2, tr3));
+        Wide::store2(y0 + 1, y0 + ido + 1, Wide::add(ti2, ti3));
+        WideVec cr2 = Wide::sub(tr2, tr3);
+        WideVec ci2 = Wide::sub(ti2, ti3);
+        WideVec cr1 = wide_add_signed<L, Sign>(tr1, tr4);
+        WideVec cr3 = wide_sub_signed<L, Sign>(tr1, tr4);
+        WideVec ci1 = wide_add_signed<L, Sign>(ti1, ti4);
+        WideVec ci3 = wide_sub_signed<L, Sign>(ti1, ti4);
+        wide_cplxmul<L, Sign>(cr1, ci1, wa1 + i);
+        Wide::store2(y1, y1 + ido, cr1);
+        Wide::store2(y1 + 1, y1 + ido + 1, ci1);
+        wide_cplxmul<L, Sign>(cr2, ci2, wa2 + i);
+        Wide::store2(y2, y2 + ido, cr2);
+        Wide::store2(y2 + 1, y2 + ido + 1, ci2);
+        wide_cplxmul<L, Sign>(cr3, ci3, wa3 + i);
+        Wide::store2(y3, y3 + ido, cr3);
+        Wide::store2(y3 + 1, y3 + ido + 1, ci3);
         keep_pointers(x0, x3, x6, y0, y1, y2, y3);
       }
     }
@@ -379,20 +374,14 @@ template <class L> struct Cplx4
   static ALWAYS_INLINE(void) bfly_ri(const Vec* RESTRICT c, WideVec& y0, WideVec& y1, WideVec& y2,
                                      WideVec& y3)
   {
-    const WideVec c0 = YLOAD(c), c1 = YLOAD(c + 2), c2 = YLOAD(c + 4), c3 = YLOAD(c + 6);
-    const WideVec t1 = YSUB(c0, c2), t2 = YADD(c0, c2), t3 = YADD(c1, c3), t4 = YMULI4(c1, c3);
-    y0 = YADD(t2, t3);
-    y1 = YADD_FSIGN(t1, t4);
-    y2 = YSUB(t2, t3);
-    y3 = YSUB_FSIGN(t1, t4);
-  }
-
-  /* a vector [re | im] to d; with Interleaved, as the INTERLEAVE2 sweep after the
-     transform would write it */
-  template <bool Interleaved> static ALWAYS_INLINE(void) store_ri(Vec* d, WideVec v)
-  {
-    if constexpr (Interleaved) YSTORE(d, YIL(v, YIL_IDX));
-    else YSTORE(d, v);
+    const WideVec c0 = Wide::load(c), c1 = Wide::load(c + 2), c2 = Wide::load(c + 4),
+                  c3 = Wide::load(c + 6);
+    const WideVec t1 = Wide::sub(c0, c2), t2 = Wide::add(c0, c2), t3 = Wide::add(c1, c3),
+                  t4 = wide_sub_times_i<L>(c1, c3);
+    y0               = Wide::add(t2, t3);
+    y1               = wide_add_signed<L, Sign>(t1, t4);
+    y2               = Wide::sub(t2, t3);
+    y3               = wide_sub_signed<L, Sign>(t1, t4);
   }
 
   /* Cplx4::body for ido == 2 (no twiddles): each element as [re | im] in one
@@ -413,14 +402,14 @@ template <class L> struct Cplx4
       if (F & PF_ALL) prefetch_rows<L, 4>(y, l1ido);
       bfly_ri<Sign>(x, y0, y1, y2, y3);
       if constexpr (E == 2) bfly_ri<Sign>(x + 8, z0, z1, z2, z3);
-      store_ri<Interleaved>(y, y0);
-      if constexpr (E == 2) store_ri<Interleaved>(y + 2, z0);
-      store_ri<Interleaved>(y + l1ido, y1);
-      if constexpr (E == 2) store_ri<Interleaved>(y + l1ido + 2, z1);
-      store_ri<Interleaved>(y + 2 * l1ido, y2);
-      if constexpr (E == 2) store_ri<Interleaved>(y + 2 * l1ido + 2, z2);
-      store_ri<Interleaved>(y + 3 * l1ido, y3);
-      if constexpr (E == 2) store_ri<Interleaved>(y + 3 * l1ido + 2, z3);
+      wide_store_row<L, Interleaved>(y, 0, y0);
+      if constexpr (E == 2) wide_store_row<L, Interleaved>(y, 2, z0);
+      wide_store_row<L, Interleaved>(y, l1ido, y1);
+      if constexpr (E == 2) wide_store_row<L, Interleaved>(y, l1ido + 2, z1);
+      wide_store_row<L, Interleaved>(y, 2 * l1ido, y2);
+      if constexpr (E == 2) wide_store_row<L, Interleaved>(y, 2 * l1ido + 2, z2);
+      wide_store_row<L, Interleaved>(y, 3 * l1ido, y3);
+      if constexpr (E == 2) wide_store_row<L, Interleaved>(y, 3 * l1ido + 2, z3);
     }
   }
 

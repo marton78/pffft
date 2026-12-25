@@ -1,13 +1,10 @@
-/* What several kernels share: additions with the sign of the transform (add_signed), the store of
-   an output that can be interleaved (store_row), and operations on two four-lane vectors in one
-   register (Y...).
+/* What several kernels share:
+   - additions with the sign of the transform (add_signed, sub_signed);
+   - the store of an output that can be interleaved (store_row);
+   - operations on two four-lane vectors in one register (wide_...).
 
-   Contract: These rules hold for the macros here and in the files after this one. A macro uses
-   variables of its caller by name, such as Sign, and its comment names them. A macro can
-   evaluate an operand more than once and does not put operands in parentheses, so the operands
-   must be variables or array elements. A macro of several statements needs braces around it. A
-   butterfly that two loops share is an always-inline function (Cplx3::bfly) where the compilers
-   make code of it that is as good as that of a macro.
+   Contract: All functions are always inlined. A butterfly that several loops share is such a
+   function too, in the struct of its radix (Cplx3::bfly).
 
    Needs: the layout (pffft_layout.hpp).
 
@@ -71,7 +68,7 @@ ALWAYS_INLINE(void) store_row(typename L::Vec* ch, int at, typename L::Reg re, t
 
 /*
   Two four-lane vectors per register (L::wide): where the SIMD backend
-  provides them (its struct Wide with the operations YADD, YLOAD, ...; so
+  provides them (the struct Wide of simd/pf_ops.h; so
   far x86-64 with AVX2 and FMA, see simd/pf_sse1_float.h: the x86-64-v3
   variant of a build that dispatches at run time, or a build whose own flags
   enable them), some passes of single precision hold two four-lane vectors
@@ -85,8 +82,8 @@ ALWAYS_INLINE(void) store_row(typename L::Vec* ch, int at, typename L::Reg re, t
 
   - Two rows per register, in a pass with twiddles: the same element of a row
     of block k and of block k+1, which share the twiddles. They lie ido or
-    4*ido vectors apart, so each register is loaded as two halves (YLOAD2; on
-    x86 a load and a vinsertf128 from memory) and stored as two (YSTORE2; a
+    4*ido vectors apart, so each register is loaded as two halves (load2; on
+    x86 a load and a vinsertf128 from memory) and stored as two (store2; a
     store and a vextractf128 to memory): no shuffles between registers. A pass
     with l1 == 1 has no second block.
   - [re | im], the two vectors of one complex element as they lie in
@@ -106,30 +103,71 @@ ALWAYS_INLINE(void) store_row(typename L::Vec* ch, int at, typename L::Reg re, t
   the bits.
   PFFFT_DISABLE_WIDE builds without these kernels.
 */
-#define YADD_FSIGN(a, b) (Sign < 0 ? YSUB(a, b) : YADD(a, b))
-#define YSUB_FSIGN(a, b) (Sign < 0 ? YADD(a, b) : YSUB(a, b))
-/* VCPLXMUL(ar, ai, LD_PS1(*wr), LD_PS1(Sign * *wi)), the sign in the FMA:
-   for Sign == -1, ar' = ar*wr + ai*wi and ai' = ai*wr - ar*wi with ar*wr and
-   ar*wi rounded, as there. WideVec is the register's type in the templates
-   that have wide kernels. */
-#define YCPLXMUL_FSIGN(ar, ai, Wr, Wi)    \
-  do {                                    \
-    WideVec t_ = YMUL(ar, Wi);            \
-    if (Sign < 0) {                       \
-      ar = YFMADD(ai, Wi, YMUL(ar, Wr));  \
-      ai = YFMSUB(ai, Wr, t_);            \
-    } else {                              \
-      ar = YFNMADD(ai, Wi, YMUL(ar, Wr)); \
-      ai = YFMADD(ai, Wr, t_);            \
-    }                                     \
-  } while (0)
-/* VCPLXMULCONJ(ar, ai, Wr, Wi) */
-#define YCPLXMULCONJ(ar, ai, Wr, Wi)            \
-  do {                                          \
-    WideVec t_ = YMUL(ai, Wi);                  \
-    ai         = YFNMADD(ar, Wi, YMUL(ai, Wr)); \
-    ar         = YFMADD(ar, Wr, t_);            \
-  } while (0)
+namespace {
+/* add_signed and sub_signed for two vectors in one register */
+template <class L, int Sign>
+ALWAYS_INLINE(typename L::WideVec) wide_add_signed(typename L::WideVec a, typename L::WideVec b)
+{
+  return Sign < 0 ? L::Wide::sub(a, b) : L::Wide::add(a, b);
+}
+template <class L, int Sign>
+ALWAYS_INLINE(typename L::WideVec) wide_sub_signed(typename L::WideVec a, typename L::WideVec b)
+{
+  return Sign < 0 ? L::Wide::add(a, b) : L::Wide::sub(a, b);
+}
+
+/* ar + i*ai times w[0] + Sign*i*w[1], with the bits of
+   VCPLXMUL(ar, ai, LD_PS1(w[0]), LD_PS1(Sign*w[1])). For Sign == -1 the results are
+   ar*w[0] + ai*w[1] and ai*w[0] - ar*w[1]. The products of ar are rounded, as there. */
+template <class L, int Sign>
+ALWAYS_INLINE(void) wide_cplxmul(typename L::WideVec& ar, typename L::WideVec& ai,
+                                 const typename L::Scalar* w)
+{
+  using Wide                   = typename L::Wide;
+  const typename L::WideVec wr = Wide::load1(w), wi = Wide::load1(w + 1);
+  const typename L::WideVec ti = Wide::mul(ar, wi);
+  if (Sign < 0) {
+    ar = Wide::madd(ai, wi, Wide::mul(ar, wr));
+    ai = Wide::msub(ai, wr, ti);
+  } else {
+    ar = Wide::nmadd(ai, wi, Wide::mul(ar, wr));
+    ai = Wide::madd(ai, wr, ti);
+  }
+}
+
+/* ar + i*ai times w[0] - i*w[1], with the bits of
+   VCPLXMULCONJ(ar, ai, LD_PS1(w[0]), LD_PS1(w[1])) */
+template <class L>
+ALWAYS_INLINE(void) wide_cplxmulconj(typename L::WideVec& ar, typename L::WideVec& ai,
+                                     const typename L::Scalar* w)
+{
+  using Wide                   = typename L::Wide;
+  const typename L::WideVec wr = Wide::load1(w), wi = Wide::load1(w + 1);
+  const typename L::WideVec tr = Wide::mul(ai, wi);
+  ai                           = Wide::nmadd(ar, wi, Wide::mul(ai, wr));
+  ar                           = Wide::madd(ar, wr, tr);
+}
+
+/* (x1 - x3)*i for two elements [re | im], as Cplx4::bfly2 computes it: [x3i - x1i | x1r - x3r]. It
+   takes the halves from both differences. Negating one difference would give -0 where the other one
+   gives +0. */
+template <class L>
+ALWAYS_INLINE(typename L::WideVec) wide_sub_times_i(typename L::WideVec x1, typename L::WideVec x3)
+{
+  using Wide = typename L::Wide;
+  return Wide::hilo(Wide::sub(x3, x1), Wide::sub(x1, x3));
+}
+
+/* store_row for an element in one register, v = [re | im] */
+template <class L, bool Interleaved>
+ALWAYS_INLINE(void) wide_store_row(typename L::Vec* ch, int at, typename L::WideVec v)
+{
+  using Wide = typename L::Wide;
+  if constexpr (Interleaved) Wide::store(ch + at, Wide::permute(v, Wide::interleave_index()));
+  else Wide::store(ch + at, v);
+}
+} /* namespace */
+
 /* The row kernels step a few pointers and address the rest of their streams from them with a
    stride. Clang rewrites that (loop strength reduction): each stream gets a base register, and all
    share an index. x86-64 does not have enough registers for this. Clang then reloads bases from the
@@ -174,7 +212,3 @@ template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointe
    kernels of Cplx4, Cplx6 and Cplx8 whose flags have PF_RI4, PF_RI6 or
    PF_RI8, and the [re | im] branch of their passb4_il, passb6_il and
    passb8_il. */
-/* [re | im] kernels: the difference (x1 - x3) times i of a radix-4 butterfly as
-   Cplx4::bfly2 computes it, [x3i - x1i | x1r - x3r], from both
-   differences (negating one would give -0 where the other gives +0) */
-#define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))

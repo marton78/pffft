@@ -91,7 +91,8 @@ struct Layout
   using Vec                  = typename Ops::Vec;
   using Reg                  = typename Ops::Reg;
   using Union                = typename Ops::Union;
-  using WideVec              = typename WideOf<Ops>::Vec;
+  using Wide                 = WideOf<Ops>;
+  using WideVec              = typename Wide::Vec;
   static constexpr int lanes = Lanes;
   /* the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
      vectors of 16 bytes or 2 of 32 */
@@ -100,7 +101,7 @@ struct Layout
      where they do not) */
   static constexpr bool prefetch = prefetch_code && !zen_target && HasPrefetch<Ops>::value;
   /* they have kernels with two vectors per register (PF_ROWS and PF_RI*) */
-  static constexpr bool wide = WideOf<Ops>::built;
+  static constexpr bool wide = Wide::built;
   /* the reorder kernels load, and store, pairs of scalars */
   static constexpr bool load_by_pairs  = PairsOf<Ops>::load;
   static constexpr bool store_by_pairs = PairsOf<Ops>::store;
