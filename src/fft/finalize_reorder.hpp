@@ -48,7 +48,8 @@ void Fft<L>::load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2, co
   Ops::pairs(t0, t1, *a, *b);
 }
 
-/* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b) */
+/* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b), by pairs where the backend has
+   them. With functions instead of these macros, some loops of GCC get up to 5% longer. */
 #define INTERLEAVE2_TO(a, b, p)                                                                  \
   do {                                                                                           \
     if constexpr (L::store_by_pairs)                                                             \
@@ -446,3 +447,6 @@ void Fft<L>::real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out, const V
   }
   real_preprocess_edges(Xr, Xi, Ncvec, out);
 }
+
+#undef INTERLEAVE2_TO
+#undef UNINTERLEAVE2_FROM
