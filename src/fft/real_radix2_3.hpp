@@ -223,36 +223,42 @@ template <class L> struct Real3
     static const Scalar minus_taui = (Scalar) -0.86602540378443864676;
     /* the temporaries of RADF3_BFLY */
     Reg ci2, cr2, ti2, ti3, tr2, tr3;
-    int i; /* here, not in the loop, where Clang makes other code of it */
     for (int k = 0; k < l1; k++) {
-      for (i = 2; i < ido; i += 2) {
+      /* the legs 0, 1 and 2 of the input */
+      const Vec* cc0 = cc + k * ido;
+      const Vec* cc1 = cc + (k + l1) * ido;
+      const Vec* cc2 = cc + (k + 2 * l1) * ido;
+      /* the rows 0, 1 and 2 of the output */
+      Vec* ch0 = ch + 3 * k * ido;
+      Vec* ch1 = ch + (3 * k + 1) * ido;
+      Vec* ch2 = ch + (3 * k + 2) * ido;
+      for (int i = 2; i < ido; i += 2) {
         const int ic = ido - i;
-        PF_PREFETCH(pf, ch + i - 1 + 3 * k * ido, 1);
-        PF_PREFETCH(pf, ch + i - 1 + (3 * k + 2) * ido, 1);
-        PF_PREFETCH(pf, ch + ic - 1 + (3 * k + 1) * ido, -1);
+        PF_PREFETCH(pf, ch0 + i - 1, 1);
+        PF_PREFETCH(pf, ch2 + i - 1, 1);
+        PF_PREFETCH(pf, ch1 + ic - 1, -1);
         const Reg wr1 = LD_PS1(wa1[i - 2]), wi1 = LD_PS1(wa1[i - 1]);
-        Reg       dr2 = cc[i - 1 + (k + l1) * ido], di2 = cc[i + (k + l1) * ido];
+        Reg       dr2 = cc1[i - 1], di2 = cc1[i];
         VCPLXMULCONJ(dr2, di2, wr1, wi1);
 
         const Reg wr2 = LD_PS1(wa2[i - 2]), wi2 = LD_PS1(wa2[i - 1]);
-        Reg       dr3 = cc[i - 1 + (k + l1 * 2) * ido], di3 = cc[i + (k + l1 * 2) * ido];
+        Reg       dr3 = cc2[i - 1], di3 = cc2[i];
         VCPLXMULCONJ(dr3, di3, wr2, wi2);
 
-        RADF3_BFLY(cc[i - 1 + k * ido], cc[i + k * ido], ch[i - 1 + 3 * k * ido],
-                   ch[i + 3 * k * ido], ch[ic - 1 + (3 * k + 1) * ido], ch[ic + (3 * k + 1) * ido],
-                   ch[i - 1 + (3 * k + 2) * ido], ch[i + (3 * k + 2) * ido]);
+        RADF3_BFLY(cc0[i - 1], cc0[i], ch0[i - 1], ch0[i], ch1[ic - 1], ch1[ic], ch2[i - 1],
+                   ch2[i]);
       }
       if (even) {
         /* the Nyquist terms x_j (see above): with W = exp(-i*pi/3),
            X0 = x0 + x1 W + x2 W^2 = x0 + (x1 - x2)/2 - i sin(pi/3) (x1 + x2)
            and X1 = x0 - x1 + x2 */
-        const Reg x0                    = cc[ido - 1 + k * ido];
-        const Reg x1                    = cc[ido - 1 + (k + l1) * ido];
-        const Reg x2                    = cc[ido - 1 + (k + 2 * l1) * ido];
-        const Reg d                     = VSUB(x2, x1);
-        ch[ido - 1 + 3 * k * ido]       = SVMADD(taur, d, x0);             /* Re X0 */
-        ch[(3 * k + 1) * ido]           = SVMUL(minus_taui, VADD(x1, x2)); /* Im X0 */
-        ch[ido - 1 + (3 * k + 2) * ido] = VADD(x0, d);                     /* X1 */
+        const Reg x0 = cc0[ido - 1];
+        const Reg x1 = cc1[ido - 1];
+        const Reg x2 = cc2[ido - 1];
+        const Reg d  = VSUB(x2, x1);
+        ch0[ido - 1] = SVMADD(taur, d, x0);             /* Re X0 */
+        ch1[0]       = SVMUL(minus_taui, VADD(x1, x2)); /* Im X0 */
+        ch2[ido - 1] = VADD(x0, d);                     /* X1 */
       }
     }
   }
@@ -302,7 +308,7 @@ template <class L> struct Real3
     static const Scalar minus_taui_2 = (Scalar) -1.7320508075688772935;
     /* the temporaries of RADB3_BFLY */
     Reg ci2, ci3, di2, di3, cr2, cr3, dr2, dr3, ti2, tr2;
-    int i; /* as in rowsf */
+    int i; /* here, not in the loop, where Clang makes other code of it */
     for (int k = 0; k < l1; k++) {
       for (i = 2; i < ido; i += 2) {
         const int ic = ido - i;
