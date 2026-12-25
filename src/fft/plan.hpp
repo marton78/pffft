@@ -64,18 +64,17 @@ typename Fft<L>::Vec* Fft<L>::rfftf1_plan_ps(int nf, const Pass* pass, const Vec
 /* the passes first .. last (0 to nf-1) of rfftb1_plan_ps, all with the
    prefetching pf */
 template <class L>
-void Fft<L>::rfftb1_plan_passes(int first, int last, const Pass* pass, int pf, Vec** in, Vec** out,
+void Fft<L>::rfftb1_plan_passes(int first, int last, const Pass* pass, int pf, Vec*& in, Vec*& out,
                                 Vec* work1, Vec* work2)
 {
-  int k;
-  for (k = first; k <= last; k++) {
-    rfftb_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, *in, *out, pass[k].wa, pf);
-    if (*out == work2) {
-      *out = work1;
-      *in  = work2;
+  for (int k = first; k <= last; k++) {
+    rfftb_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa, pf);
+    if (out == work2) {
+      out = work1;
+      in  = work2;
     } else {
-      *out = work2;
-      *in  = work1;
+      out = work2;
+      in  = work1;
     }
   }
 }
@@ -95,10 +94,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb1_plan_ps(int nf, const Pass* pass, const Vec
   assert(in != out);
   if constexpr (L::prefetch) {
     /* the first pass on its own, as in rfftb1_ps */
-    rfftb1_plan_passes(0, 0, pass, pf_first, &in, &out, work1, work2);
-    rfftb1_plan_passes(1, nf - 1, pass, pf, &in, &out, work1, work2);
+    rfftb1_plan_passes(0, 0, pass, pf_first, in, out, work1, work2);
+    rfftb1_plan_passes(1, nf - 1, pass, pf, in, out, work1, work2);
   } else {
-    rfftb1_plan_passes(0, nf - 1, pass, pf, &in, &out, work1, work2);
+    rfftb1_plan_passes(0, nf - 1, pass, pf, in, out, work1, work2);
   }
   return in;
 }

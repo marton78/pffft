@@ -332,22 +332,22 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec
 }
 
 /* block k of the forward split_cplx_last, with the same arithmetic, from
-   the elements at block *j, index *m on (which it advances): element 4k+q in
+   the elements at block j, index m on (which it advances): element 4k+q in
    x[2q], x[2q+1] */
 template <class L>
-void Fft<L>::split_cplx_last_block(int p, int M, const Vec* src, const Vec* e, int k, int* j,
-                                   int* m, Vec* x)
+void Fft<L>::split_cplx_last_block(int p, int M, const Vec* src, const Vec* e, int k, int& j,
+                                   int& m, Vec* x)
 {
   Reg r[4], i[4];
   Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
   int q;
   for (q = 0; q < 4; ++q) {
-    const Vec* s = src + 2 * ((size_t) *j * M + *m);
+    const Vec* s = src + 2 * ((size_t) j * M + m);
     r[q]         = s[0];
     i[q]         = s[1];
-    if (++*j == p) {
-      *j = 0;
-      ++*m;
+    if (++j == p) {
+      j = 0;
+      ++m;
     }
   }
   CPLX_FINALIZE_4X4(r[0], i[0], r[1], i[1], r[2], i[2], r[3], i[3], e, k, x[0], x[1], x[2], x[3],
@@ -370,7 +370,7 @@ void Fft<L>::split_cplx_last_loop(int p, int M, const Vec* src, Vec* out, const 
   /* one pointer per q, as in cplx_finalize_reorder_loop */
   Vec *out0 = out, *out1 = out + 2 * dk, *out2 = out + 4 * dk, *out3 = out + 6 * dk;
   for (k = 0; k < dk; k += nb) {
-    for (s = 0; s < nb; ++s) split_cplx_last_block(p, M, src, e, k + s, &j, &m, x[s]);
+    for (s = 0; s < nb; ++s) split_cplx_last_block(p, M, src, e, k + s, j, m, x[s]);
     if (reorder) {
       for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2 * (k + s));
       for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2 * (k + s));
@@ -412,23 +412,23 @@ void Fft<L>::split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* 
 
 /* block k of the forward split_cplx_last_composed, as split_cplx_last_block */
 template <class L>
-void Fft<L>::split_cplx_last_cblock(const Vec* src, const Vec* e, int k, SplitPos* pos, Vec* x)
+void Fft<L>::split_cplx_last_cblock(const Vec* src, const Vec* e, int k, SplitPos& pos, Vec* x)
 {
   Reg r[4], i[4];
   Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
   int q;
   for (q = 0; q < 4; ++q) {
-    const Vec* s = src + 2 * pos->off;
+    const Vec* s = src + 2 * pos.off;
     r[q]         = s[0];
     i[q]         = s[1];
-    split_pos_next(pos);
+    pos.next();
   }
   CPLX_FINALIZE_4X4(r[0], i[0], r[1], i[1], r[2], i[2], r[3], i[3], e, k, x[0], x[1], x[2], x[3],
                     x[4], x[5], x[6], x[7]);
 }
 
 template <class L>
-void Fft<L>::split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out, const Vec* e, SplitPos* pos,
+void Fft<L>::split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out, const Vec* e, SplitPos& pos,
                                    int reorder, const int nb)
 {
   int  k, q, s, dk = Ncvec / lanes;
@@ -456,21 +456,21 @@ template <class L>
 void Fft<L>::split_cplx_last_composed(int Ncvec, const int* ifac, int levels, const Vec* src,
                                       Vec* out, const Vec* e, int backward, int reorder, int lines)
 {
-  SplitPos pos;
-  int      k, dk = Ncvec / lanes;
   assert(src != out);
-  split_pos_init(&pos, Ncvec, ifac, levels);
+  const int dk = Ncvec / lanes;
+  SplitPos  pos;
+  pos.init(Ncvec, ifac, levels);
   if (backward) {
-    for (k = 0; k < Ncvec; ++k) {
+    for (int k = 0; k < Ncvec; ++k) {
       const Vec* y = src + 2 * pos.off;
       INTERLEAVE2(y[0], y[1], out[2 * k], out[2 * k + 1]);
-      split_pos_next(&pos);
+      pos.next();
     }
     return;
   }
   if (reorder && lines && sizeof(Vec) == 16 && dk % 2 == 0)
-    split_cplx_last_cloop(Ncvec, src, out, e, &pos, 1, 2);
-  else split_cplx_last_cloop(Ncvec, src, out, e, &pos, reorder, 1);
+    split_cplx_last_cloop(Ncvec, src, out, e, pos, 1, 2);
+  else split_cplx_last_cloop(Ncvec, src, out, e, pos, reorder, 1);
 }
 
 /* one vector pair of unreversed_copy(dk, in, ...): the pair it writes j-th */

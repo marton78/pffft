@@ -122,22 +122,21 @@ typename Fft<L>::Vec* Fft<L>::rfftf1_ps(int n, const Vec* input_readonly, Vec* w
    and the buffers carry from one call to the next */
 template <class L>
 void Fft<L>::rfftb1_passes(int first, int last, int n, const Scalar* wa, const int* ifac, int pf,
-                           int* l1, int* iw, Vec** in, Vec** out, Vec* work1, Vec* work2)
+                           int& l1, int& iw, Vec*& in, Vec*& out, Vec* work1, Vec* work2)
 {
-  int k1;
-  for (k1 = first; k1 <= last; k1++) {
+  for (int k1 = first; k1 <= last; k1++) {
     int ip  = ifac[k1 + 1];
-    int l2  = ip * *l1;
+    int l2  = ip * l1;
     int ido = n / l2;
-    rfftb_pass_ps(ip, ido, *l1, *in, *out, &wa[*iw], pf);
-    *l1  = l2;
-    *iw += (ip - 1) * ido;
-    if (*out == work2) {
-      *out = work1;
-      *in  = work2;
+    rfftb_pass_ps(ip, ido, l1, in, out, &wa[iw], pf);
+    l1  = l2;
+    iw += (ip - 1) * ido;
+    if (out == work2) {
+      out = work1;
+      in  = work2;
     } else {
-      *out = work2;
-      *in  = work1;
+      out = work2;
+      in  = work1;
     }
   }
 }
@@ -167,10 +166,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb1_ps(int n, const Vec* input_readonly, Vec* w
        every code layout: Clang no longer peeled the first pass, as it had
        while pf_first came from the length. Without L::prefetch, pf_first
        does not matter: one loop, as before. */
-    rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
-    rfftb1_passes(2, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+    rfftb1_passes(1, 1, n, wa, ifac, pf_first, l1, iw, in, out, work1, work2);
+    rfftb1_passes(2, nf, n, wa, ifac, pf, l1, iw, in, out, work1, work2);
   } else {
-    rfftb1_passes(1, nf, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+    rfftb1_passes(1, nf, n, wa, ifac, pf, l1, iw, in, out, work1, work2);
   }
   return in; /* this is in fact the output .. */
 }

@@ -51,42 +51,45 @@ struct Factors
    below the top did not interleave (complex) or deinterleave (real) their
    blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
    j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
-   the length of the blocks of level l. split_pos_next steps from K to K + 1. */
+   the length of the blocks of level l. next() steps from K to K + 1. */
 namespace {
 struct SplitPos
 {
   int    L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
   size_t M[IFAC_MAX_SIZE], off;
-};
-} /* namespace */
 
-[[maybe_unused]] static void split_pos_init(SplitPos* s, int n, const int* ifac, int levels)
+  /* goes to element 0 of a transform of n elements with the factors ifac */
+  void                init(int n, const int* ifac, int levels);
+  ALWAYS_INLINE(void) next();
+};
+
+void SplitPos::init(int n, const int* ifac, int levels)
 {
-  int l;
-  s->L   = levels;
-  s->off = 0;
-  for (l = 0; l < levels; ++l) {
-    s->p[l]  = ifac[2 + l];
-    s->j[l]  = 0;
-    n       /= s->p[l];
-    s->M[l]  = (size_t) n;
+  L   = levels;
+  off = 0;
+  for (int l = 0; l < levels; ++l) {
+    p[l]  = ifac[2 + l];
+    j[l]  = 0;
+    n    /= p[l];
+    M[l]  = (size_t) n;
   }
 }
 
-[[maybe_unused]] static ALWAYS_INLINE(void) split_pos_next(SplitPos* s)
+void SplitPos::next()
 {
-  int l   = 0;
-  s->off += s->M[0];
-  while (++s->j[l] == s->p[l]) {
-    s->j[l]  = 0;
-    s->off  -= (size_t) s->p[l] * s->M[l];
-    if (++l == s->L) {
-      s->off += 1;
+  int l  = 0;
+  off   += M[0];
+  while (++j[l] == p[l]) {
+    j[l]  = 0;
+    off  -= (size_t) p[l] * M[l];
+    if (++l == L) {
+      off += 1;
       return;
     }
-    s->off += s->M[l];
+    off += M[l];
   }
 }
+} /* namespace */
 
 /* The library's aligned memory, freed with aligned_free. A null pointer if there is none. api.hpp
    defines the two functions. */
@@ -298,8 +301,8 @@ struct Fft
   static NEVER_INLINE(Vec*)  rfftf1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
                                        const Scalar* wa, const int* ifac, int pf_mask);
   static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const Scalar* wa,
-                                           const int* ifac, int pf, int* l1, int* iw, Vec** in,
-                                           Vec** out, Vec* work1, Vec* work2);
+                                           const int* ifac, int pf, int& l1, int& iw, Vec*& in,
+                                           Vec*& out, Vec* work1, Vec* work2);
   static NEVER_INLINE(Vec*)  rfftb1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
                                        const Scalar* wa, const int* ifac, int pf_mask);
   static NEVER_INLINE(Vec*)  cfftf1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
@@ -351,7 +354,7 @@ struct Fft
   static NEVER_INLINE(Vec*)  rfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
                                             Vec* work1, Vec* work2, int pf_mask);
   static ALWAYS_INLINE(void) rfftb1_plan_passes(int first, int last, const Pass* pass, int pf,
-                                                Vec** in, Vec** out, Vec* work1, Vec* work2);
+                                                Vec*& in, Vec*& out, Vec* work1, Vec* work2);
   static NEVER_INLINE(Vec*)  rfftb1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
                                             Vec* work1, Vec* work2, int pf_mask);
 
@@ -390,15 +393,15 @@ struct Fft
 
   /* the last pass of a split complex transform, fused with the step after it */
   static ALWAYS_INLINE(void) split_cplx_last_block(int p, int M, const Vec* src, const Vec* e,
-                                                   int k, int* j, int* m, Vec* x);
+                                                   int k, int& j, int& m, Vec* x);
   static ALWAYS_INLINE(void) split_cplx_last_loop(int p, int M, const Vec* src, Vec* out,
                                                   const Vec* e, int reorder, const int nb);
   static NEVER_INLINE(void)  split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e,
                                              int backward, int reorder, int lines);
   static ALWAYS_INLINE(void) split_cplx_last_cblock(const Vec* src, const Vec* e, int k,
-                                                    SplitPos* pos, Vec* x);
+                                                    SplitPos& pos, Vec* x);
   static ALWAYS_INLINE(void) split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out,
-                                                   const Vec* e, SplitPos* pos, int reorder,
+                                                   const Vec* e, SplitPos& pos, int reorder,
                                                    const int nb);
   static NEVER_INLINE(void)  split_cplx_last_composed(int Ncvec, const int* ifac, int levels,
                                                       const Vec* src, Vec* out, const Vec* e,

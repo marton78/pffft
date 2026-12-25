@@ -221,15 +221,17 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
    the elements: the inner loop takes j_1 (p_1 blocks M_1 apart), the walker
    hi the J' of the levels below (SplitPos of the blocks of the top level;
    none with one level). hi.off is the offset of J' plus the element in the
-   block (m) that the walker advances by one per row of J'. */
-[[maybe_unused]] static void split_real_hi_init(SplitPos* hi, int n, const int* ifac, int levels,
-                                                int* P)
+   block (m) that the walker advances by one per row of J'. P gets the number
+   of leaf blocks. Returned as a value, hi or P made GCC compile the two
+   sweeps to other loops, on PowerPC to longer ones. */
+[[maybe_unused]] static void split_real_hi_init(SplitPos& hi, int& P, int n, const int* ifac,
+                                                int levels)
 {
-  int sub[IFAC_MAX_SIZE], l;
-  *P = ifac[2];
+  int sub[IFAC_MAX_SIZE];
+  P = ifac[2];
   split_sub_ifac(ifac, sub);
-  split_pos_init(hi, n / ifac[2], sub, levels - 1);
-  for (l = 0; l < levels - 1; ++l) *P *= hi->p[l];
+  hi.init(n / ifac[2], sub, levels - 1);
+  for (int l = 0; l < levels - 1; ++l) P *= hi.p[l];
 }
 
 /* The walk of split_real_dein_composed and split_real_inter_composed, in
@@ -246,7 +248,7 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
     for (Jh = 0; Jh < P / p1; ++Jh) {                              \
       LEAF_DECL;                                                   \
       for (j = 0; j < p1; ++j, ++LIN, LEAF += M1) __VA_ARGS__      \
-      if (levels > 1) split_pos_next(&hi);                         \
+      if (levels > 1) hi.next();                                   \
     }                                                              \
     hi.off += levels > 1 ? 7 : 8;                                  \
   }
@@ -262,7 +264,7 @@ void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, int r,
   const size_t        M1          = (size_t) (n / p1);
   SplitPos            hi;
   int                 P, k, Jh, j;
-  split_real_hi_init(&hi, n, ifac, levels, &P);
+  split_real_hi_init(hi, P, n, ifac, levels);
   if (r == 8) {
     const int    l1 = n / P / 8;
     const size_t ls = (size_t) P * l1; /* the legs' stride */
@@ -312,7 +314,7 @@ void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, int r
   const size_t        M1    = (size_t) (n / p1);
   SplitPos            hi;
   int                 P, k, Jh, j;
-  split_real_hi_init(&hi, n, ifac, levels, &P);
+  split_real_hi_init(hi, P, n, ifac, levels);
   if (r == 8) {
     const int    l1 = n / P / 8;
     const size_t ls = (size_t) P * l1;
@@ -401,10 +403,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb1_but_last_ps(int n, const Vec* input_readonl
   (void) pf_first;
   assert(in == work1 && last >= 1); /* a split's leaves have 2 passes or more */
   if constexpr (L::prefetch) {
-    rfftb1_passes(1, 1, n, wa, ifac, pf_first, &l1, &iw, &in, &out, work1, work2);
-    rfftb1_passes(2, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+    rfftb1_passes(1, 1, n, wa, ifac, pf_first, l1, iw, in, out, work1, work2);
+    rfftb1_passes(2, last, n, wa, ifac, pf, l1, iw, in, out, work1, work2);
   } else {
-    rfftb1_passes(1, last, n, wa, ifac, pf, &l1, &iw, &in, &out, work1, work2);
+    rfftb1_passes(1, last, n, wa, ifac, pf, l1, iw, in, out, work1, work2);
   }
   return in;
 }
