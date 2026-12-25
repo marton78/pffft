@@ -141,7 +141,7 @@ typename Fft<L>::Vec* Fft<L>::cfftf_il_ps(int nf, const Pass* pass, const Vec* i
   const int isign = -1, pf = pf_mask & pass_flags;
   Vec *     work1 = x, *work2 = y, *out = y;
   assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
-  /* not split_top_ps, which can run every mode: this function needs only one */
+  /* This function needs only one mode, so it does not call split_top_ps, which can run all. */
   SplitTop<L>::template call_mode<SPLIT_TOP_IL>(p, M, in, x, pass[0].wa, 0, 0, 0, pf);
   in = x;
   CFFT_PLAN_PASSES(1, nf - 1);

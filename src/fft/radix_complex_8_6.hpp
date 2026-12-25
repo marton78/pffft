@@ -32,7 +32,7 @@
   } while (0)
 
 /*
-  The radix-8 DFT, fsign = -1 forward and +1 backward, as two radix-4 DFTs:
+  The radix-8 DFT with the sign Sign, -1 forward and +1 backward, as two radix-4 DFTs:
     even outputs from DFT-4 of (x0+x4, x1+x5, x2+x6, x3+x7)
     odd  outputs from DFT-4 of (x0-x4, x1-x5, x2-x6, x3-x7)*W8^k
 
@@ -283,7 +283,7 @@ private:
 };
 
 /*
-  The complex radix-6 pass, fsign = -1 forward and +1 backward.
+  The complex radix-6 pass with the sign Sign, -1 forward and +1 backward.
 
   factorize_complex puts a factor 6 only last, in place of the lone 2 and a
   3, so as for passf8 the ido passed here is 2: each row is one complex

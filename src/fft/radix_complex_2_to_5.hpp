@@ -149,8 +149,8 @@ template <class L> struct Cplx3
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) call([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
+  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                  const Scalar* wa, Scalar fsign)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       passf3<flags>(ido, l1, cc, ch, wa, wa + ido, fsign);
@@ -167,7 +167,7 @@ namespace {
 
     passf4<0>                    the plain loop
     passf4<PF_ALL>               with the prefetches (L::prefetch)
-    passf4<PF_LINES>, + PF_ALL   whole-line stores (lines)
+    passf4<PF_LINES>, + PF_ALL   whole-line stores (16-byte vectors; lines)
     passf4<PF_ROWS>, + PF_ALL    the row kernels (L::wide)
     passf4<PF_RI4>, + PF_ALL, + PF_LINES, + both
                                  the [re | im] kernels of the last pass
@@ -426,7 +426,9 @@ template <class L> struct Cplx4
       /* With pointers that step instead, Clang needs one more instruction in the loop. */
       const Vec* x = cc + 4 * k;
       Vec*       y = ch + k;
-      WideVec    y0, y1, y2, y3, z0, z1, z2, z3;
+      WideVec    y0, y1, y2, y3;
+
+      [[maybe_unused]] WideVec z0, z1, z2, z3; /* the second element */
       PF_PREFETCH(F, y, 1);
       PF_PREFETCH(F, y + 1 * l1ido, 1);
       PF_PREFETCH(F, y + 2 * l1ido, 1);
@@ -446,13 +448,17 @@ template <class L> struct Cplx4
 
   template <int F, int Sign>
   static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
+                                  [[maybe_unused]] const Scalar* wa1,
+                                  [[maybe_unused]] const Scalar* wa2,
+                                  [[maybe_unused]] const Scalar* wa3)
   {
     if constexpr ((F & PF_RI4) != 0) {
+      assert(ido == 2);
       assume(ido == 2);
       if ((F & PF_LINES) && l1 % 2 == 0) ri2<F, Sign, 2, false>(l1, cc, ch);
       else ri2<F, Sign, 1, false>(l1, cc, ch);
     } else if constexpr ((F & PF_ROWS) != 0) {
+      assert(ido > 2 && l1 % 2 == 0);
       assume(ido > 2 && l1 % 2 == 0);
       rows2<F, Sign>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else if ((F & PF_LINES) && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0)) {
@@ -465,18 +471,20 @@ template <class L> struct Cplx4
   /* The loop of passb4_il: body with ido == 2, Sign == +1 and the outputs
      interleaved. With PF_LINES (and 16-byte vectors) it takes two elements per
      step, so that each output stream gets a whole 64-byte line at a time, as
-     steps() stores them. */
+     steps() stores them. l1 must then be even. */
   template <int F>
   static ALWAYS_INLINE(void) body_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     constexpr int E = F & PF_LINES ? 2 : 1;
+    assert(l1 % E == 0);
     if constexpr ((F & PF_RI4) != 0) {
       ri2<F, +1, E, true>(l1, cc, ch);
       return;
     }
     const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2 * E, ch += 2 * E, cc += 8 * E) {
-      Reg o[8], q[8];
+      Reg                  o[8];
+      [[maybe_unused]] Reg q[8]; /* the second element */
       PF_PREFETCH(F, ch, 1);
       PF_PREFETCH(F, ch + 1 * l1ido, 1);
       PF_PREFETCH(F, ch + 2 * l1ido, 1);

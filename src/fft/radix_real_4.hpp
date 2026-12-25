@@ -49,9 +49,9 @@ namespace {
 
   In the always-inline functions here, pf and vpl are arguments, not template
   parameters as in the other passes. Their callers pass constants. With
-  template parameters, Clang makes the whole-line loop of radb4 for ido == 4
-  4 to 17% longer on x86-64, with more stack accesses, and the one for longer
-  rows 11 to 17% shorter.
+  template parameters, Clang changes the whole-line loops of radb4 on x86-64:
+  the loop for ido == 4 gets longer by 4 to 17% and uses the stack more, and
+  the loop for longer rows gets shorter by 11 to 17%.
 */
 template <class L> struct Real4
 {
@@ -429,6 +429,7 @@ template <class L> struct Real4
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
       if (pf & PF_ROWS) {
+        assert(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
         return;
@@ -731,6 +732,7 @@ template <class L> struct Real4
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
       if (pf & PF_ROWS) {
+        assert(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
         return;

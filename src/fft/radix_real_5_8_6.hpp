@@ -302,14 +302,14 @@ template <class L> struct Real5
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
+  static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       radf5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
-  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
+  static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                    Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
@@ -420,8 +420,7 @@ template <class L> struct Real8
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) callb(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     with_flags<L, 0, PF_ALL>(pf,
                              [&](auto flags) ALWAYS_INLINE_LAMBDA { radb8<flags>(l1, cc, ch); });
@@ -517,8 +516,7 @@ template <class L> struct Real6
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) callb(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     with_flags<L, 0, PF_ALL>(pf,
                              [&](auto flags) ALWAYS_INLINE_LAMBDA { radb6<flags>(l1, cc, ch); });

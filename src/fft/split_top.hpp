@@ -31,10 +31,10 @@
   on an M2, and chunks of 2 KiB were still slower. Chunks of 64 to 512 KiB
   were about equally fast on the M2, of 16 to 256 KiB on a MediaTek MT6878.
 
-  A template of the layout L, as Cplx3: body is the loop for a radix p and
-  a mode, both arguments, as the flags pf are, for which split_top passes
-  constants. With template parameters, GCC makes the whole-line loop of
-  split_top<4, SPLIT_TOP_IL> for SSE2 with five more stack accesses.
+  A template of the layout L, as Cplx3. body is the loop. It takes the radix
+  p, the mode and the flags pf as arguments, and split_top passes constants
+  for them. With template parameters instead, GCC makes the whole-line loop
+  of split_top<4, SPLIT_TOP_IL> for SSE2 with five more stack accesses.
   split_top<P, Mode>, out of line, is the kernel for one radix and
   mode, and inlines body once for each set of flags that the radix has;
   call() and call_mode() pick the kernel for p. The forward mode is built for
@@ -216,7 +216,7 @@ template <class L> struct SplitTop
   /* the pass for radix P and mode Mode with the flags pf: only P == 4 can store whole lines */
   template <int P, int Mode>
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
-                                      Vec* tmp, size_t chunk, [[maybe_unused]] int pf)
+                                      Vec* tmp, size_t chunk, int pf)
   {
     static_assert(has_radix(P) && (Mode == SPLIT_TOP_IL || backward), "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");

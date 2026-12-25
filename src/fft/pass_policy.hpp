@@ -143,10 +143,10 @@ ALWAYS_INLINE(void) with_flags([[maybe_unused]] int pf, const Call& call)
 }
 
 /* Tells the compiler that condition is true. A kernel uses this function for what the choice of the
-   kernel guarantees. */
+   kernel guarantees. If the condition is false, the behaviour is undefined. So each kernel has an
+   assert with the same condition, which stops a Debug build. */
 ALWAYS_INLINE(void) assume(bool condition)
 {
-  assert(condition);
   if (!condition) __builtin_unreachable();
 }
 
