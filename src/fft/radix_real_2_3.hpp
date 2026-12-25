@@ -135,16 +135,16 @@ template <class L> struct Real2
 
   /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1)
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
-                                     ALWAYS_INLINE_LAMBDA { radf2<flags>(ido, l1, cc, ch, wa1); });
+                                     ALWAYS_INLINE_LAMBDA { radf2<flags>(ido, l1, cc, ch, wa); });
   }
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1)
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
-                                     ALWAYS_INLINE_LAMBDA { radb2<flags>(ido, l1, cc, ch, wa1); });
+                                     ALWAYS_INLINE_LAMBDA { radb2<flags>(ido, l1, cc, ch, wa); });
   }
 };
 } /* namespace */
@@ -372,16 +372,16 @@ template <class L> struct Real3
 
   /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radf3<flags>(ido, l1, cc, ch, wa1, wa2); });
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radf3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2)
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radb3<flags>(ido, l1, cc, ch, wa1, wa2); });
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radb3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
 };
 } /* namespace */

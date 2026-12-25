@@ -791,19 +791,17 @@ template <class L> struct Real4
 
   /* the kernel for the flags pf of the pass (with_kernel_flags) */
   static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                   const Scalar* wa3)
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
     with_kernel_flags(pf, ido, l1, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      radf4<flags>(ido, l1, cc, ch, wa1, wa2, wa3);
+      radf4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
     });
   }
   static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                   const Scalar* wa3)
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
     with_kernel_flags(pf, ido, l1, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      radb4<flags>(ido, l1, cc, ch, wa1, wa2, wa3);
+      radb4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
     });
   }
 

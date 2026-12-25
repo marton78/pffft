@@ -150,11 +150,10 @@ template <class L> struct Cplx3
 
   /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) call([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                  Scalar fsign)
+                                  Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      passf3<flags>(ido, l1, cc, ch, wa1, wa2, fsign);
+      passf3<flags>(ido, l1, cc, ch, wa, wa + ido, fsign);
     });
   }
 };
@@ -534,11 +533,10 @@ template <class L> struct Cplx4
        (ido > 2, l1 even);
      - else the ordinary loop. */
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
-                                  Scalar fsign)
+                                  const Scalar* wa, Scalar fsign)
   {
     const auto kernel = [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      passf4<flags>(ido, l1, cc, ch, wa1, wa2, wa3, fsign);
+      passf4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, fsign);
     };
     if (L::wide && ido == 2 && (pf & PF_RI4)) {
       with_flags<L, PF_RI4, lines | PF_ALL>(pf, kernel);
@@ -555,7 +553,7 @@ namespace {
 /*
   The complex radix-5 pass, forward (fsign = -1) and backward (+1), a
   template of the layout L, as Cplx3: body is its loop, passf5 the
-  out-of-line kernel. There is only that one, so a pass calls it directly.
+  out-of-line kernel. There is only that one, and call() calls it.
 
   No prefetches here: with them, single-precision complex lengths with
   radix-5 passes were up to 2.6% slower on a Xeon 6975P-C, about as much as
@@ -649,6 +647,13 @@ template <class L> struct Cplx5
     } else {
       body<+1>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     }
+  }
+
+  /* the kernel for the pass */
+  static ALWAYS_INLINE(void) call(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                  const Scalar* wa, Scalar fsign)
+  {
+    passf5(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido, fsign);
   }
 };
 } /* namespace */

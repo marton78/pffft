@@ -25,8 +25,14 @@
   .. and ch0, ch1, .. point to such rows of the input and the output, x0, x1, .. and y0, y1, .. to
   their pairs. l1ido is l1*ido. The variable k mostly counts in steps of ido, so that row k of leg 0
   is at cc + k. Where a butterfly gets values and not pointers, x0, x1, .. are its inputs and y0,
-  y1, .. its outputs. The blocks in split_top.hpp and split.hpp are other ones, which those files
-  define.
+  y1, .. its outputs.
+
+  wa points to the twiddle block of a pass: ido scalars for leg 1, then ido for leg 2, and so on.
+  wa1, wa2, .. point to the parts of these legs. The pass gives wa to call(), callf() or callb(),
+  which give the kernels wa1, wa2, .. as separate arguments. If a kernel gets only wa and computes
+  the others, GCC and Clang make many of the loops longer, by up to 18%.
+
+  The blocks in split_top.hpp and split.hpp are other ones, which those files define.
 */
 
 /*

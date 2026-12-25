@@ -303,19 +303,17 @@ template <class L> struct Real5
 
   /* the kernel for the flags pf of the pass */
   static ALWAYS_INLINE(void) callf([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                   const Scalar* wa3, const Scalar* wa4)
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      radf5<flags>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+      radf5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
   static ALWAYS_INLINE(void) callb([[maybe_unused]] int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa1, const Scalar* wa2,
-                                   const Scalar* wa3, const Scalar* wa4)
+                                   Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      radb5<flags>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+      radb5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
 };
