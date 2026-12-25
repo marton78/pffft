@@ -61,9 +61,8 @@
    defining
      PFFFT_PRECISION_DOUBLE  (pffft_double.cpp only) the copy is double
      PFFFT_NAME_STEM         the prefix of its functions: pffft_, pffftd_
-     SETUP_STRUCT, PFFFT_VARIANT_TABLE_T, FUNC_ALIGNED_MALLOC and
-     FUNC_ALIGNED_FREE, and in a build without runtime dispatch
-     FUNC_NEW_SETUP_TUNED: its names that do not take the prefix
+     SETUP_STRUCT            the public type of its setups
+     PFFFT_VARIANT_TABLE_T   the type of a variant's table (pffft_dispatch.h)
    and adds what only a build without runtime dispatch has after it. */
 
 /* a SIMD variant above the baseline of a build that dispatches at run time
@@ -140,8 +139,8 @@
 #  include "simd/pf_float.h"
 #endif
 
-/* the names of this copy's functions (pffft_names.h). Those that are not
-   static are extern "C", each where it is defined: pffft_dispatch.c and
+/* the names of this copy's C functions (pffft_names.h). fft/api.hpp and
+   pffft_validate_simd_impl.h define the functions. pffft_dispatch.c and
    pffft_common.c call them, and tools find them, by these names */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):

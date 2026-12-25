@@ -54,17 +54,17 @@ static_assert(offsetof(pffft_setup_head, variant) == 0, "the table of the varian
 /* a setup of this copy, with four or with eight lanes: both have the same head
    (pffft_setup_head.h), which gets the table of this variant */
 static SETUP_STRUCT *variant_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
-  SETUP_STRUCT *s = FUNC_NEW_SETUP_TUNED(N, transform, tuning);
+  SETUP_STRUCT *s = PF_VNAME(priv_new_setup_tuned)(N, transform, tuning);
   if (s) ((pffft_setup_head *)s)->variant = &PF_VNAME(table);
   return s;
 }
 
 const PFFFT_VARIANT_TABLE_T PF_VNAME(table) = {
-  FUNC_SIMD_ARCH, variant_new_setup_tuned, FUNC_DESTROY, FUNC_DEFAULT_TUNING,
-  FUNC_TRANSFORM_UNORDRD, FUNC_TRANSFORM_ORDERED, FUNC_ZREORDER,
-  FUNC_ZCONVOLVE_ACCUMULATE, FUNC_ZCONVOLVE_SCALE, FUNC_ZCONVOLVE, FUNC_ZCONVERT_ZP, FUNC_ZCONVOLVE_ZP,
-  FUNC_SIMD_SIZE, FUNC_MIN_FFT_SIZE, FUNC_IS_VALID_SIZE, FUNC_NEAREST_SIZE,
-  FUNC_VALIDATE_SIMD_A, FUNC_VALIDATE_SIMD_EX,
+  PF_VNAME(simd_arch), variant_new_setup_tuned, PF_VNAME(destroy_setup), PF_VNAME(default_tuning),
+  PF_VNAME(transform), PF_VNAME(transform_ordered), PF_VNAME(zreorder),
+  PF_VNAME(zconvolve_accumulate), PF_VNAME(zconvolve_scale), PF_VNAME(zconvolve), PF_VNAME(zconvert_zp), PF_VNAME(zconvolve_zp),
+  PF_VNAME(simd_size), PF_VNAME(min_fft_size), PF_VNAME(is_valid_size), PF_VNAME(nearest_transform_size),
+  PF_VALIDATE_NAME(simd), PF_VALIDATE_NAME(simd_ex),
   PFFFT_VARIANT_REQUIRES, PF_CPU_COMPILED, PF_CPU_COMPILED_OTHER, PFFFT_VARIANT_NAME
 };
 

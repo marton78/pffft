@@ -374,13 +374,10 @@ struct Fft
 };
 using SimdFft  = Fft<SimdLayout>;
 using EightFft = Fft<EightLayout>;
-} /* namespace */
 
-/* Only this copy calls it, but it stays external: benchmarks/layout.py
-   finds the copies by it. Without extern "C", a function with a parameter
-   of a type of this copy (SimdFft::Setup, and Vec where it is a struct)
-   is as good as static, and no compiler warns. This declaration gives the
-   definition C linkage whether or not it says so itself. */
-extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup* setup, const Scalar* input,
-                                        Scalar* output, SimdFft::Vec* scratch,
-                                        pffft_direction_t direction, int ordered);
+/* A transform with the work array scratch, by a call of the one function that has the code of these
+   transforms (transform_internal in api.hpp). For callers that must not have a copy of the code. */
+ALWAYS_INLINE(void)
+call_transform(const SimdFft::Setup* setup, const Scalar* input, Scalar* output,
+               SimdFft::Vec* scratch, pffft_direction_t direction, int ordered);
+} /* namespace */

@@ -106,5 +106,9 @@
 # change. So the gate says that the entry point's code differs and that the
 # static function is only in the newer revision.
 
+# makes a setup for a tuning: the copies of a build that dispatches at run time
+# now use the name that the copy of any other build has
+^(pffftd?_\w+_)(?<!priv_)new_setup_tuned$=\1priv_new_setup_tuned
+
 # static functions that had the prefix of their copy
 ^pffftd?_(\w+_)?(real_(?:finalize|preprocess)(?:_4x4)?|cplx_(?:finalize|preprocess))$=\2

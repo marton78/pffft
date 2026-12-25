@@ -13,28 +13,31 @@
 
 /* the library's aligned memory (fft.hpp) */
 namespace {
-void* aligned_malloc(size_t bytes) { return FUNC_ALIGNED_MALLOC(bytes); }
-void  aligned_free(void* memory) { FUNC_ALIGNED_FREE(memory); }
+void* aligned_malloc(size_t bytes) { return PF_PUBLIC_NAME(aligned_malloc)(bytes); }
+void  aligned_free(void* memory) { PF_PUBLIC_NAME(aligned_free)(memory); }
 } /* namespace */
 
 /* ---- the lengths, and the name of the SIMD backend ---- */
 
 /* the lanes of the layout that takes every transform, not the eight */
-extern "C" int FUNC_SIMD_SIZE(void) { return SimdFft::lanes; }
+extern "C" int PF_VNAME(simd_size)(void) { return SimdFft::lanes; }
 
-extern "C" int FUNC_MIN_FFT_SIZE(pffft_transform_t transform) { return min_fft_size(transform); }
+extern "C" int PF_VNAME(min_fft_size)(pffft_transform_t transform)
+{
+  return min_fft_size(transform);
+}
 
-extern "C" int FUNC_IS_VALID_SIZE(int N, pffft_transform_t transform)
+extern "C" int PF_VNAME(is_valid_size)(int N, pffft_transform_t transform)
 {
   return is_valid_size(N, transform);
 }
 
-extern "C" int FUNC_NEAREST_SIZE(int N, pffft_transform_t transform, int higher)
+extern "C" int PF_VNAME(nearest_transform_size)(int N, pffft_transform_t transform, int higher)
 {
   return nearest_transform_size(N, transform, higher != 0);
 }
 
-extern "C" const char* FUNC_SIMD_ARCH(void) { return VARCH; }
+extern "C" const char* PF_VNAME(simd_arch)(void) { return VARCH; }
 
 /* ---- the setups ---- */
 
@@ -73,7 +76,7 @@ static pffft_tuning_t complete_tuning(const pffft_tuning_t* tuning)
   return t;
 }
 
-extern "C" void FUNC_DEFAULT_TUNING(pffft_tuning_t* tuning, size_t size)
+extern "C" void PF_VNAME(default_tuning)(pffft_tuning_t* tuning, size_t size)
 {
   pffft_tuning_t t = cpu_tuning();
   if (size < sizeof t.size) return;
@@ -102,20 +105,22 @@ static ALWAYS_INLINE(SETUP_STRUCT*) new_setup(int N, pffft_transform_t transform
   return (SETUP_STRUCT*) SimdFft::new_setup(N, transform, t);
 }
 
-extern "C" SETUP_STRUCT* FUNC_NEW_SETUP(int N, pffft_transform_t transform)
+extern "C" SETUP_STRUCT* PF_VNAME(new_setup)(int N, pffft_transform_t transform)
 {
   return new_setup(N, transform, cpu_tuning());
 }
 
-extern "C" SETUP_STRUCT* FUNC_NEW_SETUP_TUNED(int N, pffft_transform_t transform,
-                                              const pffft_tuning_t* tuning)
+/* Private: the public function new_setup_tuned looks at the SIMD variant that the tuning asks for,
+   and calls this one (pffft_common.c, pffft_dispatch.c). */
+extern "C" SETUP_STRUCT* PF_VNAME(priv_new_setup_tuned)(int N, pffft_transform_t transform,
+                                                        const pffft_tuning_t* tuning)
 {
   if (!tuning) return new_setup(N, transform, cpu_tuning());
   if (!tuning->size) return 0;
   return new_setup(N, transform, complete_tuning(tuning));
 }
 
-extern "C" void FUNC_DESTROY(SETUP_STRUCT* s)
+extern "C" void PF_VNAME(destroy_setup)(SETUP_STRUCT* s)
 {
   if (!s) return;
   if (eight_lanes(s)) return EightFft::destroy_setup((EightSetup*) s);
@@ -124,20 +129,30 @@ extern "C" void FUNC_DESTROY(SETUP_STRUCT* s)
 
 /* ---- the transforms and the convolutions ---- */
 
-/* scratch: the work array, or NULL for one on the stack */
-extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup* setup, const Scalar* input,
-                                        Scalar* output, SimdFft::Vec* scratch,
-                                        pffft_direction_t direction, int ordered)
+/* scratch: the work array, or NULL for one on the stack. Only this copy calls the function. It has
+   C linkage all the same: benchmarks/layout.py finds the copies by its name, and as a static
+   function it changes the code that GCC makes of the split transforms. */
+extern "C" void PF_VNAME(transform_internal)(const SimdSetup* setup, const Scalar* input,
+                                             Scalar* output, SimdFft::Vec* scratch,
+                                             pffft_direction_t direction, int ordered)
 {
   if (!scratch) SimdFft::transform_on_stack(setup, input, output, direction, ordered);
   else SimdFft::transform_body(setup, input, output, scratch, direction, ordered);
+}
+
+namespace {
+
+/* fft.hpp says what it is for */
+void call_transform(const SimdSetup* setup, const Scalar* input, Scalar* output,
+                    SimdFft::Vec* scratch, pffft_direction_t direction, int ordered)
+{
+  PF_VNAME(transform_internal)(setup, input, output, scratch, direction, ordered);
 }
 
 /* The functions of the API that compute with a setup of eight lanes. The
    functions below call them if eight_lanes() says so. The compiler must not
    inline them there: the code for the other setups keeps its registers and its
    stack frame. */
-namespace {
 struct EightApi
 {
   static NEVER_INLINE(void) transform(const SETUP_STRUCT* setup, const Scalar* input,
@@ -177,27 +192,28 @@ struct EightApi
 /* the caller's work array must be aligned as Ops::aligned() asks; the one on the
    stack (transform_on_stack) is aligned to Ops::stack_align, which is less in
    some backends (SSE2 and four scalars for double, RISC-V, ...) */
-extern "C" void FUNC_TRANSFORM_UNORDRD(const SETUP_STRUCT* setup, const Scalar* input,
-                                       Scalar* output, Scalar* work, pffft_direction_t direction)
+extern "C" void PF_VNAME(transform)(const SETUP_STRUCT* setup, const Scalar* input, Scalar* output,
+                                    Scalar* work, pffft_direction_t direction)
 {
   if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, 0);
   assert(!work || SimdFft::Ops::aligned(work));
-  FUNC_TRANSFORM_INTERNAL((const SimdSetup*) setup, input, output, (SimdFft::Vec*) work, direction,
-                          0);
+  PF_VNAME(transform_internal)((const SimdSetup*) setup, input, output, (SimdFft::Vec*) work,
+                               direction, 0);
 }
 
-extern "C" void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT* setup, const Scalar* input,
-                                       Scalar* output, Scalar* work, pffft_direction_t direction)
+extern "C" void PF_VNAME(transform_ordered)(const SETUP_STRUCT* setup, const Scalar* input,
+                                            Scalar* output, Scalar* work,
+                                            pffft_direction_t direction)
 {
   if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, 1);
   assert(!work || SimdFft::Ops::aligned(work));
-  FUNC_TRANSFORM_INTERNAL((const SimdSetup*) setup, input, output, (SimdFft::Vec*) work, direction,
-                          1);
+  PF_VNAME(transform_internal)((const SimdSetup*) setup, input, output, (SimdFft::Vec*) work,
+                               direction, 1);
 }
 
 /* the other functions: the code for the setups of SimdFft is inlined here */
-extern "C" void FUNC_ZREORDER(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
-                              pffft_direction_t direction)
+extern "C" void PF_VNAME(zreorder)(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
+                                   pffft_direction_t direction)
 {
   if (eight_lanes(s)) return EightApi::zreorder(s, in, out, direction);
   SimdFft::zreorder((const SimdSetup*) s, in, out, direction);
@@ -207,23 +223,24 @@ extern "C" void FUNC_ZREORDER(const SETUP_STRUCT* s, const Scalar* in, Scalar* o
    same result, but then GCC 14 vectorizes only half of their loops in the
    four-lane scalar code for double. On 64-bit Arm without SIMD, the code of
    zconvolve_accumulate would have 472 bytes instead of 280. */
-extern "C" void FUNC_ZCONVOLVE_ACCUMULATE(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
-                                          Scalar* ab, Scalar scaling)
+extern "C" void PF_VNAME(zconvolve_accumulate)(const SETUP_STRUCT* s, const Scalar* a,
+                                               const Scalar* b, Scalar* ab, Scalar scaling)
 {
   if (SimdBackend::has_eight && eight_lanes(s))
     return EightApi::zconvolve_accumulate(s, a, b, ab, scaling);
   SimdFft::zconvolve_accumulate((const SimdSetup*) s, a, b, ab, scaling);
 }
 
-extern "C" void FUNC_ZCONVOLVE_SCALE(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
-                                     Scalar* ab, Scalar scaling)
+extern "C" void PF_VNAME(zconvolve_scale)(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
+                                          Scalar* ab, Scalar scaling)
 {
   if (SimdBackend::has_eight && eight_lanes(s))
     return EightApi::zconvolve_scale(s, a, b, ab, scaling);
   SimdFft::zconvolve_scale((const SimdSetup*) s, a, b, ab, scaling);
 }
 
-extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b, Scalar* ab)
+extern "C" void PF_VNAME(zconvolve)(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
+                                    Scalar* ab)
 {
   if (SimdBackend::has_eight && eight_lanes(s)) return EightApi::zconvolve(s, a, b, ab);
   /* Keep the converted pointer in a variable of its own. If the call below
@@ -235,15 +252,15 @@ extern "C" void FUNC_ZCONVOLVE(const SETUP_STRUCT* s, const Scalar* a, const Sca
 }
 
 /* real transforms only: -1 for the setups with eight lanes, which are complex */
-extern "C" int FUNC_ZCONVERT_ZP(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
-                                Scalar scaling)
+extern "C" int PF_VNAME(zconvert_zp)(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
+                                     Scalar scaling)
 {
   if (eight_lanes(s)) return -1;
   return SimdFft::zconvert_zp((const SimdSetup*) s, in, out, scaling);
 }
 
-extern "C" int FUNC_ZCONVOLVE_ZP(const SETUP_STRUCT* s, const Scalar* x, const Scalar* hzp,
-                                 Scalar* ab)
+extern "C" int PF_VNAME(zconvolve_zp)(const SETUP_STRUCT* s, const Scalar* x, const Scalar* hzp,
+                                      Scalar* ab)
 {
   if (eight_lanes(s)) return -1;
   return SimdFft::zconvolve_zp((const SimdSetup*) s, x, hzp, ab);

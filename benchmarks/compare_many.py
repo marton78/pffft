@@ -640,7 +640,7 @@ def some(names) -> str:
 
 
 # the kernels of the short transforms by their base (layout.kernel_base(), the
-# FUNC_* names without the copy's prefix): drivers, passes, reorderings; each
+# C functions of fft/api.hpp without the copy's prefix): drivers, passes, reorderings; each
 # as it is called now (symbols.current_name() of its name in an older revision)
 KERNELS = ("transform_internal", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
            "radf2<0>", "radf3<0>", "radf4<0>", "radf5<0>", "radf6", "radf8",

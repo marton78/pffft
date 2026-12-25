@@ -61,11 +61,11 @@ int Fft<L>::transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0, 
              : 1;
 }
 
-/* The transforms of setup->long_path of FUNC_TRANSFORM_INTERNAL: the split
+/* The transforms of setup->long_path of transform_internal: the split
    ones (setup->split) and those of transform_top_il. Out of line, so that
    the driver of all other transforms stays as small as it was before them:
    that path is a large part of the cost of short transforms. buff0 is the
-   output, buff1 the work array; ib as in FUNC_TRANSFORM_INTERNAL. Returns
+   output, buff1 the work array; ib as in transform_internal. Returns
    the index of the array that holds the result. */
 template <class L>
 int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Vec* buff1, int ib,
@@ -183,7 +183,7 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
   return ib;
 }
 
-/* FUNC_TRANSFORM_INTERNAL with the work array scratch (not NULL): with one lane,
+/* transform_internal with the work array scratch (not NULL): with one lane,
    transform_body_1, with more, transform_body_n. They share little: one lane
    has no vectors to interleave and no finalize or preprocess step, and its
    reordering is a step of its own. */
@@ -380,7 +380,7 @@ void Fft<L>::transform_body(const Setup* setup, const Scalar* finput, Scalar* fo
   else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
 }
 
-/* A transform without a work array (scratch NULL), for FUNC_TRANSFORM_INTERNAL
+/* A transform without a work array (scratch NULL), for transform_internal
    and EightApi::transform. The work array is on the stack. The function has a
    copy of transform_body of its own (not with one lane, where GCC would compile
    the complex passes twice). It is out of line, so that the
@@ -388,14 +388,13 @@ void Fft<L>::transform_body(const Setup* setup, const Scalar* finput, Scalar* fo
    run time: the array in its frame, even of one vector, cost a call of
    ___chkstk_darwin on Apple's platforms, stack-clash probes with Ubuntu's
    gcc, __chkstk with MSVC, and a frame pointer on every call. With a call of
-   FUNC_TRANSFORM_INTERNAL here instead of the copy, the transforms without a
+   transform_internal here instead of the copy, the transforms without a
    work array lost up to 11% on an M2 (f32 real 32). */
 template <class L>
 void Fft<L>::transform_on_stack(const Setup* setup, const Scalar* finput, Scalar* foutput,
                                 pffft_direction_t direction, int ordered)
 {
   PF_STACK_ARRAY(Vec, scratch, setup->Ncvec * 2, max_length / lanes * 2, Ops::stack_align);
-  if constexpr (lanes == 1)
-    FUNC_TRANSFORM_INTERNAL(setup, finput, foutput, scratch, direction, ordered);
+  if constexpr (lanes == 1) call_transform(setup, finput, foutput, scratch, direction, ordered);
   else transform_body(setup, finput, foutput, scratch, direction, ordered);
 }

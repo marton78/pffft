@@ -115,7 +115,7 @@ class Fn(NamedTuple):
     part of (copy_name(): "f32", "f64 x86_64_v3"; None for the functions of
     no copy, e.g. pffft_common.c's; UNKNOWN for a function whose object the
     library does not tell and whose name does not either); and its base (kernel_base(), and
-    without the copy's prefix for the FUNC_* names of pffft_priv_impl.hpp:
+    without the copy's prefix for the C functions of pffft_priv_impl.hpp:
     transform_internal)."""
     addr: int
     name: str
@@ -127,11 +127,11 @@ class Fn(NamedTuple):
 UNKNOWN = "?"
 
 # the names after the prefix of the functions that each copy of pffft_priv_impl.hpp
-# defines with external linkage (its FUNC_* names), and pffft[d]_zconvolve_no_accu;
-# the real_* and cplx_* ones are static, and only older revisions gave them
-# the prefix
+# defines with external linkage (fft/api.hpp), and pffft[d]_zconvolve_no_accu.
+# Only older revisions have new_setup_tuned (now priv_new_setup_tuned), and the
+# real_* and cplx_* ones with the prefix: these are static
 FUNC_BASES = {
-    "new_setup", "new_setup_tuned", "default_tuning", "destroy_setup", "transform", "transform_ordered",
+    "new_setup", "new_setup_tuned", "priv_new_setup_tuned", "default_tuning", "destroy_setup", "transform", "transform_ordered",
     "transform_internal", "zreorder", "zconvolve_accumulate", "zconvolve", "zconvert_zp", "zconvolve_zp",
     "zconvolve_scale", "zconvolve_no_accu", "simd_size", "min_fft_size", "is_valid_size",
     "nearest_transform_size", "simd_arch", "cplx_finalize", "cplx_preprocess", "real_preprocess_4x4",
@@ -216,7 +216,7 @@ def named_copy(name: str, prefixes: dict):
     prefix of the copy and one of FUNC_BASES (pffftd_x86_64_v3_transform ->
     f64 x86_64_v3, transform), or validate_PREFIXsimd[_ex]; else (None,
     None). In a build without variants, pffft_common.c's functions have the
-    prefix too (pffft_aligned_malloc), but not a FUNC base."""
+    prefix too (pffft_aligned_malloc), but not a name of FUNC_BASES."""
     base = c_name(name)
     for prefix in sorted(prefixes, key=len, reverse=True):  # the longest first: pffft_sse1_fma_ before pffft_sse1_
         if base.startswith(prefix) and base[len(prefix):] in FUNC_BASES:

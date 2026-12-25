@@ -65,18 +65,10 @@
 #define PFFFT_PRECISION_DOUBLE
 
 /* the prefix of this copy's functions (in a build that dispatches at run
-   time, pffft_precision_impl.h adds the variant's id), and its names that
-   do not take it */
+   time, pffft_precision_impl.h adds the variant's id), and its names of types */
 #define PFFFT_NAME_STEM            pffftd_
 #define SETUP_STRUCT               PFFFTD_Setup
 #define PFFFT_VARIANT_TABLE_T      pffftd_variant_t
-#define FUNC_ALIGNED_MALLOC        pffftd_aligned_malloc
-#define FUNC_ALIGNED_FREE          pffftd_aligned_free
-#ifndef PFFFT_DISPATCH
-/* the public pffftd_new_setup_tuned() is pffft_common.c's: it checks the SIMD
-   variant that the tuning asks for, then calls this */
-#  define FUNC_NEW_SETUP_TUNED     pffftd_priv_new_setup_tuned
-#endif
 
 /* the code of both precisions writes its scalar type as Scalar. A float in
    its place compiles here too and loses digits, and the tests do not notice
