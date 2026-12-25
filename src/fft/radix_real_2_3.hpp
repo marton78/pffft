@@ -1,22 +1,23 @@
-/* The real passes of radix 2 and 3: Real2 and Real3.
+/* The real passes of radix 2 and 3: RealPass<L, 2> and RealPass<L, 3>.
 
    Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
    The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
    even.
 
-   Needs: the layout (pffft_layout.hpp), PF_ALL and the prefetches (pass_policy.hpp).
+   Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
+   (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 namespace {
 /*
   The real radix-2 passes, forward and backward, a template of the layout
-  L, as Cplx3: bodyf and bodyb are their loops, templates of the flags F
+  L, as CplxPass<L, 3>: bodyf and bodyb are their loops, templates of the flags F
   (PF_ALL: the prefetches); radf2<F> and radb2<F>, out of line, are the
-  kernels that a pass calls; callf() and callb() pick the kernel for the
+  kernels that a pass calls; forward() and backward() pick the kernel for the
   flags pf of the pass.
 */
-template <class L> struct Real2
+template <class L> struct RealPass<L, 2>
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
@@ -135,14 +136,14 @@ template <class L> struct Real2
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa)
+  static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                     Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
                                      ALWAYS_INLINE_LAMBDA { radf2<flags>(ido, l1, cc, ch, wa); });
   }
-  static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa)
+  static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                      Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
                                      ALWAYS_INLINE_LAMBDA { radb2<flags>(ido, l1, cc, ch, wa); });
@@ -153,12 +154,12 @@ template <class L> struct Real2
 namespace {
 /*
   The real radix-3 passes, forward and backward, a template of the layout
-  L, as Real2: bodyf and bodyb, the kernels radf3<F> and radb3<F> that a
-  pass calls, and callf() and callb(), which pick them. rowsf and rowsb
+  L, as RealPass<L, 2>: bodyf and bodyb, the kernels radf3<F> and radb3<F> that a
+  pass calls, and forward() and backward(), which pick them. rowsf and rowsb
   are the i-loops of bodyf and bodyb over all k; with Even (ido even),
   each k ends with its Nyquist terms, while its rows are still in cache.
 
-  The odd-radix passes, Real3 and Real5, take an even ido too, so that
+  The passes of the odd radices, 3 and 5, take an even ido too, so that
   factorize_real can put a radix-8 or radix-6 pass last, after the 3s and 5s.
   The i-loop handles the complex pairs (i-1, i) of each row; with ido
   even, that leaves the last element, ido-1: the row's Nyquist term, a
@@ -174,7 +175,7 @@ namespace {
     x_j = 2 Re sum_{m < (p-1)/2} X_m exp(i*pi*j*(2m+1)/p) + (-1)^j X_(p-1)/2.
   radf4/radb4 do the same in their ido % 2 == 0 tails.
 */
-template <class L> struct Real3
+template <class L> struct RealPass<L, 3>
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
@@ -369,14 +370,14 @@ template <class L> struct Real3
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa)
+  static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                     Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radf3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
-  static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa)
+  static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                      Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radb3<flags>(ido, l1, cc, ch, wa, wa + ido); });

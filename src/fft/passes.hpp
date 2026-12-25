@@ -15,24 +15,22 @@ void Fft<L>::rfftf_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, con
 {
   switch (ip) {
   case 5:
-    Real5<L>::callf(pf, ido, l1, in, out, wa);
+    RealPass<L, 5>::forward(pf, ido, l1, in, out, wa);
     break;
   case 8:
-    assert(ido == 1);
-    Real8<L>::radf8(l1, in, out);
+    RealPass<L, 8>::forward(pf, ido, l1, in, out, wa);
     break;
   case 6:
-    assert(ido == 1);
-    Real6<L>::radf6(l1, in, out);
+    RealPass<L, 6>::forward(pf, ido, l1, in, out, wa);
     break;
   case 4:
-    Real4<L>::callf(pf, ido, l1, in, out, wa);
+    RealPass<L, 4>::forward(pf, ido, l1, in, out, wa);
     break;
   case 3:
-    Real3<L>::callf(pf, ido, l1, in, out, wa);
+    RealPass<L, 3>::forward(pf, ido, l1, in, out, wa);
     break;
   case 2:
-    Real2<L>::callf(pf, ido, l1, in, out, wa);
+    RealPass<L, 2>::forward(pf, ido, l1, in, out, wa);
     break;
   default:
     assert(0);
@@ -47,24 +45,22 @@ void Fft<L>::rfftb_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, con
 {
   switch (ip) {
   case 5:
-    Real5<L>::callb(pf, ido, l1, in, out, wa);
+    RealPass<L, 5>::backward(pf, ido, l1, in, out, wa);
     break;
   case 8:
-    assert(ido == 1);
-    Real8<L>::callb(pf, l1, in, out);
+    RealPass<L, 8>::backward(pf, ido, l1, in, out, wa);
     break;
   case 6:
-    assert(ido == 1);
-    Real6<L>::callb(pf, l1, in, out);
+    RealPass<L, 6>::backward(pf, ido, l1, in, out, wa);
     break;
   case 4:
-    Real4<L>::callb(pf, ido, l1, in, out, wa);
+    RealPass<L, 4>::backward(pf, ido, l1, in, out, wa);
     break;
   case 3:
-    Real3<L>::callb(pf, ido, l1, in, out, wa);
+    RealPass<L, 3>::backward(pf, ido, l1, in, out, wa);
     break;
   case 2:
-    Real2<L>::callb(pf, ido, l1, in, out, wa);
+    RealPass<L, 2>::backward(pf, ido, l1, in, out, wa);
     break;
   default:
     assert(0);
@@ -162,22 +158,22 @@ void Fft<L>::cfft_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, cons
   int idot = ido + ido;
   switch (ip) {
   case 8:
-    Cplx8<L>::call(pf, idot, l1, in, out, isign);
+    CplxPass<L, 8>::call(pf, idot, l1, in, out, wa, isign);
     break;
   case 6:
-    Cplx6<L>::call(pf, idot, l1, in, out, isign);
+    CplxPass<L, 6>::call(pf, idot, l1, in, out, wa, isign);
     break;
   case 5:
-    Cplx5<L>::call(idot, l1, in, out, wa, isign);
+    CplxPass<L, 5>::call(pf, idot, l1, in, out, wa, isign);
     break;
   case 4:
-    Cplx4<L>::call(pf, idot, l1, in, out, wa, isign);
+    CplxPass<L, 4>::call(pf, idot, l1, in, out, wa, isign);
     break;
   case 2:
-    Cplx2<L>::passf2(idot, l1, in, out, wa, isign);
+    CplxPass<L, 2>::call(pf, idot, l1, in, out, wa, isign);
     break;
   case 3:
-    Cplx3<L>::call(pf, idot, l1, in, out, wa, isign);
+    CplxPass<L, 3>::call(pf, idot, l1, in, out, wa, isign);
     break;
   default:
     assert(0);

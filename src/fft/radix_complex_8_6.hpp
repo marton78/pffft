@@ -1,10 +1,10 @@
-/* The complex passes of radix 8 and 6: Cplx8 and Cplx6.
+/* The complex passes of radix 8 and 6: CplxPass<L, 8> and CplxPass<L, 6>.
 
-   Contract: As for Cplx3 (radix_complex_2_to_5.hpp), but these are always last passes and have
-   no twiddles. passb8_il and passb6_il write their output interleaved.
+   Contract: As for CplxPass<L, 3> (radix_complex_2_to_5.hpp), but these are always last passes and
+   have no twiddles. passb8_il and passb6_il write their output interleaved.
 
-   Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
-   operations of the butterflies (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
+   Needs: the layout (pffft_layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
+   (pass_policy.hpp), the operations of the butterflies (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -15,7 +15,7 @@
 
   factorize_complex puts a factor 8 only last, where its ido is 1 and so
   the ido passed here (idot of cfftf1_ps) is 2: each row is one complex vector
-  and the twiddles are all 1, as in the ido == 2 branch of Cplx4. So
+  and the twiddles are all 1, as in the ido == 2 branch of radix 4. So
   this pass takes no twiddles, and the strides are constants.
 */
 /* The radix-8 [re | im] loop writes 8 output streams l1ido vectors apart.
@@ -39,13 +39,13 @@
    the output prefetches of the other passes, and Zen 4 is where these pay. */
 namespace {
 /*
-  The complex radix-8 pass (above), a template of the layout L, as Cplx3:
+  The complex radix-8 pass (above), a template of the layout L, as CplxPass<L, 3>:
   body is its loop, passf8<F> the out-of-line kernels with the flags F, and
   call() picks one. Sign is a template parameter of body, so each multiply by W8^1 or
   W8^3 takes 2 vector multiplies instead of 4. With Interleaved, body stores
   the outputs interleaved (store_element), for passb8_il.
 */
-template <class L> struct Cplx8
+template <class L> struct CplxPass<L, 8>
 {
   using Ops     = typename L::Ops;
   using Vec     = typename L::Vec;
@@ -169,10 +169,8 @@ template <class L> struct Cplx8
   }
 
   template <int F>
-  static NEVER_INLINE(void) passf8([[maybe_unused]] int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, Scalar fsign)
+  static NEVER_INLINE(void) passf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
   {
-    assert(ido == 2);
     if (fsign < 0) {
       body<F, -1, false>(l1, cc, ch);
     } else {
@@ -180,7 +178,7 @@ template <class L> struct Cplx8
     }
   }
 
-  /* the backward pass with its output interleaved, as Cplx4::passb4_il */
+  /* the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_il */
   static NEVER_INLINE(void) passb8_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
     with_flags<L, 0, PF_RI8 | PF_ALL>(
@@ -188,11 +186,18 @@ template <class L> struct Cplx8
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  Scalar fsign)
+  static ALWAYS_INLINE(void) call(int pf, [[maybe_unused]] int ido, int l1, const Vec* RESTRICT cc,
+                                  Vec* RESTRICT ch, const Scalar* /* wa */, Scalar fsign)
   {
+    assert(ido == 2);
     with_flags<L, 0, PF_RI8 | PF_ALL>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf8<flags>(ido, l1, cc, ch, fsign); });
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf8<flags>(l1, cc, ch, fsign); });
+  }
+
+  /* the kernel of the last pass with its output interleaved */
+  static ALWAYS_INLINE(void) backward_il(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    passb8_il(l1, cc, ch, pf);
   }
 
 private:
@@ -259,9 +264,9 @@ private:
   4 multiplies per k, for 6 inputs; passf8 takes 52 adds and 4
   multiplies for its 8.
 
-  A template of the layout L, as Cplx8.
+  A template of the layout L, as CplxPass<L, 8>.
 */
-template <class L> struct Cplx6
+template <class L> struct CplxPass<L, 6>
 {
   using Ops     = typename L::Ops;
   using Vec     = typename L::Vec;
@@ -323,10 +328,8 @@ template <class L> struct Cplx6
   }
 
   template <int F>
-  static NEVER_INLINE(void) passf6([[maybe_unused]] int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, Scalar fsign)
+  static NEVER_INLINE(void) passf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
   {
-    assert(ido == 2);
     if (fsign < 0) {
       body<F, -1, false>(l1, cc, ch);
     } else {
@@ -334,7 +337,7 @@ template <class L> struct Cplx6
     }
   }
 
-  /* the backward pass with its output interleaved, as Cplx4::passb4_il */
+  /* the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_il */
   static NEVER_INLINE(void) passb6_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
     with_flags<L, 0, PF_RI6 | PF_ALL>(
@@ -342,11 +345,18 @@ template <class L> struct Cplx6
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  Scalar fsign)
+  static ALWAYS_INLINE(void) call(int pf, [[maybe_unused]] int ido, int l1, const Vec* RESTRICT cc,
+                                  Vec* RESTRICT ch, const Scalar* /* wa */, Scalar fsign)
   {
+    assert(ido == 2);
     with_flags<L, 0, PF_RI6 | PF_ALL>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf6<flags>(ido, l1, cc, ch, fsign); });
+        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf6<flags>(l1, cc, ch, fsign); });
+  }
+
+  /* the kernel of the last pass with its output interleaved */
+  static ALWAYS_INLINE(void) backward_il(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    passb6_il(l1, cc, ch, pf);
   }
 
 private:
@@ -368,7 +378,7 @@ private:
                                        Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q));
   }
 
-  /* body on [re | im], as Cplx8::bfly_ri */
+  /* body on [re | im], as CplxPass<L, 8>::bfly_ri */
   template <int F, int Sign, bool Interleaved>
   static ALWAYS_INLINE(void) body_ri(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {

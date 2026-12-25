@@ -123,7 +123,7 @@
                             of interleave2(re, im)
      prefetchw(p)           a prefetch of the line at p for writing
      l1_way_bytes           the bytes of one way of the L1 data cache of the
-                            cores whose 256-bit stores need it (see Cplx8)
+                            cores whose 256-bit stores need it (see CplxPass<L, 8>)
 
    All are static and always inlined. They take vectors by value, and their
    outputs, where they have several, as references. An input may be at the place

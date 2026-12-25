@@ -4,7 +4,7 @@
    - operations on two four-lane vectors in one register (wide_...).
 
    Contract: All functions are always inlined. A butterfly that several loops share is such a
-   function too, in the struct of its radix (Cplx3::bfly).
+   function too, in the struct of its pass (CplxPass<L, 3>::bfly).
 
    Needs: nothing from the files before it. The functions are templates of the layout L, which
    comes later (pffft_layout.hpp).
@@ -26,9 +26,9 @@
   y1, .. its outputs.
 
   wa points to the twiddle block of a pass: ido scalars for leg 1, then ido for leg 2, and so on.
-  wa1, wa2, .. point to the parts of these legs. The pass gives wa to call(), callf() or callb(),
-  which give the kernels wa1, wa2, .. as separate arguments. If a kernel gets only wa and computes
-  the others, GCC and Clang make many of the loops longer, by up to 18%.
+  wa1, wa2, .. point to the parts of these legs. The pass gives wa to call(), forward() or
+  backward(), which give the kernels wa1, wa2, .. as separate arguments. If a kernel gets only wa
+  and computes the others, GCC and Clang make many of the loops longer, by up to 18%.
 
   The blocks in split_top.hpp and split.hpp are other ones, which those files define.
 */
@@ -150,9 +150,9 @@ ALWAYS_INLINE(void) wide_cplxmulconj(typename L::WideVec& ar, typename L::WideVe
   ar                           = Wide::madd(ar, wr, tr);
 }
 
-/* (x1 - x3)*i for two elements [re | im], as Cplx4::bfly2 computes it: [x3i - x1i | x1r - x3r]. It
-   takes the halves from both differences. Negating one difference would give -0 where the other one
-   gives +0. */
+/* (x1 - x3)*i for two elements [re | im], as bfly2 of the complex radix 4 computes it:
+   [x3i - x1i | x1r - x3r]. It takes the halves from both differences. Negating one difference would
+   give -0 where the other one gives +0. */
 template <class L>
 ALWAYS_INLINE(typename L::WideVec) wide_sub_times_i(typename L::WideVec x1, typename L::WideVec x3)
 {
@@ -187,11 +187,10 @@ template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointe
 } /* namespace */
 /* The row kernels run in the transforms whose arrays the setup's
    wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
-   the defaults and why): passf4<F> of Cplx4 and radf4<F> and radb4<F> of
-   Real4 whose flags F have PF_ROWS hold the rows two per register, the
-   others are the four-lane loops. call(), callf() and callb() pick a row
-   kernel where the passes pair rows (PF_ROWS without PF_LINES) and the pass
-   has two blocks to pair. */
+   the defaults and why): the kernels passf4<F>, radf4<F> and radb4<F> whose
+   flags F have PF_ROWS hold the rows two per register, the others are the
+   four-lane loops. A pass of radix 4 picks a row kernel if the transform
+   pairs rows (PF_ROWS without PF_LINES) and the pass has two blocks to pair. */
 /* The real row kernels (radf4, radb4) are left out with gcc: its code for
    them lost on Intel and AMD alike, where clang's won up to 13%.
    At real N = 256, gcc's radf4 kernel alone was 2.5% slower at every
@@ -211,6 +210,6 @@ template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointe
    transforms whose arrays the setup's wide_ri_min_complex and
    wide_ri4_max_complex, wide_ri6_max_complex and wide_ri8_max_complex take
    (PF_RI4, PF_RI6, PF_RI8; pffft_tuning.h has the defaults and why): the
-   kernels of Cplx4, Cplx6 and Cplx8 whose flags have PF_RI4, PF_RI6 or
-   PF_RI8, and the [re | im] branch of their passb4_il, passb6_il and
+   kernels of the complex radices 4, 6 and 8 whose flags have PF_RI4, PF_RI6
+   or PF_RI8, and the [re | im] branch of passb4_il, passb6_il and
    passb8_il. */

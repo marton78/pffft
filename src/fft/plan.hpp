@@ -5,7 +5,7 @@
    cfftb_il_ps include the sweep that uninterleaves the input or interleaves the output.
 
    Needs: Fft, rfftf_pass_ps, rfftb_pass_ps and cfft_pass_ps (passes.hpp), split_top_fused
-   (split.hpp), Cplx4, Cplx6, Cplx8, SplitTop, the flags (pass_policy.hpp).
+   (split.hpp), CplxPass (radix.hpp), SplitTop, the flags (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -162,11 +162,11 @@ typename Fft<L>::Vec* Fft<L>::cfftb_il_ps(int nf, const Pass* pass, const Vec* i
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 2);
   const int last = pass[nf - 1].ip;
-  if (last == 8) Cplx8<L>::passb8_il(pass[nf - 1].l1, in, out, pf);
-  else if (last == 6) Cplx6<L>::passb6_il(pass[nf - 1].l1, in, out, pf);
+  if (last == 8) CplxPass<L, 8>::backward_il(pf, pass[nf - 1].l1, in, out);
+  else if (last == 6) CplxPass<L, 6>::backward_il(pf, pass[nf - 1].l1, in, out);
   else {
     assert(last == 4); /* factorize_complex puts 8, 6 or 4 last */
-    Cplx4<L>::passb4_il(pass[nf - 1].l1, in, out, pf);
+    CplxPass<L, 4>::backward_il(pf, pass[nf - 1].l1, in, out);
   }
   return out;
 }

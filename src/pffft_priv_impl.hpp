@@ -64,6 +64,7 @@
 #include "fft/sizes.hpp"
 #include "fft/pass_policy.hpp"
 #include "fft/butterflies.hpp"
+#include "fft/radix.hpp"
 
 /* the kernels of the passes, as templates of the layout */
 #include "pffft_layout.hpp"

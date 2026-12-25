@@ -9,15 +9,15 @@
 # mark of a function for eight lanes): a line applies to four and to eight
 # lanes. Drop a line once no revision that the gate compares has the old name.
 
-# complex radix 2 and 5: Cplx2<L>::passf2, Cplx5<L>::passf5, without flags
+# complex radix 2 and 5: CplxPass<L, 2>::passf2, CplxPass<L, 5>::passf5, without flags
 ^passf2_ps$=passf2
 ^passf5_ps$=passf5
 
-# complex radix 3: Cplx3<L>::passf3<F>, F the flags (PF_ALL = 1)
+# complex radix 3: CplxPass<L, 3>::passf3<F>, F the flags (PF_ALL = 1)
 ^passf3_ps$=passf3<0>
 ^passf3_pf_ps$=passf3<1>
 
-# complex radix 4: Cplx4<L>::passf4<F>, F the flags (PF_ALL = 1,
+# complex radix 4: CplxPass<L, 4>::passf4<F>, F the flags (PF_ALL = 1,
 # PF_LINES = 4, PF_ROWS = 8, PF_RI4 = 16)
 ^passf4_ps$=passf4<0>
 ^passf4_pf_ps$=passf4<1>
@@ -30,7 +30,7 @@
 ^passf4_ri_ln_ps$=passf4<20>
 ^passf4_ri_pfln_ps$=passf4<21>
 
-# complex radix 8 and 6: Cplx8<L>::passf8<F>, Cplx6<L>::passf6<F>, F the
+# complex radix 8 and 6: CplxPass<L, 8>::passf8<F>, CplxPass<L, 6>::passf6<F>, F the
 # flags (PF_ALL = 1, PF_RI6 = 32, PF_RI8 = 64)
 ^passf8_ps$=passf8<0>
 ^passf8_pf_ps$=passf8<1>
@@ -42,7 +42,7 @@
 ^passf6_ri_pf_ps$=passf6<33>
 
 # the last pass of the backward complex transform with its output
-# interleaved: Cplx8<L>::passb8_il, Cplx6<L>::passb6_il, Cplx4<L>::passb4_il
+# interleaved: CplxPass<L, 8>::passb8_il, CplxPass<L, 6>::passb6_il, CplxPass<L, 4>::passb4_il
 ^passb8_il_ps$=passb8_il
 ^passb6_il_ps$=passb6_il
 ^passb4_il_ps$=passb4_il
@@ -60,8 +60,8 @@
 ^split_top5_pre_ps$=split_top<5, 1>
 ^split_top5_rpre_ps$=split_top<5, 2>
 
-# real radix 2, 3 and 5: Real2<L>::radf2<F>, radb2<F>, Real3<L>::radf3<F>,
-# radb3<F>, Real5<L>::radf5<F>, radb5<F>, F the flags (PF_ALL = 1)
+# real radix 2, 3 and 5: RealPass<L, 2>::radf2<F>, radb2<F>, RealPass<L, 3>::radf3<F>,
+# radb3<F>, RealPass<L, 5>::radf5<F>, radb5<F>, F the flags (PF_ALL = 1)
 ^radf2_ps$=radf2<0>
 ^radf2_pf_ps$=radf2<1>
 ^radb2_ps$=radb2<0>
@@ -75,7 +75,7 @@
 ^radb5_ps$=radb5<0>
 ^radb5_pf_ps$=radb5<1>
 
-# real radix 4: Real4<L>::radf4<F>, radb4<F>, F the flags as for complex
+# real radix 4: RealPass<L, 4>::radf4<F>, radb4<F>, F the flags as for complex
 # radix 4
 ^radf4_ps$=radf4<0>
 ^radf4_pf_ps$=radf4<1>
@@ -90,8 +90,8 @@
 ^radb4_rw_ps$=radb4<8>
 ^radb4_pfrw_ps$=radb4<9>
 
-# real radix 8 and 6: forward Real8<L>::radf8, Real6<L>::radf6, without flags;
-# backward Real8<L>::radb8<F>, Real6<L>::radb6<F>, F the flags (PF_ALL = 1)
+# real radix 8 and 6: forward RealPass<L, 8>::radf8, RealPass<L, 6>::radf6, without flags;
+# backward RealPass<L, 8>::radb8<F>, RealPass<L, 6>::radb6<F>, F the flags (PF_ALL = 1)
 ^radf8_ps$=radf8
 ^radf6_ps$=radf6
 ^radb8_ps$=radb8<0>

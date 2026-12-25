@@ -109,10 +109,10 @@ Factors Fft<L>::factorize_real(int n, size_t radix6_max)
 
   /* decompose() puts the lone factor 2, if there is one, first, then the
      4s, then the 3s and 5s: [2, 4, ..., 3, ..., 5, ...]. Merge the 2 and a
-     4 into a radix-8 pass at the end, where ido == 1 and Real8 needs
+     4 into a radix-8 pass at the end, where ido == 1 and the pass needs
      no twiddles, as factorize_complex does: [4, ..., 3, ..., 5, ..., 8]. The
      3s and 5s, which {4,2,3,5} puts last so that their ido is odd, then
-     get an even ido, which their passes handle (see Real3). The
+     get an even ido, which their passes handle (see RealPass<L, 3>). The
      twiddle table is filled the same way for an even ido: (ido-1)/2 pairs
      per leg, i.e. none for the element ido-1, which needs none.
 

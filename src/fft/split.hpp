@@ -6,8 +6,8 @@
    The backward first pass needs a scratch array: split_top_ps gets it from the caller,
    split_top_inplace_ps has it on the stack.
 
-   Needs: Fft, SplitPos (fft.hpp), passes.hpp for the blocks, SplitTop, Real4 (radix_real_4.hpp),
-   the flags (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
+   Needs: Fft, SplitPos (fft.hpp), passes.hpp for the blocks, SplitTop, RealPass<L, 4>
+   (radix_real_4.hpp), the flags (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -237,8 +237,8 @@ void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, const 
           ch[6]  = VADD(b2, t2);
           ch[7]  = VSUB(s02, s13);
         } else {
-          Real4<L>::firstf(cc, ls, ch, 1);
-          Real4<L>::firstf(cc + P, ls, ch + 4, 1);
+          RealPass<L, 4>::firstf(cc, ls, ch, 1);
+          RealPass<L, 4>::firstf(cc + P, ls, ch + 4, 1);
         }
       }
       if (levels > 1) groups.next_group();
@@ -292,8 +292,8 @@ void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, const
           ch[3 * ls] = VSUB(e3, o3);
           ch[7 * ls] = VADD(e3, o3);
         } else {
-          Real4<L>::firstb(cc, 1, ch, ls);
-          Real4<L>::firstb(cc + 4, 1, ch + P, ls);
+          RealPass<L, 4>::firstb(cc, 1, ch, ls);
+          RealPass<L, 4>::firstb(cc + 4, 1, ch + P, ls);
         }
       }
       if (levels > 1) groups.next_group();

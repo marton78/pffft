@@ -1,9 +1,10 @@
-/* The real pass of radix 4: Real4.
+/* The real pass of radix 4: RealPass<L, 4>.
 
-   Contract: As for Real2 (radix_real_2_3.hpp).
+   Contract: As for RealPass<L, 2> (radix_real_2_3.hpp).
 
-   Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
-   operations on two vectors per register (butterflies.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
+   Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), the flags and the prefetches
+   (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp), M_SQRT2 and
+   M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -14,9 +15,9 @@
   (i-1, i) and, with ido even, for the last element. Each loop walks the
   whole arrays, so where a row is short, the pass reads and writes them
   two or three times: three times at ido = 4, 1.5 times at ido = 16 (f32).
-  Real4::rowsf and rowsb do the three parts for block k before those for
+  rowsf and rowsb do the three parts for block k before those for
   block k+1, with the same arithmetic, so the results are the same bits. Where the rows
-  are long, the edge loops touch few lines, so Real4::bodyf and bodyb
+  are long, the edge loops touch few lines, so bodyf and bodyb
   take these loops for rows of up to row_max_bytes: against
   1 KiB and 512 bytes, 2 KiB was up to 3.4% faster at 8192 and 16384
   points (EPYC 7763 and 9V45) and never consistently slower.
@@ -35,9 +36,9 @@
 namespace {
 /*
   The real radix-4 passes, forward and backward, a template of the layout
-  L, as Real2: bodyf and bodyb pick the loop for the flags pf of the pass,
+  L, as RealPass<L, 2>: bodyf and bodyb pick the loop for the flags pf of the pass,
   radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
-  the flags F, and callf() and callb() pick the kernel for the pass. The
+  the flags F, and forward() and backward() pick the kernel for the pass. The
   kernels are:
 
     <0>                    the plain loops, or for short rows the ones block by
@@ -53,7 +54,7 @@ namespace {
   the loop for ido == 4 gets longer by 4 to 17% and uses the stack more, and
   the loop for longer rows gets shorter by 11 to 17%.
 */
-template <class L> struct Real4
+template <class L> struct RealPass<L, 4>
 {
   using Ops     = typename L::Ops;
   using Vec     = typename L::Vec;
@@ -695,15 +696,15 @@ template <class L> struct Real4
   }
 
   /* the kernel for the flags pf of the pass (with_kernel_flags) */
-  static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa)
+  static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                     Vec* RESTRICT ch, const Scalar* wa)
   {
     with_kernel_flags(pf, ido, l1, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       radf4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
     });
   }
-  static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa)
+  static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                      Vec* RESTRICT ch, const Scalar* wa)
   {
     with_kernel_flags(pf, ido, l1, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       radb4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
