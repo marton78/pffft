@@ -111,31 +111,13 @@
 template <class L>
 void Fft<L>::cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
 {
-  int k, dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
+  const int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
-  for (k = 0; k < dk; ++k) {
-    if constexpr (lanes == 4) {
-      Reg r0, i0, r1, i1, r2, i2, r3, i3;
-      Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-      r0 = in[8 * k + 0];
-      i0 = in[8 * k + 1];
-      r1 = in[8 * k + 2];
-      i1 = in[8 * k + 3];
-      r2 = in[8 * k + 4];
-      i2 = in[8 * k + 5];
-      r3 = in[8 * k + 6];
-      i3 = in[8 * k + 7];
-      CPLX_FINALIZE_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e, k, r0, i0, r1, i1, r2, i2, r3, i3);
-
-      *out++ = r0;
-      *out++ = i0;
-      *out++ = r1;
-      *out++ = i1;
-      *out++ = r2;
-      *out++ = i2;
-      *out++ = r3;
-      *out++ = i3;
-    } else { /* eight lanes */
+  if constexpr (lanes == 4) {
+    ArrayCursor cursor{in};
+    cplx_finalize_elements(cursor, dk, out, e, 0, 0);
+  } else { /* eight lanes */
+    for (int k = 0; k < dk; ++k) {
       BLOCK8_VARS_;
       CPLX_FINALIZE_8X8(in + 16 * k, e + 14 * k);
       EACH8_(STORE8_)

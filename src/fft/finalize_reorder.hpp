@@ -63,48 +63,64 @@ void Fft<L>::load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2, co
     else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                           \
   } while (0)
 
-/* the 4x4 block k of cplx_finalize_reorder, with the same arithmetic: element
-   4k+q in x[2q], x[2q+1] */
+/* A 4x4 block of the complex finalize, with the twiddles e. The cursor gives its four elements and
+   ends at the next block. Element q of the block goes to x[2q], x[2q+1]. */
 template <class L>
-void Fft<L>::cplx_finalize_block(const Vec* in, const Vec* e, int k, Vec* x)
+template <class Cursor>
+void Fft<L>::cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x)
 {
-  Reg r0, i0, r1, i1, r2, i2, r3, i3;
+  Reg r[4], i[4];
   Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-  r0 = in[8 * k + 0];
-  i0 = in[8 * k + 1];
-  r1 = in[8 * k + 2];
-  i1 = in[8 * k + 3];
-  r2 = in[8 * k + 4];
-  i2 = in[8 * k + 5];
-  r3 = in[8 * k + 6];
-  i3 = in[8 * k + 7];
-  CPLX_FINALIZE_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e, k, x[0], x[1], x[2], x[3], x[4], x[5], x[6],
-                    x[7]);
+  for (int q = 0; q < 4; ++q) {
+    const Vec* element = cursor.get();
+    r[q]               = element[0];
+    i[q]               = element[1];
+    cursor.advance();
+  }
+  CPLX_FINALIZE_4X4(r[0], i[0], r[1], i[1], r[2], i[2], r[3], i[3], e, 0, x[0], x[1], x[2], x[3],
+                    x[4], x[5], x[6], x[7]);
 }
 
-/* the loop of cplx_finalize_reorder, nb blocks per step (a constant) */
+/* The complex finalize of dk blocks, whose elements the cursor gives, in steps of Blocks blocks
+   (more than one only with reorder). With reorder it is fused with zreorder forward: element 4k + q
+   goes to pair k + q * dk, so there are four output streams. */
 template <class L>
-void Fft<L>::cplx_finalize_reorder_loop(int dk, const Vec* in, Vec* out, const Vec* e, const int nb)
+template <int Blocks, class Cursor>
+void Fft<L>::cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e, int reorder)
 {
-  int k, s;
-  Reg x[2][8];
-  /* element 4k+q goes to k + q*dk; one pointer per q, which gcc stores
-     through in pairs (with out + 2*(q*dk + k) it doesn't) */
+  /* one pointer per stream: GCC stores in pairs through them, but not through
+     out + 2 * (q * dk + k) */
   Vec *out0 = out, *out1 = out + 2 * dk, *out2 = out + 4 * dk, *out3 = out + 6 * dk;
-  for (k = 0; k < dk; k += nb) {
-    for (s = 0; s < nb; ++s) cplx_finalize_block(in, e, k + s, x[s]);
-    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2 * (k + s));
-    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2 * (k + s));
-    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2 * (k + s));
-    for (s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
+  for (int k = 0; k < dk; k += Blocks) {
+    Reg x[Blocks][8];
+    for (int s = 0; s < Blocks; ++s) cplx_finalize_block(cursor, e + 6 * (k + s), x[s]);
+    if (reorder) {
+      for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2 * (k + s));
+      for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2 * (k + s));
+      for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2 * (k + s));
+      for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
+    } else {
+      for (int j = 0; j < 8; ++j) out[8 * k + j] = x[0][j];
+    }
   }
 }
 
+/* cplx_finalize_loop with the right number of blocks per step. lines (PF_LINES): with reorder and
+   16-byte vectors it is two, so that each of the four streams gets a whole 64-byte line (4 vectors)
+   at a time rather than half of one. */
+template <class L>
+template <class Cursor>
+void Fft<L>::cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e, int reorder,
+                                    int lines)
+{
+  if (reorder && lines && sizeof(Vec) == 16 && dk % 2 == 0)
+    cplx_finalize_loop<2>(cursor, dk, out, e, 1);
+  else cplx_finalize_loop<1>(cursor, dk, out, e, reorder);
+}
+
 /* cplx_finalize, then zreorder forward: element lanes*k+q + s*Ncvec to pair
-   k + s*dk (stream s). lines (PF_LINES): with 16-byte vectors, two blocks per
-   step, so that each of the 4 streams gets a whole 64-byte line (4 vectors) at
-   a time rather than half of one. With eight lanes each stream gets a pair of
-   32- or 64-byte vectors per block. */
+   k + s*dk (stream s). lines: see cplx_finalize_elements. With eight lanes
+   each stream gets a pair of 32- or 64-byte vectors per block. */
 #define INTERLEAVE8_(s)   INTERLEAVE2(r##s, i##s, out[2 * (k + s * dk)], out[2 * (k + s * dk) + 1]);
 #define UNINTERLEAVE8_(s) UNINTERLEAVE2(in[2 * (k + s * dk)], in[2 * (k + s * dk) + 1], r##s, i##s);
 template <class L>
@@ -114,8 +130,8 @@ void Fft<L>::cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec
   int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
   if constexpr (lanes == 4) {
-    if (lines && sizeof(Vec) == 16 && dk % 2 == 0) cplx_finalize_reorder_loop(dk, in, out, e, 2);
-    else cplx_finalize_reorder_loop(dk, in, out, e, 1);
+    ArrayCursor cursor{in};
+    cplx_finalize_elements(cursor, dk, out, e, 1, lines);
   } else { /* eight lanes */
     for (int k = 0; k < dk; ++k) {
       BLOCK8_VARS_;
@@ -331,144 +347,45 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec
   }
 }
 
-/* block k of the forward split_cplx_last, with the same arithmetic, from
-   the elements at block j, index m on (which it advances): element 4k+q in
-   x[2q], x[2q+1] */
+/* The last step of a split complex transform (cfft_split_blocks_ps): the interleave of its blocks,
+   fused with the step after it. The cursor gives the elements in their final order. That step is
+   - for a forward transform cplx_finalize, or with reorder cplx_finalize_reorder;
+   - for a backward transform the INTERLEAVE2 of the real and the imaginary parts. */
 template <class L>
-void Fft<L>::split_cplx_last_block(int p, int M, const Vec* src, const Vec* e, int k, int& j,
-                                   int& m, Vec* x)
+template <class Cursor>
+void Fft<L>::split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out, const Vec* e, int backward,
+                                   int reorder, int lines)
 {
-  Reg r[4], i[4];
-  Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-  for (int q = 0; q < 4; ++q) {
-    const Vec* s = src + 2 * ((size_t) j * M + m);
-    r[q]         = s[0];
-    i[q]         = s[1];
-    if (++j == p) {
-      j = 0;
-      ++m;
+  if (backward) {
+    for (int k = 0; k < Ncvec; ++k) {
+      const Vec* element = cursor.get();
+      INTERLEAVE2(element[0], element[1], out[2 * k], out[2 * k + 1]);
+      cursor.advance();
     }
-  }
-  CPLX_FINALIZE_4X4(r[0], i[0], r[1], i[1], r[2], i[2], r[3], i[3], e, k, x[0], x[1], x[2], x[3],
-                    x[4], x[5], x[6], x[7]);
+  } else cplx_finalize_elements(cursor, Ncvec / lanes, out, e, reorder, lines);
 }
 
-/* The last step of a split complex transform (cfft_split_blocks_ps): the
-   interleave of its p blocks of M, fused with cplx_finalize (forward,
-   reorder == 0), with that and zreorder (forward, reorder == 1), or with
-   the INTERLEAVE2 that ends a backward transform (backward == 1). Element K of
-   the DFT is element K / p of block K % p. */
-/* the forward loop of split_cplx_last, nb blocks per step (a constant) */
-template <class L>
-void Fft<L>::split_cplx_last_loop(int p, int M, const Vec* src, Vec* out, const Vec* e, int reorder,
-                                  const int nb)
-{
-  const int dk = p * M / lanes;
-  int       j = 0, m = 0; /* block and index of element 4k + q */
-  Reg       x[2][8];
-  /* one pointer per q, as in cplx_finalize_reorder_loop */
-  Vec *out0 = out, *out1 = out + 2 * dk, *out2 = out + 4 * dk, *out3 = out + 6 * dk;
-  for (int k = 0; k < dk; k += nb) {
-    for (int s = 0; s < nb; ++s) split_cplx_last_block(p, M, src, e, k + s, j, m, x[s]);
-    if (reorder) {
-      for (int s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2 * (k + s));
-      for (int s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2 * (k + s));
-      for (int s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2 * (k + s));
-      for (int s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
-    } else {
-      for (int q = 0; q < 4; ++q) {
-        out[8 * k + 2 * q]     = x[0][2 * q];
-        out[8 * k + 2 * q + 1] = x[0][2 * q + 1];
-      }
-    }
-  }
-}
-
+/* split_cplx_last_sweep for the p blocks of M elements of one level */
 template <class L>
 void Fft<L>::split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e, int backward,
                              int reorder, int lines)
 {
-  const int Ncvec = p * M, dk = Ncvec / lanes;
-  int       j = 0, m = 0; /* block and index of element k */
   assert(src != out);
-  if (backward) {
-    for (int k = 0; k < Ncvec; ++k) {
-      const Vec* y = src + 2 * ((size_t) j * M + m);
-      INTERLEAVE2(y[0], y[1], out[2 * k], out[2 * k + 1]);
-      if (++j == p) {
-        j = 0;
-        ++m;
-      }
-    }
-    return;
-  }
-  /* with the reorder, PF_LINES and 16-byte vectors two blocks per step, so
-     that each of the 4 streams gets a whole 64-byte line at a time */
-  if (reorder && lines && sizeof(Vec) == 16 && dk % 2 == 0)
-    split_cplx_last_loop(p, M, src, out, e, 1, 2);
-  else split_cplx_last_loop(p, M, src, out, e, reorder, 1);
+  BlockCursor cursor{src, p, M};
+  split_cplx_last_sweep(cursor, p * M, out, e, backward, reorder, lines);
 }
 
-/* block k of the forward split_cplx_last_composed, as split_cplx_last_block */
-template <class L>
-void Fft<L>::split_cplx_last_cblock(const Vec* src, const Vec* e, int k, SplitPos& pos, Vec* x)
-{
-  Reg r[4], i[4];
-  Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-  for (int q = 0; q < 4; ++q) {
-    const Vec* s = src + 2 * pos.off;
-    r[q]         = s[0];
-    i[q]         = s[1];
-    pos.next();
-  }
-  CPLX_FINALIZE_4X4(r[0], i[0], r[1], i[1], r[2], i[2], r[3], i[3], e, k, x[0], x[1], x[2], x[3],
-                    x[4], x[5], x[6], x[7]);
-}
-
-template <class L>
-void Fft<L>::split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out, const Vec* e, SplitPos& pos,
-                                   int reorder, const int nb)
-{
-  const int dk = Ncvec / lanes;
-  Reg       x[2][8];
-  Vec *     out0 = out, *out1 = out + 2 * dk, *out2 = out + 4 * dk, *out3 = out + 6 * dk;
-  for (int k = 0; k < dk; k += nb) {
-    for (int s = 0; s < nb; ++s) split_cplx_last_cblock(src, e, k + s, pos, x[s]);
-    if (reorder) {
-      for (int s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2 * (k + s));
-      for (int s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2 * (k + s));
-      for (int s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2 * (k + s));
-      for (int s = 0; s < nb; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
-    } else {
-      for (int q = 0; q < 4; ++q) {
-        out[8 * k + 2 * q]     = x[0][2 * q];
-        out[8 * k + 2 * q + 1] = x[0][2 * q + 1];
-      }
-    }
-  }
-}
-
-/* split_cplx_last for a transform of levels >= 2 split levels composed
-   (thr.compose): Ncvec elements, ifac as in the setup */
+/* The same for a transform of levels >= 2 split levels composed (thr.compose): Ncvec elements, ifac
+   as in the setup */
 template <class L>
 void Fft<L>::split_cplx_last_composed(int Ncvec, const int* ifac, int levels, const Vec* src,
                                       Vec* out, const Vec* e, int backward, int reorder, int lines)
 {
   assert(src != out);
-  const int dk = Ncvec / lanes;
-  SplitPos  pos;
+  SplitPos pos;
   pos.init(Ncvec, ifac, levels);
-  if (backward) {
-    for (int k = 0; k < Ncvec; ++k) {
-      const Vec* y = src + 2 * pos.off;
-      INTERLEAVE2(y[0], y[1], out[2 * k], out[2 * k + 1]);
-      pos.next();
-    }
-    return;
-  }
-  if (reorder && lines && sizeof(Vec) == 16 && dk % 2 == 0)
-    split_cplx_last_cloop(Ncvec, src, out, e, pos, 1, 2);
-  else split_cplx_last_cloop(Ncvec, src, out, e, pos, reorder, 1);
+  LeafCursor cursor{src, pos};
+  split_cplx_last_sweep(cursor, Ncvec, out, e, backward, reorder, lines);
 }
 
 /* one vector pair of unreversed_copy(dk, in, ...): the pair it writes j-th */

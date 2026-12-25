@@ -366,6 +366,43 @@ struct Fft
   static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool first);
   static NEVER_INLINE(void)  real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
 
+  /* Three cursors over the elements of a complex transform, in the order of the elements. get()
+     gives the two vectors of the current element, advance() goes to the next one. */
+  /* the elements one after the other in an array */
+  struct ArrayCursor
+  {
+    const Vec* src;
+
+    ALWAYS_INLINE(const Vec*) get() const { return src; }
+    ALWAYS_INLINE(void)       advance() { src += 2; }
+  };
+  /* The elements in p blocks of M, as one level of a split transform leaves them. Element K is
+     element m = K / p of block j = K % p. */
+  struct BlockCursor
+  {
+    const Vec* src;
+    int        p, M;
+    int        j = 0, m = 0;
+
+    ALWAYS_INLINE(const Vec*) get() const { return src + 2 * ((size_t) j * M + m); }
+    ALWAYS_INLINE(void)       advance()
+    {
+      if (++j == p) {
+        j = 0;
+        ++m;
+      }
+    }
+  };
+  /* the elements in the leaf blocks of a composed split transform */
+  struct LeafCursor
+  {
+    const Vec* src;
+    SplitPos&  pos;
+
+    ALWAYS_INLINE(const Vec*) get() const { return src + 2 * pos.off; }
+    ALWAYS_INLINE(void)       advance() { pos.next(); }
+  };
+
   /* the same fused with the reordering */
   static ALWAYS_INLINE(void) store_pairs(Reg a, Reg b, Scalar* p0, Scalar* p1, Scalar* p2,
                                          Scalar* p3);
@@ -375,26 +412,26 @@ struct Fft
                                                    int lines);
   static NEVER_INLINE(void)  cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                      const Vec* e);
-  static ALWAYS_INLINE(void) cplx_finalize_block(const Vec* in, const Vec* e, int k, Vec* x);
-  static ALWAYS_INLINE(void) cplx_finalize_reorder_loop(int dk, const Vec* in, Vec* out,
-                                                        const Vec* e, const int nb);
+  template <class Cursor>
+  static ALWAYS_INLINE(void) cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x);
+  template <int Blocks, class Cursor>
+  static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e,
+                                                int reorder);
+  template <class Cursor>
+  static ALWAYS_INLINE(void) cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e,
+                                                    int reorder, int lines);
   static ALWAYS_INLINE(void) real_finalize_reorder_loop(int dk, const Vec* in, Vec* out,
                                                         const Vec* e, Vec* o, const int nb);
   static NEVER_INLINE(void)  real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
                                                    int lines);
 
   /* the last pass of a split complex transform, fused with the step after it */
-  static ALWAYS_INLINE(void) split_cplx_last_block(int p, int M, const Vec* src, const Vec* e,
-                                                   int k, int& j, int& m, Vec* x);
-  static ALWAYS_INLINE(void) split_cplx_last_loop(int p, int M, const Vec* src, Vec* out,
-                                                  const Vec* e, int reorder, const int nb);
+  template <class Cursor>
+  static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
+                                                   const Vec* e, int backward, int reorder,
+                                                   int lines);
   static NEVER_INLINE(void)  split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e,
                                              int backward, int reorder, int lines);
-  static ALWAYS_INLINE(void) split_cplx_last_cblock(const Vec* src, const Vec* e, int k,
-                                                    SplitPos& pos, Vec* x);
-  static ALWAYS_INLINE(void) split_cplx_last_cloop(int Ncvec, const Vec* src, Vec* out,
-                                                   const Vec* e, SplitPos& pos, int reorder,
-                                                   const int nb);
   static NEVER_INLINE(void)  split_cplx_last_composed(int Ncvec, const int* ifac, int levels,
                                                       const Vec* src, Vec* out, const Vec* e,
                                                       int backward, int reorder, int lines);
