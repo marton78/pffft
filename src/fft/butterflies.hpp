@@ -2,7 +2,7 @@
    and operations on two four-lane vectors in one register (Y...).
 
    Contract: These rules hold for the macros here and in the files after this one. A macro uses
-   variables of its caller by name, such as fsign, and its comment names them. A macro can
+   variables of its caller by name, such as Sign, and its comment names them. A macro can
    evaluate an operand more than once and does not put operands in parentheses, so the operands
    must be variables or array elements. A macro of several statements needs braces around it. A
    butterfly that two loops share is an always-inline function (Cplx3::bfly) where the compilers
@@ -30,12 +30,11 @@
 */
 
 /*
-  a + fsign*b and a - fsign*b, for fsign == -1 or +1, as one VSUB or VADD.
-  In the always-inline functions that use them fsign is a constant, so the
-  choice is made at compile time.
+  a + Sign*b and a - Sign*b as one VSUB or VADD. Sign is the sign of the transform, -1 (forward)
+  or +1 (backward), a template parameter of the functions that use them.
 */
-#define VADD_FSIGN(a, b) (fsign < 0 ? VSUB(a, b) : VADD(a, b))
-#define VSUB_FSIGN(a, b) (fsign < 0 ? VADD(a, b) : VSUB(a, b))
+#define VADD_FSIGN(a, b) (Sign < 0 ? VSUB(a, b) : VADD(a, b))
+#define VSUB_FSIGN(a, b) (Sign < 0 ? VADD(a, b) : VSUB(a, b))
 
 /*
   Two four-lane vectors per register (L::wide): where the SIMD backend
@@ -74,16 +73,16 @@
   the bits.
   PFFFT_DISABLE_WIDE builds without these kernels.
 */
-#define YADD_FSIGN(a, b) (fsign < 0 ? YSUB(a, b) : YADD(a, b))
-#define YSUB_FSIGN(a, b) (fsign < 0 ? YADD(a, b) : YSUB(a, b))
-/* VCPLXMUL(ar, ai, LD_PS1(*wr), LD_PS1(fsign * *wi)), the sign in the FMA:
-   for fsign -1, ar' = ar*wr + ai*wi and ai' = ai*wr - ar*wi with ar*wr and
+#define YADD_FSIGN(a, b) (Sign < 0 ? YSUB(a, b) : YADD(a, b))
+#define YSUB_FSIGN(a, b) (Sign < 0 ? YADD(a, b) : YSUB(a, b))
+/* VCPLXMUL(ar, ai, LD_PS1(*wr), LD_PS1(Sign * *wi)), the sign in the FMA:
+   for Sign == -1, ar' = ar*wr + ai*wi and ai' = ai*wr - ar*wi with ar*wr and
    ar*wi rounded, as there. WideVec is the register's type in the templates
    that have wide kernels. */
 #define YCPLXMUL_FSIGN(ar, ai, Wr, Wi)    \
   do {                                    \
     WideVec t_ = YMUL(ar, Wi);            \
-    if (fsign < 0) {                      \
+    if (Sign < 0) {                       \
       ar = YFMADD(ai, Wi, YMUL(ar, Wr));  \
       ai = YFMSUB(ai, Wr, t_);            \
     } else {                              \

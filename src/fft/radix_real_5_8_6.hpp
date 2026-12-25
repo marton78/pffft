@@ -29,9 +29,10 @@ template <class L> struct Real5
   static constexpr Scalar tr12       = (Scalar) -0.80901699437494742410;
   static constexpr Scalar ti12       = (Scalar) 0.58778525229247312917;
 
+  template <int F, bool Even>
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
-                                   const Scalar* wa4, const int pf, const int even)
+                                   const Scalar* wa4)
   {
     for (int k = 0; k < l1; ++k) {
       /* row k of the legs 0 to 4 */
@@ -60,11 +61,11 @@ template <class L> struct Real5
         /* the mirrored pair (ic-1, ic) of the rows 1 and 3 of the block */
         Vec* y1 = ch1 + ic - 1;
         Vec* y3 = ch3 + ic - 1;
-        PF_PREFETCH(pf, ch0 + i - 1, 1);
-        PF_PREFETCH(pf, ch2 + i - 1, 1);
-        PF_PREFETCH(pf, ch4 + i - 1, 1);
-        PF_PREFETCH(pf, ch1 + ic - 1, -1);
-        PF_PREFETCH(pf, ch3 + ic - 1, -1);
+        PF_PREFETCH(F, ch0 + i - 1, 1);
+        PF_PREFETCH(F, ch2 + i - 1, 1);
+        PF_PREFETCH(F, ch4 + i - 1, 1);
+        PF_PREFETCH(F, ch1 + ic - 1, -1);
+        PF_PREFETCH(F, ch3 + ic - 1, -1);
         Reg dr1 = LD_PS1(wa1[i - 2]), di1 = LD_PS1(wa1[i - 1]);
         Reg dr2 = LD_PS1(wa2[i - 2]), di2 = LD_PS1(wa2[i - 1]);
         Reg dr3 = LD_PS1(wa3[i - 2]), di3 = LD_PS1(wa3[i - 1]);
@@ -100,7 +101,7 @@ template <class L> struct Real5
         y4[1]         = VADD(ti2, ti3);
         y3[1]         = VSUB(ti3, ti2);
       }
-      if (even) {
+      if constexpr (Even) {
         /* the Nyquist terms x_j (see Real3): with
            W = exp(-i*pi/5), X0 = sum_j x_j W^j and X1 = sum_j x_j W^(3j) are
              Re X0 = x0 - cos(pi/5) (x4 - x1) + cos(2*pi/5) (x2 - x3),
@@ -122,9 +123,10 @@ template <class L> struct Real5
     }
   }
 
+  template <int F>
   static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
-                                   const Scalar* wa4, const int pf)
+                                   const Scalar* wa4)
   {
     const int l1ido = l1 * ido;
     Vec*      block = ch;
@@ -144,15 +146,16 @@ template <class L> struct Real5
     }
     if (ido == 1) return;
     if (ido & 1) {
-      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, wa4, pf, 0);
+      rowsf<F, false>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     } else {
-      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, wa4, pf, 1);
+      rowsf<F, true>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     }
   }
 
+  template <int F, bool Even>
   static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
-                                   const Scalar* wa4, const int pf, const int even)
+                                   const Scalar* wa4)
   {
     for (int k = 0; k < l1; ++k) {
       /* the rows 0 to 4 of the block */
@@ -181,11 +184,11 @@ template <class L> struct Real5
         /* the mirrored pair (ic-1, ic) of the rows 1 and 3 of the block */
         const Vec* x1 = cc1 + ic - 1;
         const Vec* x3 = cc3 + ic - 1;
-        PF_PREFETCH(pf, ch0 + i - 1, 1);
-        PF_PREFETCH(pf, ch1 + i - 1, 1);
-        PF_PREFETCH(pf, ch2 + i - 1, 1);
-        PF_PREFETCH(pf, ch3 + i - 1, 1);
-        PF_PREFETCH(pf, ch4 + i - 1, 1);
+        PF_PREFETCH(F, ch0 + i - 1, 1);
+        PF_PREFETCH(F, ch1 + i - 1, 1);
+        PF_PREFETCH(F, ch2 + i - 1, 1);
+        PF_PREFETCH(F, ch3 + i - 1, 1);
+        PF_PREFETCH(F, ch4 + i - 1, 1);
         const Reg ti4 = VADD(x2[1], x1[1]);
         const Reg ti1 = VSUB(x2[1], x1[1]);
         const Reg ti3 = VADD(x4[1], x3[1]);
@@ -226,7 +229,7 @@ template <class L> struct Real5
         y4[0] = dr4;
         y4[1] = di4;
       }
-      if (even) {
+      if constexpr (Even) {
         /* the Nyquist terms, from X0, X1 and X2 (see Real3):
              x0 = 2 Re X0 + 2 Re X1 + X2,
              x1, x4 = -+(X2 - 2 cos(pi/5) Re X0 + 2 cos(2*pi/5) Re X1)
@@ -251,9 +254,10 @@ template <class L> struct Real5
     }
   }
 
+  template <int F>
   static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
-                                   const Scalar* wa4, const int pf)
+                                   const Scalar* wa4)
   {
     const int  l1ido = l1 * ido;
     const Vec* block = cc;
@@ -276,9 +280,9 @@ template <class L> struct Real5
     }
     if (ido == 1) return;
     if (ido & 1) {
-      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, wa4, pf, 0);
+      rowsb<F, false>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     } else {
-      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, wa4, pf, 1);
+      rowsb<F, true>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     }
   }
 
@@ -287,14 +291,14 @@ template <class L> struct Real5
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   const Scalar* wa4)
   {
-    bodyf(ido, l1, cc, ch, wa1, wa2, wa3, wa4, F);
+    bodyf<F>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
   }
   template <int F>
   static NEVER_INLINE(void) radb5(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   const Scalar* wa4)
   {
-    bodyb(ido, l1, cc, ch, wa1, wa2, wa3, wa4, F);
+    bodyb<F>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
   }
 
   /* the kernel for the flags pf of the pass */
@@ -370,20 +374,21 @@ template <class L> struct Real8
     }
   }
 
-  static ALWAYS_INLINE(void) bodyb(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, const int pf)
+  template <int F>
+  static ALWAYS_INLINE(void) bodyb(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     static const Scalar two    = 2;
     static const Scalar sqrt2  = (Scalar) M_SQRT2;
     Vec* RESTRICT       ch_end = ch + l1;
     while (ch < ch_end) {
-      PF_PREFETCH(pf, ch + 0 * l1, 1);
-      PF_PREFETCH(pf, ch + 1 * l1, 1);
-      PF_PREFETCH(pf, ch + 2 * l1, 1);
-      PF_PREFETCH(pf, ch + 3 * l1, 1);
-      PF_PREFETCH(pf, ch + 4 * l1, 1);
-      PF_PREFETCH(pf, ch + 5 * l1, 1);
-      PF_PREFETCH(pf, ch + 6 * l1, 1);
-      PF_PREFETCH(pf, ch + 7 * l1, 1);
+      PF_PREFETCH(F, ch + 0 * l1, 1);
+      PF_PREFETCH(F, ch + 1 * l1, 1);
+      PF_PREFETCH(F, ch + 2 * l1, 1);
+      PF_PREFETCH(F, ch + 3 * l1, 1);
+      PF_PREFETCH(F, ch + 4 * l1, 1);
+      PF_PREFETCH(F, ch + 5 * l1, 1);
+      PF_PREFETCH(F, ch + 6 * l1, 1);
+      PF_PREFETCH(F, ch + 7 * l1, 1);
       const Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
       const Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
       /* x_j = e_j + o_j, x_{j+4} = e_j - o_j: e_j from X0, X2, X4 and
@@ -413,7 +418,7 @@ template <class L> struct Real8
   template <int F>
   static NEVER_INLINE(void) radb8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
-    bodyb(l1, cc, ch, F);
+    bodyb<F>(l1, cc, ch);
   }
 
   /* the kernel for the flags pf of the pass */
@@ -475,18 +480,19 @@ template <class L> struct Real6
     }
   }
 
-  static ALWAYS_INLINE(void) bodyb(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, const int pf)
+  template <int F>
+  static ALWAYS_INLINE(void) bodyb(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     static const Scalar two    = 2;
     static const Scalar sqrt3  = (Scalar) 1.7320508075688772935; /* 2*sin(2*pi/3) = sqrt(3) */
     Vec* RESTRICT       ch_end = ch + l1;
     while (ch < ch_end) {
-      PF_PREFETCH(pf, ch + 0 * l1, 1);
-      PF_PREFETCH(pf, ch + 1 * l1, 1);
-      PF_PREFETCH(pf, ch + 2 * l1, 1);
-      PF_PREFETCH(pf, ch + 3 * l1, 1);
-      PF_PREFETCH(pf, ch + 4 * l1, 1);
-      PF_PREFETCH(pf, ch + 5 * l1, 1);
+      PF_PREFETCH(F, ch + 0 * l1, 1);
+      PF_PREFETCH(F, ch + 1 * l1, 1);
+      PF_PREFETCH(F, ch + 2 * l1, 1);
+      PF_PREFETCH(F, ch + 3 * l1, 1);
+      PF_PREFETCH(F, ch + 4 * l1, 1);
+      PF_PREFETCH(F, ch + 5 * l1, 1);
       const Reg x0 = cc[0], r1 = cc[1], i1 = cc[2];
       const Reg r2 = cc[3], i2 = cc[4], x3 = cc[5];
       /* the inverse 3-point DFTs, of X0, X4, X2 into u and of X3, X1, X5
@@ -509,7 +515,7 @@ template <class L> struct Real6
   template <int F>
   static NEVER_INLINE(void) radb6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
-    bodyb(l1, cc, ch, F);
+    bodyb<F>(l1, cc, ch);
   }
 
   /* the kernel for the flags pf of the pass */

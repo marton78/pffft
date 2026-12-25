@@ -29,8 +29,8 @@
     Intel, 24 KiB on its Xeons) mostly stay in L1, where the
     prefetches cost 0.5-5%. All passes of a transform write the same
     number of vectors, so the transform picks the kernels once, with the
-    prefetches or without, both from one loop that takes pf as a constant:
-    f<PF_ALL> or f<0> (call(), callf() or callb() of the pass's template).
+    prefetches or without, both from one loop: f<PF_ALL> or
+    f<0> (call(), callf() or callb() of the pass's template).
     Deciding in each kernel instead cost up to 4% at small n.
   - Not in Cplx5, where they cost more than they gave (see there).
   - AMD Zen cores did not gain (up to 6% slower with gcc and 14% with MSVC

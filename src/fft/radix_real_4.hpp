@@ -46,6 +46,12 @@ namespace {
     <PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
     <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; L::wide
                            and PFFFT_WIDE_REAL_ROWS)
+
+  In the always-inline functions here, pf and vpl are arguments, not template
+  parameters as in the other passes. Their callers pass constants. With
+  template parameters, Clang makes the whole-line loop of radb4 for ido == 4
+  4 to 17% longer on x86-64, with more stack accesses, and the one for longer
+  rows 11 to 17% shorter.
 */
 template <class L> struct Real4
 {
@@ -646,8 +652,8 @@ template <class L> struct Real4
                                     const Scalar* RESTRICT wa3, const int pf)
   {
     /* YCPLXMUL_FSIGN as VCPLXMUL with the twiddles as they are */
-    const Scalar fsign = +1;
-    const int    l1ido = l1 * ido;
+    constexpr int Sign  = +1;
+    const int     l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += 2 * ido) {
       const Vec* block = cc + 4 * k;
       Vec*       leg0  = ch + k;
