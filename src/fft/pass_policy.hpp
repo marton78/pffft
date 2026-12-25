@@ -88,8 +88,9 @@ constexpr int PF_PREFETCH_DIST = 128;
    arguments without the flag too. They are not used then, but Clang makes other loops: some of
    radix 4 and 6 for 64-bit Arm get 5 to 8% longer.
 
-   The parameters are references because a deduced pointer type would lose the alignment of Vec
-   (pffft_layout.hpp). */
+   The parameters are references because Clang rejects pointers by value (-Werror=align-mismatch):
+   the deduced type P points to vectors with a larger alignment than Vec has in some backends. The
+   function uses the addresses only, so the alignment does not matter. */
 template <class L, int Dir, class... P> ALWAYS_INLINE(void) prefetch([[maybe_unused]] const P&... p)
 {
   if constexpr (L::prefetch) (L::Ops::prefetch((const char*) p + Dir * PF_PREFETCH_DIST), ...);
@@ -111,7 +112,7 @@ template <class L, int N>
 ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int distance)
 {
   if constexpr (N > 1) prefetch_rows_to_write<L, N - 1>(row0, distance);
-  L::Ops::Wide::prefetchw(row0 + (N - 1) * distance);
+  L::Wide::prefetchw(row0 + (N - 1) * distance);
 }
 } /* namespace */
 
@@ -119,12 +120,12 @@ ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int dist
    its arrays in bytes and from the thresholds of the setup (PassThresholds). All passes of a
    transform get the same flags: those that the layout has kernels for (Fft::pass_flags).
 
-   The first pass of rfftb1_ps is the exception. It prefetches if the flags have PF_FIRST, and it
-   keeps PF_LINES. The comment in that function says why. */
+   The first pass of a backward real transform is the exception. It prefetches if the flags have
+   PF_FIRST, and it keeps PF_LINES. The comment in rfftb1_ps says why. */
 namespace {
 /* The pass prefetches its output. For arrays of at least pf_min bytes. */
 constexpr int PF_ALL = 1;
-/* The first pass of rfftb1_ps gets PF_ALL. For arrays of at least pf_min/2 bytes. */
+/* The first pass of a backward real transform gets PF_ALL. For arrays of pf_min/2 bytes or more. */
 constexpr int PF_FIRST = 2;
 /* A pass that can store whole 64-byte lines does so. For arrays of at least ln_min bytes. */
 constexpr int PF_LINES = 4;
@@ -192,8 +193,8 @@ template <bool Wide>
 struct PassThresholds
 {
   size_t pf_min, ln_min;
-  /* 1: the split transform moves its data in one sweep over all levels
-     (split_level_sweeps_min_*; Fft::find_route). 0: it has a sweep per level. */
+  /* true: the split transform moves its data in one sweep over all levels
+     (split_level_sweeps_min_*; Fft::find_route). false: it has a sweep per level. */
   bool compose;
 };
 /* written out, not derived from the other: the setup stays a type of

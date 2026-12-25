@@ -402,14 +402,14 @@ template <class L> struct Cplx4
       if (F & PF_ALL) prefetch_rows<L, 4>(y, l1ido);
       bfly_ri<Sign>(x, y0, y1, y2, y3);
       if constexpr (E == 2) bfly_ri<Sign>(x + 8, z0, z1, z2, z3);
-      wide_store_row<L, Interleaved>(y, 0, y0);
-      if constexpr (E == 2) wide_store_row<L, Interleaved>(y, 2, z0);
-      wide_store_row<L, Interleaved>(y, l1ido, y1);
-      if constexpr (E == 2) wide_store_row<L, Interleaved>(y, l1ido + 2, z1);
-      wide_store_row<L, Interleaved>(y, 2 * l1ido, y2);
-      if constexpr (E == 2) wide_store_row<L, Interleaved>(y, 2 * l1ido + 2, z2);
-      wide_store_row<L, Interleaved>(y, 3 * l1ido, y3);
-      if constexpr (E == 2) wide_store_row<L, Interleaved>(y, 3 * l1ido + 2, z3);
+      wide_store_element<L, Interleaved>(y, 0, y0);
+      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 2, z0);
+      wide_store_element<L, Interleaved>(y, l1ido, y1);
+      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, l1ido + 2, z1);
+      wide_store_element<L, Interleaved>(y, 2 * l1ido, y2);
+      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 2 * l1ido + 2, z2);
+      wide_store_element<L, Interleaved>(y, 3 * l1ido, y3);
+      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 3 * l1ido + 2, z3);
     }
   }
 

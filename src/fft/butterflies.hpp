@@ -1,12 +1,13 @@
 /* What several kernels share:
    - additions with the sign of the transform (add_signed, sub_signed);
-   - the store of an output that can be interleaved (store_row);
+   - the store of an output that can be interleaved (store_element);
    - operations on two four-lane vectors in one register (wide_...).
 
    Contract: All functions are always inlined. A butterfly that several loops share is such a
    function too, in the struct of its radix (Cplx3::bfly).
 
-   Needs: the layout (pffft_layout.hpp).
+   Needs: nothing from the files before it. The functions are templates of the layout L, which
+   comes later (pffft_layout.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -38,13 +39,13 @@ namespace {
 template <class L, int Sign>
 ALWAYS_INLINE(typename L::Reg) add_signed(typename L::Reg a, typename L::Reg b)
 {
-  using Ops = typename L::Ops;
+  using Ops [[maybe_unused]] = typename L::Ops;
   return Sign < 0 ? VSUB(a, b) : VADD(a, b);
 }
 template <class L, int Sign>
 ALWAYS_INLINE(typename L::Reg) sub_signed(typename L::Reg a, typename L::Reg b)
 {
-  using Ops = typename L::Ops;
+  using Ops [[maybe_unused]] = typename L::Ops;
   return Sign < 0 ? VADD(a, b) : VSUB(a, b);
 }
 
@@ -54,7 +55,8 @@ ALWAYS_INLINE(typename L::Reg) sub_signed(typename L::Reg a, typename L::Reg b)
    The parameter is an index and not a pointer to the row: with a pointer, Clang gives the loop of
    passb8_il for arm64 ten more stack accesses in double precision. */
 template <class L, bool Interleaved>
-ALWAYS_INLINE(void) store_row(typename L::Vec* ch, int at, typename L::Reg re, typename L::Reg im)
+ALWAYS_INLINE(void) store_element(typename L::Vec* ch, int at, typename L::Reg re,
+                                  typename L::Reg im)
 {
   using Ops = typename L::Ops;
   if constexpr (Interleaved) {
@@ -158,9 +160,9 @@ ALWAYS_INLINE(typename L::WideVec) wide_sub_times_i(typename L::WideVec x1, type
   return Wide::hilo(Wide::sub(x3, x1), Wide::sub(x1, x3));
 }
 
-/* store_row for an element in one register, v = [re | im] */
+/* store_element for an element in one register, v = [re | im] */
 template <class L, bool Interleaved>
-ALWAYS_INLINE(void) wide_store_row(typename L::Vec* ch, int at, typename L::WideVec v)
+ALWAYS_INLINE(void) wide_store_element(typename L::Vec* ch, int at, typename L::WideVec v)
 {
   using Wide = typename L::Wide;
   if constexpr (Interleaved) Wide::store(ch + at, Wide::permute(v, Wide::interleave_index()));

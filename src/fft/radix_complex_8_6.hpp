@@ -43,7 +43,7 @@ namespace {
   body is its loop, passf8<F> the out-of-line kernels with the flags F, and
   call() picks one. Sign is a template parameter of body, so each multiply by W8^1 or
   W8^3 takes 2 vector multiplies instead of 4. With Interleaved, body stores
-  the outputs interleaved (store_row), for passb8_il.
+  the outputs interleaved (store_element), for passb8_il.
 */
 template <class L> struct Cplx8
 {
@@ -65,7 +65,7 @@ template <class L> struct Cplx8
   {
     const int l1ido = 2 * l1;
     if constexpr ((F & PF_RI8) != 0) {
-      if (prefetch_code && (size_t) l1ido * sizeof(Vec) % Ops::Wide::l1_way_bytes == 0) {
+      if (prefetch_code && (size_t) l1ido * sizeof(Vec) % Wide::l1_way_bytes == 0) {
         for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
           if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
           prefetch_rows_to_write<L, 8>(ch + 4, l1ido);
@@ -125,12 +125,12 @@ template <class L> struct Cplx8
         const Reg t4r = VSUB(s3i, s1i);
         const Reg t3r = VADD(s1r, s3r), t3i = VADD(s1i, s3i);
 
-        store_row<L, Interleaved>(ch, 0, VADD(t2r, t3r), VADD(t2i, t3i));
-        store_row<L, Interleaved>(ch, 2 * l1ido, add_signed<L, Sign>(t1r, t4r),
-                                  add_signed<L, Sign>(t1i, t4i));
-        store_row<L, Interleaved>(ch, 4 * l1ido, VSUB(t2r, t3r), VSUB(t2i, t3i));
-        store_row<L, Interleaved>(ch, 6 * l1ido, sub_signed<L, Sign>(t1r, t4r),
-                                  sub_signed<L, Sign>(t1i, t4i));
+        store_element<L, Interleaved>(ch, 0, VADD(t2r, t3r), VADD(t2i, t3i));
+        store_element<L, Interleaved>(ch, 2 * l1ido, add_signed<L, Sign>(t1r, t4r),
+                                      add_signed<L, Sign>(t1i, t4i));
+        store_element<L, Interleaved>(ch, 4 * l1ido, VSUB(t2r, t3r), VSUB(t2i, t3i));
+        store_element<L, Interleaved>(ch, 6 * l1ido, sub_signed<L, Sign>(t1r, t4r),
+                                      sub_signed<L, Sign>(t1i, t4i));
       }
 
       /* Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7) */
@@ -143,26 +143,26 @@ template <class L> struct Cplx8
           const Reg k_ = LD_PS1(K8);
           const Reg er = VSUB(e1r, e3r), ei = VSUB(e1i, e3i); /* t3 = K8*e */
           const Reg ar = VADD(e1r, e3r), ai = VADD(e1i, e3i); /* t4 = K8*(-ai, ar) */
-          store_row<L, Interleaved>(ch, l1ido, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
-          store_row<L, Interleaved>(ch, 5 * l1ido, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));
+          store_element<L, Interleaved>(ch, l1ido, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
+          store_element<L, Interleaved>(ch, 5 * l1ido, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));
           if constexpr (Sign < 0) {
-            store_row<L, Interleaved>(ch, 3 * l1ido, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
-            store_row<L, Interleaved>(ch, 7 * l1ido, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+            store_element<L, Interleaved>(ch, 3 * l1ido, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+            store_element<L, Interleaved>(ch, 7 * l1ido, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
           } else {
-            store_row<L, Interleaved>(ch, 3 * l1ido, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
-            store_row<L, Interleaved>(ch, 7 * l1ido, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+            store_element<L, Interleaved>(ch, 3 * l1ido, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+            store_element<L, Interleaved>(ch, 7 * l1ido, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
           }
         } else {
           const Reg t4i = VSUB(e1r, e3r); /* times Sign below */
           const Reg t4r = VSUB(e3i, e1i);
           const Reg t3r = VADD(e1r, e3r), t3i = VADD(e1i, e3i);
 
-          store_row<L, Interleaved>(ch, l1ido, VADD(t2r, t3r), VADD(t2i, t3i));
-          store_row<L, Interleaved>(ch, 3 * l1ido, add_signed<L, Sign>(t1r, t4r),
-                                    add_signed<L, Sign>(t1i, t4i));
-          store_row<L, Interleaved>(ch, 5 * l1ido, VSUB(t2r, t3r), VSUB(t2i, t3i));
-          store_row<L, Interleaved>(ch, 7 * l1ido, sub_signed<L, Sign>(t1r, t4r),
-                                    sub_signed<L, Sign>(t1i, t4i));
+          store_element<L, Interleaved>(ch, l1ido, VADD(t2r, t3r), VADD(t2i, t3i));
+          store_element<L, Interleaved>(ch, 3 * l1ido, add_signed<L, Sign>(t1r, t4r),
+                                        add_signed<L, Sign>(t1i, t4i));
+          store_element<L, Interleaved>(ch, 5 * l1ido, VSUB(t2r, t3r), VSUB(t2i, t3i));
+          store_element<L, Interleaved>(ch, 7 * l1ido, sub_signed<L, Sign>(t1r, t4r),
+                                        sub_signed<L, Sign>(t1i, t4i));
         }
       }
     }
@@ -225,10 +225,10 @@ private:
     { /* DFT-4 of the sums -> outputs 0, 2, 4, 6 */
       const WideVec t1 = Wide::sub(s0, s2), t2 = Wide::add(s0, s2), t3 = Wide::add(s1, s3),
                     t4 = wide_sub_times_i<L>(s1, s3);
-      wide_store_row<L, Interleaved>(ch, 0, Wide::add(t2, t3));
-      wide_store_row<L, Interleaved>(ch, 2 * l1ido, wide_add_signed<L, Sign>(t1, t4));
-      wide_store_row<L, Interleaved>(ch, 4 * l1ido, Wide::sub(t2, t3));
-      wide_store_row<L, Interleaved>(ch, 6 * l1ido, wide_sub_signed<L, Sign>(t1, t4));
+      wide_store_element<L, Interleaved>(ch, 0, Wide::add(t2, t3));
+      wide_store_element<L, Interleaved>(ch, 2 * l1ido, wide_add_signed<L, Sign>(t1, t4));
+      wide_store_element<L, Interleaved>(ch, 4 * l1ido, Wide::sub(t2, t3));
+      wide_store_element<L, Interleaved>(ch, 6 * l1ido, wide_sub_signed<L, Sign>(t1, t4));
     }
     { /* DFT-4 of the differences -> 1, 3, 5, 7; d2 times Sign*i:
          d0 + w = [d0r + d2i | d0i + d2r], d0 - w = [d0r - d2i | d0i - d2r] */
@@ -236,10 +236,10 @@ private:
       const WideVec t1 = Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q);
       const WideVec t2 = Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p);
       const WideVec t3 = Wide::add(d1, d3), t4 = wide_sub_times_i<L>(d1, d3);
-      wide_store_row<L, Interleaved>(ch, l1ido, Wide::add(t2, t3));
-      wide_store_row<L, Interleaved>(ch, 3 * l1ido, wide_add_signed<L, Sign>(t1, t4));
-      wide_store_row<L, Interleaved>(ch, 5 * l1ido, Wide::sub(t2, t3));
-      wide_store_row<L, Interleaved>(ch, 7 * l1ido, wide_sub_signed<L, Sign>(t1, t4));
+      wide_store_element<L, Interleaved>(ch, l1ido, Wide::add(t2, t3));
+      wide_store_element<L, Interleaved>(ch, 3 * l1ido, wide_add_signed<L, Sign>(t1, t4));
+      wide_store_element<L, Interleaved>(ch, 5 * l1ido, Wide::sub(t2, t3));
+      wide_store_element<L, Interleaved>(ch, 7 * l1ido, wide_sub_signed<L, Sign>(t1, t4));
     }
   }
 };
@@ -283,11 +283,11 @@ template <class L> struct Cplx6
     const Reg           tr = VADD(x1r, x2r), ti = VADD(x1i, x2i);
     const Reg           cr = SVMADD(taur, tr, x0r), ci = SVMADD(taur, ti, x0i);
     const Reg           ur = SVMUL(taui, VSUB(x1r, x2r)), ui = SVMUL(taui, VSUB(x1i, x2i));
-    store_row<L, Interleaved>(ch, m0 * l1ido, VADD(x0r, tr), VADD(x0i, ti));
-    store_row<L, Interleaved>(ch, m1 * l1ido, sub_signed<L, Sign>(cr, ui),
-                              add_signed<L, Sign>(ci, ur));
-    store_row<L, Interleaved>(ch, m2 * l1ido, add_signed<L, Sign>(cr, ui),
-                              sub_signed<L, Sign>(ci, ur));
+    store_element<L, Interleaved>(ch, m0 * l1ido, VADD(x0r, tr), VADD(x0i, ti));
+    store_element<L, Interleaved>(ch, m1 * l1ido, sub_signed<L, Sign>(cr, ui),
+                                  add_signed<L, Sign>(ci, ur));
+    store_element<L, Interleaved>(ch, m2 * l1ido, add_signed<L, Sign>(cr, ui),
+                                  sub_signed<L, Sign>(ci, ur));
   }
 
   template <int F, int Sign, bool Interleaved>
@@ -361,9 +361,11 @@ private:
     const WideVec       t = Wide::add(x1, x2), c = Wide::madd(Wide::set1(taur), t, x0),
                         u = Wide::mul(Wide::set1(taui), Wide::sub(x1, x2));
     const WideVec       w = Wide::swap(u), p = Wide::add(c, w), q = Wide::sub(c, w);
-    wide_store_row<L, Interleaved>(ch, m0 * l1ido, Wide::add(x0, t));
-    wide_store_row<L, Interleaved>(ch, m1 * l1ido, Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p));
-    wide_store_row<L, Interleaved>(ch, m2 * l1ido, Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q));
+    wide_store_element<L, Interleaved>(ch, m0 * l1ido, Wide::add(x0, t));
+    wide_store_element<L, Interleaved>(ch, m1 * l1ido,
+                                       Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p));
+    wide_store_element<L, Interleaved>(ch, m2 * l1ido,
+                                       Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q));
   }
 
   /* body on [re | im], as Cplx8::bfly_ri */
