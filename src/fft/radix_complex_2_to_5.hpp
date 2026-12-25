@@ -568,8 +568,8 @@ template <class L> struct Cplx5
     const Reg    ci2         = VADD(c[1], SVMADD(tr12, ti1, SVMUL(tr11, ti2)));
     const Reg    cr4         = SVMADD(ti11, tr4, SVMUL(ti12, tr3));
     const Reg    ci4         = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
-    const Reg    cr3         = SVMSUB(ti11, tr3, SVMUL(ti12, tr4));
-    const Reg    ci3         = SVMSUB(ti11, ti3, SVMUL(ti12, ti4));
+    const Reg    cr3         = SVNMADD(ti11, tr3, SVMUL(ti12, tr4));
+    const Reg    ci3         = SVNMADD(ti11, ti3, SVMUL(ti12, ti4));
     Reg          dr2         = VSUB(cr2, ci3);
     Reg          dr3         = VADD(cr2, ci3);
     Reg          di2         = VADD(ci2, cr3);

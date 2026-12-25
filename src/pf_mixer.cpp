@@ -610,7 +610,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out,
             // ==  u[0..3] *= (cos_val[0..3] + i * sin_val[0..3]):
             // "out[] = inp[] * vals"
             UNINTERLEAVE2(VLOAD(u), VLOAD(u+4), inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-            product_re = VMSUB( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
+            product_re = VNMADD( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
             product_im = VMADD( inp_im, cos_vals, VMUL(inp_re, sin_vals) );
             INTERLEAVE2( product_re, product_im, interl_prod_a, interl_prod_b);
             VSTORE(u, interl_prod_a);
@@ -623,7 +623,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out,
             // "vals :=  d[] * starts"
             inp_re = VLOAD(p_trig_cos_tab);
             inp_im = VLOAD(p_trig_sin_tab);
-            cos_vals = VMSUB( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
+            cos_vals = VNMADD( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
             sin_vals = VMADD( inp_im, cos_starts, VMUL(inp_re, sin_starts) );
             p_trig_cos_tab += 4;
             p_trig_sin_tab += 4;
@@ -722,7 +722,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out,
             // ==  u[0..3] *= (cos_val[0..3] + i * sin_val[0..3]):
             // "out[] = inp[] * vals"
             UNINTERLEAVE2(VLOAD(u), VLOAD(u+4), inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-            product_re = VMSUB( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
+            product_re = VNMADD( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
             product_im = VMADD( inp_im, cos_vals, VMUL(inp_re, sin_vals) );
             INTERLEAVE2( product_re, product_im, interl_prod_a, interl_prod_b);
             VSTORE(u, interl_prod_a);
@@ -735,7 +735,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out,
             // "vals :=  d[] * starts"
             product_re = VLOAD(p_trig_tab);
             UNINTERLEAVE2(product_re, product_re, inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-            cos_vals = VMSUB( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
+            cos_vals = VNMADD( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
             sin_vals = VMADD( inp_im, cos_starts, VMUL(inp_re, sin_starts) );
             p_trig_tab += 4;
             B -= 4;
@@ -837,7 +837,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out,
             // ==  u[0..3] *= (cos_val[0..3] + i * sin_val[0..3]):
             // "out[] = inp[] * vals"
             UNINTERLEAVE2(VLOAD(u), VLOAD(u+4), inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-            product_re = VMSUB( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
+            product_re = VNMADD( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
             product_im = VMADD( inp_im, cos_vals, VMUL(inp_re, sin_vals) );
             INTERLEAVE2( product_re, product_im, interl_prod_a, interl_prod_b);
             VSTORE(u, interl_prod_a);
@@ -850,7 +850,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out,
             // "vals :=  d[] * starts"
             inp_re = VLOAD(p_trig_tab);
             inp_im = VLOAD(p_trig_tab+4);
-            cos_vals = VMSUB( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
+            cos_vals = VNMADD( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
             sin_vals = VMADD( inp_im, cos_starts, VMUL(inp_re, sin_starts) );
             p_trig_tab += 8;
             B -= 4;
@@ -1104,7 +1104,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_recursive_osc_sse_inp_c(complexf* in_out,
         //we multiply two complex numbers - similar to shift_math_cc
         //iof(in_out,PF_SHIFT_RECURSIVE_SIMD_SSE_SZ*i+j) = state.u_cos[j] * inp_i[j] - state.v_sin[j] * inp_q[j];
         //qof(in_out,PF_SHIFT_RECURSIVE_SIMD_SSE_SZ*i+j) = state.v_sin[j] * inp_i[j] + state.u_cos[j] * inp_q[j];
-        product_re = VMSUB( inp_im, v_sin, VMUL(inp_re, u_cos) );
+        product_re = VNMADD( inp_im, v_sin, VMUL(inp_re, u_cos) );
         product_im = VMADD( inp_im, u_cos, VMUL(inp_re, v_sin) );
         INTERLEAVE2( product_re, product_im, interl_prod_a, interl_prod_b);
         VSTORE(u, interl_prod_a);
@@ -1113,11 +1113,11 @@ PF_MIXER_SSE_NO_CONTRACT void shift_recursive_osc_sse_inp_c(complexf* in_out,
 
         // update complex phasor - like incrementing phase
         // tmp[j] = state.u_cos[j] - k1 * state.v_sin[j];
-        product_re = VMSUB( k1, v_sin, u_cos );
+        product_re = VNMADD( k1, v_sin, u_cos );
         // state.v_sin[j] += k2 * tmp[j];
         v_sin = VMADD( k2, product_re, v_sin );
         // state.u_cos[j] = tmp[j] - k1 * state.v_sin[j];
-        u_cos = VMSUB( k1, v_sin, product_re );
+        u_cos = VNMADD( k1, v_sin, product_re );
 
         N_cplx -= 4;
     }

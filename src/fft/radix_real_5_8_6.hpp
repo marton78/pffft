@@ -89,8 +89,8 @@ template <class L> struct Real5
         const Reg ti2 = VSUB(x0[1], SVMADD(tr12, ci1, SVMUL(tr11, ci2)));
         const Reg tr4 = SVMADD(ti11, cr4, SVMUL(ti12, cr3));
         const Reg ti4 = SVMADD(ti11, ci4, SVMUL(ti12, ci3));
-        const Reg tr3 = SVMSUB(ti11, cr3, SVMUL(ti12, cr4));
-        const Reg ti3 = SVMSUB(ti11, ci3, SVMUL(ti12, ci4));
+        const Reg tr3 = SVNMADD(ti11, cr3, SVMUL(ti12, cr4));
+        const Reg ti3 = SVNMADD(ti11, ci3, SVMUL(ti12, ci4));
         y2[0]         = VSUB(tr1, tr4);
         y1[0]         = VADD(tr1, tr4);
         y2[1]         = VADD(ti1, ti4);
@@ -114,9 +114,9 @@ template <class L> struct Real5
         const Reg c  = VADD(cc1[ido - 1], cc4[ido - 1]); /* x1 + x4 */
         const Reg d  = VADD(cc2[ido - 1], cc3[ido - 1]); /* x2 + x3 */
         ch0[ido - 1] = VADD(n0, SVMADD(tr12, a, SVMUL(tr11, b)));
-        ch1[0]       = SVMSUB(ti12, c, SVMUL(minus_ti11, d));
+        ch1[0]       = SVNMADD(ti12, c, SVMUL(minus_ti11, d));
         ch2[ido - 1] = VADD(n0, SVMADD(tr11, a, SVMUL(tr12, b)));
-        ch3[0]       = SVMSUB(ti11, c, SVMUL(ti12, d));
+        ch3[0]       = SVNMADD(ti11, c, SVMUL(ti12, d));
         ch4[ido - 1] = VADD(n0, VADD(a, b));
       }
     }
@@ -141,7 +141,7 @@ template <class L> struct Real5
       block[2 * ido - 1] = VADD(x0, SVMADD(tr11, cr1, SVMUL(tr12, cr2)));
       block[2 * ido]     = SVMADD(ti11, ci4, SVMUL(ti12, ci3));
       block[4 * ido - 1] = VADD(x0, SVMADD(tr12, cr1, SVMUL(tr11, cr2)));
-      block[4 * ido]     = SVMSUB(ti11, ci3, SVMUL(ti12, ci4));
+      block[4 * ido]     = SVNMADD(ti11, ci3, SVMUL(ti12, ci4));
     }
     if (ido == 1) return;
     if (ido & 1) {
@@ -201,8 +201,8 @@ template <class L> struct Real5
         const Reg ci2 = VADD(x0[1], SVMADD(tr12, ti1, SVMUL(tr11, ti2)));
         const Reg cr4 = SVMADD(ti11, tr4, SVMUL(ti12, tr3));
         const Reg ci4 = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
-        const Reg cr3 = SVMSUB(ti11, tr3, SVMUL(ti12, tr4));
-        const Reg ci3 = SVMSUB(ti11, ti3, SVMUL(ti12, ti4));
+        const Reg cr3 = SVNMADD(ti11, tr3, SVMUL(ti12, tr4));
+        const Reg ci3 = SVNMADD(ti11, ti3, SVMUL(ti12, ti4));
         Reg       dr2 = VSUB(cr2, ci3);
         Reg       dr3 = VADD(cr2, ci3);
         Reg       di2 = VADD(ci2, cr3);
@@ -239,8 +239,8 @@ template <class L> struct Real5
         const Reg i1 = VADD(cc3[0], cc3[0]);
         const Reg p1 = VADD(q, SVMADD(tr12, r0, SVMUL(tr11, r1)));
         const Reg p2 = VADD(q, SVMADD(tr11, r0, SVMUL(tr12, r1)));
-        const Reg s1 = SVMSUB(ti12, i0, SVMUL(minus_ti11, i1));
-        const Reg s2 = SVMSUB(ti11, i0, SVMUL(ti12, i1));
+        const Reg s1 = SVNMADD(ti12, i0, SVMUL(minus_ti11, i1));
+        const Reg s2 = SVNMADD(ti11, i0, SVMUL(ti12, i1));
         ch0[ido - 1] = VADD(q, VADD(r0, r1));
         ch1[ido - 1] = VSUB(s1, p1);
         ch2[ido - 1] = VADD(s2, p2);
@@ -268,7 +268,7 @@ template <class L> struct Real5
       const Reg cr1   = VADD(x0, SVMADD(tr11, tr1, SVMUL(tr12, tr2)));
       const Reg cr2   = VADD(x0, SVMADD(tr12, tr1, SVMUL(tr11, tr2)));
       const Reg ci4   = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
-      const Reg ci3   = SVMSUB(ti11, ti3, SVMUL(ti12, ti4));
+      const Reg ci3   = SVNMADD(ti11, ti3, SVMUL(ti12, ti4));
       leg0[l1ido]     = VSUB(cr1, ci4);
       leg0[2 * l1ido] = VSUB(cr2, ci3);
       leg0[3 * l1ido] = VADD(cr2, ci3);

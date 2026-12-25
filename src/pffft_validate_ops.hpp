@@ -1,4 +1,4 @@
-/* Internal: the operations of the SIMD backend (VMSUB, Wide::add, ...) that the
+/* Internal: the operations of the SIMD backend (VNMADD, Wide::add, ...) that the
    self-test in pffft_validate_simd_impl.h does not cover otherwise, on numbered
    lanes: with four lanes the rest of them, with eight all; the wide ones and
    the pairs where the backend has them, but not the prefetch, which has no
@@ -72,7 +72,7 @@ template <class L> struct OpsTest
     const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 4), c = VLOAD_ALIGNED(x + 8);
     expect("VLOAD_ALIGNED", b, {5, 6, 7, 8});
     expect("VLOAD_UNALIGNED", VLOAD_UNALIGNED(x + 1), {2, 3, 4, 5});
-    expect("VMSUB", VMSUB(a, b, c), {4, -2, -10, -20});
+    expect("VNMADD", VNMADD(a, b, c), {4, -2, -10, -20});
     expect("VSET_LANE0", VSET_LANE0(a, x[8]), {9, 2, 3, 4});
 #ifndef PFFFT_PRECISION_DOUBLE
     VSTORE_UNALIGNED(out + 1, a);
@@ -93,7 +93,7 @@ template <class L> struct OpsTest
     expect("VSUB", VSUB(VADD(a, a), b), {-7, -6, -5, -4, -3, -2, -1, 0});
     expect("VMUL", VMUL(a, b), {9, 20, 33, 48, 65, 84, 105, 128});
     expect("VMADD", VMADD(a, b, c), {26, 38, 52, 68, 86, 106, 128, 152});
-    expect("VMSUB", VMSUB(a, b, c), {8, -2, -14, -28, -44, -62, -82, -104});
+    expect("VNMADD", VNMADD(a, b, c), {8, -2, -14, -28, -44, -62, -82, -104});
     expect("VSWAPHL", VSWAPHL(a, b), {9, 10, 11, 12, 5, 6, 7, 8});
 
     Vec p, q;

@@ -63,7 +63,7 @@
                               scalar and the RISC-V backends do.
                             Some backends have no madd and nmadd (see
                             PF_OPS_ARITHMETIC below). In these backends, the
-                            list describes VMADD and VMSUB.
+                            list describes VMADD and VNMADD.
                             tests/test_fused_rounding.c tests the first case.
      nmadd(a, b, c)         c - a*b, rounded like madd
      load(p), loadu(p)      from the lanes at p. p must be aligned
@@ -139,12 +139,12 @@
    of doubles. Its member pair_access says where the kernels use them.
 
    How the macros of the arithmetic (VZERO, LD_PS1, VADD, VSUB, VMUL, VDIV,
-   VMADD, VMSUB) use the struct is the backend's choice, whichever keeps the
+   VMADD, VNMADD) use the struct is the backend's choice, whichever keeps the
    results and gives the shorter loops: PF_OPS_ARITHMETIC is
 
      PF_ARITHMETIC_CALLS     (if not defined) calls of the functions above
      PF_ARITHMETIC_NO_MADD   the same, but for backends without FMA: there is
-                             no madd and no nmadd, VMADD and VMSUB are an add
+                             no madd and no nmadd, VMADD and VNMADD are an add
                              or sub of a mul. The arguments of a function are
                              computed before its body, so madd would have the c
                              of a*b + c, often a product or a load itself,
@@ -213,7 +213,8 @@ static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS,
 using v4sf       = PF_OPS::Reg;
 using v4sf_union = PF_OPS::Union;
 
-/* VMSUB is c - a*b, whatever its name says */
+/* VMADD(a, b, c) is a*b + c. VNMADD(a, b, c) is c - a*b, as fnmadd of x86. The fnmadd of 64-bit
+   Arm, RISC-V and PowerPC is another operation: -(a*b) - c. */
 #if PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES
 #  define PF_OPS_PAIR(lo, hi) (typename Ops::Vec{lo, hi})
 #  define VZERO()             PF_OPS_PAIR(Ops::half_set1(0), Ops::half_set1(0))
@@ -223,29 +224,29 @@ using v4sf_union = PF_OPS::Union;
 #  define VMUL(a, b) PF_OPS_PAIR(Ops::half_mul((a).lo, (b).lo), Ops::half_mul((a).hi, (b).hi))
 #  define VMADD(a, b, c) \
     PF_OPS_PAIR(Ops::half_madd((a).lo, (b).lo, (c).lo), Ops::half_madd((a).hi, (b).hi, (c).hi))
-#  define VMSUB(a, b, c) \
+#  define VNMADD(a, b, c) \
     PF_OPS_PAIR(Ops::half_nmadd((a).lo, (b).lo, (c).lo), Ops::half_nmadd((a).hi, (b).hi, (c).hi))
 #else
 #  define VZERO()   Ops::zero()
 #  define LD_PS1(s) Ops::set1(s)
 #  if PF_OPS_ARITHMETIC == PF_ARITHMETIC_OPERATORS
-#    define VADD(a, b)     ((a) + (b))
-#    define VSUB(a, b)     ((a) - (b))
-#    define VMUL(a, b)     ((a) * (b))
-#    define VDIV(a, b)     ((a) / (b))
-#    define VMADD(a, b, c) ((a) * (b) + (c))
-#    define VMSUB(a, b, c) ((c) - (a) * (b))
+#    define VADD(a, b)      ((a) + (b))
+#    define VSUB(a, b)      ((a) - (b))
+#    define VMUL(a, b)      ((a) * (b))
+#    define VDIV(a, b)      ((a) / (b))
+#    define VMADD(a, b, c)  ((a) * (b) + (c))
+#    define VNMADD(a, b, c) ((c) - (a) * (b))
 #  else
 #    define VADD(a, b) Ops::add(a, b)
 #    define VSUB(a, b) Ops::sub(a, b)
 #    define VMUL(a, b) Ops::mul(a, b)
 #    define VDIV(a, b) Ops::div(a, b)
 #    if PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS
-#      define VMADD(a, b, c) Ops::madd(a, b, c)
-#      define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#      define VMADD(a, b, c)  Ops::madd(a, b, c)
+#      define VNMADD(a, b, c) Ops::nmadd(a, b, c)
 #    elif PF_OPS_ARITHMETIC == PF_ARITHMETIC_NO_MADD
-#      define VMADD(a, b, c) Ops::add(Ops::mul(a, b), c)
-#      define VMSUB(a, b, c) Ops::sub(c, Ops::mul(a, b))
+#      define VMADD(a, b, c)  Ops::add(Ops::mul(a, b), c)
+#      define VNMADD(a, b, c) Ops::sub(c, Ops::mul(a, b))
 #    else
 #      error "PF_OPS_ARITHMETIC has none of the four values"
 #    endif
@@ -253,9 +254,9 @@ using v4sf_union = PF_OPS::Union;
 #endif
 
 /* a scalar f times a vector v: f*v, c + f*v and c - f*v */
-#define SVMUL(f, v)     VMUL(LD_PS1(f), v)
-#define SVMADD(f, v, c) VMADD(LD_PS1(f), v, c)
-#define SVMSUB(f, v, c) VMSUB(LD_PS1(f), v, c)
+#define SVMUL(f, v)      VMUL(LD_PS1(f), v)
+#define SVMADD(f, v, c)  VMADD(LD_PS1(f), v, c)
+#define SVNMADD(f, v, c) VNMADD(LD_PS1(f), v, c)
 
 /* The complex products a *= b and a *= conj(b). ar and br are vectors of real parts, ai and bi of
    imaginary parts. As functions, they make some loops of the passes up to 8% longer: GCC for
@@ -263,13 +264,13 @@ using v4sf_union = PF_OPS::Union;
 #define VCPLXMUL(ar, ai, br, bi)               \
   do {                                         \
     const typename Ops::Reg t_ = VMUL(ar, bi); \
-    ar = VMSUB(ai, bi, VMUL(ar, br));          \
+    ar = VNMADD(ai, bi, VMUL(ar, br));         \
     ai = VMADD(ai, br, t_);                    \
   } while (0)
 #define VCPLXMULCONJ(ar, ai, br, bi)           \
   do {                                         \
     const typename Ops::Reg t_ = VMUL(ai, bi); \
-    ai = VMSUB(ar, bi, VMUL(ai, br));          \
+    ai = VNMADD(ar, bi, VMUL(ai, br));         \
     ar = VMADD(ar, br, t_);                    \
   } while (0)
 

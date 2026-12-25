@@ -691,7 +691,7 @@ A build that dispatches at run time (above) gets FMA on every CPU that has
 it. In a build with one variant, the fused multiply-add paths are
 **opt-in**, and the default does not get them. The complex multiply at the
 heart of `pffft_zconvolve*()` and of every radix pass uses pffft's
-multiply-add macros `VMADD`/`VMSUB`. They compile to a real FMA instruction
+multiply-add macros `VMADD`/`VNMADD`. They compile to a real FMA instruction
 only when the compiler guarantees FMA3:
 
 | compiler | how to enable |

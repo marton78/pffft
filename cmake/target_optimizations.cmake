@@ -175,7 +175,7 @@ endforeach()
 ######################################################
 # x86: FMA is opt-in and easy to miss.
 #
-# The SSE-float and AVX-double VMADD/VMSUB macros lower to true FMA only when
+# The SSE-float and AVX-double VMADD/VNMADD macros lower to true FMA only when
 # the compiler guarantees FMA3 -- gcc/clang via -march=haswell or later,
 # clang-cl via /arch:AVX2. Without it every fused op costs a separate multiply plus add,
 # which in the frequency-domain multiply loops means 20 floating point
