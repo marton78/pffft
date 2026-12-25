@@ -115,26 +115,28 @@ ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int dist
 }
 } /* namespace */
 
-/* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
-   arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
-   (bytes per array; every pass writes a whole array): PF_ALL in every pass
-   from pf_min on, PF_FIRST in the first pass of rfftb1_ps from pf_min/2 on
-   (see there). From its threshold ln_min
-   on, PF_LINES: the passes that can store whole 64-byte lines at a time
-   do. With L::wide, from rows_min up to rows_max, PF_ROWS: the radix-4
-   passes with twiddles hold two rows per 256-bit register where they can
-   and do not store whole lines; from ri_min up to ri4_max, ri6_max and
-   ri8_max, PF_RI4, PF_RI6 and PF_RI8: the last complex pass of that radix
-   holds each element [re | im] in a 256-bit register (the [re | im]
-   kernels). The flags of a pass are its pf_flags() & Fft::pass_flags. */
+/* The flags of the passes. Fft::pf_flags() computes them for a whole transform, from the size of
+   its arrays in bytes and from the thresholds of the setup (PassThresholds). All passes of a
+   transform get the same flags: those that the layout has kernels for (Fft::pass_flags).
+
+   The first pass of rfftb1_ps is the exception. It prefetches if the flags have PF_FIRST, and it
+   keeps PF_LINES. The comment in that function says why. */
 namespace {
-constexpr int PF_ALL   = 1;
+/* The pass prefetches its output. For arrays of at least pf_min bytes. */
+constexpr int PF_ALL = 1;
+/* The first pass of rfftb1_ps gets PF_ALL. For arrays of at least pf_min/2 bytes. */
 constexpr int PF_FIRST = 2;
+/* A pass that can store whole 64-byte lines does so. For arrays of at least ln_min bytes. */
 constexpr int PF_LINES = 4;
-constexpr int PF_ROWS  = 8;
-constexpr int PF_RI4   = 16;
-constexpr int PF_RI6   = 32;
-constexpr int PF_RI8   = 64;
+/* A radix-4 pass with twiddles holds two rows per 256-bit register, if it can and does not store
+   whole lines. For arrays of rows_min to rows_max bytes. */
+constexpr int PF_ROWS = 8;
+/* The last complex pass holds each element [re | im] in one 256-bit register. There is a flag for
+   each radix of this pass: 4, 6 and 8. For arrays of ri_min to ri4_max, ri6_max or ri8_max
+   bytes. */
+constexpr int PF_RI4 = 16;
+constexpr int PF_RI6 = 32;
+constexpr int PF_RI8 = 64;
 
 /* The flags of a kernel are a template argument, F. So the compiler makes a function of its own for
    each set of flags, without tests of flags in its loops. The flags pf of a pass are known only at
@@ -179,17 +181,20 @@ ALWAYS_INLINE(void) assume(bool condition)
   if (!condition) __builtin_unreachable();
 }
 
-/* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
-   L::wide, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
-   wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
+/* The thresholds of a setup, in bytes. They come from its tuning (pffft_tuning_t):
+   - pf_min from prefetch_min_*;
+   - ln_min from whole_lines_min_*;
+   - rows_min and rows_max from wide_rows_min_* and wide_rows_max_*;
+   - ri_min and ri*_max from wide_ri_min_complex and wide_ri*_max_complex, only for complex
+     transforms.
+   The last two groups exist only with L::wide. */
 template <bool Wide>
 struct PassThresholds
 {
   size_t pf_min, ln_min;
-  int    compose; /* 0 or 1: the split transform moves its data in one sweep over
-                     all levels (split_level_sweeps_min_*; Fft::find_route). An
-                     int, as GCC makes other code of the split transforms with
-                     a bool. */
+  /* 1: the split transform moves its data in one sweep over all levels
+     (split_level_sweeps_min_*; Fft::find_route). 0: it has a sweep per level. */
+  int compose;
 };
 /* written out, not derived from the other: the setup stays a type of
    standard layout */
