@@ -446,34 +446,34 @@ struct Fft
   static ALWAYS_INLINE(void) load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2,
                                         const Scalar* p3, Vec* a, Vec* b);
   static NEVER_INLINE(void)  cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                   int lines);
+                                                   bool lines);
   static NEVER_INLINE(void)  cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                      const Vec* e);
   template <class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x);
   template <int Blocks, class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e,
-                                                int reorder);
+                                                bool reorder);
   template <class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e,
-                                                    int reorder, int lines);
+                                                    bool reorder, bool lines);
   static ALWAYS_INLINE(void) real_finalize_reorder_blocks(int dk, const Vec* in, Vec* out,
                                                           const Vec* e, Vec* o);
   static ALWAYS_INLINE(void) real_finalize_reorder_lines(int dk, const Vec* in, Vec* out,
                                                          const Vec* e, Vec* o);
   static NEVER_INLINE(void)  real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                   int lines);
+                                                   bool lines);
 
   /* the last pass of a split complex transform, fused with the step after it */
   template <class Cursor>
   static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
-                                                   const Vec* e, int backward, int reorder,
-                                                   int lines);
+                                                   const Vec* e, bool backward, bool reorder,
+                                                   bool lines);
   static NEVER_INLINE(void)  split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e,
-                                             int backward, int reorder, int lines);
+                                             bool backward, bool reorder, bool lines);
   static NEVER_INLINE(void)  split_cplx_last_composed(int Ncvec, const int* ifac, int levels,
                                                       const Vec* src, Vec* out, const Vec* e,
-                                                      int backward, int reorder, int lines);
+                                                      bool backward, bool reorder, bool lines);
 
   /* the reordering fused with the step after it, for real transforms */
   static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const Vec* in, Vec* o0, Vec* o1);
@@ -484,22 +484,22 @@ struct Fft
   /* the transforms */
   static ALWAYS_INLINE(void) transform_body_1(const Setup* setup, const Scalar* finput,
                                               Scalar* foutput, Vec* scratch,
-                                              pffft_direction_t direction, int ordered);
+                                              pffft_direction_t direction, bool ordered);
   static ALWAYS_INLINE(void) transform_body_n(const Setup* setup, const Scalar* finput,
                                               Scalar* foutput, Vec* scratch,
-                                              pffft_direction_t direction, int ordered);
+                                              pffft_direction_t direction, bool ordered);
   static ALWAYS_INLINE(void) transform_body(const Setup* setup, const Scalar* finput,
                                             Scalar* foutput, Vec* scratch,
-                                            pffft_direction_t direction, int ordered);
+                                            pffft_direction_t direction, bool ordered);
   static NEVER_INLINE(void)  transform_on_stack(const Setup* setup, const Scalar* finput,
                                                 Scalar* foutput, pffft_direction_t direction,
-                                                int ordered);
+                                                bool ordered);
   static NEVER_INLINE(int)   transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0,
                                               Vec* buff1, int ib, pffft_direction_t direction,
-                                              int ordered);
+                                              bool ordered);
   static NEVER_INLINE(int)   transform_long(const Setup* setup, const Vec* vinput, Vec* buff0,
                                             Vec* buff1, int ib, pffft_direction_t direction,
-                                            int ordered);
+                                            bool ordered);
 
   /* what a convolution writes */
   enum class Product {

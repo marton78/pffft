@@ -110,7 +110,7 @@ void Fft<L>::cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x)
    goes to pair k + q * dk, so there are four output streams. */
 template <class L>
 template <int Blocks, class Cursor>
-void Fft<L>::cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e, int reorder)
+void Fft<L>::cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e, bool reorder)
 {
   /* one pointer per stream: GCC stores in pairs through them, but not through
      out + 2 * (q * dk + k) */
@@ -134,11 +134,11 @@ void Fft<L>::cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e, 
    at a time rather than half of one. */
 template <class L>
 template <class Cursor>
-void Fft<L>::cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e, int reorder,
-                                    int lines)
+void Fft<L>::cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e, bool reorder,
+                                    bool lines)
 {
   if (reorder && lines && sizeof(Vec) == 16 && dk % 2 == 0)
-    cplx_finalize_loop<2>(cursor, dk, out, e, 1);
+    cplx_finalize_loop<2>(cursor, dk, out, e, true);
   else cplx_finalize_loop<1>(cursor, dk, out, e, reorder);
 }
 
@@ -149,13 +149,13 @@ void Fft<L>::cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec*
 #define UNINTERLEAVE8_(s) UNINTERLEAVE2(in[2 * (k + s * dk)], in[2 * (k + s * dk) + 1], r##s, i##s);
 template <class L>
 void Fft<L>::cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                   [[maybe_unused]] int lines)
+                                   [[maybe_unused]] bool lines)
 {
   int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
   assert(in != out);
   if constexpr (lanes == 4) {
     ArrayCursor cursor{in};
-    cplx_finalize_elements(cursor, dk, out, e, 1, lines);
+    cplx_finalize_elements(cursor, dk, out, e, true, lines);
   } else { /* eight lanes */
     for (int k = 0; k < dk; ++k) {
       BLOCK8_VARS_;
@@ -323,7 +323,7 @@ void Fft<L>::real_finalize_reorder_lines(int dk, const Vec* in, Vec* out, const 
    whole 64-byte line at a time. */
 template <class L>
 void Fft<L>::real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                   [[maybe_unused]] int lines)
+                                   [[maybe_unused]] bool lines)
 {
   const int dk = Ncvec / lanes; /* number of 4x4 matrix blocks */
   assert(in != out);
@@ -359,8 +359,8 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec
    - for a backward transform the INTERLEAVE2 of the real and the imaginary parts. */
 template <class L>
 template <class Cursor>
-void Fft<L>::split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out, const Vec* e, int backward,
-                                   int reorder, int lines)
+void Fft<L>::split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out, const Vec* e, bool backward,
+                                   bool reorder, bool lines)
 {
   if (backward) {
     for (int k = 0; k < Ncvec; ++k) {
@@ -373,8 +373,8 @@ void Fft<L>::split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out, const Ve
 
 /* split_cplx_last_sweep for the p blocks of M elements of one level */
 template <class L>
-void Fft<L>::split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e, int backward,
-                             int reorder, int lines)
+void Fft<L>::split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e, bool backward,
+                             bool reorder, bool lines)
 {
   assert(src != out);
   BlockCursor cursor{src, p, M};
@@ -385,7 +385,8 @@ void Fft<L>::split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* 
    as in the setup */
 template <class L>
 void Fft<L>::split_cplx_last_composed(int Ncvec, const int* ifac, int levels, const Vec* src,
-                                      Vec* out, const Vec* e, int backward, int reorder, int lines)
+                                      Vec* out, const Vec* e, bool backward, bool reorder,
+                                      bool lines)
 {
   assert(src != out);
   SplitPos pos;

@@ -12,7 +12,7 @@
    License: see pffft_priv_impl.hpp. */
 
 /*
-  Long transforms (issue #130).
+  Why long transforms are split, and how.
 
   The drivers that do not split run their passes breadth-first: each pass
   sweeps the whole array and ping-pongs between two of them. Once two arrays no
