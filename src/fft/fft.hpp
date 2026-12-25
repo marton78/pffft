@@ -57,6 +57,13 @@ struct SplitPos
   }
 }
 
+/* The library's aligned memory, freed with aligned_free. A null pointer if there is none. api.hpp
+   defines the two functions. */
+namespace {
+void* aligned_malloc(size_t bytes);
+void  aligned_free(void* memory);
+} /* namespace */
+
 /*
   The drivers of the transforms, as templates of the layout L
   (pffft_layout.hpp): its setups, and all functions that depend on the
@@ -118,12 +125,9 @@ struct Fft
     int           ip, l1, ido;
   };
 
-  /* A setup. The public type (SETUP_STRUCT) is never defined: the
-     functions of the API take and return pointers to it, and convert them
-     to the type of SimdFft (PF_SETUP_OF) or of EightFft. The head of a setup
-     says which of the two made it (eight_lanes()). The head
-     (pffft_setup_head.h) comes first, before the fields whose types depend on
-     the layout. */
+  /* A setup. The head (pffft_setup_head.h) comes first, before the fields whose
+     types depend on the layout: the functions of the API find in it which layout
+     made the setup (eight_lanes() in api.hpp). */
   struct Setup
   {
     pffft_setup_head head;
@@ -198,10 +202,10 @@ struct Fft
   }
 
   /* the setup */
-  static Thresholds         pass_thresholds(pffft_transform_t transform, const pffft_tuning_t* t);
+  static Thresholds         pass_thresholds(pffft_transform_t transform, const pffft_tuning_t& t);
   static NEVER_INLINE(void) setup_long_path(Setup* s, size_t level_sweeps_min);
   static NEVER_INLINE(void) destroy_setup(Setup* s);
-  static Setup*             new_setup(int N, pffft_transform_t transform, const pffft_tuning_t* t);
+  static Setup*             new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& t);
 
   /* the factors and the twiddles */
   static void cos_sin_2pi_ps(int m, int n, Scalar* c, Scalar* s);
@@ -380,14 +384,3 @@ using EightFft = Fft<EightLayout>;
 extern "C" void FUNC_TRANSFORM_INTERNAL(const SimdFft::Setup* setup, const Scalar* input,
                                         Scalar* output, SimdFft::Vec* scratch,
                                         pffft_direction_t direction, int ordered);
-
-#define PF_SETUP_OF(h)  ((SimdFft::Setup*) (h))
-#define PF_CSETUP_OF(h) ((const SimdFft::Setup*) (h))
-
-/* Whether s is a setup of EightFft: its head says so (pffft_setup_head.h). Only
-   a copy with eight lanes makes such setups. Elsewhere the answer is a
-   constant, and the compiler leaves out the calls of EightApi (api.hpp). */
-static ALWAYS_INLINE(bool) eight_lanes(const SETUP_STRUCT* s)
-{
-  return SimdBackend::has_eight && ((const pffft_setup_head*) s)->lanes != SimdFft::lanes;
-}

@@ -1,5 +1,5 @@
-/* The lengths that a transform can have, and the other functions of the API that take no
-   setup. Also the constants M_PI, M_SQRT2 and M_SQRT1_2 for compilers whose math.h lacks them.
+/* The lengths that a transform can have. Also the constants M_PI, M_SQRT2 and M_SQRT1_2 for
+   compilers whose math.h lacks them.
 
    Contract: The functions answer for the layout that takes every transform, never for eight
    lanes.
@@ -21,42 +21,42 @@
 #  define M_SQRT1_2 0.707106781186547524400844362104849039 /* 1/sqrt(2) */
 #endif
 
-/* The functions of the API that take no setup. They answer for the four lanes
-   (or the one lane) that take every transform, not for the eight. */
-extern "C" int FUNC_SIMD_SIZE(void) { return PF_OPS::lanes; }
+namespace {
 
-extern "C" int FUNC_MIN_FFT_SIZE(pffft_transform_t transform)
+/* The smallest length of a transform. All lengths are multiples of it: the steps before and after
+   the passes work on blocks of lanes * lanes complex elements, and a real transform of length N
+   has N/2 of these. */
+int min_fft_size(pffft_transform_t transform)
 {
-  /* unfortunately, the fft size must be a multiple of 16 for complex FFTs
-     and 32 for real FFTs -- a lot of stuff would need to be rewritten to
-     handle other cases (or maybe just switch to a scalar fft, I don't know..) */
-  int simdSz = FUNC_SIMD_SIZE();
-  if (transform == PFFFT_REAL) return (2 * simdSz * simdSz);
-  else if (transform == PFFFT_COMPLEX) return (simdSz * simdSz);
-  else return 1;
+  constexpr int lanes = PF_OPS::lanes;
+  if (transform == PFFFT_REAL) return 2 * lanes * lanes;
+  if (transform == PFFFT_COMPLEX) return lanes * lanes;
+  return 1;
 }
 
-extern "C" int FUNC_IS_VALID_SIZE(int N, pffft_transform_t cplx)
+/* Whether a transform can have the length N: the smallest length times a product of 2, 3 and 5. A
+   setup has an upper limit too (Fft::max_length). */
+bool is_valid_size(int N, pffft_transform_t transform)
 {
-  const int N_min = FUNC_MIN_FFT_SIZE(cplx);
-  int       R     = N;
-  while (R >= 5 * N_min && (R % 5) == 0) R /= 5;
-  while (R >= 3 * N_min && (R % 3) == 0) R /= 3;
-  while (R >= 2 * N_min && (R % 2) == 0) R /= 2;
-  return (R == N_min) ? 1 : 0;
+  const int N_min = min_fft_size(transform);
+  if (N <= 0 || N % N_min != 0) return false;
+  int rest = N / N_min;
+  while (rest % 5 == 0) rest /= 5;
+  while (rest % 3 == 0) rest /= 3;
+  while (rest % 2 == 0) rest /= 2;
+  return rest == 1;
 }
 
-extern "C" int FUNC_NEAREST_SIZE(int N, pffft_transform_t cplx, int higher)
+/* The valid length next to N, above N or below it. N itself if it is valid, and the smallest length
+   if N is below that. */
+int nearest_transform_size(int N, pffft_transform_t transform, bool higher)
 {
-  int       d;
-  const int N_min = FUNC_MIN_FFT_SIZE(cplx);
+  const int N_min = min_fft_size(transform);
   if (N < N_min) N = N_min;
-  d = (higher) ? N_min : -N_min;
-  if (d > 0) N = N_min * ((N + N_min - 1) / N_min); /* round up */
-  else N = N_min * (N / N_min);                     /* round down */
-
-  for (;; N += d)
-    if (FUNC_IS_VALID_SIZE(N, cplx)) return N;
+  const int step = higher ? N_min : -N_min;
+  N              = higher ? N_min * ((N + N_min - 1) / N_min) : N_min * (N / N_min);
+  while (!is_valid_size(N, transform)) N += step;
+  return N;
 }
 
-extern "C" const char* FUNC_SIMD_ARCH(void) { return VARCH; }
+} /* namespace */

@@ -197,7 +197,7 @@ typedef struct tuning_row {
    than the four-lane loops. */
 #define NO_WIDE_ROWS NEVER, NEVER, WIDE_ROWS_MAX
 /* Eight lanes on x86-64 (eight_lanes_max_complex; new_setup() in
-   fft/setup.hpp): complex transforms of multiples of 64 points with
+   fft/api.hpp): complex transforms of multiples of 64 points with
    eight floats (AVX2) or doubles (AVX-512) per vector, wherever they are not
    split. Against eight_lanes_max_complex = 0, at those lengths: single
    precision +24 to +48% on average per machine (Core i7-8700B to EPYC 9V74),
