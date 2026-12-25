@@ -76,8 +76,9 @@ template <class L> struct Real4
      input j is xj, the output j is yj. The versions with leg0 and block do the loads and the
      stores too. */
 
-  /* On the block, 0 and 2 are the first elements of the rows 0 and 2, 1 and 3 the last elements of
-     the rows 1 and 3. l1ido is a ptrdiff_t because split.hpp computes this distance in 64 bits. */
+  /* The four elements of the block: j = 0 and 2 are the first elements of the rows 0 and 2, j = 1
+     and 3 the last elements of the rows 1 and 3. l1ido is a ptrdiff_t because split.hpp has this
+     distance as a size_t. */
   static ALWAYS_INLINE(void) firstf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                     Reg& y3)
   {
@@ -97,8 +98,8 @@ template <class L> struct Real4
     block[2 * ido]     = y2;
     block[4 * ido - 1] = y3;
   }
-  /* On the block, 0 and 2 are the last elements of the rows 0 and 2, 1 and 3 the first elements of
-     the rows 1 and 3. */
+  /* The four elements of the block: j = 0 and 2 are the last elements of the rows 0 and 2, j = 1
+     and 3 the first elements of the rows 1 and 3. */
   static ALWAYS_INLINE(void) lastf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                    Reg& y3)
   {
@@ -207,12 +208,13 @@ template <class L> struct Real4
 
   /* radf4 for an even ido, block by block. The rows ch0 and ch2 of the block
      fill from the front, ch1 and ch3 (the mirrored pairs) from the back.
-     vpl 0: the stores of each butterfly as they come. vpl 4 (16-byte vectors,
-     ido % 4 == 0) or 2 (32-byte vectors): each row in whole 64-byte lines,
-     one line per row per two pairs (vpl 4) or per pair (vpl 2). A line starts
-     with c0 to c3, the vector carried over from the step before (the first
-     one from firstf), so that the last line ends with e0 to e3 from lastf.
-     The lines are aligned where ch is and ido is a multiple of vpl. */
+     vpl is the number of vectors per 64-byte line, or 0. vpl 0: the stores of
+     each butterfly as they come. vpl 4 (16-byte vectors, ido % 4 == 0) or 2
+     (32-byte vectors): each row in whole lines, one line per row per two pairs
+     (vpl 4) or per pair (vpl 2). In the order in which the row is filled, a
+     line starts with c0 to c3, the vector carried over from the step before
+     (the first one from firstf), so that the last line ends with e0 to e3 from
+     lastf. The lines are aligned where ch is and ido is a multiple of vpl. */
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int pf, const int vpl)

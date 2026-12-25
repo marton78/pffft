@@ -1,6 +1,6 @@
 /* The real passes of radix 2 and 3: Real2 and Real3. instances.hpp instantiates their kernels.
 
-   Contract: A pass reads l1*ip*ido vectors from cc and writes as many to ch, for the radix ip.
+   Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
    The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
    even.
 
@@ -171,8 +171,8 @@ namespace {
 
   The odd-radix passes, Real3 and Real5, take an even ido too, so that
   factorize_real can put a radix-8 or radix-6 pass last, after the 3s and 5s.
-  The i-loop handles the complex pairs (i-1, i) of each leg; with ido
-  even, that leaves the last element, ido-1: the leg's Nyquist term, a
+  The i-loop handles the complex pairs (i-1, i) of each row; with ido
+  even, that leaves the last element, ido-1: the row's Nyquist term, a
   real x_j at frequency ido/2. Its twiddle is exp(-i*pi*j/p), the table's
   exp(-2*i*pi*j*f/(p*ido)) at f = ido/2, so it needs no table entry. For
   a radix p pass, the p of them make the output frequencies (2m+1)*ido/2:

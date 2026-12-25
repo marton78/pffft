@@ -2,7 +2,7 @@
    Cplx5, with their four-lane kernels. The comment of Cplx3 explains the structure of all pass
    templates.
 
-   Contract: A pass reads l1*ip*ido vectors from cc and writes as many to ch, for the radix ip.
+   Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
    The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
    number of complex ones. passb4_il is a last pass that writes its output interleaved;
    instances.hpp instantiates it.
@@ -65,17 +65,15 @@ template Cplx2<SimdLayout>::Kernel Cplx2<SimdLayout>::passf2;
 } /* namespace */
 
 /*
-  passf3 and passb3 has been merged here (Cplx3), fsign = -1 for passf3, +1 for passb3
-
   The radix-3/5 twiddle constants are written as full-precision double literals
   without an 'f' suffix, for the copies whose Scalar is double. In single
   precision the values round to the same floats as literals with the suffix.
 
-  ido == 2 (one complex vector per leg) is the last pass of a complex
-  transform whose Ncvec has no factor 4, which is only possible with
-  one lane (factorize_complex). The loop then runs once per k, with the
-  twiddles 1 and 0 that pass_twiddles_complex writes for the first element
-  of each leg.
+  ido == 2 is one complex element per row: the driver of the passes counts it
+  as ido = 1. It is the last pass of a complex transform whose Ncvec has no
+  factor 4, which is only possible with one lane (factorize_complex). The loop
+  then runs once per k, with the twiddles 1 and 0 that pass_twiddles_complex
+  writes for the first element of each leg.
 */
 namespace {
 /*
@@ -85,12 +83,7 @@ namespace {
   of line, is the kernel that a pass calls, which takes fsign and inlines
   body with its sign and the flags F as constants, so that fsign*wa[i+1]
   of the twiddles is a negation or nothing, as in passf4;
-  call() picks passf3<F> for the flags pf of the pass. body takes the
-  sign and the flags as arguments, not as template parameters: the
-  compilers then optimise one body before they inline it, as they did the
-  loop function before it, and make the same code of it (as template
-  parameters they are constants before then, and Clang makes other code
-  of the kernels that branch on the flags). The
+  call() picks passf3<F> for the flags pf of the pass. The
   out-of-line kernels of a family are named after it, so that the tools
   that pair functions by name (benchmarks/symbols.py) tell the families
   apart.
@@ -176,9 +169,8 @@ template <class L> struct Cplx3
     }
   }
 };
-/* the kernels, instantiated where the functions they replace stood: as
-   instances made after everything else, gcc folds and clones them
-   otherwise than it did those functions. The list has every kernel that a
+/* The kernels are instantiated here, not in instances.hpp: the place decides
+   how GCC folds and clones them (see pffft_priv_impl.hpp). The list has every kernel that a
    call() can pick; one that it does not pick in this copy leaves no code */
 template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<0>;
 template Cplx3<SimdLayout>::Kernel Cplx3<SimdLayout>::passf3<PF_ALL>;
@@ -292,9 +284,6 @@ template <class L> struct Cplx4
                                    const Scalar fsign, const int pf, const int e)
   {
     const int l1ido = l1 * ido;
-    /* with e == 2: the outputs of the step's two elements (here, not in
-       the loops, where GCC picks another loop test) */
-    Reg o[8], q[8];
     if (ido == 2) {
       for (int k = 0; k < l1ido; k += e * ido, ch += e * ido, cc += 4 * e * ido) {
         PF_PREFETCH(pf, ch, 1);
@@ -305,6 +294,7 @@ template <class L> struct Cplx4
           bfly2(cc, fsign, ch, l1ido);
           continue;
         }
+        Reg o[8], q[8]; /* the outputs of the two elements */
         bfly2(cc, fsign, o, 2);
         bfly2(cc + 4 * ido, fsign, q, 2);
         for (int j = 0; j < 4; ++j) {
@@ -326,6 +316,7 @@ template <class L> struct Cplx4
           bfly(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, ch + i, l1ido);
           continue;
         }
+        Reg o[8], q[8];
         bfly(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, fsign, o, 2);
         bfly(cc + i + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, fsign, q, 2);
         for (int j = 0; j < 4; ++j) {
@@ -341,9 +332,9 @@ template <class L> struct Cplx4
   /* Cplx4::body for ido > 2 and an even l1: the same row of the blocks k and
      k+1 in each register (see L::wide). Input j of element i/2 of block k is
      cc[i + j*ido], of block k+1 cc[i + (j+4)*ido]; output j goes to
-     ch[i + j*l1ido], of block k+1 to ch[i + j*l1ido + ido]. The loop steps only three input and
-     four output pointers and addresses all sixteen streams from them, so that no address has to be
-     reloaded from the stack. */
+     ch[i + j*l1ido], of block k+1 to ch[i + j*l1ido + ido]. The loop steps
+     only three input and four output pointers and addresses all sixteen
+     streams from them, so that no address has to be reloaded from the stack. */
   static ALWAYS_INLINE(void) rows2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                    const Scalar fsign, const int pf)
@@ -506,8 +497,8 @@ template <class L> struct Cplx4
         return;
       }
     }
-    Reg o[8], q[8];
     for (int k = 0; k < l1ido; k += 2 * e, ch += 2 * e, cc += 8 * e) {
+      Reg o[8], q[8];
       PF_PREFETCH(pf, ch, 1);
       PF_PREFETCH(pf, ch + 1 * l1ido, 1);
       PF_PREFETCH(pf, ch + 2 * l1ido, 1);

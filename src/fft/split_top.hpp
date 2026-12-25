@@ -210,9 +210,7 @@ template <class L> struct SplitTop
   }
 
   /* the pass for radix P and mode Mode with the flags pf: only P == 4 has a
-     PF_LINES version. One function per radix and mode: with all of them in
-     one, MSVC's x64 code generator took 388 s on it with SSE2's two-vector
-     f64 type, and hours once radix 4 had its PF_LINES versions */
+     PF_LINES version */
   template <int P, int Mode>
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
                                       Vec* tmp, size_t chunk, [[maybe_unused]] int pf)

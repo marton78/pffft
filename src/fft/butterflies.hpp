@@ -4,10 +4,9 @@
    Contract: These rules hold for the macros here and in the files after this one. A macro uses
    variables of its caller by name, such as fsign, and its comment names them. A macro can
    evaluate an operand more than once and does not put operands in parentheses, so the operands
-   must be variables or array elements. A macro of several statements needs braces around it, and
-   one that declares variables can stand only once in a block. A butterfly that two loops share is
-   an always-inline function (Cplx3::bfly) where the compilers make code of it that is as good as
-   that of a macro.
+   must be variables or array elements. A macro of several statements needs braces around it. A
+   butterfly that two loops share is an always-inline function (Cplx3::bfly) where the compilers
+   make code of it that is as good as that of a macro.
 
    Needs: nothing from the files before it. The last file that uses VADD_FSIGN and VSUB_FSIGN
    undefines them. The other macros stay defined.
@@ -24,14 +23,16 @@
   elements ic-1 and ic, with ic = ido - i. In the code, leg0 points to row k of leg 0 and block to
   block k, so row k of leg j is at leg0 + j*l1ido and row j of the block at block + j*ido. cc0, cc1,
   .. and ch0, ch1, .. point to such rows of the input and the output, x0, x1, .. and y0, y1, .. to
-  their pairs. The blocks in split_top.hpp and split.hpp are other ones, which those files define.
+  their pairs. l1ido is l1*ido. The variable k mostly counts in steps of ido, so that row k of leg 0
+  is at cc + k. Where a butterfly gets values and not pointers, x0, x1, .. are its inputs and y0,
+  y1, .. its outputs. The blocks in split_top.hpp and split.hpp are other ones, which those files
+  define.
 */
 
 /*
   a + fsign*b and a - fsign*b, for fsign == -1 or +1, as one VSUB or VADD.
-  In the always-inline helpers below fsign is a constant, so the choice is
-  made at compile time, with any compiler (MSVC, for one, does not fold a
-  multiply by a constant -1 into an addition).
+  In the always-inline functions that use them fsign is a constant, so the
+  choice is made at compile time.
 */
 #define VADD_FSIGN(a, b) (fsign < 0 ? VSUB(a, b) : VADD(a, b))
 #define VSUB_FSIGN(a, b) (fsign < 0 ? VADD(a, b) : VSUB(a, b))
@@ -51,15 +52,16 @@
   the bits differ where that pass runs. Two ways to pair the vectors:
 
   - Two rows per register, in a pass with twiddles: the same element of a row
-    of block k and of block k+1, which share the twiddles. They lie ido or 4*ido vectors apart, so
-  each register is loaded as two halves (YLOAD2; on x86 a load and a vinsertf128 from memory) and
-  stored as two (YSTORE2; a store and a vextractf128 to memory): no shuffles between registers. A
-  pass with l1 == 1 has no second block.
+    of block k and of block k+1, which share the twiddles. They lie ido or
+    4*ido vectors apart, so each register is loaded as two halves (YLOAD2; on
+    x86 a load and a vinsertf128 from memory) and stored as two (YSTORE2; a
+    store and a vextractf128 to memory): no shuffles between registers. A pass
+    with l1 == 1 has no second block.
   - [re | im], the two vectors of one complex element as they lie in
     memory, in the passes without twiddles (the last complex pass, ido == 1):
     256-bit loads and stores, and in radix 4 one shuffle per butterfly for
-    the leg that is multiplied by i (radix 8 and 6 swap halves and blend a
-    few more times).
+    the difference that is multiplied by i (radix 8 and 6 swap halves and
+    blend a few more times).
 
   llvm-mca (on Compiler Explorer) estimated 11 to 43% fewer cycles per
   butterfly than the four-lane loops for prototypes of the radix-4 kernels
@@ -101,7 +103,7 @@
    one base register per stream and a shared index, more than x86-64 has:
    it then reloads bases from the stack and rotates them through 20 moves per
    step. An empty asm that takes the stepped pointers as inputs and outputs
-   keeps them (gcc and MSVC keep them anyway). */
+   keeps them. gcc keeps them anyway. */
 #if defined(__clang__)
 #  define Y_KEEP(p) __asm__("" : "+r"(p))
 #else
@@ -115,12 +117,13 @@
    kernel where the passes pair rows (PF_ROWS without PF_LINES) and the pass
    has two blocks to pair. */
 /* The real row kernels (radf4, radb4) are left out with gcc: its code for
-   them lost on Intel and AMD alike, where clang's and MSVC's won up to 13%.
+   them lost on Intel and AMD alike, where clang's won up to 13%.
    At real N = 256, gcc's radf4 kernel alone was 2.5% slower at every
    function order on a Xeon 6975P-C, and both kernels 4% there and 12% on
-   an EPYC 7763. gcc's complex row kernels win, and stay. Without them
-   (PFFFT_WIDE_REAL_ROWS 0) radf4 and radb4 have no row variants, and
-   wide_rows_min_real and wide_rows_max_real do nothing. */
+   an EPYC 7763. gcc's complex row kernels win, and stay.
+   PFFFT_WIDE_REAL_ROWS 0 leaves out only the real row kernels: radf4 and
+   radb4 then have no row variants, and wide_rows_min_real and
+   wide_rows_max_real do nothing. */
 #ifndef PFFFT_WIDE_REAL_ROWS
 #  if defined(__GNUC__) && !defined(__clang__)
 #    define PFFFT_WIDE_REAL_ROWS 0
@@ -135,7 +138,7 @@
    kernels of Cplx4, Cplx6 and Cplx8 whose flags have PF_RI4, PF_RI6 or
    PF_RI8, and the [re | im] branch of their passb4_il, passb6_il and
    passb8_il. */
-/* [re | im] kernels: the leg (x1 - x3) times i of a radix-4 butterfly as
+/* [re | im] kernels: the difference (x1 - x3) times i of a radix-4 butterfly as
    Cplx4::bfly2 computes it, [x3i - x1i | x1r - x3r], from both
    differences (negating one would give -0 where the other gives +0) */
 #define YMULI4(x1, x3) YHILO(YSUB(x3, x1), YSUB(x1, x3))
