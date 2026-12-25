@@ -136,17 +136,16 @@ struct AvxF64x4
   /* The 128-bit halves of a vector as pairs of doubles, for the reorder
      kernels (fft/finalize_reorder.hpp): with them interleave2 into memory and
      uninterleave2 from memory need no shuffle across the halves, the work of
-     port 5 on Intel. The loads always go by pairs. store_by_pairs says whether
-     the stores do too. Clang with AVX-512 stores whole vectors instead:
+     port 5 on Intel. Clang with AVX-512 loads pairs, but stores whole vectors:
      - It keeps the pairs of the stores apart (two 128-bit stores, the upper
        half extracted by a shuffle). With AVX2 it joins them into whole vectors
        again.
      - Its two-source permutes (vpermt2pd) make whole vectors with fewer
        shuffles than the pairs take. */
 #if defined(__clang__) && defined(__AVX512F__)
-  static constexpr bool store_by_pairs = false;
+  static constexpr PairAccess pair_access = PairAccess::loads;
 #else
-  static constexpr bool store_by_pairs = true;
+  static constexpr PairAccess pair_access = PairAccess::loads_and_stores;
 #endif
   /* lo = [a0 b0 a2 b2], hi = [a1 b1 a3 b3] */
   static ALWAYS_INLINE(void) pairs(Vec a, Vec b, Vec& lo, Vec& hi)

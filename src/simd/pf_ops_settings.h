@@ -14,4 +14,13 @@
 #define PF_SHUFFLES_OUT_LAST 2
 #define PF_SHUFFLES_DIRECT   3
 
+/* How the kernels that also reorder (fft/finalize_reorder.hpp) access their
+   streams: by whole vectors, or by pairs of scalars, each pair at its own place.
+   A backend that has the functions for pairs says in its member pair_access where
+   the kernels use them (pf_avx_double.h). The other backends have no such
+   member, which means none. */
+namespace {
+enum class PairAccess { none, loads, loads_and_stores };
+} /* namespace */
+
 #endif

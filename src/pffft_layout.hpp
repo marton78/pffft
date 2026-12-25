@@ -67,20 +67,11 @@ template <class OpsT>
 struct HasPrefetch<OpsT, std::void_t<decltype(&OpsT::prefetch)>> : std::true_type
 {};
 
-/* Whether the reorder kernels load and store pairs of scalars. PairsOf looks for
-   the member store_by_pairs in the backend's struct (simd/pf_avx_double.h). A
-   struct with this member also has the functions for pairs. The kernels then
-   always load pairs, and the member's value says whether they store pairs too. */
-template <class OpsT, class = void> struct PairsOf
-{
-  static constexpr bool load  = false;
-  static constexpr bool store = false;
-};
-template <class OpsT> struct PairsOf<OpsT, std::void_t<decltype(OpsT::store_by_pairs)>>
-{
-  static constexpr bool load  = true;
-  static constexpr bool store = OpsT::store_by_pairs;
-};
+/* the member pair_access of a backend's struct (simd/pf_ops_settings.h) */
+template <class OpsT, class = void> constexpr PairAccess pair_access_of = PairAccess::none;
+template <class OpsT>
+constexpr PairAccess pair_access_of<OpsT, std::void_t<decltype(OpsT::pair_access)>> =
+    OpsT::pair_access;
 
 template <class BackendT, int Lanes>
 struct Layout
@@ -103,8 +94,8 @@ struct Layout
   /* they have kernels with two vectors per register (PF_ROWS and PF_RI*) */
   static constexpr bool wide = Wide::built;
   /* the reorder kernels load, and store, pairs of scalars */
-  static constexpr bool load_by_pairs  = PairsOf<Ops>::load;
-  static constexpr bool store_by_pairs = PairsOf<Ops>::store;
+  static constexpr bool load_by_pairs  = pair_access_of<Ops> != PairAccess::none;
+  static constexpr bool store_by_pairs = pair_access_of<Ops> == PairAccess::loads_and_stores;
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
   static_assert(Ops::buffer_align % alignof(Vec) == 0 && Ops::buffer_align % alignof(Union) == 0,
