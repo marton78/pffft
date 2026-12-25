@@ -124,7 +124,8 @@ void Fft<L>::cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e, 
       for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2 * (k + s));
       for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
     } else {
-      for (int j = 0; j < 8; ++j) out[8 * k + j] = x[0][j];
+      Vec* block = out + 8 * k;
+      for (int j = 0; j < 8; ++j) block[j] = x[0][j];
     }
   }
 }
