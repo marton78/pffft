@@ -96,7 +96,7 @@ struct Layout
   /* the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
      vectors of 16 bytes or 2 of 32 */
   static constexpr bool whole_lines = (Lanes == 4);
-  /* they have kernels that prefetch their output (PF_ALL; PF_PREFETCH says
+  /* they have kernels that prefetch their output (PF_ALL; pass_policy.hpp says
      where they do not) */
   static constexpr bool prefetch = prefetch_code && !zen_target && HasPrefetch<Ops>::value;
   /* they have kernels with two vectors per register (PF_ROWS and PF_RI*) */

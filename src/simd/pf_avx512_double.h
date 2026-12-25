@@ -85,7 +85,7 @@ struct Avx512F64x8
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm512_loadu_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm512_loadu_pd(p); }
   static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
-  /* no prefetch(): it made the transforms slower (PF_PREFETCH in fft/pass_policy.hpp) */
+  /* no prefetch(): it made the transforms slower (fft/pass_policy.hpp says how much) */
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {

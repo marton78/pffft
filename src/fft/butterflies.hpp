@@ -103,17 +103,21 @@
     ai         = YFNMADD(ar, Wi, YMUL(ai, Wr)); \
     ar         = YFMADD(ar, Wr, t_);            \
   } while (0)
-/* The row kernels step a few pointers and address the rest of their streams
-   from them with a stride. Clang's loop strength reduction rewrites that into
-   one base register per stream and a shared index, more than x86-64 has:
-   it then reloads bases from the stack and rotates them through 20 moves per
-   step. An empty asm that takes the stepped pointers as inputs and outputs
-   keeps them. gcc keeps them anyway. */
+/* The row kernels step a few pointers and address the rest of their streams from them with a
+   stride. Clang rewrites that (loop strength reduction): each stream gets a base register, and all
+   share an index. x86-64 does not have enough registers for this. Clang then reloads bases from the
+   stack and rotates them through 20 moves per step. keep_pointers() prevents the rewriting. Its
+   empty asm statements have the stepped pointers as inputs and outputs, so the compiler has to keep
+   them. GCC keeps them anyway. */
+namespace {
+template <class P> ALWAYS_INLINE(void) keep_pointer([[maybe_unused]] P*& p)
+{
 #if defined(__clang__)
-#  define Y_KEEP(p) __asm__("" : "+r"(p))
-#else
-#  define Y_KEEP(p) ((void) 0)
+  __asm__("" : "+r"(p));
 #endif
+}
+template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointer(p), ...); }
+} /* namespace */
 /* The row kernels run in the transforms whose arrays the setup's
    wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
    the defaults and why): passf4<F> of Cplx4 and radf4<F> and radb4<F> of

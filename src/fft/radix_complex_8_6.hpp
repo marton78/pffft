@@ -3,7 +3,7 @@
    Contract: As for Cplx3 (radix_complex_2_to_5.hpp), but these are always last passes and have
    no twiddles. passb8_il and passb6_il write their output interleaved.
 
-   Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
+   Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
    operations on two vectors per register and VADD_FSIGN (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -82,20 +82,6 @@ template <class L> struct Cplx8
      powers of 4, where eight lanes take a radix-8 pass and four lanes none. */
   static constexpr bool fused = L::lanes == 8;
 
-  /* the prefetches of the 8 output streams. Written out: of a loop, Clang makes
-     code that reloads some of the addresses from the stack. */
-  template <int F> static ALWAYS_INLINE(void) prefetch8(const Vec* ch, int l1ido)
-  {
-    PF_PREFETCH(F, ch, 1);
-    PF_PREFETCH(F, ch + 1 * l1ido, 1);
-    PF_PREFETCH(F, ch + 2 * l1ido, 1);
-    PF_PREFETCH(F, ch + 3 * l1ido, 1);
-    PF_PREFETCH(F, ch + 4 * l1ido, 1);
-    PF_PREFETCH(F, ch + 5 * l1ido, 1);
-    PF_PREFETCH(F, ch + 6 * l1ido, 1);
-    PF_PREFETCH(F, ch + 7 * l1ido, 1);
-  }
-
   template <int F, int Sign, bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
@@ -103,21 +89,14 @@ template <class L> struct Cplx8
     if constexpr ((F & PF_RI8) != 0) {
       if (prefetch_code && (size_t) l1ido * sizeof(Vec) % Ops::Wide::l1_way_bytes == 0) {
         for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
-          prefetch8<F>(ch, l1ido);
-          YPREFETCHW(ch + 4);
-          YPREFETCHW(ch + 1 * l1ido + 4);
-          YPREFETCHW(ch + 2 * l1ido + 4);
-          YPREFETCHW(ch + 3 * l1ido + 4);
-          YPREFETCHW(ch + 4 * l1ido + 4);
-          YPREFETCHW(ch + 5 * l1ido + 4);
-          YPREFETCHW(ch + 6 * l1ido + 4);
-          YPREFETCHW(ch + 7 * l1ido + 4);
+          if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
+          prefetch_rows_to_write<L, 8>(ch + 4, l1ido);
           bfly_ri<Sign, Interleaved>(cc, ch, l1ido);
         }
         return;
       }
       for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
-        prefetch8<F>(ch, l1ido);
+        if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
         bfly_ri<Sign, Interleaved>(cc, ch, l1ido);
       }
       return;
@@ -125,7 +104,7 @@ template <class L> struct Cplx8
     static const Scalar           K8  = (Scalar) M_SQRT1_2; /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */
     [[maybe_unused]] const Scalar nK8 = -K8;
     for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
-      prefetch8<F>(ch, l1ido);
+      if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
       /* Load 8 inputs: cc[2*j] = real part of row j, cc[2*j + 1] = imaginary part */
       const Reg x0r = cc[0], x0i = cc[1];
       const Reg x1r = cc[2], x1i = cc[3];
@@ -334,12 +313,7 @@ template <class L> struct Cplx6
     }
     const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
-      PF_PREFETCH(F, ch, 1);
-      PF_PREFETCH(F, ch + 1 * l1ido, 1);
-      PF_PREFETCH(F, ch + 2 * l1ido, 1);
-      PF_PREFETCH(F, ch + 3 * l1ido, 1);
-      PF_PREFETCH(F, ch + 4 * l1ido, 1);
-      PF_PREFETCH(F, ch + 5 * l1ido, 1);
+      if (F & PF_ALL) prefetch_rows<L, 6>(ch, l1ido);
       /* Load 6 inputs: cc[2*j] = real part of row j, cc[2*j + 1] = imaginary part */
       const Reg x0r = cc[0], x0i = cc[1];
       const Reg x1r = cc[2], x1i = cc[3];
@@ -412,12 +386,7 @@ private:
   {
     const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
-      PF_PREFETCH(F, ch, 1);
-      PF_PREFETCH(F, ch + 1 * l1ido, 1);
-      PF_PREFETCH(F, ch + 2 * l1ido, 1);
-      PF_PREFETCH(F, ch + 3 * l1ido, 1);
-      PF_PREFETCH(F, ch + 4 * l1ido, 1);
-      PF_PREFETCH(F, ch + 5 * l1ido, 1);
+      if (F & PF_ALL) prefetch_rows<L, 6>(ch, l1ido);
       const WideVec x0 = YLOAD(cc), x1 = YLOAD(cc + 2), x2 = YLOAD(cc + 4);
       const WideVec x3 = YLOAD(cc + 6), x4 = YLOAD(cc + 8), x5 = YLOAD(cc + 10);
       const WideVec s0 = YADD(x0, x3), s1 = YADD(x2, x5), s2 = YADD(x4, x1);

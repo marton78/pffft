@@ -4,7 +4,7 @@
    Contract: The result has the same bits as that of the sweep and the pass one after the
    other.
 
-   Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
+   Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
    butterflies of Cplx3, Cplx4 and Cplx5 (radix_complex_2_to_5.hpp), PreprocessBlock
    (preprocess_block.hpp).
 
@@ -94,9 +94,7 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) bfly3(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const int pf)
   {
-    PF_PREFETCH(pf, ch + i, 1);
-    PF_PREFETCH(pf, ch + i + ido, 1);
-    PF_PREFETCH(pf, ch + i + 2 * ido, 1);
+    if (pf & PF_ALL) prefetch_rows<L, 3>(ch + i, ido);
     Cplx3<L>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
   }
 
@@ -108,10 +106,7 @@ template <class L> struct SplitTop
                                    const int pf, const int e)
   {
     Reg o[8], q[8];
-    PF_PREFETCH(pf, ch + i, 1);
-    PF_PREFETCH(pf, ch + i + 1 * ido, 1);
-    PF_PREFETCH(pf, ch + i + 2 * ido, 1);
-    PF_PREFETCH(pf, ch + i + 3 * ido, 1);
+    if (pf & PF_ALL) prefetch_rows<L, 4>(ch + i, ido);
     if (e == 1) {
       Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, ch + i, ido);
       return;
@@ -230,5 +225,3 @@ template <class L> struct SplitTop
   }
 };
 } /* namespace */
-
-#undef PF_PREFETCH

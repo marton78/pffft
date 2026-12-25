@@ -2,7 +2,7 @@
 
    Contract: As for Real2 (radix_real_2_3.hpp).
 
-   Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
+   Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
    operations on two vectors per register (butterflies.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -238,10 +238,10 @@ template <class L> struct Real4
            from the pairs i and i+2 */
         for (int i = 2; i < ido - 2; i += 4) {
           const int ic = ido - i;
-          PF_PREFETCH(pf, ch0 + i - 2, 1);
-          PF_PREFETCH(pf, ch2 + i - 2, 1);
-          PF_PREFETCH(pf, ch1 + ic - 2, -1);
-          PF_PREFETCH(pf, ch3 + ic - 2, -1);
+          if (pf & PF_ALL) {
+            prefetch<L, +1>(ch0 + i - 2, ch2 + i - 2);
+            prefetch<L, -1>(ch1 + ic - 2, ch3 + ic - 2);
+          }
           bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 4, o + 2, o + 6);
           bflyf(leg0 + i + 1, l1ido, wa1 + i, wa2 + i, wa3 + i, q, q + 4, q + 2, q + 6);
           ch0[i - 2]  = c0;
@@ -272,10 +272,10 @@ template <class L> struct Real4
         /* the lines ch0[i-2 .. i-1], ch2[i-2 .. i-1], ch1[ic .. ic+1], ch3[ic .. ic+1] */
         for (int i = 2; i < ido; i += 2) {
           const int ic = ido - i;
-          PF_PREFETCH(pf, ch0 + i - 2, 1);
-          PF_PREFETCH(pf, ch2 + i - 2, 1);
-          PF_PREFETCH(pf, ch1 + ic, -1);
-          PF_PREFETCH(pf, ch3 + ic, -1);
+          if (pf & PF_ALL) {
+            prefetch<L, +1>(ch0 + i - 2, ch2 + i - 2);
+            prefetch<L, -1>(ch1 + ic, ch3 + ic);
+          }
           bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 4, o + 2, o + 6);
           ch0[i - 2]  = c0;
           ch0[i - 1]  = o[0];
@@ -297,10 +297,10 @@ template <class L> struct Real4
         ch3[ido - 1] = c3;
         for (int i = 2; i < ido; i += 2) {
           const int ic = ido - i;
-          PF_PREFETCH(pf, ch0 + i - 1, 1);
-          PF_PREFETCH(pf, ch2 + i - 1, 1);
-          PF_PREFETCH(pf, ch1 + ic - 1, -1);
-          PF_PREFETCH(pf, ch3 + ic - 1, -1);
+          if (pf & PF_ALL) {
+            prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
+            prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
+          }
           bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 4, o + 2, o + 6);
           ch0[i - 1]  = o[0];
           ch3[ic - 1] = o[6];
@@ -369,14 +369,10 @@ template <class L> struct Real4
       firstf(leg0, l1ido, block, ido);
       firstf(leg0 + ido, l1ido, block + 4 * ido, ido);
       for (int i = 2; i < ido; i += 2, x0 += 2, x2 += 2, y0 += 2, y2 += 2, y1 -= 2, y3 -= 2) {
-        PF_PREFETCH(pf, y0, 1);
-        PF_PREFETCH(pf, y0 + 4 * ido, 1);
-        PF_PREFETCH(pf, y2, 1);
-        PF_PREFETCH(pf, y2 + 4 * ido, 1);
-        PF_PREFETCH(pf, y1, -1);
-        PF_PREFETCH(pf, y1 + 4 * ido, -1);
-        PF_PREFETCH(pf, y3, -1);
-        PF_PREFETCH(pf, y3 + 4 * ido, -1);
+        if (pf & PF_ALL) {
+          prefetch<L, +1>(y0, y0 + 4 * ido, y2, y2 + 4 * ido);
+          prefetch<L, -1>(y1, y1 + 4 * ido, y3, y3 + 4 * ido);
+        }
         /* bflyf */
         WideVec cr1 = YLOAD2(x0 + l1ido, x0 + l1ido + ido);
         WideVec ci1 = YLOAD2(x0 + l1ido + 1, x0 + l1ido + ido + 1);
@@ -410,12 +406,7 @@ template <class L> struct Real4
         YSTORE2(y3 + 1, y3 + 4 * ido + 1, YSUB(ti1, ti2));
         YSTORE2(y2 + 1, y2 + 4 * ido + 1, YADD(tr4, ti3));
         YSTORE2(y1 + 1, y1 + 4 * ido + 1, YSUB(tr4, ti3));
-        Y_KEEP(x0);
-        Y_KEEP(x2);
-        Y_KEEP(y0);
-        Y_KEEP(y2);
-        Y_KEEP(y1);
-        Y_KEEP(y3);
+        keep_pointers(x0, x2, y0, y2, y1, y3);
       }
       lastf(leg0, l1ido, block, ido);
       lastf(leg0 + ido, l1ido, block + 4 * ido, ido);
@@ -467,10 +458,10 @@ template <class L> struct Real4
         Vec* ch3 = ch + 4 * k + 3 * ido;
         for (int i = 2; i < ido; i += 2) {
           const int ic = ido - i;
-          PF_PREFETCH(pf, ch0 + i - 1, 1);
-          PF_PREFETCH(pf, ch2 + i - 1, 1);
-          PF_PREFETCH(pf, ch1 + ic - 1, -1);
-          PF_PREFETCH(pf, ch3 + ic - 1, -1);
+          if (pf & PF_ALL) {
+            prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
+            prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
+          }
           bflyf(cc + k + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, ch0 + i - 1,
                 ch1 + ic - 1, ch2 + i - 1, ch3 + ic - 1);
         }
@@ -539,10 +530,7 @@ template <class L> struct Real4
       firstb(block[0], block[2 * ido - 1], block[2 * ido], block[4 * ido - 1], c0, c1, c2, c3);
       if (vpl == 4) {
         for (int i = 2; i < ido - 2; i += 4) {
-          PF_PREFETCH(pf, ch0 + i - 2, 1);
-          PF_PREFETCH(pf, ch1 + i - 2, 1);
-          PF_PREFETCH(pf, ch2 + i - 2, 1);
-          PF_PREFETCH(pf, ch3 + i - 2, 1);
+          if (pf & PF_ALL) prefetch<L, +1>(ch0 + i - 2, ch1 + i - 2, ch2 + i - 2, ch3 + i - 2);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
           bflyb(block, ido, i + 2, wa1, wa2, wa3, q, 2);
           ch0[i - 2] = c0;
@@ -569,10 +557,7 @@ template <class L> struct Real4
         bflyb(block, ido, ido - 2, wa1, wa2, wa3, o, 2);
       } else if (vpl == 2) {
         for (int i = 2; i < ido; i += 2) {
-          PF_PREFETCH(pf, ch0 + i - 2, 1);
-          PF_PREFETCH(pf, ch1 + i - 2, 1);
-          PF_PREFETCH(pf, ch2 + i - 2, 1);
-          PF_PREFETCH(pf, ch3 + i - 2, 1);
+          if (pf & PF_ALL) prefetch<L, +1>(ch0 + i - 2, ch1 + i - 2, ch2 + i - 2, ch3 + i - 2);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
           ch0[i - 2] = c0;
           ch0[i - 1] = o[0];
@@ -593,10 +578,7 @@ template <class L> struct Real4
         ch2[0] = c2;
         ch3[0] = c3;
         for (int i = 2; i < ido; i += 2) {
-          PF_PREFETCH(pf, ch0 + i - 1, 1);
-          PF_PREFETCH(pf, ch1 + i - 1, 1);
-          PF_PREFETCH(pf, ch2 + i - 1, 1);
-          PF_PREFETCH(pf, ch3 + i - 1, 1);
+          if (pf & PF_ALL) prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1, ch3 + i - 1);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
           ch0[i - 1] = o[0];
           ch0[i]     = o[1];
@@ -668,14 +650,7 @@ template <class L> struct Real4
       for (int i  = 2; i < ido;
            i += 2, x0 += 2, x2 += 2, x3 -= 2, x1 -= 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
-        PF_PREFETCH(pf, y0, 1);
-        PF_PREFETCH(pf, y0 + ido, 1);
-        PF_PREFETCH(pf, y1, 1);
-        PF_PREFETCH(pf, y1 + ido, 1);
-        PF_PREFETCH(pf, y2, 1);
-        PF_PREFETCH(pf, y2 + ido, 1);
-        PF_PREFETCH(pf, y3, 1);
-        PF_PREFETCH(pf, y3 + ido, 1);
+        if (pf & PF_ALL) prefetch<L, +1>(y0, y0 + ido, y1, y1 + ido, y2, y2 + ido, y3, y3 + ido);
         const WideVec x0r = YLOAD2(x0, x0 + 4 * ido), x0i = YLOAD2(x0 + 1, x0 + 4 * ido + 1);
         const WideVec x2r = YLOAD2(x2, x2 + 4 * ido), x2i = YLOAD2(x2 + 1, x2 + 4 * ido + 1);
         const WideVec x3r = YLOAD2(x3, x3 + 4 * ido), x3i = YLOAD2(x3 + 1, x3 + 4 * ido + 1);
@@ -711,14 +686,7 @@ template <class L> struct Real4
         YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
         YSTORE2(y3, y3 + ido, cr3);
         YSTORE2(y3 + 1, y3 + ido + 1, ci3);
-        Y_KEEP(x0);
-        Y_KEEP(x2);
-        Y_KEEP(x3);
-        Y_KEEP(x1);
-        Y_KEEP(y0);
-        Y_KEEP(y1);
-        Y_KEEP(y2);
-        Y_KEEP(y3);
+        keep_pointers(x0, x2, x3, x1, y0, y1, y2, y3);
       }
       lastb(block, ido, leg0, l1ido);
       lastb(block + 4 * ido, ido, leg0 + ido, l1ido);
@@ -764,10 +732,7 @@ template <class L> struct Real4
       for (int k = 0; k < l1ido; k += ido) {
         Vec* RESTRICT y0 = ch + k + 1; /* the pair of leg 0 */
         for (int i = 2; i < ido; i += 2, y0 += 2) {
-          PF_PREFETCH(pf, y0, 1);
-          PF_PREFETCH(pf, y0 + l1ido, 1);
-          PF_PREFETCH(pf, y0 + 2 * l1ido, 1);
-          PF_PREFETCH(pf, y0 + 3 * l1ido, 1);
+          if (pf & PF_ALL) prefetch_rows<L, 4>(y0, l1ido);
           bflyb(cc + 4 * k, ido, i, wa1, wa2, wa3, y0, l1ido);
         }
       }

@@ -6,7 +6,7 @@
    The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
    number of complex ones. passb4_il is a last pass that writes its output interleaved.
 
-   Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
+   Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
    operations on two vectors per register (butterflies.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -129,9 +129,7 @@ template <class L> struct Cplx3
     assert(ido >= 2);
     for (int k = 0; k < l1ido; k += ido, cc += 3 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
-        PF_PREFETCH(F, ch + i, 1);
-        PF_PREFETCH(F, ch + i + l1ido, 1);
-        PF_PREFETCH(F, ch + i + 2 * l1ido, 1);
+        if (F & PF_ALL) prefetch_rows<L, 3>(ch + i, l1ido);
         bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, ch + i, l1ido);
       }
     }
@@ -267,10 +265,7 @@ template <class L> struct Cplx4
     const int l1ido = l1 * ido;
     if (ido == 2) {
       for (int k = 0; k < l1ido; k += E * ido, ch += E * ido, cc += 4 * E * ido) {
-        PF_PREFETCH(F, ch, 1);
-        PF_PREFETCH(F, ch + 1 * l1ido, 1);
-        PF_PREFETCH(F, ch + 2 * l1ido, 1);
-        PF_PREFETCH(F, ch + 3 * l1ido, 1);
+        if (F & PF_ALL) prefetch_rows<L, 4>(ch, l1ido);
         if constexpr (E == 1) {
           bfly2<Sign>(cc, ch, l1ido);
         } else {
@@ -289,10 +284,7 @@ template <class L> struct Cplx4
     }
     for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 4 * ido) {
       for (int i = 0; i < ido - 1; i += 2 * E) {
-        PF_PREFETCH(F, ch + i, 1);
-        PF_PREFETCH(F, ch + i + 1 * l1ido, 1);
-        PF_PREFETCH(F, ch + i + 2 * l1ido, 1);
-        PF_PREFETCH(F, ch + i + 3 * l1ido, 1);
+        if (F & PF_ALL) prefetch_rows<L, 4>(ch + i, l1ido);
         if constexpr (E == 1) {
           bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, ch + i, l1ido);
         } else {
@@ -333,14 +325,7 @@ template <class L> struct Cplx4
       for (int i  = 0; i < ido - 1;
            i += 2, x0 += 2, x3 += 2, x6 += 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
-        PF_PREFETCH(F, y0, 1);
-        PF_PREFETCH(F, y0 + ido, 1);
-        PF_PREFETCH(F, y1, 1);
-        PF_PREFETCH(F, y1 + ido, 1);
-        PF_PREFETCH(F, y2, 1);
-        PF_PREFETCH(F, y2 + ido, 1);
-        PF_PREFETCH(F, y3, 1);
-        PF_PREFETCH(F, y3 + ido, 1);
+        if (F & PF_ALL) prefetch<L, +1>(y0, y0 + ido, y1, y1 + ido, y2, y2 + ido, y3, y3 + ido);
         const WideVec x0r = YLOAD2(x0, x0 + 4 * ido);
         const WideVec x0i = YLOAD2(x0 + 1, x0 + 4 * ido + 1);
         const WideVec x1r = YLOAD2(x0 + ido, x3 + 2 * ido);
@@ -381,13 +366,7 @@ template <class L> struct Cplx4
         YCPLXMUL_FSIGN(cr3, ci3, wr, wi);
         YSTORE2(y3, y3 + ido, cr3);
         YSTORE2(y3 + 1, y3 + ido + 1, ci3);
-        Y_KEEP(x0);
-        Y_KEEP(x3);
-        Y_KEEP(x6);
-        Y_KEEP(y0);
-        Y_KEEP(y1);
-        Y_KEEP(y2);
-        Y_KEEP(y3);
+        keep_pointers(x0, x3, x6, y0, y1, y2, y3);
       }
     }
   }
@@ -429,10 +408,7 @@ template <class L> struct Cplx4
       WideVec    y0, y1, y2, y3;
 
       [[maybe_unused]] WideVec z0, z1, z2, z3; /* the second element */
-      PF_PREFETCH(F, y, 1);
-      PF_PREFETCH(F, y + 1 * l1ido, 1);
-      PF_PREFETCH(F, y + 2 * l1ido, 1);
-      PF_PREFETCH(F, y + 3 * l1ido, 1);
+      if (F & PF_ALL) prefetch_rows<L, 4>(y, l1ido);
       bfly_ri<Sign>(x, y0, y1, y2, y3);
       if constexpr (E == 2) bfly_ri<Sign>(x + 8, z0, z1, z2, z3);
       store_ri<Interleaved>(y, y0);
@@ -485,10 +461,7 @@ template <class L> struct Cplx4
     for (int k = 0; k < l1ido; k += 2 * E, ch += 2 * E, cc += 8 * E) {
       Reg                  o[8];
       [[maybe_unused]] Reg q[8]; /* the second element */
-      PF_PREFETCH(F, ch, 1);
-      PF_PREFETCH(F, ch + 1 * l1ido, 1);
-      PF_PREFETCH(F, ch + 2 * l1ido, 1);
-      PF_PREFETCH(F, ch + 3 * l1ido, 1);
+      if (F & PF_ALL) prefetch_rows<L, 4>(ch, l1ido);
       bfly2<+1>(cc, o, 2);
       if constexpr (E == 1) {
         for (int j = 0; j < 4; ++j) {

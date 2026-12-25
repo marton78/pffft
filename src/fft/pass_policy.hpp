@@ -6,8 +6,7 @@
    same bits with every flag, if the compiler contracts only within an expression
    (butterflies.hpp).
 
-   Needs: nothing from the files before it. PF_PREFETCH works in templates of the layout L. The
-   last file that uses it, split_top.hpp, undefines it.
+   Needs: nothing from the files before it.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -70,23 +69,52 @@ constexpr bool zen_target = false;
 /* the distance in bytes: a constant, which the compiler folds into the
    instruction */
 constexpr int PF_PREFETCH_DIST = 128;
+
+/* Prefetches the line PF_PREFETCH_DIST bytes after (Dir = +1) or before (Dir = -1) each of the
+   pointers. The passes call this function and prefetch_rows() if they have the flag PF_ALL:
+
+     if (F & PF_ALL) prefetch<L, +1>(y0, y2);
+
+   The comment above says where that pays, and which passes and builds leave it out. A layout
+   without prefetches never has the flag.
+
+   Near the ends of a pass the address lies outside the array. A prefetch never faults there. C++
+   does not allow computing such a pointer, so transform_body hides the arrays from the compiler
+   (the comment there says how). An address computed with integers would be allowed everywhere. But
+   Clang does not fold the offset into the instruction then. That cost an instruction per prefetch
+   and up to 5% on a Core i7-8700B.
+
+   The test of the flag stands at the call, not in the function. The function would get its
+   arguments without the flag too. They are not used then, but Clang makes other loops: some of
+   radix 4 and 6 for 64-bit Arm get 5 to 8% longer.
+
+   The parameters are references because a deduced pointer type would lose the alignment of Vec
+   (pffft_layout.hpp). */
+template <class L, int Dir, class... P> ALWAYS_INLINE(void) prefetch([[maybe_unused]] const P&... p)
+{
+  if constexpr (L::prefetch) (L::Ops::prefetch((const char*) p + Dir * PF_PREFETCH_DIST), ...);
+}
+
+/* prefetch<L, +1>() for N rows at the same distance (in vectors) from each other: row0,
+   row0 + distance, ... It is a recursion because Clang reloads some of the addresses from the stack
+   if a loop computes them. */
+template <class L, int N>
+ALWAYS_INLINE(void) prefetch_rows(const typename L::Vec* row0, int distance)
+{
+  if constexpr (N > 1) prefetch_rows<L, N - 1>(row0, distance);
+  prefetch<L, +1>(row0 + (N - 1) * distance);
+}
+
+/* Prefetches the lines at the start of N rows for writing. The rows are as in prefetch_rows(). Only
+   for L::wide. */
+template <class L, int N>
+ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int distance)
+{
+  if constexpr (N > 1) prefetch_rows_to_write<L, N - 1>(row0, distance);
+  L::Ops::Wide::prefetchw(row0 + (N - 1) * distance);
+}
 } /* namespace */
-/* If pf has PF_ALL, prefetch the line PF_PREFETCH_DIST bytes after (dir = 1) or
-   before (dir = -1) p. The comment "Prefetching the output of the radix passes"
-   above says where that pays, and which passes and builds leave it out.
-   Near the ends of a pass that address lies outside the array. A prefetch
-   never faults there. C++ does not allow computing such a pointer, so
-   transform_body hides the arrays from the compiler (the comment there says
-   how).
-   An address computed with integers would be allowed everywhere. But clang
-   does not fold the offset into the instruction then, which cost an
-   instruction per prefetch and up to 5% on a Core i7-8700B. */
-#define PF_PREFETCH(pf, p, dir)                                                       \
-  do {                                                                                \
-    if constexpr (L::prefetch) {                                                      \
-      if ((pf) & PF_ALL) Ops::prefetch((const char*) (p) + (dir) * PF_PREFETCH_DIST); \
-    } else (void) (pf);                                                               \
-  } while (0)
+
 /* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
    arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
    (bytes per array; every pass writes a whole array): PF_ALL in every pass
@@ -107,6 +135,7 @@ constexpr int PF_ROWS  = 8;
 constexpr int PF_RI4   = 16;
 constexpr int PF_RI6   = 32;
 constexpr int PF_RI8   = 64;
+
 /* The flags of a kernel are a template argument, F. So the compiler makes a function of its own for
    each set of flags, without tests of flags in its loops. The flags pf of a pass are known only at
    run time. with_flags() turns them into the template argument.

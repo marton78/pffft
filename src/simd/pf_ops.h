@@ -90,7 +90,7 @@
      reverse_pairs(a)       [a2 a3 a0 a1]
 
    where the passes of the transforms can prefetch their output (x86;
-   PF_PREFETCH in fft/pass_policy.hpp says why not in every backend)
+   fft/pass_policy.hpp says why not in every backend)
 
      prefetch(p)            a prefetch of the line at p, which need not be in
                             an array
@@ -355,6 +355,5 @@ using v4sf_union = PF_OPS::Union;
 #define YSWAP(a)           Ops::Wide::swap(a)
 #define YIL_IDX            Ops::Wide::interleave_index()
 #define YIL(v, idx)        Ops::Wide::permute(v, idx)
-#define YPREFETCHW(p)      Ops::Wide::prefetchw(p)
 
 #endif

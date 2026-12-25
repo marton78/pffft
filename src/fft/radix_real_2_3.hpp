@@ -4,7 +4,7 @@
    The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
    even.
 
-   Needs: the layout (pffft_layout.hpp), PF_ALL and PF_PREFETCH (pass_policy.hpp).
+   Needs: the layout (pffft_layout.hpp), PF_ALL and the prefetches (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -51,8 +51,10 @@ template <class L> struct Real2
           const Vec* x1 = cc1 + i - 1;
           Vec*       y0 = ch0 + i - 1;
           Vec*       y1 = ch1 + ic - 1;
-          PF_PREFETCH(F, ch0 + i - 1, 1);
-          PF_PREFETCH(F, ch1 + ic - 1, -1);
+          if (F & PF_ALL) {
+            prefetch<L, +1>(ch0 + i - 1);
+            prefetch<L, -1>(ch1 + ic - 1);
+          }
           Reg       dr1 = x1[0], di1 = x1[1];
           const Reg br = x0[0], bi = x0[1];
           VCPLXMULCONJ(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
@@ -98,8 +100,7 @@ template <class L> struct Real2
           const Vec* x1 = cc1 + ic - 1;
           Vec*       y0 = ch0 + i - 1;
           Vec*       y1 = ch1 + i - 1;
-          PF_PREFETCH(F, ch0 + i - 1, 1);
-          PF_PREFETCH(F, ch1 + i - 1, 1);
+          if (F & PF_ALL) prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1);
           const Reg a = x0[0], b = x1[0];
           const Reg c = x0[1], d = x1[1];
           y0[0]   = VADD(a, b);
@@ -208,9 +209,10 @@ template <class L> struct Real3
         Vec*       y0 = ch0 + i - 1;
         Vec*       y1 = ch1 + ic - 1;
         Vec*       y2 = ch2 + i - 1;
-        PF_PREFETCH(F, ch0 + i - 1, 1);
-        PF_PREFETCH(F, ch2 + i - 1, 1);
-        PF_PREFETCH(F, ch1 + ic - 1, -1);
+        if (F & PF_ALL) {
+          prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
+          prefetch<L, -1>(ch1 + ic - 1);
+        }
         const Reg wr1 = LD_PS1(wa1[i - 2]), wi1 = LD_PS1(wa1[i - 1]);
         Reg       dr1 = x1[0], di1 = x1[1];
         VCPLXMULCONJ(dr1, di1, wr1, wi1);
@@ -293,9 +295,7 @@ template <class L> struct Real3
         Vec*       y0 = ch0 + i - 1;
         Vec*       y1 = ch1 + i - 1;
         Vec*       y2 = ch2 + i - 1;
-        PF_PREFETCH(F, ch0 + i - 1, 1);
-        PF_PREFETCH(F, ch1 + i - 1, 1);
-        PF_PREFETCH(F, ch2 + i - 1, 1);
+        if (F & PF_ALL) prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1);
         const Reg tr1 = VADD(x2[0], x1[0]);
         const Reg cr1 = SVMADD(taur, tr1, x0[0]);
         y0[0]         = VADD(x0[0], tr1);
