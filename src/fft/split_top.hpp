@@ -5,8 +5,8 @@
    other.
 
    Needs: the layout (pffft_layout.hpp), the flags and PF_PREFETCH (pass_policy.hpp), the
-   butterflies of Cplx3, Cplx4 and Cplx5 (radix_complex_2_to_5.hpp), CPLX_PREPROCESS_4X4
-   (finalize_blocks.hpp).
+   butterflies of Cplx3, Cplx4 and Cplx5 (radix_complex_2_to_5.hpp), PreprocessBlock
+   (preprocess_block.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -74,35 +74,18 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) pre_group(int mode, const Vec* in, size_t G, size_t dk, const Vec* e,
                                        Vec* x)
   {
-    Reg r0, i0, r1, i1, r2, i2, r3, i3;
-    Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
+    PreprocessBlock<L> block;
     if (mode == SPLIT_TOP_PRE) {
-      const Vec* g = in + 8 * G;
-      r0           = g[0];
-      i0           = g[1];
-      r1           = g[2];
-      i1           = g[3];
-      r2           = g[4];
-      i2           = g[5];
-      r3           = g[6];
-      i3           = g[7];
+      block.load(in + 8 * G);
     } else {
       const Vec* g = in + 2 * G;
-      UNINTERLEAVE2(g[0], g[1], r0, i0);
-      UNINTERLEAVE2(g[2 * dk], g[2 * dk + 1], r1, i1);
-      UNINTERLEAVE2(g[4 * dk], g[4 * dk + 1], r2, i2);
-      UNINTERLEAVE2(g[6 * dk], g[6 * dk + 1], r3, i3);
+      UNINTERLEAVE2(g[0], g[1], block.r0, block.i0);
+      UNINTERLEAVE2(g[2 * dk], g[2 * dk + 1], block.r1, block.i1);
+      UNINTERLEAVE2(g[4 * dk], g[4 * dk + 1], block.r2, block.i2);
+      UNINTERLEAVE2(g[6 * dk], g[6 * dk + 1], block.r3, block.i3);
     }
-    e += 6 * G;
-    CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e[0], e[1], e[2], e[3], e[4], e[5]);
-    x[0] = r0;
-    x[1] = i0;
-    x[2] = r1;
-    x[3] = i1;
-    x[4] = r2;
-    x[5] = i2;
-    x[6] = r3;
-    x[7] = i3;
+    block.preprocess(e + 6 * G);
+    block.store(x);
   }
 
   /* the butterflies of Cplx3::body, Cplx4::body and Cplx5::body for

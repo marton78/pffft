@@ -4,8 +4,8 @@
    Contract: A function computes what the two steps compute one after the other. The input and
    the output are different arrays.
 
-   Needs: Fft, finalize_blocks.hpp, the macros of finalize.hpp, SplitPos (fft.hpp), M_SQRT2 and
-   M_SQRT1_2 (sizes.hpp).
+   Needs: Fft, PreprocessBlock (preprocess_block.hpp), the macros of finalize.hpp, SplitPos
+   (fft.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -63,22 +63,46 @@ void Fft<L>::load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2, co
     else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                           \
   } while (0)
 
-/* A 4x4 block of the complex finalize, with the twiddles e. The cursor gives its four elements and
-   ends at the next block. Element q of the block goes to x[2q], x[2q+1]. */
+/* A 4x4 block of the complex finalize, with its six twiddles e. The cursor gives its four elements
+   and ends at the next block. Element q of the block goes to x[2q], x[2q+1]. After the
+   transposition and the twiddles, each column is the forward DFT of length 4:
+
+      [1   1   1   1   0   0   0   0]   [r0]
+      [1   0  -1   0   0   1   0  -1]   [r1]
+      [1  -1   1  -1   0   0   0   0]   [r2]
+      [1   0  -1   0   0  -1   0   1]   [r3]
+      [0   0   0   0   1   1   1   1] * [i0]
+      [0  -1   0   1   1   0  -1   0]   [i1]
+      [0   0   0   0   1  -1   1  -1]   [i2]
+      [0   1   0  -1   1   0  -1   0]   [i3] */
 template <class L>
 template <class Cursor>
 void Fft<L>::cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x)
 {
   Reg r[4], i[4];
-  Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
   for (int q = 0; q < 4; ++q) {
     const Vec* element = cursor.get();
     r[q]               = element[0];
     i[q]               = element[1];
     cursor.advance();
   }
-  CPLX_FINALIZE_4X4(r[0], i[0], r[1], i[1], r[2], i[2], r[3], i[3], e, 0, x[0], x[1], x[2], x[3],
-                    x[4], x[5], x[6], x[7]);
+  VTRANSPOSE4(r[0], r[1], r[2], r[3]);
+  VTRANSPOSE4(i[0], i[1], i[2], i[3]);
+  VCPLXMUL(r[1], i[1], e[0], e[1]);
+  VCPLXMUL(r[2], i[2], e[2], e[3]);
+  VCPLXMUL(r[3], i[3], e[4], e[5]);
+  Reg sr0 = VADD(r[0], r[2]), dr0 = VSUB(r[0], r[2]);
+  Reg sr1 = VADD(r[1], r[3]), dr1 = VSUB(r[1], r[3]);
+  Reg si0 = VADD(i[0], i[2]), di0 = VSUB(i[0], i[2]);
+  Reg si1 = VADD(i[1], i[3]), di1 = VSUB(i[1], i[3]);
+  x[0] = VADD(sr0, sr1);
+  x[1] = VADD(si0, si1);
+  x[2] = VADD(dr0, di1);
+  x[3] = VSUB(di0, dr1);
+  x[4] = VSUB(sr0, sr1);
+  x[5] = VSUB(si0, si1);
+  x[6] = VSUB(dr0, di1);
+  x[7] = VADD(di0, dr1);
 }
 
 /* The complex finalize of dk blocks, whose elements the cursor gives, in steps of Blocks blocks
@@ -150,22 +174,13 @@ void Fft<L>::cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out, const V
   if constexpr (lanes == 4) {
     const Vec *in0 = in, *in1 = in + 2 * dk, *in2 = in + 4 * dk, *in3 = in + 6 * dk;
     for (int k = 0; k < dk; ++k) {
-      Reg r0, i0, r1, i1, r2, i2, r3, i3;
-      Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-      UNINTERLEAVE2_FROM(in0 + 2 * k, r0, i0);
-      UNINTERLEAVE2_FROM(in1 + 2 * k, r1, i1);
-      UNINTERLEAVE2_FROM(in2 + 2 * k, r2, i2);
-      UNINTERLEAVE2_FROM(in3 + 2 * k, r3, i3);
-      CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e[k * 6 + 0], e[k * 6 + 1], e[k * 6 + 2],
-                          e[k * 6 + 3], e[k * 6 + 4], e[k * 6 + 5]);
-      out[8 * k + 0] = r0;
-      out[8 * k + 1] = i0;
-      out[8 * k + 2] = r1;
-      out[8 * k + 3] = i1;
-      out[8 * k + 4] = r2;
-      out[8 * k + 5] = i2;
-      out[8 * k + 6] = r3;
-      out[8 * k + 7] = i3;
+      PreprocessBlock<L> block;
+      UNINTERLEAVE2_FROM(in0 + 2 * k, block.r0, block.i0);
+      UNINTERLEAVE2_FROM(in1 + 2 * k, block.r1, block.i1);
+      UNINTERLEAVE2_FROM(in2 + 2 * k, block.r2, block.i2);
+      UNINTERLEAVE2_FROM(in3 + 2 * k, block.r3, block.i3);
+      block.preprocess(e + 6 * k);
+      block.store(out + 8 * k);
     }
   } else { /* eight lanes */
     for (int k = 0; k < dk; ++k) {
@@ -428,6 +443,3 @@ void Fft<L>::real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out, const V
   }
   real_preprocess_edges(Xr, Xi, Ncvec, out);
 }
-
-#undef CPLX_FINALIZE_4X4
-#undef CPLX_PREPROCESS_4X4

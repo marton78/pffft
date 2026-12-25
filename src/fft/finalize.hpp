@@ -4,8 +4,8 @@
 
    Contract: The input and the output are different arrays.
 
-   Needs: Fft, finalize_blocks.hpp, M_SQRT2 and M_SQRT1_2 (sizes.hpp). finalize_reorder.hpp uses
-   the macros defined here too, and undefines them.
+   Needs: Fft, PreprocessBlock (preprocess_block.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
+   finalize_reorder.hpp uses the macros defined here too, and undefines them.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -133,19 +133,10 @@ void Fft<L>::cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   assert(in != out);
   for (int k = 0; k < dk; ++k) {
     if constexpr (lanes == 4) {
-      Reg r0 = in[8 * k + 0], i0 = in[8 * k + 1], r1 = in[8 * k + 2], i1 = in[8 * k + 3];
-      Reg r2 = in[8 * k + 4], i2 = in[8 * k + 5], r3 = in[8 * k + 6], i3 = in[8 * k + 7];
-      Reg sr0, dr0, sr1, dr1, si0, di0, si1, di1;
-      CPLX_PREPROCESS_4X4(r0, i0, r1, i1, r2, i2, r3, i3, e[k * 6 + 0], e[k * 6 + 1], e[k * 6 + 2],
-                          e[k * 6 + 3], e[k * 6 + 4], e[k * 6 + 5]);
-      out[8 * k + 0] = r0;
-      out[8 * k + 1] = i0;
-      out[8 * k + 2] = r1;
-      out[8 * k + 3] = i1;
-      out[8 * k + 4] = r2;
-      out[8 * k + 5] = i2;
-      out[8 * k + 6] = r3;
-      out[8 * k + 7] = i3;
+      PreprocessBlock<L> block;
+      block.load(in + 8 * k);
+      block.preprocess(e + 6 * k);
+      block.store(out + 8 * k);
     } else { /* eight lanes */
       BLOCK8_VARS_;
       EACH8_(LOAD8_)
