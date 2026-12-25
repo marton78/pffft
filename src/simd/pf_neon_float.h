@@ -57,7 +57,7 @@ struct NeonF32x4
        less than the register. For a type that is aligned to 4 bytes, it loads
        each vector in pieces, and the kernels get two to four times as long.
        Clang does not define __ARM_FEATURE_UNALIGNED then. GCC defines it
-       always, so a build with GCC keeps 4 bytes.
+       always, so cmake/kernel_cxx.cmake undefines it.
      - 32-bit Arm: the alignment of float32x4_t, which is 8 bytes. With Clang
        for Android, it is 16 bytes. GCC and Clang load and store the vectors
        with vld1.64 and vst1.64 and a hint that the address has this alignment.

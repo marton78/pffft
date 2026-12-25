@@ -338,6 +338,8 @@ add_test(NAME test_simd_variants COMMAND test_simd_variants)
 add_executable( test_pffft_align16 test_pffft_align16.c test_pffft_align16_impl.h )
 pffft_test_precisions(test_pffft_align16)
 target_link_libraries(test_pffft_align16 PFFFT ${ASANLIB} ${MATHLIB})
+pffft_strict_align_options(_strict)
+target_compile_options(test_pffft_align16 PRIVATE ${_strict})
 add_test(NAME test_pffft_align16 COMMAND test_pffft_align16)
 set_tests_properties(test_pffft_align16 PROPERTIES SKIP_RETURN_CODE 77)
 

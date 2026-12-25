@@ -969,6 +969,11 @@ firmware that runs before the MMU is on. Their code has to be compiled with
 
 - Float buffers must be aligned to 16 bytes. `pffft_aligned_malloc()` gives such
   buffers. (The mixers of `pfdsp` still take buffers of any alignment.)
+- With CMake, no other setting is needed.
+- With GCC and without CMake, also add `-U__ARM_FEATURE_UNALIGNED`. GCC defines
+  this macro in spite of `-mstrict-align`, and pffft then cannot see that the
+  option is set. The results are still correct, but the transforms are two to
+  four times slower.
 
 ### WebAssembly: SIMD backend and Relaxed SIMD
 
