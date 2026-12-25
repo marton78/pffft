@@ -104,6 +104,8 @@ struct HeliumF32x4
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return vld1q_f32(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vst1q_f32(p, v); }
 
+  /* The inputs by reference: by value, GCC's loops with an uninterleave2 of two
+     loads are up to 13 instructions longer. */
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
   {
     alignas(16) Scalar  t[8];
@@ -154,9 +156,6 @@ struct HeliumF32x4
 };
 } /* namespace */
 #  define PF_OPS HeliumF32x4
-/* else GCC's loops with an uninterleave2 of two loads are up to 13
-   instructions longer */
-#  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
 
 #  define SIMD_SZ 4
 

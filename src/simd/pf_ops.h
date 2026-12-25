@@ -125,12 +125,15 @@
      l1_way_bytes           the bytes of one way of the L1 data cache of the
                             cores whose 256-bit stores need it (see Cplx8)
 
-   All are static and always inlined. They take vectors by value (but see
-   PF_OPS_SHUFFLES below), and their outputs, where they have several, as
-   references. A vector passed by value may come from the place of an output;
-   load_transpose8 reads memory, which its outputs must not be in. set1 takes
-   the scalar as the backend's compilers do best with, by value or, where it
-   is a load that fills all lanes, by reference.
+   All are static and always inlined. They take vectors by value, and their
+   outputs, where they have several, as references. An input may be at the place
+   of an output; load_transpose8 reads memory, which its outputs must not be in.
+   interleave2 and uninterleave2 of some backends take their inputs by const
+   reference, because a vector is two registers there or the shuffle goes through
+   memory. The function then chooses the order in which it loads the halves of
+   the inputs, and it writes an output only after it has read both inputs. set1
+   takes the scalar as the backend's compilers do best with, by value or, where
+   it is a load that fills all lanes, by reference.
 
    A backend may have functions besides these, as pf_avx_double.h has for pairs
    of doubles. Its member pair_access says where the kernels use them.
@@ -167,31 +170,12 @@
                              add, by the expression that they stand in, so
                              functions would give other results
 
-   How the macros of interleave2 and uninterleave2 call the functions is the
-   backend's choice too, whichever gives the shorter loops: PF_OPS_SHUFFLES is
+   The setting holds for both structs of a file. A struct with eight lanes has the
+   functions above, so it needs PF_ARITHMETIC_CALLS.
 
-     PF_SHUFFLES_IN_ORDER   (if not defined) both inputs are evaluated first, a
-                            before b; the function writes the outputs in place
-     PF_SHUFFLES_OUT_LAST   the same, but the addresses of the outputs are
-                            evaluated after the operation, and the first
-                            output is written first
-     PF_SHUFFLES_DIRECT     the inputs are passed on as they are written, to
-                            functions that take const references. For shuffles
-                            that go through memory, or that load a pair of
-                            registers half by half: a vector in memory is loaded
-                            just before it is stored there, not both before the
-                            first store, and the function chooses the order of
-                            the halves. It may write an output only after it has
-                            read both inputs
-
-   Both settings hold for all structs of a file. A struct with eight lanes says
-   in its members arithmetic and shuffles which values it needs, and the
-   compilation fails if the file has others.
-
-   A backend can also keep a macro of its own for interleave2, uninterleave2
-   or transpose4, where every form of the function makes a loop longer: its
-   header defines INTERLEAVE2, UNINTERLEAVE2 or VTRANSPOSE4, and the struct
-   does not have that function.
+   A backend can also have a macro of its own for interleave2, uninterleave2
+   or transpose4, where a call of the function alone makes a loop longer: its
+   header then defines INTERLEAVE2, UNINTERLEAVE2 or VTRANSPOSE4.
 
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
@@ -203,9 +187,9 @@
    a function would change the results. Where a vector is two registers it is
    two operations in one expression, and without FMA the order in which madd
    evaluates its arguments counts; there functions of whole vectors make
-   some loops longer. PF_OPS_ARITHMETIC and PF_OPS_SHUFFLES are macros of
-   the file, not members of the struct, for the same reason: choosing by the
-   struct would put a function between the macro and the operation.
+   some loops longer. PF_OPS_ARITHMETIC is a macro of the file, not a member
+   of the struct, for the same reason: choosing by the struct would put a
+   function between the macro and the operation.
 
    The macros use the Ops in scope: a template of the layout L has L::Ops as
    its member Ops, other code says using Ops = PF_OPS. There is none at file
@@ -218,13 +202,9 @@
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_CALLS
 #endif
 
-#ifndef PF_OPS_SHUFFLES
-#  define PF_OPS_SHUFFLES PF_SHUFFLES_IN_ORDER
-#endif
-
 static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
 #ifdef PF_OPS_EIGHT
-static_assert(PF_OPS_EIGHT::arithmetic == PF_OPS_ARITHMETIC && PF_OPS_EIGHT::shuffles == PF_OPS_SHUFFLES,
+static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS,
               "the macros below do not suit the struct with eight lanes");
 #endif
 
@@ -330,36 +310,11 @@ template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
     } while (0)
 #endif
 
-/* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
-   call from right to left; except with PF_SHUFFLES_DIRECT, the first load
-   comes first there too. */
-#if PF_OPS_SHUFFLES == PF_SHUFFLES_DIRECT
-#  define PF_OPS_IN_ORDER(op, a, b, out0, out1) Ops::op(a, b, out0, out1)
-#elif PF_OPS_SHUFFLES == PF_SHUFFLES_IN_ORDER
-#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
-    do {                                           \
-      const typename Ops::Reg in_order_a = (a);    \
-      const typename Ops::Reg in_order_b = (b);    \
-      Ops::op(in_order_a, in_order_b, out0, out1); \
-    } while (0)
-#elif PF_OPS_SHUFFLES == PF_SHUFFLES_OUT_LAST
-#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
-    do {                                                       \
-      const typename Ops::Reg in_order_a = (a);                \
-      const typename Ops::Reg in_order_b = (b);                \
-      typename Ops::Reg       out_last_0, out_last_1;          \
-      Ops::op(in_order_a, in_order_b, out_last_0, out_last_1); \
-      out0 = out_last_0;                                       \
-      out1 = out_last_1;                                       \
-    } while (0)
-#else
-#  error "PF_OPS_SHUFFLES has none of the three values"
-#endif
 #ifndef INTERLEAVE2
-#  define INTERLEAVE2(a, b, lo, hi) PF_OPS_IN_ORDER(interleave2, a, b, lo, hi)
+#  define INTERLEAVE2(a, b, lo, hi) Ops::interleave2(a, b, lo, hi)
 #endif
 #ifndef UNINTERLEAVE2
-#  define UNINTERLEAVE2(a, b, even, odd) PF_OPS_IN_ORDER(uninterleave2, a, b, even, odd)
+#  define UNINTERLEAVE2(a, b, even, odd) Ops::uninterleave2(a, b, even, odd)
 #endif
 
 #define VLOAD_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \

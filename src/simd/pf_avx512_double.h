@@ -63,8 +63,6 @@ struct Avx512F64x8
   };
   static constexpr int buffer_align = 32;
   static constexpr int stack_align  = 64; /* the type aligns an array less than its registers */
-  static constexpr int arithmetic   = PF_ARITHMETIC_CALLS;
-  static constexpr int shuffles     = PF_SHUFFLES_IN_ORDER;
 
   static ALWAYS_INLINE(Vec) zero() { return _mm512_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm512_set1_pd(s); }

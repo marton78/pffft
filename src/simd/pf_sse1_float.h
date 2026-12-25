@@ -84,13 +84,13 @@ struct SseF32x4
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { _mm_storeu_ps(p, v); }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
-  /* The second output is written first, here and in uninterleave2: in the
-     other order Clang's loops get longer, with FMA that of
+  /* The upper half is computed and written first, and uninterleave2 writes the
+     odd lanes first. In the other order Clang's loops get longer, with FMA that of
      cplx_finalize_reorder by 6%. */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
-    const Vec l = _mm_unpacklo_ps(a, b);
-    hi          = _mm_unpackhi_ps(a, b);
+    const Vec h = _mm_unpackhi_ps(a, b), l = _mm_unpacklo_ps(a, b);
+    hi          = h;
     lo          = l;
   }
   static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)

@@ -86,7 +86,9 @@ struct Sse2F64x4
 
   /* The shuffles are _mm_shuffle_pd throughout: with _mm_unpacklo_pd and
      _mm_unpackhi_pd, the same instructions, GCC copies more registers, and
-     the loops of split_top<4, 1> are up to 10% longer. */
+     the loops of split_top<4, 1> are up to 10% longer.
+     interleave2 and uninterleave2 take references, to load the lower halves of
+     both inputs before the upper halves. */
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
   {
     const __m128d al = a.lo, bl = b.lo, ah = a.hi, bh = b.hi;
@@ -127,8 +129,6 @@ struct Sse2F64x4
 } /* namespace */
 #  define PF_OPS Sse2F64x4
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
-/* so that the shuffles load the lower halves of both inputs before the upper */
-#  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
 
 #  define SIMD_SZ 4
 

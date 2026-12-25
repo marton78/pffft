@@ -175,8 +175,20 @@ struct NeonF32x4
 };
 } /* namespace */
 #  define PF_OPS NeonF32x4
-/* else Clang's loop of passb8_il is 4 to 5% longer */
-#  define PF_OPS_SHUFFLES PF_SHUFFLES_OUT_LAST
+
+/* The macros copy the inputs before the call and the outputs after it. If the
+   functions write the outputs, Clang computes the addresses in another way, and
+   either the loop of passb8_il or that of passb4_il gets 5% longer. */
+#  define PF_NEON_SHUFFLE(function, a, b, out0, out1) \
+    do {                                              \
+      const typename Ops::Reg a_ = (a), b_ = (b);     \
+      typename Ops::Reg       out0_, out1_;           \
+      function(a_, b_, out0_, out1_);                 \
+      out0 = out0_;                                   \
+      out1 = out1_;                                   \
+    } while (0)
+#  define INTERLEAVE2(a, b, lo, hi)      PF_NEON_SHUFFLE(Ops::interleave2, a, b, lo, hi)
+#  define UNINTERLEAVE2(a, b, even, odd) PF_NEON_SHUFFLE(Ops::uninterleave2, a, b, even, odd)
 
 #  define SIMD_SZ 4
 
