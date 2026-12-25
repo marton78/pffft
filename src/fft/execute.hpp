@@ -321,30 +321,25 @@ template <class L>
 void Fft<L>::transform_body(const Setup* setup, const Scalar* finput, Scalar* foutput, Vec* scratch,
                             pffft_direction_t direction, bool ordered)
 {
-  /* Some passes compute pointers that lie outside the three arrays (input,
-     output and work array):
-     - Prefetches point a little before the start or past the end.
-     - Real4, Real5, real_preprocess and real_reorder_preprocess count from
-       an address before the start.
-     - SPLIT_REAL_WALK steps past the end after its last block.
-     The passes never read or write through these pointers, but C++ does not
-     even allow computing them. A compiler that can see the arrays may assume
-     that no such pointer exists, and generate wrong code.
+  /* On x86, the prefetches of the passes compute pointers that lie outside the
+     three arrays (input, output and work array), a little before the start or
+     past the end. The CPU ignores such a prefetch, but C++ does not even allow
+     computing the pointer. A compiler that can see the arrays may assume that
+     no such pointer exists, and generate wrong code.
 
      The empty asm statements below prevent that. The compiler has to assume
      that they change the three pointers, so it no longer knows which arrays
      the pointers belong to.
 
-     Pointers that always stay inside the arrays would need no asm, but they
-     made the loops of some passes longer.
-
-     The asm does not help in one case: on a 32-bit target, if the array lies
-     near address 0, the start address in Real5 can wrap around below 0.
+     Without prefetches, all pointers stay inside the arrays or point just past
+     the end, and no asm is needed.
 
      Why two statements: a single one made a loop longer with Clang, and
      three added instructions with GCC. */
-  __asm__("" : "+r"(finput), "+r"(scratch));
-  __asm__("" : "+r"(foutput));
+  if constexpr (L::prefetch || (prefetch_code && L::wide)) {
+    __asm__("" : "+r"(finput), "+r"(scratch));
+    __asm__("" : "+r"(foutput));
+  }
   if constexpr (lanes == 1) transform_body_1(setup, finput, foutput, scratch, direction, ordered);
   else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
 }
