@@ -22,6 +22,13 @@ template <class L> struct Real5
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
+  /* the constants of the butterflies: cos(2*pi/5) = (sqrt(5)-1)/4, sin(2*pi/5),
+     cos(4*pi/5) = -(sqrt(5)+1)/4 and sin(4*pi/5) */
+  static constexpr Scalar tr11       = (Scalar) 0.30901699437494742410;
+  static constexpr Scalar ti11       = (Scalar) 0.95105651629515357212;
+  static constexpr Scalar minus_ti11 = -ti11;
+  static constexpr Scalar tr12       = (Scalar) -0.80901699437494742410;
+  static constexpr Scalar ti12       = (Scalar) 0.58778525229247312917;
   /* the type of the kernels radf5<F> and radb5<F> */
   using Kernel = void(int ido, int l1, const Vec* cc, Vec* ch, const Scalar* wa1, const Scalar* wa2,
                       const Scalar* wa3, const Scalar* wa4);
@@ -30,65 +37,72 @@ template <class L> struct Real5
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                    const Scalar* wa4, const int pf, const int even)
   {
-    static const Scalar tr11 = (Scalar) 0.30901699437494742410;  /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-    static const Scalar ti11 = (Scalar) 0.95105651629515357212;  /* sin(2*pi/5) */
-    static const Scalar tr12 = (Scalar) -0.80901699437494742410; /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-    static const Scalar ti12 = (Scalar) 0.58778525229247312917;  /* sin(4*pi/5) */
-    static const Scalar minus_ti11 = (Scalar) -0.95105651629515357212;
-
-#define cc_ref(a_1, a_2, a_3) cc[((a_3) * l1 + (a_2)) * ido + a_1]
-#define ch_ref(a_1, a_2, a_3) ch[((a_3) * 5 + (a_2)) * ido + a_1]
-
-    /* cc_ref and ch_ref count from 1 */
-    const int ch_offset  = 1 + ido * 6;
-    ch                  -= ch_offset;
-    const int cc_offset  = 1 + ido * (1 + l1);
-    cc                  -= cc_offset;
-
-    const int idp2 = ido + 2;
-    int       i; /* as in Real3::rowsf */
-    for (int k = 1; k <= l1; ++k) {
-      for (i = 3; i <= ido; i += 2) {
-        const int ic = idp2 - i;
-        PF_PREFETCH(pf, &ch_ref(i - 1, 1, k), 1);
-        PF_PREFETCH(pf, &ch_ref(i - 1, 3, k), 1);
-        PF_PREFETCH(pf, &ch_ref(i - 1, 5, k), 1);
-        PF_PREFETCH(pf, &ch_ref(ic - 1, 2, k), -1);
-        PF_PREFETCH(pf, &ch_ref(ic - 1, 4, k), -1);
-        Reg dr2 = LD_PS1(wa1[i - 3]), di2 = LD_PS1(wa1[i - 2]);
-        Reg dr3 = LD_PS1(wa2[i - 3]), di3 = LD_PS1(wa2[i - 2]);
-        Reg dr4 = LD_PS1(wa3[i - 3]), di4 = LD_PS1(wa3[i - 2]);
-        Reg dr5 = LD_PS1(wa4[i - 3]), di5 = LD_PS1(wa4[i - 2]);
-        VCPLXMULCONJ(dr2, di2, cc_ref(i - 1, k, 2), cc_ref(i, k, 2));
-        VCPLXMULCONJ(dr3, di3, cc_ref(i - 1, k, 3), cc_ref(i, k, 3));
-        VCPLXMULCONJ(dr4, di4, cc_ref(i - 1, k, 4), cc_ref(i, k, 4));
-        VCPLXMULCONJ(dr5, di5, cc_ref(i - 1, k, 5), cc_ref(i, k, 5));
-        const Reg cr2        = VADD(dr2, dr5);
-        const Reg ci5        = VSUB(dr5, dr2);
-        const Reg cr5        = VSUB(di2, di5);
-        const Reg ci2        = VADD(di2, di5);
-        const Reg cr3        = VADD(dr3, dr4);
-        const Reg ci4        = VSUB(dr4, dr3);
-        const Reg cr4        = VSUB(di3, di4);
-        const Reg ci3        = VADD(di3, di4);
-        ch_ref(i - 1, 1, k)  = VADD(cc_ref(i - 1, k, 1), VADD(cr2, cr3));
-        ch_ref(i, 1, k)      = VSUB(cc_ref(i, k, 1), VADD(ci2, ci3));
-        const Reg tr2        = VADD(cc_ref(i - 1, k, 1), SVMADD(tr11, cr2, SVMUL(tr12, cr3)));
-        const Reg ti2        = VSUB(cc_ref(i, k, 1), SVMADD(tr11, ci2, SVMUL(tr12, ci3)));
-        const Reg tr3        = VADD(cc_ref(i - 1, k, 1), SVMADD(tr12, cr2, SVMUL(tr11, cr3)));
-        const Reg ti3        = VSUB(cc_ref(i, k, 1), SVMADD(tr12, ci2, SVMUL(tr11, ci3)));
-        const Reg tr5        = SVMADD(ti11, cr5, SVMUL(ti12, cr4));
-        const Reg ti5        = SVMADD(ti11, ci5, SVMUL(ti12, ci4));
-        const Reg tr4        = SVMSUB(ti11, cr4, SVMUL(ti12, cr5));
-        const Reg ti4        = SVMSUB(ti11, ci4, SVMUL(ti12, ci5));
-        ch_ref(i - 1, 3, k)  = VSUB(tr2, tr5);
-        ch_ref(ic - 1, 2, k) = VADD(tr2, tr5);
-        ch_ref(i, 3, k)      = VADD(ti2, ti5);
-        ch_ref(ic, 2, k)     = VSUB(ti5, ti2);
-        ch_ref(i - 1, 5, k)  = VSUB(tr3, tr4);
-        ch_ref(ic - 1, 4, k) = VADD(tr3, tr4);
-        ch_ref(i, 5, k)      = VADD(ti3, ti4);
-        ch_ref(ic, 4, k)     = VSUB(ti4, ti3);
+    for (int k = 0; k < l1; ++k) {
+      /* row k of the legs 0 to 4 */
+      const Vec* cc0 = cc + k * ido;
+      const Vec* cc1 = cc0 + l1 * ido;
+      const Vec* cc2 = cc1 + l1 * ido;
+      const Vec* cc3 = cc2 + l1 * ido;
+      const Vec* cc4 = cc3 + l1 * ido;
+      /* the rows 0 to 4 of the block */
+      Vec* ch0 = ch + 5 * k * ido;
+      Vec* ch1 = ch0 + ido;
+      Vec* ch2 = ch1 + ido;
+      Vec* ch3 = ch2 + ido;
+      Vec* ch4 = ch3 + ido;
+      for (int i = 2; i < ido; i += 2) {
+        const int ic = ido - i;
+        /* the pair (i-1, i) of the legs and of the rows 0, 2 and 4 of the block */
+        const Vec* x0 = cc0 + i - 1;
+        const Vec* x1 = cc1 + i - 1;
+        const Vec* x2 = cc2 + i - 1;
+        const Vec* x3 = cc3 + i - 1;
+        const Vec* x4 = cc4 + i - 1;
+        Vec*       y0 = ch0 + i - 1;
+        Vec*       y2 = ch2 + i - 1;
+        Vec*       y4 = ch4 + i - 1;
+        /* the mirrored pair (ic-1, ic) of the rows 1 and 3 of the block */
+        Vec* y1 = ch1 + ic - 1;
+        Vec* y3 = ch3 + ic - 1;
+        PF_PREFETCH(pf, ch0 + i - 1, 1);
+        PF_PREFETCH(pf, ch2 + i - 1, 1);
+        PF_PREFETCH(pf, ch4 + i - 1, 1);
+        PF_PREFETCH(pf, ch1 + ic - 1, -1);
+        PF_PREFETCH(pf, ch3 + ic - 1, -1);
+        Reg dr1 = LD_PS1(wa1[i - 2]), di1 = LD_PS1(wa1[i - 1]);
+        Reg dr2 = LD_PS1(wa2[i - 2]), di2 = LD_PS1(wa2[i - 1]);
+        Reg dr3 = LD_PS1(wa3[i - 2]), di3 = LD_PS1(wa3[i - 1]);
+        Reg dr4 = LD_PS1(wa4[i - 2]), di4 = LD_PS1(wa4[i - 1]);
+        VCPLXMULCONJ(dr1, di1, x1[0], x1[1]);
+        VCPLXMULCONJ(dr2, di2, x2[0], x2[1]);
+        VCPLXMULCONJ(dr3, di3, x3[0], x3[1]);
+        VCPLXMULCONJ(dr4, di4, x4[0], x4[1]);
+        const Reg cr1 = VADD(dr1, dr4);
+        const Reg ci4 = VSUB(dr4, dr1);
+        const Reg cr4 = VSUB(di1, di4);
+        const Reg ci1 = VADD(di1, di4);
+        const Reg cr2 = VADD(dr2, dr3);
+        const Reg ci3 = VSUB(dr3, dr2);
+        const Reg cr3 = VSUB(di2, di3);
+        const Reg ci2 = VADD(di2, di3);
+        y0[0]         = VADD(x0[0], VADD(cr1, cr2));
+        y0[1]         = VSUB(x0[1], VADD(ci1, ci2));
+        const Reg tr1 = VADD(x0[0], SVMADD(tr11, cr1, SVMUL(tr12, cr2)));
+        const Reg ti1 = VSUB(x0[1], SVMADD(tr11, ci1, SVMUL(tr12, ci2)));
+        const Reg tr2 = VADD(x0[0], SVMADD(tr12, cr1, SVMUL(tr11, cr2)));
+        const Reg ti2 = VSUB(x0[1], SVMADD(tr12, ci1, SVMUL(tr11, ci2)));
+        const Reg tr4 = SVMADD(ti11, cr4, SVMUL(ti12, cr3));
+        const Reg ti4 = SVMADD(ti11, ci4, SVMUL(ti12, ci3));
+        const Reg tr3 = SVMSUB(ti11, cr3, SVMUL(ti12, cr4));
+        const Reg ti3 = SVMSUB(ti11, ci3, SVMUL(ti12, ci4));
+        y2[0]         = VSUB(tr1, tr4);
+        y1[0]         = VADD(tr1, tr4);
+        y2[1]         = VADD(ti1, ti4);
+        y1[1]         = VSUB(ti4, ti1);
+        y4[0]         = VSUB(tr2, tr3);
+        y3[0]         = VADD(tr2, tr3);
+        y4[1]         = VADD(ti2, ti3);
+        y3[1]         = VSUB(ti3, ti2);
       }
       if (even) {
         /* the Nyquist terms x_j (see Real3): with
@@ -98,130 +112,123 @@ template <class L> struct Real5
              Re X1 = x0 + cos(2*pi/5) (x4 - x1) - cos(pi/5) (x2 - x3),
              Im X1 = sin(pi/5) (x2 + x3) - sin(2*pi/5) (x1 + x4),
            and X2 = x0 - x1 + x2 - x3 + x4. cos(pi/5) = -tr12, sin(pi/5) = ti12. */
-        const Reg x0      = cc_ref(ido, k, 1);
-        const Reg a       = VSUB(cc_ref(ido, k, 5), cc_ref(ido, k, 2)); /* x4 - x1 */
-        const Reg b       = VSUB(cc_ref(ido, k, 3), cc_ref(ido, k, 4)); /* x2 - x3 */
-        const Reg c       = VADD(cc_ref(ido, k, 2), cc_ref(ido, k, 5)); /* x1 + x4 */
-        const Reg d       = VADD(cc_ref(ido, k, 3), cc_ref(ido, k, 4)); /* x2 + x3 */
-        ch_ref(ido, 1, k) = VADD(x0, SVMADD(tr12, a, SVMUL(tr11, b)));
-        ch_ref(1, 2, k)   = SVMSUB(ti12, c, SVMUL(minus_ti11, d));
-        ch_ref(ido, 3, k) = VADD(x0, SVMADD(tr11, a, SVMUL(tr12, b)));
-        ch_ref(1, 4, k)   = SVMSUB(ti11, c, SVMUL(ti12, d));
-        ch_ref(ido, 5, k) = VADD(x0, VADD(a, b));
+        const Reg n0 = cc0[ido - 1];
+        const Reg a  = VSUB(cc4[ido - 1], cc1[ido - 1]); /* x4 - x1 */
+        const Reg b  = VSUB(cc2[ido - 1], cc3[ido - 1]); /* x2 - x3 */
+        const Reg c  = VADD(cc1[ido - 1], cc4[ido - 1]); /* x1 + x4 */
+        const Reg d  = VADD(cc2[ido - 1], cc3[ido - 1]); /* x2 + x3 */
+        ch0[ido - 1] = VADD(n0, SVMADD(tr12, a, SVMUL(tr11, b)));
+        ch1[0]       = SVMSUB(ti12, c, SVMUL(minus_ti11, d));
+        ch2[ido - 1] = VADD(n0, SVMADD(tr11, a, SVMUL(tr12, b)));
+        ch3[0]       = SVMSUB(ti11, c, SVMUL(ti12, d));
+        ch4[ido - 1] = VADD(n0, VADD(a, b));
       }
     }
-#undef cc_ref
-#undef ch_ref
   }
 
   static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                    const Scalar* wa4, const int pf)
   {
-    static const Scalar tr11 = (Scalar) 0.30901699437494742410;  /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-    static const Scalar ti11 = (Scalar) 0.95105651629515357212;  /* sin(2*pi/5) */
-    static const Scalar tr12 = (Scalar) -0.80901699437494742410; /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-    static const Scalar ti12 = (Scalar) 0.58778525229247312917;  /* sin(4*pi/5) */
-
-#define cc_ref(a_1, a_2, a_3) cc[((a_3) * l1 + (a_2)) * ido + a_1]
-#define ch_ref(a_1, a_2, a_3) ch[((a_3) * 5 + (a_2)) * ido + a_1]
-
-    /* cc_ref and ch_ref count from 1 */
-    const int ch_offset  = 1 + ido * 6;
-    ch                  -= ch_offset;
-    const int cc_offset  = 1 + ido * (1 + l1);
-    cc                  -= cc_offset;
-
-    int k; /* as i in Real3::rowsf */
-    for (k = 1; k <= l1; ++k) {
-      const Reg cr2     = VADD(cc_ref(1, k, 5), cc_ref(1, k, 2));
-      const Reg ci5     = VSUB(cc_ref(1, k, 5), cc_ref(1, k, 2));
-      const Reg cr3     = VADD(cc_ref(1, k, 4), cc_ref(1, k, 3));
-      const Reg ci4     = VSUB(cc_ref(1, k, 4), cc_ref(1, k, 3));
-      ch_ref(1, 1, k)   = VADD(cc_ref(1, k, 1), VADD(cr2, cr3));
-      ch_ref(ido, 2, k) = VADD(cc_ref(1, k, 1), SVMADD(tr11, cr2, SVMUL(tr12, cr3)));
-      ch_ref(1, 3, k)   = SVMADD(ti11, ci5, SVMUL(ti12, ci4));
-      ch_ref(ido, 4, k) = VADD(cc_ref(1, k, 1), SVMADD(tr12, cr2, SVMUL(tr11, cr3)));
-      ch_ref(1, 5, k)   = SVMSUB(ti11, ci4, SVMUL(ti12, ci5));
+    const int l1ido = l1 * ido;
+    Vec*      block = ch;
+    for (int k = 0; k < l1ido; k += ido, block += 5 * ido) {
+      const Vec* leg0 = cc + k;
+      const Reg  x0 = leg0[0], x1 = leg0[l1ido], x2 = leg0[2 * l1ido];
+      const Reg  x3 = leg0[3 * l1ido], x4 = leg0[4 * l1ido];
+      const Reg  cr1     = VADD(x4, x1);
+      const Reg  ci4     = VSUB(x4, x1);
+      const Reg  cr2     = VADD(x3, x2);
+      const Reg  ci3     = VSUB(x3, x2);
+      block[0]           = VADD(x0, VADD(cr1, cr2));
+      block[2 * ido - 1] = VADD(x0, SVMADD(tr11, cr1, SVMUL(tr12, cr2)));
+      block[2 * ido]     = SVMADD(ti11, ci4, SVMUL(ti12, ci3));
+      block[4 * ido - 1] = VADD(x0, SVMADD(tr12, cr1, SVMUL(tr11, cr2)));
+      block[4 * ido]     = SVMSUB(ti11, ci3, SVMUL(ti12, ci4));
     }
     if (ido == 1) return;
     if (ido & 1) {
-      rowsf(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 0);
+      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, wa4, pf, 0);
     } else {
-      rowsf(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 1);
+      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, wa4, pf, 1);
     }
-#undef cc_ref
-#undef ch_ref
   }
 
   static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                    const Scalar* wa4, const int pf, const int even)
   {
-    static const Scalar tr11 = (Scalar) 0.30901699437494742410;  /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-    static const Scalar ti11 = (Scalar) 0.95105651629515357212;  /* sin(2*pi/5) */
-    static const Scalar tr12 = (Scalar) -0.80901699437494742410; /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-    static const Scalar ti12 = (Scalar) 0.58778525229247312917;  /* sin(4*pi/5) */
-    static const Scalar minus_ti11 = (Scalar) -0.95105651629515357212;
+    for (int k = 0; k < l1; ++k) {
+      /* the rows 0 to 4 of the block */
+      const Vec* cc0 = cc + 5 * k * ido;
+      const Vec* cc1 = cc0 + ido;
+      const Vec* cc2 = cc1 + ido;
+      const Vec* cc3 = cc2 + ido;
+      const Vec* cc4 = cc3 + ido;
+      /* row k of the legs 0 to 4 */
+      Vec* ch0 = ch + k * ido;
+      Vec* ch1 = ch0 + l1 * ido;
+      Vec* ch2 = ch1 + l1 * ido;
+      Vec* ch3 = ch2 + l1 * ido;
+      Vec* ch4 = ch3 + l1 * ido;
+      for (int i = 2; i < ido; i += 2) {
+        const int ic = ido - i;
+        /* the pair (i-1, i) of the rows 0, 2 and 4 of the block and of the legs */
+        const Vec* x0 = cc0 + i - 1;
+        const Vec* x2 = cc2 + i - 1;
+        const Vec* x4 = cc4 + i - 1;
+        Vec*       y0 = ch0 + i - 1;
+        Vec*       y1 = ch1 + i - 1;
+        Vec*       y2 = ch2 + i - 1;
+        Vec*       y3 = ch3 + i - 1;
+        Vec*       y4 = ch4 + i - 1;
+        /* the mirrored pair (ic-1, ic) of the rows 1 and 3 of the block */
+        const Vec* x1 = cc1 + ic - 1;
+        const Vec* x3 = cc3 + ic - 1;
+        PF_PREFETCH(pf, ch0 + i - 1, 1);
+        PF_PREFETCH(pf, ch1 + i - 1, 1);
+        PF_PREFETCH(pf, ch2 + i - 1, 1);
+        PF_PREFETCH(pf, ch3 + i - 1, 1);
+        PF_PREFETCH(pf, ch4 + i - 1, 1);
+        const Reg ti4 = VADD(x2[1], x1[1]);
+        const Reg ti1 = VSUB(x2[1], x1[1]);
+        const Reg ti3 = VADD(x4[1], x3[1]);
+        const Reg ti2 = VSUB(x4[1], x3[1]);
+        const Reg tr4 = VSUB(x2[0], x1[0]);
+        const Reg tr1 = VADD(x2[0], x1[0]);
+        const Reg tr3 = VSUB(x4[0], x3[0]);
+        const Reg tr2 = VADD(x4[0], x3[0]);
+        y0[0]         = VADD(x0[0], VADD(tr1, tr2));
+        y0[1]         = VADD(x0[1], VADD(ti1, ti2));
+        const Reg cr1 = VADD(x0[0], SVMADD(tr11, tr1, SVMUL(tr12, tr2)));
+        const Reg ci1 = VADD(x0[1], SVMADD(tr11, ti1, SVMUL(tr12, ti2)));
+        const Reg cr2 = VADD(x0[0], SVMADD(tr12, tr1, SVMUL(tr11, tr2)));
+        const Reg ci2 = VADD(x0[1], SVMADD(tr12, ti1, SVMUL(tr11, ti2)));
+        const Reg cr4 = SVMADD(ti11, tr4, SVMUL(ti12, tr3));
+        const Reg ci4 = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
+        const Reg cr3 = SVMSUB(ti11, tr3, SVMUL(ti12, tr4));
+        const Reg ci3 = SVMSUB(ti11, ti3, SVMUL(ti12, ti4));
+        Reg       dr2 = VSUB(cr2, ci3);
+        Reg       dr3 = VADD(cr2, ci3);
+        Reg       di2 = VADD(ci2, cr3);
+        Reg       di3 = VSUB(ci2, cr3);
+        Reg       dr4 = VADD(cr1, ci4);
+        Reg       dr1 = VSUB(cr1, ci4);
+        Reg       di4 = VSUB(ci1, cr4);
+        Reg       di1 = VADD(ci1, cr4);
+        VCPLXMUL(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
+        VCPLXMUL(dr2, di2, LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]));
+        VCPLXMUL(dr3, di3, LD_PS1(wa3[i - 2]), LD_PS1(wa3[i - 1]));
+        VCPLXMUL(dr4, di4, LD_PS1(wa4[i - 2]), LD_PS1(wa4[i - 1]));
 
-#define cc_ref(a_1, a_2, a_3) cc[((a_3) * 5 + (a_2)) * ido + a_1]
-#define ch_ref(a_1, a_2, a_3) ch[((a_3) * l1 + (a_2)) * ido + a_1]
-
-    /* cc_ref and ch_ref count from 1 */
-    const int ch_offset  = 1 + ido * (1 + l1);
-    ch                  -= ch_offset;
-    const int cc_offset  = 1 + ido * 6;
-    cc                  -= cc_offset;
-
-    const int idp2 = ido + 2;
-    int       i; /* as in Real3::rowsf */
-    for (int k = 1; k <= l1; ++k) {
-      for (i = 3; i <= ido; i += 2) {
-        const int ic = idp2 - i;
-        PF_PREFETCH(pf, &ch_ref(i - 1, k, 1), 1);
-        PF_PREFETCH(pf, &ch_ref(i - 1, k, 2), 1);
-        PF_PREFETCH(pf, &ch_ref(i - 1, k, 3), 1);
-        PF_PREFETCH(pf, &ch_ref(i - 1, k, 4), 1);
-        PF_PREFETCH(pf, &ch_ref(i - 1, k, 5), 1);
-        const Reg ti5       = VADD(cc_ref(i, 3, k), cc_ref(ic, 2, k));
-        const Reg ti2       = VSUB(cc_ref(i, 3, k), cc_ref(ic, 2, k));
-        const Reg ti4       = VADD(cc_ref(i, 5, k), cc_ref(ic, 4, k));
-        const Reg ti3       = VSUB(cc_ref(i, 5, k), cc_ref(ic, 4, k));
-        const Reg tr5       = VSUB(cc_ref(i - 1, 3, k), cc_ref(ic - 1, 2, k));
-        const Reg tr2       = VADD(cc_ref(i - 1, 3, k), cc_ref(ic - 1, 2, k));
-        const Reg tr4       = VSUB(cc_ref(i - 1, 5, k), cc_ref(ic - 1, 4, k));
-        const Reg tr3       = VADD(cc_ref(i - 1, 5, k), cc_ref(ic - 1, 4, k));
-        ch_ref(i - 1, k, 1) = VADD(cc_ref(i - 1, 1, k), VADD(tr2, tr3));
-        ch_ref(i, k, 1)     = VADD(cc_ref(i, 1, k), VADD(ti2, ti3));
-        const Reg cr2       = VADD(cc_ref(i - 1, 1, k), SVMADD(tr11, tr2, SVMUL(tr12, tr3)));
-        const Reg ci2       = VADD(cc_ref(i, 1, k), SVMADD(tr11, ti2, SVMUL(tr12, ti3)));
-        const Reg cr3       = VADD(cc_ref(i - 1, 1, k), SVMADD(tr12, tr2, SVMUL(tr11, tr3)));
-        const Reg ci3       = VADD(cc_ref(i, 1, k), SVMADD(tr12, ti2, SVMUL(tr11, ti3)));
-        const Reg cr5       = SVMADD(ti11, tr5, SVMUL(ti12, tr4));
-        const Reg ci5       = SVMADD(ti11, ti5, SVMUL(ti12, ti4));
-        const Reg cr4       = SVMSUB(ti11, tr4, SVMUL(ti12, tr5));
-        const Reg ci4       = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));
-        Reg       dr3       = VSUB(cr3, ci4);
-        Reg       dr4       = VADD(cr3, ci4);
-        Reg       di3       = VADD(ci3, cr4);
-        Reg       di4       = VSUB(ci3, cr4);
-        Reg       dr5       = VADD(cr2, ci5);
-        Reg       dr2       = VSUB(cr2, ci5);
-        Reg       di5       = VSUB(ci2, cr5);
-        Reg       di2       = VADD(ci2, cr5);
-        VCPLXMUL(dr2, di2, LD_PS1(wa1[i - 3]), LD_PS1(wa1[i - 2]));
-        VCPLXMUL(dr3, di3, LD_PS1(wa2[i - 3]), LD_PS1(wa2[i - 2]));
-        VCPLXMUL(dr4, di4, LD_PS1(wa3[i - 3]), LD_PS1(wa3[i - 2]));
-        VCPLXMUL(dr5, di5, LD_PS1(wa4[i - 3]), LD_PS1(wa4[i - 2]));
-
-        ch_ref(i - 1, k, 2) = dr2;
-        ch_ref(i, k, 2)     = di2;
-        ch_ref(i - 1, k, 3) = dr3;
-        ch_ref(i, k, 3)     = di3;
-        ch_ref(i - 1, k, 4) = dr4;
-        ch_ref(i, k, 4)     = di4;
-        ch_ref(i - 1, k, 5) = dr5;
-        ch_ref(i, k, 5)     = di5;
+        y1[0] = dr1;
+        y1[1] = di1;
+        y2[0] = dr2;
+        y2[1] = di2;
+        y3[0] = dr3;
+        y3[1] = di3;
+        y4[0] = dr4;
+        y4[1] = di4;
       }
       if (even) {
         /* the Nyquist terms, from X0, X1 and X2 (see Real3):
@@ -230,68 +237,53 @@ template <class L> struct Real5
                       - 2 sin(pi/5) Im X0 - 2 sin(2*pi/5) Im X1,
              x2, x3 = +-(X2 + 2 cos(2*pi/5) Re X0 - 2 cos(pi/5) Re X1)
                       - 2 sin(2*pi/5) Im X0 + 2 sin(pi/5) Im X1 */
-        const Reg q       = cc_ref(ido, 5, k);
-        const Reg r0      = VADD(cc_ref(ido, 1, k), cc_ref(ido, 1, k));
-        const Reg i0      = VADD(cc_ref(1, 2, k), cc_ref(1, 2, k));
-        const Reg r1      = VADD(cc_ref(ido, 3, k), cc_ref(ido, 3, k));
-        const Reg i1      = VADD(cc_ref(1, 4, k), cc_ref(1, 4, k));
-        const Reg p1      = VADD(q, SVMADD(tr12, r0, SVMUL(tr11, r1)));
-        const Reg p2      = VADD(q, SVMADD(tr11, r0, SVMUL(tr12, r1)));
-        const Reg s1      = SVMSUB(ti12, i0, SVMUL(minus_ti11, i1));
-        const Reg s2      = SVMSUB(ti11, i0, SVMUL(ti12, i1));
-        ch_ref(ido, k, 1) = VADD(q, VADD(r0, r1));
-        ch_ref(ido, k, 2) = VSUB(s1, p1);
-        ch_ref(ido, k, 3) = VADD(s2, p2);
-        ch_ref(ido, k, 4) = VSUB(s2, p2);
-        ch_ref(ido, k, 5) = VADD(s1, p1);
+        const Reg q  = cc4[ido - 1];
+        const Reg r0 = VADD(cc0[ido - 1], cc0[ido - 1]);
+        const Reg i0 = VADD(cc1[0], cc1[0]);
+        const Reg r1 = VADD(cc2[ido - 1], cc2[ido - 1]);
+        const Reg i1 = VADD(cc3[0], cc3[0]);
+        const Reg p1 = VADD(q, SVMADD(tr12, r0, SVMUL(tr11, r1)));
+        const Reg p2 = VADD(q, SVMADD(tr11, r0, SVMUL(tr12, r1)));
+        const Reg s1 = SVMSUB(ti12, i0, SVMUL(minus_ti11, i1));
+        const Reg s2 = SVMSUB(ti11, i0, SVMUL(ti12, i1));
+        ch0[ido - 1] = VADD(q, VADD(r0, r1));
+        ch1[ido - 1] = VSUB(s1, p1);
+        ch2[ido - 1] = VADD(s2, p2);
+        ch3[ido - 1] = VSUB(s2, p2);
+        ch4[ido - 1] = VADD(s1, p1);
       }
     }
-#undef cc_ref
-#undef ch_ref
   }
 
   static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                    const Scalar* wa4, const int pf)
   {
-    static const Scalar tr11 = (Scalar) 0.30901699437494742410;  /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-    static const Scalar ti11 = (Scalar) 0.95105651629515357212;  /* sin(2*pi/5) */
-    static const Scalar tr12 = (Scalar) -0.80901699437494742410; /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-    static const Scalar ti12 = (Scalar) 0.58778525229247312917;  /* sin(4*pi/5) */
-
-#define cc_ref(a_1, a_2, a_3) cc[((a_3) * 5 + (a_2)) * ido + a_1]
-#define ch_ref(a_1, a_2, a_3) ch[((a_3) * l1 + (a_2)) * ido + a_1]
-
-    /* cc_ref and ch_ref count from 1 */
-    const int ch_offset  = 1 + ido * (1 + l1);
-    ch                  -= ch_offset;
-    const int cc_offset  = 1 + ido * 6;
-    cc                  -= cc_offset;
-
-    int k; /* as i in Real3::rowsf */
-    for (k = 1; k <= l1; ++k) {
-      const Reg ti5   = VADD(cc_ref(1, 3, k), cc_ref(1, 3, k));
-      const Reg ti4   = VADD(cc_ref(1, 5, k), cc_ref(1, 5, k));
-      const Reg tr2   = VADD(cc_ref(ido, 2, k), cc_ref(ido, 2, k));
-      const Reg tr3   = VADD(cc_ref(ido, 4, k), cc_ref(ido, 4, k));
-      ch_ref(1, k, 1) = VADD(cc_ref(1, 1, k), VADD(tr2, tr3));
-      const Reg cr2   = VADD(cc_ref(1, 1, k), SVMADD(tr11, tr2, SVMUL(tr12, tr3)));
-      const Reg cr3   = VADD(cc_ref(1, 1, k), SVMADD(tr12, tr2, SVMUL(tr11, tr3)));
-      const Reg ci5   = SVMADD(ti11, ti5, SVMUL(ti12, ti4));
-      const Reg ci4   = SVMSUB(ti11, ti4, SVMUL(ti12, ti5));
-      ch_ref(1, k, 2) = VSUB(cr2, ci5);
-      ch_ref(1, k, 3) = VSUB(cr3, ci4);
-      ch_ref(1, k, 4) = VADD(cr3, ci4);
-      ch_ref(1, k, 5) = VADD(cr2, ci5);
+    const int  l1ido = l1 * ido;
+    const Vec* block = cc;
+    for (int k = 0; k < l1ido; k += ido, block += 5 * ido) {
+      Vec*      leg0  = ch + k;
+      const Reg x0    = block[0];
+      const Reg ti4   = VADD(block[2 * ido], block[2 * ido]);
+      const Reg ti3   = VADD(block[4 * ido], block[4 * ido]);
+      const Reg tr1   = VADD(block[2 * ido - 1], block[2 * ido - 1]);
+      const Reg tr2   = VADD(block[4 * ido - 1], block[4 * ido - 1]);
+      leg0[0]         = VADD(x0, VADD(tr1, tr2));
+      const Reg cr1   = VADD(x0, SVMADD(tr11, tr1, SVMUL(tr12, tr2)));
+      const Reg cr2   = VADD(x0, SVMADD(tr12, tr1, SVMUL(tr11, tr2)));
+      const Reg ci4   = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
+      const Reg ci3   = SVMSUB(ti11, ti3, SVMUL(ti12, ti4));
+      leg0[l1ido]     = VSUB(cr1, ci4);
+      leg0[2 * l1ido] = VSUB(cr2, ci3);
+      leg0[3 * l1ido] = VADD(cr2, ci3);
+      leg0[4 * l1ido] = VADD(cr1, ci4);
     }
     if (ido == 1) return;
     if (ido & 1) {
-      rowsb(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 0);
+      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, wa4, pf, 0);
     } else {
-      rowsb(ido, l1, cc + cc_offset, ch + ch_offset, wa1, wa2, wa3, wa4, pf, 1);
+      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, wa4, pf, 1);
     }
-#undef cc_ref
-#undef ch_ref
   }
 
   template <int F>
