@@ -27,7 +27,7 @@
    Laboratory, the University Corporation for Atmospheric Research,
    nor the names of its sponsors or contributors may be used to
    endorse or promote products derived from this Software without
-   specific prior written permission.  
+   specific prior written permission.
 
    - Redistributions of source code must retain the above copyright
    notices, this list of conditions, and the disclaimer below.
@@ -79,26 +79,26 @@
 #  include "pffft.h"
 #endif
 
-#include <stdlib.h>
+#include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <math.h>
-#include <assert.h>
+#include <stdlib.h>
 #include <cstddef>     /* std::max_align_t */
 #include <type_traits> /* the properties of the setups (fft/setup.hpp) */
 
 /* GCC, Clang and clang-cl have these attributes */
-#define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
-#define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
+#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
+#define NEVER_INLINE(return_type)  return_type __attribute__((noinline))
 /* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
 #define RESTRICT __restrict__
 
 /* ALWAYS_INLINE for a lambda. It stands between the parameters and the body. */
-#define ALWAYS_INLINE_LAMBDA __attribute__ ((always_inline))
+#define ALWAYS_INLINE_LAMBDA __attribute__((always_inline))
 
 #include "pf_stack_array.h"
 
-/* 
+/*
    vector support macros: the rest of the code is independent of
    SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
    vectors should be limited to a header with a struct of functions, which
@@ -130,9 +130,10 @@
 #  include "pffft_dispatch.h"
 #  ifdef PFFFT_VARIANT_ID
 #    define PFFFT_VARIANT_NAMED 1
-#    define PFFFT_VARIANT_REQUIRES (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/<arch>.cmake */
+#    define PFFFT_VARIANT_REQUIRES \
+      (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/<arch>.cmake */
 #  else
-#    define PFFFT_VARIANT_ID baseline
+#    define PFFFT_VARIANT_ID       baseline
 #    define PFFFT_VARIANT_REQUIRES 0u
 #  endif
 #  define PFFFT_PREFIX PF_VCAT3(PFFFT_NAME_STEM, PFFFT_VARIANT_ID, _)
@@ -145,8 +146,8 @@
 #include "pffft_names.h"
 
 #ifdef PFFFT_DISPATCH
-#  define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
-#  include "pf_cpu_features.h" /* for pffft_dispatch_variant.h, with its system headers */
+#  define PF_CPU_FEATURES_NO_DETECT   /* the bits only: pffft_common.c detects */
+#  include "pf_cpu_features.h"        /* for pffft_dispatch_variant.h, with its system headers */
 #  include "pffft_dispatch_variant.h" /* pffft_priv_impl.hpp as a variant: hidden, with its table */
 #else
 #  include "pffft_priv_impl.hpp"

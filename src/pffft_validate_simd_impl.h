@@ -54,184 +54,205 @@
    this file at its end. Their names are in pffft_names.h
    (validate_pffft_simd_ex in a build without SIMD variants). */
 
-#if ( SIMD_SZ == 4 )
+#if (SIMD_SZ == 4)
 
 /* The operations with several outputs, on unions. They write vectors of their
    own first: a member of a packed union (some backends' Union) does not
    bind to a reference. */
-static void interleave2_u(SimdLayout::Union a, SimdLayout::Union b, SimdLayout::Union *lo, SimdLayout::Union *hi)
+static void interleave2_u(SimdLayout::Union a, SimdLayout::Union b, SimdLayout::Union* lo,
+                          SimdLayout::Union* hi)
 {
   using Ops = SimdLayout::Ops;
   SimdLayout::Vec l, h;
   INTERLEAVE2(a.v, b.v, l, h);
-  lo->v = l; hi->v = h;
+  lo->v = l;
+  hi->v = h;
 }
-static void uninterleave2_u(SimdLayout::Union a, SimdLayout::Union b, SimdLayout::Union *even, SimdLayout::Union *odd)
+static void uninterleave2_u(SimdLayout::Union a, SimdLayout::Union b, SimdLayout::Union* even,
+                            SimdLayout::Union* odd)
 {
   using Ops = SimdLayout::Ops;
   SimdLayout::Vec e, o;
   UNINTERLEAVE2(a.v, b.v, e, o);
-  even->v = e; odd->v = o;
+  even->v = e;
+  odd->v  = o;
 }
-static void transpose4_u(SimdLayout::Union *a, SimdLayout::Union *b, SimdLayout::Union *c, SimdLayout::Union *d)
+static void transpose4_u(SimdLayout::Union* a, SimdLayout::Union* b, SimdLayout::Union* c,
+                         SimdLayout::Union* d)
 {
-  using Ops = SimdLayout::Ops;
+  using Ops          = SimdLayout::Ops;
   SimdLayout::Vec r0 = a->v, r1 = b->v, r2 = c->v, r3 = d->v;
   VTRANSPOSE4(r0, r1, r2, r3);
-  a->v = r0; b->v = r1; c->v = r2; d->v = r3;
+  a->v = r0;
+  b->v = r1;
+  c->v = r2;
+  d->v = r3;
 }
 
-#define assertv4(v,f0,f1,f2,f3) assert(v.f[0] == (f0) && v.f[1] == (f1) && v.f[2] == (f2) && v.f[3] == (f3))
+#  define assertv4(v, f0, f1, f2, f3) \
+    assert(v.f[0] == (f0) && v.f[1] == (f1) && v.f[2] == (f2) && v.f[3] == (f3))
 
 /* detect bugs with the vector support macros */
-extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)(void) {
-  using Ops = SimdLayout::Ops;
-  Scalar f[16] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 };
+extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)(void)
+{
+  using Ops               = SimdLayout::Ops;
+  Scalar            f[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
   SimdLayout::Union a0, a1, a2, a3, t, u;
-  memcpy(a0.f, f, 4*sizeof(Scalar));
-  memcpy(a1.f, f+4, 4*sizeof(Scalar));
-  memcpy(a2.f, f+8, 4*sizeof(Scalar));
-  memcpy(a3.f, f+12, 4*sizeof(Scalar));
+  memcpy(a0.f, f, 4 * sizeof(Scalar));
+  memcpy(a1.f, f + 4, 4 * sizeof(Scalar));
+  memcpy(a2.f, f + 8, 4 * sizeof(Scalar));
+  memcpy(a3.f, f + 12, 4 * sizeof(Scalar));
 
-  t = a0; u = a1; t.v = VZERO();
-  printf("VZERO=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]); assertv4(t, 0, 0, 0, 0);
+  t   = a0;
+  u   = a1;
+  t.v = VZERO();
+  printf("VZERO=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]);
+  assertv4(t, 0, 0, 0, 0);
   t.v = VADD(a1.v, a2.v);
-  printf("VADD(4:7,8:11)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]); assertv4(t, 12, 14, 16, 18);
+  printf("VADD(4:7,8:11)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]);
+  assertv4(t, 12, 14, 16, 18);
   t.v = VMUL(a1.v, a2.v);
-  printf("VMUL(4:7,8:11)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]); assertv4(t, 32, 45, 60, 77);
-  t.v = VMADD(a1.v, a2.v,a0.v);
-  printf("VMADD(4:7,8:11,0:3)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]); assertv4(t, 32, 46, 62, 80);
+  printf("VMUL(4:7,8:11)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]);
+  assertv4(t, 32, 45, 60, 77);
+  t.v = VMADD(a1.v, a2.v, a0.v);
+  printf("VMADD(4:7,8:11,0:3)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]);
+  assertv4(t, 32, 46, 62, 80);
 
   interleave2_u(a1, a2, &t, &u);
-  printf("INTERLEAVE2(4:7,8:11)=[%2g %2g %2g %2g] [%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3], u.f[0], u.f[1], u.f[2], u.f[3]);
-  assertv4(t, 4, 8, 5, 9); assertv4(u, 6, 10, 7, 11);
+  printf("INTERLEAVE2(4:7,8:11)=[%2g %2g %2g %2g] [%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2],
+         t.f[3], u.f[0], u.f[1], u.f[2], u.f[3]);
+  assertv4(t, 4, 8, 5, 9);
+  assertv4(u, 6, 10, 7, 11);
   uninterleave2_u(a1, a2, &t, &u);
-  printf("UNINTERLEAVE2(4:7,8:11)=[%2g %2g %2g %2g] [%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3], u.f[0], u.f[1], u.f[2], u.f[3]);
-  assertv4(t, 4, 6, 8, 10); assertv4(u, 5, 7, 9, 11);
+  printf("UNINTERLEAVE2(4:7,8:11)=[%2g %2g %2g %2g] [%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2],
+         t.f[3], u.f[0], u.f[1], u.f[2], u.f[3]);
+  assertv4(t, 4, 6, 8, 10);
+  assertv4(u, 5, 7, 9, 11);
 
-  t.v=LD_PS1(f[15]);
+  t.v = LD_PS1(f[15]);
   printf("LD_PS1(15)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]);
   assertv4(t, 15, 15, 15, 15);
   t.v = VSWAPHL(a1.v, a2.v);
   printf("VSWAPHL(4:7,8:11)=[%2g %2g %2g %2g]\n", t.f[0], t.f[1], t.f[2], t.f[3]);
   assertv4(t, 8, 9, 6, 7);
   transpose4_u(&a0, &a1, &a2, &a3);
-  printf("VTRANSPOSE4(0:3,4:7,8:11,12:15)=[%2g %2g %2g %2g] [%2g %2g %2g %2g] [%2g %2g %2g %2g] [%2g %2g %2g %2g]\n",
-         a0.f[0], a0.f[1], a0.f[2], a0.f[3], a1.f[0], a1.f[1], a1.f[2], a1.f[3],
-         a2.f[0], a2.f[1], a2.f[2], a2.f[3], a3.f[0], a3.f[1], a3.f[2], a3.f[3]);
-  assertv4(a0, 0, 4, 8, 12); assertv4(a1, 1, 5, 9, 13); assertv4(a2, 2, 6, 10, 14); assertv4(a3, 3, 7, 11, 15);
+  printf("VTRANSPOSE4(0:3,4:7,8:11,12:15)=[%2g %2g %2g %2g] [%2g %2g %2g %2g] [%2g %2g %2g %2g] "
+         "[%2g %2g %2g %2g]\n",
+         a0.f[0], a0.f[1], a0.f[2], a0.f[3], a1.f[0], a1.f[1], a1.f[2], a1.f[3], a2.f[0], a2.f[1],
+         a2.f[2], a2.f[3], a3.f[0], a3.f[1], a3.f[2], a3.f[3]);
+  assertv4(a0, 0, 4, 8, 12);
+  assertv4(a1, 1, 5, 9, 13);
+  assertv4(a2, 2, 6, 10, 14);
+  assertv4(a3, 3, 7, 11, 15);
 }
 
-
-static void pffft_assert1( Scalar result, Scalar ref, const char * vartxt, const char * functxt, int * numErrs, const char * f, int lineNo )
+static void pffft_assert1(Scalar result, Scalar ref, const char* vartxt, const char* functxt,
+                          int* numErrs, const char* f, int lineNo)
 {
   /* The cast selects the C library's fabs(double). fabs(float) is an inline
      function of the C++ library: a build without optimisation compiles it into
      every SIMD variant, and the linker keeps one copy for all of them. The
      baseline could then run instructions that its CPU does not have. */
-  if ( !( fabs( (double)( result - ref ) ) < 0.01F ) )
-  {
-    fprintf(stderr, "%s: assert for %s at %s(%d)\n  expected %f  value %f\n", functxt, vartxt, f, lineNo, ref, result);
+  if (!(fabs((double) (result - ref)) < 0.01F)) {
+    fprintf(stderr, "%s: assert for %s at %s(%d)\n  expected %f  value %f\n", functxt, vartxt, f,
+            lineNo, ref, result);
     ++(*numErrs);
   }
 }
 
-static void pffft_assert4(  vsfscalar v0, vsfscalar v1, vsfscalar v2, vsfscalar v3,
-  Scalar a, Scalar b, Scalar c, Scalar d, const char * functxt, int * numErrs, const char * f, int lineNo )
+static void pffft_assert4(vsfscalar v0, vsfscalar v1, vsfscalar v2, vsfscalar v3, Scalar a,
+                          Scalar b, Scalar c, Scalar d, const char* functxt, int* numErrs,
+                          const char* f, int lineNo)
 {
-  pffft_assert1( v0, a, "[0]", functxt, numErrs, f, lineNo );
-  pffft_assert1( v1, b, "[1]", functxt, numErrs, f, lineNo );
-  pffft_assert1( v2, c, "[2]", functxt, numErrs, f, lineNo );
-  pffft_assert1( v3, d, "[3]", functxt, numErrs, f, lineNo );
+  pffft_assert1(v0, a, "[0]", functxt, numErrs, f, lineNo);
+  pffft_assert1(v1, b, "[1]", functxt, numErrs, f, lineNo);
+  pffft_assert1(v2, c, "[2]", functxt, numErrs, f, lineNo);
+  pffft_assert1(v3, d, "[3]", functxt, numErrs, f, lineNo);
 }
 
-#define PFFFT_ASSERT4( V, a, b, c, d, FUNCTXT )  pffft_assert4( (V).f[0], (V).f[1], (V).f[2], (V).f[3], a, b, c, d, FUNCTXT, &numErrs, __FILE__, __LINE__ )
+#  define PFFFT_ASSERT4(V, a, b, c, d, FUNCTXT)                                                    \
+    pffft_assert4((V).f[0], (V).f[1], (V).f[2], (V).f[3], a, b, c, d, FUNCTXT, &numErrs, __FILE__, \
+                  __LINE__)
 
-
-extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE * DbgOut)
+extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut)
 {
-  using Ops = SimdLayout::Ops;
+  using Ops   = SimdLayout::Ops;
   int numErrs = 0;
 
   {
     SimdLayout::Union C;
-    int k;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: { }\n" );
+      fprintf(DbgOut, "\ninput: { }\n");
     }
     C.v = VZERO();
     if (DbgOut) {
-      fprintf(DbgOut, "VZERO(a) => C) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "VZERO(a) => C) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( C, 0.0F, 0.0F, 0.0F, 0.0F, "VZERO() Out C" );
+    PFFFT_ASSERT4(C, 0.0F, 0.0F, 0.0F, 0.0F, "VZERO() Out C");
   }
 
   {
     SimdLayout::Union C;
-    Scalar a = 42.0F;
-    int k;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
+    Scalar            a = 42.0F;
+    int               k;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: a = {\n" );
-      fprintf(DbgOut, "  Inp a:  %f\n", a );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: a = {\n");
+      fprintf(DbgOut, "  Inp a:  %f\n", a);
+      fprintf(DbgOut, "}\n");
     }
     C.v = LD_PS1(a);
     if (DbgOut) {
-      fprintf(DbgOut, "LD_PS1(a) => C) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "LD_PS1(a) => C) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( C, 42.0F, 42.0F, 42.0F, 42.0F, "LD_PS1() Out C" );
+    PFFFT_ASSERT4(C, 42.0F, 42.0F, 42.0F, 42.0F, "LD_PS1() Out C");
   }
 
   {
     SimdLayout::Union C;
-    Scalar a[16];
-    int numAligned = 0, numUnaligned = 0;
-    int k;
-    const char * pUn;
-    for ( k = 0; k < 16; ++k ) a[k] = k+1;
+    Scalar            a[16];
+    int               numAligned = 0, numUnaligned = 0;
+    int               k;
+    const char*       pUn;
+    for (k = 0; k < 16; ++k) a[k] = k + 1;
 
-    for ( k = 0; k + 3 < 16; ++k )
-    {
-      const Scalar * ptr = &a[k];
+    for (k = 0; k + 3 < 16; ++k) {
+      const Scalar* ptr = &a[k];
       if (DbgOut)
-        fprintf(DbgOut, "\ninput: a = [ %f, %f, %f, %f ]\n", ptr[0], ptr[1], ptr[2], ptr[3] );
-      if ( VALIGNED(ptr) )
-      {
-        C.v = VLOAD_ALIGNED( ptr );
+        fprintf(DbgOut, "\ninput: a = [ %f, %f, %f, %f ]\n", ptr[0], ptr[1], ptr[2], ptr[3]);
+      if (VALIGNED(ptr)) {
+        C.v = VLOAD_ALIGNED(ptr);
         pUn = "";
         ++numAligned;
-      }
-      else
-      {
-        C.v = VLOAD_UNALIGNED( ptr );
+      } else {
+        C.v = VLOAD_UNALIGNED(ptr);
         pUn = "UN";
         ++numUnaligned;
       }
       if (DbgOut) {
-        fprintf(DbgOut, "C = VLOAD_%sALIGNED(&a[%d]) => {\n", pUn, k );
-        fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-        fprintf(DbgOut, "}\n" );
+        fprintf(DbgOut, "C = VLOAD_%sALIGNED(&a[%d]) => {\n", pUn, k);
+        fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+        fprintf(DbgOut, "}\n");
       }
-      //PFFFT_ASSERT4( C, 32.0F, 34.0F, 36.0F, 38.0F, "VADD(): Out C" );
+      // PFFFT_ASSERT4( C, 32.0F, 34.0F, 36.0F, 38.0F, "VADD(): Out C" );
 
-      if ( numAligned >= 1 && numUnaligned >= 4 )
-        break;
+      if (numAligned >= 1 && numUnaligned >= 4) break;
     }
-    if ( numAligned < 1 ) {
+    if (numAligned < 1) {
       fprintf(stderr, "VALIGNED() should have found at least 1 occurence!");
       ++numErrs;
     }
     /* backends without alignment requirements (NEON/WASM float) may accept
        every float address -- then there is no unaligned path to exercise */
-    if ( numUnaligned < 4 && !(VALIGNED(&a[1]) && VALIGNED(&a[2]) && VALIGNED(&a[3])) ) {
+    if (numUnaligned < 4 && !(VALIGNED(&a[1]) && VALIGNED(&a[2]) && VALIGNED(&a[3]))) {
       fprintf(stderr, "!VALIGNED() should have found at least 4 occurences!");
       ++numErrs;
     }
@@ -239,251 +260,251 @@ extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE * DbgOut)
 
   {
     SimdLayout::Union A, B, C;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A,B = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A,B = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     C.v = VADD(A.v, B.v);
     if (DbgOut) {
-      fprintf(DbgOut, "C = VADD(A,B) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "C = VADD(A,B) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 12.0F, 13.0F, 14.0F, "VADD(): Inp A" );
-    PFFFT_ASSERT4( B, 21.0F, 22.0F, 23.0F, 24.0F, "VADD(): Inp B" );
-    PFFFT_ASSERT4( C, 32.0F, 34.0F, 36.0F, 38.0F, "VADD(): Out C" );
+    PFFFT_ASSERT4(A, 11.0F, 12.0F, 13.0F, 14.0F, "VADD(): Inp A");
+    PFFFT_ASSERT4(B, 21.0F, 22.0F, 23.0F, 24.0F, "VADD(): Inp B");
+    PFFFT_ASSERT4(C, 32.0F, 34.0F, 36.0F, 38.0F, "VADD(): Out C");
   }
 
   {
     SimdLayout::Union A, B, C;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 20 + 2*k+1;
-    for ( k = 0; k < 4; ++k )  B.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 20 + 2 * k + 1;
+    for (k = 0; k < 4; ++k) B.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A,B = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A,B = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     C.v = VSUB(A.v, B.v);
     if (DbgOut) {
-      fprintf(DbgOut, "C = VSUB(A,B) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "C = VSUB(A,B) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 21.0F, 23.0F, 25.0F, 27.0F, "VSUB(): Inp A" );
-    PFFFT_ASSERT4( B, 11.0F, 12.0F, 13.0F, 14.0F, "VSUB(): Inp B" );
-    PFFFT_ASSERT4( C, 10.0F, 11.0F, 12.0F, 13.0F, "VSUB(): Out C" );
+    PFFFT_ASSERT4(A, 21.0F, 23.0F, 25.0F, 27.0F, "VSUB(): Inp A");
+    PFFFT_ASSERT4(B, 11.0F, 12.0F, 13.0F, 14.0F, "VSUB(): Inp B");
+    PFFFT_ASSERT4(C, 10.0F, 11.0F, 12.0F, 13.0F, "VSUB(): Out C");
   }
 
   {
     SimdLayout::Union A, B, C;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  B.f[k] = k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) B.f[k] = k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A,B = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A,B = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     C.v = VMUL(A.v, B.v);
     if (DbgOut) {
-      fprintf(DbgOut, "C = VMUL(A,B) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "C = VMUL(A,B) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 12.0F, 13.0F, 14.0F, "VMUL(): Inp A" );
-    PFFFT_ASSERT4( B,  1.0F,  2.0F,  3.0F,  4.0F, "VMUL(): Inp B" );
-    PFFFT_ASSERT4( C, 11.0F, 24.0F, 39.0F, 56.0F, "VMUL(): Out C" );
+    PFFFT_ASSERT4(A, 11.0F, 12.0F, 13.0F, 14.0F, "VMUL(): Inp A");
+    PFFFT_ASSERT4(B, 1.0F, 2.0F, 3.0F, 4.0F, "VMUL(): Inp B");
+    PFFFT_ASSERT4(C, 11.0F, 24.0F, 39.0F, 56.0F, "VMUL(): Out C");
   }
 
   {
     SimdLayout::Union A, B, C, D;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  B.f[k] = k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 10 + k;
-    for ( k = 0; k < 4; ++k )  D.f[k] = 40 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) B.f[k] = k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 10 + k;
+    for (k = 0; k < 4; ++k) D.f[k] = 40 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A,B,C = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "  Inp C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A,B,C = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "  Inp C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     D.v = VMADD(A.v, B.v, C.v);
     if (DbgOut) {
-      fprintf(DbgOut, "D = VMADD(A,B,C) => {\n" );
-      fprintf(DbgOut, "  Out D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "D = VMADD(A,B,C) => {\n");
+      fprintf(DbgOut, "  Out D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 12.0F, 13.0F, 14.0F, "VMADD(): Inp A" );
-    PFFFT_ASSERT4( B,  1.0F,  2.0F,  3.0F,  4.0F, "VMADD(): Inp B" );
-    PFFFT_ASSERT4( C, 10.0F, 11.0F, 12.0F, 13.0F, "VMADD(): Inp C" );
-    PFFFT_ASSERT4( D, 21.0F, 35.0F, 51.0F, 69.0F, "VMADD(): Out D" );
+    PFFFT_ASSERT4(A, 11.0F, 12.0F, 13.0F, 14.0F, "VMADD(): Inp A");
+    PFFFT_ASSERT4(B, 1.0F, 2.0F, 3.0F, 4.0F, "VMADD(): Inp B");
+    PFFFT_ASSERT4(C, 10.0F, 11.0F, 12.0F, 13.0F, "VMADD(): Inp C");
+    PFFFT_ASSERT4(D, 21.0F, 35.0F, 51.0F, 69.0F, "VMADD(): Out D");
   }
 
   {
     SimdLayout::Union A, B, C, D;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
-    for ( k = 0; k < 4; ++k )  D.f[k] = 40 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
+    for (k = 0; k < 4; ++k) D.f[k] = 40 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A,B = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A,B = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     interleave2_u(A, B, &C, &D);
     if (DbgOut) {
-      fprintf(DbgOut, "INTERLEAVE2(A,B, => C,D) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "  Out D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "INTERLEAVE2(A,B, => C,D) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "  Out D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 12.0F, 13.0F, 14.0F, "INTERLEAVE2() Inp A" );
-    PFFFT_ASSERT4( B, 21.0F, 22.0F, 23.0F, 24.0F, "INTERLEAVE2() Inp B" );
-    PFFFT_ASSERT4( C, 11.0F, 21.0F, 12.0F, 22.0F, "INTERLEAVE2() Out C" );
-    PFFFT_ASSERT4( D, 13.0F, 23.0F, 14.0F, 24.0F, "INTERLEAVE2() Out D" );
+    PFFFT_ASSERT4(A, 11.0F, 12.0F, 13.0F, 14.0F, "INTERLEAVE2() Inp A");
+    PFFFT_ASSERT4(B, 21.0F, 22.0F, 23.0F, 24.0F, "INTERLEAVE2() Inp B");
+    PFFFT_ASSERT4(C, 11.0F, 21.0F, 12.0F, 22.0F, "INTERLEAVE2() Out C");
+    PFFFT_ASSERT4(D, 13.0F, 23.0F, 14.0F, 24.0F, "INTERLEAVE2() Out D");
   }
 
   {
     SimdLayout::Union A, B, C, D;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
-    for ( k = 0; k < 4; ++k )  D.f[k] = 40 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
+    for (k = 0; k < 4; ++k) D.f[k] = 40 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A,B = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A,B = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     uninterleave2_u(A, B, &C, &D);
     if (DbgOut) {
-      fprintf(DbgOut, "UNINTERLEAVE2(A,B, => C,D) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "  Out D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "UNINTERLEAVE2(A,B, => C,D) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "  Out D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 12.0F, 13.0F, 14.0F, "UNINTERLEAVE2() Inp A" );
-    PFFFT_ASSERT4( B, 21.0F, 22.0F, 23.0F, 24.0F, "UNINTERLEAVE2() Inp B" );
-    PFFFT_ASSERT4( C, 11.0F, 13.0F, 21.0F, 23.0F, "UNINTERLEAVE2() Out C" );
-    PFFFT_ASSERT4( D, 12.0F, 14.0F, 22.0F, 24.0F, "UNINTERLEAVE2() Out D" );
+    PFFFT_ASSERT4(A, 11.0F, 12.0F, 13.0F, 14.0F, "UNINTERLEAVE2() Inp A");
+    PFFFT_ASSERT4(B, 21.0F, 22.0F, 23.0F, 24.0F, "UNINTERLEAVE2() Inp B");
+    PFFFT_ASSERT4(C, 11.0F, 13.0F, 21.0F, 23.0F, "UNINTERLEAVE2() Out C");
+    PFFFT_ASSERT4(D, 12.0F, 14.0F, 22.0F, 24.0F, "UNINTERLEAVE2() Out D");
   }
 
   {
     SimdLayout::Union A, B, C, D;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
-    for ( k = 0; k < 4; ++k )  D.f[k] = 40 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
+    for (k = 0; k < 4; ++k) D.f[k] = 40 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A,B,C,D = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "  Inp C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "  Inp D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A,B,C,D = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "  Inp C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "  Inp D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     transpose4_u(&A, &B, &C, &D);
     if (DbgOut) {
-      fprintf(DbgOut, "VTRANSPOSE4(A,B,C,D) => {\n" );
-      fprintf(DbgOut, "  Out A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Out B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "  Out D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "VTRANSPOSE4(A,B,C,D) => {\n");
+      fprintf(DbgOut, "  Out A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Out B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "  Out D:  %f, %f, %f, %f\n", D.f[0], D.f[1], D.f[2], D.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 21.0F, 31.0F, 41.0F, "VTRANSPOSE4(): Out A" );
-    PFFFT_ASSERT4( B, 12.0F, 22.0F, 32.0F, 42.0F, "VTRANSPOSE4(): Out B" );
-    PFFFT_ASSERT4( C, 13.0F, 23.0F, 33.0F, 43.0F, "VTRANSPOSE4(): Out C" );
-    PFFFT_ASSERT4( D, 14.0F, 24.0F, 34.0F, 44.0F, "VTRANSPOSE4(): Out D" );
+    PFFFT_ASSERT4(A, 11.0F, 21.0F, 31.0F, 41.0F, "VTRANSPOSE4(): Out A");
+    PFFFT_ASSERT4(B, 12.0F, 22.0F, 32.0F, 42.0F, "VTRANSPOSE4(): Out B");
+    PFFFT_ASSERT4(C, 13.0F, 23.0F, 33.0F, 43.0F, "VTRANSPOSE4(): Out C");
+    PFFFT_ASSERT4(D, 14.0F, 24.0F, 34.0F, 44.0F, "VTRANSPOSE4(): Out D");
   }
 
   {
     SimdLayout::Union A, B, C;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  B.f[k] = 20 + k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A,B = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A,B = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "  Inp B:  %f, %f, %f, %f\n", B.f[0], B.f[1], B.f[2], B.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     C.v = VSWAPHL(A.v, B.v);
     if (DbgOut) {
-      fprintf(DbgOut, "C = VSWAPHL(A,B) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "C = VSWAPHL(A,B) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 12.0F, 13.0F, 14.0F, "VSWAPHL(): Inp A" );
-    PFFFT_ASSERT4( B, 21.0F, 22.0F, 23.0F, 24.0F, "VSWAPHL(): Inp B" );
-    PFFFT_ASSERT4( C, 21.0F, 22.0F, 13.0F, 14.0F, "VSWAPHL(): Out C" );
+    PFFFT_ASSERT4(A, 11.0F, 12.0F, 13.0F, 14.0F, "VSWAPHL(): Inp A");
+    PFFFT_ASSERT4(B, 21.0F, 22.0F, 23.0F, 24.0F, "VSWAPHL(): Inp B");
+    PFFFT_ASSERT4(C, 21.0F, 22.0F, 13.0F, 14.0F, "VSWAPHL(): Out C");
   }
 
   {
     SimdLayout::Union A, C;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
-    for ( k = 0; k < 4; ++k )  C.f[k] = 30 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
+    for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     C.v = VREV_S(A.v);
     if (DbgOut) {
-      fprintf(DbgOut, "C = VREV_S(A) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "C = VREV_S(A) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 12.0F, 13.0F, 14.0F, "VREV_S(): Inp A" );
-    PFFFT_ASSERT4( C, 14.0F, 13.0F, 12.0F, 11.0F, "VREV_S(): Out C" );
+    PFFFT_ASSERT4(A, 11.0F, 12.0F, 13.0F, 14.0F, "VREV_S(): Inp A");
+    PFFFT_ASSERT4(C, 14.0F, 13.0F, 12.0F, 11.0F, "VREV_S(): Out C");
   }
 
   {
     SimdLayout::Union A, C;
-    int k;
-    for ( k = 0; k < 4; ++k )  A.f[k] = 10 + k+1;
+    int               k;
+    for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
 
     if (DbgOut) {
-      fprintf(DbgOut, "\ninput: A = {\n" );
-      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "\ninput: A = {\n");
+      fprintf(DbgOut, "  Inp A:  %f, %f, %f, %f\n", A.f[0], A.f[1], A.f[2], A.f[3]);
+      fprintf(DbgOut, "}\n");
     }
     C.v = VREV_C(A.v);
     if (DbgOut) {
-      fprintf(DbgOut, "C = VREV_C(A) => {\n" );
-      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3] );
-      fprintf(DbgOut, "}\n" );
+      fprintf(DbgOut, "C = VREV_C(A) => {\n");
+      fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
+      fprintf(DbgOut, "}\n");
     }
-    PFFFT_ASSERT4( A, 11.0F, 12.0F, 13.0F, 14.0F, "VREV_C(): Inp A" );
-    PFFFT_ASSERT4( C, 13.0F, 14.0F, 11.0F, 12.0F, "VREV_C(): Out A" );
+    PFFFT_ASSERT4(A, 11.0F, 12.0F, 13.0F, 14.0F, "VREV_C(): Inp A");
+    PFFFT_ASSERT4(C, 13.0F, 14.0F, 11.0F, 12.0F, "VREV_C(): Out A");
   }
 
   numErrs += OpsTest<SimdLayout>().errors();
@@ -492,16 +513,10 @@ extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE * DbgOut)
   return numErrs;
 }
 
-#else  /* if ( SIMD_SZ == 4 ) */
+#else /* if ( SIMD_SZ == 4 ) */
 
-extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)()
-{
-}
+extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)() {}
 
-extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE *)
-{
-  return -1;
-}
+extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE*) { return -1; }
 
-#endif  /* end if ( SIMD_SZ == 4 ) */
-
+#endif /* end if ( SIMD_SZ == 4 ) */
