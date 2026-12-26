@@ -10,6 +10,17 @@
 #define PF_ARITHMETIC_HALVES    3
 #define PF_ARITHMETIC_OPERATORS 4
 
+/* A mark for functions that need more 32-byte vectors at a time than AVX has registers. The
+   compiler saves the others on the stack. Clang aligns the stack for them only in a function with
+   this mark or with a frame pointer (the default on macOS). Otherwise every second saved vector can
+   cross a cache line, depending on the stack of the caller. GCC aligns the stack without the mark,
+   but not on Windows. With AVX-512 there are 32 registers, and these functions save no vectors. */
+#if defined(__clang__) && defined(__AVX__) && !defined(__AVX512VL__)
+#  define PF_ALIGN_STACK __attribute__((force_align_arg_pointer))
+#else
+#  define PF_ALIGN_STACK
+#endif
+
 /* How the kernels that also reorder (fft/reorder.hpp) access their
    streams: by whole vectors, or by pairs of scalars, each pair at its own place.
    A backend that has the functions for pairs says in its member pair_access where

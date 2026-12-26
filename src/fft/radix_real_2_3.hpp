@@ -303,13 +303,13 @@ template <class L> struct RealPass<L, 3>
 
   template <int F>
   static NEVER_INLINE(void) radf3(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa1, const Scalar* wa2)
+                                  const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2)
   {
     bodyf<F>(ido, l1, cc, ch, wa1, wa2);
   }
   template <int F>
   static NEVER_INLINE(void) radb3(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa1, const Scalar* wa2)
+                                  const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2)
   {
     bodyb<F>(ido, l1, cc, ch, wa1, wa2);
   }

@@ -244,6 +244,7 @@ These are constants in the sources. The measurements are here for someone who wa
 | `RealPass<L, 4>::row_max_bytes` (`radix_real_4.hpp`) | 2 KiB | Up to this row length, a pass finishes a block before it starts the next, instead of three sweeps. 2 KiB was up to 3.4% faster than 512 bytes and 1 KiB (EPYC 7763, 9V45, 8192 and 16384 points) |
 | `RealPass<L, 4>::block_loop_min_bytes` | 64 KiB on 64-bit Arm, else 0 | In the L1 cache these loops cost f32 1 to 3.4% with Clang (Neoverse N2, V3, a phone) and f64 1 to 5% on Apple. A few gained there: f64 up to 3.2% with GCC (Neoverse), f32 1.7% (M2) and 2.9% (the phone, below 256 points). Beyond it they gained 2 to 10% (Neoverse V3). On x86 they pay in the cache too, up to 11% (EPYC 7763, GCC) |
 | `SplitTop::chunk_bytes` (`split_top.hpp`) | 128 KiB | The backward pass at the top of a split preprocesses this much of each block at a time. 64 to 512 KiB were equally fast on the M2, 16 to 256 KiB on the MT6878. Without chunks it was up to 12% slower than two sweeps (M2). With chunks of 2 KiB it was also slower than two sweeps |
+| `Split::end_write_streaming` (`split.hpp`) | 128 stores to 16 lines, before each block of 256 KiB or more, from two split levels on | Without it, a Cortex-A78 (MT6878, Clang) ran complex f64 transforms of 196608, 262144, 393216, 552960 and 1048576 points 10 to 18% slower, and 98304 points about 5%. 96 stores were enough. 64 stores, or 128 to one line, had no effect. Before blocks of 96 and 128 KiB the stores cost 4 to 8% (f32 196608 and 262144, f64 98304), and with one split level up to 12% (f64 65536). A call takes 0.12 µs on the A78, 0.2 µs on the A55 and 0.05 µs on the M2. Cortex-A55, Neoverse N2 and EPYC 7763: no difference |
 | `Setup::top_il_min_length` (`setup.hpp`) | 48 points | From this length on, the first or last pass of a complex transform also separates or interleaves the real and imaginary parts. At 48 points that gained up to 22% (i7-8700B). At 32 it lost 3 to 8% (i7-8700B, Neoverse N2), but gained 6% on the Xeon 6975P-C and, in f64, on the Cobalt 100 (cl.exe) |
 
 - **One radix-8 pass, the last one** (`factors.hpp`). It needs no twiddles there. As 8, 8, 8, 8,
@@ -265,6 +266,13 @@ simpler, but slower:
 | A transform without a work array calls the code for one with a work array (`transform.hpp`) | up to 11% at f32 real 32 (M2) |
 | `split_top_inplace_ps` inline, so that every transform has its array on the stack (`split.hpp`) | up to 19% at the shortest lengths (i7-8700B, Clang) |
 | The loops of the complex passes also do the step before the first pass, instead of loops of their own (`split_top.hpp`) | up to 3.4% at f64 in the cache (M2) |
+| `pffft_zreorder` stores the two results of a complex element without variables between (`reorder.hpp`) | 17 to 22% for f64 backward up to 1024 points (M2, Clang) |
+| `pffft_zreorder` unrolls its loop over the lanes also where a vector is two registers (`reorder.hpp`) | 7 to 11% for f64 backward from 12288 points, about 40% at 6144 (M2) |
+| The sines of the complex radix-5 pass as static constants (`radix_complex_2_to_5.hpp`) | 4 to 8% backward at 400 to 12800 points (Cortex-A78, 32 bits, GCC 14) |
+| `interleave2` and `uninterleave2` write their first output first (`pf_neon_float.h`) | about 1% for f32 complex forward up to 2048 points (M2) |
+| `copy_vectors` as one loop over single vectors (`transform.hpp`) | up to 4% (Cortex-A78), 5% (Neoverse N2) and 6% (EPYC 7763) for f32 in place, Clang. `memcpy` lost 9% at f32 real 32768 (M2) |
+| GCC orders the half-vector stores of `store_transpose8` as it likes (`pf_avx_float.h`) | 8 to 11% for unordered backward f32 complex transforms from 4096 points (Xeon 8370C and 8573C). The fixed order costs about 1% at 512 to 1536 points (Xeon 8573C, 6975P-C). In order for both parts it would cost 2 to 3.5% there |
+| `cos_sin_2pi_ps` returns a struct instead of storing its two results (`factors.hpp`) | 11 to 18% of the time of a setup (M2, Clang) |
 
 ## How to measure and choose
 

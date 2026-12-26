@@ -82,14 +82,8 @@ struct RadixCounts
   }
 };
 
-/* the cosine and the sine of an angle */
-struct CosSin
-{
-  Scalar cos, sin;
-};
-
 /*
-  cos and sin of 2*pi*m/n, for every twiddle table of the setup.
+  *c and *s are the cosine and the sine of 2*pi*m/n, for every twiddle table of the setup.
 
   The function reduces the angle exactly, with integers, to one of at most
   pi/4. Then it evaluates the reduced angle in double precision. So the
@@ -102,9 +96,15 @@ struct CosSin
   the passes. They would be most of the error of the f64 transforms
   (docs/accuracy.md).
 
+  The function stores the two values and does not return them: for a returned
+  struct, Clang on Arm replaces the branches of the switch by conditional
+  selects. The branches are faster, because the CPU predicts them well.
+  The function is always inlined: GCC does not do so by itself, and the calls
+  make a setup slower.
+
   0 <= m, 0 < n, and 4*m must not overflow (n <= max_fft_size).
 */
-CosSin cos_sin_2pi_ps(int m, int n)
+ALWAYS_INLINE(void) cos_sin_2pi_ps(int m, int n, Scalar* c, Scalar* s)
 {
   m           %= n;
   const int q  = (4 * m) / n; /* the angle is (q + r/n)*pi/2, 0 <= r < n */
@@ -113,16 +113,23 @@ CosSin cos_sin_2pi_ps(int m, int n)
   const bool   swap = 2 * r > n;
   const double x    = (0.5 * M_PI * (swap ? n - r : r)) / n; /* 0 <= x <= pi/4 */
   const double cx = cos(x), sx = sin(x);
-  const Scalar c = (Scalar) (swap ? sx : cx), s = (Scalar) (swap ? cx : sx);
+  const Scalar cr = (Scalar) (swap ? sx : cx), sr = (Scalar) (swap ? cx : sx);
   switch (q) {
   case 0:
-    return {c, s};
+    *c = cr;
+    *s = sr;
+    break;
   case 1:
-    return {-s, c};
+    *c = -sr;
+    *s = cr;
+    break;
   case 2:
-    return {-c, -s};
+    *c = -cr;
+    *s = -sr;
+    break;
   default:
-    return {s, -c};
+    *c = sr;
+    *s = -cr;
   }
 }
 
@@ -141,9 +148,9 @@ void lane_twiddles(int N, int Ncvec, Scalar* e)
     int i = k / lanes;
     int j = k % lanes;
     for (int m = 0; m < lanes - 1; ++m) {
-      const CosSin w                                 = cos_sin_2pi_ps((m + 1) * k, N);
-      e[(2 * (i * (lanes - 1) + m) + 0) * lanes + j] = w.cos;
-      e[(2 * (i * (lanes - 1) + m) + 1) * lanes + j] = -w.sin;
+      Scalar *c = &e[2 * (i * (lanes - 1) + m) * lanes + j], *s = c + lanes;
+      cos_sin_2pi_ps((m + 1) * k, N, c, s);
+      *s = -*s;
     }
   }
 }
@@ -228,11 +235,8 @@ void pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa)
   factors.for_each_pass([&](int ip, int l1, int ido) {
     const int first = real ? 1 : 0, pairs = real ? (ido - 1) / 2 : ido;
     for (int j = 1; j < ip; ++j) {
-      for (int i = 0; i < pairs; ++i) {
-        const CosSin w = cos_sin_2pi_ps((first + i) * j * l1, n);
-        wa[2 * i]      = w.cos;
-        wa[2 * i + 1]  = w.sin;
-      }
+      for (int i = 0; i < pairs; ++i)
+        cos_sin_2pi_ps((first + i) * j * l1, n, &wa[2 * i], &wa[2 * i + 1]);
       wa += ido * vec_per_elem;
     }
   });

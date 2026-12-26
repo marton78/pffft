@@ -124,17 +124,19 @@ struct NeonF32x4
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return vld1q_f32(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vst1q_f32(p, v); }
 
+  /* The second output is written first, here and in uninterleave2: in the other
+     order Clang's loops of passb8_il and passb6_il are longer. */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const float32x4x2_t t = vzipq_f32(a, b);
-    lo                    = t.val[0];
     hi                    = t.val[1];
+    lo                    = t.val[0];
   }
   static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
   {
     const float32x4x2_t t = vuzpq_f32(a, b);
-    even                  = t.val[0];
     odd                   = t.val[1];
+    even                  = t.val[0];
   }
 #  ifdef __arm__
   /* inline asm (vtrn, vswp), which is faster than intrinsics */
@@ -175,20 +177,6 @@ struct NeonF32x4
 };
 } /* namespace */
 #  define PF_OPS NeonF32x4
-
-/* The macros copy the inputs before the call and the outputs after it. If the
-   functions write the outputs, Clang computes the addresses in another way, and
-   either the loop of passb8_il or that of passb4_il gets longer. */
-#  define PF_NEON_SHUFFLE(function, a, b, out0, out1) \
-    do {                                              \
-      const typename Ops::Reg a_ = (a), b_ = (b);     \
-      typename Ops::Reg       out0_, out1_;           \
-      function(a_, b_, out0_, out1_);                 \
-      out0 = out0_;                                   \
-      out1 = out1_;                                   \
-    } while (0)
-#  define INTERLEAVE2(a, b, lo, hi)      PF_NEON_SHUFFLE(Ops::interleave2, a, b, lo, hi)
-#  define UNINTERLEAVE2(a, b, even, odd) PF_NEON_SHUFFLE(Ops::uninterleave2, a, b, even, odd)
 
 #  define SIMD_SZ 4
 
