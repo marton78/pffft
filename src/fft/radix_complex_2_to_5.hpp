@@ -427,12 +427,10 @@ template <class L> struct CplxPass<L, 4>
                                   [[maybe_unused]] const Scalar* wa3)
   {
     if constexpr ((F & PF_RI4) != 0) {
-      assert(ido == 2);
       assume(ido == 2);
       if ((F & PF_LINES) && l1 % 2 == 0) ri2<F, Sign, 2, false>(l1, cc, ch);
       else ri2<F, Sign, 1, false>(l1, cc, ch);
     } else if constexpr ((F & PF_ROWS) != 0) {
-      assert(ido > 2 && l1 % 2 == 0);
       assume(ido > 2 && l1 % 2 == 0);
       rows2<F, Sign>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else if ((F & PF_LINES) && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0)) {

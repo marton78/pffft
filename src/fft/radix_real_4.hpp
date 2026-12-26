@@ -396,7 +396,6 @@ template <class L> struct RealPass<L, 4>
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
       if (pf & PF_ROWS) {
-        assert(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
         return;
@@ -640,7 +639,6 @@ template <class L> struct RealPass<L, 4>
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
       if (pf & PF_ROWS) {
-        assert(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
         return;
