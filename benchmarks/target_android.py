@@ -7,8 +7,9 @@ device over adb.
 Needs adb on the PATH and an Android NDK: $ANDROID_NDK or $ANDROID_NDK_HOME,
 else the newest one in the ndk/ directory of $ANDROID_HOME or of the SDK's
 default location. The ABI is the device's (ro.product.cpu.abi), or another one
-that it runs: android[:SERIAL]/armeabi-v7a. The API level is 24. A run copies its binaries into /data/local/tmp/pffft-bench/ and deletes
-that directory when it ends, so one device serves one run at a time.
+that it runs: android[:SERIAL]/armeabi-v7a. The API level is 24. A run copies
+its binaries into /data/local/tmp/pffft-bench/ and deletes that directory when
+it ends, so one device serves one run at a time.
 """
 from __future__ import annotations
 

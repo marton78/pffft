@@ -289,7 +289,8 @@ def launch(spec: str, cmd: list) -> int:
     o, c = cmd.index("-o"), cmd.index("-c")
     obj = cmd[o + 1]
     s1, s2 = obj + ".s", obj + ".order.s"
-    comp = list(cmd)
+    # no debug information (the Android NDK asks for it): its .loc lines need the numbers of the .file lines before them
+    comp = [*cmd, "-g0"]
     comp[c], comp[o + 1] = "-S", s1
     r = subprocess.call(comp)
     if r:
