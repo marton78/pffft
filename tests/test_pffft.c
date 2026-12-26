@@ -110,7 +110,7 @@ int test(int N, int cplx, int useOrdered) {
   pffft_scalar amp = (pffft_scalar)1.0;
   double freq, dPhi, phi, phi0;
   double pwr, pwrCar, pwrOther, err, errSum, mag, expextedMag;
-  int k, j, m, iter, kmaxOther, retError = 0;
+  int k, j, m, iter, kmaxOther = -1, retError = 0;
   int step = N/16;
   const double expectedDynRange = ( N & (N-1) ) ? EXPECTED_DYN_RANGE_NON_POW2 : EXPECTED_DYN_RANGE;
 
@@ -254,7 +254,8 @@ int test(int N, int cplx, int useOrdered) {
         }
       }
 
-      if ( PWR2LOG(pwrCar) - PWR2LOG(pwrOther) < expectedDynRange ) {
+      /* !(a >= b), here and below, is also true for NaN, a < b is not */
+      if ( !(PWR2LOG(pwrCar) - PWR2LOG(pwrOther) >= expectedDynRange) ) {
         printf("%s fft %d amp %f iter %d:\n", (cplx ? "cplx":"real"), N, amp, iter);
         printf("  carrier power  at bin %d: %g == %f dB\n", k, pwrCar, PWR2LOG(pwrCar) );
         printf("  carrier mag || at bin %d: %g\n", k, sqrt(pwrCar) );
@@ -268,7 +269,7 @@ int test(int N, int cplx, int useOrdered) {
       if ( k > 0 && k != N/2 )
       {
         phi = atan2( Y[2*k+1], Y[2*k] );
-        if ( fabs( phi - phi0) > DEG_ERR_LIMIT * M_PI / 180.0 )
+        if ( !(fabs( phi - phi0) <= DEG_ERR_LIMIT * M_PI / 180.0) )
         {
         retError = 1;
         printf("%s fft %d  bin %d amp %f : phase mismatch! phase = %f deg   expected = %f deg\n",
@@ -278,7 +279,7 @@ int test(int N, int cplx, int useOrdered) {
 
       expextedMag = cplx ? amp : ( (k == 0 || k == N/2) ? amp : (amp/2) );
       mag = sqrt(pwrCar) / N;
-      if ( fabs(mag - expextedMag) > MAG_ERR_LIMIT )
+      if ( !(fabs(mag - expextedMag) <= MAG_ERR_LIMIT) )
       {
         retError = 1;
         printf("%s fft %d  bin %d amp %f : mag = %g   expected = %g\n", (cplx ? "cplx":"real"), N, k, amp, mag, expextedMag );
@@ -323,7 +324,7 @@ int test(int N, int cplx, int useOrdered) {
         errSum += err;
       }
 
-      if ( errSum > N * 1E-7 )
+      if ( !(errSum <= N * 1E-7) )
       {
         retError = 1;
         printf("%s fft %d  bin %d : inverse FFT doesn't match original signal! errSum = %g ; mean err = %g\n", (cplx ? "cplx":"real"), N, k, errSum, errSum / N);
@@ -415,7 +416,7 @@ static int test_zconvolve_unscaled(int N)
   for ( j = 0; j < N-4; ++j ) {
     pffft_scalar expected = (pffft_scalar)(X[j]);
     pffft_scalar got      = (pffft_scalar)(Y[j+4] / N);
-    if ( fabs(got - expected) > 1e-4 ) {
+    if ( !(fabs(got - expected) <= 1e-4) ) {
       printf("real fft %d: delayed convolution mismatch at j = %d : got %g, expected %g\n",
              N, j, (double)got, (double)expected);
       retError = 1;
@@ -471,7 +472,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)C0[j] + (double)D[j];
-    if ( fabs(got - want) > 1e-5 * (fabs(want) + 1.0) ) {
+    if ( !(fabs(got - want) <= 1e-5 * (fabs(want) + 1.0)) ) {
       printf("zconvolve_accumulate %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -486,7 +487,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)A[j] + (double)D[j];
-    if ( fabs(got - want) > 1e-5 * (fabs(want) + 1.0) ) {
+    if ( !(fabs(got - want) <= 1e-5 * (fabs(want) + 1.0)) ) {
       printf("in-place zconvolve_accumulate(a, b, a) %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -498,7 +499,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)B[j] + (double)D[j];
-    if ( fabs(got - want) > 1e-5 * (fabs(want) + 1.0) ) {
+    if ( !(fabs(got - want) <= 1e-5 * (fabs(want) + 1.0)) ) {
       printf("in-place zconvolve_accumulate(a, b, b) %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -587,7 +588,7 @@ static int test_zerophase(int N)
   {
     int lin_bad = -1;
     for ( j = 0; j < N; ++j ) {
-      if ( fabs((double)(HZP[j]*2 - CRef[j])) > 1e-3 * (fabs((double)HZP[j]) + 1.0) ) {
+      if ( !(fabs((double)(HZP[j]*2 - CRef[j])) <= 1e-3 * (fabs((double)HZP[j]) + 1.0)) ) {
         lin_bad = j;
         break;
       }
@@ -632,7 +633,7 @@ static int test_zerophase(int N)
       pffft_scalar ref = 0;
       for ( k = -4; k <= 4; ++k )
         ref += (pffft_scalar)(ht[4+k] * X[(j-k+N) % N]);
-      if ( fabs((double)(Y[j]) - (double)(ref)) > 1e-4 * (fabs((double)ref) + 1.0) ) {
+      if ( !(fabs((double)(Y[j]) - (double)(ref)) <= 1e-4 * (fabs((double)ref) + 1.0)) ) {
         printf("zero-phase fft %d: sample %d : got %g expected %g\n", N, j, (double)(Y[j]), (double)ref);
         retError = 1;
         break;
@@ -655,7 +656,7 @@ static int test_zerophase(int N)
      zconvolve_scale's REAL epilogue writes the DC and Nyquist lanes with
      the same component-wise products -- so every float must match. */
   for ( j = 0; j < N; ++j ) {
-    if ( fabs((double)(C[j] - CRef[j])) > 1e-3 ) {
+    if ( !(fabs((double)(C[j] - CRef[j])) <= 1e-3) ) {
       printf("zero-phase fft %d: zp convolve differs from plain convolve at float %d\n", N, j);
       retError = 1;
       break;
@@ -815,7 +816,7 @@ static int test_eight_lanes(void)
           err += ((double)y8[k] - y4[k]) * ((double)y8[k] - y4[k]);
           ref += (double)y4[k] * y4[k];
         }
-        if (err > tol * tol * ref) {
+        if (!(err <= tol * tol * ref)) {
           printf("complex %d %s: eight lanes differ from four by %g (relative)\n", N, d ? "backward" : "forward", sqrt(err / ref));
           ret = 1;
         }
@@ -842,7 +843,7 @@ static int test_eight_lanes(void)
           err += e * e;
           ref += (double)x[k] * x[k];
         }
-        if (err > tol * tol * ref) { printf("complex %d: the unordered round trip is off by %g\n", N, sqrt(err / ref)); ret = 1; }
+        if (!(err <= tol * tol * ref)) { printf("complex %d: the unordered round trip is off by %g\n", N, sqrt(err / ref)); ret = 1; }
       }
       /* the unordered output: another order with eight lanes */
       PF(transform)(s8, x, y8, w, PFFFT_FORWARD);
@@ -884,7 +885,7 @@ static int test_eight_lanes(void)
           err += ((double)y8[k] - y4[k]) * ((double)y8[k] - y4[k]);
           ref += (double)y4[k] * y4[k];
         }
-        if (err > tol * tol * ref) {
+        if (!(err <= tol * tol * ref)) {
           printf("complex %d: convolution %d with eight lanes differs from four by %g (relative)\n", N, d, sqrt(err / ref));
           ret = 1;
         }

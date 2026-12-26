@@ -130,7 +130,7 @@ Ttest(int N, bool useOrdered)
   FftScalar* Ys = reinterpret_cast<FftScalar*>(Y.data()); // for Y = forward(X)
   FftScalar* Zs = reinterpret_cast<FftScalar*>(Z.data()); // for Z = inverse(Y) = inverse( forward(X) )
 
-  int k, j, m, iter, kmaxOther;
+  int k, j, m, iter, kmaxOther = -1;
   bool retError = false;
   double freq, dPhi, phi, phi0;
   double pwr, pwrCar, pwrOther, err, errSum, mag, expextedMag;
@@ -202,7 +202,8 @@ Ttest(int N, bool useOrdered)
         }
       }
 
-      if (PWR2LOG(pwrCar) - PWR2LOG(pwrOther) < EXPECTED_DYN_RANGE) {
+      /* !(a >= b), here and below, is also true for NaN, a < b is not */
+      if (!(PWR2LOG(pwrCar) - PWR2LOG(pwrOther) >= EXPECTED_DYN_RANGE)) {
         printf("%s fft %d amp %f iter %d:\n",
                (cplx ? "cplx" : "real"),
                N,
@@ -226,7 +227,7 @@ Ttest(int N, bool useOrdered)
 
       if (k > 0 && k != N / 2) {
         phi = atan2(Ys[2 * k + 1], Ys[2 * k]);
-        if (fabs(phi - phi0) > DEG_ERR_LIMIT * M_PI / 180.0) {
+        if (!(fabs(phi - phi0) <= DEG_ERR_LIMIT * M_PI / 180.0)) {
           retError = true;
           printf("%s fft %d  bin %d amp %f : phase mismatch! phase = %f deg   "
                  "expected = %f deg\n",
@@ -241,7 +242,7 @@ Ttest(int N, bool useOrdered)
 
       expextedMag = cplx ? amp : ((k == 0 || k == N / 2) ? amp : (amp / 2));
       mag = sqrt(pwrCar) / N;
-      if (fabs(mag - expextedMag) > MAG_ERR_LIMIT) {
+      if (!(fabs(mag - expextedMag) <= MAG_ERR_LIMIT)) {
         retError = true;
         printf("%s fft %d  bin %d amp %f : mag = %g   expected = %g\n",
                (cplx ? "cplx" : "real"),
@@ -267,7 +268,7 @@ Ttest(int N, bool useOrdered)
         errSum += err;
       }
 
-      if (errSum > N * 1E-7) {
+      if (!(errSum <= N * 1E-7)) {
         retError = true;
         printf("%s fft %d  bin %d : inverse FFT doesn't match original signal! "
                "errSum = %g ; mean err = %g\n",
@@ -385,7 +386,7 @@ ZPtest(int N)
     double ref = 0;
     for (k = -4; k <= 4; ++k)
       ref += double(ht[4 + k]) * double(X[(j - k + N) % N]);
-    if (std::abs(double(Y[j]) - ref) > 1e-3) {
+    if (!(std::abs(double(Y[j]) - ref) <= 1e-3)) {
       printf("zp wrapper: circular convolution mismatch at %d : %g vs %g\n",
              j, double(Y[j]), ref);
       retError = true;
