@@ -93,8 +93,8 @@ extern "C" void PF_VNAME(default_tuning)(pffft_tuning_t* tuning, size_t size)
 static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& t)
 {
   /* int indices would overflow for a longer transform */
-  assert(N <= SimdFft::max_length);
-  if (N > SimdFft::max_length || !is_valid_size(N, transform)) return nullptr;
+  assert(N <= max_fft_size);
+  if (N > max_fft_size || !is_valid_size(N, transform)) return nullptr;
   if constexpr (SimdBackend::has_eight) {
     /* Eight lanes take the complex transforms
        - whose length is a multiple of 64 (8*8);

@@ -280,8 +280,8 @@ set(PFFFT_FFT_HEADERS
   src/fft/radix_real_5_8_6.hpp
   src/fft/preprocess_block.hpp
   src/fft/split_top.hpp
-  src/fft/fft.hpp
   src/fft/factors.hpp
+  src/fft/fft.hpp
   src/fft/passes.hpp
   src/fft/split.hpp
   src/fft/setup.hpp

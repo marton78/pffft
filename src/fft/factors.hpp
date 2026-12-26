@@ -3,7 +3,7 @@
    Contract: The functions run when a setup is made. The length has no prime factor above 5
    (is_valid_size).
 
-   Needs: Fft, Factors (fft.hpp), M_PI (sizes.hpp).
+   Needs: the layout (pffft_layout.hpp), divide_out, max_fft_size and M_PI (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -18,6 +18,45 @@
 */
 
 namespace {
+
+/* The factors of the length of a transform: 2, 3, 4, 5, 6 or 8 each. Each factor is the radix of a
+   pass. */
+struct Factors
+{
+  static constexpr int max_count = 23;
+
+  int length, count = 0;
+  int radix[max_count];
+
+  /* a factor and how often it is in the list one after the other */
+  struct Repeated
+  {
+    int radix, copies;
+  };
+  /* the factors of n in the order of `parts` */
+  template <int Parts> Factors(int n, const Repeated (&parts)[Parts]) : length(n)
+  {
+    for (const Repeated& part : parts) {
+      assert(count + part.copies <= max_count);
+      for (int i = 0; i < part.copies; ++i) radix[count++] = part.radix;
+    }
+  }
+
+  /* Calls visit(ip, l1, ido) for each pass, in the order of the factors:
+       ip   the radix of the pass
+       l1   the product of the factors before ip
+       ido  the product of the factors after ip */
+  template <class Visit> void for_each_pass(const Visit& visit) const
+  {
+    int l1 = 1;
+    for (int k = 0; k < count; ++k) {
+      const int ip = radix[k];
+      visit(ip, l1, length / (l1 * ip));
+      l1 *= ip;
+    }
+  }
+};
+
 /* How often 4, 2, 3 and 5 divide n, in this order: the 4s come first, so at most one 2 is left. */
 struct RadixCounts
 {
@@ -32,7 +71,12 @@ struct RadixCounts
     assert(n == 1);
   }
 };
-} /* namespace */
+
+/* the cosine and the sine of an angle */
+struct CosSin
+{
+  Scalar cos, sin;
+};
 
 /*
   cos and sin of 2*pi*m/n, for every twiddle table of the setup.
@@ -49,10 +93,9 @@ struct RadixCounts
   a complex transform of length 98304, against an exact one, was 7.0e-16. With
   these twiddles it is 2.7e-16.
 
-  0 <= m, 0 < n, and 4*m must not overflow (n <= max_length).
+  0 <= m, 0 < n, and 4*m must not overflow (n <= max_fft_size).
 */
-template <class L>
-typename Fft<L>::CosSin Fft<L>::cos_sin_2pi_ps(int m, int n)
+CosSin cos_sin_2pi_ps(int m, int n)
 {
   m           %= n;
   const int q  = (4 * m) / n; /* the angle is (q + r/n)*pi/2, 0 <= r < n */
@@ -82,8 +125,9 @@ typename Fft<L>::CosSin Fft<L>::cos_sin_2pi_ps(int m, int n)
    cosines of m = 1, one k per lane, then the sines of m = 1, the cosines of
    m = 2 and so on. Ncvec is a multiple of lanes. One lane needs none. */
 template <class L>
-void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar* e)
+void lane_twiddles(int N, int Ncvec, Scalar* e)
 {
+  constexpr int lanes = L::lanes;
   for (int k = 0; k < Ncvec; ++k) {
     int i = k / lanes;
     int j = k % lanes;
@@ -116,12 +160,12 @@ void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar* e)
    The 3s and 5s come after the 4s. Their ido is even if an 8 or a 6 follows, else odd. A 2 without
    a 4, which only one lane has, is the first factor. */
 template <class L>
-Factors Fft<L>::factorize_real(int n, size_t radix6_max)
+Factors factorize_real(int n, size_t radix6_max)
 {
-  const RadixCounts       c(n);
-  const bool              merge   = c.twos && c.fours;
-  const bool              six     = merge && c.threes && (size_t) n * sizeof(Vec) <= radix6_max;
-  const bool              eight   = merge && !six;
+  const RadixCounts c(n);
+  const bool        merge = c.twos && c.fours;
+  const bool        six   = merge && c.threes && (size_t) n * sizeof(typename L::Vec) <= radix6_max;
+  const bool        eight = merge && !six;
   const Factors::Repeated order[] = {
       {2, c.twos - six - eight},
       {4,      c.fours - eight},
@@ -137,14 +181,14 @@ Factors Fft<L>::factorize_real(int n, size_t radix6_max)
    radix 6 if there is a 2 and a 3, and radix 8 if there is a 2 and a 4 but no 3. Only one lane has
    lengths with a 2 but neither a 3 nor a 4: the 2 is the first factor then. */
 template <class L>
-Factors Fft<L>::factorize_complex(int n)
+Factors factorize_complex(int n)
 {
   RadixCounts c(n);
   /* Eight lanes: a 4 becomes two 2s if there is a 3 but no 2. One of them makes a radix-6 pass with
      a 3, the other stays, before the 6: n = 144 is [3, 4, 2, 6] and not [3, 3, 4, 4]. The number
      of passes is the same, but one fewer is a radix-3 pass with twiddles. With that pass, these
      lengths were up to 6% less accurate than with four lanes (f64, N = 1920). */
-  const bool split4 = lanes == 8 && c.threes && c.fours && !c.twos;
+  const bool split4 = L::lanes == 8 && c.threes && c.fours && !c.twos;
   if (split4) {
     c.fours -= 1;
     c.twos   = 1; /* the one for the 6 */
@@ -169,8 +213,7 @@ Factors Fft<L>::factorize_complex(int n)
    scalars. So a real leg has one scalar at its end that is not used, or two if ido is even.
 
    wa has room for (n-1)*vec_per_elem scalars: the sum of (ip-1)*ido over the passes is n-1. */
-template <class L>
-void Fft<L>::pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa)
+void pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa)
 {
   const int  n    = factors.length;
   const bool real = vec_per_elem == 1;
@@ -186,3 +229,5 @@ void Fft<L>::pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa)
     }
   });
 }
+
+} /* namespace */

@@ -1,8 +1,8 @@
 /* Making a setup: the thresholds of its tuning, the route of the transform, and the setup itself.
 
-   Contract: new_setup takes a valid length (is_valid_size) of at most max_length. It returns a null
-   pointer if there is no memory. `delete` frees a setup. No function changes a setup later, except
-   that a build that dispatches adds the variant (pffft_dispatch_variant.h).
+   Contract: new_setup takes a valid length (is_valid_size) of at most max_fft_size. It returns a
+   null pointer if there is no memory. `delete` frees a setup. No function changes a setup later,
+   except that a build that dispatches adds the variant (pffft_dispatch_variant.h).
 
    Needs: Fft, factors.hpp, passes.hpp, split.hpp.
 
@@ -103,7 +103,7 @@ Fft<L>::Setup::Setup(int N, const Kind& kind, const Factors& factors,
 {
   head.lanes = lanes;
   head.N     = N;
-  lane_twiddles(N, Ncvec, (Scalar*) memory.get());
+  lane_twiddles<L>(N, Ncvec, (Scalar*) memory.get());
   pass_twiddles(factors, kind.vec_per_elem, pass_part());
 }
 
@@ -115,6 +115,7 @@ typename Fft<L>::Setup* Fft<L>::new_setup(int N, pffft_transform_t transform,
   const int     n    = N / lanes;
   TwiddleMemory memory((size_t) n * kind.vec_per_elem);
   if (!memory) return nullptr;
-  const Factors factors = kind.real ? factorize_real(n, kind.radix6_max) : factorize_complex(n);
+  const Factors factors =
+      kind.real ? factorize_real<L>(n, kind.radix6_max) : factorize_complex<L>(n);
   return new Setup(N, kind, factors, static_cast<TwiddleMemory&&>(memory));
 }

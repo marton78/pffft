@@ -1,8 +1,8 @@
 /* The class template Fft: the setup of a transform and the declarations of all functions that
    depend on the layout. Its instances SimdFft and EightFft. Before it, types that all layouts
-   share: a list of factors, and the position in a split transform.
+   share: a pass, and the position in a split transform.
 
-   Contract: The files from factors.hpp to convolution.hpp define the functions, and api.hpp
+   Contract: The files from passes.hpp to convolution.hpp define the functions, and api.hpp
    calls them. A function that a layout does not have is declared, but not compiled.
 
    Needs: the layout (pffft_layout.hpp), PassThresholds and the flags (pass_policy.hpp),
@@ -11,44 +11,6 @@
    License: see pffft_priv_impl.hpp. */
 
 namespace {
-
-/* The factors of the length of a transform: 2, 3, 4, 5, 6 or 8 each. Each factor is the radix of a
-   pass. */
-struct Factors
-{
-  static constexpr int max_count = 23;
-
-  int length, count = 0;
-  int radix[max_count];
-
-  /* a factor and how often it is in the list one after the other */
-  struct Repeated
-  {
-    int radix, copies;
-  };
-  /* the factors of n in the order of `parts` */
-  template <int Parts> Factors(int n, const Repeated (&parts)[Parts]) : length(n)
-  {
-    for (const Repeated& part : parts) {
-      assert(count + part.copies <= max_count);
-      for (int i = 0; i < part.copies; ++i) radix[count++] = part.radix;
-    }
-  }
-
-  /* Calls visit(ip, l1, ido) for each pass, in the order of the factors:
-       ip   the radix of the pass
-       l1   the product of the factors before ip
-       ido  the product of the factors after ip */
-  template <class Visit> void for_each_pass(const Visit& visit) const
-  {
-    int l1 = 1;
-    for (int k = 0; k < count; ++k) {
-      const int ip = radix[k];
-      visit(ip, l1, length / (l1 * ip));
-      l1 *= ip;
-    }
-  }
-};
 
 /* One pass of a transform: the arguments of its kernel, apart from the arrays (radix.hpp). l1
    counts the blocks in the array that the pass gets. This is the whole array, or a block of a split
@@ -173,9 +135,8 @@ struct Fft
      A function with a branch for real transforms tests has_real twice:
        if (has_real && transform == PFFFT_REAL) { if constexpr (has_real) ... } else ...
      Without real transforms, the first has_real removes the test, the second one the code. */
-  static constexpr bool has_real   = lanes != 8;
-  static constexpr bool has_split  = lanes == 4;
-  static constexpr int  max_length = 1 << 26; /* of a transform: new_setup in api.hpp checks it */
+  static constexpr bool has_real  = lanes != 8;
+  static constexpr bool has_split = lanes == 4;
   /* The smallest length N of the complex transforms of transform_top_il, whose first or last pass
      also uninterleaves or interleaves the data. For N = 32 they were 3 to 8% slower on a Core
      i7-8700B and a Neoverse N2, and 6% faster on a Xeon 6975P and, in f64, on Cobalt 100. For
@@ -322,23 +283,10 @@ struct Fft
   static_assert(offsetof(Setup, head) == 0, "Setup: the head first");
   static_assert(alignof(Setup) <= alignof(std::max_align_t), "Setup: aligned by malloc()");
 
-  /* the cosine and the sine of an angle */
-  struct CosSin
-  {
-    Scalar cos, sin;
-  };
-
   /* the setup */
   static Setup* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& tuning);
   static Kind   kind_of(pffft_transform_t transform, const pffft_tuning_t& tuning);
   static Route  find_route(const Plan& plan, const Kind& kind);
-
-  /* the factors and the twiddles */
-  static CosSin  cos_sin_2pi_ps(int m, int n);
-  static void    lane_twiddles(int N, int Ncvec, Scalar* e);
-  static Factors factorize_real(int n, size_t radix6_max);
-  static Factors factorize_complex(int n);
-  static void    pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa);
 
   /* the plan of the passes, and the drivers that run a range of it */
   static int                 pf_flags(size_t bytes, const Thresholds& t);

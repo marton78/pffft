@@ -330,7 +330,7 @@ template <class L>
 void Fft<L>::transform_on_stack(const Setup* setup, const Scalar* finput, Scalar* foutput,
                                 pffft_direction_t direction, bool ordered)
 {
-  PF_STACK_ARRAY(Vec, scratch, setup->Ncvec * 2, max_length / lanes * 2, Ops::stack_align);
+  PF_STACK_ARRAY(Vec, scratch, setup->Ncvec * 2, max_fft_size / lanes * 2, Ops::stack_align);
   if constexpr (lanes == 1) call_transform(setup, finput, foutput, scratch, direction, ordered);
   else transform_body(setup, finput, foutput, scratch, direction, ordered);
 }
