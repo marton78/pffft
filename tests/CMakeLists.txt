@@ -460,9 +460,10 @@ endif()
 # A build with more than one SIMD variant (one that dispatches at run time)
 # runs the tests once per variant, forced through the tuning (--variant=K):
 # those of one precision up to its count (PFFFT_SIMD_VARIANT_COUNT_F32,
-# _F64), those of both up to the larger (PFFFT_SIMD_VARIANT_COUNT), where a
-# precision without variant K runs its default. A variant that this CPU
-# cannot run is skipped (exit 77).
+# _F64), those of both up to the larger (PFFFT_SIMD_VARIANT_COUNT). There, a
+# precision without variant K, or whose variant K this CPU cannot run, runs its
+# default (test_pffft_cpp) or is left out (test_accuracy). A test is skipped
+# (exit 77) if this CPU can run variant K in none of its precisions.
 foreach (_v PFFFT_SIMD_VARIANT_COUNT PFFFT_SIMD_VARIANT_COUNT_F32 PFFFT_SIMD_VARIANT_COUNT_F64)
   if (NOT ${_v})
     set(${_v} 1)

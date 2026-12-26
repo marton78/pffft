@@ -46,12 +46,17 @@
 static int g_variant = 0;
 
 // the variant that the Ffts of type T run: --variant's, or the default (0)
-// where T has fewer variants (on 32-bit Arm, double has one)
+// where T has fewer variants (on 32-bit Arm, double has one) or this CPU
+// cannot run T's variant K
 template<typename T>
 int
 testVariant()
 {
-  return g_variant && pffft::Fft<T>::variant_name(g_variant) ? g_variant : 0;
+  if (!g_variant || !pffft::Fft<T>::variant_name(g_variant))
+    return 0;
+  pffft::Tuning t = pffft::Fft<T>::defaultTuning();
+  t.variant = g_variant;
+  return pffft::Fft<T>(64, t).isValid() ? g_variant : 0;
 }
 
 // the tuning of every Fft of the tests: the default one, with --variant's variant
@@ -65,22 +70,21 @@ testTuning()
   return t;
 }
 
-// --variant=K for the Ffts of type T: 1 if T has variant K (and prints the
-// one it runs), 0 if not; sets *cannot if this CPU cannot run it
+// --variant=K for the Ffts of type T: 1 if T has variant K, 0 if not. Prints
+// the variant that they run, and sets *runs if it is variant K
 template<typename T>
 int
-probeVariant(int* cannot)
+probeVariant(int* runs)
 {
   typedef pffft::Fft<T> Probe;
-  if (!Probe::variant_name(g_variant))
+  const char* name = Probe::variant_name(g_variant);
+  if (!name)
     return 0;
+  if (testVariant<T>())
+    *runs = 1;
+  else
+    printf("--variant=%d: this CPU cannot run %s\n", g_variant, name);
   Probe probe(64, testTuning<T>());
-  if (!probe.isValid()) {
-    printf("--variant=%d: this CPU cannot run variant %d (%s): skipped\n", g_variant, g_variant,
-           Probe::variant_name(g_variant));
-    *cannot = 1;
-    return 1;
-  }
   printf("SIMD variant %d (%s): %s\n", g_variant, sizeof(T) == 4 ? "float" : "double", probe.variant_in_use());
   return 1;
 }
@@ -614,7 +618,7 @@ main(int argc, char** argv)
   int resZP = 0;
 
   // --variant=K: the K-th SIMD variant built in; exits 77 (skipped) if this CPU
-  // cannot run it
+  // can run it in neither precision
   for (int i = 1; i < argc; ++i) {
     if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {
       g_variant = atoi(argv[i] + 10);
@@ -624,19 +628,20 @@ main(int argc, char** argv)
     }
   }
   if (g_variant) {
-    // each precision runs variant K, or its default if it has fewer
-    int has = 0, cannot = 0;
+    // each precision runs variant K, or its default if it has fewer or if this
+    // CPU cannot run it
+    int has = 0, runs = 0;
 #ifdef PFFFT_ENABLE_FLOAT
-    has += probeVariant<float>(&cannot);
+    has += probeVariant<float>(&runs);
 #endif
 #ifdef PFFFT_ENABLE_DOUBLE
-    has += probeVariant<double>(&cannot);
+    has += probeVariant<double>(&runs);
 #endif
     if (!has) {
       printf("--variant=%d: the build has no variant %d\n", g_variant, g_variant);
       return 1;
     }
-    if (cannot)
+    if (!runs)
       return 77;
   }
 
