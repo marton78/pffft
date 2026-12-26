@@ -79,46 +79,24 @@
 #  include "pffft.h"
 #endif
 
-/* detect compiler flavour */
-#if defined(_MSC_VER)
-#  define COMPILER_MSVC
-#elif defined(__GNUC__)
-#  define COMPILER_GCC
-#endif
-
-#if defined(COMPILER_MSVC) && defined(PFFFT_PRECISION_DOUBLE)
-#  ifndef _USE_MATH_DEFINES
-#    define _USE_MATH_DEFINES
-#  endif
-#endif
-
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <math.h>
 #include <assert.h>
-#ifdef __cplusplus
-#  include <cstddef>     /* std::max_align_t */
-#  include <type_traits> /* the properties of the setups (fft/setup.hpp) */
-#endif
+#include <cstddef>     /* std::max_align_t */
+#include <type_traits> /* the properties of the setups (fft/setup.hpp) */
 
-#if defined(COMPILER_GCC)
-#  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
-#  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
+/* GCC, Clang and clang-cl have these attributes */
+#define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
+#define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
 /* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
-#  define RESTRICT __restrict__
-#elif defined(COMPILER_MSVC)
-#  define ALWAYS_INLINE(return_type) __forceinline return_type
-#  define NEVER_INLINE(return_type) __declspec(noinline) return_type
-#  define RESTRICT __restrict
-#endif
+#define RESTRICT __restrict__
+
 /* ALWAYS_INLINE for a lambda. It stands between the parameters and the body. */
 #define ALWAYS_INLINE_LAMBDA __attribute__ ((always_inline))
-#include "pf_stack_array.h"
 
-#ifdef COMPILER_MSVC
-#pragma warning( disable : 4244 4305 4204 4456 )
-#endif
+#include "pf_stack_array.h"
 
 /* 
    vector support macros: the rest of the code is independent of

@@ -69,17 +69,11 @@
    no code). In an ELF shared library its calls to the exported names would
    go through the PLT, whose new entries would move all the code. */
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
-#  ifdef __cplusplus
 extern "C" {
-#  endif
 const char *pffft_priv_simd_arch(void) __attribute__((alias("pffft_simd_arch"), visibility("hidden")));
 int pffft_priv_validate_simd_ex(FILE *DbgOut) __attribute__((alias("validate_pffft_simd_ex"), visibility("hidden")));
-#  ifdef __cplusplus
 }
-#  endif
 #endif
-
-
 
 /* deprecated synonym for pffft_zconvolve_scale() -- kept for ABI compatibility */
 void pffft_zconvolve_no_accu(const PFFFT_Setup *setup, const float *dft_a, const float *dft_b, float *dft_ab, float scaling) {

@@ -9,13 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifdef _MSC_VER
-#  define ALWAYS_INLINE(return_type) __forceinline return_type
-#  define NEVER_INLINE(return_type)  __declspec(noinline) return_type
-#else
-#  define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
-#  define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
-#endif
+#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
+#define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
 #include "pf_stack_array.h"
 #ifdef PFFFT_ENABLE_DOUBLE
 #  include "simd/pf_double.h"
