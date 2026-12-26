@@ -1,206 +1,179 @@
 # Accuracy checks
 
-How pffft's accuracy is checked during development: the tool, what it
-measures, and how its tolerances were set. Which check a change needs, and on
-which platform, is in AGENTS.md (Accuracy checks).
+This page is for someone who changes the arithmetic of pffft or the way the data moves.
+`benchmarks/accuracy.py` compares two versions of pffft on the same random inputs.
 
-A change that alters the arithmetic (FMA placement, another radix order, other
-twiddles) need not give master's bits, but it must not be less accurate; a
-change that only moves data must give master's bits. `accuracy.py` checks
-either:
+- A change that only moves data has to give **the same bits** (`--bits`).
+- A change of the arithmetic, such as another place of an FMA, another order of the radices or other
+  twiddles, may change the bits. But it must not be **less accurate**.
+
+Which check a change needs, and on which platform, is in [AGENTS.md](../AGENTS.md).
+
+- [Commands](#commands)
+- [What the tool measures](#what-the-tool-measures)
+- [When the check fails](#when-the-check-fails)
+- [SIMD variants](#simd-variants)
+- [Eight lanes](#eight-lanes)
+- [Contraction](#contraction)
+- [The reference](#the-reference)
+- [The tolerances](#the-tolerances)
+- [Without a second version](#without-a-second-version)
+
+## Commands
 
 ```sh
-python3 benchmarks/accuracy.py master .                  # this computer
-python3 benchmarks/accuracy.py master . --bits           # the same bits as master (fast)
-python3 benchmarks/accuracy.py master . --target rosetta # x86 SSE/AVX/FMA under Rosetta (Apple arm64)
-python3 benchmarks/accuracy.py master . -v               # every length, not only the flagged ones
+python3 benchmarks/accuracy.py master .                  # on this computer
+python3 benchmarks/accuracy.py master . --bits           # the same bits as master, much faster
+python3 benchmarks/accuracy.py master . --target rosetta --tune '*=eight=0'   # x86-64 under Rosetta, on an Apple Mac
+python3 benchmarks/accuracy.py master . -v               # print every length, not only the bad ones
 ```
 
-`--tune B=variant=K` checks one SIMD variant of a build with runtime dispatch
-(see "SIMD variants" below).
+**On x86-64 with AVX2, check four and eight lanes separately** ([Eight lanes](#eight-lanes)).
+Without `--tune '*=eight=0'` or `--no-split`, the check fails there: the split library gives other
+bits.
 
-It builds each revision twice as a shared library, as configured by default
-and as a split library whose setups split every array of more than 1 KiB into
-blocks (the tuning `split=1k`, see `bench_fft --tune`; revisions from before
-the tuning are built with `PFFFT_SPLIT_MAX=1024`), and runs
-`bench_fft --accuracy` on all four with the same random
-inputs (uniform in [-1, 1), rounded to the precision): by default the powers
-of two and 3, 5, 9 and 15 times them from 16 to 2^22, and the picked lengths,
-with as many inputs per length as make 16384 points (one from n = 16384 up).
-Per library and case it measures, against an exact transform,
+**Both sides have to run the same kind of code.** Otherwise the tool compares, for example, AVX2
+with SSE2, or eight lanes with four. So give `--cmake` and `--tune` to both sides with `*=`, unless
+the difference is what you want to test. The report names the SIMD variant that each library ran.
 
-- `fwd`: the relative RMS error of `pffft_transform_ordered` forward on a
-  random signal, pooled over the inputs: sqrt(Σ|y − ref|² / Σ|ref|²);
-- `bwd`: the same backward, on a random spectrum (any values in the ordered
-  layout are a valid one), against the unscaled inverse transform;
-- `rt`: the round trip, backward(forward(x)) / n against x, shown but not
-  judged: the backward pass uses the forward pass's twiddles conjugated, so
-  their errors largely cancel in it;
+## What the tool measures
 
-and it checks bit for bit, within each build, the ordered transform in place
-against out of place (both directions; also the unordered transform, both
-directions), and the ordered transform against `pffft_transform` +
-`pffft_zreorder` (both directions). It fails if
+The tool builds each version twice: as configured by default, and as a "split" library. The setups
+of the split library cut every array of more than 1 KiB into blocks (the tuning `split=1k`). So the
+code for long transforms also runs at short lengths. Then `bench_fft --accuracy` runs all four
+libraries.
 
-- one of those checks fails, or an error of one input exceeds 2e-6 (f32) or
-  5e-15 (f64), about ten times what pffft gives;
-- a result holds a NaN or an infinity, or a value that the call did not write
-  (the arrays hold NaN before each call), or an error is missing or not finite;
-- a library makes no setup for a length that its `pffft_is_valid_size()` takes;
-- the split build of a revision differs from its default build in one bit;
-- B's error over A's exceeds 1.05 at one case (`--case-tol`), or its
-  geometric mean over the lengths of a precision and kind exceeds 1.01
-  (`--class-tol`), for `fwd` or `bwd`;
-- with `--bits`, B differs from A in one bit (then no errors are measured);
-- a case (precision, kind, length) is missing on one side: A and B, and each
-  split library and its default one, must have measured the same cases.
-  `--common` judges the cases that both sides have and only prints the
-  others, for revisions that take different lengths or were built with
-  different precisions;
-- a library measured no case, or A and B have no case in common.
+The inputs are random numbers in [-1, 1). The lengths are the powers of two from 16 to 2^22, 3, 5, 9
+and 15 times powers of two, and some more. Each length gets as many inputs as make 16384 points.
 
-**Contraction.** The bitwise checks within a build (in place against out of
-place, ordered against reordered) hold where the compiler does not fuse a
-multiply and an add across statements. pffft's CMake builds the kernels
-(C++) with contraction within one expression only: GCC with
-`-ffp-contract=on`, Clang and clang-cl by their default. Inlining cannot
-change what that fuses (Clang 18 for aarch64, scalar and NEON, kept every bit
-on the cases below; GCC 14 for aarch64 and x86-64, with its x86-64-v3
-variant, kept them on test_accuracy's lengths). GCC 14 and later fuse
-`a*b+c` written in one expression, as Clang does, and give Clang's bits
-(GCC 14 and Clang 18 for aarch64: every case of test_accuracy); earlier GCC
-takes `on` as `off` and fuses nothing, as GCC did for pffft's C sources
-(`-std=c99`). Of the transforms, that changes the last bits of the real ones
-(the scalar edge terms of their pre- and postprocessing), at an error 0.05%
-lower on average. The exception is
-GCC for 64-bit RISC-V, where CMake adds `-ffp-contract=fast` (for the RVV
-code): there the checks held on every case measured (GCC 14 for rv64gc
-under qemu, without V, so the four-lane scalar code: the default lengths,
-and complex and real lengths 2048 to 1310720 split at every threshold from
-1 KiB to 64 KiB). A build that contracts across statements, such as
-`-ffp-contract=fast`, `-ffast-math`, or GCC in a GNU C mode (`-std=gnu99`,
-GCC's default) outside pffft's CMake, may compute the same transform with
-other bits in place than out of place, as the compiler may fuse a function
-inlined in one path differently from the other. Measured: GCC 14 for
-aarch64 with `-DPFFFT_USE_SIMD=OFF -ffp-contract=fast` differs in the
-complex forward transform in place (single precision at 4 of the 23
-lengths, double at 6 or 7 by GCC 14 release), and in the split complex backward transform in
-place in single precision at every length that splits, at every threshold; Apple clang with the same
-flags differs at most cases. The NEON code with `-ffp-contract=fast` kept
-every bit. The errors stay those of the build; only the two paths' bits
-part.
+| Value | Meaning |
+|---|---|
+| `fwd` | relative RMS error of the ordered forward transform, over all inputs: sqrt(Σ\|y − ref\|² / Σ\|ref\|²) |
+| `bwd` | the same for the backward transform of a random spectrum |
+| `rt` | the round trip: backward(forward(x)) / n against x |
+
+`rt` is shown but not judged. The backward transform uses the same twiddles, conjugated, so their
+errors largely cancel.
+
+## When the check fails
+
+Within one library:
+
+- A transform in place gives other bits than the same transform out of place.
+- The ordered transform gives other bits than `pffft_transform` and `pffft_zreorder`.
+- The error of one input is larger than 2e-6 (float) or 5e-15 (double). That is about ten times the
+  usual error.
+- A result is NaN or infinite, or the call did not write it.
+- A length is valid for `pffft_is_valid_size()`, but there is no setup for it.
+- The library ran another SIMD variant than `--tune` asked for.
+
+Between the libraries:
+
+- The split library gives other bits than the default library of the same version.
+- The error of B is more than 1.05 times the error of A at one length (`--case-tol`), or more than
+  1.01 times on average over the lengths of a precision and kind (`--class-tol`).
+- With `--bits`: B gives other bits than A. The tool measures no errors then.
+- One side did not measure a case that the other side measured. `--common` allows this, for versions
+  that take different lengths.
 
 ## SIMD variants
 
-A build with runtime dispatch carries several SIMD variants of the code and
-picks the best one the CPU runs; `--tune B=variant=K` makes B's setups run
-variant K instead (`bench_fft --tune`), and bench_fft refuses to start if
-B's library does not have K or this CPU cannot run it. The report gives the
-variant each library ran per precision, and the gate fails if one ran
-another than it was forced to.
-Every variant is checked on its own:
+A build with runtime dispatch has several SIMD variants, and `--tune` selects one of them. Such a
+build needs `TARGET_C_ARCH=none`, because the tool builds for this computer's CPU otherwise.
 
 ```sh
-# variant 1, the baseline: the bits of master's default build
-python3 benchmarks/accuracy.py master . --bits --cmake "*=-DTARGET_C_ARCH=none" --tune B=variant=1
-# variant 2 (x86-64-v3): the bits of master built for x86-64-v3
+# One variant K, against the same variant of master: the same bits, or the same accuracy
+python3 benchmarks/accuracy.py master . --bits --cmake '*=-DTARGET_C_ARCH=none' --tune '*=variant=1'
+python3 benchmarks/accuracy.py master . --cmake '*=-DTARGET_C_ARCH=none' --tune '*=variant=1'
+
+# Variant 2 (x86-64-v3) against a build for x86-64-v3 only
 python3 benchmarks/accuracy.py master . --bits --no-split --cmake A=-DTARGET_C_ARCH=x86-64-v3 \
     --cmake B=-DTARGET_C_ARCH=none --tune B=variant=2
-# variant 3 (x86-64-v4, double only, on a CPU with AVX512-VBMI2)
+
+# Variant 3 (x86-64-v4, double only) against a build for x86-64-v4 only
 python3 benchmarks/accuracy.py master . --bits --no-split --prec f64 --cmake A=-DTARGET_C_ARCH=x86-64-v4 \
     --cmake B=-DTARGET_C_ARCH=none --tune B=variant=3
-# the whole gate, once per variant K, against master's default build (for 2 and 3: --no-split; for 3: --prec f64)
-python3 benchmarks/accuracy.py master . --cmake "*=-DTARGET_C_ARCH=none" --tune B=variant=K
 ```
 
-Variants 2 and 3 run complex transforms with eight lanes (float and double),
-so their checks need `--no-split` ([Eight lanes](#eight-lanes)).
+On an Apple Mac, add `--target rosetta` for variants 1 and 2 of x86-64.
 
-A variant is compiled with the flags of a non-dispatch build (the baseline
-with the compiler's default ones), so against master built with the same
-flags it only moves data: `--bits`. Against master's default build, a
-variant with other instructions (FMA) can change the bits, and the full gate
-judges its accuracy. `TARGET_C_ARCH=none` is needed for B because a build
-for one architecture has no variants, and this computer's target builds for
-its own CPU (`native`; under Rosetta `haswell`): the `--cmake` arguments come
-last and win. With clang-cl the x86-64-v3 build of master is
-`-DTARGET_C_ARCH=AVX2`, the x86-64-v4 one `-DTARGET_C_ARCH=AVX512`; under
-Rosetta add `--target rosetta` (variant 2 only: Rosetta has no AVX-512).
+Variant 1 is the baseline. Variants 2 and 3 can use eight lanes, so their checks need `--no-split`
+([Eight lanes](#eight-lanes)). Variant 3 needs `--prec f64` and a CPU with AVX-512 VBMI2, which
+Rosetta does not emulate. The names for clang-cl are `-DTARGET_C_ARCH=AVX2` and
+`-DTARGET_C_ARCH=AVX512`. `bench_fft --list` prints the variants of a library and their numbers.
+
+A variant is compiled with the flags of a build for that CPU alone. So the last two comparisons have
+to give the same bits.
 
 ## Eight lanes
 
-On x86-64, complex setups whose length is a multiple of 64 run with eight
-lanes, in single precision with AVX2 and FMA and in double precision with
-AVX-512, up to the tuning's `eight_lanes_max_complex` bytes and never in a
-split transform (README, "Thresholds chosen for the CPU"). They compute in
-another order (a radix-8 step across the lanes where four lanes have a
-radix-4 one, and another plan of the passes), so their bits differ from
-four lanes'. The split library's setups (`split=1k`) run eight lanes only up
-to 1 KiB, so for longer lengths its bits differ from the default build's;
-check a build with eight lanes with `--no-split`, and the four-lane code
-(`eight=0`) bit for bit, split included:
+On x86-64, some complex transforms use eight lanes ([tuning.md](tuning.md) has the conditions). They
+compute in another order than four lanes, so their bits differ. Split transforms always use four
+lanes. So the split library gives other bits than the default library at these lengths, and the
+comparison between the two fails. Check the two kinds of code separately:
 
 ```sh
-python3 benchmarks/accuracy.py master . --no-split --xform cplx   # eight lanes against master's four
-python3 benchmarks/accuracy.py master . --bits --tune B=eight=0   # four lanes: master's bits
+# The four-lane code, split transforms included
+python3 benchmarks/accuracy.py master . --bits --tune '*=eight=0'
+# The eight-lane code
+python3 benchmarks/accuracy.py master . --bits --no-split --xform cplx
+# The accuracy of eight lanes against four lanes, in one version
+python3 benchmarks/accuracy.py . . --no-split --xform cplx --tune A=eight=0
 ```
 
-Measured this way on 95 complex lengths up to 2^22, on a Xeon 6975P-C (gcc)
-and a Xeon Platinum 8573C (MSVC, AVX-512): the geometric mean of eight
-lanes' error over four lanes' was 0.996 in single precision and 0.997 and
-1.000 in double precision, the largest of a length 1.018 (single) and
-1.029 (double); with `eight=0` both gave master's bits.
+Eight lanes are as accurate as four. Over 95 complex lengths up to 2^22, the error was 0.996 times
+(float) and 0.997 to 1.000 times (double) that of four lanes on average, and at most 1.029 times at
+one length (Xeon 6975P-C and Xeon Platinum 8573C).
 
-Within one lane count the bitwise checks hold as before: in place or not,
-ordered or reordered. A build for a CPU without them (any build for Arm,
-32-bit x86, an x86-64 baseline) computes as before.
+## Contraction
+
+A compiler may fuse a multiplication and an addition into one FMA instruction. If it does so across
+statements, it can fuse the same function differently in two places. Then a transform in place gives
+other bits than out of place. Both results are equally accurate, but the checks within one library
+fail.
+
+pffft's CMake build allows contraction only within one expression: `-ffp-contract=on` for GCC, the
+default for Clang. Inlining cannot change what this fuses. GCC before 14 takes `on` as `off` and
+fuses nothing, so its bits differ from those of newer versions.
+
+- **Exception:** for 64-bit RISC-V with GCC, CMake sets `-ffp-contract=fast`. The checks held on
+  every case measured there (GCC 14, scalar code, under QEMU).
+- **Other build systems:** GCC compiles C++ with `-ffp-contract=fast` unless told otherwise. With
+  this option or `-ffast-math`, the checks can fail. With GCC 14 for AArch64, those of the scalar
+  complex transforms did.
 
 ## The reference
 
-The exact transform is a mixed-radix FFT in double-double arithmetic (about
-106 bits; accuracy.c), with twiddles from an exact integer reduction of the
-angle and sine and cosine from their series. Against a DFT computed with
-mpmath at 60 digits its error is about 1e-32, far below pffft's in both
-precisions. Another FFT library in double precision would not do as the
-reference for f64: its error is the size of pffft's and correlated with it
-(PocketFFT and pffft both descend from FFTPACK), so the distance between the
-two rewards resembling it rather than being accurate.
+The reference is a mixed-radix FFT in double-double arithmetic, with about 106 bits
+(`benchmarks/accuracy.c`). Its error is about 1e-32, measured against a DFT with 60 digits in
+mpmath.
 
-## Calibration
+Another FFT library in double precision is no reference. Its error is as large as pffft's, and can
+be similar to it: PocketFFT and pffft both descend from FFTPACK. Such a comparison would reward
+being similar, not being accurate.
 
-Pooled over this many points the ratios are stable. On the M2, 3c480ca
-(explicit FMA in the radix-3/5 codelets) against its parent changed the bits
-of half the cases, but no ratio by more than 0.7% (and all class means were
-slightly better). #128 (complex radix-8 last pass) left f64 complex 2.9% more
-accurate on average, and f32 complex 2400 5.4% less accurate. #133 (real
-radix-8 and complex radix-6 last passes) cost no accuracy in real transforms
-but made complex ones with a radix-6 pass (3 · 2^k and 9 · 2^k) up to 34%
-less accurate (f64) and 21% (f32), through the error of the twiddles, which
-the new factor order exposed. The gate flags both. `accuracy.py X X` must pass
-with every case bit for bit equal. A full run took 1 minute 50 on the M2 and
-3 minutes 30 under Rosetta, builds included, a `--bits` run 30 seconds.
+## The tolerances
 
-## bench_fft --accuracy
+An arithmetic change with no real effect on the accuracy moved the ratio by at most 0.7%, although
+it changed the bits of half the cases. Real changes were larger: one made a length 5% less accurate,
+and another order of the radices made some lengths up to 34% less accurate. The limits of 1.05 for
+one length and 1.01 for the average lie between the two.
 
-`bench_fft --accuracy` alone checks the pffft built into it (or `--lib`
-libraries): `--seeds K` (at least K · 4096 points per case), `--bits-only`
-(no errors, only the checks and the hashes), `--sizes`, `--prec`, `--xform`
-as for timing, and `--csv` for one row per library and case:
+To test the tool itself, compare a version with itself: `accuracy.py . . --bits` has to pass.
+
+## Without a second version
+
+`bench_fft --accuracy` checks the pffft built into it, or the libraries given with `--lib`. `--seeds
+K` sets the number of inputs (at least K · 4096 points per length), `--bits-only` skips the errors,
+and `--csv` prints a row per library and case:
 
 ```
 engine,prec,xform,n,inputs,fwd,bwd,rt,fwd_max,bwd_max,rt_max,checks,hash_fwd,hash_bwd,hash_un,simd
 pffft,f32,real,128,128,8.5787e-08,8.3491e-08,1.2082e-07,1.0910e-07,1.0135e-07,1.4905e-07,,0f1d75158843c1df,5d6170b2a50bfe1d,7e2e36ab01847efa,NEON
 ```
 
-`_max` is the largest error of one input; `checks` lists the failed checks;
-the hashes cover the ordered forward, the ordered backward and the unordered
-forward results of all inputs; `simd` is the SIMD variant the setups ran.
-The header lines `# simd LABEL PREC:` list each library's variants by
-number and the one it runs by default (`bench_fft --list` prints them too).
+`_max` is the largest error of one input, and `checks` lists the checks that failed. The hashes
+cover the results of all inputs: ordered forward, ordered backward and unordered forward.
 
-
-`ctest` runs `test_accuracy` and `test_accuracy_split` (tests/test_accuracy.c:
-the same measures with accuracy.c, built with the tests rather than the
-benchmarks, the second as `test_accuracy --split`, whose setups split every
-array of more than 1 KiB) on lengths of every kind of pass up to 4096, in under a second.
-CI runs them on every backend it builds, emulators included.
+`ctest` runs the same measures as `test_accuracy` and `test_accuracy_split`, at lengths up to 4096,
+in under a second. CI does so on every platform.
