@@ -205,8 +205,7 @@ void cicddc_cs16_c(void *state, int16_t *input, complexf *output, int outsize, f
 }
 
 
-/* This is almost copy paste from cicddc_cs16_c.
-   I'm afraid this is going to be annoying to maintain... */
+/* The same as cicddc_cs16_c for unsigned 8-bit samples: change both together. */
 void cicddc_cu8_c(void *state, uint8_t *input, complexf *output, int outsize, float rate) {
     cicddc_t *s = (cicddc_t *)state;
     int k;
