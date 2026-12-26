@@ -147,8 +147,7 @@ void  aligned_free(void* memory);
 
   The files after this one define and describe the functions. The definitions
   are outside the class, because a function defined inside is implicitly
-  inline, and GCC then inlines far more of them. The exception is pf_flags(): it
-  is small, and a transform calls it only for whole arrays.
+  inline, and GCC then inlines far more of them.
 
   ALWAYS_INLINE and NEVER_INLINE stand in the class. At the definition only,
   they have no effect if something has used the class before. A parameter of
@@ -329,21 +328,6 @@ struct Fft
     Scalar cos, sin;
   };
 
-  /* the flags of the passes over arrays of `bytes` */
-  static int pf_flags(size_t bytes, Thresholds t)
-  {
-    int f = 0;
-    if (L::prefetch) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min / 2 ? PF_FIRST : 0);
-    if (L::whole_lines && bytes >= t.ln_min) f |= PF_LINES;
-    if constexpr (L::wide) {
-      if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
-      if (bytes >= t.ri_min)
-        f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
-             (bytes <= t.ri8_max ? PF_RI8 : 0);
-    }
-    return f;
-  }
-
   /* the setup */
   static Setup* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& tuning);
   static Kind   kind_of(pffft_transform_t transform, const pffft_tuning_t& tuning);
@@ -357,6 +341,7 @@ struct Fft
   static void    pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa);
 
   /* the plan of the passes, and the drivers that run a range of it */
+  static int                 pf_flags(size_t bytes, const Thresholds& t);
   static Plan                pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind);
   static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out);
   static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int pf);

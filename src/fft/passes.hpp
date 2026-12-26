@@ -10,6 +10,22 @@
 
    License: see pffft_priv_impl.hpp. */
 
+/* the flags of a pass that gets an array of `bytes` */
+template <class L>
+int Fft<L>::pf_flags(size_t bytes, const Thresholds& t)
+{
+  int f = 0;
+  if (L::prefetch) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min / 2 ? PF_FIRST : 0);
+  if (L::whole_lines && bytes >= t.ln_min) f |= PF_LINES;
+  if constexpr (L::wide) {
+    if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
+    if (bytes >= t.ri_min)
+      f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
+           (bytes <= t.ri8_max ? PF_RI8 : 0);
+  }
+  return f;
+}
+
 /* The plan of a transform with these factors and the twiddles wa (pass_twiddles).
 
    The drivers read all arguments of a pass from the plan. A driver that computes l1 and ido waits
