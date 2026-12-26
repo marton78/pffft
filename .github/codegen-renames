@@ -48,8 +48,8 @@
 ^passb4_il_ps$=passb4_il
 
 # the first pass of a split complex transform with the sweep before it:
-# SplitTop<L>::split_top<P, Mode>, P the radix, Mode the sweep
-# (SPLIT_TOP_IL = 0, SPLIT_TOP_PRE = 1, SPLIT_TOP_RPRE = 2)
+# SplitTop<L>::split_top<P, Mode>, P the radix, Mode the sweep (SplitTopMode:
+# uninterleave = 0, preprocess = 1, reorder_preprocess = 2)
 ^split_top3_il_ps$=split_top<3, 0>
 ^split_top3_pre_ps$=split_top<3, 1>
 ^split_top3_rpre_ps$=split_top<3, 2>
@@ -60,12 +60,13 @@
 ^split_top5_pre_ps$=split_top<5, 1>
 ^split_top5_rpre_ps$=split_top<5, 2>
 
-# real radix 2, 3 and 5: RealPass<L, 2>::radf2<F>, radb2<F>, RealPass<L, 3>::radf3<F>,
-# radb3<F>, RealPass<L, 5>::radf5<F>, radb5<F>, F the flags (PF_ALL = 1)
-^radf2_ps$=radf2<0>
-^radf2_pf_ps$=radf2<1>
-^radb2_ps$=radb2<0>
-^radb2_pf_ps$=radb2<1>
+# real radix 2: RealPass<L, 2>::radf2, radb2. Older revisions had them for more
+# lanes and flags too, radf2<1> and radf2_pf_ps for example.
+^radf2(_ps|<0>)$=radf2
+^radb2(_ps|<0>)$=radb2
+
+# real radix 3 and 5: RealPass<L, 3>::radf3<F>, radb3<F>, RealPass<L, 5>::radf5<F>,
+# radb5<F>, F the flags (PF_ALL = 1)
 ^radf3_ps$=radf3<0>
 ^radf3_pf_ps$=radf3<1>
 ^radb3_ps$=radb3<0>

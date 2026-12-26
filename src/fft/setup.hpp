@@ -3,9 +3,9 @@
 
    Contract: new_setup takes a valid length (is_valid_size) of at most max_fft_size. It returns a
    null pointer if there is no memory. `delete` frees a setup. No function changes a setup later,
-   except that a build that dispatches adds the variant (pffft_dispatch_variant.h).
+   except that a build that dispatches adds the variant (pffft_dispatch_variant.hpp).
 
-   Needs: the layout (pffft_layout.hpp), pffft_setup_head.h, PassThresholds and the flags
+   Needs: the layout (layout.hpp), pffft_setup_head.h, PassThresholds and the flags
    (pass_policy.hpp), the functions of factors.hpp, Plan (passes.hpp), Split (split.hpp),
    SplitTop::fused.
 
@@ -30,14 +30,13 @@ struct Route
   /* A split transform moves its data in one sweep over all levels, not in one per level. */
   bool composed;
   /* Composed transforms: the directions that compose in place too. The other direction would need
-     a copy at the end. In place, it sweeps per level, as that ends in the output. */
+     a copy at the end. In place, it sweeps per level, which ends in the output. */
   bool compose_fwd_in_place, compose_bwd_in_place;
-  /* The number of passes is odd (of the blocks, if the transform is split). In a composed complex
-     transform, each level below the top changes the array once more: this flips nf_odd. */
-  bool nf_odd;
-  bool nf_odd_lv; /* split transforms only: nf_odd for a sweep per level */
-  /* the backward real transform ends in the other array than nf_odd says (split_real_bwd_flip) */
-  bool bwd_flip;
+  /* The number of passes is odd: of a leaf block if the transform is split, else of the transform.
+     Each pass changes the array, so the driver chooses the array for the first step by this. */
+  bool odd_passes;
+  /* The composed transform ends in the other array than the one with a sweep per level. */
+  bool composed_flip;
 };
 
 /* A setup. The head (pffft_setup_head.h) comes first, before the fields whose
@@ -214,10 +213,8 @@ template <class L> struct Setup
   {
     const int levels = plan.levels;
     Route     route  = {}; /* all flags false */
-    route.nf_odd     = (plan.count - levels) % 2 != 0;
+    route.odd_passes = (plan.count - levels) % 2 != 0;
     if constexpr (L::has_split) {
-      route.nf_odd_lv = route.nf_odd;
-
       /* A complex transform can compose from two levels on: with one level there is only one sweep.
          A real one can if its sweeps can do the last pass of the plan (SplitSweepRadices). */
       size_t leaves = 1;
@@ -227,23 +224,24 @@ template <class L> struct Setup
                              ? levels >= 1 && Split<L>::SplitSweepRadices::has(plan.last()->ip)
                              : levels >= 2;
 
-      /* In place, a direction composes only if this needs no copy at the end. nf_odd says here
-         whether the leaves have an odd number of passes.
-         - With a sweep per level, these need the copy: real transforms and backward complex ones if
-           nf_odd is false, forward complex ones with the fused first pass if nf_odd is true.
-         - Composed, the result can end in the other array. In a complex transform, each level below
-           the top changes the array once. In a real transform, each level does. */
-      if (route.composed && kind.real) {
-        const bool in_place        = levels % 2 == 0 || !route.nf_odd;
-        route.compose_fwd_in_place = in_place;
-        route.compose_bwd_in_place = in_place;
-        route.bwd_flip             = Split<L>::split_real_bwd_flip(route.composed, levels);
-      } else if (route.composed) {
-        const bool flip            = levels % 2 == 0;
-        const bool fused           = SplitTop<L>::fused(plan.first()->ip, plan.first()->ido);
-        route.compose_fwd_in_place = !flip || route.nf_odd || !fused;
-        route.compose_bwd_in_place = !flip || !route.compose_fwd_in_place;
-        if (flip) route.nf_odd = !route.nf_odd;
+      /* A sweep per level changes the array once per level. The single sweep of a composed
+         transform changes it once if the transform is complex. In a real one it also does a pass,
+         so it does not add a change. If the difference is odd, the result is in the other array.
+
+         In place, a transform needs a copy at the end if the first step would write over the input.
+         With a sweep per level, these are the real transforms and the backward complex ones if
+         odd_passes is false, and the forward complex ones if it is true. If composed_flip is false,
+         the composed transform needs the copy in the same cases. If it is true, it needs the copy
+         in the other cases. So a direction composes in place unless only the composed one needs the
+         copy. */
+      if (route.composed) {
+        const bool flip            = kind.real ? levels % 2 != 0 : levels % 2 == 0;
+        route.composed_flip        = flip;
+        route.compose_fwd_in_place = !flip || route.odd_passes != kind.real;
+        route.compose_bwd_in_place = !flip || !route.odd_passes;
+        /* The rule for the forward complex transforms holds if the first pass is fused. With two
+           levels or more it always is: its radix is 3, 4 or 5, and its ido is a multiple of 4. */
+        assert(kind.real || SplitTop<L>::fused(plan.first()->ip, plan.first()->ido));
       }
     }
 

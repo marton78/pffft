@@ -186,6 +186,10 @@ def _mangled(name):
     return name.startswith("_Z") or name.startswith("__Z") or name.startswith("?")
 
 
+# the type before an enumerator in a list of template arguments
+_ENUM_CAST = re.compile(r"([<,] ?)\((?:\(anonymous namespace\)::)?\w+(?:::\w+)*\)(?=\d)")
+
+
 def _unqualified(text):
     """The last component of a demangled name without its parameters:
     "(anonymous namespace)::a<b::c>(int) const" -> "a<b::c>"; a static
@@ -193,7 +197,10 @@ def _unqualified(text):
     "taur", as "body::taur" of a function with C linkage. With /8 if the
     layout around it has eight lanes, also for a function of a class or a
     lambda inside such a class, and with its class in EightApi, whose
-    functions are named as those of the interface."""
+    functions are named as those of the interface. An enumerator that is a
+    template argument is only its number, as clang-cl's names have it:
+    "a<((anonymous namespace)::E)0>()" -> "a<0>"."""
+    text = _ENUM_CAST.sub(r"\1", text)
     m = re.search(r"(\))[^()]*::([A-Za-z_][A-Za-z_0-9]*)$", text)
     if m:
         return m.group(2) + without_lanes(_unqualified(text[:m.end(1)]))[1]

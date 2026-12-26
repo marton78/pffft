@@ -1,12 +1,12 @@
 /* Internal: pffft_priv_impl.hpp as one SIMD variant of a build that
    dispatches at run time (pffft_dispatch.h). Included by
-   pffft_precision_impl.h in place of pffft_priv_impl.hpp, after the names
+   pffft_precision_impl.hpp in place of pffft_priv_impl.hpp, after the names
    (pffft_names.h, with the variant's prefix), SETUP_STRUCT,
    PFFFT_VARIANT_TABLE_T and PFFFT_VARIANT_REQUIRES. This copy's functions
    are hidden: pffft_dispatch.c has the public ones. The head of its
    setups (pffft_setup_head.h) points to the table of the variant, defined at the end. */
 
-/* pf_cpu_features.h: included by pffft_precision_impl.h */
+/* pf_cpu_features.h: included by pffft_precision_impl.hpp */
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #  pragma GCC visibility push(hidden)
@@ -30,7 +30,8 @@
    feature comes from the baseline's flags (CMAKE_C_FLAGS). */
 #if defined(PFFFT_VARIANT_NAMED) && \
     ((PF_CPU_COMPILED & ~(PFFFT_VARIANT_REQUIRES)) != 0 || PF_CPU_COMPILED_OTHER != 0)
-#  warning "a SIMD variant (src/variants/): its flags enable CPU features beyond its requirements, or one that pffft does not detect; it runs only where the baseline's flags enable them too"
+#  warning \
+      "a SIMD variant (src/variants/): its flags enable CPU features beyond its requirements, or one that pffft does not detect; it runs only where the baseline's flags enable them too"
 #endif
 
 /* its name: the backend's, then its id (AVX/x86_64_v3); the baseline's is
@@ -47,25 +48,32 @@
 
 /* the table of this variant (pffft_dispatch.h), stored in every setup it
    makes, for pffft_dispatch.c */
+/* NOLINTNEXTLINE(readability-identifier-naming): C files use this name too */
 PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, Scalar)
 extern "C" const PFFFT_VARIANT_TABLE_T PF_VNAME(table);
 
 /* a setup of this copy, with four or with eight lanes: both have the same head
    (pffft_setup_head.h), which gets the table of this variant */
-static SETUP_STRUCT *variant_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
-  SETUP_STRUCT *s = PF_VNAME(priv_new_setup_tuned)(N, transform, tuning);
-  if (s) ((pffft_setup_head *)s)->variant = &PF_VNAME(table);
+static SETUP_STRUCT* variant_new_setup_tuned(int N, pffft_transform_t transform,
+                                             const pffft_tuning_t* tuning)
+{
+  SETUP_STRUCT* s = PF_VNAME(priv_new_setup_tuned)(N, transform, tuning);
+  if (s) ((pffft_setup_head*) s)->variant = &PF_VNAME(table);
   return s;
 }
 
 const PFFFT_VARIANT_TABLE_T PF_VNAME(table) = {
-  PF_VNAME(simd_arch), variant_new_setup_tuned, PF_VNAME(destroy_setup), PF_VNAME(default_tuning),
-  PF_VNAME(transform), PF_VNAME(transform_ordered), PF_VNAME(zreorder),
-  PF_VNAME(zconvolve_accumulate), PF_VNAME(zconvolve_scale), PF_VNAME(zconvolve), PF_VNAME(zconvert_zp), PF_VNAME(zconvolve_zp),
-  PF_VNAME(simd_size), PF_VNAME(min_fft_size), PF_VNAME(is_valid_size), PF_VNAME(nearest_transform_size),
-  PF_VALIDATE_NAME(simd), PF_VALIDATE_NAME(simd_ex),
-  PFFFT_VARIANT_REQUIRES, PF_CPU_COMPILED, PF_CPU_COMPILED_OTHER, PFFFT_VARIANT_NAME
-};
+    PF_VNAME(simd_arch),       variant_new_setup_tuned,
+    PF_VNAME(destroy_setup),   PF_VNAME(default_tuning),
+    PF_VNAME(transform),       PF_VNAME(transform_ordered),
+    PF_VNAME(zreorder),        PF_VNAME(zconvolve_accumulate),
+    PF_VNAME(zconvolve_scale), PF_VNAME(zconvolve),
+    PF_VNAME(zconvert_zp),     PF_VNAME(zconvolve_zp),
+    PF_VNAME(simd_size),       PF_VNAME(min_fft_size),
+    PF_VNAME(is_valid_size),   PF_VNAME(nearest_transform_size),
+    PF_VALIDATE_NAME(simd),    PF_VALIDATE_NAME(simd_ex),
+    PFFFT_VARIANT_REQUIRES,    PF_CPU_COMPILED,
+    PF_CPU_COMPILED_OTHER,     PFFFT_VARIANT_NAME};
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #  pragma GCC visibility pop

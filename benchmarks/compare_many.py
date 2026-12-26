@@ -641,8 +641,8 @@ def some(names) -> str:
 # C functions of fft/api.hpp without the copy's prefix): drivers, passes, reorderings; each
 # as it is called now (symbols.current_name() of its name in an older revision)
 KERNELS = ("transform_internal", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
-           "radf2<0>", "radf3<0>", "radf4<0>", "radf5<0>", "radf6", "radf8",
-           "radb2<0>", "radb3<0>", "radb4<0>", "radb5<0>", "radb6<0>", "radb8<0>",
+           "radf2", "radf3<0>", "radf4<0>", "radf5<0>", "radf6", "radf8",
+           "radb2", "radb3<0>", "radb4<0>", "radb5<0>", "radb6<0>", "radb8<0>",
            "passf2", "passf3<0>", "passf4<0>", "passf5", "passf6<0>", "passf8<0>",
            "real_finalize_reorder", "real_reorder_preprocess", "cplx_finalize_reorder", "cplx_reorder_preprocess")
 

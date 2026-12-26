@@ -90,7 +90,7 @@ static unsigned long long pf_xgetbv0(void) {
    that pffft does not detect, one bit each. Both are constant expressions
    that #if takes too. A SIMD variant of a build that dispatches at run time
    checks its own against what it requires, and records them
-   (pffft_dispatch_variant.h): it runs only where they exceed neither its
+   (pffft_dispatch_variant.hpp): it runs only where they exceed neither its
    requirements nor the baseline's. */
 #if defined(__SSE3__)
 #  define PF_XC_SSE3 PF_X86_SSE3

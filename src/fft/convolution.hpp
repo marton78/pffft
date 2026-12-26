@@ -3,7 +3,7 @@
 
    Contract: All arrays can be the same one. The functions ..._zp are for real transforms only.
 
-   Needs: the layout (pffft_layout.hpp), Setup (setup.hpp).
+   Needs: the layout (layout.hpp), Setup (setup.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

@@ -57,7 +57,7 @@
 /* The implementation of one copy of pffft: one precision, one set of SIMD
    instructions. It is one translation unit, of the files below in this order.
    None of them is a header of its own: each uses the macros and types of those
-   before it. Before this file come pffft_precision_impl.h and what it includes:
+   before it. Before this file come pffft_precision_impl.hpp and what it includes:
    the names, the precision and the SIMD backend of the copy.
 
    A function that is defined in a struct is implicitly inline, and GCC then
@@ -73,13 +73,14 @@
 #include "fft/radix.hpp"
 
 /* the kernels of the passes, as templates of the layout */
-#include "pffft_layout.hpp"
+#include "fft/layout.hpp"
 #include "fft/radix_complex_2_to_5.hpp"
 #include "fft/radix_complex_8_6.hpp"
 #include "fft/radix_real_2_3.hpp"
 #include "fft/radix_real_4.hpp"
 #include "fft/radix_real_5_8_6.hpp"
 #include "fft/preprocess_block.hpp"
+#include "fft/cplx_block8.hpp"
 #include "fft/split_top.hpp"
 
 /* the setup of a transform, and the drivers, which run the passes */
@@ -98,6 +99,6 @@
 #include "fft/api.hpp"
 
 /* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex */
-#include "pffft_validate_ops.hpp"
-#include "pffft_validate_simd_impl.h"
+#include "fft/validate_ops.hpp"
+#include "fft/validate_simd.hpp"
 /* clang-format on */

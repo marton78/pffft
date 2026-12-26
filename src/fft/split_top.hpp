@@ -4,7 +4,7 @@
    Contract: The result has the same bits as that of the sweep and the pass one after the
    other.
 
-   Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
+   Needs: the layout (layout.hpp), the flags and the prefetches (pass_policy.hpp), the
    butterflies of the complex radices 3, 4 and 5 (radix_complex_2_to_5.hpp), PreprocessBlock
    (preprocess_block.hpp).
 
@@ -12,10 +12,8 @@
 
 /*
   The first pass of a split complex transform (cfft_split_blocks_ps) fused
-  with the sweep before it: the UNINTERLEAVE2 of the forward transform
-  (SPLIT_TOP_IL), or the cplx_preprocess (SPLIT_TOP_PRE) or
-  cplx_reorder_preprocess (SPLIT_TOP_RPRE) of the backward one. That saves
-  a sweep over the array, which out of cache made 4 to 7% of a transform.
+  with the sweep before it (SplitTopMode). That saves a sweep over the
+  array, which out of cache made 4 to 7% of a transform.
   The butterflies are those of the passes CplxPass<L, P> with l1 == 1, for
   the same results bit for bit (their functions bfly), in a loop of their
   own rather than a load option of those loops: that cost double-precision
@@ -34,7 +32,7 @@
   A template of the layout L, as the passes. body is the loop. It takes the radix
   p, the mode and the flags pf as arguments, and split_top passes constants
   for them. With template parameters instead, GCC makes the whole-line loop
-  of split_top<4, SPLIT_TOP_IL> for SSE2 with five more stack accesses.
+  of split_top<4, uninterleave> for SSE2 with five more stack accesses.
   split_top<P, Mode>, out of line, is the kernel for one radix and
   mode, and inlines body once for each set of flags that the radix has;
   call() and call_mode() pick the kernel for p. The forward mode is built for
@@ -44,9 +42,13 @@
   call_mode().
 */
 namespace {
-constexpr int SPLIT_TOP_IL   = 0;
-constexpr int SPLIT_TOP_PRE  = 1;
-constexpr int SPLIT_TOP_RPRE = 2;
+/* The sweep before the first pass, which SplitTop fuses with it. The benchmark scripts name the
+   kernels with the numbers of the modes, as split_top<3, 0>. */
+enum class SplitTopMode {
+  uninterleave       = 0, /* forward: the interleaved input */
+  preprocess         = 1, /* backward: cplx_preprocess */
+  reorder_preprocess = 2  /* backward, ordered: cplx_reorder_preprocess */
+};
 
 template <class L> struct SplitTop
 {
@@ -72,22 +74,22 @@ template <class L> struct SplitTop
   static constexpr bool backward = L::lanes == 4;
 
   /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
-     cplx_preprocess (mode SPLIT_TOP_PRE) or of cplx_reorder_preprocess
-     (SPLIT_TOP_RPRE) of in; dk = Ncvec/4 */
-  static ALWAYS_INLINE(void) pre_group(int mode, const Vec* in, size_t G, size_t dk, const Vec* e,
-                                       Vec* x)
+     cplx_preprocess or cplx_reorder_preprocess (mode) of in. A group is a block of
+     these steps. groups is the number of groups in the array. */
+  static ALWAYS_INLINE(void) pre_group(SplitTopMode mode, const Vec* in, size_t G, size_t groups,
+                                       const Vec* e, Vec* x)
   {
     PreprocessBlock<L> block;
-    if (mode == SPLIT_TOP_PRE) {
-      block.load(in + 8 * G);
+    if (mode == SplitTopMode::preprocess) {
+      block.load(in + L::block_vecs * G);
     } else {
       const Vec* g = in + 2 * G;
       UNINTERLEAVE2(g[0], g[1], block.r0, block.i0);
-      UNINTERLEAVE2(g[2 * dk], g[2 * dk + 1], block.r1, block.i1);
-      UNINTERLEAVE2(g[4 * dk], g[4 * dk + 1], block.r2, block.i2);
-      UNINTERLEAVE2(g[6 * dk], g[6 * dk + 1], block.r3, block.i3);
+      UNINTERLEAVE2(g[2 * groups], g[2 * groups + 1], block.r1, block.i1);
+      UNINTERLEAVE2(g[4 * groups], g[4 * groups + 1], block.r2, block.i2);
+      UNINTERLEAVE2(g[6 * groups], g[6 * groups + 1], block.r3, block.i3);
     }
-    block.preprocess(e + 6 * G);
+    block.preprocess(e + L::block_twiddles * G);
     block.store(x);
   }
 
@@ -147,8 +149,8 @@ template <class L> struct SplitTop
      sweep of mode would write from in, into ch; wa as for the kernels
      of the passes CplxPass<L, P> */
   template <int Sign>
-  static ALWAYS_INLINE(void) body(const int p, const int mode, int M, const Vec* in, Vec* ch,
-                                  const Scalar* wa, [[maybe_unused]] const Vec* e,
+  static ALWAYS_INLINE(void) body(const int p, const SplitTopMode mode, int M, const Vec* in,
+                                  Vec* ch, const Scalar* wa, [[maybe_unused]] const Vec* e,
                                   [[maybe_unused]] Vec* tmp, [[maybe_unused]] size_t chunk,
                                   const int pf)
   {
@@ -157,7 +159,7 @@ template <class L> struct SplitTop
        64-byte line at a time (ido = 2M, a multiple of 8: fused()) */
     const int ne = pf & PF_LINES ? 2 : 1;
     Reg       x[2 * max_radix * 2];
-    if (mode == SPLIT_TOP_IL) {
+    if (mode == SplitTopMode::uninterleave) {
       for (int i = 0; i < ido; i += 2 * ne) {
         for (int s = 0; s < ne; ++s) {
           for (int j = 0; j < p; ++j) {
@@ -171,7 +173,7 @@ template <class L> struct SplitTop
       /* the preprocess of chunk bytes of each block into tmp, then
          the pass over them: reading the 4p streams of the reorder group by
          group, or in chunks of 2 KiB, took more time than the sweep it saves */
-      size_t dk = (size_t) p * M / 4, Mg = M / 4, gn;
+      size_t groups = (size_t) p * M / 4, Mg = M / 4, gn;
       size_t C = chunk / (8 * sizeof(Vec)); /* groups; tmp holds p*8*C vectors */
       if (C > Mg) C = Mg;
       if (C < 1) C = 1;
@@ -179,7 +181,7 @@ template <class L> struct SplitTop
         gn = Mg - g0 < C ? Mg - g0 : C;
         for (int j = 0; j < p; ++j) {
           for (size_t g = 0; g < gn; ++g) {
-            pre_group(mode, in, j * Mg + g0 + g, dk, e, tmp + 8 * (j * C + g));
+            pre_group(mode, in, j * Mg + g0 + g, groups, e, tmp + 8 * (j * C + g));
           }
         }
         for (int i = 0; i < (int) (8 * gn); i += 2 * ne) {
@@ -196,13 +198,14 @@ template <class L> struct SplitTop
   }
 
   /* the pass for radix P and mode Mode with the flags pf: only P == 4 can store whole lines */
-  template <int P, int Mode>
+  template <int P, SplitTopMode Mode>
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
                                       Vec* tmp, size_t chunk, int pf)
   {
-    static_assert(has_radix(P) && (Mode == SPLIT_TOP_IL || backward), "no such split top");
+    static_assert(has_radix(P) && (Mode == SplitTopMode::uninterleave || backward),
+                  "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
-    constexpr int Sign  = Mode == SPLIT_TOP_IL ? -1 : +1;
+    constexpr int Sign  = Mode == SplitTopMode::uninterleave ? -1 : +1;
     constexpr int lines = P == 4 ? CplxPass<L, 4>::lines : 0;
     with_flags<L, 0, lines | PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, flags);
@@ -210,7 +213,7 @@ template <class L> struct SplitTop
   }
 
   /* the kernel for radix p in the mode Mode */
-  template <int Mode>
+  template <SplitTopMode Mode>
   static ALWAYS_INLINE(void) call_mode(int p, int M, const Vec* in, Vec* ch, const Scalar* wa,
                                        const Vec* e, Vec* tmp, size_t chunk, int pf)
   {
@@ -220,12 +223,14 @@ template <class L> struct SplitTop
   }
 
   /* the kernel for radix p and mode, any of the three */
-  static ALWAYS_INLINE(void) call(int p, int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
-                                  const Vec* e, Vec* tmp, size_t chunk, int pf)
+  static ALWAYS_INLINE(void) call(int p, SplitTopMode mode, int M, const Vec* in, Vec* ch,
+                                  const Scalar* wa, const Vec* e, Vec* tmp, size_t chunk, int pf)
   {
-    if (mode == SPLIT_TOP_IL) call_mode<SPLIT_TOP_IL>(p, M, in, ch, wa, e, tmp, chunk, pf);
-    else if (mode == SPLIT_TOP_PRE) call_mode<SPLIT_TOP_PRE>(p, M, in, ch, wa, e, tmp, chunk, pf);
-    else call_mode<SPLIT_TOP_RPRE>(p, M, in, ch, wa, e, tmp, chunk, pf);
+    if (mode == SplitTopMode::uninterleave)
+      call_mode<SplitTopMode::uninterleave>(p, M, in, ch, wa, e, tmp, chunk, pf);
+    else if (mode == SplitTopMode::preprocess)
+      call_mode<SplitTopMode::preprocess>(p, M, in, ch, wa, e, tmp, chunk, pf);
+    else call_mode<SplitTopMode::reorder_preprocess>(p, M, in, ch, wa, e, tmp, chunk, pf);
   }
 };
 } /* namespace */

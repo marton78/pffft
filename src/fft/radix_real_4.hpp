@@ -1,8 +1,8 @@
 /* The real pass of radix 4: RealPass<L, 4>.
 
-   Contract: As for RealPass<L, 2> (radix_real_2_3.hpp).
+   Contract: As for RealPass<L, 3> (radix_real_2_3.hpp).
 
-   Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), the flags and the prefetches
+   Needs: the layout (layout.hpp), RealPass (radix.hpp), the flags and the prefetches
    (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp), M_SQRT2 and
    M_SQRT1_2 (sizes.hpp).
 
@@ -36,7 +36,7 @@
 namespace {
 /*
   The real radix-4 passes, forward and backward, a template of the layout
-  L, as RealPass<L, 2>: bodyf and bodyb pick the loop for the flags pf of the pass,
+  L, as RealPass<L, 3>: bodyf and bodyb pick the loop for the flags pf of the pass,
   radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
   the flags F, and forward() and backward() pick the kernel for the pass. The
   kernels are:
@@ -177,8 +177,7 @@ template <class L> struct RealPass<L, 4>
   /* the butterfly of radf4 for the pair at x of leg 0; the other legs follow at a distance of s.
      w1 to w3 are the twiddles (re, im) of the pair. y0 and y2 are the pairs of the rows 0 and 2 of
      the block, y1 and y3 the mirrored pairs of the rows 1 and 3. Each output is stored as soon as
-     it is computed: by bodyf into ch, by rowsf into a local array o, with y0, y1, y2, y3 = o, o+4,
-     o+2, o+6. */
+     it is computed: by bodyf into ch, by rowsf into a local array o, with row j at o + 2*j. */
   static ALWAYS_INLINE(void) bflyf(const Vec* RESTRICT x, int s, const Scalar* RESTRICT w1,
                                    const Scalar* RESTRICT w2, const Scalar* RESTRICT w3,
                                    Vec* RESTRICT y0, Vec* RESTRICT y1, Vec* RESTRICT y2,
@@ -255,19 +254,19 @@ template <class L> struct RealPass<L, 4>
             prefetch<L, +1>(ch0 + i - 2, ch2 + i - 2);
             prefetch<L, -1>(ch1 + ic - 2, ch3 + ic - 2);
           }
-          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 4, o + 2, o + 6);
-          bflyf(leg0 + i + 1, l1ido, wa1 + i, wa2 + i, wa3 + i, q, q + 4, q + 2, q + 6);
+          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4, o + 6);
+          bflyf(leg0 + i + 1, l1ido, wa1 + i, wa2 + i, wa3 + i, q, q + 2, q + 4, q + 6);
           store_line(ch0 + i - 2, c0, o[0], o[1], q[0]);
           c0 = q[1];
-          store_line(ch2 + i - 2, c2, o[2], o[3], q[2]);
-          c2 = q[3];
-          store_line(ch1 + ic - 2, q[5], o[4], o[5], c1);
-          c1 = q[4];
+          store_line(ch2 + i - 2, c2, o[4], o[5], q[4]);
+          c2 = q[5];
+          store_line(ch1 + ic - 2, q[3], o[2], o[3], c1);
+          c1 = q[2];
           store_line(ch3 + ic - 2, q[7], o[6], o[7], c3);
           c3 = q[6];
         }
         /* the pair i = ido-2 (ic = 2), with the last elements */
-        bflyf(leg0 + ido - 3, l1ido, wa1 + ido - 4, wa2 + ido - 4, wa3 + ido - 4, o, o + 4, o + 2,
+        bflyf(leg0 + ido - 3, l1ido, wa1 + ido - 4, wa2 + ido - 4, wa3 + ido - 4, o, o + 2, o + 4,
               o + 6);
       } else if (lines) {
         /* the lines ch0[i-2 .. i-1], ch2[i-2 .. i-1], ch1[ic .. ic+1], ch3[ic .. ic+1] */
@@ -277,13 +276,13 @@ template <class L> struct RealPass<L, 4>
             prefetch<L, +1>(ch0 + i - 2, ch2 + i - 2);
             prefetch<L, -1>(ch1 + ic, ch3 + ic);
           }
-          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 4, o + 2, o + 6);
+          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4, o + 6);
           store_line(ch0 + i - 2, c0, o[0]);
           c0 = o[1];
-          store_line(ch2 + i - 2, c2, o[2]);
-          c2 = o[3];
-          store_line(ch1 + ic, o[5], c1);
-          c1 = o[4];
+          store_line(ch2 + i - 2, c2, o[4]);
+          c2 = o[5];
+          store_line(ch1 + ic, o[3], c1);
+          c1 = o[2];
           store_line(ch3 + ic, o[7], c3);
           c3 = o[6];
         }
@@ -298,23 +297,23 @@ template <class L> struct RealPass<L, 4>
             prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
             prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
           }
-          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 4, o + 2, o + 6);
+          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4, o + 6);
           ch0[i - 1]  = o[0];
           ch3[ic - 1] = o[6];
-          ch2[i - 1]  = o[2];
-          ch1[ic - 1] = o[4];
+          ch2[i - 1]  = o[4];
+          ch1[ic - 1] = o[2];
           ch0[i]      = o[1];
           ch3[ic]     = o[7];
-          ch2[i]      = o[3];
-          ch1[ic]     = o[5];
+          ch2[i]      = o[5];
+          ch1[ic]     = o[3];
         }
       }
       lastf(cc[ido - 1 + k], cc[ido - 1 + k + l1ido], cc[ido - 1 + k + 2 * l1ido],
             cc[ido - 1 + k + 3 * l1ido], e0, e1, e2, e3);
       if (lines && per_line == 4) {
         store_line(ch0 + ido - 4, c0, o[0], o[1], e0);
-        store_line(ch2 + ido - 4, c2, o[2], o[3], e2);
-        store_line(ch1, e1, o[4], o[5], c1);
+        store_line(ch2 + ido - 4, c2, o[4], o[5], e2);
+        store_line(ch1, e1, o[2], o[3], c1);
         store_line(ch3, e3, o[6], o[7], c3);
       } else if (lines) {
         store_line(ch0 + ido - 2, c0, e0);
@@ -396,7 +395,6 @@ template <class L> struct RealPass<L, 4>
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
       if (pf & PF_ROWS) {
-        assert(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
         return;
@@ -640,7 +638,6 @@ template <class L> struct RealPass<L, 4>
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
       if (pf & PF_ROWS) {
-        assert(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
         rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
         return;

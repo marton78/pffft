@@ -7,7 +7,7 @@
    function too, in the struct of its pass (CplxPass<L, 3>::bfly).
 
    Needs: nothing from the files before it. The functions are templates of the layout L, which
-   comes later (pffft_layout.hpp).
+   comes later (layout.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

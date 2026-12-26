@@ -362,6 +362,9 @@ NAMES = {
     "SAXHPEIBT__m256@@PEIAT1@M@Z": "passf8<0>/8",
     "?passb8_il@?$CplxPass@U?$Layout@USimdBackend@?A0x18B39BD5@@$03@?A0x18B39BD5@@$07@?A0x18B39BD5@@"
     "SAXHPEIBT__m128@@PEIAT2@H@Z": "passb8_il",
+    # an enumerator as a template argument
+    "_ZN12_GLOBAL__N_18SplitTopINS_6LayoutINS_11SimdBackendELi4EEEE9split_topILi3ELNS_12SplitTopModeE2EEEvi":
+        "split_top<3, 2>",
     # a class in it, a lambda in its function, a class with more arguments
     "_ZNK12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE5Setup5bytesEi": "bytes/8",
     "_ZZN12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE9new_setupEiENKUliE_clEi": "operator()/8",

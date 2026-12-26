@@ -7,9 +7,9 @@
    The backward first pass needs a scratch array: split_top_ps gets it from the caller,
    split_top_inplace_ps has it on the stack.
 
-   Needs: the layout (pffft_layout.hpp), Plan and Passes (passes.hpp), Factors (factors.hpp),
-   SplitTop, RealPass<L, 4> (radix_real_4.hpp), RadixList (radix.hpp), M_SQRT2 and M_SQRT1_2
-   (sizes.hpp).
+   Needs: the layout (layout.hpp), Plan and Passes (passes.hpp), Factors (factors.hpp),
+   SplitTop, the butterflies of the real radices 4 and 8 (radix_real_4.hpp, radix_real_5_8_6.hpp),
+   RadixList (radix.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -215,7 +215,7 @@ template <class L> struct Split
     if (first == plan.leaf()) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, isign);
     Vec* res = cfft_split_blocks_ps(plan, first, a, b, isign, composed);
     if (composed) return res;
-    Vec* out = res == a ? b : a;
+    Vec* out = Passes<L>::other(res, a, b);
     split_interleave<2>(first->ip, first->ido, res, out);
     return out;
   }
@@ -264,8 +264,7 @@ template <class L> struct Split
   static NEVER_INLINE(void) split_real_dein_composed(const Plan& plan, const Vec* RESTRICT in,
                                                      Vec* RESTRICT dst)
   {
-    [[maybe_unused]] static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2;
-    LeafGroups                           groups;
+    LeafGroups groups;
     groups.init(plan.first(), plan.levels);
     const int    p1 = plan.first()->ip;
     const size_t M1 = (size_t) plan.first()->ido; /* the distance of the leaf blocks of a group */
@@ -282,21 +281,7 @@ template <class L> struct Split
         for (int j = 0; j < p1; ++j, ++cc, at += M1) {
           Vec* ch = dst + at;
           if constexpr (r == 8) {
-            Reg x0 = cc[0], x1 = cc[1 * ls], x2 = cc[2 * ls], x3 = cc[3 * ls];
-            Reg x4 = cc[4 * ls], x5 = cc[5 * ls], x6 = cc[6 * ls], x7 = cc[7 * ls];
-            Reg a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
-            Reg b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
-            Reg s02 = VADD(a0, a2), s13 = VADD(a1, a3);
-            Reg t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
-            Reg t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
-            ch[0]  = VADD(s02, s13);
-            ch[1]  = VADD(b0, t1);
-            ch[2]  = VSUB(t2, b2);
-            ch[3]  = VSUB(a0, a2);
-            ch[4]  = VSUB(a3, a1);
-            ch[5]  = VSUB(b0, t1);
-            ch[6]  = VADD(b2, t2);
-            ch[7]  = VSUB(s02, s13);
+            RealPass<L, 8>::firstf(cc, ls, ch);
           } else {
             RealPass<L, 4>::firstf(cc, ls, ch, 1);
             RealPass<L, 4>::firstf(cc + P, ls, ch + 4, 1);
@@ -314,9 +299,7 @@ template <class L> struct Split
   static NEVER_INLINE(void) split_real_inter_composed(const Plan& plan, const Vec* RESTRICT src,
                                                       Vec* RESTRICT out)
   {
-    static const Scalar                  two   = 2.f;
-    [[maybe_unused]] static const Scalar sqrt2 = (Scalar) M_SQRT2;
-    LeafGroups                           groups;
+    LeafGroups groups;
     groups.init(plan.first(), plan.levels);
     const int    p1 = plan.first()->ip;
     const size_t M1 = (size_t) plan.first()->ido; /* the distance of the leaf blocks of a group */
@@ -332,25 +315,7 @@ template <class L> struct Split
         for (int j = 0; j < p1; ++j, ++ch, at += M1) {
           const Vec* cc = src + at;
           if constexpr (r == 8) {
-            Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
-            Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
-            Reg s = VADD(x0, x4), d = VSUB(x0, x4);
-            Reg r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
-            Reg e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
-            Reg e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
-            Reg pp = VSUB(r1, r3), qq = VADD(i1, i3);
-            Reg o0     = SVMUL(two, VADD(r1, r3));
-            Reg o2     = SVMUL(two, VSUB(i3, i1));
-            Reg o1     = SVMUL(sqrt2, VSUB(pp, qq));
-            Reg o3     = SVMUL(sqrt2, VADD(pp, qq));
-            ch[0 * ls] = VADD(e0, o0);
-            ch[4 * ls] = VSUB(e0, o0);
-            ch[1 * ls] = VADD(e1, o1);
-            ch[5 * ls] = VSUB(e1, o1);
-            ch[2 * ls] = VADD(e2, o2);
-            ch[6 * ls] = VSUB(e2, o2);
-            ch[3 * ls] = VSUB(e3, o3);
-            ch[7 * ls] = VADD(e3, o3);
+            RealPass<L, 8>::firstb(cc, ch, ls);
           } else {
             RealPass<L, 4>::firstb(cc, 1, ch, ls);
             RealPass<L, 4>::firstb(cc + 4, 1, ch + P, ls);
@@ -373,7 +338,7 @@ template <class L> struct Split
       res = rfftf_split_up_ps(plan, first + 1, x + j * size, y + j * size);
     }
     const Vec* in  = split_array_of(res, (first->ip - 1) * size, x, y);
-    Vec*       out = in == x ? y : x;
+    Vec*       out = Passes<L>::other(in, x, y);
     Passes<L>::rfftf_pass_ps(*first, in, out);
     return out;
   }
@@ -392,31 +357,20 @@ template <class L> struct Split
     return split_array_of(res, (first->ip - 1) * size, x, y);
   }
 
-  /* Whether the composed backward real transform ends in another array than the one that is not
-     composed. The latter also writes the data once per level, to interleave the blocks. The
-     composed one interleaves only once, and does a pass of the leaf blocks at the same time. */
-  static bool split_real_bwd_flip(bool composed, int levels) { return composed && levels % 2 != 0; }
-
-  /* The real forward FFT of in. Returns the array with the result: a if the FFTs of the leaf blocks
-     have an odd number of passes, else b. If the transform is composed, in may be a or b, and then
-     the result can be in the other array. If it is not composed, in must not be a. */
+  /* The real forward FFT of in, which must not be a. Returns the array with the result: a if the
+     FFTs of the leaf blocks have an odd number of passes, else b. If the transform is composed and
+     has an odd number of levels, it is the other one (Route::composed_flip). */
   static NEVER_INLINE(Vec*) rfftf_split_ps(const Plan& plan, const Pass* first, const Vec* in,
                                            Vec* a, Vec* b, bool composed)
   {
     if (first == plan.leaf()) return Passes<L>::rfftf1_ps(first, plan.end(), in, a, b);
-    if (composed) {
-      /* The transform that is not composed writes a first. It writes the data once more per level
-         than this one. So this one starts with b if the number of levels is odd. Then both end in
-         the same array. But the sweep must not write over its input. If it would, it writes the
-         other array, and the result is in the other array too. */
-      Vec* x = plan.levels % 2 != 0 ? b : a;
-      if (x == in) x = (x == a ? b : a);
-      SplitSweepRadices::dispatch(plan.last()->ip, [&](auto R) ALWAYS_INLINE_LAMBDA {
-        split_real_dein_composed<R>(plan, in, x);
-      });
-      return rfftf_split_up_ps(plan, first, x, x == a ? b : a);
-    }
     assert(in != a);
+    if (composed) {
+      SplitSweepRadices::dispatch(plan.last()->ip, [&](auto R) ALWAYS_INLINE_LAMBDA {
+        split_real_dein_composed<R>(plan, in, a);
+      });
+      return rfftf_split_up_ps(plan, first, a, b);
+    }
     split_deinterleave(first->ip, first->ido, in, a);
     const size_t size = first->ido;
     const Vec*   res  = nullptr;
@@ -424,20 +378,21 @@ template <class L> struct Split
       res = rfftf_split_ps(plan, first + 1, a + j * size, b + j * size, a + j * size, composed);
     }
     const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
-    Vec*       out    = blocks == a ? b : a;
+    Vec*       out    = Passes<L>::other(blocks, a, b);
     Passes<L>::rfftf_pass_ps(*first, blocks, out);
     return out;
   }
 
   /* The real backward FFT of a. Returns the array with the result: a if the FFTs of the leaf blocks
-     have an even number of passes, else b. If split_real_bwd_flip is true, it is the other one. */
+     have an even number of passes, else b. If the transform is composed and has an odd number of
+     levels, it is the other one. */
   static NEVER_INLINE(Vec*) rfftb_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
                                            bool composed)
   {
     if (first == plan.leaf()) return Passes<L>::rfftb1_ps(first, plan.end(), a, a, b);
     if (composed) {
       Vec* leaves = rfftb_split_down_ps(plan, first, a, b);
-      Vec* out    = leaves == a ? b : a;
+      Vec* out    = Passes<L>::other(leaves, a, b);
       SplitSweepRadices::dispatch(plan.last()->ip, [&](auto R) ALWAYS_INLINE_LAMBDA {
         split_real_inter_composed<R>(plan, leaves, out);
       });
@@ -450,18 +405,18 @@ template <class L> struct Split
       res = rfftb_split_ps(plan, first + 1, b + j * size, a + j * size, composed);
     }
     const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
-    Vec*       out    = blocks == a ? b : a;
+    Vec*       out    = Passes<L>::other(blocks, a, b);
     split_interleave<1>(first->ip, first->ido, blocks, out);
     return out;
   }
 
   /* The first pass of a complex transform of p*M elements, from in to ch, with the step before it.
-     The mode SPLIT_TOP_IL is for the forward transform, which does not use e, tmp and chunk. The
+     The mode uninterleave is for the forward transform, which does not use e, tmp and chunk. The
      other modes are for the backward one. They preprocess chunk bytes of each block at a time, into
      tmp. It has room for p*chunk bytes, or for 2*p*M vectors if that is less, and is neither in nor
      ch. */
-  static NEVER_INLINE(void) split_top_ps(const Pass& pass, int mode, const Vec* in, Vec* ch,
-                                         const Vec* e, Vec* tmp, size_t chunk)
+  static NEVER_INLINE(void) split_top_ps(const Pass& pass, SplitTopMode mode, const Vec* in,
+                                         Vec* ch, const Vec* e, Vec* tmp, size_t chunk)
   {
     assert(SplitTop<L>::fused(pass.ip, pass.ido) && in != ch);
     SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.pf);
@@ -475,8 +430,8 @@ template <class L> struct Split
      The function is out of line. Inline, the array on the stack would be in the frame of every
      transform, and each call would probe the stack. This cost the shortest transforms on x86 up to
      19%. */
-  static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, int mode, Vec* x, Vec* y,
-                                                 const Vec* e)
+  static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, SplitTopMode mode, Vec* x,
+                                                 Vec* y, const Vec* e)
   {
     alignas(Ops::stack_align) Vec stk[SplitTop<L>::stack_bytes / sizeof(Vec)];
     for (size_t k = 0; k < 2 * (size_t) pass.ip * pass.ido; ++k) y[k] = x[k];

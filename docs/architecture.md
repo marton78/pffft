@@ -14,7 +14,7 @@ double is f64) and one set of SIMD instructions.
 | Step | File |
 |---|---|
 | The translation unit of a copy | `src/pffft.cpp` (f32) or `src/pffft_double.cpp` (f64) |
-| Compiler macros, the SIMD backend, the names of the C functions | `src/pffft_precision_impl.h` |
+| Compiler macros, the SIMD backend, the names of the C functions | `src/pffft_precision_impl.hpp` |
 | The implementation: includes the files below in order | `src/pffft_priv_impl.hpp` |
 
 The files in `src/fft/` are not headers of their own. They are parts of one translation unit, and
@@ -38,7 +38,7 @@ of lanes, such as `NeonF32x4`. `src/simd/pf_ops.h` lists the operations. The pre
 backend from the compiler's flags (`src/simd/pf_float.h`, `src/simd/pf_double.h`), and names it
 `PF_OPS`. Without SIMD instructions, the backend is scalar code with four lanes or one lane.
 
-A **layout** (`src/pffft_layout.hpp`) is a backend with a number of lanes. All kernels and drivers
+A **layout** (`src/fft/layout.hpp`) is a backend with a number of lanes. All kernels and drivers
 are templates of the layout `L`. It gives them the vector type `L::Vec`, the operations `L::Ops`,
 and constants for what the layout can do.
 
@@ -72,17 +72,21 @@ The kernels and the code around them are in class templates, most with a file of
 | `passes.hpp` | `Plan`, `Pass`; `Passes`: the loops over the passes of a plan |
 | `radix.hpp`, `radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
 | `pass_policy.hpp`, `butterflies.hpp` | the flags of a pass; what kernels share |
-| `steps_complex.hpp`, `steps_real.hpp`, `preprocess_block.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
+| `steps_complex.hpp`, `steps_real.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
+| `preprocess_block.hpp` | `PreprocessBlock`: a block of the complex preprocess, with four lanes |
+| `cplx_block8.hpp` | `CplxBlock8`: a block of the complex finalize and preprocess, with eight lanes |
 | `reorder.hpp` | `Reorder`: between the internal and the canonical order |
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |
 | `sizes.hpp` | the valid lengths |
+| `validate_simd.hpp`, `validate_ops.hpp` | the self-test of the SIMD operations |
 
 ### Setup, plan and route
 
 `Setup::new_setup()` decides everything that does not depend on the data:
 
-- the **factors** of *n* (`factors.hpp`), each 2, 3, 4, 5, 6 or 8;
+- the **factors** of *n* (`factors.hpp`), each 3, 4, 5, 6 or 8, and with one or eight lanes also
+  2;
 - the **plan**: one `Pass` per factor, with its radix, `l1`, `ido`, twiddles and flags;
 - the **route**: which driver runs the transform, and in which array it ends.
 
@@ -147,7 +151,7 @@ measurements.
 1. Write the specialisations `CplxPass<L, P>` and `RealPass<L, P>`, with the functions that
    `radix.hpp` lists. A new file also goes into `src/pffft_priv_impl.hpp` and into
    `PFFFT_FFT_HEADERS` in `CMakeLists.txt`.
-2. Add P to `PassRadices` in `radix.hpp`.
+2. Add P to the lists of `PassRadices` in `radix.hpp`: one for four lanes, one for the others.
 3. Let `factorize_real()` and `factorize_complex()` in `factors.hpp` use it. For a new prime factor,
    also change `RadixCounts` there and `is_valid_size()` in `sizes.hpp`, and the lengths that
    `pffft.h` and `pffft_double.h` describe.

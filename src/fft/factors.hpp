@@ -3,7 +3,7 @@
    Contract: The functions run when a setup is made. The length has no prime factor above 5
    (is_valid_size).
 
-   Needs: the layout (pffft_layout.hpp), divide_out, max_fft_size and M_PI (sizes.hpp).
+   Needs: the layout (layout.hpp), divide_out, max_fft_size and M_PI (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -23,7 +23,12 @@ namespace {
    pass. */
 struct Factors
 {
+  /* A transform has at most 16 factors: at most one of them is a 2 (RadixCounts), and 2 * 3^16 is
+     more than max_fft_size. The list has more places than that: with 16, GCC unrolls the loops over
+     the list. */
   static constexpr int max_count = 23;
+  static_assert(max_fft_size < 2 * 43046721LL,
+                "3^16 = 43046721: a transform can have more factors");
 
   int length, count = 0;
   int radix[max_count];
@@ -33,13 +38,18 @@ struct Factors
   {
     int radix, copies;
   };
-  /* the factors of n in the order of `parts` */
+  /* the factors of n in the order of `parts`. Their product is n. */
   template <int Parts> Factors(int n, const Repeated (&parts)[Parts]) : length(n)
   {
+    [[maybe_unused]] int product = 1;
     for (const Repeated& part : parts) {
-      assert(count + part.copies <= max_count);
-      for (int i = 0; i < part.copies; ++i) radix[count++] = part.radix;
+      assert(part.copies >= 0 && count + part.copies <= max_count);
+      for (int i = 0; i < part.copies; ++i) {
+        radix[count++]  = part.radix;
+        product        *= part.radix;
+      }
     }
+    assert(product == n);
   }
 
   /* Calls visit(ip, l1, ido) for each pass, in the order of the factors:

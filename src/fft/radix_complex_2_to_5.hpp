@@ -6,7 +6,7 @@
    The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
    number of complex ones. passb4_il is a last pass that writes its output interleaved.
 
-   Needs: the layout (pffft_layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
+   Needs: the layout (layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
    (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -14,12 +14,14 @@
 namespace {
 /*
   The complex radix-2 pass, forward (fsign = -1) and backward (+1), a
-  template of the layout L (pffft_layout.hpp). passf2 is its only kernel,
+  template of the layout L (layout.hpp). passf2 is its only kernel,
   without flags (PF_ALL, ...). fsign is only a factor of the twiddles here, and
-  stays a variable.
+  stays a variable. Transforms with four lanes have no such pass (PassRadices).
 */
 template <class L> struct CplxPass<L, 2>
 {
+  static_assert(L::lanes != 4, "with four lanes, an 8 or a 6 takes the 2");
+
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
@@ -79,7 +81,7 @@ template <class L> struct CplxPass<L, 2>
 */
 namespace {
 /*
-  The complex radix-3 pass, a template of the layout L (pffft_layout.hpp):
+  The complex radix-3 pass, a template of the layout L (layout.hpp):
   body is its loop, a template of the flags F of the pass (PF_ALL: the
   prefetches) and of Sign, the sign of the transform (-1 forward, +1 backward),
   so that Sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out
@@ -427,12 +429,10 @@ template <class L> struct CplxPass<L, 4>
                                   [[maybe_unused]] const Scalar* wa3)
   {
     if constexpr ((F & PF_RI4) != 0) {
-      assert(ido == 2);
       assume(ido == 2);
       if ((F & PF_LINES) && l1 % 2 == 0) ri2<F, Sign, 2, false>(l1, cc, ch);
       else ri2<F, Sign, 1, false>(l1, cc, ch);
     } else if constexpr ((F & PF_ROWS) != 0) {
-      assert(ido > 2 && l1 % 2 == 0);
       assume(ido > 2 && l1 % 2 == 0);
       rows2<F, Sign>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else if ((F & PF_LINES) && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0)) {

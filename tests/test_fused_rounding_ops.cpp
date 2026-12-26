@@ -11,13 +11,8 @@
 
 #include <type_traits>
 
-#ifdef _MSC_VER
-#  define ALWAYS_INLINE(return_type) __forceinline return_type
-#  define NEVER_INLINE(return_type)  __declspec(noinline) return_type
-#else
-#  define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
-#  define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
-#endif
+#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
+#define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
 
 /* Where the backend must round once: in the builds that target an FMA instruction for vectors of
    this precision. The macros of the compiler decide this, not those of the backend, so that the
