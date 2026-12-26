@@ -600,6 +600,82 @@ static int test_zconvolve_accumulate(int N, int cplx)
   return retError;
 }
 
+/* pffft_zconvolve_no_accu(), the deprecated name of pffft_zconvolve_scale():
+   the same bits. It overwrites dft_ab, which starts with other values. */
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#  pragma warning(push)
+#  pragma warning(disable : 4996)
+#endif
+static int test_zconvolve_no_accu(int N, int cplx)
+{
+  const int nf = ( cplx ? 2 : 1 ) * N;
+  const size_t bytes = (size_t)nf * sizeof(pffft_scalar);
+  int j, retError = 0;
+  setup_t *s = TEST_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
+  pffft_scalar *A  = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  pffft_scalar *B  = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  pffft_scalar *C  = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  pffft_scalar *D  = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  assert(s);
+  for ( j = 0; j < nf; ++j ) {
+    A[j] = (pffft_scalar)(j + 1);
+    B[j] = (pffft_scalar)(nf - 2 * j);
+    C[j] = (pffft_scalar)1000;
+    D[j] = (pffft_scalar)-1000;
+  }
+  PF(zconvolve_no_accu)(s, A, B, C, (pffft_scalar)0.25);
+  PF(zconvolve_scale)(s, A, B, D, (pffft_scalar)0.25);
+  if ( memcmp(C, D, bytes) != 0 ) {
+    printf("%s fft %d: zconvolve_no_accu() differs from zconvolve_scale()\n", (cplx ? "cplx" : "real"), N);
+    retError = 1;
+  }
+  PF(aligned_free)(A); PF(aligned_free)(B); PF(aligned_free)(C); PF(aligned_free)(D);
+  PF(destroy_setup)(s);
+  return retError;
+}
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#  pragma warning(pop)
+#endif
+
+/* pffft_cpu_describe(): returns the length of the whole text, whatever the
+   buffer takes, terminates what it writes, and writes nothing behind the
+   buffer. Returns 1 on failure. */
+static int test_cpu_describe(void)
+{
+  char text[512], buf[512];
+  const int len = PF(cpu_describe)(text, (int)sizeof text);
+  const int sizes[] = { 0, 1, len, len + 1 }; /* len: the last character does not fit */
+  int i, ret = 0;
+  if ( len < 1 || len > (int)sizeof text - 2 || strlen(text) != (size_t)len ) {
+    printf("cpu_describe: returned %d for a text of another length\n", len);
+    return 1;
+  }
+  for ( i = 0; i < (int)(sizeof(sizes)/sizeof(sizes[0])); ++i ) {
+    const int size = sizes[i];
+    int got;
+    memset(buf, '#', sizeof buf);
+    got = PF(cpu_describe)(buf, size);
+    if ( got != len ) {
+      printf("cpu_describe: returned %d for a buffer of %d bytes, expected %d\n", got, size, len);
+      ret = 1;
+    }
+    if ( buf[size] != '#' ) {
+      printf("cpu_describe: wrote behind a buffer of %d bytes\n", size);
+      ret = 1;
+    }
+    if ( size > 0 && (memcmp(buf, text, (size_t)size - 1) != 0 || buf[size - 1] != 0) ) {
+      printf("cpu_describe: wrong text in a buffer of %d bytes\n", size);
+      ret = 1;
+    }
+  }
+  return ret;
+}
+
 /* zero-phase filtering check: a linear-phase FIR centered at t = 0
    with left-hand taps wrapped around the block must produce exactly the
    circular convolution of the wrapped filter with the signal when its
@@ -1277,7 +1353,7 @@ int main(int argc, char **argv)
   if (hash) return print_hashes();
   if (g_expect_eight_lanes) return test_eight_lanes();
 
-  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes();
+  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes() | test_cpu_describe();
 
   resNextPw2 = 0;
   resIsPw2 = 0;
@@ -1417,6 +1493,8 @@ int main(int argc, char **argv)
   resZacc |= test_zconvolve_accumulate(32, 1);
   resZacc |= test_zconvolve_accumulate(256, 0);
   resZacc |= test_zconvolve_accumulate(256, 1);
+  resZacc |= test_zconvolve_no_accu(64, 0);
+  resZacc |= test_zconvolve_no_accu(64, 1);
   if (!resZacc)
     printf("zconvolve impulse and accumulate tests succeeded successfully.\n");
 

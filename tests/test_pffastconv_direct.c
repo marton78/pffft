@@ -1,7 +1,8 @@
 /* pffastconv_apply() against a plain convolution, for every combination of
    PFFASTCONV_DIRECT_INP, PFFASTCONV_DIRECT_OUT, PFFASTCONV_CPLX_INP_OUT,
    PFFASTCONV_CPLX_SINGLE_FFT and PFFASTCONV_CORRELATION, with and without
-   applyFlush. test_pffastconv does not set the direct flags.
+   applyFlush. test_pffastconv does not set the direct flags. A setup with
+   PFFASTCONV_CPLX_FILTER, which the library does not implement, must fail.
 
    The buffers have the smallest sizes that pffastconv.h allows. Guard values
    lie before and after both of them:
@@ -90,12 +91,31 @@ static int test(int flags, int n, int applyFlush, int misalign) {
   return errors;
 }
 
+/* pffastconv_new_setup() returns NULL for a complex filter, with any flags */
+static int test_complex_filter(void) {
+  static const float h[2 * FILTER_LEN] = {1};
+  int flags, errors = 0;
+  for (flags = 0; flags < 2 * PFFASTCONV_CORRELATION; ++flags) {
+    int blockLen = BLOCK_LEN;
+    PFFASTCONV_Setup *s;
+    if (!(flags & PFFASTCONV_CPLX_FILTER))
+      continue;
+    s = pffastconv_new_setup(h, FILTER_LEN, &blockLen, flags);
+    if (s) {
+      printf("flags %d: a setup for a complex filter\n", flags);
+      ++errors;
+      pffastconv_destroy_setup(s);
+    }
+  }
+  return errors;
+}
+
 int main(void) {
   static const int lens[] = {0, 1, FILTER_LEN - 1, FILTER_LEN, FILTER_LEN + 1, 32, BLOCK_LEN - 1,
                              BLOCK_LEN, BLOCK_LEN + 1, 2 * BLOCK_LEN - FILTER_LEN + 1, 200};
   const int direct = PFFASTCONV_DIRECT_INP | PFFASTCONV_DIRECT_OUT;
   const int all = direct | PFFASTCONV_CPLX_INP_OUT | PFFASTCONV_CPLX_SINGLE_FFT | PFFASTCONV_CORRELATION;
-  int flags, flush, i, tests = 0, errors = 0;
+  int flags, flush, i, tests = 0, errors = test_complex_filter();
   for (flags = 0; flags <= all; ++flags) {
     /* the caller has to keep the conditions of the direct flags */
     const int conditions = (flags & direct) && !(flags & PFFASTCONV_CPLX_INP_OUT);
