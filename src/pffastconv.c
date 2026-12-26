@@ -6,13 +6,7 @@
 #include "pffft.h"
 
 #include <stdlib.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <math.h>
-#include <assert.h>
 #include <string.h>
-
-#define FASTCONV_DBG_OUT  0
 
 
 /* detect compiler flavour */
@@ -54,15 +48,23 @@ struct PFFASTCONV_Setup
 };
 
 
+/* The number of floats from one input or output sample to the next in the
+   array that the real FFT gets. It is 2 when one FFT takes complex samples with
+   real and imaginary parts interleaved: the filter then has a zero between two
+   coefficients. Nfft, filterLen of the setup and the offsets in
+   pffastconv_apply() count the floats of this array. */
+static int floats_per_step( int flags )
+{
+  return ( (flags & PFFASTCONV_CPLX_INP_OUT) && (flags & PFFASTCONV_CPLX_SINGLE_FFT) ) ? 2 : 1;
+}
+
+
 PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterLen, int * blockLen, int flags )
 {
   PFFASTCONV_Setup * s = NULL;
-  const int cplxFactor = ( (flags & PFFASTCONV_CPLX_INP_OUT) && (flags & PFFASTCONV_CPLX_SINGLE_FFT) ) ? 2 : 1;
+  const int step = floats_per_step( flags );
   const int minFftLen = 2*pffft_simd_size()*pffft_simd_size();
   int i, Nfft = 2 * pffft_next_power_of_two(filterLen -1);
-#if FASTCONV_DBG_OUT
-  const int iOldBlkLen = *blockLen;
-#endif
 
   if ( Nfft < minFftLen )
     Nfft = minFftLen;
@@ -85,7 +87,7 @@ PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterL
   }
   *blockLen = Nfft;  /* this is in (complex) samples */
 
-  Nfft *= cplxFactor;
+  Nfft *= step;
 
   /* also with PFFASTCONV_DIRECT_INP: the filter is staged in it here, and the
      inverse transforms use it as scratch */
@@ -99,7 +101,7 @@ PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterL
     return NULL;
   }
   s->filterLen = filterLen;        /* filterLen == convolution length == length of impulse response */
-  if ( cplxFactor == 2 )
+  if ( step == 2 )
     s->filterLen = 2 * filterLen - 1;
   s->Nfft = Nfft;  /* FFT/block length */
   s->flags = flags;
@@ -107,10 +109,10 @@ PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterL
   memset( s->Xt, 0, (unsigned)Nfft * sizeof(float) );
   if ( flags & PFFASTCONV_CORRELATION ) {
     for ( i = 0; i < filterLen; ++i )
-      s->Xt[ ( Nfft - cplxFactor * i ) & (Nfft -1) ] = filterCoeffs[ i ];
+      s->Xt[ ( Nfft - step * i ) & (Nfft -1) ] = filterCoeffs[ i ];
   } else {
     for ( i = 0; i < filterLen; ++i )
-      s->Xt[ ( Nfft - cplxFactor * i ) & (Nfft -1) ] = filterCoeffs[ filterLen - 1 - i ];
+      s->Xt[ ( Nfft - step * i ) & (Nfft -1) ] = filterCoeffs[ filterLen - 1 - i ];
   }
 
   pffft_transform(s->st, s->Xt, s->Hf, /* tmp = */ s->Mf, PFFFT_FORWARD);
@@ -125,11 +127,6 @@ PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterL
     for ( i = 0; i < Nfft; ++i )
       s->Hf[i] *= scale;
   }
-
-#if FASTCONV_DBG_OUT
-  printf("\n  fastConvSetup(filterLen = %d, blockLen %d) --> blockLen %d, OutLen = %d\n"
-    , filterLen, iOldBlkLen, *blockLen, Nfft - filterLen +1 );
-#endif
 
   return s;
 }
@@ -156,40 +153,22 @@ int pffastconv_apply(PFFASTCONV_Setup * s, const float *input_, int cplxInputLen
   const int Nfft = s->Nfft;
   const int filterLen = s->filterLen;
   const int flags = s->flags;
-  const int cplxFactor = ( (flags & PFFASTCONV_CPLX_INP_OUT) && (flags & PFFASTCONV_CPLX_SINGLE_FFT) ) ? 2 : 1;
-  const int inputLen = cplxFactor * cplxInputLen;
+  const int step = floats_per_step( flags );
+  const int inputLen = step * cplxInputLen;
   int inpOff, procLen, numOut = 0, j, part, cplxOff;
 
-  /* applyFlush != 0:
-   *     inputLen - inpOff -filterLen + 1 > 0
-   * <=> inputLen -filterLen + 1 > inpOff
-   * <=> inpOff < inputLen -filterLen + 1
-   * 
-   * applyFlush == 0:
-   *     inputLen - inpOff >= Nfft
-   * <=> inputLen - Nfft >= inpOff
-   * <=> inpOff <= inputLen - Nfft
-   * <=> inpOff < inputLen - Nfft + 1
-   */
-
-  if ( cplxFactor == 2 )
+  /* The two block loops go on while inpOff < maxOff: with applyFlush while one
+     whole filter length of input is left, otherwise while one whole block is
+     left. */
+  if ( step == 2 )
   {
-    const int maxOff = applyFlush ? (inputLen -filterLen + 1) : (inputLen - Nfft + 1);
-#if 0
-    printf( "*** inputLen %d, filterLen %d, Nfft %d => maxOff %d\n", inputLen, filterLen, Nfft, maxOff);
-#endif
+    const int maxOff = applyFlush ? (inputLen - filterLen + 1) : (inputLen - Nfft + 1);
     for ( inpOff = 0; inpOff < maxOff; inpOff += numOut )
     {
       procLen = ( (inputLen - inpOff) >= Nfft ) ? Nfft : (inputLen - inpOff);
       numOut = ( procLen - filterLen + 1 ) & ( ~1 );
       if (!numOut)
         break;
-#if 0
-      if (!inpOff)
-        printf("*** inpOff = %d, numOut = %d\n", inpOff, numOut);
-      if (inpOff + filterLen + 2 >= maxOff )
-        printf("*** inpOff = %d, inpOff + numOut = %d\n", inpOff, inpOff + numOut);
-#endif
 
       memcpy( s->Xt, X + inpOff, (unsigned)procLen * sizeof(float) );
       if ( procLen < Nfft )
@@ -202,11 +181,11 @@ int pffastconv_apply(PFFASTCONV_Setup * s, const float *input_, int cplxInputLen
       pffft_transform(s->st, s->Mf, s->Xf, /* tmp = */ s->Xt, PFFFT_BACKWARD);
       memcpy( Y + inpOff, s->Xf, (unsigned)numOut * sizeof(float) );
     }
-    return inpOff / cplxFactor;
+    return inpOff / step;
   }
   else
   {
-    const int maxOff = applyFlush ? (inputLen -filterLen + 1) : (inputLen - Nfft + 1);
+    const int maxOff = applyFlush ? (inputLen - filterLen + 1) : (inputLen - Nfft + 1);
     const int numParts = (flags & PFFASTCONV_CPLX_INP_OUT) ? 2 : 1;
 
     for ( inpOff = 0; inpOff < maxOff; inpOff += numOut )
