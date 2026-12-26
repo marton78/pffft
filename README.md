@@ -182,15 +182,14 @@ Without CMake, compile the kernels, which are C++17, and the C files. For one ki
 
 ```sh
 cc  -O3 -std=c99 -Iinclude -Iinclude/pffft -c src/pffft_common.c
-c++ -O3 -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops -Iinclude -Iinclude/pffft \
+c++ -O3 -std=c++17 -fno-exceptions -fno-rtti -Iinclude -Iinclude/pffft \
     -c src/pffft.cpp src/pffft_double.cpp
 ar rcs libpffft.a pffft_common.o pffft.o pffft_double.o
 ```
 
-These are the flags for Clang. With GCC, use `-ffp-contract=on` instead of `-fno-finite-loops`:
-GCC's default can give a transform other bits in place than out of place. (Except on RISC-V, where
-CMake asks for `-ffp-contract=fast`.) With clang-cl, use `/std:c++17 /GR- /EHs-c- /TP
-/D_USE_MATH_DEFINES`.
+These are the flags for Clang. With GCC, add `-ffp-contract=on` to the C++ flags: GCC's default can
+give a transform other bits in place than out of place. (Except on RISC-V, where CMake asks for
+`-ffp-contract=fast`.) With clang-cl, use `/std:c++17 /GR- /EHs-c- /TP /D_USE_MATH_DEFINES`.
 
 - Add the flags of your CPU, such as `-march=native`.
 - Without SIMD, add `-DPFFFT_SCALVEC_ENABLED=1` to the C++ flags, as CMake does. The scalar code has

@@ -92,7 +92,7 @@ flags and its id. For x86-64 with Clang:
 ```sh
 DEF="-DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
 CF="-O3 -Isrc -Iinclude -Iinclude/pffft $DEF"
-CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops"   # GCC: -ffp-contract=on, not the last one
+CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti"   # GCC: also -ffp-contract=on
 cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c
 c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp
 c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp

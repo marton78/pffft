@@ -12,9 +12,6 @@
 #     a*b+c written in one expression, so its bits are Clang's; earlier GCC
 #     takes on as off. Not for RISC-V, where CMakeLists.txt asks for
 #     -ffp-contract=fast;
-#   - Clang, but not clang-cl: -fno-finite-loops, since C++ lets the
-#     compiler assume that loops end and C99 does not (clang-cl assumes it
-#     in C too);
 #   - -Werror=align-mismatch where the compiler has it (Clang);
 #   - GCC with -mstrict-align: -U__ARM_FEATURE_UNALIGNED
 #     (pffft_strict_align_options below).
@@ -113,12 +110,6 @@ function(pffft_kernel_cxx_flags target)
   endif()
   if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
     list(APPEND _opts -ffp-contract=on)
-  endif()
-  if (CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-    check_cxx_compiler_flag(-fno-finite-loops PFFFT_CXX_HAS_NO_FINITE_LOOPS)
-    if (PFFFT_CXX_HAS_NO_FINITE_LOOPS)
-      list(APPEND _opts -fno-finite-loops)
-    endif()
   endif()
   if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     check_cxx_compiler_flag(-Werror=align-mismatch PFFFT_CXX_HAS_ALIGN_MISMATCH)
