@@ -207,6 +207,7 @@ jobs:
         # more compare_many.py runs, {name, many: LABEL=REV ..., args}, each to out/<runner>-r-<name>.csv
         # !cancelled(): also after a failed part, so that a rare CPU's landing is used
         if: ${{ !cancelled() && env.ROUNDS != '' && env.ROUNDS != '[]' && steps.cpu.outputs.skip != 'true' }}
+        timeout-minutes: 330 # before the job's: the rounds that are done still get uploaded
         run: |
           $PY - <<'EOF'
           import json, os, shlex, subprocess, sys

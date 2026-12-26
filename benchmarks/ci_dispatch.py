@@ -40,6 +40,8 @@ complete. OUT/status.json records per entry the parts done and their files
 (<runner>.csv for the sweep, <runner>-cmp-<name>.csv per compare,
 <runner>-r-<name>.csv per round, <runner>-acc-<name>.csv per accuracy
 check), OUT/<entry>/run-<id>/ holds the artifacts.
+A run that lands on a CPU whose entry is already complete measures it again:
+its files go to OUT/<entry>/again-<id>/, as a repetition.
 Started again with the same OUT, it goes on where it stopped; to measure a
 part again, take it out of the entry's "done" there.
 Needs gh, logged in, and bench.yml on the repository's default branch.
@@ -146,7 +148,10 @@ def main() -> None:
             if name is None or status.get(name, {}).get("ok"):
                 print(f"  {runner}: run {rid} on {cpu!r}: " + ("nothing to do" if name is None else f"{name} again"),
                       flush=True)
-                shutil.rmtree(tmp, ignore_errors=True)
+                if name is None:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                else:
+                    shutil.move(tmp, os.path.join(args.out, name, f"again-{rid}"))
                 continue
             entry = entries[name]
             old = status.get(name, {})
