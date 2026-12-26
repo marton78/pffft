@@ -34,10 +34,13 @@ template <class L> struct CplxBlock8
     VLOAD_TRANSPOSE8(in, 2, r0, r1, r2, r3, r4, r5, r6, r7);
     VLOAD_TRANSPOSE8(in + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);
   }
-  /* the inverse, for the input of the backward passes */
+  /* The inverse, for the input of the backward passes. The stores of the real parts keep their
+     order. GCC would mix them with the stores of the imaginary parts and go back and forth between
+     the cache lines, which is slow on Intel's cores. With both parts in order, the short transforms
+     are slower. */
   ALWAYS_INLINE(void) store_transposed(Vec* out) const
   {
-    VSTORE_TRANSPOSE8(out, 2, r0, r1, r2, r3, r4, r5, r6, r7);
+    VSTORE_TRANSPOSE8_IN_ORDER(out, 2, r0, r1, r2, r3, r4, r5, r6, r7);
     VSTORE_TRANSPOSE8(out + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);
   }
 

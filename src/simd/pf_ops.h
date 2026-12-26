@@ -124,7 +124,9 @@
                             the transposed 8x8 matrix of the rows at p,
                             p + st, ..., p + 7*st (st in vectors)
      store_transpose8(p, st, r0, .., r7)
-                            the transposed rows to these places
+                            the transposed rows to these places;
+                            one more argument, true, keeps the order of the
+                            stores in the source
 
    Where a register holds two vectors, the wide kernels (L::wide, see
    fft/butterflies.hpp) need the struct Wide in the backend's:
@@ -331,5 +333,7 @@ template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
   Ops::load_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)
 #define VSTORE_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
   Ops::store_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)
+#define VSTORE_TRANSPOSE8_IN_ORDER(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
+  Ops::store_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7, true)
 
 #endif

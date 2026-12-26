@@ -99,8 +99,9 @@ struct Avx512F64x8
     r7 = p[7 * st];
     transpose8(r0, r1, r2, r3, r4, r5, r6, r7);
   }
+  /* The stores are whole vectors. Their order does not matter, so the last argument is not used. */
   static ALWAYS_INLINE(void) store_transpose8(Vec* p, int st, Vec r0, Vec r1, Vec r2, Vec r3,
-                                              Vec r4, Vec r5, Vec r6, Vec r7)
+                                              Vec r4, Vec r5, Vec r6, Vec r7, bool = false)
   {
     transpose8(r0, r1, r2, r3, r4, r5, r6, r7);
     p[0]      = r0;
