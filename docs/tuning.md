@@ -77,10 +77,14 @@ What a change has to beat:
 
 - Intel, 512 KiB: as good on average, but real arrays of 512 KiB to 1 MiB lost 5 to 15%, mostly at
   mixed-radix lengths (f64 73728 to 98304, f32 147456 to 192000).
-- Intel, 2 MiB and more: the Xeons lost 5 to 11% on average. The i7-8700B was 2.5% (real) and 1.5%
-  (complex) faster from 3 MiB on, but Xeons without a row of their own share its row.
-- Zen, real transforms: arrays of 8 to 10 MiB ran up to 15% faster unsplit. With 10.67 MiB and more,
-  the 9V45 and 9V74 lost 6 and 12 to 14% at f32 real 2764800.
+- Intel, 2 MiB and more: the Xeons lost 5 to 11% on average, and up to 42% at single lengths. The
+  i7-8700B was 2.5% (real) and 1.5% (complex) faster from 3 MiB on, but Xeons without a row of their
+  own share its row.
+- Zen, 1 MiB: only +2.8% (EPYC 7763, cl.exe), +8.4% (9V74) and +3.0% (9V45) against never splitting.
+- Zen, real transforms: arrays of 8 to 10 MiB ran up to 15% faster unsplit. On average, 10 MiB was
+  0.40% (7763, cl.exe), 0.08% (9V74) and 0.45% (9V45) better than 8 MiB. With 10.67 MiB and more,
+  the 9V45 and 9V74 lost 6 and 12 to 14% at f32 real 2764800. The 7763 alone did better with 12 MiB:
+  0.52% (cl.exe).
 - Zen, complex transforms with 10 MiB: the 9V74 lost 0.4% on average, and 14% at f64 655360.
 - Apple, complex transforms with 4 MiB: +1% up to 10^6 points, −1 to −5% above.
 - Cortex, 1 MiB: about the same on average, up to −10% at single lengths. The Pi 2 gained 17.7%
@@ -97,13 +101,14 @@ cores do not keep up with that many.
   to +18% on Intel, +3 to +10% on the M2. Complex ones +0.2 to +21% on Intel. On Zen, real f64
   transforms gained 6 to 19% even with 64 and 256 blocks (f32 lost up to 8.7% at 8388608 points).
 - Zen, Hygon, Apple, complex transforms: per level from 25 blocks on. One sweep over 25 lost up to
-  8.8% (EPYC 7763), 8.4% (9V45) and 4.5% (M2). Over 16 it gained 12.2% (9V45), 3.9% (7763), 7.7%
-  (A13), and lost 1.8% on the M2.
+  8.8% (EPYC 7763), 8.4% (9V45) and 4.5% (M2), but gained up to 2.6% on the A13. Over 16 it gained
+  12.2% (9V45), 3.9% (7763), 7.7% (A13), and lost 1.8% on the M2.
 - Neoverse N2, complex transforms: always per level with GCC and Clang. One sweep gained at most
   0.5% and lost 3.2 to 5.6% with 16 and 25 blocks. The Cobalt 100 with clang-cl gained 0.1 to 2.8%,
-  so Windows takes one sweep.
+  so Windows takes one sweep. The other Neoverse cores were not measured, and take the default.
 - Cortex, real transforms: per level from 25 blocks on. One sweep gained 2 to 10% with 4 and 16
-  blocks, and lost up to 4.4% with 25 and up to 7.0% with 64 and 256 (MT6878).
+  blocks, and lost up to 4.4% with 25 and up to 7.0% with 64 and 256 (MT6878). At 4194304 points it
+  gained 1 to 11%.
 - Cortex, complex transforms: always per level. One sweep lost 4.8 to 8.4% (f32) and 1 to 4.4%
   (f64), and 24.7% at f64 2097152.
 
@@ -146,19 +151,21 @@ elements per step.
 | Ice Lake server | 32 KiB | 32 KiB | complex f32: +4.2 to +20.6% with GCC, −0.2% at 131072 points |
 | Other Intel | never | never | i7-8700B: f32 real −4.0% on average, f64 real +1.7% |
 | AMD Zen | never | never | EPYC 7763: f32 real −4.6 to −8.2%, f32 complex −2 to −3.9%. 9V45: up to −3.5% below 1 MiB, −1.2% on average with them from 1 MiB on. 9V74: +0.3% |
-| Apple | 128 KiB | never | A13 f32 +1.6%, f64 +3.1%; M2 +0.8 and +1.3%. From 64 KiB: f64 −1.3 and −2.7% at 8192 points |
+| Apple | 128 KiB | never | A13 f32 +1.6%, f64 +3.1%; M2 +0.8 and +1.3%. From 64 KiB: f64 −1.3 and −2.7% at 8192 points. Complex: A13 +0.3% at best, M2 −0.4 to 0% |
 | Neoverse N2 | 16 KiB | 32 KiB | real f32 +3.2 to +13.1%, f64 +1.2 to +17.9%; complex f32 +4.0 to +11.5%, f64 within 0.5% |
 | the same with clang-cl | 64 KiB | 1 MiB | Cobalt 100: real f32 +4.5%, f64 +4.2%; complex f32 +3.1%. At smaller sizes f32 lost up to 2.8% |
 | Cortex, C1 | 128 KiB | 128 KiB | MT6878: real f32 +6.8%, f64 +7.8%, complex f32 +13.1%, f64 0. From 64 KiB: real f64 −3.5% at 8192 and 12288 points |
 
-The other Neoverse cores never take them. A Neoverse V3 lost up to 18%.
+The other Neoverse cores never take them. A Neoverse V3 lost up to 18%, and the rest were not
+measured.
 
 **32-bit builds.** The loops for whole lines hold twice as many vectors. 32-bit Arm has 16 vector
 registers and 32-bit x86 has 8, so the loops spill to the stack. In 32-bit Arm builds, real
 transforms never take them: the Cortex-A55 and A78 lost up to 10.5% with GCC and 32% with Clang, the
 Cortex-A7 up to 12.9 points. Complex transforms take them from 1 MiB on with GCC (A55 0 to +9.8%,
-A78 +0.9 to +7.3%), and never with Clang (up to −26.6%). 32-bit x86 never takes them. That was not
-measured.
+A78 +0.9 to +7.3%), and never with Clang (up to −26.6%). With GCC, 512 KiB was as good as 1 MiB.
+From 128 KiB on the A78 lost up to 6.6%, while the A7 gained 2.3% on average. 32-bit x86 never takes
+them. That was not measured.
 
 ### Radix 6 as the last pass: `radix6_max`
 
@@ -176,13 +183,19 @@ streams going instead of 8. Where whole-line stores apply, those run instead.
 
 - Up to 32 KiB. Beyond the L1 cache the streams fill the store buffer: without a limit, complex
   transforms of 6144 to 65536 points lost 4 to 18% (Xeon 6975P-C), 5 to 11% (8573C, clang-cl) and up
-  to 16% (i7-8700B). 16 KiB lost 1 to 15% at complex 3072 and 4 to 12% at real 6144.
+  to 16% (i7-8700B). The EPYCs changed by −18 to +7%. 16 KiB lost 1 to 15% at complex 3072 and 4 to
+  12% at real 6144. At complex 4096 it gained 1.5 to 4.2% on the Xeons 6975P-C and 8573C, and lost
+  1.2 to 19% elsewhere.
 - From 0 on, except for real transforms on Zen 3 and Ice Lake server, from 4 KiB (1024 points) on.
   At 256 to 768 points, the EPYC 7763 lost 0.5 to 6.8% and the Xeon 8370C 1.6 to 6.1%. From 1024 to
-  4096 they gained up to 9.8 and 14.1%. Zen 4 and Zen 5 gained 2 to 7% at the short lengths.
+  4096 they gained up to 9.8 and 14.1%. Zen 4 and Zen 5 gained 2 to 7% at the short lengths. Complex
+  transforms below 4 KiB changed by −1.1 to +0.4% on the EPYC 7763 with Clang, and gained with GCC.
+  On the 8370C they gained 2 to 13% from 256 points on (clang-cl).
 - Never on cores that execute a 256-bit operation as two halves: Zen 1, Zen+, Hygon, and Intel's
   CPUs with E-cores only. None of them was measured. llvm-mca puts the row loops at 16.1 to 17.6
-  cycles per butterfly on Zen 1, against 13.6 to 15.9 for the four-lane loops.
+  cycles per butterfly on Zen 1, against 13.6 to 15.9 for the four-lane loops. It has no model of
+  Intel's E-cores. Zen 2 takes the 256-bit rows, and was not measured either: llvm-mca expects 11.9
+  to 12.6 cycles against 13.3 to 14.6.
 - Real transforms built with GCC never take them: its code lost 4% (Xeon 6975P-C) and 12% (EPYC
   7763) at 256 points. `PFFFT_WIDE_REAL_ROWS` in `src/fft/butterflies.hpp` switches them, for
   experiments.
@@ -202,6 +215,8 @@ The last pass of a complex transform holds an element [re, im] in a 256-bit regi
   32768, 40960, ...) on the EPYC 9V74. There the pass prefetches its output lines for writing, which
   won it back (−1.5 to +0.4% against four lanes). Builds that target Zen keep this prefetch,
   `PFFFT_DISABLE_PREFETCH` leaves it out.
+- On all CPUs, also where a 256-bit operation takes two halves. None of those was measured. On Zen
+  1, llvm-mca expects 7% fewer to 14% more cycles than with four lanes.
 
 ### Eight lanes: `eight_lanes_max_complex` (x86-64, f32 with AVX2 and FMA, f64 with AVX-512)
 
