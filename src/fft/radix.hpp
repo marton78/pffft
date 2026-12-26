@@ -5,7 +5,7 @@
    arrays do not overlap.
 
    Needs: nothing from the files before it. The passes are templates of the layout L, which comes
-   later (pffft_layout.hpp).
+   later (layout.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

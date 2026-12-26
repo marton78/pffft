@@ -29,7 +29,7 @@
 
      Scalar, Vec            the types; code that is a template of the layout
                             names the vector type as a member and never
-                            deduces it (pffft_layout.hpp says why)
+                            deduces it (fft/layout.hpp says why)
      Reg                    the type of a local variable that holds a vector.
                             Vec and Reg are the same vector type and may differ
                             in alignment only:
@@ -60,7 +60,7 @@
      buffer_align           the alignment, in bytes, that the input, the output
                             and the work array of a transform must have. It is a
                             multiple of the alignments of Vec and of Union
-                            (pffft_layout.hpp checks this)
+                            (fft/layout.hpp checks this)
      stack_align            the alignment of an array of Vec on the stack, in
                             bytes: that of Vec, or more where Vec has less
                             than its registers (the AVX vectors, and float with

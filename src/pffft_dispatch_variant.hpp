@@ -1,12 +1,12 @@
 /* Internal: pffft_priv_impl.hpp as one SIMD variant of a build that
    dispatches at run time (pffft_dispatch.h). Included by
-   pffft_precision_impl.h in place of pffft_priv_impl.hpp, after the names
+   pffft_precision_impl.hpp in place of pffft_priv_impl.hpp, after the names
    (pffft_names.h, with the variant's prefix), SETUP_STRUCT,
    PFFFT_VARIANT_TABLE_T and PFFFT_VARIANT_REQUIRES. This copy's functions
    are hidden: pffft_dispatch.c has the public ones. The head of its
    setups (pffft_setup_head.h) points to the table of the variant, defined at the end. */
 
-/* pf_cpu_features.h: included by pffft_precision_impl.h */
+/* pf_cpu_features.h: included by pffft_precision_impl.hpp */
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #  pragma GCC visibility push(hidden)

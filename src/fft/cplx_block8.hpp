@@ -4,7 +4,7 @@
    Contract: A block belongs to a layout with eight lanes. preprocess is the inverse of finalize,
    times 8.
 
-   Needs: the layout (pffft_layout.hpp), M_SQRT1_2 (sizes.hpp). steps_complex.hpp uses the block.
+   Needs: the layout (layout.hpp), M_SQRT1_2 (sizes.hpp). steps_complex.hpp uses the block.
 
    License: see pffft_priv_impl.hpp. */
 

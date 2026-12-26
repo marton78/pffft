@@ -7,7 +7,7 @@
    The backward first pass needs a scratch array: split_top_ps gets it from the caller,
    split_top_inplace_ps has it on the stack.
 
-   Needs: the layout (pffft_layout.hpp), Plan and Passes (passes.hpp), Factors (factors.hpp),
+   Needs: the layout (layout.hpp), Plan and Passes (passes.hpp), Factors (factors.hpp),
    SplitTop, the butterflies of the real radices 4 and 8 (radix_real_4.hpp, radix_real_5_8_6.hpp),
    RadixList (radix.hpp).
 

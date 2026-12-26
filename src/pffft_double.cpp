@@ -61,11 +61,11 @@
    Author: Dario Mambro @ https://github.com/unevens/pffft
 */
 
-/* the copy f64 of pffft (pffft_precision_impl.h) */
+/* the copy f64 of pffft (pffft_precision_impl.hpp) */
 #define PFFFT_PRECISION_DOUBLE
 
 /* the prefix of this copy's functions (in a build that dispatches at run
-   time, pffft_precision_impl.h adds the variant's id), and its names of types */
+   time, pffft_precision_impl.hpp adds the variant's id), and its names of types */
 #define PFFFT_NAME_STEM            pffftd_
 #define SETUP_STRUCT               PFFFTD_Setup
 #define PFFFT_VARIANT_TABLE_T      pffftd_variant_t
@@ -81,7 +81,7 @@
 #  pragma GCC diagnostic warning "-Wfloat-conversion"
 #endif
 
-#include "pffft_precision_impl.h"
+#include "pffft_precision_impl.hpp"
 
 #if defined(__clang__)
 #  pragma clang diagnostic pop

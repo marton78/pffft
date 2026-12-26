@@ -53,15 +53,15 @@
    order to take advantage of SIMD instructions of modern CPUs.
 */
 
-/* the copy f32 of pffft (pffft_precision_impl.h) */
+/* the copy f32 of pffft (pffft_precision_impl.hpp) */
 
 /* the prefix of this copy's functions (in a build that dispatches at run
-   time, pffft_precision_impl.h adds the variant's id), and its names of types */
+   time, pffft_precision_impl.hpp adds the variant's id), and its names of types */
 #define PFFFT_NAME_STEM            pffft_
 #define SETUP_STRUCT               PFFFT_Setup
 #define PFFFT_VARIANT_TABLE_T      pffft_variant_t
 
-#include "pffft_precision_impl.h"
+#include "pffft_precision_impl.hpp"
 
 /* the public functions' companions */
 #ifndef PFFFT_DISPATCH

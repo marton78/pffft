@@ -3,7 +3,7 @@
    Contract: As for RealPass<L, 3> (radix_real_2_3.hpp). The passes of radix 8 and 6 have no
    twiddles: they run only where ido is 1.
 
-   Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
+   Needs: the layout (layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
    (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */

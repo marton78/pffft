@@ -4,7 +4,7 @@
    Contract: The input and the output can be the same array. The work array is a third one, or
    the stack.
 
-   Needs: the layout (pffft_layout.hpp), max_fft_size (sizes.hpp), Setup (setup.hpp), all drivers
+   Needs: the layout (layout.hpp), max_fft_size (sizes.hpp), Setup (setup.hpp), all drivers
    (passes.hpp, split.hpp), all steps (reorder.hpp, steps_complex.hpp, steps_real.hpp), the modes of
    SplitTop.
 

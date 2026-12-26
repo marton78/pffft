@@ -5,7 +5,7 @@
    Contract: The input and the output of zreorder are different arrays. Only with one lane they can
    be the same. The last file that uses the macros undefines them.
 
-   Needs: the layout (pffft_layout.hpp), Setup (setup.hpp).
+   Needs: the layout (layout.hpp), Setup (setup.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

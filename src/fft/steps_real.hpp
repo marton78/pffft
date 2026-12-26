@@ -5,7 +5,7 @@
    Contract: The input and the output are different arrays. A fused function computes what its steps
    compute one after the other. Only layouts with four lanes use these steps.
 
-   Needs: the layout (pffft_layout.hpp), Reorder and the macros of reorder.hpp, which this file
+   Needs: the layout (layout.hpp), Reorder and the macros of reorder.hpp, which this file
    undefines, M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */

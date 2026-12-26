@@ -4,7 +4,7 @@
    in turn, and the drivers return the one with the result (PassArrays). cfftf_il_ps and cfftb_il_ps
    include the sweep that uninterleaves the input or interleaves the output.
 
-   Needs: the layout (pffft_layout.hpp), Factors (factors.hpp), the templates of the passes,
+   Needs: the layout (layout.hpp), Factors (factors.hpp), the templates of the passes,
    PassRadices and RadixList (radix.hpp), SplitTop, the flags (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */

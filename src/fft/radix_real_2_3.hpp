@@ -4,7 +4,7 @@
    The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
    even.
 
-   Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
+   Needs: the layout (layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
    (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */

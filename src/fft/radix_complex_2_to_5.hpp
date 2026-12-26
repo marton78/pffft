@@ -6,7 +6,7 @@
    The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
    number of complex ones. passb4_il is a last pass that writes its output interleaved.
 
-   Needs: the layout (pffft_layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
+   Needs: the layout (layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
    (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -14,7 +14,7 @@
 namespace {
 /*
   The complex radix-2 pass, forward (fsign = -1) and backward (+1), a
-  template of the layout L (pffft_layout.hpp). passf2 is its only kernel,
+  template of the layout L (layout.hpp). passf2 is its only kernel,
   without flags (PF_ALL, ...). fsign is only a factor of the twiddles here, and
   stays a variable. Transforms with four lanes have no such pass (PassRadices).
 */
@@ -81,7 +81,7 @@ template <class L> struct CplxPass<L, 2>
 */
 namespace {
 /*
-  The complex radix-3 pass, a template of the layout L (pffft_layout.hpp):
+  The complex radix-3 pass, a template of the layout L (layout.hpp):
   body is its loop, a template of the flags F of the pass (PF_ALL: the
   prefetches) and of Sign, the sign of the transform (-1 forward, +1 backward),
   so that Sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out

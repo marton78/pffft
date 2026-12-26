@@ -96,7 +96,7 @@
 /* ALWAYS_INLINE for a lambda. It stands between the parameters and the body. */
 #define ALWAYS_INLINE_LAMBDA __attribute__((always_inline))
 
-#include "pf_stack_array.h"
+#include "pf_stack_array.hpp"
 
 /*
    vector support macros: the rest of the code is independent of
@@ -104,7 +104,7 @@
    vectors should be limited to a header with a struct of functions, which
    simd/pf_ops.h describes. What the copies share
    (pffft_priv_impl.hpp and the files it includes) says Scalar for the type of
-   an element (pffft_layout.hpp), never float: in the f64 copies that compiles
+   an element (fft/layout.hpp), never float: in the f64 copies that compiles
    as well, and computes in single precision
 */
 #ifdef PFFFT_PRECISION_DOUBLE
@@ -120,7 +120,7 @@
 #endif
 
 /* the names of this copy's C functions (pffft_names.h). fft/api.hpp and
-   pffft_validate_simd_impl.h define the functions. pffft_dispatch.c and
+   fft/validate_simd.hpp define the functions. pffft_dispatch.c and
    pffft_common.c call them, and tools find them, by these names */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
@@ -146,9 +146,9 @@
 #include "pffft_names.h"
 
 #ifdef PFFFT_DISPATCH
-#  define PF_CPU_FEATURES_NO_DETECT   /* the bits only: pffft_common.c detects */
-#  include "pf_cpu_features.h"        /* for pffft_dispatch_variant.h, with its system headers */
-#  include "pffft_dispatch_variant.h" /* pffft_priv_impl.hpp as a variant: hidden, with its table */
+#  define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
+#  include "pf_cpu_features.h"      /* for pffft_dispatch_variant.hpp, with its system headers */
+#  include "pffft_dispatch_variant.hpp" /* pffft_priv_impl.hpp as a variant: hidden, with its table */
 #else
 #  include "pffft_priv_impl.hpp"
 #endif

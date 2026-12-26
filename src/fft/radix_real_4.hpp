@@ -2,7 +2,7 @@
 
    Contract: As for RealPass<L, 3> (radix_real_2_3.hpp).
 
-   Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), the flags and the prefetches
+   Needs: the layout (layout.hpp), RealPass (radix.hpp), the flags and the prefetches
    (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp), M_SQRT2 and
    M_SQRT1_2 (sizes.hpp).
 

@@ -6,7 +6,7 @@
    Contract: The input and the output are different arrays. A fused function computes what its steps
    compute one after the other.
 
-   Needs: the layout (pffft_layout.hpp), PreprocessBlock (preprocess_block.hpp), CplxBlock8
+   Needs: the layout (layout.hpp), PreprocessBlock (preprocess_block.hpp), CplxBlock8
    (cplx_block8.hpp), SplitPos (split.hpp), Plan (passes.hpp), the macros of reorder.hpp.
 
    License: see pffft_priv_impl.hpp. */

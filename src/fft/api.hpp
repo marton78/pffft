@@ -6,7 +6,7 @@
    than the library's: this file completes it. The functions have the names of the copy
    (pffft_names.h).
 
-   Needs: sizes.hpp, pffft_setup_head.h, SimdLayout and EightLayout (pffft_layout.hpp), and the
+   Needs: sizes.hpp, pffft_setup_head.h, SimdLayout and EightLayout (layout.hpp), and the
    structs of the files from setup.hpp to convolution.hpp.
 
    License: see pffft_priv_impl.hpp. */

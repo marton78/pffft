@@ -3,7 +3,7 @@
    Contract: As for CplxPass<L, 3> (radix_complex_2_to_5.hpp), but these are always last passes and
    have no twiddles. passb8_il and passb6_il write their output interleaved.
 
-   Needs: the layout (pffft_layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
+   Needs: the layout (layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
    (pass_policy.hpp), the operations of the butterflies (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */

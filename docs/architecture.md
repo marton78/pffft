@@ -14,7 +14,7 @@ double is f64) and one set of SIMD instructions.
 | Step | File |
 |---|---|
 | The translation unit of a copy | `src/pffft.cpp` (f32) or `src/pffft_double.cpp` (f64) |
-| Compiler macros, the SIMD backend, the names of the C functions | `src/pffft_precision_impl.h` |
+| Compiler macros, the SIMD backend, the names of the C functions | `src/pffft_precision_impl.hpp` |
 | The implementation: includes the files below in order | `src/pffft_priv_impl.hpp` |
 
 The files in `src/fft/` are not headers of their own. They are parts of one translation unit, and
@@ -38,7 +38,7 @@ of lanes, such as `NeonF32x4`. `src/simd/pf_ops.h` lists the operations. The pre
 backend from the compiler's flags (`src/simd/pf_float.h`, `src/simd/pf_double.h`), and names it
 `PF_OPS`. Without SIMD instructions, the backend is scalar code with four lanes or one lane.
 
-A **layout** (`src/pffft_layout.hpp`) is a backend with a number of lanes. All kernels and drivers
+A **layout** (`src/fft/layout.hpp`) is a backend with a number of lanes. All kernels and drivers
 are templates of the layout `L`. It gives them the vector type `L::Vec`, the operations `L::Ops`,
 and constants for what the layout can do.
 
@@ -79,6 +79,7 @@ The kernels and the code around them are in class templates, most with a file of
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |
 | `sizes.hpp` | the valid lengths |
+| `validate_simd.hpp`, `validate_ops.hpp` | the self-test of the SIMD operations |
 
 ### Setup, plan and route
 

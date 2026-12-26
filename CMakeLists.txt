@@ -268,6 +268,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/pass_policy.hpp
   src/fft/butterflies.hpp
   src/fft/radix.hpp
+  src/fft/layout.hpp
   src/fft/radix_complex_2_to_5.hpp
   src/fft/radix_complex_8_6.hpp
   src/fft/radix_real_2_3.hpp
@@ -285,8 +286,10 @@ set(PFFFT_FFT_HEADERS
   src/fft/steps_real.hpp
   src/fft/transform.hpp
   src/fft/convolution.hpp
-  src/fft/api.hpp)
-add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pf_stack_array.h src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} src/pffft_layout.hpp src/pffft_validate_simd_impl.h src/pffft_validate_ops.hpp include/pffft/pffft_types.h include/pffft/pffft.hpp )
+  src/fft/api.hpp
+  src/fft/validate_ops.hpp
+  src/fft/validate_simd.hpp)
+add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.hpp src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.hpp src/pf_stack_array.hpp src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)
   add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})

@@ -3,9 +3,9 @@
 
    Contract: new_setup takes a valid length (is_valid_size) of at most max_fft_size. It returns a
    null pointer if there is no memory. `delete` frees a setup. No function changes a setup later,
-   except that a build that dispatches adds the variant (pffft_dispatch_variant.h).
+   except that a build that dispatches adds the variant (pffft_dispatch_variant.hpp).
 
-   Needs: the layout (pffft_layout.hpp), pffft_setup_head.h, PassThresholds and the flags
+   Needs: the layout (layout.hpp), pffft_setup_head.h, PassThresholds and the flags
    (pass_policy.hpp), the functions of factors.hpp, Plan (passes.hpp), Split (split.hpp),
    SplitTop::fused.
 

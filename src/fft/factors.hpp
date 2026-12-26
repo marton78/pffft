@@ -3,7 +3,7 @@
    Contract: The functions run when a setup is made. The length has no prime factor above 5
    (is_valid_size).
 
-   Needs: the layout (pffft_layout.hpp), divide_out, max_fft_size and M_PI (sizes.hpp).
+   Needs: the layout (layout.hpp), divide_out, max_fft_size and M_PI (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 

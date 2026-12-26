@@ -4,7 +4,7 @@
    Contract: The result has the same bits as that of the sweep and the pass one after the
    other.
 
-   Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
+   Needs: the layout (layout.hpp), the flags and the prefetches (pass_policy.hpp), the
    butterflies of the complex radices 3, 4 and 5 (radix_complex_2_to_5.hpp), PreprocessBlock
    (preprocess_block.hpp).
 
