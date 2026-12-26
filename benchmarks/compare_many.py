@@ -7,6 +7,8 @@
                                   [--pads LIST] [--pad-offset LABEL=BYTES] [--orders LIST]
                                   [--events LIST]
                                   [--in-place] [--no-work] [--workload W] [--target T] [-o FILE]
+                                  [--kinds LIST] [--directions LIST] [--order-offset LABEL=N]
+                                  [--rounds R] [--batch-us U] [--case-seconds S] [--cpu N]
 
 A REV is a git revision, optionally LABEL=REV. Each distinct commit is built once
 as a shared library; a revision given twice is loaded twice (as a copy), which
@@ -42,6 +44,15 @@ a fast convolution, as pffft-cv@LABEL: pffft_transform() forward,
 pffft_zconvolve() with a filter's spectrum and pffft_transform() backward
 (revisions without pffft_zconvolve() have no row). The default is ordered
 (pffft@LABEL). Not with --in-place, --no-work, --pads or --orders.
+
+--kinds LIST times several calls of the same libraries, one after the other,
+also with --pads and --orders: ordered, in-place, no-work, unordered,
+unordered-in-place, convolve, zreorder, zconvolve, zconvolve-accumulate and
+setup (bench_fft --help). --directions LIST times each direction by itself:
+forward, backward or both (forward and backward in turns, the default); it
+has no effect on convolve, zconvolve, zconvolve-accumulate and setup. Every
+kind and direction has its own launches. The CSV has a column direction, and
+the report a part per kind and direction.
 
 --cmake LABEL="ARGS" builds the library of LABEL with these CMake arguments
 added, e.g. --cmake out="-DPFFFT_DISABLE_PREFETCH=ON"; --cmake "*=ARGS" adds
@@ -96,6 +107,13 @@ the range over the orders, the verdict and each revision's band over its
 orders. A revision given twice (LABEL=REV) is the A/A: the same libraries,
 loaded as copies. Not with --pads.
 
+--order-offset LABEL=N builds LABEL with seed:S+N in place of each seed:S,
+and seed:N in place of plain; the engines keep the names of the orders. With
+it, a revision given twice shows how much other orders of the functions
+alone change.
+
+--rounds, --batch-us, --case-seconds and --cpu go to bench_fft.
+
 --shuffle (always on with --pads and --orders) loads the libraries in another order in
 each launch, each from a new copy of its file. One library file can be slower
 than a byte-identical copy in every trial (docs/code-layout.md). With new
@@ -123,6 +141,11 @@ DEFAULT_SIZES = "1024,2048,4000,4096,8192,15360,16384,32768,48000,65536,100000,1
 MAX_LIBS = 16  # bench_fft's MAX_LIBS
 # --workload: the engine of each
 WORKLOADS = {"ordered": "pffft", "unordered": "pffft-un", "convolve": "pffft-cv"}
+# --kinds: the engine of each, and whether it has a direction
+KINDS = {"ordered": ("pffft", True), "in-place": ("pffft-ip", True), "no-work": ("pffft-nw", True),
+         "unordered": ("pffft-un", True), "unordered-in-place": ("pffft-iu", True), "convolve": ("pffft-cv", False),
+         "zreorder": ("pffft-zr", True), "zconvolve": ("pffft-zc", False),
+         "zconvolve-accumulate": ("pffft-za", False), "setup": ("pffft-su", False)}
 PAD_CMAKE = targets.REPO / "benchmarks" / "layout_pad.cmake"
 SPREAD = "0,176,400,720,928,1264,1600,1888"  # --pads spread: every 16 bytes modulo 128, bits 7-10 varied
 ORDER_SPREAD = "plain,seed:1,seed:2,seed:3,seed:4"  # --orders spread
@@ -140,6 +163,15 @@ def order_tag(spec: str) -> str:
     if kind == "file" and arg:
         return f"f-{Path(arg).stem}"[:12]
     raise ValueError(spec)
+
+
+def offset_order(spec: str, offset: int) -> str:
+    """The order that --order-offset LABEL=offset builds in place of spec."""
+    if offset and spec == "plain":
+        return f"seed:{offset}"
+    if offset and spec.startswith("seed:"):
+        return f"seed:{int(spec[5:]) + offset}"
+    return spec
 
 
 def order_args(spec: str) -> list:
@@ -193,6 +225,15 @@ def main() -> None:
     ap.add_argument("--workload", choices=WORKLOADS, default="ordered",
                     help="ordered (pffft@LABEL), unordered (pffft-un@LABEL: pffft_transform) or convolve "
                     "(pffft-cv@LABEL: forward, zconvolve, backward)")
+    ap.add_argument("--kinds", metavar="LIST", help=f"time these calls one after the other: {', '.join(KINDS)}; "
+                    "also with --pads and --orders")
+    ap.add_argument("--directions", metavar="LIST", default="both",
+                    help="with --kinds: both (forward and backward in turns), forward, backward")
+    ap.add_argument("--order-offset", action="append", default=[], metavar="LABEL=N",
+                    help="with --orders: build LABEL with seed:S+N in place of seed:S, and seed:N in place of plain "
+                    "(repeatable)")
+    for name in ("rounds", "batch-us", "case-seconds", "cpu"):
+        ap.add_argument(f"--{name}", metavar="N", help=f"bench_fft --{name}")
     ap.add_argument("--shuffle", action="store_true",
                     help="load the libraries in another order, each from a new copy, in each launch "
                     "(always with --pads and --orders)")
@@ -202,7 +243,8 @@ def main() -> None:
     ap.add_argument("--launches", type=int, default=3)
     ap.add_argument("--trials", type=int, default=2)
     ap.add_argument("-o", metavar="FILE", type=Path)
-    ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
+    ap.add_argument("--no-save-libs", action="store_true", help="with -o, --pads and --orders: do not keep FILE.libs/")
+    ap.add_argument("--target", default="local", help="local, android[:serial][/abi] or ios[:udid] (default: local)")
     ap.add_argument("--selftest", action="store_true", help="check the comparison of the layouts on an example")
     args = ap.parse_args()
     if args.selftest:
@@ -265,7 +307,21 @@ def main() -> None:
                 ap.error(f"--orders: '{spec}' twice")
             specs[tag] = spec
         pads = list(specs)
+    order_offsets = {}
+    for o in args.order_offset:
+        label, sep, value = o.partition("=")
+        if not args.orders or not sep or label not in bases or not value.isdigit():
+            ap.error(f"--order-offset: expected LABEL=N with LABEL one of {', '.join(bases)}, and --orders; got '{o}'")
+        order_offsets[label] = int(value)
     layouts = bool(args.pads or args.orders)
+    kinds = args.kinds.split(",") if args.kinds else []
+    directions = args.directions.split(",")
+    if any(k not in KINDS for k in kinds) or any(d not in ("both", "forward", "backward") for d in directions):
+        ap.error("--kinds or --directions: unknown name (see --help)")
+    if directions != ["both"] and not kinds:
+        ap.error("--directions needs --kinds")
+    if kinds and (args.in_place or args.no_work or args.workload != "ordered"):
+        ap.error("--kinds cannot be combined with --in-place, --no-work or --workload")
     if args.in_place and layouts:
         ap.error("--in-place cannot be combined with --pads or --orders")
     if args.no_work and layouts:
@@ -282,7 +338,7 @@ def main() -> None:
         for pad in pads:
             label = base if pad is None else f"{base}+{pad}"
             if specs:
-                place = order_args(specs[pad])
+                place = order_args(offset_order(specs[pad], order_offsets.get(base, 0)))
             else:
                 place = [] if pad is None else pad_args(pad + offsets.get(base, 0))
             extra = cmake.get("*", []) + cmake.get(base, []) + place
@@ -290,7 +346,7 @@ def main() -> None:
             variant = hashlib.sha1(" ".join(extra).encode()).hexdigest()[:10] if extra else ""
             path = target.build_lib(src, label.replace("/", "_"), extra, variant)
             if specs:
-                check_ordered(path, specs[pad])
+                check_ordered(path, offset_order(specs[pad], order_offsets.get(base, 0)))
             built[label] = path
             if path in seen.values() and base not in tuned:  # same library: load a copy, as for another revision
                 copy = path.with_name(f"copy-{label.replace('/', '_')}-{path.name}")
@@ -306,22 +362,31 @@ def main() -> None:
         engines += [f"pffft-ip@{label}" for label in libs]
     if args.no_work:
         engines += [f"pffft-nw@{label}" for label in libs]
-    bench_args = ["--sizes", args.sizes, "--trials", str(args.trials), "--engines", ",".join(engines)]
+    bench_args = ["--sizes", args.sizes, "--trials", str(args.trials)]
     for t in tunes:
         bench_args += ["--tune", t]
-    for option in ("prec", "xform", "events"):
+    for option in ("prec", "xform", "events", "rounds", "batch_us", "case_seconds", "cpu"):
         if getattr(args, option):
-            bench_args += [f"--{option}", getattr(args, option)]
+            bench_args += [f"--{option.replace('_', '-')}", getattr(args, option)]
+    parts = [(engines, "both")]  # what the launches time: engines, direction
+    if kinds:
+        parts = [([f"{engine}@{label}" for label in libs], d) for engine, directed in (KINDS[k] for k in kinds)
+                 for d in (directions if directed else ["both"])]
+        engines = list(dict.fromkeys(e for part, _ in parts for e in part))
     rows, meta = [], {}
-    for launch in range(args.launches):
+    for launch in range(args.launches):  # the parts within a launch: a slow phase of the machine hits all of them
         order = list(libs.items())
         if layouts or args.shuffle:  # see --shuffle
             random.Random(launch).shuffle(order)
             order = fresh_copies(order, launch)
-        meta, launch_rows = results.read_csv(target.run(harness, bench_args, dict(order)))
-        for r in launch_rows:
-            r["trial"] += launch * args.trials
-        rows += launch_rows
+        for part, direction in parts:
+            part_args = ["--engines", ",".join(part)] + (["--direction", direction] if direction != "both" else [])
+            meta, launch_rows = results.read_csv(target.run(harness, bench_args + part_args, dict(order)))
+            for r in launch_rows:
+                r["trial"] += launch * args.trials
+                if kinds:
+                    r["direction"] = direction
+            rows += launch_rows
     meta.update(trials=args.launches * args.trials, launches=args.launches,
                 revisions=" ".join(f"{l}={c[:10]}" for l, c in commits.items()))
     if args.tune:
@@ -332,6 +397,11 @@ def main() -> None:
         meta.update(pads=args.pads)
     if specs:
         meta.update(orders=" ".join(f"{t}={s}" for t, s in specs.items()))
+    if order_offsets:
+        meta.update(order_offsets=" ".join(f"{l}={n}" for l, n in order_offsets.items()))
+    if kinds:
+        meta.pop("direction", None)  # of the last launch
+        meta.update(kinds=args.kinds, directions=args.directions)
     if args.in_place:
         meta.update(in_place="pffft-ip@LABEL: each revision in place too")
     if args.no_work:
@@ -342,23 +412,44 @@ def main() -> None:
         meta.update(pad_offsets=" ".join(f"{l}={b}" for l, b in offsets.items()))
     if layouts or args.shuffle:
         meta.update(load_order="shuffled per launch, each library from a new copy")
-    lines = layout_lines(places, rows, bases, pads) if places else []  # also notes the copy each label ran
+    parts = split_kinds(rows)
+    # layout_lines() also notes the copy each label ran
+    lines = layout_lines(places, next(iter(parts.values()), []), bases, pads) if places else []
     if args.o:
         results.write_csv(args.o, meta, rows)
         if places:
             Path(str(args.o) + ".layout.json").write_text(json.dumps(places, indent=1) + "\n")
-            save_libs(built, Path(str(args.o) + ".libs"))
+            if not args.no_save_libs:
+                save_libs(built, Path(str(args.o) + ".libs"))
     print(f"{meta.get('cpu')}, {meta.get('os')}, counter: {meta.get('counter')}")
     print("".join(f"{line}\n" for line in simd_lines(meta, rows, engines)), end="")
     for line in lines:
         print(line)
-    print(report_pads(rows, bases, pads) if layouts else report(rows, engines))
-    if layouts and rows:
+    for title, part in parts.items():
+        if title:
+            print(f"\n== {title}")
+        print(report_pads(part, bases, pads) if layouts else
+              report(part, [f"pffft@{label}" for label in libs] if kinds else engines))
+    if layouts and rows and not kinds:
         counted = [c for c in rows[0] if c.startswith("ev:")]
         if any(r["instructions"] is not None for r in rows):
             counted.insert(0, "instructions")
         for field in counted:
             print(report_counts(rows, bases, pads, field))
+
+
+def split_kinds(rows) -> dict:
+    """{"kind, direction": its rows} of a run with --kinds, the engines called
+    pffft@LABEL as in a run of one kind; {"": rows} of a run without."""
+    if not any("direction" in r for r in rows):
+        return {"": rows}
+    names = {engine: kind for kind, (engine, _) in KINDS.items()}
+    out = {}
+    for r in rows:
+        engine, _, label = r["engine"].partition("@")
+        title = names[engine] + ("" if r["direction"] == "both" else f", {r['direction']}")
+        out.setdefault(title, []).append({**r, "engine": f"pffft@{label}"})
+    return out
 
 
 def saved_report(path: Path) -> str:
@@ -372,6 +463,21 @@ def saved_report(path: Path) -> str:
     kind = WORKLOADS[meta.get("workload", "ordered").partition(" ")[0]]
     out += simd_lines(meta, rows, [f"{kind}@{l}" for l in labels])
     global NOUN
+
+    if meta.get("kinds"):
+        parts = split_kinds(rows)
+        out = out[:1] + simd_lines(meta, next(iter(parts.values()), []), [f"pffft@{l}" for l in labels])
+        tag = "orders" if meta.get("orders") else "pads"
+        bases = list(dict.fromkeys(l.rpartition("+")[0] for l in labels))
+        NOUN = tag[:-1]
+        for title, part in parts.items():
+            out.append(f"\n== {title}")
+            if meta.get(tag):
+                pads = list(dict.fromkeys(l.rpartition("+")[2] for l in labels))
+                out.append(report_pads(part, bases, pads if tag == "orders" else [int(p) for p in pads]))
+            else:
+                out.append(report(part, [f"pffft@{l}" for l in labels]))
+        return "\n".join(out)
     if not meta.get("pads") and not meta.get("orders"):
         present = list(dict.fromkeys(r["engine"] for r in rows))
         engines = [e for e in (f"{k}@{l}" for k in ("pffft", "pffft-ip", "pffft-nw", "pffft-un", "pffft-cv")

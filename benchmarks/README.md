@@ -111,6 +111,8 @@ compare_many.py has some more:
 | Option | Effect |
 |---|---|
 | `--pads LIST`, `--orders LIST` | varies the place of the code ([docs/code-layout.md](../docs/code-layout.md)) |
+| `--kinds LIST`, `--directions LIST` | several calls of the same libraries, also with `--pads` and `--orders`: `ordered`, `in-place`, `no-work`, `unordered`, `zreorder`, `zconvolve`, `setup` and others (`--help`); `forward` and `backward` alone |
+| `--order-offset LABEL=N` | with `--orders`: other random orders for one version. A version given twice then shows what the place of the code changes |
 | `--in-place` | also in place. That uses two arrays instead of four, so the caches fill at larger n |
 | `--no-work` | also without a work array: the transform takes one from the stack |
 | `--workload unordered`, `--workload convolve` | the transform in the internal order, or a block of a convolution |
@@ -212,7 +214,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPFFFT_USE_BENCH_FFTW=ON \
 
 **Android** needs `adb`, a phone with USB debugging, and an Android NDK. The tools look for the NDK
 in `$ANDROID_NDK`, `$ANDROID_NDK_HOME` and the `ndk/` folder of the SDK. `--target android:SERIAL`
-selects one of several phones. The files go to `/data/local/tmp/pffft-bench/` and are deleted at the
+selects one of several phones, and `--target android:SERIAL/armeabi-v7a` the 32-bit build. The files go to `/data/local/tmp/pffft-bench/` and are deleted at the
 end, so start one run at a time per phone. `--fftw` needs an arm64-v8a phone.
 
 **iOS** needs a Mac with Xcode, and an iPhone that is paired and in Developer Mode. `xcrun devicectl
