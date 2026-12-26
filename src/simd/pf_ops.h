@@ -2,10 +2,10 @@
 
    A backend's header defines a struct, named after the instruction set,
    the scalar and the lanes (AvxF64x4), and says which one it is in PF_OPS.
-   pf_float.h and pf_double.h include this file then. Two backends have a struct
-   with eight lanes besides (pf_avx_float.h, pf_avx512_double.h). Such a header
-   says the struct's name in PF_OPS_EIGHT. Both structs are then in one file, and
-   PF_OPS stays the one with four lanes. A struct has
+   pf_float.h and pf_double.h include this file then. Two headers define a
+   struct with eight lanes (pf_avx_float.h, pf_avx512_double.h) and say its name
+   in PF_OPS_EIGHT. The translation unit then has two structs: PF_OPS_EIGHT,
+   and PF_OPS with four lanes, which another header defines. A struct has
 
      Scalar, Vec            the types; code that is a template of the layout
                             names the vector type as a member and never
@@ -15,8 +15,7 @@
                             in alignment only:
                             - Vec is the type of a vector in memory. Every
                               pointer or reference to a buffer uses Vec. The
-                              alignment of Vec is at most the alignment that
-                              aligned() asks for.
+                              alignment of Vec is at most buffer_align.
                             - Reg is Vec in most backends. In the float
                               backends of NEON on 64-bit Arm and of WebAssembly
                               it is the compiler's own type, whose alignment is
@@ -38,8 +37,10 @@
                             not define this, but GCC and Clang do
      lanes                  the number of lanes; the header has it in SIMD_SZ
                             too, for the preprocessor
-     requires_align         whether aligned() refuses a buffer that is aligned
-                            as a scalar only
+     buffer_align           the alignment, in bytes, that the input, the output
+                            and the work array of a transform must have. It is a
+                            multiple of the alignments of Vec and of Union
+                            (pffft_layout.hpp checks this)
      stack_align            the alignment of an array of Vec on the stack, in
                             bytes: that of Vec, or more where Vec has less
                             than its registers (the AVX vectors, and float with
@@ -62,13 +63,12 @@
                               scalar and the RISC-V backends do.
                             Some backends have no madd and nmadd (see
                             PF_OPS_ARITHMETIC below). In these backends, the
-                            list describes VMADD and VMSUB.
+                            list describes VMADD and VNMADD.
                             tests/test_fused_rounding.c tests the first case.
      nmadd(a, b, c)         c - a*b, rounded like madd
      load(p), loadu(p)      from the lanes at p. p must be aligned
-                            - for load, as aligned() asks;
+                            - for load, to buffer_align bytes;
                             - for loadu, as a scalar only
-     aligned(p)             whether the transforms take a buffer at p
      swap_hl(a, b)          the lower half of b and the upper half of a
      interleave2(a, b, lo, hi)
                             lo = [a0 b0 a1 b1 ...], hi the same of the upper
@@ -125,23 +125,26 @@
      l1_way_bytes           the bytes of one way of the L1 data cache of the
                             cores whose 256-bit stores need it (see Cplx8)
 
-   All are static and always inlined. They take vectors by value (but see
-   PF_OPS_SHUFFLES below), and their outputs, where they have several, as
-   references. A vector passed by value may come from the place of an output;
-   load_transpose8 reads memory, which its outputs must not be in. set1 takes
-   the scalar as the backend's compilers do best with, by value or, where it
-   is a load that fills all lanes, by reference.
+   All are static and always inlined. They take vectors by value, and their
+   outputs, where they have several, as references. An input may be at the place
+   of an output; load_transpose8 reads memory, which its outputs must not be in.
+   interleave2 and uninterleave2 of some backends take their inputs by const
+   reference, because a vector is two registers there or the shuffle goes through
+   memory. The function then chooses the order in which it loads the halves of
+   the inputs, and it writes an output only after it has read both inputs. set1
+   takes the scalar as the backend's compilers do best with, by value or, where
+   it is a load that fills all lanes, by reference.
 
-   A backend may have functions besides these. The pairs of pf_avx_double.h are
-   an example: pffft_layout.hpp finds them by the member store_by_pairs.
+   A backend may have functions besides these, as pf_avx_double.h has for pairs
+   of doubles. Its member pair_access says where the kernels use them.
 
    How the macros of the arithmetic (VZERO, LD_PS1, VADD, VSUB, VMUL, VDIV,
-   VMADD, VMSUB) use the struct is the backend's choice, whichever keeps the
+   VMADD, VNMADD) use the struct is the backend's choice, whichever keeps the
    results and gives the shorter loops: PF_OPS_ARITHMETIC is
 
      PF_ARITHMETIC_CALLS     (if not defined) calls of the functions above
      PF_ARITHMETIC_NO_MADD   the same, but for backends without FMA: there is
-                             no madd and no nmadd, VMADD and VMSUB are an add
+                             no madd and no nmadd, VMADD and VNMADD are an add
                              or sub of a mul. The arguments of a function are
                              computed before its body, so madd would have the c
                              of a*b + c, often a product or a load itself,
@@ -167,31 +170,12 @@
                              add, by the expression that they stand in, so
                              functions would give other results
 
-   How the macros of interleave2 and uninterleave2 call the functions is the
-   backend's choice too, whichever gives the shorter loops: PF_OPS_SHUFFLES is
+   The setting holds for both structs of a file. A struct with eight lanes has the
+   functions above, so it needs PF_ARITHMETIC_CALLS.
 
-     PF_SHUFFLES_IN_ORDER   (if not defined) both inputs are evaluated first, a
-                            before b; the function writes the outputs in place
-     PF_SHUFFLES_OUT_LAST   the same, but the addresses of the outputs are
-                            evaluated after the operation, and the first
-                            output is written first
-     PF_SHUFFLES_DIRECT     the inputs are passed on as they are written, to
-                            functions that take const references. For shuffles
-                            that go through memory, or that load a pair of
-                            registers half by half: a vector in memory is loaded
-                            just before it is stored there, not both before the
-                            first store, and the function chooses the order of
-                            the halves. It may write an output only after it has
-                            read both inputs
-
-   Both settings hold for all structs of a file. A struct with eight lanes says
-   in its members arithmetic and shuffles which values it needs, and the
-   compilation fails if the file has others.
-
-   A backend can also keep a macro of its own for interleave2, uninterleave2
-   or transpose4, where every form of the function makes a loop longer: its
-   header defines INTERLEAVE2, UNINTERLEAVE2 or VTRANSPOSE4, and the struct
-   does not have that function.
+   A backend can also have a macro of its own for interleave2, uninterleave2
+   or transpose4, where a call of the function alone makes a loop longer: its
+   header then defines INTERLEAVE2, UNINTERLEAVE2 or VTRANSPOSE4.
 
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
@@ -203,9 +187,9 @@
    a function would change the results. Where a vector is two registers it is
    two operations in one expression, and without FMA the order in which madd
    evaluates its arguments counts; there functions of whole vectors make
-   some loops longer. PF_OPS_ARITHMETIC and PF_OPS_SHUFFLES are macros of
-   the file, not members of the struct, for the same reason: choosing by the
-   struct would put a function between the macro and the operation.
+   some loops longer. PF_OPS_ARITHMETIC is a macro of the file, not a member
+   of the struct, for the same reason: choosing by the struct would put a
+   function between the macro and the operation.
 
    The macros use the Ops in scope: a template of the layout L has L::Ops as
    its member Ops, other code says using Ops = PF_OPS. There is none at file
@@ -218,13 +202,9 @@
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_CALLS
 #endif
 
-#ifndef PF_OPS_SHUFFLES
-#  define PF_OPS_SHUFFLES PF_SHUFFLES_IN_ORDER
-#endif
-
 static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
 #ifdef PF_OPS_EIGHT
-static_assert(PF_OPS_EIGHT::arithmetic == PF_OPS_ARITHMETIC && PF_OPS_EIGHT::shuffles == PF_OPS_SHUFFLES,
+static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS,
               "the macros below do not suit the struct with eight lanes");
 #endif
 
@@ -233,7 +213,8 @@ static_assert(PF_OPS_EIGHT::arithmetic == PF_OPS_ARITHMETIC && PF_OPS_EIGHT::shu
 using v4sf       = PF_OPS::Reg;
 using v4sf_union = PF_OPS::Union;
 
-/* VMSUB is c - a*b, whatever its name says */
+/* VMADD(a, b, c) is a*b + c. VNMADD(a, b, c) is c - a*b, as fnmadd of x86. The fnmadd of 64-bit
+   Arm, RISC-V and PowerPC is another operation: -(a*b) - c. */
 #if PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES
 #  define PF_OPS_PAIR(lo, hi) (typename Ops::Vec{lo, hi})
 #  define VZERO()             PF_OPS_PAIR(Ops::half_set1(0), Ops::half_set1(0))
@@ -243,38 +224,67 @@ using v4sf_union = PF_OPS::Union;
 #  define VMUL(a, b) PF_OPS_PAIR(Ops::half_mul((a).lo, (b).lo), Ops::half_mul((a).hi, (b).hi))
 #  define VMADD(a, b, c) \
     PF_OPS_PAIR(Ops::half_madd((a).lo, (b).lo, (c).lo), Ops::half_madd((a).hi, (b).hi, (c).hi))
-#  define VMSUB(a, b, c) \
+#  define VNMADD(a, b, c) \
     PF_OPS_PAIR(Ops::half_nmadd((a).lo, (b).lo, (c).lo), Ops::half_nmadd((a).hi, (b).hi, (c).hi))
 #else
 #  define VZERO()   Ops::zero()
 #  define LD_PS1(s) Ops::set1(s)
 #  if PF_OPS_ARITHMETIC == PF_ARITHMETIC_OPERATORS
-#    define VADD(a, b)     ((a) + (b))
-#    define VSUB(a, b)     ((a) - (b))
-#    define VMUL(a, b)     ((a) * (b))
-#    define VDIV(a, b)     ((a) / (b))
-#    define VMADD(a, b, c) ((a) * (b) + (c))
-#    define VMSUB(a, b, c) ((c) - (a) * (b))
+#    define VADD(a, b)      ((a) + (b))
+#    define VSUB(a, b)      ((a) - (b))
+#    define VMUL(a, b)      ((a) * (b))
+#    define VDIV(a, b)      ((a) / (b))
+#    define VMADD(a, b, c)  ((a) * (b) + (c))
+#    define VNMADD(a, b, c) ((c) - (a) * (b))
 #  else
 #    define VADD(a, b) Ops::add(a, b)
 #    define VSUB(a, b) Ops::sub(a, b)
 #    define VMUL(a, b) Ops::mul(a, b)
 #    define VDIV(a, b) Ops::div(a, b)
 #    if PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS
-#      define VMADD(a, b, c) Ops::madd(a, b, c)
-#      define VMSUB(a, b, c) Ops::nmadd(a, b, c)
+#      define VMADD(a, b, c)  Ops::madd(a, b, c)
+#      define VNMADD(a, b, c) Ops::nmadd(a, b, c)
 #    elif PF_OPS_ARITHMETIC == PF_ARITHMETIC_NO_MADD
-#      define VMADD(a, b, c) Ops::add(Ops::mul(a, b), c)
-#      define VMSUB(a, b, c) Ops::sub(c, Ops::mul(a, b))
+#      define VMADD(a, b, c)  Ops::add(Ops::mul(a, b), c)
+#      define VNMADD(a, b, c) Ops::sub(c, Ops::mul(a, b))
 #    else
 #      error "PF_OPS_ARITHMETIC has none of the four values"
 #    endif
 #  endif
 #endif
 
+/* a scalar f times a vector v: f*v, c + f*v and c - f*v */
+#define SVMUL(f, v)      VMUL(LD_PS1(f), v)
+#define SVMADD(f, v, c)  VMADD(LD_PS1(f), v, c)
+#define SVNMADD(f, v, c) VNMADD(LD_PS1(f), v, c)
+
+/* The complex products a *= b and a *= conj(b). ar and br are vectors of real parts, ai and bi of
+   imaginary parts. As functions, they make some loops of the passes up to 8% longer: GCC for
+   64-bit Arm and Clang with SSE2, both for double. */
+#define VCPLXMUL(ar, ai, br, bi)               \
+  do {                                         \
+    const typename Ops::Reg t_ = VMUL(ar, bi); \
+    ar = VNMADD(ai, bi, VMUL(ar, br));         \
+    ai = VMADD(ai, br, t_);                    \
+  } while (0)
+#define VCPLXMULCONJ(ar, ai, br, bi)           \
+  do {                                         \
+    const typename Ops::Reg t_ = VMUL(ai, bi); \
+    ai = VNMADD(ar, bi, VMUL(ai, br));         \
+    ar = VMADD(ar, br, t_);                    \
+  } while (0)
+
+/* whether the transforms of this struct take a buffer at p */
+namespace {
+template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
+{
+  return (uintptr_t) p % OpsT::buffer_align == 0;
+}
+} /* namespace */
+#define VALIGNED(p) is_aligned<Ops>(p)
+
 #define VLOAD_ALIGNED(p)       Ops::load(p)
 #define VLOAD_UNALIGNED(p)     Ops::loadu(p)
-#define VALIGNED(p)            Ops::aligned(p)
 #define VSWAPHL(a, b)          Ops::swap_hl(a, b)
 #define VSET_LANE0(a, s)       Ops::set_lane0(a, s)
 #define VREV_S(a)              Ops::reverse(a)
@@ -301,36 +311,11 @@ using v4sf_union = PF_OPS::Union;
     } while (0)
 #endif
 
-/* a and b are often two loads. Microsoft's ABI evaluates the arguments of a
-   call from right to left; except with PF_SHUFFLES_DIRECT, the first load
-   comes first there too. */
-#if PF_OPS_SHUFFLES == PF_SHUFFLES_DIRECT
-#  define PF_OPS_IN_ORDER(op, a, b, out0, out1) Ops::op(a, b, out0, out1)
-#elif PF_OPS_SHUFFLES == PF_SHUFFLES_IN_ORDER
-#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)    \
-    do {                                           \
-      const typename Ops::Reg in_order_a = (a);    \
-      const typename Ops::Reg in_order_b = (b);    \
-      Ops::op(in_order_a, in_order_b, out0, out1); \
-    } while (0)
-#elif PF_OPS_SHUFFLES == PF_SHUFFLES_OUT_LAST
-#  define PF_OPS_IN_ORDER(op, a, b, out0, out1)                \
-    do {                                                       \
-      const typename Ops::Reg in_order_a = (a);                \
-      const typename Ops::Reg in_order_b = (b);                \
-      typename Ops::Reg       out_last_0, out_last_1;          \
-      Ops::op(in_order_a, in_order_b, out_last_0, out_last_1); \
-      out0 = out_last_0;                                       \
-      out1 = out_last_1;                                       \
-    } while (0)
-#else
-#  error "PF_OPS_SHUFFLES has none of the three values"
-#endif
 #ifndef INTERLEAVE2
-#  define INTERLEAVE2(a, b, lo, hi) PF_OPS_IN_ORDER(interleave2, a, b, lo, hi)
+#  define INTERLEAVE2(a, b, lo, hi) Ops::interleave2(a, b, lo, hi)
 #endif
 #ifndef UNINTERLEAVE2
-#  define UNINTERLEAVE2(a, b, even, odd) PF_OPS_IN_ORDER(uninterleave2, a, b, even, odd)
+#  define UNINTERLEAVE2(a, b, even, odd) Ops::uninterleave2(a, b, even, odd)
 #endif
 
 #define VLOAD_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \

@@ -144,13 +144,13 @@ template <class L> struct Cplx8
           const Reg er = VSUB(e1r, e3r), ei = VSUB(e1i, e3i); /* t3 = K8*e */
           const Reg ar = VADD(e1r, e3r), ai = VADD(e1i, e3i); /* t4 = K8*(-ai, ar) */
           store_element<L, Interleaved>(ch, l1ido, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
-          store_element<L, Interleaved>(ch, 5 * l1ido, VMSUB(er, k_, t2r), VMSUB(ei, k_, t2i));
+          store_element<L, Interleaved>(ch, 5 * l1ido, VNMADD(er, k_, t2r), VNMADD(ei, k_, t2i));
           if constexpr (Sign < 0) {
-            store_element<L, Interleaved>(ch, 3 * l1ido, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
-            store_element<L, Interleaved>(ch, 7 * l1ido, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
+            store_element<L, Interleaved>(ch, 3 * l1ido, VMADD(ai, k_, t1r), VNMADD(ar, k_, t1i));
+            store_element<L, Interleaved>(ch, 7 * l1ido, VNMADD(ai, k_, t1r), VMADD(ar, k_, t1i));
           } else {
-            store_element<L, Interleaved>(ch, 3 * l1ido, VMSUB(ai, k_, t1r), VMADD(ar, k_, t1i));
-            store_element<L, Interleaved>(ch, 7 * l1ido, VMADD(ai, k_, t1r), VMSUB(ar, k_, t1i));
+            store_element<L, Interleaved>(ch, 3 * l1ido, VNMADD(ai, k_, t1r), VMADD(ar, k_, t1i));
+            store_element<L, Interleaved>(ch, 7 * l1ido, VMADD(ai, k_, t1r), VNMADD(ar, k_, t1i));
           }
         } else {
           const Reg t4i = VSUB(e1r, e3r); /* times Sign below */

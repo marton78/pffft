@@ -40,9 +40,8 @@
   other 256-bit kernels of float. 32-bit x86, with 8 vector registers,
   does not get it.
 */
-#include "pf_fma_x86.h"
-#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(PFFFT_X86_HAVE_FMA) && \
-    defined(__AVX2__) && !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
+#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(__FMA__) && \
+    defined(__AVX2__) && defined(__x86_64__)
 #include <immintrin.h>
 /* the vectors aligned to 16 bytes, as the four-lane struct's: the transforms
    take float buffers aligned to 16 bytes. GCC, Clang and clang-cl then load
@@ -52,28 +51,18 @@
 namespace {
 struct AvxF32x8
 {
-  static constexpr int  lanes          = 8;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 8;
 
   using Scalar = float;
-#  if defined(__GNUC__) || defined(__clang__)
   using Vec __attribute__((aligned(16))) = __m256;
-#  else
-  using Vec = __m256;
-#  endif
   using Reg = Vec;
-#  if defined(__GNUC__) || defined(__clang__)
   union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
-#  else
-  union PF_MAY_ALIAS Union
-#  endif
   {
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = 64; /* the type aligns an array less than its registers */
-  static constexpr int arithmetic  = PF_ARITHMETIC_CALLS;
-  static constexpr int shuffles    = PF_SHUFFLES_IN_ORDER;
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = 64; /* the type aligns an array less than its registers */
 
   static ALWAYS_INLINE(Vec) zero() { return _mm256_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_ps(s); }
@@ -84,7 +73,6 @@ struct AvxF32x8
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_ps(a, b, c); }
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm256_loadu_ps(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_ps(p); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
@@ -109,64 +97,34 @@ struct AvxF32x8
   static ALWAYS_INLINE(void) load_transpose8(const Vec* v, int st, Vec& r0, Vec& r1, Vec& r2,
                                              Vec& r3, Vec& r4, Vec& r5, Vec& r6, Vec& r7)
   {
-    const Scalar* p  = (const Scalar*) v;
-    const int     s  = 8 * st;
-    const Vec     u0 = halves(p, p + 4 * s);
-    const Vec     u1 = halves(p + s, p + 5 * s);
-    const Vec     u2 = halves(p + 2 * s, p + 6 * s);
-    const Vec     u3 = halves(p + 3 * s, p + 7 * s);
-    const Vec     u4 = halves(p + 4, p + 4 * s + 4);
-    const Vec     u5 = halves(p + s + 4, p + 5 * s + 4);
-    const Vec     u6 = halves(p + 2 * s + 4, p + 6 * s + 4);
-    const Vec     u7 = halves(p + 3 * s + 4, p + 7 * s + 4);
-    const Vec     t0 = _mm256_unpacklo_ps(u0, u1), t1 = _mm256_unpackhi_ps(u0, u1);
-    const Vec     t2 = _mm256_unpacklo_ps(u2, u3), t3 = _mm256_unpackhi_ps(u2, u3);
-    const Vec     t4 = _mm256_unpacklo_ps(u4, u5), t5 = _mm256_unpackhi_ps(u4, u5);
-    const Vec     t6 = _mm256_unpacklo_ps(u6, u7), t7 = _mm256_unpackhi_ps(u6, u7);
-    r0 = _mm256_shuffle_ps(t0, t2, _MM_SHUFFLE(1, 0, 1, 0));
-    r1 = _mm256_shuffle_ps(t0, t2, _MM_SHUFFLE(3, 2, 3, 2));
-    r2 = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(1, 0, 1, 0));
-    r3 = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(3, 2, 3, 2));
-    r4 = _mm256_shuffle_ps(t4, t6, _MM_SHUFFLE(1, 0, 1, 0));
-    r5 = _mm256_shuffle_ps(t4, t6, _MM_SHUFFLE(3, 2, 3, 2));
-    r6 = _mm256_shuffle_ps(t5, t7, _MM_SHUFFLE(1, 0, 1, 0));
-    r7 = _mm256_shuffle_ps(t5, t7, _MM_SHUFFLE(3, 2, 3, 2));
+    const Scalar* p = (const Scalar*) v;
+    const int     s = 8 * st;
+    r0              = load_halves(p, p + 4 * s);
+    r1              = load_halves(p + s, p + 5 * s);
+    r2              = load_halves(p + 2 * s, p + 6 * s);
+    r3              = load_halves(p + 3 * s, p + 7 * s);
+    r4              = load_halves(p + 4, p + 4 * s + 4);
+    r5              = load_halves(p + s + 4, p + 5 * s + 4);
+    r6              = load_halves(p + 2 * s + 4, p + 6 * s + 4);
+    r7              = load_halves(p + 3 * s + 4, p + 7 * s + 4);
+    transpose4_in_lanes(r0, r1, r2, r3, r4, r5, r6, r7);
   }
-  /* 4x4 transposes within the 128-bit lanes, then each half stored where it
-     belongs: no shuffle across the lanes */
+  /* the inverse: the transposes within the lanes, then each half stored where
+     it belongs, with no shuffle across the lanes */
   static ALWAYS_INLINE(void) store_transpose8(Vec* v, int st, Vec r0, Vec r1, Vec r2, Vec r3,
                                               Vec r4, Vec r5, Vec r6, Vec r7)
   {
-    Scalar*   p  = (Scalar*) v;
-    const int s  = 8 * st;
-    const Vec t0 = _mm256_unpacklo_ps(r0, r1), t1 = _mm256_unpackhi_ps(r0, r1);
-    const Vec t2 = _mm256_unpacklo_ps(r2, r3), t3 = _mm256_unpackhi_ps(r2, r3);
-    const Vec t4 = _mm256_unpacklo_ps(r4, r5), t5 = _mm256_unpackhi_ps(r4, r5);
-    const Vec t6 = _mm256_unpacklo_ps(r6, r7), t7 = _mm256_unpackhi_ps(r6, r7);
-    const Vec u0 = _mm256_shuffle_ps(t0, t2, _MM_SHUFFLE(1, 0, 1, 0));
-    const Vec u1 = _mm256_shuffle_ps(t0, t2, _MM_SHUFFLE(3, 2, 3, 2));
-    const Vec u2 = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(1, 0, 1, 0));
-    const Vec u3 = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(3, 2, 3, 2));
-    const Vec u4 = _mm256_shuffle_ps(t4, t6, _MM_SHUFFLE(1, 0, 1, 0));
-    const Vec u5 = _mm256_shuffle_ps(t4, t6, _MM_SHUFFLE(3, 2, 3, 2));
-    const Vec u6 = _mm256_shuffle_ps(t5, t7, _MM_SHUFFLE(1, 0, 1, 0));
-    const Vec u7 = _mm256_shuffle_ps(t5, t7, _MM_SHUFFLE(3, 2, 3, 2));
-    _mm_storeu_ps(p, _mm256_castps256_ps128(u0));
-    _mm_storeu_ps(p + 4, _mm256_castps256_ps128(u4));
-    _mm_storeu_ps(p + s, _mm256_castps256_ps128(u1));
-    _mm_storeu_ps(p + s + 4, _mm256_castps256_ps128(u5));
-    _mm_storeu_ps(p + 2 * s, _mm256_castps256_ps128(u2));
-    _mm_storeu_ps(p + 2 * s + 4, _mm256_castps256_ps128(u6));
-    _mm_storeu_ps(p + 3 * s, _mm256_castps256_ps128(u3));
-    _mm_storeu_ps(p + 3 * s + 4, _mm256_castps256_ps128(u7));
-    _mm_storeu_ps(p + 4 * s, _mm256_extractf128_ps(u0, 1));
-    _mm_storeu_ps(p + 4 * s + 4, _mm256_extractf128_ps(u4, 1));
-    _mm_storeu_ps(p + 5 * s, _mm256_extractf128_ps(u1, 1));
-    _mm_storeu_ps(p + 5 * s + 4, _mm256_extractf128_ps(u5, 1));
-    _mm_storeu_ps(p + 6 * s, _mm256_extractf128_ps(u2, 1));
-    _mm_storeu_ps(p + 6 * s + 4, _mm256_extractf128_ps(u6, 1));
-    _mm_storeu_ps(p + 7 * s, _mm256_extractf128_ps(u3, 1));
-    _mm_storeu_ps(p + 7 * s + 4, _mm256_extractf128_ps(u7, 1));
+    Scalar*   p = (Scalar*) v;
+    const int s = 8 * st;
+    transpose4_in_lanes(r0, r1, r2, r3, r4, r5, r6, r7);
+    store_halves(p, p + 4 * s, r0);
+    store_halves(p + s, p + 5 * s, r1);
+    store_halves(p + 2 * s, p + 6 * s, r2);
+    store_halves(p + 3 * s, p + 7 * s, r3);
+    store_halves(p + 4, p + 4 * s + 4, r4);
+    store_halves(p + s + 4, p + 5 * s + 4, r5);
+    store_halves(p + 2 * s + 4, p + 6 * s + 4, r6);
+    store_halves(p + 3 * s + 4, p + 7 * s + 4, r7);
   }
 
   /* a blend, which runs on more ports than a shuffle */
@@ -174,9 +132,34 @@ struct AvxF32x8
 
 private:
   /* the 4 floats at lo and the 4 at hi */
-  static ALWAYS_INLINE(Vec) halves(const Scalar* lo, const Scalar* hi)
+  static ALWAYS_INLINE(Vec) load_halves(const Scalar* lo, const Scalar* hi)
   {
     return _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(lo)), _mm_loadu_ps(hi), 1);
+  }
+  static ALWAYS_INLINE(void) store_halves(Scalar* lo, Scalar* hi, Vec v)
+  {
+    _mm_storeu_ps(lo, _mm256_castps256_ps128(v));
+    _mm_storeu_ps(hi, _mm256_extractf128_ps(v, 1));
+  }
+  /* 4x4 transposes in place, of r0..r3 and of r4..r7: each group has one matrix
+     in its lower and one in its upper 128-bit lanes. Both groups are in one
+     function: a call per group makes GCC's loop of cplx_finalize_reorder
+     longer. */
+  static ALWAYS_INLINE(void) transpose4_in_lanes(Vec& r0, Vec& r1, Vec& r2, Vec& r3, Vec& r4,
+                                                 Vec& r5, Vec& r6, Vec& r7)
+  {
+    const Vec t0 = _mm256_unpacklo_ps(r0, r1), t1 = _mm256_unpackhi_ps(r0, r1);
+    const Vec t2 = _mm256_unpacklo_ps(r2, r3), t3 = _mm256_unpackhi_ps(r2, r3);
+    const Vec t4 = _mm256_unpacklo_ps(r4, r5), t5 = _mm256_unpackhi_ps(r4, r5);
+    const Vec t6 = _mm256_unpacklo_ps(r6, r7), t7 = _mm256_unpackhi_ps(r6, r7);
+    r0           = _mm256_shuffle_ps(t0, t2, _MM_SHUFFLE(1, 0, 1, 0));
+    r1           = _mm256_shuffle_ps(t0, t2, _MM_SHUFFLE(3, 2, 3, 2));
+    r2           = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(1, 0, 1, 0));
+    r3           = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(3, 2, 3, 2));
+    r4           = _mm256_shuffle_ps(t4, t6, _MM_SHUFFLE(1, 0, 1, 0));
+    r5           = _mm256_shuffle_ps(t4, t6, _MM_SHUFFLE(3, 2, 3, 2));
+    r6           = _mm256_shuffle_ps(t5, t7, _MM_SHUFFLE(1, 0, 1, 0));
+    r7           = _mm256_shuffle_ps(t5, t7, _MM_SHUFFLE(3, 2, 3, 2));
   }
 };
 } /* namespace */

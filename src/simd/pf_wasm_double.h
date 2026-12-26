@@ -44,8 +44,7 @@
 namespace {
 struct WasmF64x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = double;
   struct PF_MAY_ALIAS Vec
@@ -58,7 +57,8 @@ struct WasmF64x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
   static ALWAYS_INLINE(v128_t) half_set1(Scalar s) { return wasm_f64x2_splat(s); }
@@ -90,7 +90,6 @@ struct WasmF64x4
     return {wasm_v128_load(p), wasm_v128_load(p + 2)};
   }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {

@@ -40,15 +40,18 @@ static Factors decompose(int n, const int (&radices)[4])
 /*
   cos and sin of 2*pi*m/n, for every twiddle table of the setup.
 
-  m is reduced exactly, in integers, to the first quadrant and then to an
-  angle of at most pi/4, and only that angle is rounded, once, in double
-  precision: the twiddles are within about an ulp of double precision (and
-  as good as rounded in single). Computing cos(fi*(ld*(2*pi/n))) instead
-  rounds the angle three times and leaves an error proportional to it, up
-  to several ulps near 2*pi; that error is the same in every transform of
-  the setup, so it adds up over the passes rather than averaging out, and
-  it was most of the error of the f64 transforms (complex 98304: 7.0e-16
-  against an exact transform, 2.7e-16 with these twiddles).
+  The function reduces the angle exactly, with integers, to one of at most
+  pi/4. Then it evaluates the reduced angle in double precision. So the
+  twiddles are within about an ulp of double precision, and as good as
+  rounded in single precision.
+
+  The shorter form cos(m*(2*pi/n)) rounds angles of up to 2*pi. The error
+  grows with the angle, to several ulps near 2*pi. Every transform of a setup
+  uses the same twiddles, so these errors do not average out: they add up over
+  the passes. They were most of the error of the f64 transforms. The error of
+  a complex transform of length 98304, against an exact one, was 7.0e-16. With
+  these twiddles it is 2.7e-16.
+
   0 <= m, 0 < n, and 4*m must not overflow (n <= max_length).
 */
 template <class L>
@@ -153,8 +156,8 @@ Factors Fft<L>::factorize_complex(int n)
      and temporaries. Factoring by {5,3,8,4,2} instead, which makes all
      but the last radix-8 pass one with twiddles, made complex transforms of
      length N = 16384 with four lanes (n = N/4 = 4096: 8, 8, 8, 8) 15-27%
-     slower (2ce8a89), likely because a radix-8 butterfly with 7 twiddle
-     multiplies holds about 40 vectors live.
+     slower, likely because a radix-8 butterfly with 7 twiddle multiplies
+     holds about 40 vectors live.
      Where there is also a 3, the 2 and a 3 become a radix-6 pass at the
      end instead, as twiddle-free as the radix-8 one (passf6):
      [2, 5.., 3, 3.., 4..] -> [5.., 3.., 4.., 6]. The radix-2 and a

@@ -1,4 +1,4 @@
-/* The rounding of the multiply-adds of a SIMD backend (src/simd/pf_ops.h): VMADD and VMSUB, and
+/* The rounding of the multiply-adds of a SIMD backend (src/simd/pf_ops.h): VMADD and VNMADD, and
    madd, msub and nmadd of the struct Wide, for the 256-bit kernels. The backends that use FMA
    instructions promise one rounding, of the final result. The self-test of the operations
    calculates with small integers, which are exact with two roundings too.

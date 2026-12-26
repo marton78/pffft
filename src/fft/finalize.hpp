@@ -53,8 +53,8 @@
     b_ = VSUB(oi1, or1);                                                                        \
     r1 = VMADD(a_, h_, er1);                                                                    \
     i1 = VMADD(b_, h_, ei1);                                                                    \
-    r5 = VMSUB(a_, h_, er1);                                                                    \
-    i5 = VMSUB(b_, h_, ei1);                                                                    \
+    r5 = VNMADD(a_, h_, er1);                                                                   \
+    i5 = VNMADD(b_, h_, ei1);                                                                   \
     /* s = 2: (a + ib)(-i) = b - ia */                                                          \
     r2 = VADD(er2, oi2);                                                                        \
     i2 = VSUB(ei2, or2);                                                                        \
@@ -64,8 +64,8 @@
     a_ = VSUB(oi3, or3);                                                                        \
     b_ = VADD(or3, oi3);                                                                        \
     r3 = VMADD(a_, h_, er3);                                                                    \
-    i3 = VMSUB(b_, h_, ei3);                                                                    \
-    r7 = VMSUB(a_, h_, er3);                                                                    \
+    i3 = VNMADD(b_, h_, ei3);                                                                   \
+    r7 = VNMADD(a_, h_, er3);                                                                   \
     i7 = VMADD(b_, h_, ei3);                                                                    \
   }
 /* the vectors of a block, for M(s), s = 0..7 */

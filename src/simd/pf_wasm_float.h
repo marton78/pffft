@@ -42,13 +42,12 @@
 namespace {
 struct WasmF32x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = false;
+  static constexpr int lanes = 4;
 
   using Scalar = float;
   using Reg    = v128_t;
-  /* The alignment of Vec is the alignment that aligned() asks for: 4 bytes.
-     The loads and stores of WebAssembly take any address, so the transforms
+  /* Vec is aligned to 4 bytes, and so must the buffers be (buffer_align). The
+     loads and stores of WebAssembly take any address, so the transforms
      accept every buffer of floats. The alignment of v128_t is 16 bytes. A
      compiler may rely on the alignment of a type, so a pointer to v128_t must
      not point into such a buffer. */
@@ -58,7 +57,8 @@ struct WasmF32x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Reg);
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = alignof(Reg);
 
   static ALWAYS_INLINE(Vec) zero() { return wasm_f32x4_splat(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return wasm_f32x4_splat(s); }
@@ -79,7 +79,6 @@ struct WasmF32x4
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return wasm_v128_load(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return wasm_v128_load(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { wasm_v128_store(p, v); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x3) == 0; }
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {

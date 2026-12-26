@@ -34,11 +34,10 @@
 #define PF_SSE1_FLT_H
 
 /* SSE, float, 4 lanes */
-#include "pf_fma_x86.h" /* PFFFT_X86_HAVE_SSE */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE)
+#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__SSE__)
 
 #include <xmmintrin.h>
-#ifdef PFFFT_X86_HAVE_FMA /* pf_fma_x86.h */
+#ifdef __FMA__
 #  include <immintrin.h>
 /*
   Two four-lane vectors in one register (PF_V8SF; see L::wide in
@@ -48,7 +47,7 @@
   with 8 vector registers, the kernels' 16 streams would spill.
   PFFFT_DISABLE_WIDE leaves them out.
 */
-#  if defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && (defined(__x86_64__) || defined(_M_X64))
+#  if defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && defined(__x86_64__)
 #    define PF_V8SF 1
 #  endif
 #endif
@@ -56,8 +55,7 @@
 namespace {
 struct SseF32x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = float;
   using Vec    = __m128;
@@ -67,7 +65,8 @@ struct SseF32x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return _mm_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm_set1_ps(s); }
@@ -76,23 +75,22 @@ struct SseF32x4
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return _mm_mul_ps(a, b); }
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b) { return _mm_div_ps(a, b); }
   static ALWAYS_INLINE(Vec) sqrt(Vec a) { return _mm_sqrt_ps(a); }
-#  ifdef PFFFT_X86_HAVE_FMA
+#  ifdef __FMA__
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm_fmadd_ps(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm_fnmadd_ps(a, b, c); }
 #  endif
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm_load_ps(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm_loadu_ps(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { _mm_storeu_ps(p, v); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
-  /* The second output is written first, here and in uninterleave2: in the
-     other order Clang's loops get longer, with FMA that of
+  /* The upper half is computed and written first, and uninterleave2 writes the
+     odd lanes first. In the other order Clang's loops get longer, with FMA that of
      cplx_finalize_reorder by 6%. */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
-    const Vec l = _mm_unpacklo_ps(a, b);
-    hi          = _mm_unpackhi_ps(a, b);
+    const Vec h = _mm_unpackhi_ps(a, b), l = _mm_unpacklo_ps(a, b);
+    hi          = h;
     lo          = l;
   }
   static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
@@ -171,7 +169,7 @@ struct SseF32x4
 };
 } /* namespace */
 #  define PF_OPS SseF32x4
-#  ifndef PFFFT_X86_HAVE_FMA
+#  ifndef __FMA__
 #    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
 

@@ -41,9 +41,8 @@
   wider kernels of float. It needs AVX-512F and FMA, no other extension of
   AVX-512.
 */
-#include "pf_fma_x86.h"
-#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(PFFFT_X86_HAVE_FMA) && \
-    defined(__AVX512F__) && !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
+#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(__FMA__) && \
+    defined(__AVX512F__) && defined(__x86_64__)
 #include <immintrin.h>
 /* the vectors aligned to 16 bytes, so that the transforms take the buffers
    that the four-lane structs take (see pf_avx_double.h): GCC, Clang and
@@ -52,28 +51,18 @@
 namespace {
 struct Avx512F64x8
 {
-  static constexpr int  lanes          = 8;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 8;
 
   using Scalar = double;
-#  if defined(__GNUC__) || defined(__clang__)
   using Vec __attribute__((aligned(16))) = __m512d;
-#  else
-  using Vec = __m512d;
-#  endif
   using Reg = Vec;
-#  if defined(__GNUC__) || defined(__clang__)
   union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
-#  else
-  union PF_MAY_ALIAS Union
-#  endif
   {
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = 64; /* the type aligns an array less than its registers */
-  static constexpr int arithmetic  = PF_ARITHMETIC_CALLS;
-  static constexpr int shuffles    = PF_SHUFFLES_IN_ORDER;
+  static constexpr int buffer_align = 32;
+  static constexpr int stack_align  = 64; /* the type aligns an array less than its registers */
 
   static ALWAYS_INLINE(Vec) zero() { return _mm512_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm512_set1_pd(s); }
@@ -84,7 +73,6 @@ struct Avx512F64x8
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm512_fnmadd_pd(a, b, c); }
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm512_loadu_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm512_loadu_pd(p); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
   /* no prefetch(): it made the transforms slower (fft/pass_policy.hpp says how much) */
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)

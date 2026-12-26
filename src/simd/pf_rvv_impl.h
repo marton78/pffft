@@ -45,8 +45,7 @@
 namespace {
 struct PF_RVV_OPS
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = PF_RVV_SCALAR;
   /* aligned like one lane. The attribute has to stand here: after the type,
@@ -59,7 +58,11 @@ struct PF_RVV_OPS
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  /* A whole vector, though the loads and stores take any address that is
+     aligned as one lane: so the self-test (--test-simd) sees a mix of aligned
+     and unaligned addresses, as with SSE and AVX. */
+  static constexpr int buffer_align = sizeof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
   /* not Vec{s, s, s, s}: with it, GCC 14 makes some loops for double much
@@ -79,17 +82,9 @@ struct PF_RVV_OPS
     return a;
   }
 
-  /* Both loads are safe for any pointer aligned to one lane. aligned() asks
-     for the alignment of a whole vector all the same, so that the self-test
-     (--test-simd) sees a mix of aligned and unaligned addresses, as with
-     SSE and AVX. */
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *(const Vec*) p; }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *(const Vec*) p; }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *(Vec*) p = v; }
-  static ALWAYS_INLINE(bool) aligned(const void* p)
-  {
-    return ((uintptr_t) p & (sizeof(Vec) - 1)) == 0;
-  }
 
   /* both results before the first output: with each written right away,
      GCC 14 makes the loops of zreorder longer for double. In uninterleave2

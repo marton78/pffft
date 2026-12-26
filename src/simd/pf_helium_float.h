@@ -53,8 +53,7 @@
 namespace {
 struct HeliumF32x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = float;
   using Vec    = float32x4_t;
@@ -64,7 +63,11 @@ struct HeliumF32x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  /* 8 bytes. GCC's code (vldrw, vstrw and the like) takes 4 bytes too, but
+     nothing says that a compiler's code must: the buffers are accessed
+     through pointers to Vec. */
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return vdupq_n_f32(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return vdupq_n_f32(s); }
@@ -100,11 +103,9 @@ struct HeliumF32x4
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return vld1q_f32(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return vld1q_f32(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vst1q_f32(p, v); }
-  /* float32x4_t is aligned to 8 bytes, and the buffers are accessed through
-     pointers to it. GCC's code for it (vldrw, vstrw and the like) takes 4 bytes
-     too, but nothing says that a compiler's code must. */
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x7) == 0; }
 
+  /* The inputs by reference: by value, GCC's loops with an uninterleave2 of two
+     loads are up to 13 instructions longer. */
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
   {
     alignas(16) Scalar  t[8];
@@ -155,9 +156,6 @@ struct HeliumF32x4
 };
 } /* namespace */
 #  define PF_OPS HeliumF32x4
-/* else GCC's loops with an uninterleave2 of two loads are up to 13
-   instructions longer */
-#  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
 
 #  define SIMD_SZ 4
 

@@ -39,14 +39,13 @@
 /* NEON of 64-bit Arm, double, 4 lanes in two registers: the operations as
    pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && \
-    ((defined(__ARM_NEON) && (defined(__aarch64__) || defined(__arm64__))) || defined(_M_ARM64))
+    defined(__ARM_NEON) && defined(__aarch64__)
 #  include "pf_may_alias.h"
 #  include <arm_neon.h>
 namespace {
 struct NeonF64x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = double;
   struct PF_MAY_ALIAS Vec
@@ -59,7 +58,8 @@ struct NeonF64x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
   static ALWAYS_INLINE(float64x2_t) half_set1(Scalar s) { return vdupq_n_f64(s); }
@@ -85,7 +85,6 @@ struct NeonF64x4
   }
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return {vld1q_f64(p), vld1q_f64(p + 2)}; }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {

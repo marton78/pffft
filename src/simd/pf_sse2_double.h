@@ -38,15 +38,13 @@
 
 /* SSE2, double, 4 lanes in two registers: the operations as pf_ops.h
    describes them */
-#include "pf_fma_x86.h" /* PFFFT_X86_HAVE_SSE2 */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_X86_HAVE_SSE2)
+#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__SSE2__)
 #  include "pf_may_alias.h"
 #  include <emmintrin.h>
 namespace {
 struct Sse2F64x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = double;
   struct PF_MAY_ALIAS Vec
@@ -59,7 +57,9 @@ struct Sse2F64x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  /* more than the SSE2 instructions need: see pf_avx_double.h */
+  static constexpr int buffer_align = 32;
+  static constexpr int stack_align  = alignof(Vec);
 
   /* The vectors by value: by reference, with their halves loaded one by one,
      Clang's loops of the real radix 3 and 5 are up to 40% longer. */
@@ -82,12 +82,13 @@ struct Sse2F64x4
   {
     return {_mm_loadu_pd(p), _mm_loadu_pd(p + 2)};
   }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   /* The shuffles are _mm_shuffle_pd throughout: with _mm_unpacklo_pd and
      _mm_unpackhi_pd, the same instructions, GCC copies more registers, and
-     the loops of split_top<4, 1> are up to 10% longer. */
+     the loops of split_top<4, 1> are up to 10% longer.
+     interleave2 and uninterleave2 take references, to load the lower halves of
+     both inputs before the upper halves. */
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
   {
     const __m128d al = a.lo, bl = b.lo, ah = a.hi, bh = b.hi;
@@ -128,8 +129,6 @@ struct Sse2F64x4
 } /* namespace */
 #  define PF_OPS Sse2F64x4
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
-/* so that the shuffles load the lower halves of both inputs before the upper */
-#  define PF_OPS_SHUFFLES PF_SHUFFLES_DIRECT
 
 #  define SIMD_SZ 4
 

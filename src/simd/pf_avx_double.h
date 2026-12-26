@@ -39,11 +39,10 @@
 /* AVX, double, 4 lanes: the operations as pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__AVX__)
 #include <immintrin.h>
-#include "pf_fma_x86.h"
 /* Two alignments matter here:
    - The interface asks for buffers aligned to 32 bytes, with every x86 backend
-     for double (pffft_double.h). aligned() checks this, and so do the
-     assertions of a debug build.
+     for double (pffft_double.h). buffer_align says so. The assertions of a
+     debug build check it.
    - The type Vec tells the compiler which addresses the instructions must take.
      The vectors of the SSE2 backend are aligned to 16 bytes, so a release build
      with that backend also runs on buffers aligned to 16 bytes, such as those of
@@ -57,11 +56,10 @@
 namespace {
 struct AvxF64x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = double;
-#if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
+#ifdef PFFFT_AVX_DOUBLE_UNALIGNED
   using Vec __attribute__((aligned(16))) = __m256d;
   static constexpr int stack_align       = 64; /* the type aligns an array less than its registers */
 #else
@@ -69,36 +67,30 @@ struct AvxF64x4
   static constexpr int stack_align = alignof(Vec);
 #endif
   using Reg = Vec;
-  /* with PFFFT_AVX_DOUBLE_UNALIGNED: clang-cl lays records out as Microsoft's
-     ABI does, where the union would keep the 32 bytes of __m256d whatever Vec
-     says; packed and aligned to 16 it has 16 in both layouts */
-#if defined(PFFFT_AVX_DOUBLE_UNALIGNED) && (defined(__GNUC__) || defined(__clang__))
-  union __attribute__((packed, aligned(16))) PF_MAY_ALIAS Union
-#else
-  union PF_MAY_ALIAS Union
-#endif
+  /* The union has the alignment of Vec. The attribute "packed" is there for
+     clang-cl, which follows Microsoft's ABI. Without the attribute, this ABI
+     gives the union the 32 bytes of __m256d. */
+  union __attribute__((packed, aligned(alignof(Vec)))) PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+  static constexpr int buffer_align = 32;
 
   static ALWAYS_INLINE(Vec) zero() { return _mm256_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_pd(s); }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return _mm256_add_pd(a, b); }
   static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return _mm256_sub_pd(a, b); }
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return _mm256_mul_pd(a, b); }
-#ifdef PFFFT_X86_HAVE_FMA /* pf_fma_x86.h */
+#ifdef __FMA__
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm256_fmadd_pd(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_pd(a, b, c); }
 #endif
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm256_load_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_pd(p); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0x1F) == 0; }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
-  /* Two shuffles within the 128-bit lanes and two across them. Spelled with
-     extracts and inserts of the 128-bit halves it took eight, which GCC and
-     MSVC emit as written (Clang merges some of them). */
+  /* two shuffles within the 128-bit lanes and two across them */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const Vec even = _mm256_unpacklo_pd(a, b); /* a0 b0 a2 b2 */
@@ -144,17 +136,16 @@ struct AvxF64x4
   /* The 128-bit halves of a vector as pairs of doubles, for the reorder
      kernels (fft/finalize_reorder.hpp): with them interleave2 into memory and
      uninterleave2 from memory need no shuffle across the halves, the work of
-     port 5 on Intel. The loads always go by pairs. store_by_pairs says whether
-     the stores do too. Clang with AVX-512 stores whole vectors instead:
+     port 5 on Intel. Clang with AVX-512 loads pairs, but stores whole vectors:
      - It keeps the pairs of the stores apart (two 128-bit stores, the upper
        half extracted by a shuffle). With AVX2 it joins them into whole vectors
        again.
      - Its two-source permutes (vpermt2pd) make whole vectors with fewer
        shuffles than the pairs take. */
 #if defined(__clang__) && defined(__AVX512F__)
-  static constexpr bool store_by_pairs = false;
+  static constexpr PairAccess pair_access = PairAccess::loads;
 #else
-  static constexpr bool store_by_pairs = true;
+  static constexpr PairAccess pair_access = PairAccess::loads_and_stores;
 #endif
   /* lo = [a0 b0 a2 b2], hi = [a1 b1 a3 b3] */
   static ALWAYS_INLINE(void) pairs(Vec a, Vec b, Vec& lo, Vec& hi)
@@ -177,7 +168,7 @@ struct AvxF64x4
 };
 } /* namespace */
 #  define PF_OPS AvxF64x4
-#  ifndef PFFFT_X86_HAVE_FMA
+#  ifndef __FMA__
 #    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
 

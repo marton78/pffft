@@ -55,8 +55,7 @@
 namespace {
 struct PF_SCALAR_OPS
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true;
+  static constexpr int lanes = 4;
 
   using Scalar = vsfscalar;
   struct PF_MAY_ALIAS Vec
@@ -69,7 +68,9 @@ struct PF_SCALAR_OPS
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  /* as with SSE and AVX; the loads need only the alignment of one scalar */
+  static constexpr int buffer_align = sizeof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return {0, 0, 0, 0}; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return {s, s, s, s}; }
@@ -103,8 +104,6 @@ struct PF_SCALAR_OPS
             ::PF_SCALAR_SQRT(x.d)};
   }
 
-  /* one value at a time, the scalars as themselves: through the struct it
-     would be correct only with may_alias, which not every compiler has */
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return {p[0], p[1], p[2], p[3]}; }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v)
@@ -113,10 +112,6 @@ struct PF_SCALAR_OPS
     p[1] = v.b;
     p[2] = v.c;
     p[3] = v.d;
-  }
-  static ALWAYS_INLINE(bool) aligned(const void* p)
-  {
-    return ((uintptr_t) p & (sizeof(Vec) - 1)) == 0;
   }
 
   static ALWAYS_INLINE(Vec) swap_hl(Vec x, Vec y) { return {y.a, y.b, x.c, x.d}; }
@@ -173,8 +168,7 @@ struct PF_SCALAR_OPS
 namespace {
 struct PF_SCALAR_OPS_1
 {
-  static constexpr int  lanes          = 1;
-  static constexpr bool requires_align = false;
+  static constexpr int lanes = 1;
 
   using Scalar = vsfscalar;
   using Vec    = Scalar;
@@ -184,7 +178,8 @@ struct PF_SCALAR_OPS_1
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  static constexpr int buffer_align = sizeof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return PF_SCALAR_ZERO; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return s; }
@@ -192,10 +187,6 @@ struct PF_SCALAR_OPS_1
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *p; }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *p; }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *p = v; }
-  static ALWAYS_INLINE(bool) aligned(const void* p)
-  {
-    return ((uintptr_t) p & (sizeof(Vec) - 1)) == 0;
-  }
 };
 } /* namespace */
 #  define PF_OPS PF_SCALAR_OPS_1

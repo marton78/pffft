@@ -133,7 +133,7 @@ template <class Ops> int errors(const char* name)
   printf("%s, %s\n", name, ONE_ROUNDING ? "one rounding is required" : "one rounding or two");
   const typename Ops::Reg a = load<Ops>(in.a), b = load<Ops>(in.b);
   return check<Ops>("VMADD", VMADD(a, b, load<Ops>(in.minus_one)), in, -1) +
-         check<Ops>("VMSUB", VMSUB(a, b, load<Ops>(in.one)), in, 1) + WideTest<Ops>::errors(in);
+         check<Ops>("VNMADD", VNMADD(a, b, load<Ops>(in.one)), in, 1) + WideTest<Ops>::errors(in);
 }
 
 } /* namespace */

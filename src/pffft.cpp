@@ -49,13 +49,8 @@
 
    PFFFT : a Pretty Fast FFT.
 
-   This file is largerly based on the original FFTPACK implementation, modified in
+   This file is largely based on the original FFTPACK implementation, modified in
    order to take advantage of SIMD instructions of modern CPUs.
-*/
-
-/*
-  ChangeLog: 
-  - 2011/10/02, version 1: This is the very first release of this file.
 */
 
 /* the copy f32 of pffft (pffft_precision_impl.h) */

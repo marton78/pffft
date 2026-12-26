@@ -41,8 +41,7 @@
 namespace {
 struct AltivecF32x4
 {
-  static constexpr int  lanes          = 4;
-  static constexpr bool requires_align = true; /* not sure, if really required */
+  static constexpr int lanes = 4;
 
   using Scalar = float;
   using Vec    = __vector float;
@@ -53,7 +52,9 @@ struct AltivecF32x4
     Vec    v;
     Scalar f[lanes];
   };
-  static constexpr int stack_align = alignof(Vec);
+  /* vec_ld and vec_st ignore the low four bits of an address */
+  static constexpr int buffer_align = alignof(Vec);
+  static constexpr int stack_align  = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return (Vec) vec_splat_u8(0); }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return vec_add(a, b); }
@@ -63,7 +64,6 @@ struct AltivecF32x4
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vec_nmsub(a, b, c); }
 
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return vec_ld(0, p); }
-  static ALWAYS_INLINE(bool) aligned(const void* p) { return ((uintptr_t) p & 0xF) == 0; }
 /* VSX (POWER7 and later, so every ppc64le) loads from any address; there,
    vec_lvsl is deprecated for little endian. AltiVec alone (G4, G5) loads
    aligned vectors only, so an unaligned load is two aligned ones and a
