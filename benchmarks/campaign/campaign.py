@@ -147,6 +147,7 @@ MACHINES = {  # name: rounds, compiler, options of compare_many.py, whether B-no
     "phone32-a78": (["short", "medium", "functions"], "", False),
     "phone32-a55": (["short", "medium", "functions"], "", False),
 }
+RATE = {"phone-a78": 2e9, "phone-a55": 0.6e9, "phone32-a78": 1.5e9, "phone32-a55": 0.4e9}  # guesses, on the low side
 PHONE_LONG = [n for n in LONG if n <= 1 << 20]
 
 
@@ -211,10 +212,9 @@ def write_table(name, entries):
         print(f"  {key:10} {sum(s for _, s in t) / 60:4.0f} min measuring: " + ", ".join(f"{n} {s / 60:.0f}" for n, s in t))
 
 
-def seconds(revs, args):
-    """The time that a run of compare_many.py measures, for a machine of about 3 GFLOPS outside the caches."""
+def seconds(revs, args, rate=3e9):
+    """The time that a run of compare_many.py measures. rate: flops per second outside the caches, in double precision."""
     get = lambda o: args[args.index("--" + o) + 1]
-    rate = 3e9
     libs = len(revs) * len((get("orders") if "--orders" in args else get("pads")).split(","))
     directed = {"ordered", "unordered", "in-place", "no-work", "unordered-in-place", "zreorder"}
     parts = sum(2 if k in directed else 1 for k in get("kinds").split(","))
@@ -246,8 +246,9 @@ def main():
     elif what in ("show", "estimate") and len(sys.argv) > 2:
         total = 0.0
         for name, revs, args in chunks(sys.argv[2]):
-            total += seconds(revs, args)
-            print(f"{seconds(revs, args) / 60:5.1f} min  {name}" if what == "estimate" else shlex.join([name, *revs, *args]))
+            took = seconds(revs, args, RATE.get(sys.argv[2], 3e9))
+            total += took
+            print(f"{took / 60:5.1f} min  {name}" if what == "estimate" else shlex.join([name, *revs, *args]))
         print(f"{total / 60:5.0f} min in all, without the builds")
     else:
         sys.exit(__doc__)
