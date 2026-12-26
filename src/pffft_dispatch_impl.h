@@ -42,20 +42,27 @@ static const PD_T *const PD(dispatch_tables)[] = {
 };
 #define PD_N_TABLES ((int)(sizeof PD(dispatch_tables) / sizeof PD(dispatch_tables)[0]))
 #define PD_BASELINE (PD(dispatch_tables)[0])
-#define PD_VARIANT_OF(s) ((const PD_T *)PFFFT_SETUP_VARIANT(s))
 
-/* variant k (1, 2, ...; pffft_tuning_t.variant) of those the build has: NULL
-   if it has fewer. A variant whose features the baseline's flags enable
-   already (but those of PF_CPU_RUNTIME_ONLY, which no flags need to)
-   counts as left out, as cmake/simd_dispatch.cmake leaves it out:
+/* the variant that made a setup */
+static const PD_T *PD(variant_of)(const PD_SETUP *setup) {
+  return (const PD_T *)((const pffft_setup_head *)setup)->variant;
+}
+
+/* Whether the build has variant v. A variant whose features the baseline's
+   flags enable already (but those of PF_CPU_RUNTIME_ONLY, which no flags
+   need to) counts as left out, as cmake/simd_dispatch.cmake leaves it out:
    it would be no better, and worse where the baseline's flags give more
    (-march=native followed by the variant's -march=x86-64-v3). */
+static int PD(dispatch_has)(const PD_T *v) {
+  return v == PD_BASELINE || (v->required & ~(PD_BASELINE->compiled | PF_CPU_RUNTIME_ONLY));
+}
+
+/* variant k (1, 2, ...; pffft_tuning_t.variant) of those the build has: NULL
+   if it has fewer */
 static const PD_T *PD(dispatch_variant)(int k) {
-  int i;
-  for (i = 0; i < PD_N_TABLES && k >= 1; i++) {
+  for (int i = 0; i < PD_N_TABLES && k >= 1; i++) {
     const PD_T *v = PD(dispatch_tables)[i];
-    if (i > 0 && !(v->required & ~(PD_BASELINE->compiled | PF_CPU_RUNTIME_ONLY))) continue;
-    if (--k == 0) return v;
+    if (PD(dispatch_has)(v) && --k == 0) return v;
   }
   return NULL;
 }
@@ -71,31 +78,30 @@ static int PD(dispatch_runs)(const PD_T *v) {
 }
 
 /* the best variant this CPU runs: the last */
-static int PD(dispatch_best)(void) {
-  const PD_T *v;
-  int k, best = 1;
-  for (k = 2; (v = PD(dispatch_variant)(k)) != NULL; k++)
-    if (PD(dispatch_runs)(v)) best = k;
-  return best;
+static const PD_T *PD(dispatch_best)(void) {
+  for (int i = PD_N_TABLES - 1; i > 0; i--) {
+    const PD_T *v = PD(dispatch_tables)[i];
+    if (PD(dispatch_has)(v) && PD(dispatch_runs)(v)) return v;
+  }
+  return PD_BASELINE;
 }
-#define PD_BEST PD(dispatch_variant)(PD(dispatch_best)())
 
 PD_SETUP *PD(new_setup)(int N, pffft_transform_t transform) {
-  return PD_BEST->new_setup_tuned(N, transform, NULL);
+  return PD(dispatch_best)()->new_setup_tuned(N, transform, NULL);
 }
 
 PD_SETUP *PD(new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
   const PD_T *v;
   int k = 0;
   if (tuning && tuning->size >= offsetof(pffft_tuning_t, variant) + sizeof tuning->variant) k = tuning->variant;
-  if (k == 0) return PD_BEST->new_setup_tuned(N, transform, tuning);
+  if (k == 0) return PD(dispatch_best)()->new_setup_tuned(N, transform, tuning);
   v = PD(dispatch_variant)(k);
   if (!PD(dispatch_runs)(v)) return NULL; /* not built, or not for this CPU */
   return v->new_setup_tuned(N, transform, tuning);
 }
 
 void PD(destroy_setup)(PD_SETUP *setup) {
-  if (setup) PD_VARIANT_OF(setup)->destroy_setup(setup);
+  if (setup) PD(variant_of)(setup)->destroy_setup(setup);
 }
 
 /* variant 0, the best variant this CPU runs, as in every build */
@@ -103,44 +109,44 @@ void PD(default_tuning)(pffft_tuning_t *tuning, size_t size) { PD_BASELINE->defa
 
 void PD(transform)(const PD_SETUP *setup, const PD_SCALAR *input, PD_SCALAR *output, PD_SCALAR *work,
                    pffft_direction_t direction) {
-  PD_VARIANT_OF(setup)->transform(setup, input, output, work, direction);
+  PD(variant_of)(setup)->transform(setup, input, output, work, direction);
 }
 
 void PD(transform_ordered)(const PD_SETUP *setup, const PD_SCALAR *input, PD_SCALAR *output, PD_SCALAR *work,
                            pffft_direction_t direction) {
-  PD_VARIANT_OF(setup)->transform_ordered(setup, input, output, work, direction);
+  PD(variant_of)(setup)->transform_ordered(setup, input, output, work, direction);
 }
 
 void PD(zreorder)(const PD_SETUP *setup, const PD_SCALAR *input, PD_SCALAR *output, pffft_direction_t direction) {
-  PD_VARIANT_OF(setup)->zreorder(setup, input, output, direction);
+  PD(variant_of)(setup)->zreorder(setup, input, output, direction);
 }
 
 void PD(zconvolve_accumulate)(const PD_SETUP *setup, const PD_SCALAR *dft_a, const PD_SCALAR *dft_b,
                               PD_SCALAR *dft_ab, PD_SCALAR scaling) {
-  PD_VARIANT_OF(setup)->zconvolve_accumulate(setup, dft_a, dft_b, dft_ab, scaling);
+  PD(variant_of)(setup)->zconvolve_accumulate(setup, dft_a, dft_b, dft_ab, scaling);
 }
 
 void PD(zconvolve_scale)(const PD_SETUP *setup, const PD_SCALAR *dft_a, const PD_SCALAR *dft_b,
                          PD_SCALAR *dft_ab, PD_SCALAR scaling) {
-  PD_VARIANT_OF(setup)->zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
+  PD(variant_of)(setup)->zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
 }
 
 void PD(zconvolve)(const PD_SETUP *setup, const PD_SCALAR *dft_a, const PD_SCALAR *dft_b, PD_SCALAR *dft_ab) {
-  PD_VARIANT_OF(setup)->zconvolve(setup, dft_a, dft_b, dft_ab);
+  PD(variant_of)(setup)->zconvolve(setup, dft_a, dft_b, dft_ab);
 }
 
 int PD(zconvert_zp)(const PD_SETUP *setup, const PD_SCALAR *in, PD_SCALAR *out, PD_SCALAR scaling) {
-  return PD_VARIANT_OF(setup)->zconvert_zp(setup, in, out, scaling);
+  return PD(variant_of)(setup)->zconvert_zp(setup, in, out, scaling);
 }
 
 int PD(zconvolve_zp)(const PD_SETUP *setup, const PD_SCALAR *dft_x, const PD_SCALAR *dft_hzp, PD_SCALAR *dft_ab) {
-  return PD_VARIANT_OF(setup)->zconvolve_zp(setup, dft_x, dft_hzp, dft_ab);
+  return PD(variant_of)(setup)->zconvolve_zp(setup, dft_x, dft_hzp, dft_ab);
 }
 
 /* deprecated synonym for zconvolve_scale() -- kept for ABI compatibility */
 void PD(zconvolve_no_accu)(const PD_SETUP *setup, const PD_SCALAR *dft_a, const PD_SCALAR *dft_b,
                            PD_SCALAR *dft_ab, PD_SCALAR scaling) {
-  PD_VARIANT_OF(setup)->zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
+  PD(variant_of)(setup)->zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
 }
 
 /* the same in every variant (SIMD_SZ 4): the baseline's */
@@ -153,9 +159,9 @@ int PD(nearest_transform_size)(int N, pffft_transform_t transform, int higher) {
   return PD_BASELINE->nearest_transform_size(N, transform, higher);
 }
 
-const char *PD(simd_arch)(void) { return PD_BEST->simd_arch(); }
-const char *PD(default_variant)(void) { return PD_BEST->name; }
-const char *PD(variant_in_use)(const PD_SETUP *setup) { return setup ? PD_VARIANT_OF(setup)->name : NULL; }
+const char *PD(simd_arch)(void) { return PD(dispatch_best)()->simd_arch(); }
+const char *PD(default_variant)(void) { return PD(dispatch_best)()->name; }
+const char *PD(variant_in_use)(const PD_SETUP *setup) { return setup ? PD(variant_of)(setup)->name : NULL; }
 const char *PD(variant_name)(int k) {
   const PD_T *v = PD(dispatch_variant)(k);
   return v ? v->name : NULL;
@@ -163,9 +169,9 @@ const char *PD(variant_name)(int k) {
 
 /* the tests of the SIMD macros: of the variant new_setup() takes, or of variant k
    (-1 if the build lacks it, -2 if this CPU cannot run it) */
-PFFFT_EXPORT void PD_VALIDATE(simd)(void) { PD_BEST->validate_simd(); }
+PFFFT_EXPORT void PD_VALIDATE(simd)(void) { PD(dispatch_best)()->validate_simd(); }
 PFFFT_EXPORT int PD_VALIDATE(simd_ex)(FILE *DbgOut) {
-  return PD_BEST->validate_simd_ex(DbgOut);
+  return PD(dispatch_best)()->validate_simd_ex(DbgOut);
 }
 PFFFT_EXPORT int PD_VALIDATE(simd_variant_ex)(int k, FILE *DbgOut) {
   const PD_T *v = PD(dispatch_variant)(k);
@@ -175,8 +181,6 @@ PFFFT_EXPORT int PD_VALIDATE(simd_variant_ex)(int k, FILE *DbgOut) {
 
 #undef PD_N_TABLES
 #undef PD_BASELINE
-#undef PD_BEST
-#undef PD_VARIANT_OF
 #undef PD
 #undef PD_VALIDATE
 #undef PD_TABLE

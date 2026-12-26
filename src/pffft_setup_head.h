@@ -5,8 +5,7 @@
    member of every setup, and has the same definition in every source of a
    build, so that pffft_dispatch.c finds the variant in the setups of every copy:
      - variant exists only in a build that dispatches at run time
-       (PFFFT_DISPATCH). It is the first member, and pffft_dispatch.c reads it
-       (PFFFT_SETUP_VARIANT).
+       (PFFFT_DISPATCH), and pffft_dispatch.c reads it.
      - lanes tells the setups with four lanes from those with eight in a copy
        that has both (PF_OPS_EIGHT). The functions of the API read it before
        anything else of the setup. */

@@ -16,7 +16,7 @@
    with the id baseline. Every function of a copy takes the prefix
    pffft_<id>_ or pffftd_<id>_ (pffft_names.h) and is hidden. Each copy
    defines a table of its functions, <prefix>table, and stores a pointer to
-   it in every setup it makes, as the setup's first field.
+   it in the head of every setup it makes (pffft_setup_head.h).
 
    pffft_dispatch.c holds the public functions: pffft_new_setup() makes the
    setup with the best variant this CPU runs, the others call the setup's
@@ -68,8 +68,5 @@
     unsigned compiled_other;                                                                     \
     const char *name;                                                                            \
   } T;
-
-/* the table of the variant that made a setup: its first field */
-#define PFFFT_SETUP_VARIANT(setup) (*(const void *const *)(setup))
 
 #endif /* PFFFT_DISPATCH_H */
