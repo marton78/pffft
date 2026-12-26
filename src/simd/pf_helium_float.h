@@ -105,7 +105,7 @@ struct HeliumF32x4
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vst1q_f32(p, v); }
 
   /* The inputs by reference: by value, GCC's loops with an uninterleave2 of two
-     loads are up to 13 instructions longer. */
+     loads are longer. */
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
   {
     alignas(16) Scalar  t[8];

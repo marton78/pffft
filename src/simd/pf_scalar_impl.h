@@ -32,7 +32,8 @@
 */
 
 /*
-  fallback mode(s) for situations where SSE/AVX/NEON/Altivec are not available, use scalar mode instead
+  Scalar code, for targets without a SIMD backend and builds with
+  PFFFT_USE_SIMD=OFF.
 
   The body of pf_scalar_float.h and pf_scalar_double.h, which include it
   once. They define PF_SCALAR_ZERO, the zero literal of their precision,
@@ -125,8 +126,8 @@ struct PF_SCALAR_OPS
 /* The operations with several outputs are macros here, not functions of the
    struct: the lanes are read where the arguments are, often in memory, one by
    one in the order below. With uninterleave2 as a function, in any form, Clang
-   keeps other lanes in registers: on arm64 macOS a loop of split_top<3, 2>
-   with doubles grows from 150 to 182 instructions. */
+   keeps other lanes in registers, which makes a loop of split_top<3, 2> for
+   double longer (arm64 macOS). */
 #  define INTERLEAVE2(x, y, lo, hi)                         \
     do {                                                    \
       typename Ops::Vec lo_ = {(x).a, (y).a, (x).b, (y).b}; \

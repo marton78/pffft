@@ -85,8 +85,8 @@ struct SseF32x4
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   /* The upper half is computed and written first, and uninterleave2 writes the
-     odd lanes first. In the other order Clang's loops get longer, with FMA that of
-     cplx_finalize_reorder by 6%. */
+     odd lanes first. In the other order Clang's loops get longer, with FMA
+     that of cplx_finalize_reorder. */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const Vec h = _mm_unpackhi_ps(a, b), l = _mm_unpacklo_ps(a, b);
