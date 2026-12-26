@@ -428,7 +428,10 @@ template <class L> struct Split
                                                  Vec* y, const Vec* e)
   {
     alignas(Ops::stack_align) Vec stk[SplitTop<L>::stack_bytes / sizeof(Vec)];
-    for (size_t k = 0; k < 2 * (size_t) pass.ip * pass.ido; ++k) y[k] = x[k];
+    /* The number is a constant. In the condition of the loop, the compiler would read ip and ido
+       again for each vector, because the vectors may alias them. */
+    const size_t vectors = 2 * (size_t) pass.ip * pass.ido;
+    for (size_t k = 0; k < vectors; ++k) y[k] = x[k];
     split_top_ps(pass, mode, y, x, e, stk, SplitTop<L>::stack_bytes / SplitTop<L>::max_radix);
   }
 };
