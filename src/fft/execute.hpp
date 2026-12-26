@@ -106,13 +106,13 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
   /* In place, a direction whose composed transform would need a copy at the end sweeps per level
      (find_route). */
   const bool forward = direction == PFFFT_FORWARD;
-  const bool composes =
-      vinput != buff0 || (forward ? route.compose_fwd_in_place : route.compose_bwd_in_place);
-  const Thresholds& thr     = composes ? setup->thr : setup->thr_lv;
-  int               ib      = composes ? route.nf_odd : route.nf_odd_lv;
-  Vec*              buff[2] = {buff0, buff1};
+  const bool composed =
+      route.composed &&
+      (vinput != buff0 || (forward ? route.compose_fwd_in_place : route.compose_bwd_in_place));
+  int  ib      = composed ? route.nf_odd : route.nf_odd_lv;
+  Vec* buff[2] = {buff0, buff1};
   if (setup->transform == PFFFT_COMPLEX)
-    return split_cplx(setup, vinput, buff[ib], buff[!ib], forward, ordered, thr) != buff[0];
+    return split_cplx(setup, vinput, buff[ib], buff[!ib], forward, ordered, composed) != buff[0];
 
   const int     n    = 2 * setup->Ncvec;
   const Scalar* wa   = setup->twiddle;
@@ -120,15 +120,17 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
   if (forward) {
     /* Per level, the first sweep writes buff[ib], which must not be the input. Composed,
        rfftf_split_ps chooses the array itself. */
-    if (!thr.compose && vinput == buff[ib]) ib = !ib;
-    ib = rfftf_split_ps(n, vinput, buff[ib], buff[!ib], wa, ifac, route.split, thr) != buff[0];
+    if (!composed && vinput == buff[ib]) ib = !ib;
+    ib = rfftf_split_ps(n, vinput, buff[ib], buff[!ib], wa, ifac, route.split, setup->thr,
+                        composed) != buff[0];
     real_finish(setup, buff[ib], buff[!ib], ordered);
     return !ib;
   }
-  if (thr.compose && route.bwd_flip) ib = !ib;
+  if (composed && route.bwd_flip) ib = !ib;
   if (vinput == buff[ib]) ib = !ib; /* in place */
   real_prepare(setup, vinput, buff[ib], ordered);
-  return rfftb_split_ps(n, buff[ib], buff[!ib], wa, ifac, route.split, thr) != buff[0];
+  return rfftb_split_ps(n, buff[ib], buff[!ib], wa, ifac, route.split, setup->thr, composed) !=
+         buff[0];
 }
 
 /* The split complex transforms of transform_long. a and b are the output and the work array, in the
@@ -141,7 +143,7 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
       passes. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec* a, Vec* b,
-                                         bool forward, bool ordered, Thresholds thr)
+                                         bool forward, bool ordered, bool composed)
 {
   const int     Ncvec = setup->Ncvec, levels = setup->route.split;
   const int     p = setup->factors.radix(0), M = Ncvec / p;
@@ -171,12 +173,13 @@ typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec*
     cplx_prepare(setup, in, a, ordered);
   }
 
-  const int  isign   = forward ? -1 : +1;
-  const Vec* blocks  = fused ? cfft_split_sub_ps(Ncvec, a, b, wa, ifac, isign, levels, thr)
-                             : cfft_split_blocks_ps(Ncvec, a, b, wa, ifac, isign, levels, thr);
+  const int  isign = forward ? -1 : +1;
+  const Vec* blocks =
+      fused ? cfft_split_sub_ps(Ncvec, a, b, wa, ifac, isign, levels, setup->thr, composed)
+            : cfft_split_blocks_ps(Ncvec, a, b, wa, ifac, isign, levels, setup->thr, composed);
   Vec*       out     = blocks == a ? b : a;
   const bool reorder = forward && ordered, lines = forward && (setup->pf & PF_LINES);
-  if (thr.compose)
+  if (composed)
     split_cplx_last_composed(Ncvec, ifac, levels, blocks, out, setup->e, !forward, reorder, lines);
   else split_cplx_last(p, M, blocks, out, setup->e, !forward, reorder, lines);
   return out;

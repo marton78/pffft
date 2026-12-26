@@ -19,7 +19,6 @@ typename Fft<L>::Kind Fft<L>::kind_of(pffft_transform_t transform, const pffft_t
   kind.radix6_max   = tuning.radix6_max;
 
   Thresholds& thr = kind.thresholds;
-  thr.compose     = false;
   if (kind.real) {
     kind.split_max        = tuning.split_max_real;
     kind.level_sweeps_min = tuning.split_level_sweeps_min_real;
@@ -105,12 +104,10 @@ Fft<L>::Setup::Setup(int N, const Kind& kind, TwiddleMemory&& twiddle_memory)
 , route(find_route(factors, kind))
 , pf(pf_flags(2 * (size_t) Ncvec * sizeof(Vec), kind.thresholds))
 , thr(kind.thresholds)
-, thr_lv(kind.thresholds)
 , plan(pass_plan(factors, twiddle, kind.vec_per_elem))
 {
-  head.lanes  = lanes;
-  head.N      = N;
-  thr.compose = route.composed;
+  head.lanes = lanes;
+  head.N     = N;
 
   Scalar* lanes_part  = (Scalar*) memory.get();
   Scalar* passes_part = lanes_part + lane_scalars(Ncvec);

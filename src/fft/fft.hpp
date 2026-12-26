@@ -186,7 +186,7 @@ struct Fft
     size_t            radix6_max;   /* real only */
     size_t            split_max;
     size_t            level_sweeps_min; /* a number of leaf blocks. The others are bytes. */
-    Thresholds        thresholds;       /* those of the passes, with compose false */
+    Thresholds        thresholds;       /* those of the passes */
   };
 
   /* The memory of the twiddles. One object owns it, and its destructor frees it. It is moved with a
@@ -218,8 +218,7 @@ struct Fft
     /* transform_top_il: the first pass of the forward transform can read the interleaved input
        (cfftf_il_ps) */
     bool top_il_fwd;
-    /* A split transform moves its data in one sweep over all levels, not in one per level. The
-       drivers read this from Setup::thr.compose. */
+    /* A split transform moves its data in one sweep over all levels, not in one per level. */
     bool composed;
     /* Composed transforms: the directions that compose in place too. The other direction would need
        a copy at the end. In place, it sweeps per level, as that ends in the output. */
@@ -298,10 +297,9 @@ struct Fft
     const Vec*    e;       /* in memory: the twiddles between the lanes */
     const Scalar* twiddle; /* in memory: the twiddles of the passes */
     Route         route;
-    int           pf;     /* pf_flags() of the arrays of the transform */
-    Thresholds    thr;    /* the thresholds of pf_flags(), for the blocks of split transforms */
-    Thresholds    thr_lv; /* thr for a sweep per level (compose false) */
-    Plan          plan;   /* for the transform if it is not split */
+    int           pf;   /* pf_flags() of the arrays of the transform */
+    Thresholds    thr;  /* the thresholds of pf_flags(), for the blocks of split transforms */
+    Plan          plan; /* for the transform if it is not split */
 
     /* N must be a valid length (is_valid_size). The setup takes over the memory, which has room for
        all twiddles. */
@@ -371,11 +369,11 @@ struct Fft
   static NEVER_INLINE(void) split_deinterleave(int p, int M, const Vec* src, Vec* dst);
   static Vec*               split_array_of(const Vec* res, size_t last, Vec* x, Vec* y);
   static Vec* cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,
-                            int levels, Thresholds thr);
+                            int levels, Thresholds thr, bool composed);
   static Vec* cfft_split_sub_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,
-                                int levels, Thresholds thr);
+                                int levels, Thresholds thr, bool composed);
   static Vec* cfft_split_blocks_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac,
-                                   int isign, int levels, Thresholds thr);
+                                   int isign, int levels, Thresholds thr, bool composed);
   template <int r>
   static NEVER_INLINE(void) split_real_dein_composed(int n, const int* ifac, int levels,
                                                      const Vec* RESTRICT in, Vec* RESTRICT dst);
@@ -387,9 +385,9 @@ struct Fft
   static Vec* rfftb_split_down_ps(int n, Vec* x, Vec* y, const Scalar* wa, const int* ifac,
                                   int levels, Thresholds thr);
   static Vec* rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* b, const Scalar* wa,
-                             const int* ifac, int levels, Thresholds thr);
+                             const int* ifac, int levels, Thresholds thr, bool composed);
   static Vec* rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int levels,
-                             Thresholds thr);
+                             Thresholds thr, bool composed);
 
   /* the first pass of a split complex transform, fused with the sweep before it */
   static bool split_top_fused(int p, int M);
@@ -543,7 +541,7 @@ struct Fft
   static NEVER_INLINE(int) transform_long(const Setup* setup, const Vec* vinput, Vec* buff0,
                                           Vec* buff1, pffft_direction_t direction, bool ordered);
   static Vec* split_cplx(const Setup* setup, const Vec* in, Vec* a, Vec* b, bool forward,
-                         bool ordered, Thresholds thr);
+                         bool ordered, bool composed);
 
   /* what a convolution writes */
   enum class Product {

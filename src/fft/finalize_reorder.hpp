@@ -384,7 +384,7 @@ void Fft<L>::split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* 
   split_cplx_last_sweep(cursor, p * M, out, e, backward, reorder, lines);
 }
 
-/* The same for a transform of levels >= 2 split levels composed (thr.compose): Ncvec elements, ifac
+/* The same for a transform of levels >= 2 split levels composed: Ncvec elements, ifac
    as in the setup */
 template <class L>
 void Fft<L>::split_cplx_last_composed(int Ncvec, const int* ifac, int levels, const Vec* src,

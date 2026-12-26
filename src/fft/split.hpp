@@ -125,24 +125,26 @@ typename Fft<L>::Vec* Fft<L>::split_array_of(const Vec* res, size_t last, Vec* x
      wa, ifac  the twiddles and the factors for this length, as for cfftf1_ps
      levels    the number of split levels that are left, 0 if this block is not split
      thr       the thresholds of the setup, which give the flags of the passes (pf_flags())
+     composed  the transform moves its data in one sweep over all levels, not in one per level
    A leaf block is a block that is not split further.
 
-   In a composed complex transform (thr.compose), which has two split levels or more, no level
-   interleaves its blocks. This saves a sweep over the array for each level below the top one. The
-   last step of the transform, split_cplx_last_composed, reads every element from its leaf block. */
+   In a composed complex transform, which has two split levels or more, no level interleaves its
+   blocks. This saves a sweep over the array for each level below the top one. The last step of the
+   transform, split_cplx_last_composed, reads every element from its leaf block. */
 
 /* The complex DFT of a. Returns the array with the result: a if the DFTs of the leaf blocks have an
    even number of passes, else b. If it is composed and split, it returns what cfft_split_blocks_ps
    returns, the blocks that are not interleaved. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
-                                            const int* ifac, int isign, int levels, Thresholds thr)
+                                            const int* ifac, int isign, int levels, Thresholds thr,
+                                            bool composed)
 {
   if (!levels)
     return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2 * (size_t) n * sizeof(Vec), thr));
   const int p = ifac[2], M = n / p;
-  Vec*      res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr);
-  if (thr.compose) return res;
+  Vec*      res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr, composed);
+  if (composed) return res;
   Vec* out = res == a ? b : a;
   split_interleave<2>(p, M, res, out);
   return out;
@@ -153,7 +155,7 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar*
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                                 const int* ifac, int isign, int levels,
-                                                Thresholds thr)
+                                                Thresholds thr, bool composed)
 {
   int  p = ifac[2], M = n / p;
   int  sub[IFAC_MAX_SIZE];
@@ -161,7 +163,7 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(int n, Vec* a, Vec* b, const Sca
   split_sub_ifac(ifac, sub);
   for (int j = 0; j < p; ++j) {
     res = cfft_split_ps(M, b + 2 * (size_t) j * M, a + 2 * (size_t) j * M, wa + (p - 1) * 2 * M,
-                        sub, isign, levels - 1, thr);
+                        sub, isign, levels - 1, thr, composed);
   }
   return split_array_of(res, 2 * (size_t) (p - 1) * M, a, b);
 }
@@ -172,17 +174,17 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(int n, Vec* a, Vec* b, const Sca
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                                    const int* ifac, int isign, int levels,
-                                                   Thresholds thr)
+                                                   Thresholds thr, bool composed)
 {
   cfft_pass_ps({wa, ifac[2], 1, n / ifac[2]}, a, b, isign,
                pf_flags(2 * (size_t) n * sizeof(Vec), thr));
-  return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr);
+  return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr, composed);
 }
 
 /*
-  The composed real transforms (thr.compose). The forward transform has one
-  sweep that deinterleaves, straight into the leaf blocks, and the backward one
-  has one sweep that interleaves them.
+  The composed real transforms. The forward transform has one sweep that
+  deinterleaves, straight into the leaf blocks, and the backward one has one
+  sweep that interleaves them.
 
   With L split levels there are P = p_1*...*p_L leaf blocks. Leaf block
   J = j_1 + p_1*(j_2 + p_2*(...)) is in block j_l at level l. It gets the
@@ -361,11 +363,12 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const S
    the result can be in the other array. If it is not composed, in must not be a. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* b, const Scalar* wa,
-                                             const int* ifac, int levels, Thresholds thr)
+                                             const int* ifac, int levels, Thresholds thr,
+                                             bool composed)
 {
   const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftf1_ps(n, ifac[1], in, a, b, wa, ifac, pf);
-  if (thr.compose) {
+  if (composed) {
     /* The transform that is not composed writes a first. It writes the data once more per level
        than this one. So this one starts with b if the number of levels is odd. Then both end in the
        same array. But the sweep must not write over its input. If it would, it writes the other
@@ -384,7 +387,7 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
   const Vec* res = nullptr;
   for (int j = 0; j < p; ++j) {
     res = rfftf_split_ps(M, a + (size_t) j * M, b + (size_t) j * M, a + (size_t) j * M,
-                         wa + (p - 1) * M, sub, levels - 1, thr);
+                         wa + (p - 1) * M, sub, levels - 1, thr, composed);
   }
   const Vec* blocks = split_array_of(res, (size_t) (p - 1) * M, a, b);
   Vec*       out    = blocks == a ? b : a;
@@ -396,11 +399,12 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
    have an even number of passes, else b. If split_real_bwd_flip is true, it is the other one. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
-                                             const int* ifac, int levels, Thresholds thr)
+                                             const int* ifac, int levels, Thresholds thr,
+                                             bool composed)
 {
   const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftb1_ps(n, ifac[1], a, a, b, wa, ifac, pf);
-  if (thr.compose) {
+  if (composed) {
     Vec* leaves = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
     Vec* out    = leaves == a ? b : a;
     if (split_real_fused(ifac, levels) == 8)
@@ -415,7 +419,7 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
   Vec* res = nullptr;
   for (int j = 0; j < p; ++j) {
     res = rfftb_split_ps(M, b + (size_t) j * M, a + (size_t) j * M, wa + (p - 1) * M, sub,
-                         levels - 1, thr);
+                         levels - 1, thr, composed);
   }
   const Vec* blocks = split_array_of(res, (size_t) (p - 1) * M, a, b);
   Vec*       out    = blocks == a ? b : a;
