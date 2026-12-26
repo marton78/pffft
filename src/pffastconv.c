@@ -59,13 +59,21 @@ static int floats_per_step( int flags )
 }
 
 
+/* the largest length of a transform (pffft.h) */
+#define MAX_FFT_LEN  (1 << 26)
+
 PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterLen, int * blockLen, int flags )
 {
   PFFASTCONV_Setup * s = NULL;
   const int step = floats_per_step( flags );
   const int minFftLen = 2*pffft_simd_size()*pffft_simd_size();
-  int i, Nfft = 2 * pffft_next_power_of_two(filterLen -1);
+  const int maxBlockLen = MAX_FFT_LEN / step;
+  int i, Nfft;
 
+  if ( filterLen > maxBlockLen / 2 + 1 || *blockLen > maxBlockLen )
+    return NULL;
+
+  Nfft = 2 * pffft_next_power_of_two(filterLen -1);
   if ( Nfft < minFftLen )
     Nfft = minFftLen;
 

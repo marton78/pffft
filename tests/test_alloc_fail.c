@@ -3,7 +3,12 @@
    malloc and free replaced, so that any one allocation can be made to fail:
    the C ones here, pffft.cpp, which is C++, in test_alloc_fail_pffft.cpp. */
 
+/* The aligned allocators and pffastconv_new_setup() also return NULL for a size
+   that is too large, without an allocation. */
+
 /* before the #defines below, which must rename only the library's calls */
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "test_alloc_fail.h"
@@ -72,12 +77,41 @@ static void *new_conv(void) {
 }
 static void destroy_conv(void *s) { pffastconv_destroy_setup((PFFASTCONV_Setup *)s); }
 
+/* sizes that the library must reject before it allocates */
+static int test_too_large(void) {
+  static const float h[1] = { 1 };
+  static const int all_flags[3] = { 0, PFFASTCONV_CPLX_INP_OUT, PFFASTCONV_CPLX_INP_OUT | PFFASTCONV_CPLX_SINGLE_FFT };
+  int errors = 0;
+  size_t less;
+  int f;
+  fail_at = 0;
+  calls = 0;
+  for (less = 0; less < EXTRA_BYTES_FOR_ALIGNMENT_AND_A_POINTER; ++less) {
+    void *p = pffft_aligned_malloc(SIZE_MAX - less);
+    if (p) { printf("pffft_aligned_malloc(SIZE_MAX - %d) returned a block\n", (int)less); ++errors; pffft_aligned_free(p); }
+  }
+  for (f = 0; f < 3; ++f) {
+    static const int lengths[3] = { (1 << 26) + 1, 1 << 30, INT_MAX };
+    int k;
+    for (k = 0; k < 3; ++k) {
+      int blockLen = lengths[k];
+      if (pffastconv_new_setup(h, 1, &blockLen, all_flags[f])) { printf("pffastconv_new_setup: block length %d accepted\n", lengths[k]); ++errors; }
+      /* the filter is not read */
+      blockLen = 64;
+      if (pffastconv_new_setup(h, lengths[k], &blockLen, all_flags[f])) { printf("pffastconv_new_setup: filter length %d accepted\n", lengths[k]); ++errors; }
+    }
+  }
+  if (calls) { printf("too large sizes: %d allocations\n", calls); ++errors; }
+  return errors;
+}
+
 int main(void) {
   int errors = 0;
   errors += test("pffft_new_setup real", new_real, destroy_pffft);
   errors += test("pffft_new_setup complex", new_complex, destroy_pffft);
   errors += test("pffft_new_setup_tuned", new_tuned, destroy_pffft);
   errors += test("pffastconv_new_setup", new_conv, destroy_conv);
+  errors += test_too_large();
   printf("%s\n", errors ? "FAILED" : "passed");
   return errors ? 1 : 0;
 }
