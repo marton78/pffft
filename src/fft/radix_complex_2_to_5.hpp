@@ -540,9 +540,8 @@ namespace {
   template of the layout L, as CplxPass<L, 3>: body is its loop, passf5 the
   out-of-line kernel. There is only that one, so call() ignores the flags.
 
-  No prefetches here: with them, single-precision complex lengths with
-  radix-5 passes were up to 2.6% slower on a Xeon 6975P-C, about as much as
-  double precision gained there.
+  No prefetches here: single precision loses with them about as much as
+  double precision gains (docs/tuning.md).
 
   ido == 2 as for radix 3
 */
@@ -556,7 +555,7 @@ template <class L> struct CplxPass<L, 5>
   /* the radix-5 butterfly of body() and SplitTop::bfly5 for one element: its inputs
      c[j*s], c[j*s + 1] (j = 0..4), its twiddles w1..w4 (re, im); output j to d[j*ds],
      d[j*ds + 1]. c and d are not RESTRICT: with it, GCC for arm64 makes the loop of
-     SplitTop::body a sixth longer in double precision. */
+     SplitTop::body longer in double precision. */
   template <int Sign>
   static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2,
                                   const Scalar* w3, const Scalar* w4, Vec* d, int ds)

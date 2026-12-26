@@ -17,20 +17,16 @@
   two or three times: three times at ido = 4, 1.5 times at ido = 16 (f32).
   rowsf and rowsb do the three parts for block k before those for
   block k+1, with the same arithmetic, so the results are the same bits. Where the rows
-  are long, the edge loops touch few lines, so bodyf and bodyb
-  take these loops for rows of up to row_max_bytes: against
-  1 KiB and 512 bytes, 2 KiB was up to 3.4% faster at 8192 and 16384
-  points (EPYC 7763 and 9V45) and never consistently slower.
+  are long, the edge loops touch few lines, so bodyf and bodyb take these loops
+  for rows of up to row_max_bytes.
 
-  On 64-bit Arm they take them only for passes over arrays of at least
-  block_loop_min_bytes, 64 KiB, the L1 data cache of most of its cores:
-  in the L1 they cost f32 real transforms 1 to 3.4% with clang
-  (Neoverse N2 and V3, a MediaTek phone at 256 to 8192 points) and f64
-  ones 1 to 5% on Apple's cores (they gained up to 3.2% there with gcc on
-  f64 on the Neoverses, 1.7% on f32 on an Apple M2, 2.9% on the phone
-  below 256 points), while beyond it they gained 2 to 10% on a Neoverse
-  V3 with gcc and clang alike. On x86 they paid in the cache
-  too (up to 11% with gcc on an EPYC 7763 at 64 to 512 points).
+  On 64-bit Arm, the input of the pass must also have block_loop_min_bytes or
+  more. This is the size of the L1 data cache of most of these cores. Within
+  that cache, these loops make many transforms slower. docs/tuning.md has the
+  measurements of both limits.
+
+  With PF_LINES the limits do not count: the pass takes these loops for every
+  even ido.
 */
 
 namespace {
@@ -51,8 +47,8 @@ namespace {
   In the always-inline functions here, pf and lines are arguments, not template
   parameters as in the other passes. Their callers pass constants. With
   template parameters, Clang changes the whole-line loops of radb4 on x86-64:
-  the loop for ido == 4 gets longer by 4 to 17% and uses the stack more, and
-  the loop for longer rows gets shorter by 11 to 17%.
+  the loop for ido == 4 gets longer and uses the stack more, and the loop for
+  longer rows gets shorter.
 */
 template <class L> struct RealPass<L, 4>
 {

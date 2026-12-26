@@ -18,25 +18,15 @@
   in the ido == 2 branch of radix 4. So this pass takes no twiddles, and the
   strides are constants.
 */
-/* The radix-8 [re | im] loop writes 8 output streams l1ido vectors apart.
-   Where that is a multiple of the size of one way of the L1 data cache
-   (l1_way_bytes), the 8 lines it writes in a step fall into one set, and
-   with the line it reads they are more than the 8 ways of the L1 of AMD
-   Zen 3 and Zen 4 hold. Against the four-lane loop there, the transforms
-   whose last pass this is (N = 8192, 32768, 40960, 131072, 163840, 524288,
-   655360, 2097152, 2621440) were 1.5 to 5% slower on an EPYC 9V74 (Zen 4)
-   with gcc, clang and clang-cl, and an EPYC 7763 (Zen 3) gained
-   nothing, where both gained 4 to 7% at the other lengths (2048, 10240,
-   12800, 16000); CPUs whose L1 has 12 ways (EPYC 9V45, Xeon 6975P-C and
-   8573C) gained 1 to 8% at both. Storing each output as two 128-bit halves
-   won it back on the 9V74, but cost 2 to 3 points at the other lengths and
-   1 to 2 points on the 9V45 at these. So at these strides the loop
-   prefetches each output line for writing one line ahead: against the
-   four-lane loop the 9V74 then -1.5 to +0.4% (gcc, clang, clang-cl),
-   the 7763 +0.5 to +1.6%, the 9V45 and 6975P-C as without, the 8573C up to
-   2 points more. PFFFT_DISABLE_PREFETCH leaves these prefetches out too
-   (prefetch_code). A build that targets Zen keeps them: zen_target is about
-   the output prefetches of the other passes, and Zen 4 is where these pay. */
+/* The radix-8 [re | im] loop writes 8 output streams that are l1ido vectors apart. If this distance
+   is a multiple of the size of one way of the L1 data cache (l1_way_bytes), the 8 lines that a step
+   writes fall into one set. With a line that the step reads, these are more than the 8 ways that
+   the L1 cache of AMD Zen 3 and Zen 4 has. So at these distances the loop prefetches each output
+   line for writing, one line ahead (docs/tuning.md).
+
+   PFFFT_DISABLE_PREFETCH leaves these prefetches out too (prefetch_code). A build that targets Zen
+   keeps them: zen_target is about the output prefetches of the other passes, and Zen 4 is where
+   these ones pay. */
 namespace {
 /*
   The complex radix-8 pass (above), a template of the layout L, as CplxPass<L, 3>:
