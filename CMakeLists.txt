@@ -280,15 +280,14 @@ set(PFFFT_FFT_HEADERS
   src/fft/radix_real_5_8_6.hpp
   src/fft/preprocess_block.hpp
   src/fft/split_top.hpp
-  src/fft/fft.hpp
   src/fft/factors.hpp
   src/fft/passes.hpp
   src/fft/split.hpp
   src/fft/setup.hpp
   src/fft/reorder.hpp
-  src/fft/finalize.hpp
-  src/fft/finalize_reorder.hpp
-  src/fft/execute.hpp
+  src/fft/steps_complex.hpp
+  src/fft/steps_real.hpp
+  src/fft/transform.hpp
   src/fft/convolution.hpp
   src/fft/api.hpp)
 add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.h src/pf_stack_array.h src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} src/pffft_layout.hpp src/pffft_validate_simd_impl.h src/pffft_validate_ops.hpp include/pffft/pffft_types.h include/pffft/pffft.hpp )

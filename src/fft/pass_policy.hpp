@@ -117,7 +117,7 @@ ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int dist
 }
 } /* namespace */
 
-/* The flags of the passes. Fft::pf_flags() computes them when a setup is made, from the size in
+/* The flags of the passes. Setup::pf_flags() computes them when a setup is made, from the size in
    bytes of the array that the pass gets and from the thresholds of the tuning (PassThresholds). It
    sets only flags for which the layout has kernels. All passes of a transform that is not split
    have the same flags, and so have all passes of a leaf block of a split one. Only the first pass

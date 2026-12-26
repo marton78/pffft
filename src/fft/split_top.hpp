@@ -24,7 +24,7 @@
   The p inputs of element m of the pass are elements m + j*M (block j) of
   what the sweep writes. The preprocess makes 4 elements, 4G to 4G+3, from
   the 8 vectors of its group G, so the backward pass needs M % 4 == 0
-  (split_top_fused). It preprocesses chunk_bytes of each block
+  (fused()). It preprocesses chunk_bytes of each block
   into tmp, the scratch array of the blocks' DFTs, then runs the pass over
   them. Read group by group, the 4p streams of the reorder (4 per block)
   made the ordered backward transform up to 12% slower than the two sweeps
@@ -60,6 +60,9 @@ template <class L> struct SplitTop
   /* the largest of them: x in body() and the chunks that
      split_top_inplace_ps() has on the stack are made for it */
   static constexpr int max_radix = 5;
+  /* whether a kernel can do the first pass of a transform of p*M elements, of radix p, together
+     with the step before it */
+  static bool fused(int p, int M) { return has_radix(p) && M % 4 == 0; }
   /* the backward modes preprocess this many bytes of each block at a time */
   static constexpr size_t chunk_bytes = 131072;
   /* in place they have an array of this size on the stack, for the chunks of
@@ -151,7 +154,7 @@ template <class L> struct SplitTop
   {
     const int ido = 2 * M;
     /* elements per step: 2 with PF_LINES (only in radix 4), so that each output stream gets a whole
-       64-byte line at a time (ido = 2M, a multiple of 8: split_top_fused) */
+       64-byte line at a time (ido = 2M, a multiple of 8: fused()) */
     const int ne = pf & PF_LINES ? 2 : 1;
     Reg       x[2 * max_radix * 2];
     if (mode == SPLIT_TOP_IL) {

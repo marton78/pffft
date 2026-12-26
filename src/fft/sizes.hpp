@@ -34,6 +34,9 @@ int min_fft_size(pffft_transform_t transform)
   return 1;
 }
 
+/* The largest length of a transform. new_setup in api.hpp checks it. */
+constexpr int max_fft_size = 1 << 26;
+
 /* Divides n by p as often as this leaves no remainder. Returns how often. */
 int divide_out(int& n, int p)
 {
@@ -43,7 +46,7 @@ int divide_out(int& n, int p)
 }
 
 /* Whether a transform can have the length N: the smallest length times a product of 2, 3 and 5. A
-   setup has an upper limit too (Fft::max_length). */
+   setup has an upper limit too (max_fft_size). */
 bool is_valid_size(int N, pffft_transform_t transform)
 {
   const int N_min = min_fft_size(transform);

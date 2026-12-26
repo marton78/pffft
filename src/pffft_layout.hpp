@@ -1,6 +1,6 @@
 /* The layout of a copy of pffft_priv_impl.hpp as a C++ type, for what is a
-   template of it: the kernels (CplxPass and RealPass in fft/) and the drivers
-   (Fft in fft/fft.hpp).
+   template of it: the kernels (CplxPass and RealPass in fft/) and the structs
+   of the other files in fft/ (Setup, Passes, Transform and more).
 
    A backend is the SIMD of the copy (simd/pf_float.h, simd/pf_double.h:
    the preprocessor picked one) with its physical capabilities; a layout is
@@ -16,7 +16,7 @@
        target a backend with eight lanes: it takes complex transforms.
    Kernels take the layout, and reach the backend through it; the macros of
    the operations (VADD) use the Ops in scope, so each template of the
-   layout has a member Ops; there is no other.
+   layout that uses them has a member Ops; there is no other.
 
    The vector type comes only from the member types (L::Vec), never from
    a deduced template argument: deduction drops attributes of the type,
@@ -96,6 +96,12 @@ struct Layout
   /* the reorder kernels load, and store, pairs of scalars */
   static constexpr bool load_by_pairs  = pair_access_of<Ops> != PairAccess::none;
   static constexpr bool store_by_pairs = pair_access_of<Ops> == PairAccess::loads_and_stores;
+  /* Every layout has the complex transforms that are not split. These two say what else it has.
+     A function with a branch for real transforms tests has_real twice:
+       if (L::has_real && transform == PFFFT_REAL) { if constexpr (L::has_real) ... } else ...
+     Without real transforms, the first has_real removes the test, the second one the code. */
+  static constexpr bool has_real  = Lanes != 8;
+  static constexpr bool has_split = Lanes == 4;
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
   static_assert(Ops::buffer_align % alignof(Vec) == 0 && Ops::buffer_align % alignof(Union) == 0,

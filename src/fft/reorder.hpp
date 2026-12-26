@@ -1,115 +1,179 @@
-/* zreorder: from the internal order of a transform's output to the canonical order, and back.
+/* zreorder: from the internal order of a transform's output to the canonical order, and back. Also
+   the access to the canonical order by pairs, for the files after this one, which fuse zreorder
+   with other steps.
 
-   Contract: The input and the output are different arrays.
+   Contract: The input and the output of zreorder are different arrays. The last file that uses the
+   macros undefines them.
 
-   Needs: Fft.
+   Needs: the layout (pffft_layout.hpp), Setup (setup.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
-/* Eight complex numbers in the order 0 1 2 3 4 5 6 7 become 0 7 6 5 4 3 2 1, any other count n of
-   them 0 n-1 ... 2 1. The input is N groups of four, in_stride vectors apart, each a vector of real
-   parts and one of imaginary parts. The output is pairs [re im], two per vector, and is written
-   from its end out down. */
-template <class L>
-void Fft<L>::reversed_copy(int N, const Vec* in, int in_stride, Vec* out)
-{
-  Reg first, before; /* the pairs 0 1 of the input; the last two pairs of the group before */
-  INTERLEAVE2(in[0], in[1], first, before);
-  *--out = VSWAPHL(first, before); /* VSWAPHL([a b], [c d]) is [c b] */
-  for (int k = 1; k < N; ++k) {
-    Reg lo, hi;
-    in += in_stride;
-    INTERLEAVE2(in[0], in[1], lo, hi);
-    *--out = VSWAPHL(before, lo);
-    *--out = VSWAPHL(lo, hi);
-    before = hi;
-  }
-  *--out = VSWAPHL(before, first);
-}
+namespace {
 
-/* The inverse of reversed_copy: N groups of four complex numbers, read from in up and written
-   out_stride vectors apart. The first group written is the last one in the order of the numbers, so
-   out is its address and out_stride is negative. */
-template <class L>
-void Fft<L>::unreversed_copy(int N, const Vec* in, Vec* out, int out_stride)
+/* zreorder, and the access by pairs */
+template <class L> struct Reorder
 {
-  Reg first = *in++, before = first; /* before: the vector before the two of this group */
-  for (int k = 1; k < N; ++k) {
-    Reg lo = *in++, hi = *in++;
-    before = VSWAPHL(before, lo);
-    lo     = VSWAPHL(lo, hi);
-    UNINTERLEAVE2(lo, before, out[0], out[1]);
-    out    += out_stride;
-    before  = hi;
-  }
-  Reg lo = *in;
-  before = VSWAPHL(before, lo);
-  lo     = VSWAPHL(lo, first);
-  UNINTERLEAVE2(lo, before, out[0], out[1]);
-}
+  using Ops    = typename L::Ops;
+  using Vec    = typename L::Vec;
+  using Reg    = typename L::Reg;
+  using Scalar = typename L::Scalar;
 
-template <class L>
-void Fft<L>::zreorder(const Setup* setup, const Scalar* in, Scalar* out,
-                      pffft_direction_t direction)
-{
-  if constexpr (lanes == 1) {
-    const int N = setup->head.N;
-    if (setup->transform == PFFFT_COMPLEX) {
-      for (int k = 0; k < 2 * N; ++k) out[k] = in[k];
-      return;
-    } else if (direction == PFFFT_FORWARD) {
-      Scalar x_N = in[N - 1];
-      for (int k = N - 1; k > 1; --k) out[k] = in[k - 1];
-      out[0] = in[0];
-      out[1] = x_N;
-    } else {
-      Scalar x_N = in[1];
-      for (int k = 1; k < N - 1; ++k) out[k] = in[k + 1];
-      out[0]     = in[0];
-      out[N - 1] = x_N;
+  static constexpr int lanes = L::lanes;
+
+  /* Eight complex numbers in the order 0 1 2 3 4 5 6 7 become 0 7 6 5 4 3 2 1, any other count n of
+     them 0 n-1 ... 2 1. The input is N groups of four, in_stride vectors apart, each a vector of
+     real parts and one of imaginary parts. The output is pairs [re im], two per vector, and is
+     written from its end out down. */
+  static void reversed_copy(int N, const Vec* in, int in_stride, Vec* out)
+  {
+    Reg first, before; /* the pairs 0 1 of the input; the last two pairs of the group before */
+    INTERLEAVE2(in[0], in[1], first, before);
+    *--out = VSWAPHL(first, before); /* VSWAPHL([a b], [c d]) is [c b] */
+    for (int k = 1; k < N; ++k) {
+      Reg lo, hi;
+      in += in_stride;
+      INTERLEAVE2(in[0], in[1], lo, hi);
+      *--out = VSWAPHL(before, lo);
+      *--out = VSWAPHL(lo, hi);
+      before = hi;
     }
-  } else {
-    const int  Ncvec = setup->Ncvec;
-    const int  dk    = Ncvec / lanes; /* the number of blocks of the internal order */
-    const Vec* vin   = (const Vec*) in;
-    Vec*       vout  = (Vec*) out;
-    assert(in != out && VALIGNED(in) && VALIGNED(out));
-    if (has_real && setup->transform == PFFFT_REAL) {
-      if constexpr (has_real) {
-        /* The canonical order has four streams of a quarter each. Two vectors of every block of
-           eight belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down. */
-        const int quarter = 2 * dk;
-        if (direction == PFFFT_FORWARD) {
-          Vec *stream0 = vout, *stream2 = vout + 2 * quarter;
-          for (int k = 0; k < dk; ++k) {
-            const Vec* block = vin + 8 * k;
-            INTERLEAVE2(block[0], block[1], stream0[2 * k], stream0[2 * k + 1]);
-            INTERLEAVE2(block[4], block[5], stream2[2 * k], stream2[2 * k + 1]);
+    *--out = VSWAPHL(before, first);
+  }
+
+  /* The inverse of reversed_copy: N groups of four complex numbers, read from in up and written
+     out_stride vectors apart. The first group written is the last one in the order of the numbers,
+     so out is its address and out_stride is negative. */
+  static void unreversed_copy(int N, const Vec* in, Vec* out, int out_stride)
+  {
+    Reg first = *in++, before = first; /* before: the vector before the two of this group */
+    for (int k = 1; k < N; ++k) {
+      Reg lo = *in++, hi = *in++;
+      before = VSWAPHL(before, lo);
+      lo     = VSWAPHL(lo, hi);
+      UNINTERLEAVE2(lo, before, out[0], out[1]);
+      out    += out_stride;
+      before  = hi;
+    }
+    Reg lo = *in;
+    before = VSWAPHL(before, lo);
+    lo     = VSWAPHL(lo, first);
+    UNINTERLEAVE2(lo, before, out[0], out[1]);
+  }
+
+  static ALWAYS_INLINE(void) zreorder(const Setup<L>* setup, const Scalar* in, Scalar* out,
+                                      pffft_direction_t direction)
+  {
+    if constexpr (lanes == 1) {
+      const int N = setup->head.N;
+      if (setup->transform == PFFFT_COMPLEX) {
+        for (int k = 0; k < 2 * N; ++k) out[k] = in[k];
+        return;
+      } else if (direction == PFFFT_FORWARD) {
+        Scalar x_N = in[N - 1];
+        for (int k = N - 1; k > 1; --k) out[k] = in[k - 1];
+        out[0] = in[0];
+        out[1] = x_N;
+      } else {
+        Scalar x_N = in[1];
+        for (int k = 1; k < N - 1; ++k) out[k] = in[k + 1];
+        out[0]     = in[0];
+        out[N - 1] = x_N;
+      }
+    } else {
+      const int  Ncvec = setup->Ncvec;
+      const int  dk    = Ncvec / lanes; /* the number of blocks of the internal order */
+      const Vec* vin   = (const Vec*) in;
+      Vec*       vout  = (Vec*) out;
+      assert(in != out && VALIGNED(in) && VALIGNED(out));
+      if (L::has_real && setup->transform == PFFFT_REAL) {
+        if constexpr (L::has_real) {
+          /* The canonical order has four streams of a quarter each. Two vectors of every block of
+             eight belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down. */
+          const int quarter = 2 * dk;
+          if (direction == PFFFT_FORWARD) {
+            Vec *stream0 = vout, *stream2 = vout + 2 * quarter;
+            for (int k = 0; k < dk; ++k) {
+              const Vec* block = vin + 8 * k;
+              INTERLEAVE2(block[0], block[1], stream0[2 * k], stream0[2 * k + 1]);
+              INTERLEAVE2(block[4], block[5], stream2[2 * k], stream2[2 * k + 1]);
+            }
+            Vec *end1 = vout + 2 * quarter, *end3 = vout + 4 * quarter;
+            reversed_copy(dk, vin + 2, 8, end1);
+            reversed_copy(dk, vin + 6, 8, end3);
+          } else {
+            const Vec *stream0 = vin, *stream1 = vin + quarter;
+            const Vec *stream2 = vin + 2 * quarter, *stream3 = vin + 3 * quarter;
+            for (int k = 0; k < dk; ++k) {
+              Vec* block = vout + 8 * k;
+              UNINTERLEAVE2(stream0[2 * k], stream0[2 * k + 1], block[0], block[1]);
+              UNINTERLEAVE2(stream2[2 * k], stream2[2 * k + 1], block[4], block[5]);
+            }
+            Vec* last_block = vout + 8 * (dk - 1);
+            unreversed_copy(dk, stream1, last_block + 2, -8);
+            unreversed_copy(dk, stream3, last_block + 6, -8);
           }
-          Vec *end1 = vout + 2 * quarter, *end3 = vout + 4 * quarter;
-          reversed_copy(dk, vin + 2, 8, end1);
-          reversed_copy(dk, vin + 6, 8, end3);
-        } else {
-          const Vec *stream0 = vin, *stream1 = vin + quarter;
-          const Vec *stream2 = vin + 2 * quarter, *stream3 = vin + 3 * quarter;
-          for (int k = 0; k < dk; ++k) {
-            Vec* block = vout + 8 * k;
-            UNINTERLEAVE2(stream0[2 * k], stream0[2 * k + 1], block[0], block[1]);
-            UNINTERLEAVE2(stream2[2 * k], stream2[2 * k + 1], block[4], block[5]);
-          }
-          Vec* last_block = vout + 8 * (dk - 1);
-          unreversed_copy(dk, stream1, last_block + 2, -8);
-          unreversed_copy(dk, stream3, last_block + 6, -8);
+        }
+      } else {
+        /* element q of block k of the internal order is element k + q * dk of the canonical one */
+        for (int i = 0; i < Ncvec; ++i) {
+          const int k = i / lanes, q = i % lanes, to = k + q * dk;
+          if (direction == PFFFT_FORWARD)
+            INTERLEAVE2(vin[2 * i], vin[2 * i + 1], vout[2 * to], vout[2 * to + 1]);
+          else UNINTERLEAVE2(vin[2 * to], vin[2 * to + 1], vout[2 * i], vout[2 * i + 1]);
         }
       }
-    } else {
-      /* element q of block k of the internal order is element k + q * dk of the canonical one */
-      for (int i = 0; i < Ncvec; ++i) {
-        const int k = i / lanes, q = i % lanes, to = k + q * dk;
-        if (direction == PFFFT_FORWARD)
-          INTERLEAVE2(vin[2 * i], vin[2 * i + 1], vout[2 * to], vout[2 * to + 1]);
-        else UNINTERLEAVE2(vin[2 * to], vin[2 * to + 1], vout[2 * i], vout[2 * i + 1]);
-      }
     }
   }
-}
+
+  /*
+    Pair access (L::load_by_pairs and L::store_by_pairs: AVX double,
+    simd/pf_avx_double.h). INTERLEAVE2(a, b, ...) makes the
+    pairs [a[j], b[j]], j = 0..3, of which each vector holds two; the stores of
+    a reordered stream put each pair at its place on its own, and the loads of
+    the backward transforms gather them. Pair q of 4x4 block k goes to (comes
+    from) pair 4k + q of a forward stream and pair (4dk - 4k - q) mod 4dk of a
+    backward one (dk blocks), which the vector code reaches with VSWAPHL and a
+    carry from block to block. A pair is two floats (doubles) of the stream.
+    Without L::store_by_pairs the stores take whole vectors (INTERLEAVE2, and
+    VSWAPHL on the backward streams), without L::load_by_pairs the loads do.
+  */
+  /* [a[j], b[j]] to pj, j = 0..3 */
+  static ALWAYS_INLINE(void) store_pairs(Reg a, Reg b, Scalar* p0, Scalar* p1, Scalar* p2,
+                                         Scalar* p3)
+  {
+    Reg lo, hi;
+    Ops::pairs(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
+    Ops::store_pair_lo(p0, lo);
+    Ops::store_pair_lo(p1, hi);
+    Ops::store_pair_hi(p2, lo);
+    Ops::store_pair_hi(p3, hi);
+  }
+
+  /* the inverse: *a = [p0[0] p1[0] p2[0] p3[0]], *b = [p0[1] p1[1] p2[1] p3[1]] */
+  static ALWAYS_INLINE(void) load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2,
+                                        const Scalar* p3, Vec* a, Vec* b)
+  {
+    Reg t0 = Ops::load_pairs(p0, p2), t1 = Ops::load_pairs(p1, p3);
+    Ops::pairs(t0, t1, *a, *b);
+  }
+};
+
+} /* namespace */
+
+/* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b), by pairs where the backend has
+   them. With functions instead of these macros, some loops of GCC get up to 5% longer. */
+#define INTERLEAVE2_TO(a, b, p)                                                          \
+  do {                                                                                   \
+    if constexpr (L::store_by_pairs)                                                     \
+      Reorder<L>::store_pairs(a, b, (Scalar*) (p), (Scalar*) (p) + 2, (Scalar*) (p) + 4, \
+                              (Scalar*) (p) + 6);                                        \
+    else INTERLEAVE2(a, b, (p)[0], (p)[1]);                                              \
+  } while (0)
+#define UNINTERLEAVE2_FROM(p, a, b)                                                         \
+  do {                                                                                      \
+    if constexpr (L::load_by_pairs)                                                         \
+      Reorder<L>::load_pairs((const Scalar*) (p), (const Scalar*) (p) + 2,                  \
+                             (const Scalar*) (p) + 4, (const Scalar*) (p) + 6, &(a), &(b)); \
+    else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                               \
+  } while (0)

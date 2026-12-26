@@ -99,7 +99,7 @@
 #include <assert.h>
 #ifdef __cplusplus
 #  include <cstddef>     /* std::max_align_t */
-#  include <type_traits> /* the properties of the setups (fft/fft.hpp) */
+#  include <type_traits> /* the properties of the setups (fft/setup.hpp) */
 #endif
 
 #if defined(COMPILER_GCC)
