@@ -22,7 +22,7 @@
   in streams. The four-step algorithm needs strided access, which ran at 13 to
   33 GB/s on an M2. A copy ran at 50 to 87 GB/s.
 
-  The pass with l1 == 1 splits a DFT of length n into p = ifac[2] DFTs of
+  The pass with l1 == 1, of radix p, splits a DFT of length n into p DFTs of
   length n/p, each on a contiguous block. In a complex transform, and in
   the real backward one, it is the first pass (decimation in frequency):
 
@@ -50,15 +50,6 @@
   pffft_tuning.h has the values per kind of CPU and the measurements
   behind them.
 */
-
-/* the factors of the DFTs of the blocks: ifac without its first factor */
-[[maybe_unused]] static void split_sub_ifac(const int* ifac, int* sub)
-{
-  const int nf = ifac[1];
-  sub[0]       = ifac[0] / ifac[2];
-  sub[1]       = nf - 1;
-  for (int k = 2; k <= nf; ++k) sub[k] = ifac[k + 1];
-}
 
 /* The number of split levels of a DFT with these factors, whose elements have vec_per_elem vectors.
    A block is split while it takes more than split_max bytes and its own blocks have two passes or
@@ -121,12 +112,12 @@ typename Fft<L>::Vec* Fft<L>::split_array_of(const Vec* res, size_t last, Vec* x
 }
 
 /* The arguments of the split transforms below:
-     n         the length of the transform, or of the block that the call transforms
-     wa, ifac  the twiddles and the factors for this length, as for cfftf1_ps
-     levels    the number of split levels that are left, 0 if this block is not split
-     thr       the thresholds of the setup, which give the flags of the passes (pf_flags())
+     plan      the plan of the whole transform
+     first     The first pass of the block that the call transforms. Each pass before plan.leaf()
+               belongs to one level: it splits a block into as many blocks as its radix, whose first
+               pass is the next one of the plan. A block that starts with plan.leaf() is a leaf
+               block. It is not split further, and has all passes from there to the end of the plan.
      composed  the transform moves its data in one sweep over all levels, not in one per level
-   A leaf block is a block that is not split further.
 
    In a composed complex transform, which has two split levels or more, no level interleaves its
    blocks. This saves a sweep over the array for each level below the top one. The last step of the
@@ -136,49 +127,40 @@ typename Fft<L>::Vec* Fft<L>::split_array_of(const Vec* res, size_t last, Vec* x
    even number of passes, else b. If it is composed and split, it returns what cfft_split_blocks_ps
    returns, the blocks that are not interleaved. */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
-                                            const int* ifac, int isign, int levels, Thresholds thr,
-                                            bool composed)
+typename Fft<L>::Vec* Fft<L>::cfft_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
+                                            int isign, bool composed)
 {
-  if (!levels)
-    return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2 * (size_t) n * sizeof(Vec), thr));
-  const int p = ifac[2], M = n / p;
-  Vec*      res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr, composed);
+  if (first == plan.leaf()) return cfftf1_ps(first, plan.end(), a, a, b, isign);
+  Vec* res = cfft_split_blocks_ps(plan, first, a, b, isign, composed);
   if (composed) return res;
   Vec* out = res == a ? b : a;
-  split_interleave<2>(p, M, res, out);
+  split_interleave<2>(first->ip, first->ido, res, out);
   return out;
 }
 
-/* The DFTs of the p blocks in b, the output of the first pass. Returns the array with the results,
-   a or b, each a block of n/p. */
+/* The DFTs of the blocks in b, the output of the first pass. Returns the array with the results, a
+   or b. */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(int n, Vec* a, Vec* b, const Scalar* wa,
-                                                const int* ifac, int isign, int levels,
-                                                Thresholds thr, bool composed)
+typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
+                                                int isign, bool composed)
 {
-  int  p = ifac[2], M = n / p;
-  int  sub[IFAC_MAX_SIZE];
-  Vec* res = nullptr;
-  split_sub_ifac(ifac, sub);
-  for (int j = 0; j < p; ++j) {
-    res = cfft_split_ps(M, b + 2 * (size_t) j * M, a + 2 * (size_t) j * M, wa + (p - 1) * 2 * M,
-                        sub, isign, levels - 1, thr, composed);
+  const size_t size = 2 * (size_t) first->ido; /* the vectors of a block */
+  Vec*         res  = nullptr;
+  for (int j = 0; j < first->ip; ++j) {
+    res = cfft_split_ps(plan, first + 1, b + j * size, a + j * size, isign, composed);
   }
-  return split_array_of(res, 2 * (size_t) (p - 1) * M, a, b);
+  return split_array_of(res, (first->ip - 1) * size, a, b);
 }
 
-/* The first pass, from a to b, and the DFTs of the p blocks. levels > 0. Returns the array with the
-   results: b if the DFTs of the leaf blocks have an even number of passes, else a. If the transform
-   is composed, each level below this one swaps the two, because it does not interleave. */
+/* The first pass, from a to b, and the DFTs of its blocks. Returns the array with the results: b if
+   the DFTs of the leaf blocks have an even number of passes, else a. If the transform is composed,
+   each level below this one swaps the two, because it does not interleave. */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const Scalar* wa,
-                                                   const int* ifac, int isign, int levels,
-                                                   Thresholds thr, bool composed)
+typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(const Plan& plan, const Pass* first, Vec* a,
+                                                   Vec* b, int isign, bool composed)
 {
-  cfft_pass_ps({wa, ifac[2], 1, n / ifac[2]}, a, b, isign,
-               pf_flags(2 * (size_t) n * sizeof(Vec), thr));
-  return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr, composed);
+  cfft_pass_ps(*first, a, b, isign);
+  return cfft_split_sub_ps(plan, first, a, b, isign, composed);
 }
 
 /*
@@ -190,33 +172,26 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
   J = j_1 + p_1*(j_2 + p_2*(...)) is in block j_l at level l. It gets the
   elements x[J + P*m]. SplitPos gives the position of element J + P*m.
 
-  Each sweep also does the pass of the leaf blocks with ido == 1. That is their
-  first forward pass and their last backward one. Its radix must be 8 or 4. If
-  it is another one, the transform is not composed (find_route).
+  Each sweep also does the pass of the leaf blocks with ido == 1, the last one
+  of the plan. That is their first forward pass and their last backward one. If
+  the sweeps cannot do its radix, the transform is not composed (find_route).
 */
+using SplitSweepRadices = RadixList<8, 4>;
 
-/* the radix of the pass that the sweeps of a composed real transform do, 0 if they cannot do it */
-[[maybe_unused]] static int split_real_fused(const int* ifac, int levels)
-{
-  int r = ifac[ifac[1] + 1];
-  return levels && (r == 8 || r == 4) ? r : 0;
-}
-
-/* The leaf blocks of the n elements of in into dst, through the leaves' first pass, of radix r. A
+/* The leaf blocks of the elements of in into dst, through the leaves' first pass, of radix r. A
    row of a leaf block is one butterfly of radix 8 or two of radix 4. */
 template <class L>
 template <int r>
-void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, const Vec* RESTRICT in,
-                                      Vec* RESTRICT dst)
+void Fft<L>::split_real_dein_composed(const Plan& plan, const Vec* RESTRICT in, Vec* RESTRICT dst)
 {
   [[maybe_unused]] static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2;
   LeafGroups                           groups;
-  groups.init(n, ifac, levels);
-  const int    p1    = ifac[2];
-  const size_t M1    = (size_t) (n / p1); /* the distance of the leaf blocks of a group */
+  groups.init(plan.first(), plan.levels);
+  const int    p1    = plan.first()->ip;
+  const size_t M1    = (size_t) plan.first()->ido; /* the distance of the leaf blocks of a group */
   const int    count = groups.count;
   const int    P     = p1 * count; /* the number of leaf blocks */
-  const int    l1    = n / P / r;
+  const int    l1    = plan.last()->l1;
   const size_t ls    = (size_t) P * l1; /* the distance of the inputs of a butterfly */
   assert(l1 % (8 / r) == 0);
   for (int k = 0; k < l1; k += 8 / r) {
@@ -247,28 +222,27 @@ void Fft<L>::split_real_dein_composed(int n, const int* ifac, int levels, const 
           RealPass<L, 4>::firstf(cc + P, ls, ch + 4, 1);
         }
       }
-      if (levels > 1) groups.next_group();
+      if (plan.levels > 1) groups.next_group();
     }
-    groups.next_row(levels);
+    groups.next_row(plan.levels);
   }
 }
 
-/* The inverse: the n elements of out from the leaf blocks in src, through the leaves' last pass, of
+/* The inverse: the elements of out from the leaf blocks in src, through the leaves' last pass, of
    radix r */
 template <class L>
 template <int r>
-void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, const Vec* RESTRICT src,
-                                       Vec* RESTRICT out)
+void Fft<L>::split_real_inter_composed(const Plan& plan, const Vec* RESTRICT src, Vec* RESTRICT out)
 {
   static const Scalar                  two   = 2.f;
   [[maybe_unused]] static const Scalar sqrt2 = (Scalar) M_SQRT2;
   LeafGroups                           groups;
-  groups.init(n, ifac, levels);
-  const int    p1    = ifac[2];
-  const size_t M1    = (size_t) (n / p1); /* the distance of the leaf blocks of a group */
+  groups.init(plan.first(), plan.levels);
+  const int    p1    = plan.first()->ip;
+  const size_t M1    = (size_t) plan.first()->ido; /* the distance of the leaf blocks of a group */
   const int    count = groups.count;
   const int    P     = p1 * count; /* the number of leaf blocks */
-  const int    l1    = n / P / r;
+  const int    l1    = plan.last()->l1;
   const size_t ls    = (size_t) P * l1; /* the distance of the outputs of a butterfly */
   assert(l1 % (8 / r) == 0);
   for (int k = 0; k < l1; k += 8 / r) {
@@ -302,52 +276,43 @@ void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, const
           RealPass<L, 4>::firstb(cc + 4, 1, ch + P, ls);
         }
       }
-      if (levels > 1) groups.next_group();
+      if (plan.levels > 1) groups.next_group();
     }
-    groups.next_row(levels);
+    groups.next_row(plan.levels);
   }
 }
 
 /* The composed forward transform after its sweep: the other passes of the leaf blocks, which are in
    x, and then the passes of the levels above. Returns the array with the result, x or y. */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(int n, Vec* x, Vec* y, const Scalar* wa,
-                                                const int* ifac, int levels, Thresholds thr)
+typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(const Plan& plan, const Pass* first, Vec* x, Vec* y)
 {
-  const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  if (!levels) return rfftf1_ps(n, ifac[1] - 1, x, x, y, wa, ifac, pf);
-  const int p = ifac[2], M = n / p;
-  int       sub[IFAC_MAX_SIZE];
-  split_sub_ifac(ifac, sub);
-  Vec* res = nullptr;
-  for (int j = 0; j < p; ++j) {
-    res = rfftf_split_up_ps(M, x + (size_t) j * M, y + (size_t) j * M, wa + (p - 1) * M, sub,
-                            levels - 1, thr);
+  if (first == plan.leaf()) return rfftf1_ps(first, plan.end() - 1, x, x, y);
+  const size_t size = first->ido;
+  Vec*         res  = nullptr;
+  for (int j = 0; j < first->ip; ++j) {
+    res = rfftf_split_up_ps(plan, first + 1, x + j * size, y + j * size);
   }
-  const Vec* in  = split_array_of(res, (size_t) (p - 1) * M, x, y);
+  const Vec* in  = split_array_of(res, (first->ip - 1) * size, x, y);
   Vec*       out = in == x ? y : x;
-  rfftf_pass_ps({wa, p, 1, M}, in, out, pf);
+  rfftf_pass_ps(*first, in, out);
   return out;
 }
 
 /* The composed backward transform of x before its sweep: the passes of the levels, and then the
    passes of the leaf blocks without the last one. Returns the array with the results, x or y. */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const Scalar* wa,
-                                                  const int* ifac, int levels, Thresholds thr)
+typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(const Plan& plan, const Pass* first, Vec* x,
+                                                  Vec* y)
 {
-  const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  if (!levels) return rfftb1_ps(n, ifac[1] - 1, x, x, y, wa, ifac, pf);
-  const int p = ifac[2], M = n / p;
-  rfftb_pass_ps({wa, p, 1, M}, x, y, pf);
-  int sub[IFAC_MAX_SIZE];
-  split_sub_ifac(ifac, sub);
-  Vec* res = nullptr;
-  for (int j = 0; j < p; ++j) {
-    res = rfftb_split_down_ps(M, y + (size_t) j * M, x + (size_t) j * M, wa + (p - 1) * M, sub,
-                              levels - 1, thr);
+  if (first == plan.leaf()) return rfftb1_ps(first, plan.end() - 1, x, x, y);
+  rfftb_pass_ps(*first, x, y, first->pf);
+  const size_t size = first->ido;
+  Vec*         res  = nullptr;
+  for (int j = 0; j < first->ip; ++j) {
+    res = rfftb_split_down_ps(plan, first + 1, y + j * size, x + j * size);
   }
-  return split_array_of(res, (size_t) (p - 1) * M, x, y);
+  return split_array_of(res, (first->ip - 1) * size, x, y);
 }
 
 /* Whether the composed backward real transform ends in another array than the one that is not
@@ -362,68 +327,59 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const S
    have an odd number of passes, else b. If the transform is composed, in may be a or b, and then
    the result can be in the other array. If it is not composed, in must not be a. */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* b, const Scalar* wa,
-                                             const int* ifac, int levels, Thresholds thr,
-                                             bool composed)
+typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(const Plan& plan, const Pass* first, const Vec* in,
+                                             Vec* a, Vec* b, bool composed)
 {
-  const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  if (!levels) return rfftf1_ps(n, ifac[1], in, a, b, wa, ifac, pf);
+  if (first == plan.leaf()) return rfftf1_ps(first, plan.end(), in, a, b);
   if (composed) {
     /* The transform that is not composed writes a first. It writes the data once more per level
        than this one. So this one starts with b if the number of levels is odd. Then both end in the
        same array. But the sweep must not write over its input. If it would, it writes the other
        array, and the result is in the other array too. */
-    Vec* x = levels % 2 != 0 ? b : a;
+    Vec* x = plan.levels % 2 != 0 ? b : a;
     if (x == in) x = (x == a ? b : a);
-    if (split_real_fused(ifac, levels) == 8) split_real_dein_composed<8>(n, ifac, levels, in, x);
-    else split_real_dein_composed<4>(n, ifac, levels, in, x);
-    return rfftf_split_up_ps(n, x, x == a ? b : a, wa, ifac, levels, thr);
+    SplitSweepRadices::dispatch(plan.last()->ip, [&](auto R) ALWAYS_INLINE_LAMBDA {
+      split_real_dein_composed<R>(plan, in, x);
+    });
+    return rfftf_split_up_ps(plan, first, x, x == a ? b : a);
   }
   assert(in != a);
-  const int p = ifac[2], M = n / p;
-  int       sub[IFAC_MAX_SIZE];
-  split_sub_ifac(ifac, sub);
-  split_deinterleave(p, M, in, a);
-  const Vec* res = nullptr;
-  for (int j = 0; j < p; ++j) {
-    res = rfftf_split_ps(M, a + (size_t) j * M, b + (size_t) j * M, a + (size_t) j * M,
-                         wa + (p - 1) * M, sub, levels - 1, thr, composed);
+  split_deinterleave(first->ip, first->ido, in, a);
+  const size_t size = first->ido;
+  const Vec*   res  = nullptr;
+  for (int j = 0; j < first->ip; ++j) {
+    res = rfftf_split_ps(plan, first + 1, a + j * size, b + j * size, a + j * size, composed);
   }
-  const Vec* blocks = split_array_of(res, (size_t) (p - 1) * M, a, b);
+  const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
   Vec*       out    = blocks == a ? b : a;
-  rfftf_pass_ps({wa, p, 1, M}, blocks, out, pf);
+  rfftf_pass_ps(*first, blocks, out);
   return out;
 }
 
 /* The real backward FFT of a. Returns the array with the result: a if the FFTs of the leaf blocks
    have an even number of passes, else b. If split_real_bwd_flip is true, it is the other one. */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
-                                             const int* ifac, int levels, Thresholds thr,
+typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
                                              bool composed)
 {
-  const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  if (!levels) return rfftb1_ps(n, ifac[1], a, a, b, wa, ifac, pf);
+  if (first == plan.leaf()) return rfftb1_ps(first, plan.end(), a, a, b);
   if (composed) {
-    Vec* leaves = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
+    Vec* leaves = rfftb_split_down_ps(plan, first, a, b);
     Vec* out    = leaves == a ? b : a;
-    if (split_real_fused(ifac, levels) == 8)
-      split_real_inter_composed<8>(n, ifac, levels, leaves, out);
-    else split_real_inter_composed<4>(n, ifac, levels, leaves, out);
+    SplitSweepRadices::dispatch(plan.last()->ip, [&](auto R) ALWAYS_INLINE_LAMBDA {
+      split_real_inter_composed<R>(plan, leaves, out);
+    });
     return out;
   }
-  const int p = ifac[2], M = n / p;
-  rfftb_pass_ps({wa, p, 1, M}, a, b, pf);
-  int sub[IFAC_MAX_SIZE];
-  split_sub_ifac(ifac, sub);
-  Vec* res = nullptr;
-  for (int j = 0; j < p; ++j) {
-    res = rfftb_split_ps(M, b + (size_t) j * M, a + (size_t) j * M, wa + (p - 1) * M, sub,
-                         levels - 1, thr, composed);
+  rfftb_pass_ps(*first, a, b, first->pf);
+  const size_t size = first->ido;
+  Vec*         res  = nullptr;
+  for (int j = 0; j < first->ip; ++j) {
+    res = rfftb_split_ps(plan, first + 1, b + j * size, a + j * size, composed);
   }
-  const Vec* blocks = split_array_of(res, (size_t) (p - 1) * M, a, b);
+  const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
   Vec*       out    = blocks == a ? b : a;
-  split_interleave<1>(p, M, blocks, out);
+  split_interleave<1>(first->ip, first->ido, blocks, out);
   return out;
 }
 
@@ -441,11 +397,11 @@ bool Fft<L>::split_top_fused(int p, int M)
    tmp. It has room for p*chunk bytes, or for 2*p*M vectors if that is less, and is neither in nor
    ch. */
 template <class L>
-void Fft<L>::split_top_ps(int p, int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
-                          const Vec* e, Vec* tmp, size_t chunk, int pf)
+void Fft<L>::split_top_ps(const Pass& pass, int mode, const Vec* in, Vec* ch, const Vec* e,
+                          Vec* tmp, size_t chunk)
 {
-  assert(split_top_fused(p, M) && in != ch);
-  SplitTop<L>::call(p, mode, M, in, ch, wa, e, tmp, chunk, pf);
+  assert(split_top_fused(pass.ip, pass.ido) && in != ch);
+  SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.pf);
 }
 
 /* split_top_ps in place, for the backward transform. There is no third array for the chunks, so
@@ -457,10 +413,9 @@ void Fft<L>::split_top_ps(int p, int mode, int M, const Vec* in, Vec* ch, const 
    transform, and each call would probe the stack. This cost the shortest transforms on x86 up to
    19%. */
 template <class L>
-void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec* x, Vec* y, const Scalar* wa,
-                                  const Vec* e, int pf)
+void Fft<L>::split_top_inplace_ps(const Pass& pass, int mode, Vec* x, Vec* y, const Vec* e)
 {
   alignas(Ops::stack_align) Vec stk[SplitTop<L>::stack_bytes / sizeof(Vec)];
-  for (size_t k = 0; k < 2 * (size_t) p * M; ++k) y[k] = x[k];
-  split_top_ps(p, mode, M, y, x, wa, e, stk, SplitTop<L>::stack_bytes / SplitTop<L>::max_radix, pf);
+  for (size_t k = 0; k < 2 * (size_t) pass.ip * pass.ido; ++k) y[k] = x[k];
+  split_top_ps(pass, mode, y, x, e, stk, SplitTop<L>::stack_bytes / SplitTop<L>::max_radix);
 }

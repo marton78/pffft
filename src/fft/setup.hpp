@@ -4,7 +4,7 @@
    pointer if there is no memory. `delete` frees a setup. No function changes a setup later, except
    that a build that dispatches adds the variant (pffft_dispatch_variant.h).
 
-   Needs: Fft, factors.hpp, plan.hpp, split.hpp.
+   Needs: Fft, factors.hpp, passes.hpp, split.hpp.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -59,7 +59,8 @@ typename Fft<L>::Route Fft<L>::find_route(const Factors& factors, [[maybe_unused
     for (int l = 0; l < route.split; ++l) leaves *= (size_t) factors.radix(l);
     if (leaves < kind.level_sweeps_min)
       route.composed =
-          kind.real ? split_real_fused(factors.ifac, route.split) != 0 : route.split >= 2;
+          kind.real ? route.split >= 1 && SplitSweepRadices::has(factors.radix(factors.count() - 1))
+                    : route.split >= 2;
 
     /* In place, a direction composes only if this needs no copy at the end. nf_odd says here
        whether the leaves have an odd number of passes.
@@ -103,8 +104,7 @@ Fft<L>::Setup::Setup(int N, const Kind& kind, TwiddleMemory&& twiddle_memory)
 , twiddle((const Scalar*) e + lane_scalars(Ncvec))
 , route(find_route(factors, kind))
 , pf(pf_flags(2 * (size_t) Ncvec * sizeof(Vec), kind.thresholds))
-, thr(kind.thresholds)
-, plan(pass_plan(factors, twiddle, kind.vec_per_elem))
+, plan(pass_plan(factors, twiddle, kind, route.split))
 {
   head.lanes = lanes;
   head.N     = N;

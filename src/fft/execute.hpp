@@ -4,7 +4,7 @@
    Contract: The input and the output can be the same array. The work array is a third one, or
    the stack.
 
-   Needs: Fft, all drivers (passes.hpp, split.hpp, plan.hpp), all steps (reorder.hpp,
+   Needs: Fft, all drivers (passes.hpp, split.hpp), all steps (reorder.hpp,
    finalize.hpp, finalize_reorder.hpp), the modes of SplitTop, PF_LINES (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -63,32 +63,33 @@ template <class L>
 int Fft<L>::transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0, Vec* buff1,
                              pffft_direction_t direction, bool ordered)
 {
-  const int nf_odd  = setup->route.nf_odd;
-  Vec*      buff[2] = {buff0, buff1};
-  int       ib      = nf_odd;
+  const Plan& plan    = setup->plan;
+  const int   nf_odd  = setup->route.nf_odd;
+  Vec*        buff[2] = {buff0, buff1};
+  int         ib      = nf_odd;
   if (direction == PFFFT_FORWARD) {
     /* The passes have to end in buff[1], so that the finalize step writes buff[0]. For this the
        first pass writes buff[nf_odd]. In place with an even number of passes, this is the input.
        Then cfftf_il_ps would need a copy at the end. With the copy, short transforms (N = 48 to
-       2048) were 2 to 8% slower than with uninterleave() before cfftf1_plan_ps (Neoverse N2, EPYC
+       2048) were 2 to 8% slower than with uninterleave() before cfftf1_ps (Neoverse N2, EPYC
        7763 and 9V45). So uninterleave() runs in this case, and where the first pass cannot read the
        interleaved input.
 
        The two ways give the same bits, if the compiler contracts only within an expression
        (butterflies.hpp). */
     if (setup->route.top_il_fwd && vinput != buff[nf_odd]) {
-      ib = cfftf_il_ps(setup, vinput, buff[nf_odd], buff[!nf_odd]) != buff[0];
+      ib = cfftf_il_ps(plan.first(), plan.end(), vinput, buff[nf_odd], buff[!nf_odd]) != buff[0];
     } else {
       Vec* tmp = buff[!nf_odd];
       uninterleave(setup->Ncvec, vinput, tmp);
-      ib = cfftf1_plan_ps(setup, tmp, buff[0], buff[1], -1) != buff[0];
+      ib = cfftf1_ps(plan.first(), plan.end(), tmp, buff[0], buff[1], -1) != buff[0];
     }
     cplx_finish(setup, buff[ib], buff[!ib], ordered);
     return !ib;
   }
   if (vinput == buff[ib]) ib = !ib; /* in place */
   cplx_prepare(setup, vinput, buff[ib], ordered);
-  return cfftb_il_ps(setup, buff[ib], buff[0], buff[1]) != buff[0];
+  return cfftb_il_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1]) != buff[0];
 }
 
 /* The transforms with setup->route.long_path: the split ones, and those of transform_top_il. A
@@ -101,6 +102,7 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
                            pffft_direction_t direction, bool ordered)
 {
   const Route& route = setup->route;
+  const Plan&  plan  = setup->plan;
   if (!route.split) return transform_top_il(setup, vinput, buff0, buff1, direction, ordered);
 
   /* In place, a direction whose composed transform would need a copy at the end sweeps per level
@@ -114,23 +116,18 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
   if (setup->transform == PFFFT_COMPLEX)
     return split_cplx(setup, vinput, buff[ib], buff[!ib], forward, ordered, composed) != buff[0];
 
-  const int     n    = 2 * setup->Ncvec;
-  const Scalar* wa   = setup->twiddle;
-  const int*    ifac = setup->factors.ifac;
   if (forward) {
     /* Per level, the first sweep writes buff[ib], which must not be the input. Composed,
        rfftf_split_ps chooses the array itself. */
     if (!composed && vinput == buff[ib]) ib = !ib;
-    ib = rfftf_split_ps(n, vinput, buff[ib], buff[!ib], wa, ifac, route.split, setup->thr,
-                        composed) != buff[0];
+    ib = rfftf_split_ps(plan, plan.first(), vinput, buff[ib], buff[!ib], composed) != buff[0];
     real_finish(setup, buff[ib], buff[!ib], ordered);
     return !ib;
   }
   if (composed && route.bwd_flip) ib = !ib;
   if (vinput == buff[ib]) ib = !ib; /* in place */
   real_prepare(setup, vinput, buff[ib], ordered);
-  return rfftb_split_ps(n, buff[ib], buff[!ib], wa, ifac, route.split, setup->thr, composed) !=
-         buff[0];
+  return rfftb_split_ps(plan, plan.first(), buff[ib], buff[!ib], composed) != buff[0];
 }
 
 /* The split complex transforms of transform_long. a and b are the output and the work array, in the
@@ -145,11 +142,9 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec* a, Vec* b,
                                          bool forward, bool ordered, bool composed)
 {
-  const int     Ncvec = setup->Ncvec, levels = setup->route.split;
-  const int     p = setup->factors.radix(0), M = Ncvec / p;
-  const int*    ifac  = setup->factors.ifac;
-  const Scalar* wa    = setup->twiddle;
-  const bool    fused = split_top_fused(p, M);
+  const Plan& plan  = setup->plan;
+  const Pass* first = plan.first();
+  const bool  fused = split_top_fused(first->ip, first->ido);
 
   /* In place, the first sweep must not write over an input that it still has to read. So a and b
      change places if the input is in the wrong one, and the transform then ends with a copy.
@@ -163,25 +158,23 @@ typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec*
     b          = other;
   }
   if (forward) {
-    if (fused) split_top_ps(p, SPLIT_TOP_IL, M, in, b, wa, 0, 0, 0, setup->pf);
-    else uninterleave(Ncvec, in, a);
+    if (fused) split_top_ps(*first, SPLIT_TOP_IL, in, b, 0, 0, 0);
+    else uninterleave(setup->Ncvec, in, a);
   } else if (fused) {
     const int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
-    if (in == b) split_top_inplace_ps(p, mode, M, b, a, wa, setup->e, setup->pf);
-    else split_top_ps(p, mode, M, in, b, wa, setup->e, a, SplitTop<L>::chunk_bytes, setup->pf);
+    if (in == b) split_top_inplace_ps(*first, mode, b, a, setup->e);
+    else split_top_ps(*first, mode, in, b, setup->e, a, SplitTop<L>::chunk_bytes);
   } else {
     cplx_prepare(setup, in, a, ordered);
   }
 
-  const int  isign = forward ? -1 : +1;
-  const Vec* blocks =
-      fused ? cfft_split_sub_ps(Ncvec, a, b, wa, ifac, isign, levels, setup->thr, composed)
-            : cfft_split_blocks_ps(Ncvec, a, b, wa, ifac, isign, levels, setup->thr, composed);
+  const int  isign   = forward ? -1 : +1;
+  const Vec* blocks  = fused ? cfft_split_sub_ps(plan, first, a, b, isign, composed)
+                             : cfft_split_blocks_ps(plan, first, a, b, isign, composed);
   Vec*       out     = blocks == a ? b : a;
   const bool reorder = forward && ordered, lines = forward && (setup->pf & PF_LINES);
-  if (composed)
-    split_cplx_last_composed(Ncvec, ifac, levels, blocks, out, setup->e, !forward, reorder, lines);
-  else split_cplx_last(p, M, blocks, out, setup->e, !forward, reorder, lines);
+  if (composed) split_cplx_last_composed(plan, blocks, out, setup->e, !forward, reorder, lines);
+  else split_cplx_last(plan, blocks, out, setup->e, !forward, reorder, lines);
   return out;
 }
 
@@ -192,13 +185,14 @@ template <class L>
 void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* output, Vec* scratch,
                               pffft_direction_t direction, bool ordered)
 {
-  int     Ncvec   = setup->Ncvec;
-  int     nf_odd  = (setup->factors.count() & 1);
-  Scalar* buff[2] = {output, scratch};
+  int         Ncvec   = setup->Ncvec;
+  const Plan& plan    = setup->plan;
+  int         nf_odd  = (plan.count & 1);
+  Scalar*     buff[2] = {output, scratch};
 
   /* Length 1: no pass writes the output. Without the hint, GCC compiles this function a second
      time, into transform_on_stack. */
-  if (__builtin_expect(setup->factors.count() == 0, 0)) {
+  if (__builtin_expect(plan.count == 0, 0)) {
     Scalar re = input[0], im = input[1];
     output[0] = re;
     output[1] = im;
@@ -210,11 +204,9 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
 
   if (direction == PFFFT_FORWARD) {
     if (setup->transform == PFFFT_REAL) {
-      ib = rfftf1_ps(Ncvec * 2, setup->factors.count(), input, buff[ib], buff[!ib], setup->twiddle,
-                     setup->factors.ifac, setup->pf) != buff[0];
+      ib = rfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib]) != buff[0];
     } else {
-      ib = cfftf1_ps(Ncvec, input, buff[ib], buff[!ib], setup->twiddle, setup->factors.ifac, -1,
-                     setup->pf) != buff[0];
+      ib = cfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib], -1) != buff[0];
     }
     if (ordered) {
       zreorder(setup, buff[ib], buff[!ib], PFFFT_FORWARD);
@@ -229,11 +221,9 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
       input = buff[!ib];
     }
     if (setup->transform == PFFFT_REAL) {
-      ib = rfftb1_ps(Ncvec * 2, setup->factors.count(), input, buff[ib], buff[!ib], setup->twiddle,
-                     setup->factors.ifac, setup->pf) != buff[0];
+      ib = rfftb1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib]) != buff[0];
     } else {
-      ib = cfftf1_ps(Ncvec, input, buff[ib], buff[!ib], setup->twiddle, setup->factors.ifac, +1,
-                     setup->pf) != buff[0];
+      ib = cfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib], +1) != buff[0];
     }
   }
   if (buff[ib] != output) {
@@ -247,9 +237,10 @@ template <class L>
 void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* foutput,
                               Vec* scratch, pffft_direction_t direction, bool ordered)
 {
-  const int  Ncvec   = setup->Ncvec;
-  const Vec* vinput  = (const Vec*) finput;
-  Vec*       buff[2] = {(Vec*) foutput, scratch};
+  const int   Ncvec   = setup->Ncvec;
+  const Vec*  vinput  = (const Vec*) finput;
+  Vec*        buff[2] = {(Vec*) foutput, scratch};
+  const Plan& plan    = setup->plan;
   /* Each step reads one array and writes the other. The steps are the passes, and finalize after
      the forward passes or preprocess before the backward ones. The first step writes buff[ib], with
      ib such that the last one writes the output. (The sweep that uninterleaves the input comes
@@ -265,13 +256,13 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
   } else if (direction == PFFFT_FORWARD) {
     if (has_real && setup->transform == PFFFT_REAL) {
       if constexpr (has_real) {
-        ib = rfftf1_plan_ps(setup, vinput, buff[!ib], buff[ib]) != buff[0];
+        ib = rfftf1_ps(plan.first(), plan.end(), vinput, buff[!ib], buff[ib]) != buff[0];
         real_finish(setup, buff[ib], buff[!ib], ordered);
       }
     } else {
       Vec* tmp = buff[!ib];
       uninterleave(Ncvec, vinput, tmp);
-      ib = cfftf1_plan_ps(setup, tmp, buff[ib], tmp, -1) != buff[0];
+      ib = cfftf1_ps(plan.first(), plan.end(), tmp, buff[ib], tmp, -1) != buff[0];
       cplx_finish(setup, buff[ib], buff[!ib], ordered);
     }
     ib = !ib;
@@ -280,11 +271,11 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
     if (has_real && setup->transform == PFFFT_REAL) {
       if constexpr (has_real) {
         real_prepare(setup, vinput, buff[ib], ordered);
-        ib = rfftb1_plan_ps(setup, buff[ib], buff[0], buff[1]) != buff[0];
+        ib = rfftb1_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1]) != buff[0];
       }
     } else {
       cplx_prepare(setup, vinput, buff[ib], ordered);
-      ib = cfftf1_plan_ps(setup, buff[ib], buff[0], buff[1], +1) != buff[0];
+      ib = cfftf1_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1], +1) != buff[0];
       for (int k = 0; k < Ncvec; ++k) {
         INTERLEAVE2(buff[ib][k * 2], buff[ib][k * 2 + 1], buff[ib][k * 2], buff[ib][k * 2 + 1]);
       }
