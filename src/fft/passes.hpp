@@ -156,8 +156,8 @@ template <class L> struct Passes
     const Pass* pass = first;
     if constexpr (L::prefetch) {
       /* The first pass has a call of its own, because its flags differ. With one loop that picks
-         the flags per pass, short real transforms ran 3 to 8% slower on a Core i7-8700B with Clang
-         (lengths 64 to 160). Without L::prefetch both sets of flags choose the same kernel. */
+         the flags per pass, short real transforms are slower with Clang (docs/tuning.md). Without
+         L::prefetch both sets of flags choose the same kernel. */
       rfftb_pass_ps(*pass, arrays.in, arrays.out, first_pass_flags(pass->pf));
       arrays.swap();
       ++pass;

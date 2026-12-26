@@ -14,9 +14,9 @@
        build without SIMD: it takes every transform;
      - EightLayout, of the struct PF_OPS_EIGHT, where the compiler's flags
        target a backend with eight lanes: it takes complex transforms.
-   Kernels take the layout, and reach the backend through it; the macros of
+   Kernels take the layout, and reach the backend through it. The macros of
    the operations (VADD) use the Ops in scope, so each template of the
-   layout that uses them has a member Ops; there is no other.
+   layout that uses them has a member Ops (simd/pf_ops.h).
 
    The vector type comes only from the member types (L::Vec), never from
    a deduced template argument: deduction drops attributes of the type,
@@ -28,7 +28,10 @@
    accesses to the buffers would be undefined behaviour.
 
    Everything here depends on the copy (precision, SIMD), so it is in an unnamed namespace, as the
-   copy's other types are. */
+   copy's other types are.
+
+   Needs: the SIMD backend, which pffft_precision_impl.hpp includes, prefetch_code and zen_target
+   (pass_policy.hpp). */
 
 #include <type_traits>
 

@@ -59,8 +59,8 @@ template <int... Radices> struct RadixList
    factorize_complex make (factors.hpp). With four lanes there is no 2: the number of vectors is a
    multiple of 8 in a real transform and of 4 in a complex one, so an 8 or a 6 takes the 2.
 
-   dispatch compares in this order. It matters little: with the 8 first, the shortest real
-   transforms took up to 1 ns longer on an Apple M2. */
+   dispatch compares in this order. The order matters little: with the 8 first, the
+   shortest real transforms are a bit slower. */
 template <class L>
 using PassRadices =
     std::conditional_t<L::lanes == 4, RadixList<5, 8, 6, 4, 3>, RadixList<5, 8, 6, 4, 3, 2>>;

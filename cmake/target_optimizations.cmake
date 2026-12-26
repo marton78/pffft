@@ -495,6 +495,8 @@ endfunction()
 # are AVX10.N, and ARM's armvX.Y is gcc's armvX.Y-a (armv8.0: armv8-a). Any
 # other value, e.g. native or haswell, is gcc's -march. clang-cl gets gcc's
 # options behind /clang:. Empty: no option.
+# clang-cl before version 22 ignores AVX10.1 and AVX10.2 too, so the build is
+# then one for plain x86-64.
 function(_pffft_march_option lang arch out_option)
     set(_opt "-march=${arch}")
     if (PFFFT_TARGET_IS_PPC)

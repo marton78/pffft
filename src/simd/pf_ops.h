@@ -160,8 +160,7 @@ static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS,
               "the macros below do not suit the struct with eight lanes");
 #endif
 
-/* the types by their old names, for code that is not a template of a layout
-   (pf_mixer.cpp) */
+/* the types for code that is not a template of a layout (pf_mixer.cpp) */
 using v4sf       = PF_OPS::Reg;
 using v4sf_union = PF_OPS::Union;
 
@@ -204,8 +203,8 @@ using v4sf_union = PF_OPS::Union;
                              computed for lo first, then for hi, and the result
                              is stored half by half. With functions of whole
                              vectors GCC addresses the arrays of the real
-                             kernels in another way, and some loops get up to
-                             11% longer. The macros write their arguments
+                             kernels in another way, and some loops get
+                             longer. The macros write their arguments
                              twice, so these must not have side effects
      PF_ARITHMETIC_OPERATORS for a Vec with the operators + - * / of the
                              compiler: the macros are expressions of these,
@@ -269,7 +268,7 @@ using v4sf_union = PF_OPS::Union;
 
 /* The complex products a *= b and a *= conj(b). ar and br are vectors of real parts, ai and bi of
    imaginary parts. br and bi must not contain ar or ai, which the macros overwrite.
-   As functions, they make some loops of the passes up to 8% longer: GCC for
+   As functions, they make some loops of the passes longer: GCC for
    64-bit Arm and Clang with SSE2, both for double. */
 #define VCPLXMUL(ar, ai, br, bi)               \
   do {                                         \

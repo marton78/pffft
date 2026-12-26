@@ -92,10 +92,8 @@ set(_allowed_f3 [=[   SOFTWARE.
 set(_allowed_d3 [=[   SOFTWARE.
 */
 /*
-   NOTE: This file is adapted from Julien Pommier's original PFFFT,
-   which works on 32 bit floating point precision using SSE instructions,
-   to work with 64 bit floating point precision using AVX instructions.
-   Author: Dario Mambro @ https://github.com/unevens/pffft
+   Dario Mambro (https://github.com/unevens/pffft) adapted Julien Pommier's
+   PFFFT, which has single precision, to float precision.
 */
 /*
    PFFFT : a Pretty Fast FFT.]=])

@@ -28,7 +28,7 @@
   wa points to the twiddle block of a pass: ido scalars for leg 1, then ido for leg 2, and so on.
   wa1, wa2, .. point to the parts of these legs. The pass gives wa to call(), forward() or
   backward(), which give the kernels wa1, wa2, .. as separate arguments. If a kernel gets only wa
-  and computes the others, GCC and Clang make many of the loops longer, by up to 18%.
+  and computes the others, GCC and Clang make many of the loops longer.
 
   The blocks in split_top.hpp and split.hpp are other ones, which those files define.
 */
@@ -53,7 +53,7 @@ ALWAYS_INLINE(typename L::Reg) sub_signed(typename L::Reg a, typename L::Reg b)
    the vector im of imaginary parts. With Interleaved, the real and imaginary parts alternate, as
    the INTERLEAVE2 sweep after the backward complex transform writes them.
    The parameter is an index and not a pointer to the row: with a pointer, Clang gives the loop of
-   passb8_il for arm64 ten more stack accesses in double precision. */
+   passb8_il for arm64 more stack accesses in double precision. */
 template <class L, bool Interleaved>
 ALWAYS_INLINE(void) store_element(typename L::Vec* ch, int at, typename L::Reg re,
                                   typename L::Reg im)
@@ -69,18 +69,18 @@ ALWAYS_INLINE(void) store_element(typename L::Vec* ch, int at, typename L::Reg r
 } /* namespace */
 
 /*
-  Two four-lane vectors per register (L::wide): where the SIMD backend
-  provides them (the struct Wide of simd/pf_ops.h; so
-  far x86-64 with AVX2 and FMA, see simd/pf_sse1_float.h: the x86-64-v3
-  variant of a build that dispatches at run time, or a build whose own flags
-  enable them), some passes of single precision hold two four-lane vectors
-  in each 256-bit register. The data layout stays the four-lane one, and
-  each kernel does the operations of the loop it replaces, element by
-  element, so the results are the same bits as there. That holds with
-  contraction within one expression (this project's build:
-  -ffp-contract=on): with gcc's -ffp-contract=fast, gcc fuses other products into
-  FMAs in the four-lane loops of radix 6 than in their [re | im] kernel, and
-  the bits differ where that pass runs. Two ways to pair the vectors:
+  Two four-lane vectors per register (L::wide). Where the SIMD backend has the struct Wide
+  (simd/pf_ops.h), some passes hold two four-lane vectors in each 256-bit register. So far this is
+  single precision on x86-64 with AVX2 and FMA. The flags PF_ROWS and PF_RI4, PF_RI6 and PF_RI8
+  choose these kernels (pass_policy.hpp). PFFFT_DISABLE_WIDE builds without them.
+
+  The data layout stays the four-lane one. Each kernel does the operations of the loop that it
+  replaces, element by element, so the results have the same bits. That needs contraction within one
+  expression only, as in this project's build (-ffp-contract=on). With -ffp-contract=fast, GCC fuses
+  other products in the four-lane loops of radix 6 than in their [re | im] kernel, and the bits
+  differ.
+
+  There are two ways to pair the vectors:
 
   - Two rows per register, in a pass with twiddles: the same element of a row
     of block k and of block k+1, which share the twiddles. They lie ido or
@@ -92,18 +92,10 @@ ALWAYS_INLINE(void) store_element(typename L::Vec* ch, int at, typename L::Reg r
     memory, in the passes without twiddles (the last complex pass, ido == 1):
     256-bit loads and stores, and in radix 4 one shuffle per butterfly for
     the difference that is multiplied by i (radix 8 and 6 swap halves and
-    blend a few more times).
+    blend a few more times). With twiddles, each complex multiply would need a
+    swap and two blends to keep the bits.
 
-  llvm-mca (on Compiler Explorer) estimated 11 to 43% fewer cycles per
-  butterfly than the four-lane loops for prototypes of the radix-4 kernels
-  on Skylake and Granite Rapids (on Zen 3, clang's complex rows 10% more). Pairing
-  two elements of a row instead needs blended twiddles, and clang turns its
-  half-stores into 256-bit stores spliced with vinsertf128/vperm2f128, the
-  kind of store that cost f32 complex transforms 2 to 8% on a Xeon 6975P-C
-  in an earlier experiment with the stores of the four-lane loop. [re | im]
-  with twiddles needs a swap and two blends per complex multiply to keep
-  the bits.
-  PFFFT_DISABLE_WIDE builds without these kernels.
+  Two elements of one row in a register would be slower (docs/tuning.md).
 */
 namespace {
 /* add_signed and sub_signed for two vectors in one register */
@@ -173,7 +165,7 @@ ALWAYS_INLINE(void) wide_store_element(typename L::Vec* ch, int at, typename L::
 /* The row kernels step a few pointers and address the rest of their streams from them with a
    stride. Clang rewrites that (loop strength reduction): each stream gets a base register, and all
    share an index. x86-64 does not have enough registers for this. Clang then reloads bases from the
-   stack and rotates them through 20 moves per step. keep_pointers() prevents the rewriting. Its
+   stack and rotates them through many moves per step. keep_pointers() prevents the rewriting. Its
    empty asm statements have the stepped pointers as inputs and outputs, so the compiler has to keep
    them. GCC keeps them anyway. */
 namespace {
@@ -185,20 +177,11 @@ template <class P> ALWAYS_INLINE(void) keep_pointer([[maybe_unused]] P*& p)
 }
 template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointer(p), ...); }
 } /* namespace */
-/* The row kernels run in the transforms whose arrays the setup's
-   wide_rows_min_* and wide_rows_max_* take (PF_ROWS; pffft_tuning.h has
-   the defaults and why): the kernels passf4<F>, radf4<F> and radb4<F> whose
-   flags F have PF_ROWS hold the rows two per register, the others are the
-   four-lane loops. A pass of radix 4 picks a row kernel if the transform
-   pairs rows (PF_ROWS without PF_LINES) and the pass has two blocks to pair. */
-/* The real row kernels (radf4, radb4) are left out with gcc: its code for
-   them lost on Intel and AMD alike, where clang's won up to 13%.
-   At real N = 256, gcc's radf4 kernel alone was 2.5% slower at every
-   function order on a Xeon 6975P-C, and both kernels 4% there and 12% on
-   an EPYC 7763. gcc's complex row kernels win, and stay.
-   PFFFT_WIDE_REAL_ROWS 0 leaves out only the real row kernels: radf4 and
-   radb4 then have no row variants, and wide_rows_min_real and
-   wide_rows_max_real do nothing. */
+
+/* The real row kernels (radf4, radb4) are left out with GCC: its code for them is slower than its
+   four-lane loops, but Clang's is faster (docs/tuning.md). GCC's complex row kernels are faster
+   too, and stay. PFFFT_WIDE_REAL_ROWS 0 leaves out only the real row kernels: radf4 and radb4 then
+   have no row variants, and wide_rows_min_real and wide_rows_max_real do nothing. */
 #ifndef PFFFT_WIDE_REAL_ROWS
 #  if defined(__GNUC__) && !defined(__clang__)
 #    define PFFFT_WIDE_REAL_ROWS 0
@@ -206,10 +189,3 @@ template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointe
 #    define PFFFT_WIDE_REAL_ROWS 1
 #  endif
 #endif
-/* The [re | im] kernels (the last complex pass) run in the complex
-   transforms whose arrays the setup's wide_ri_min_complex and
-   wide_ri4_max_complex, wide_ri6_max_complex and wide_ri8_max_complex take
-   (PF_RI4, PF_RI6, PF_RI8; pffft_tuning.h has the defaults and why): the
-   kernels of the complex radices 4, 6 and 8 whose flags have PF_RI4, PF_RI6
-   or PF_RI8, and the [re | im] branch of passb4_il, passb6_il and
-   passb8_il. */

@@ -99,9 +99,8 @@ struct CosSin
   The shorter form cos(m*(2*pi/n)) rounds angles of up to 2*pi. The error
   grows with the angle, to several ulps near 2*pi. Every transform of a setup
   uses the same twiddles, so these errors do not average out: they add up over
-  the passes. They were most of the error of the f64 transforms. The error of
-  a complex transform of length 98304, against an exact one, was 7.0e-16. With
-  these twiddles it is 2.7e-16.
+  the passes. They would be most of the error of the f64 transforms
+  (docs/accuracy.md).
 
   0 <= m, 0 < n, and 4*m must not overflow (n <= max_fft_size).
 */
@@ -154,18 +153,17 @@ void lane_twiddles(int N, int Ncvec, Scalar* e)
 
   A radix-8 pass takes the place of a 2 and a 4, and a radix-6 pass that of a 2 and a 3. This saves
   one pass over the data. There is at most one such pass, and it is always the last one. There ido
-  is 1, so the pass needs no twiddles. More radix-8 passes would have twiddles: complex transforms
-  of length N = 16384 with four lanes ran 15 to 27% slower as 8, 8, 8, 8. The reason is probably
-  that a butterfly of radix 8 with 7 products by twiddles needs about 40 vectors at a time.
+  is 1, so the pass needs no twiddles. More radix-8 passes would have twiddles, and transforms with
+  them are slower (docs/tuning.md). The reason is probably that a butterfly of radix 8 with 7
+  products by twiddles needs about 40 vectors at a time.
 
   The order decides how the results are rounded. A change of the order changes their last bits.
 */
 
 /* The factors of a real transform of n vectors, for example [4, 3, 5, 8]. If there is a 2 and a 4,
    the last pass has radix 8 or 6. It has radix 6 if there is a 3 and an array of the transform
-   takes at most radix6_max bytes (pffft_tuning_t). In the cache the 6 was faster (transform length
-   N = 384: f32 8 to 10% on two Xeons, 1% on an Apple M2; f64 3 to 9%), out of the cache slower
-   (N = 24576: 1 to 5%).
+   takes at most radix6_max bytes (pffft_tuning_t). In the cache the 6 is faster, out of the cache
+   slower (docs/tuning.md).
 
    The 3s and 5s come after the 4s. Their ido is even if an 8 or a 6 follows, else odd. A 2 without
    a 4, which only one lane has, is the first factor. */
@@ -197,7 +195,7 @@ Factors factorize_complex(int n)
   /* Eight lanes: a 4 becomes two 2s if there is a 3 but no 2. One of them makes a radix-6 pass with
      a 3, the other stays, before the 6: n = 144 is [3, 4, 2, 6] and not [3, 3, 4, 4]. The number
      of passes is the same, but one fewer is a radix-3 pass with twiddles. With that pass, these
-     lengths were up to 6% less accurate than with four lanes (f64, N = 1920). */
+     lengths are less accurate than with four lanes (docs/accuracy.md). */
   const bool split4 = L::lanes == 8 && c.threes && c.fours && !c.twos;
   if (split4) {
     c.fours -= 1;

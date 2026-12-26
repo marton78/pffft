@@ -201,7 +201,8 @@ streams going instead of 8. Where whole-line stores apply, those run instead.
   experiments.
 
 Two rows per register need no shuffles between registers. Two elements of one row would need blended
-twiddles, and stores that cost f32 complex transforms 2 to 8% in an experiment (Xeon 6975P-C).
+twiddles. Clang also joins their half stores into 256-bit ones, and such stores cost f32 complex
+transforms 2 to 8% in an experiment (Xeon 6975P-C).
 
 ### 256-bit elements: `wide_ri_min_complex`, `wide_ri4_max_…`, `wide_ri6_max_…`, `wide_ri8_max_…` (as above)
 
@@ -213,8 +214,9 @@ The last pass of a complex transform holds an element [re, im] in a 256-bit regi
 - No upper limit. In radix 8, all 8 output lines of a step can fall into one set of the L1 cache.
   That is more than an 8-way cache holds (Zen 3, Zen 4), and cost 1.5 to 5% at such lengths (8192,
   32768, 40960, ...) on the EPYC 9V74. There the pass prefetches its output lines for writing, which
-  won it back (−1.5 to +0.4% against four lanes). Builds that target Zen keep this prefetch,
-  `PFFFT_DISABLE_PREFETCH` leaves it out.
+  won it back (−1.5 to +0.4% against four lanes). To store each output as two 128-bit halves also
+  won it back, but cost 2 to 3 points at the other lengths. Builds that target Zen keep this
+  prefetch, `PFFFT_DISABLE_PREFETCH` leaves it out.
 - On all CPUs, also where a 256-bit operation takes two halves. None of those was measured. On Zen
   1, llvm-mca expects 7% fewer to 14% more cycles than with four lanes.
 
@@ -240,9 +242,9 @@ These are constants in the sources. The measurements are here for someone who wa
 |---|---|---|
 | `PF_PREFETCH_DIST` (`pass_policy.hpp`) | 128 bytes | It is a constant so that it becomes part of the instruction. An address computed at run time cost up to 5% (i7-8700B, Clang) |
 | `RealPass<L, 4>::row_max_bytes` (`radix_real_4.hpp`) | 2 KiB | Up to this row length, a pass finishes a block before it starts the next, instead of three sweeps. 2 KiB was up to 3.4% faster than 512 bytes and 1 KiB (EPYC 7763, 9V45, 8192 and 16384 points) |
-| `RealPass<L, 4>::block_loop_min_bytes` | 64 KiB on 64-bit Arm, else 0 | In the L1 cache these loops cost f32 1 to 3.4% with Clang (Neoverse N2, V3, a phone) and f64 1 to 5% on Apple. Beyond it they gained 2 to 10% (Neoverse V3). On x86 they pay in the cache too, up to 11% (EPYC 7763, GCC) |
-| `SplitTop::chunk_bytes` (`split_top.hpp`) | 128 KiB | The backward pass at the top of a split preprocesses this much of each block at a time. 64 to 512 KiB were equally fast on the M2, 16 to 256 KiB on the MT6878. Without chunks it was up to 12% slower than two sweeps (M2) |
-| `Setup::top_il_min_length` (`setup.hpp`) | 48 points | From this length on, the first or last pass of a complex transform also separates or interleaves the real and imaginary parts. At 48 points that gained up to 22% (i7-8700B). At 32 it lost 3 to 8% (i7-8700B, Neoverse N2) |
+| `RealPass<L, 4>::block_loop_min_bytes` | 64 KiB on 64-bit Arm, else 0 | In the L1 cache these loops cost f32 1 to 3.4% with Clang (Neoverse N2, V3, a phone) and f64 1 to 5% on Apple. A few gained there: f64 up to 3.2% with GCC (Neoverse), f32 1.7% (M2) and 2.9% (the phone, below 256 points). Beyond it they gained 2 to 10% (Neoverse V3). On x86 they pay in the cache too, up to 11% (EPYC 7763, GCC) |
+| `SplitTop::chunk_bytes` (`split_top.hpp`) | 128 KiB | The backward pass at the top of a split preprocesses this much of each block at a time. 64 to 512 KiB were equally fast on the M2, 16 to 256 KiB on the MT6878. Without chunks it was up to 12% slower than two sweeps (M2). With chunks of 2 KiB it was also slower than two sweeps |
+| `Setup::top_il_min_length` (`setup.hpp`) | 48 points | From this length on, the first or last pass of a complex transform also separates or interleaves the real and imaginary parts. At 48 points that gained up to 22% (i7-8700B). At 32 it lost 3 to 8% (i7-8700B, Neoverse N2), but gained 6% on the Xeon 6975P-C and, in f64, on the Cobalt 100 (cl.exe) |
 
 - **One radix-8 pass, the last one** (`factors.hpp`). It needs no twiddles there. As 8, 8, 8, 8,
   complex transforms of 16384 points ran 15 to 27% slower: a radix-8 butterfly with twiddles needs
@@ -251,6 +253,18 @@ These are constants in the sources. The measurements are here for someone who wa
   sweep that this saves took 4 to 7% of a transform out of the cache.
 - **A split that keeps streams, and not the four-step algorithm** (`split.hpp`). That one needs
   strided access, which ran at 13 to 33 GB/s on the M2, against 50 to 87 GB/s for a copy.
+
+Short transforms notice every step of the code around the passes. Some forms of that code were
+simpler, but slower:
+
+| Simpler form | Loss |
+|---|---|
+| Each kernel tests the size for its prefetches, instead of once per transform (`pass_policy.hpp`) | up to 4% at short lengths |
+| One loop over all passes of the backward real transform, though the first pass has its own flags (`passes.hpp`) | 3 to 8% at 64 to 160 points (i7-8700B, Clang) |
+| The forward complex transform in place always reads the interleaved input in its first pass, and copies the result at the end (`transform.hpp`) | 2 to 8% at 48 to 2048 points (Neoverse N2, EPYC 7763 with cl.exe, 9V45) |
+| A transform without a work array calls the code for one with a work array (`transform.hpp`) | up to 11% at f32 real 32 (M2) |
+| `split_top_inplace_ps` inline, so that every transform has its array on the stack (`split.hpp`) | up to 19% at the shortest lengths (i7-8700B, Clang) |
+| The loops of the complex passes also do the step before the first pass, instead of loops of their own (`split_top.hpp`) | up to 3.4% at f64 in the cache (M2) |
 
 ## How to measure and choose
 

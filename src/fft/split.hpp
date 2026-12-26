@@ -18,11 +18,9 @@
 
   In a transform that is not split, each pass reads one whole array and writes
   another one. If the two arrays do not fit in the cache, every pass goes
-  through memory. An f64 complex transform of 2^20 points then ran at less than
-  half of the speed that short ones have in the L1 cache (M2). The split
-  transforms go through memory only three or four times. They still access it
-  in streams. The four-step algorithm needs strided access, which ran at 13 to
-  33 GB/s on an M2. A copy ran at 50 to 87 GB/s.
+  through memory. The split transforms go through memory only three or four
+  times. They still access it in streams. The four-step algorithm needs strided
+  access, which is much slower (docs/tuning.md).
 
   The pass with l1 == 1, of radix p, splits a DFT of length n into p DFTs of
   length n/p, each on a contiguous block. In a complex transform, and in
@@ -45,12 +43,8 @@
   step after it.
 
   Arrays of at most split_max_real or split_max_complex bytes
-  (pffft_tuning_t) are not split. The best size differs a lot between CPUs,
-  and not with their cache sizes alone: about 1 MiB on Intel, 8 MiB on
-  Apple and AMD Zen (10 MiB for real transforms on Zen), never (real) or
-  8 MiB (complex) on Arm's Neoverse servers, 0.25 MiB on a phone.
-  pffft_tuning.h has the values per kind of CPU and the measurements
-  behind them.
+  (pffft_tuning_t) are not split. The best size differs a lot between CPUs
+  (docs/tuning.md).
 */
 
 namespace {
@@ -128,7 +122,7 @@ struct LeafGroups
 /* The drivers of the split transforms, and their sweeps.
 
    Each recursion has a function that is out of line. Without it, GCC would inline several levels of
-   the recursion: that made transform_long several times as long. */
+   the recursion, and transform_long would be several times as long. */
 template <class L> struct Split
 {
   using Ops    = typename L::Ops;
@@ -428,8 +422,8 @@ template <class L> struct Split
      because a compiler may contract a*b + c into an FMA in one of the two and not in the other.
 
      The function is out of line. Inline, the array on the stack would be in the frame of every
-     transform, and each call would probe the stack. This cost the shortest transforms on x86 up to
-     19%. */
+     transform, and each call would probe the stack. Short transforms are slower then
+     (docs/tuning.md). */
   static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, SplitTopMode mode, Vec* x,
                                                  Vec* y, const Vec* e)
   {

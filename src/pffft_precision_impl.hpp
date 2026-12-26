@@ -55,7 +55,7 @@
 */
 
 /* The body of pffft.cpp and pffft_double.cpp, the copies f32 and f64 of pffft
-   (docs/code-layout.md): the compiler macros, the SIMD macros of the
+   (docs/architecture.md): the compiler macros, the SIMD macros of the
    precision, the names of the copy's functions, then the implementation,
    pffft_priv_impl.hpp. Each of the two files includes it once, after
    defining
@@ -99,13 +99,11 @@
 #include "pf_stack_array.hpp"
 
 /*
-   vector support macros: the rest of the code is independent of
-   SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
-   vectors should be limited to a header with a struct of functions, which
-   simd/pf_ops.h describes. What the copies share
-   (pffft_priv_impl.hpp and the files it includes) says Scalar for the type of
-   an element (fft/layout.hpp), never float: in the f64 copies that compiles
-   as well, and computes in single precision
+   The SIMD backend: the rest of the code has no intrinsics. A new backend
+   needs a header with a struct of functions, which
+   simd/pf_ops.h describes (docs/architecture.md, "How to add ..."). The code
+   that the copies share (pffft_priv_impl.hpp and the files it includes) says
+   Scalar for the type of an element (fft/layout.hpp), never float
 */
 #ifdef PFFFT_PRECISION_DOUBLE
 #  if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)

@@ -15,6 +15,7 @@ Which check a change needs, and on which platform, is in [AGENTS.md](../AGENTS.m
 - [SIMD variants](#simd-variants)
 - [Eight lanes](#eight-lanes)
 - [Contraction](#contraction)
+- [The twiddles](#the-twiddles)
 - [The reference](#the-reference)
 - [The tolerances](#the-tolerances)
 - [Without a second version](#without-a-second-version)
@@ -123,7 +124,15 @@ python3 benchmarks/accuracy.py . . --no-split --xform cplx --tune A=eight=0
 
 Eight lanes are as accurate as four. Over 95 complex lengths up to 2^22, the error was 0.996 times
 (float) and 0.997 to 1.000 times (double) that of four lanes on average, and at most 1.029 times at
-one length (Xeon 6975P-C and Xeon Platinum 8573C).
+one length (Xeon 6975P-C and Xeon Platinum 8573C). Three choices in the code keep it so:
+
+- The 8x8 blocks fuse the products by 1/√2 into the additions (`cplx_block8.hpp`). Without this,
+  some lengths were 3 to 5% less accurate than with four lanes.
+- The radix-8 pass does the same with eight lanes (`CplxPass<L, 8>::fused`). At the powers of 4,
+  eight lanes have this pass and four lanes do not.
+- If the factors have a 3 and a 4 but no 2, one 4 becomes two 2s, so that the last pass has radix 6
+  (`factorize_complex()` in `factors.hpp`). Without this, such lengths were up to 6% less accurate
+  (f64, 1920 points).
 
 ## Contraction
 
@@ -141,6 +150,13 @@ fuses nothing, so its bits differ from those of newer versions.
 - **Other build systems:** GCC compiles C++ with `-ffp-contract=fast` unless told otherwise. With
   this option or `-ffast-math`, the checks can fail. With GCC 14 for AArch64, those of the scalar
   complex transforms did.
+
+## The twiddles
+
+`cos_sin_2pi_ps()` in `src/fft/factors.hpp` reduces each angle exactly, with integers, before it
+computes the cosine and the sine. The shorter form `cos(m*(2*pi/n))` has errors of several ulps, and
+they add up over the passes. The error of an f64 complex transform of 98304 points was 7.0e-16 with
+that form, and is 2.7e-16 with the exact one.
 
 ## The reference
 

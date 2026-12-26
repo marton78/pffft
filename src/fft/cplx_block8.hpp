@@ -147,8 +147,8 @@ private:
   /* The forward DFT of length 8 of z_l = r_l + i i_l, in place, in natural order: two DFTs of
      length 4, of the even and of the odd z_l. Then the last butterflies, with the odd ones times
      w^s, w = exp(-i pi/4). The products by 1/sqrt(2) are fused into them, which is one rounding
-     fewer. With products of their own, the eight-lane transforms were 3 to 5% less accurate than
-     the four-lane ones at some lengths. */
+     fewer. With products of their own, the eight-lane transforms are less accurate than the
+     four-lane ones at some lengths (docs/accuracy.md). */
   ALWAYS_INLINE(void) dft()
   {
     const Reg h = LD_PS1((Scalar) M_SQRT1_2);

@@ -52,7 +52,9 @@
    VTRANSPOSE4, ...), not of the transforms: PF_VALIDATE_NAME(simd) and
    PF_VALIDATE_NAME(simd_ex) of one copy of pffft_priv_impl.hpp, which includes
    this file at its end. Their names are in pffft_names.h
-   (validate_pffft_simd_ex in a build without SIMD variants). */
+   (validate_pffft_simd_ex in a build without SIMD variants).
+
+   Needs: SimdLayout and EightLayout (layout.hpp), OpsTest (validate_ops.hpp). */
 
 #if (SIMD_SZ == 4)
 
@@ -242,18 +244,17 @@ extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut)
         fprintf(DbgOut, "  Out C:  %f, %f, %f, %f\n", C.f[0], C.f[1], C.f[2], C.f[3]);
         fprintf(DbgOut, "}\n");
       }
-      // PFFFT_ASSERT4( C, 32.0F, 34.0F, 36.0F, 38.0F, "VADD(): Out C" );
 
       if (numAligned >= 1 && numUnaligned >= 4) break;
     }
     if (numAligned < 1) {
-      fprintf(stderr, "VALIGNED() should have found at least 1 occurence!");
+      fprintf(stderr, "VALIGNED() should have found at least 1 occurrence!");
       ++numErrs;
     }
     /* backends without alignment requirements (NEON/WASM float) may accept
        every float address -- then there is no unaligned path to exercise */
     if (numUnaligned < 4 && !(VALIGNED(&a[1]) && VALIGNED(&a[2]) && VALIGNED(&a[3]))) {
-      fprintf(stderr, "!VALIGNED() should have found at least 4 occurences!");
+      fprintf(stderr, "!VALIGNED() should have found at least 4 occurrences!");
       ++numErrs;
     }
   }
