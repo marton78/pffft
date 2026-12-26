@@ -1,25 +1,18 @@
-/* The class template Fft: the setup of a transform and the declarations of all functions that
-   depend on the layout. Its instances SimdFft and EightFft.
+/* The class template Fft: the declarations of the transforms and of the steps around the passes.
+   Its instances SimdFft and EightFft.
 
-   Contract: The files from setup.hpp to convolution.hpp define the functions, and api.hpp
+   Contract: The files from reorder.hpp to convolution.hpp define the functions, and api.hpp
    calls them. A function that a layout does not have is declared, but not compiled.
 
-   Needs: the layout (pffft_layout.hpp), PassThresholds and the flags (pass_policy.hpp),
-   pffft_setup_head.h.
+   Needs: the layout (pffft_layout.hpp), Setup (setup.hpp), Plan (passes.hpp), SplitPos (split.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 namespace {
 
-/* The library's aligned memory, freed with aligned_free. A null pointer if there is none. api.hpp
-   defines the two functions. */
-void* aligned_malloc(size_t bytes);
-void  aligned_free(void* memory);
-
 /*
-  The transforms of one layout L (pffft_layout.hpp): the setup, and all
-  functions that depend on the number of lanes or on the vector type. Each copy
-  of the library code has one instance per layout: SimdFft and, with eight
+  The transforms of one layout L (pffft_layout.hpp), and the steps around the
+  passes. Each copy of the library code has one instance per layout: SimdFft and, with eight
   lanes, EightFft. The functions of the API (api.hpp) call them.
 
   The files after this one define and describe the functions. The definitions
@@ -27,8 +20,8 @@ void  aligned_free(void* memory);
   inline, and GCC then inlines far more of them.
 
   ALWAYS_INLINE and NEVER_INLINE stand in the class. At the definition only,
-  they have no effect if something has used the class before. A parameter of
-  type SimdFft::Setup is enough for that, and no compiler warns.
+  they have no effect if something has used the class before, and no compiler
+  warns.
 
   The transforms of an instance depend on its lanes. Four lanes have all of
   them. Eight lanes have the complex ones, and do not split them. One lane (the
@@ -44,121 +37,10 @@ struct Fft
   using Reg                  = typename L::Reg;
   using Union                = typename L::Union;
   using Scalar               = typename L::Scalar;
-  using Thresholds           = PassThresholds<L::wide>;
   static constexpr int lanes = L::lanes;
-  /* Every layout has the complex transforms that are not split. These two say what else it has.
-     A function with a branch for real transforms tests has_real twice:
-       if (has_real && transform == PFFFT_REAL) { if constexpr (has_real) ... } else ...
-     Without real transforms, the first has_real removes the test, the second one the code. */
-  static constexpr bool has_real  = lanes != 8;
-  static constexpr bool has_split = lanes == 4;
-  /* The smallest length N of the complex transforms of transform_top_il, whose first or last pass
-     also uninterleaves or interleaves the data. For N = 32 they were 3 to 8% slower on a Core
-     i7-8700B and a Neoverse N2, and 6% faster on a Xeon 6975P and, in f64, on Cobalt 100. For
-     N = 48 they were faster, by up to 22% (Core i7-8700B), 15% (Xeon 6975P) and 12% (EPYC 7763). */
-  static constexpr int top_il_min_length = 48;
-
-  /* What differs between real and complex transforms: the size of an element, and the thresholds of
-     the tuning (pffft_tuning_t). */
-  struct Kind
-  {
-    pffft_transform_t transform;
-    bool              real;
-    int               vec_per_elem; /* the vectors of an element: 1 real, 2 complex */
-    size_t            radix6_max;   /* real only */
-    size_t            split_max;
-    size_t            level_sweeps_min; /* a number of leaf blocks. The others are bytes. */
-    Thresholds        thresholds;       /* those of the passes */
-  };
-
-  /* The memory of the twiddles. One object owns it, and its destructor frees it. It is moved with a
-     cast, not with std::move: a Debug build would emit std::move as a weak function, and the copies
-     of a build that dispatches must not have any (tests/check_variant_comdat.cmake). */
-  class TwiddleMemory
-  {
-  public:
-    explicit TwiddleMemory(size_t vectors) : data((Vec*) aligned_malloc(vectors * sizeof(Vec))) {}
-    TwiddleMemory(TwiddleMemory&& other) : data(other.data) { other.data = nullptr; }
-    ~TwiddleMemory() { aligned_free(data); }
-
-    explicit operator bool() const { return data != nullptr; }
-    Vec*     get() const { return data; }
-
-  private:
-    Vec* data;
-  };
-
-  /* Which drivers run a transform, and in which array it ends. "Composed" is described at
-     split_cplx_last_composed and split_real_dein_composed. */
-  struct Route
-  {
-    /* transform_long runs the transform: it is split, or transform_top_il takes it */
-    bool long_path;
-    /* transform_top_il: the first pass of the forward transform can read the interleaved input
-       (cfftf_il_ps) */
-    bool top_il_fwd;
-    /* A split transform moves its data in one sweep over all levels, not in one per level. */
-    bool composed;
-    /* Composed transforms: the directions that compose in place too. The other direction would need
-       a copy at the end. In place, it sweeps per level, as that ends in the output. */
-    bool compose_fwd_in_place, compose_bwd_in_place;
-    /* The number of passes is odd (of the blocks, if the transform is split). In a composed complex
-       transform, each level below the top changes the array once more: this flips nf_odd. */
-    bool nf_odd;
-    bool nf_odd_lv; /* split transforms only: nf_odd for a sweep per level */
-    /* the backward real transform ends in the other array than nf_odd says (split_real_bwd_flip) */
-    bool bwd_flip;
-  };
-
-  /* A setup. The head (pffft_setup_head.h) comes first, before the fields whose
-     types depend on the layout: the functions of the API find in it which layout
-     made the setup (eight_lanes() in api.hpp). */
-  struct Setup
-  {
-    pffft_setup_head head;
-    /* The array of a transform has S scalars: S = N for a real transform,
-       S = 2*N for a complex one. */
-    int               Ncvec; /* the number of complex vectors in the array, S/(2*lanes) */
-    pffft_transform_t transform;
-    /* All twiddles, S scalars (2*Ncvec vectors). The first S - S/lanes are those between the lanes
-       (none with one lane), the last S/lanes those of the passes. */
-    TwiddleMemory memory;
-    const Vec* e; /* in memory: the twiddles between the lanes. The plan has those of the passes. */
-    Plan       plan;
-    Route      route;
-
-    /* N must be a valid length (is_valid_size). The setup takes over the memory, which has room for
-       all twiddles. */
-    Setup(int N, const Kind& kind, const Factors& factors, TwiddleMemory&& twiddle_memory);
-
-    /* Whether the steps after the passes store whole lines. Their arrays are as large as those of
-       the first pass. */
-    bool whole_lines() const { return (plan.first()->pf & PF_LINES) != 0; }
-
-    /* where the twiddles of the passes start in memory: after S - S/lanes scalars */
-    Scalar* pass_part() const { return (Scalar*) memory.get() + 2 * Ncvec * (lanes - 1); }
-
-    /* The library uses the C library only. The global operators new and delete are in the runtime
-       of C++. `new` gives a null pointer if there is no memory. */
-    static ALWAYS_INLINE(void*) operator new(std::size_t size) noexcept { return malloc(size); }
-    static ALWAYS_INLINE(void)  operator delete(void* memory) { free(memory); }
-  };
-  /* eight_lanes() and the dispatcher read the head at the start of a setup (pffft_setup_head.h) */
-  static_assert(std::is_standard_layout<Setup>::value, "Setup: standard layout");
-  static_assert(offsetof(Setup, head) == 0, "Setup: the head first");
-  static_assert(alignof(Setup) <= alignof(std::max_align_t), "Setup: aligned by malloc()");
-
-  /* the setup */
-  static Setup* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& tuning);
-  static Kind   kind_of(pffft_transform_t transform, const pffft_tuning_t& tuning);
-  static Route  find_route(const Plan& plan, const Kind& kind);
-
-  /* the plan of the passes */
-  static int  pf_flags(size_t bytes, const Thresholds& t);
-  static Plan pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind);
 
   /* between the order of the passes and the canonical one */
-  static ALWAYS_INLINE(void) zreorder(const Setup* setup, const Scalar* in, Scalar* out,
+  static ALWAYS_INLINE(void) zreorder(const Setup<L>* setup, const Scalar* in, Scalar* out,
                                       pffft_direction_t direction);
   static void                reversed_copy(int N, const Vec* in, int in_stride, Vec* out);
   static void                unreversed_copy(int N, const Vec* in, Vec* out, int out_stride);
@@ -261,33 +143,35 @@ struct Fft
                                                      const Vec* e);
 
   /* the steps before and after the passes, for ordered and unordered transforms */
-  static ALWAYS_INLINE(void) cplx_finish(const Setup* setup, const Vec* in, Vec* out, bool ordered);
-  static ALWAYS_INLINE(void) real_finish(const Setup* setup, const Vec* in, Vec* out, bool ordered);
-  static ALWAYS_INLINE(void) cplx_prepare(const Setup* setup, const Vec* in, Vec* out,
+  static ALWAYS_INLINE(void) cplx_finish(const Setup<L>* setup, const Vec* in, Vec* out,
+                                         bool ordered);
+  static ALWAYS_INLINE(void) real_finish(const Setup<L>* setup, const Vec* in, Vec* out,
+                                         bool ordered);
+  static ALWAYS_INLINE(void) cplx_prepare(const Setup<L>* setup, const Vec* in, Vec* out,
                                           bool ordered);
-  static ALWAYS_INLINE(void) real_prepare(const Setup* setup, const Vec* in, Vec* out,
+  static ALWAYS_INLINE(void) real_prepare(const Setup<L>* setup, const Vec* in, Vec* out,
                                           bool ordered);
   static ALWAYS_INLINE(void) uninterleave(int Ncvec, const Vec* in, Vec* out);
   static ALWAYS_INLINE(void) copy_vectors(int Ncvec, const Vec* in, Vec* out);
 
   /* the transforms */
-  static ALWAYS_INLINE(void) transform_body_1(const Setup* setup, const Scalar* finput,
+  static ALWAYS_INLINE(void) transform_body_1(const Setup<L>* setup, const Scalar* finput,
                                               Scalar* foutput, Vec* scratch,
                                               pffft_direction_t direction, bool ordered);
-  static ALWAYS_INLINE(void) transform_body_n(const Setup* setup, const Scalar* finput,
+  static ALWAYS_INLINE(void) transform_body_n(const Setup<L>* setup, const Scalar* finput,
                                               Scalar* foutput, Vec* scratch,
                                               pffft_direction_t direction, bool ordered);
-  static ALWAYS_INLINE(void) transform_body(const Setup* setup, const Scalar* finput,
+  static ALWAYS_INLINE(void) transform_body(const Setup<L>* setup, const Scalar* finput,
                                             Scalar* foutput, Vec* scratch,
                                             pffft_direction_t direction, bool ordered);
-  static NEVER_INLINE(void)  transform_on_stack(const Setup* setup, const Scalar* finput,
+  static NEVER_INLINE(void)  transform_on_stack(const Setup<L>* setup, const Scalar* finput,
                                                 Scalar* foutput, pffft_direction_t direction,
                                                 bool ordered);
-  static NEVER_INLINE(int) transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0,
+  static NEVER_INLINE(int) transform_top_il(const Setup<L>* setup, const Vec* vinput, Vec* buff0,
                                             Vec* buff1, pffft_direction_t direction, bool ordered);
-  static NEVER_INLINE(int) transform_long(const Setup* setup, const Vec* vinput, Vec* buff0,
+  static NEVER_INLINE(int) transform_long(const Setup<L>* setup, const Vec* vinput, Vec* buff0,
                                           Vec* buff1, pffft_direction_t direction, bool ordered);
-  static Vec* split_cplx(const Setup* setup, const Vec* in, Vec* a, Vec* b, bool forward,
+  static Vec* split_cplx(const Setup<L>* setup, const Vec* in, Vec* a, Vec* b, bool forward,
                          bool ordered, bool composed);
 
   /* what a convolution writes */
@@ -305,18 +189,19 @@ struct Fft
   template <Product P>
   static ALWAYS_INLINE(void) multiply_pair(const Vec* a, const Vec* b, Vec* ab, Reg scaling);
   template <Product P>
-  static ALWAYS_INLINE(void) multiply_spectra(const Setup* s, const Scalar* a, const Scalar* b,
+  static ALWAYS_INLINE(void) multiply_spectra(const Setup<L>* s, const Scalar* a, const Scalar* b,
                                               Scalar* ab, const Scalar& scaling);
-  static ALWAYS_INLINE(void) zconvolve_accumulate(const Setup* s, const Scalar* a, const Scalar* b,
-                                                  Scalar* ab, const Scalar& scaling);
-  static ALWAYS_INLINE(void) zconvolve_scale(const Setup* s, const Scalar* a, const Scalar* b,
+  static ALWAYS_INLINE(void) zconvolve_accumulate(const Setup<L>* s, const Scalar* a,
+                                                  const Scalar* b, Scalar* ab,
+                                                  const Scalar& scaling);
+  static ALWAYS_INLINE(void) zconvolve_scale(const Setup<L>* s, const Scalar* a, const Scalar* b,
                                              Scalar* ab, const Scalar& scaling);
-  static ALWAYS_INLINE(void) zconvolve(const Setup* s, const Scalar* a, const Scalar* b,
+  static ALWAYS_INLINE(void) zconvolve(const Setup<L>* s, const Scalar* a, const Scalar* b,
                                        Scalar* ab);
-  static ALWAYS_INLINE(int)  nyquist_index(const Setup* s);
-  static ALWAYS_INLINE(int)  zconvert_zp(const Setup* s, const Scalar* in, Scalar* out,
+  static ALWAYS_INLINE(int)  nyquist_index(const Setup<L>* s);
+  static ALWAYS_INLINE(int)  zconvert_zp(const Setup<L>* s, const Scalar* in, Scalar* out,
                                          Scalar scaling);
-  static ALWAYS_INLINE(int)  zconvolve_zp(const Setup* s, const Scalar* x, const Scalar* hzp,
+  static ALWAYS_INLINE(int)  zconvolve_zp(const Setup<L>* s, const Scalar* x, const Scalar* hzp,
                                           Scalar* ab);
 };
 using SimdFft  = Fft<SimdLayout>;
@@ -325,6 +210,6 @@ using EightFft = Fft<EightLayout>;
 /* A transform with the work array scratch, by a call of the one function that has the code of these
    transforms (transform_internal in api.hpp). For callers that must not have a copy of the code. */
 ALWAYS_INLINE(void)
-call_transform(const SimdFft::Setup* setup, const Scalar* input, Scalar* output,
+call_transform(const Setup<SimdLayout>* setup, const Scalar* input, Scalar* output,
                SimdFft::Vec* scratch, pffft_direction_t direction, int ordered);
 } /* namespace */

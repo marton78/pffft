@@ -283,8 +283,8 @@ set(PFFFT_FFT_HEADERS
   src/fft/factors.hpp
   src/fft/passes.hpp
   src/fft/split.hpp
-  src/fft/fft.hpp
   src/fft/setup.hpp
+  src/fft/fft.hpp
   src/fft/reorder.hpp
   src/fft/finalize.hpp
   src/fft/finalize_reorder.hpp

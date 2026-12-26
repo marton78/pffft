@@ -11,7 +11,7 @@
    With one lane, X(0) is the first scalar and X(N/2) the last one. With more lanes, the two share a
    complex coefficient: X(0) is in lane 0 of the first vector, X(N/2) in lane 0 of the second. */
 template <class L>
-int Fft<L>::nyquist_index(const Setup* s)
+int Fft<L>::nyquist_index(const Setup<L>* s)
 {
   return lanes == 1 ? 2 * s->Ncvec - 1 : lanes;
 }
@@ -49,7 +49,7 @@ void Fft<L>::multiply_pair(const Vec* a, const Vec* b, Vec* ab, Reg scaling)
 /* The code of zconvolve, zconvolve_scale and zconvolve_accumulate */
 template <class L>
 template <typename Fft<L>::Product P>
-void Fft<L>::multiply_spectra(const Setup* s, const Scalar* a, const Scalar* b, Scalar* ab,
+void Fft<L>::multiply_spectra(const Setup<L>* s, const Scalar* a, const Scalar* b, Scalar* ab,
                               const Scalar& scaling)
 {
   assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
@@ -84,21 +84,21 @@ void Fft<L>::multiply_spectra(const Setup* s, const Scalar* a, const Scalar* b, 
 }
 
 template <class L>
-void Fft<L>::zconvolve_accumulate(const Setup* s, const Scalar* a, const Scalar* b, Scalar* ab,
+void Fft<L>::zconvolve_accumulate(const Setup<L>* s, const Scalar* a, const Scalar* b, Scalar* ab,
                                   const Scalar& scaling)
 {
   multiply_spectra<Product::accumulated>(s, a, b, ab, scaling);
 }
 
 template <class L>
-void Fft<L>::zconvolve_scale(const Setup* s, const Scalar* a, const Scalar* b, Scalar* ab,
+void Fft<L>::zconvolve_scale(const Setup<L>* s, const Scalar* a, const Scalar* b, Scalar* ab,
                              const Scalar& scaling)
 {
   multiply_spectra<Product::scaled>(s, a, b, ab, scaling);
 }
 
 template <class L>
-void Fft<L>::zconvolve(const Setup* s, const Scalar* a, const Scalar* b, Scalar* ab)
+void Fft<L>::zconvolve(const Setup<L>* s, const Scalar* a, const Scalar* b, Scalar* ab)
 {
   static const Scalar one = 1; /* not used, but a temporary 1 would be on the stack (fft.hpp) */
   multiply_spectra<Product::plain>(s, a, b, ab, one);
@@ -114,7 +114,7 @@ void Fft<L>::zconvolve(const Setup* s, const Scalar* a, const Scalar* b, Scalar*
    transform(x, FORWARD), zconvolve_zp and transform(.., BACKWARD) give the circular convolution of
    x with the filter, at unit gain. */
 template <class L>
-int Fft<L>::zconvert_zp(const Setup* s, const Scalar* in, Scalar* out, Scalar scaling)
+int Fft<L>::zconvert_zp(const Setup<L>* s, const Scalar* in, Scalar* out, Scalar scaling)
 {
   if (s->transform != PFFFT_REAL) return -1;
   assert(VALIGNED(in) && VALIGNED(out));
@@ -142,7 +142,7 @@ int Fft<L>::zconvert_zp(const Setup* s, const Scalar* in, Scalar* out, Scalar sc
 
 /* ab = x * h, with h in the zero-phase form. The real part of h multiplies both parts of x. */
 template <class L>
-int Fft<L>::zconvolve_zp(const Setup* s, const Scalar* x, const Scalar* hzp, Scalar* ab)
+int Fft<L>::zconvolve_zp(const Setup<L>* s, const Scalar* x, const Scalar* hzp, Scalar* ab)
 {
   if (s->transform != PFFFT_REAL) return -1;
   assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));

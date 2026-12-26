@@ -49,7 +49,7 @@ void Fft<L>::unreversed_copy(int N, const Vec* in, Vec* out, int out_stride)
 }
 
 template <class L>
-void Fft<L>::zreorder(const Setup* setup, const Scalar* in, Scalar* out,
+void Fft<L>::zreorder(const Setup<L>* setup, const Scalar* in, Scalar* out,
                       pffft_direction_t direction)
 {
   if constexpr (lanes == 1) {
@@ -74,8 +74,8 @@ void Fft<L>::zreorder(const Setup* setup, const Scalar* in, Scalar* out,
     const Vec* vin   = (const Vec*) in;
     Vec*       vout  = (Vec*) out;
     assert(in != out && VALIGNED(in) && VALIGNED(out));
-    if (has_real && setup->transform == PFFFT_REAL) {
-      if constexpr (has_real) {
+    if (L::has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (L::has_real) {
         /* The canonical order has four streams of a quarter each. Two vectors of every block of
            eight belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down. */
         const int quarter = 2 * dk;

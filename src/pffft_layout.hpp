@@ -96,6 +96,12 @@ struct Layout
   /* the reorder kernels load, and store, pairs of scalars */
   static constexpr bool load_by_pairs  = pair_access_of<Ops> != PairAccess::none;
   static constexpr bool store_by_pairs = pair_access_of<Ops> == PairAccess::loads_and_stores;
+  /* Every layout has the complex transforms that are not split. These two say what else it has.
+     A function with a branch for real transforms tests has_real twice:
+       if (L::has_real && transform == PFFFT_REAL) { if constexpr (L::has_real) ... } else ...
+     Without real transforms, the first has_real removes the test, the second one the code. */
+  static constexpr bool has_real  = Lanes != 8;
+  static constexpr bool has_split = Lanes == 4;
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
   static_assert(Ops::buffer_align % alignof(Vec) == 0 && Ops::buffer_align % alignof(Union) == 0,

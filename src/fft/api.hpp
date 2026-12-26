@@ -45,8 +45,8 @@ extern "C" const char* PF_VNAME(simd_arch)(void) { return VARCH; }
    GCC 14 is sensitive to the form: it vectorizes only half of the convolution loops for double in
    some builds without SIMD and on 64-bit Arm if a function does the cast, if the cast is in the
    call of zconvolve, or if the convolutions test eight_lanes() alone. */
-using SimdSetup  = SimdFft::Setup;
-using EightSetup = EightFft::Setup;
+using SimdSetup  = Setup<SimdLayout>;
+using EightSetup = Setup<EightLayout>;
 
 /* Whether s is a setup of EightFft: its head says so (pffft_setup_head.h). Only
    a copy with eight lanes makes such setups. Elsewhere the answer is a
@@ -103,11 +103,11 @@ static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_t
     if (transform == PFFFT_COMPLEX && N % 64 == 0) {
       size_t bytes = 2 * (size_t) N * sizeof(Scalar);
       if (bytes <= t.eight_lanes_max_complex && bytes <= t.split_max_complex) {
-        return (SETUP_STRUCT*) EightFft::new_setup(N, transform, t);
+        return (SETUP_STRUCT*) EightSetup::new_setup(N, transform, t);
       }
     }
   }
-  return (SETUP_STRUCT*) SimdFft::new_setup(N, transform, t);
+  return (SETUP_STRUCT*) SimdSetup::new_setup(N, transform, t);
 }
 
 extern "C" SETUP_STRUCT* PF_VNAME(new_setup)(int N, pffft_transform_t transform)

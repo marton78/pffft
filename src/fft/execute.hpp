@@ -12,25 +12,25 @@
 /* The steps around the passes, each with the reordering of an ordered transform or without it:
    finalize after the forward passes, preprocess before the backward ones. */
 template <class L>
-void Fft<L>::cplx_finish(const Setup* setup, const Vec* in, Vec* out, bool ordered)
+void Fft<L>::cplx_finish(const Setup<L>* setup, const Vec* in, Vec* out, bool ordered)
 {
   if (ordered) cplx_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
   else cplx_finalize(setup->Ncvec, in, out, setup->e);
 }
 template <class L>
-void Fft<L>::real_finish(const Setup* setup, const Vec* in, Vec* out, bool ordered)
+void Fft<L>::real_finish(const Setup<L>* setup, const Vec* in, Vec* out, bool ordered)
 {
   if (ordered) real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
   else real_finalize(setup->Ncvec, in, out, setup->e);
 }
 template <class L>
-void Fft<L>::cplx_prepare(const Setup* setup, const Vec* in, Vec* out, bool ordered)
+void Fft<L>::cplx_prepare(const Setup<L>* setup, const Vec* in, Vec* out, bool ordered)
 {
   if (ordered) cplx_reorder_preprocess(setup->Ncvec, in, out, setup->e);
   else cplx_preprocess(setup->Ncvec, in, out, setup->e);
 }
 template <class L>
-void Fft<L>::real_prepare(const Setup* setup, const Vec* in, Vec* out, bool ordered)
+void Fft<L>::real_prepare(const Setup<L>* setup, const Vec* in, Vec* out, bool ordered)
 {
   if (ordered) real_reorder_preprocess(setup->Ncvec, in, out, setup->e);
   else real_preprocess(setup->Ncvec, in, out, setup->e);
@@ -60,7 +60,7 @@ void Fft<L>::copy_vectors(int Ncvec, const Vec* in, Vec* out)
    that is possible, the backward one with cfftb_il_ps. Arguments and result are those of
    transform_long. */
 template <class L>
-int Fft<L>::transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0, Vec* buff1,
+int Fft<L>::transform_top_il(const Setup<L>* setup, const Vec* vinput, Vec* buff0, Vec* buff1,
                              pffft_direction_t direction, bool ordered)
 {
   const Plan& plan    = setup->plan;
@@ -99,7 +99,7 @@ int Fft<L>::transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0, 
 
    buff0 is the output and buff1 the work array. Returns the index of the array with the result. */
 template <class L>
-int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Vec* buff1,
+int Fft<L>::transform_long(const Setup<L>* setup, const Vec* vinput, Vec* buff0, Vec* buff1,
                            pffft_direction_t direction, bool ordered)
 {
   const Route& route = setup->route;
@@ -141,7 +141,7 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
    3. The last sweep, into the other array: it interleaves the blocks and does the step after the
       passes. */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec* a, Vec* b,
+typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup<L>* setup, const Vec* in, Vec* a, Vec* b,
                                          bool forward, bool ordered, bool composed)
 {
   const Plan& plan  = setup->plan;
@@ -184,8 +184,8 @@ typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec*
    one lane, and transform_body_n for more. They share little. With one lane there is nothing to
    interleave and no step before or after the passes, and the reordering is a step of its own. */
 template <class L>
-void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* output, Vec* scratch,
-                              pffft_direction_t direction, bool ordered)
+void Fft<L>::transform_body_1(const Setup<L>* setup, const Scalar* input, Scalar* output,
+                              Vec* scratch, pffft_direction_t direction, bool ordered)
 {
   int         Ncvec   = setup->Ncvec;
   const Plan& plan    = setup->plan;
@@ -238,7 +238,7 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
 }
 
 template <class L>
-void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* foutput,
+void Fft<L>::transform_body_n(const Setup<L>* setup, const Scalar* finput, Scalar* foutput,
                               Vec* scratch, pffft_direction_t direction, bool ordered)
 {
   const int   Ncvec   = setup->Ncvec;
@@ -254,12 +254,12 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
   assert(VALIGNED(finput) && VALIGNED(foutput));
 
   if (setup->route.long_path) {
-    if constexpr (has_split)
+    if constexpr (L::has_split)
       ib = transform_long(setup, vinput, buff[0], buff[1], direction, ordered);
     else ib = transform_top_il(setup, vinput, buff[0], buff[1], direction, ordered);
   } else if (direction == PFFFT_FORWARD) {
-    if (has_real && setup->transform == PFFFT_REAL) {
-      if constexpr (has_real) {
+    if (L::has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (L::has_real) {
         ib = Passes<L>::rfftf1_ps(plan.first(), plan.end(), vinput, buff[!ib], buff[ib]) != buff[0];
         real_finish(setup, buff[ib], buff[!ib], ordered);
       }
@@ -272,8 +272,8 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
     ib = !ib;
   } else {
     if (vinput == buff[ib]) ib = !ib; /* in place */
-    if (has_real && setup->transform == PFFFT_REAL) {
-      if constexpr (has_real) {
+    if (L::has_real && setup->transform == PFFFT_REAL) {
+      if constexpr (L::has_real) {
         real_prepare(setup, vinput, buff[ib], ordered);
         ib = Passes<L>::rfftb1_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1]) != buff[0];
       }
@@ -295,8 +295,8 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
 }
 
 template <class L>
-void Fft<L>::transform_body(const Setup* setup, const Scalar* finput, Scalar* foutput, Vec* scratch,
-                            pffft_direction_t direction, bool ordered)
+void Fft<L>::transform_body(const Setup<L>* setup, const Scalar* finput, Scalar* foutput,
+                            Vec* scratch, pffft_direction_t direction, bool ordered)
 {
   /* On x86, the prefetches of the passes compute pointers that lie outside the
      three arrays (input, output and work array), a little before the start or
@@ -332,7 +332,7 @@ void Fft<L>::transform_body(const Setup* setup, const Scalar* finput, Scalar* fo
    array were up to 11% slower on an M2 (f32 real 32). With one lane there is a call, because GCC
    would compile the complex passes twice. */
 template <class L>
-void Fft<L>::transform_on_stack(const Setup* setup, const Scalar* finput, Scalar* foutput,
+void Fft<L>::transform_on_stack(const Setup<L>* setup, const Scalar* finput, Scalar* foutput,
                                 pffft_direction_t direction, bool ordered)
 {
   PF_STACK_ARRAY(Vec, scratch, setup->Ncvec * 2, max_fft_size / lanes * 2, Ops::stack_align);
