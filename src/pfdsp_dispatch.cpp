@@ -13,54 +13,38 @@
 #define PF_CPU_FEATURES_ARM_DETECT /* 32-bit Arm: getauxval() */
 #include "pf_cpu_features.h"
 
-/* the variants built in, the baseline first; constant: initialised without
-   code at load time */
-static const struct pfdsp_variant pfdsp_variants[] = {
-    {PFDSP_BASELINE_NAME, PFDSP_BASELINE_MIXER, PFDSP_BASELINE_CARRIER},
+namespace {
+struct candidate {
+  pfdsp_variant variant;
+  unsigned required; /* the CPU features that the variant needs (pf_cpu_features.h), from its line in src/variants/ */
+  const pfdsp_flags *flags;
+};
+}
+
+static const pfdsp_flags baseline_flags = {PF_CPU_COMPILED, PF_CPU_COMPILED_OTHER}; /* those of this file */
+
+/* the variants built in, the baseline first; each needs the features of those
+   before it. Constant: initialised without code at load time */
+static const candidate candidates[] = {
+    {{PFDSP_BASELINE_NAME, PFDSP_BASELINE_MIXER, PFDSP_BASELINE_CARRIER}, 0, &baseline_flags},
 #  ifdef PFDSP_VARIANT_X86V3
-    {"x86-64-v3", &pfdsp_x86_64_v3_mixer_table, &pfdsp_x86_64_v3_carrier_table},
+    {{"x86-64-v3", &pfdsp_x86_64_v3_mixer_table, &pfdsp_x86_64_v3_carrier_table},
+     PFDSP_REQUIRES_X86V3, &pfdsp_x86_64_v3_flags},
 #  endif
 #  ifdef PFDSP_VARIANT_ARMV7NEON
-    {"NEON", &pfdsp_neon_mixer_table, &pfdsp_neon_carrier_table},
+    {{"NEON", &pfdsp_neon_mixer_table, &pfdsp_neon_carrier_table}, PFDSP_REQUIRES_ARMV7NEON, &pfdsp_neon_flags},
 #  endif
 };
-#define PFDSP_VARIANT_COUNT ((int)(sizeof(pfdsp_variants) / sizeof(pfdsp_variants[0])))
+#define PFDSP_VARIANT_COUNT ((int)(sizeof(candidates) / sizeof(candidates[0])))
 
-/* the CPU features that each variant needs (pf_cpu_features.h): those of
-   the line x86_64_v3 of src/variants/x86_64.cmake (armv7_neon of
-   src/variants/armv7.cmake); each variant needs those of the variants
-   before it */
-static const unsigned pfdsp_required[] = {
-    0,
-#  ifdef PFDSP_VARIANT_X86V3
-    PFDSP_REQUIRES_X86V3,
-#  endif
-#  ifdef PFDSP_VARIANT_ARMV7NEON
-    PFDSP_REQUIRES_ARMV7NEON,
-#  endif
-};
-
-/* the CPU features that each variant's flags enable (PF_CPU_COMPILED,
-   PF_CPU_COMPILED_OTHER), the baseline's those of this file */
-static const unsigned pfdsp_baseline_compiled[2] = {PF_CPU_COMPILED, PF_CPU_COMPILED_OTHER};
-static const unsigned *const pfdsp_compiled[] = {
-    pfdsp_baseline_compiled,
-#  ifdef PFDSP_VARIANT_X86V3
-    pfdsp_x86_64_v3_compiled,
-#  endif
-#  ifdef PFDSP_VARIANT_ARMV7NEON
-    pfdsp_neon_compiled,
-#  endif
-};
-
-/* whether a CPU with the features runs variant i (0, 1, ...): it has what
-   the variant needs, and the variant's flags enable nothing beyond that and
+/* whether a CPU with the features runs candidate c: the CPU has what the
+   variant needs, and the variant's flags enable nothing beyond that and
    the baseline's flags (a line of the table whose flags enable more than
    its requirements never runs, as in pffft) */
-static int pfdsp_runs(int i, unsigned features) {
-  return !(pfdsp_required[i] & ~features) &&
-         !(pfdsp_compiled[i][0] & ~(pfdsp_required[i] | pfdsp_compiled[0][0])) &&
-         !(pfdsp_compiled[i][1] & ~pfdsp_compiled[0][1]);
+static int pfdsp_runs(const candidate *c, unsigned features) {
+  return !(c->required & ~features) &&
+         !(c->flags->compiled & ~(c->required | baseline_flags.compiled)) &&
+         !(c->flags->compiled_other & ~baseline_flags.compiled_other);
 }
 
 /* the best variant this CPU runs (1, 2, ...) */
@@ -70,7 +54,7 @@ static int pfdsp_detect(void) {
 #  if defined(PF_CPU_DETECTS)
   features = pf_cpu_features();
 #  endif
-  while (k > 1 && !pfdsp_runs(k - 1, features)) k--;
+  while (k > 1 && !pfdsp_runs(&candidates[k - 1], features)) k--;
   return k;
 }
 
@@ -92,18 +76,18 @@ static int pfdsp_best(void) {
 static int pfdsp_best(void) { return pfdsp_detect(); }
 #  endif
 
-const struct pfdsp_variant *pfdsp_dispatch_variant(void) { return &pfdsp_variants[pfdsp_best() - 1]; }
+const struct pfdsp_variant *pfdsp_dispatch_variant(void) { return &candidates[pfdsp_best() - 1].variant; }
 
 /* a CPU that runs a variant runs those before it */
 const struct pfdsp_variant *pfdsp_variant_table(int k) {
-  return k >= 1 && k <= pfdsp_best() ? &pfdsp_variants[k - 1] : NULL;
+  return k >= 1 && k <= pfdsp_best() ? &candidates[k - 1].variant : NULL;
 }
 
 const char *pfdsp_variant_name(int k) {
-  return k >= 1 && k <= PFDSP_VARIANT_COUNT ? pfdsp_variants[k - 1].name : NULL;
+  return k >= 1 && k <= PFDSP_VARIANT_COUNT ? candidates[k - 1].variant.name : NULL;
 }
 
-const char *pfdsp_default_variant(void) { return pfdsp_variants[pfdsp_best() - 1].name; }
+const char *pfdsp_default_variant(void) { return candidates[pfdsp_best() - 1].variant.name; }
 
 #else /* one variant */
 

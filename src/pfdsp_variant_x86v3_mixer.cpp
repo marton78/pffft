@@ -25,5 +25,5 @@
 #  include "pf_mixer.cpp"
 /* the CPU features this copy's flags enable, for the choice
    (pfdsp_dispatch.cpp) */
-const unsigned pfdsp_x86_64_v3_compiled[2] = {PF_X86_COMPILED, PF_X86_COMPILED_OTHER};
+const pfdsp_flags pfdsp_x86_64_v3_flags = {PF_X86_COMPILED, PF_X86_COMPILED_OTHER};
 #endif

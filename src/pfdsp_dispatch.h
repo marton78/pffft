@@ -69,6 +69,12 @@ PFDSP_EXPORT const struct pfdsp_variant *pfdsp_variant_table(int k);
 #    error "PFDSP_VARIANT_ARMV7NEON without PFDSP_REQUIRES_ARMV7NEON, its requirements (src/variants/armv7.cmake)"
 #  endif
 
+/* what the compiler flags of a copy enable: PF_CPU_COMPILED and
+   PF_CPU_COMPILED_OTHER (pf_cpu_features.h) */
+struct pfdsp_flags {
+  unsigned compiled, compiled_other;
+};
+
 /* The tables of the copies (pfdsp_dispatch_names.h), at the end of
    pf_mixer.cpp and pf_carrier.cpp: the baseline's, named after it */
 #  if defined(__arm__) && !defined(__aarch64__)
@@ -87,18 +93,12 @@ extern const struct pfdsp_carrier_table pfdsp_x86_64_carrier_table PFDSP_HIDDEN;
 #  ifdef PFDSP_VARIANT_ARMV7NEON
 extern const struct pfdsp_mixer_table pfdsp_neon_mixer_table PFDSP_HIDDEN;
 extern const struct pfdsp_carrier_table pfdsp_neon_carrier_table PFDSP_HIDDEN;
-/* the CPU features that the flags of the NEON copies enable
-   (PF_ARM_COMPILED, PF_ARM_COMPILED_OTHER), from
-   pfdsp_variant_armv7neon_mixer.cpp */
-extern const unsigned pfdsp_neon_compiled[2] PFDSP_HIDDEN;
+extern const struct pfdsp_flags pfdsp_neon_flags PFDSP_HIDDEN; /* pfdsp_variant_armv7neon_mixer.cpp */
 #  endif
 #  ifdef PFDSP_VARIANT_X86V3
 extern const struct pfdsp_mixer_table pfdsp_x86_64_v3_mixer_table PFDSP_HIDDEN;
 extern const struct pfdsp_carrier_table pfdsp_x86_64_v3_carrier_table PFDSP_HIDDEN;
-/* the CPU features that the flags of the x86-64-v3 copies enable
-   (PF_X86_COMPILED, PF_X86_COMPILED_OTHER), from
-   pfdsp_variant_x86v3_mixer.cpp */
-extern const unsigned pfdsp_x86_64_v3_compiled[2] PFDSP_HIDDEN;
+extern const struct pfdsp_flags pfdsp_x86_64_v3_flags PFDSP_HIDDEN; /* pfdsp_variant_x86v3_mixer.cpp */
 #  endif
 
 /* The variant that the public functions call: the best one that this CPU
