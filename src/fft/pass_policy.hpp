@@ -6,8 +6,7 @@
    same bits with every flag, if the compiler contracts only within an expression
    (butterflies.hpp).
 
-   Needs: nothing from the files before it. PF_PREFETCH works in templates of the layout L. The
-   last file that uses it, split_top.hpp, undefines it.
+   Needs: nothing from the files before it.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -70,43 +69,76 @@ constexpr bool zen_target = false;
 /* the distance in bytes: a constant, which the compiler folds into the
    instruction */
 constexpr int PF_PREFETCH_DIST = 128;
+
+/* Prefetches the line PF_PREFETCH_DIST bytes after (Dir = +1) or before (Dir = -1) each of the
+   pointers. The passes call this function and prefetch_rows() if they have the flag PF_ALL:
+
+     if (F & PF_ALL) prefetch<L, +1>(y0, y2);
+
+   The comment above says where that pays, and which passes and builds leave it out. A layout
+   without prefetches never has the flag.
+
+   Near the ends of a pass the address lies outside the array. A prefetch never faults there. C++
+   does not allow computing such a pointer, so transform_body hides the arrays from the compiler
+   (the comment there says how). An address computed with integers would be allowed everywhere. But
+   Clang does not fold the offset into the instruction then. That cost an instruction per prefetch
+   and up to 5% on a Core i7-8700B.
+
+   The test of the flag stands at the call, not in the function. The function would get its
+   arguments without the flag too. They are not used then, but Clang makes other loops: some of
+   radix 4 and 6 for 64-bit Arm get 5 to 8% longer.
+
+   The parameters are references because Clang rejects pointers by value (-Werror=align-mismatch):
+   the deduced type P points to vectors with a larger alignment than Vec has in some backends. The
+   function uses the addresses only, so the alignment does not matter. */
+template <class L, int Dir, class... P> ALWAYS_INLINE(void) prefetch([[maybe_unused]] const P&... p)
+{
+  if constexpr (L::prefetch) (L::Ops::prefetch((const char*) p + Dir * PF_PREFETCH_DIST), ...);
+}
+
+/* prefetch<L, +1>() for N rows at the same distance (in vectors) from each other: row0,
+   row0 + distance, ... It is a recursion because Clang reloads some of the addresses from the stack
+   if a loop computes them. */
+template <class L, int N>
+ALWAYS_INLINE(void) prefetch_rows(const typename L::Vec* row0, int distance)
+{
+  if constexpr (N > 1) prefetch_rows<L, N - 1>(row0, distance);
+  prefetch<L, +1>(row0 + (N - 1) * distance);
+}
+
+/* Prefetches the lines at the start of N rows for writing. The rows are as in prefetch_rows(). Only
+   for L::wide. */
+template <class L, int N>
+ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int distance)
+{
+  if constexpr (N > 1) prefetch_rows_to_write<L, N - 1>(row0, distance);
+  L::Wide::prefetchw(row0 + (N - 1) * distance);
+}
 } /* namespace */
-/* If pf has PF_ALL, prefetch the line PF_PREFETCH_DIST bytes after (dir = 1) or
-   before (dir = -1) p. The comment "Prefetching the output of the radix passes"
-   above says where that pays, and which passes and builds leave it out.
-   Near the ends of a pass that address lies outside the array. A prefetch
-   never faults there. C++ does not allow computing such a pointer, so
-   transform_body hides the arrays from the compiler (the comment there says
-   how).
-   An address computed with integers would be allowed everywhere. But clang
-   does not fold the offset into the instruction then, which cost an
-   instruction per prefetch and up to 5% on a Core i7-8700B. */
-#define PF_PREFETCH(pf, p, dir)                                                       \
-  do {                                                                                \
-    if constexpr (L::prefetch) {                                                      \
-      if ((pf) & PF_ALL) Ops::prefetch((const char*) (p) + (dir) * PF_PREFETCH_DIST); \
-    } else (void) (pf);                                                               \
-  } while (0)
-/* The flags of the passes (Fft::pf_flags()). The passes of a transform whose
-   arrays take `bytes` prefetch, from the setup's prefetch threshold pf_min
-   (bytes per array; every pass writes a whole array): PF_ALL in every pass
-   from pf_min on, PF_FIRST in the first pass of rfftb1_ps from pf_min/2 on
-   (see there). From its threshold ln_min
-   on, PF_LINES: the passes that can store whole 64-byte lines at a time
-   do. With L::wide, from rows_min up to rows_max, PF_ROWS: the radix-4
-   passes with twiddles hold two rows per 256-bit register where they can
-   and do not store whole lines; from ri_min up to ri4_max, ri6_max and
-   ri8_max, PF_RI4, PF_RI6 and PF_RI8: the last complex pass of that radix
-   holds each element [re | im] in a 256-bit register (the [re | im]
-   kernels). The flags of a pass are its pf_flags() & Fft::pass_flags. */
+
+/* The flags of the passes. Fft::pf_flags() computes them for a whole transform, from the size of
+   its arrays in bytes and from the thresholds of the setup (PassThresholds). All passes of a
+   transform get the same flags: those that the layout has kernels for (Fft::pass_flags).
+
+   The first pass of a backward real transform is the exception. It prefetches if the flags have
+   PF_FIRST, and it keeps PF_LINES. The comment in rfftb1_ps says why. */
 namespace {
-constexpr int PF_ALL   = 1;
+/* The pass prefetches its output. For arrays of at least pf_min bytes. */
+constexpr int PF_ALL = 1;
+/* The first pass of a backward real transform gets PF_ALL. For arrays of pf_min/2 bytes or more. */
 constexpr int PF_FIRST = 2;
+/* A pass that can store whole 64-byte lines does so. For arrays of at least ln_min bytes. */
 constexpr int PF_LINES = 4;
-constexpr int PF_ROWS  = 8;
-constexpr int PF_RI4   = 16;
-constexpr int PF_RI6   = 32;
-constexpr int PF_RI8   = 64;
+/* A radix-4 pass with twiddles holds two rows per 256-bit register, if it can and does not store
+   whole lines. For arrays of rows_min to rows_max bytes. */
+constexpr int PF_ROWS = 8;
+/* The last complex pass holds each element [re | im] in one 256-bit register. There is a flag for
+   each radix of this pass: 4, 6 and 8. For arrays of ri_min to ri4_max, ri6_max or ri8_max
+   bytes. */
+constexpr int PF_RI4 = 16;
+constexpr int PF_RI6 = 32;
+constexpr int PF_RI8 = 64;
+
 /* The flags of a kernel are a template argument, F. So the compiler makes a function of its own for
    each set of flags, without tests of flags in its loops. The flags pf of a pass are known only at
    run time. with_flags() turns them into the template argument.
@@ -150,17 +182,20 @@ ALWAYS_INLINE(void) assume(bool condition)
   if (!condition) __builtin_unreachable();
 }
 
-/* the thresholds of a setup (prefetch_min_*, whole_lines_min_* and, with
-   L::wide, wide_rows_min_*, wide_rows_max_* and, for complex transforms,
-   wide_ri_min_complex and wide_ri*_max_complex of its tuning) */
+/* The thresholds of a setup, in bytes. They come from its tuning (pffft_tuning_t):
+   - pf_min from prefetch_min_*;
+   - ln_min from whole_lines_min_*;
+   - rows_min and rows_max from wide_rows_min_* and wide_rows_max_*;
+   - ri_min and ri*_max from wide_ri_min_complex and wide_ri*_max_complex, only for complex
+     transforms.
+   The last two groups exist only with L::wide. */
 template <bool Wide>
 struct PassThresholds
 {
   size_t pf_min, ln_min;
-  int    compose; /* 0 or 1: the split transform moves its data in one sweep over
-                     all levels (split_level_sweeps_min_*; Fft::find_route). An
-                     int, as GCC makes other code of the split transforms with
-                     a bool. */
+  /* true: the split transform moves its data in one sweep over all levels
+     (split_level_sweeps_min_*; Fft::find_route). false: it has a sweep per level. */
+  bool compose;
 };
 /* written out, not derived from the other: the setup stays a type of
    standard layout */
@@ -170,6 +205,6 @@ struct PassThresholds<true>
   size_t pf_min, ln_min;
   size_t rows_min, rows_max;
   size_t ri_min, ri4_max, ri6_max, ri8_max;
-  int    compose;
+  bool   compose;
 };
 } /* namespace */

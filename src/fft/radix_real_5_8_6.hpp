@@ -3,7 +3,7 @@
    Contract: As for Real2 (radix_real_2_3.hpp). The passes of radix 8 and 6 have no twiddles:
    they run only where ido is 1.
 
-   Needs: the layout (pffft_layout.hpp), PF_ALL and PF_PREFETCH (pass_policy.hpp), M_SQRT2 and
+   Needs: the layout (pffft_layout.hpp), PF_ALL and the prefetches (pass_policy.hpp), M_SQRT2 and
    M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -61,11 +61,10 @@ template <class L> struct Real5
         /* the mirrored pair (ic-1, ic) of the rows 1 and 3 of the block */
         Vec* y1 = ch1 + ic - 1;
         Vec* y3 = ch3 + ic - 1;
-        PF_PREFETCH(F, ch0 + i - 1, 1);
-        PF_PREFETCH(F, ch2 + i - 1, 1);
-        PF_PREFETCH(F, ch4 + i - 1, 1);
-        PF_PREFETCH(F, ch1 + ic - 1, -1);
-        PF_PREFETCH(F, ch3 + ic - 1, -1);
+        if (F & PF_ALL) {
+          prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1, ch4 + i - 1);
+          prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
+        }
         Reg dr1 = LD_PS1(wa1[i - 2]), di1 = LD_PS1(wa1[i - 1]);
         Reg dr2 = LD_PS1(wa2[i - 2]), di2 = LD_PS1(wa2[i - 1]);
         Reg dr3 = LD_PS1(wa3[i - 2]), di3 = LD_PS1(wa3[i - 1]);
@@ -184,11 +183,8 @@ template <class L> struct Real5
         /* the mirrored pair (ic-1, ic) of the rows 1 and 3 of the block */
         const Vec* x1 = cc1 + ic - 1;
         const Vec* x3 = cc3 + ic - 1;
-        PF_PREFETCH(F, ch0 + i - 1, 1);
-        PF_PREFETCH(F, ch1 + i - 1, 1);
-        PF_PREFETCH(F, ch2 + i - 1, 1);
-        PF_PREFETCH(F, ch3 + i - 1, 1);
-        PF_PREFETCH(F, ch4 + i - 1, 1);
+        if (F & PF_ALL)
+          prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1, ch3 + i - 1, ch4 + i - 1);
         const Reg ti4 = VADD(x2[1], x1[1]);
         const Reg ti1 = VSUB(x2[1], x1[1]);
         const Reg ti3 = VADD(x4[1], x3[1]);
@@ -332,7 +328,7 @@ template <class L> struct Real5
 
   A template of the layout L, as Real2. The backward pass writes 8 output
   streams (6 with radix 6), l1 vectors apart, which it prefetches on x86 as
-  passf8 does (see PF_PREFETCH): bodyb is its loop, radb8<F> the kernels
+  passf8 does (pass_policy.hpp): bodyb is its loop, radb8<F> the kernels
   with the flags F, and callb() picks one. The forward pass writes a single
   stream, 8 (6) vectors per k, and reads the 8 (6), which the hardware
   prefetchers follow, so radf8 is its only kernel, without flags, and a
@@ -379,14 +375,7 @@ template <class L> struct Real8
     static const Scalar sqrt2  = (Scalar) M_SQRT2;
     Vec* RESTRICT       ch_end = ch + l1;
     while (ch < ch_end) {
-      PF_PREFETCH(F, ch + 0 * l1, 1);
-      PF_PREFETCH(F, ch + 1 * l1, 1);
-      PF_PREFETCH(F, ch + 2 * l1, 1);
-      PF_PREFETCH(F, ch + 3 * l1, 1);
-      PF_PREFETCH(F, ch + 4 * l1, 1);
-      PF_PREFETCH(F, ch + 5 * l1, 1);
-      PF_PREFETCH(F, ch + 6 * l1, 1);
-      PF_PREFETCH(F, ch + 7 * l1, 1);
+      if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1);
       const Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
       const Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
       /* x_j = e_j + o_j, x_{j+4} = e_j - o_j: e_j from X0, X2, X4 and
@@ -484,12 +473,7 @@ template <class L> struct Real6
     static const Scalar sqrt3  = (Scalar) 1.7320508075688772935; /* 2*sin(2*pi/3) = sqrt(3) */
     Vec* RESTRICT       ch_end = ch + l1;
     while (ch < ch_end) {
-      PF_PREFETCH(F, ch + 0 * l1, 1);
-      PF_PREFETCH(F, ch + 1 * l1, 1);
-      PF_PREFETCH(F, ch + 2 * l1, 1);
-      PF_PREFETCH(F, ch + 3 * l1, 1);
-      PF_PREFETCH(F, ch + 4 * l1, 1);
-      PF_PREFETCH(F, ch + 5 * l1, 1);
+      if (F & PF_ALL) prefetch_rows<L, 6>(ch, l1);
       const Reg x0 = cc[0], r1 = cc[1], i1 = cc[2];
       const Reg r2 = cc[3], i2 = cc[4], x3 = cc[5];
       /* the inverse 3-point DFTs, of X0, X4, X2 into u and of X3, X1, X5
