@@ -1,0 +1,256 @@
+# Platforms and SIMD variants
+
+For someone who builds pffft for a certain architecture, for many CPUs at once, or with other
+variants than the default ones. [README.md](../README.md#building) has the general build.
+
+- [SIMD variants](#simd-variants)
+- [x86 and x86-64](#x86-and-x86-64)
+- [32-bit Arm](#32-bit-arm)
+- [64-bit Arm](#64-bit-arm)
+- [64-bit RISC-V](#64-bit-risc-v)
+- [PowerPC](#powerpc)
+- [WebAssembly](#webassembly)
+- [Arm Cortex-M](#arm-cortex-m)
+
+| Architecture | float | double | Fused multiply-add |
+|---|---|---|---|
+| x86, x86-64 | SSE; eight lanes with AVX2 and FMA | SSE2, AVX; eight lanes with AVX-512 | with FMA3 |
+| 32-bit Arm | NEON | scalar code | with VFPv4 |
+| 64-bit Arm | NEON | NEON | yes |
+| WebAssembly | WASM SIMD | WASM SIMD | with Relaxed SIMD |
+| 64-bit RISC-V | RVV 1.0 | RVV 1.0 | yes |
+| PowerPC | AltiVec | scalar code | yes |
+| Arm Cortex-M55, M85 | Helium, experimental | scalar code | yes |
+| others, such as ESP32 | scalar code | scalar code | if the compiler makes them |
+
+The backend follows the flags of the C++ compiler. On ESP32, Espressif's
+[ESP-DSP](https://github.com/espressif/esp-dsp) is probably faster, as it is written for these
+chips.
+
+## SIMD variants
+
+A build that chooses no target compiles pffft for the compiler's default target, the **baseline**,
+and again for each **variant** in the table of the architecture,
+`src/variants/<architecture>.cmake`. `pffft_new_setup()` takes the last variant in the table that
+the CPU and the operating system can run. pffft checks that once per process.
+
+There is only one variant
+
+- with `TARGET_C_ARCH` or `TARGET_C_EXTRA`;
+- with `-DPFFFT_SIMD_VARIANTS_FILE=` (empty) or `PFFFT_USE_SIMD=OFF`;
+- on architectures without a table, and in universal builds for macOS;
+- if the flags of the compiler enable the features of all variants already.
+
+`cmake` prints the variants, or why there is only one.
+
+**Which variant runs.** `pffft_default_variant()` names the one of this CPU,
+`pffft_variant_in_use()` that of a setup, and `pffft_variant_name(k)` number k of the library. The
+baseline is number 1. To force a variant, set the field `variant` of the tuning to k and call
+`pffft_new_setup_tuned()`. It returns NULL if the CPU cannot run it.
+
+**Results.** Two variants can differ in the last bits. Within a variant, a transform has the same
+bits in place and out of place, and ordered or reordered afterwards.
+
+**PFDSP** has variants of the mixers and the carrier generators, on x86-64 (`x86-64-v3`) and on
+32-bit Arm (`NEON`). It takes them from the same tables, by the C++ settings (`TARGET_CXX_ARCH`,
+`CMAKE_CXX_FLAGS`). `pfdsp_default_variant()` and `pfdsp_variant_name(k)` name them. They cannot be
+forced. The carrier generators give the same bits in each variant. The mixers do not: in most of
+them, the difference grows with the length of the block.
+
+### Another table
+
+Copy the table of the architecture, change it, and give it to CMake:
+
+```sh
+cmake -B build -DPFFFT_SIMD_VARIANTS_FILE=/path/to/variants.cmake
+```
+
+A line has the id of the variant, its precisions, the CPU features that it needs, and its flags for
+GCC and Clang and for clang-cl. This table has x86-64-v4 for single precision too:
+
+```cmake
+pffft_variant(x86_64_v3  f32,f64  PF_X86_V3                     "-march=x86-64-v3"  "/arch:AVX2")
+pffft_variant(x86_64_v4  f32,f64  PF_X86_V4|PF_X86_AVX512VBMI2  "-march=x86-64-v4"  "/arch:AVX512 -mno-prfchw")
+```
+
+The comment at the top of `src/variants/x86_64.cmake` has the rules. The most important ones:
+
+- The features are bits of `src/cpu_features/<architecture>.h`. They must name everything that the
+  flags enable. A variant whose flags enable more warns when it is compiled, and runs only where the
+  baseline has the same feature. `-march=znver4` is an example, as pffft does not detect all of its
+  extensions.
+- A new id needs a source for each precision, `src/variants/<id>_f32.cpp` with the line `#include
+  "../pffft.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_double.cpp"`.
+- There can be up to four variants per precision besides the baseline.
+
+### Several variants by hand
+
+A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, the ids of the
+variants of each precision in order, and the features of each. The sources of a variant also get its
+flags and its id. For x86-64 with Clang:
+
+```sh
+DEF="-DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
+CF="-O3 -Isrc -Iinclude -Iinclude/pffft $DEF"
+CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti -fno-finite-loops"   # GCC: -ffp-contract=on, not the last one
+cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c
+c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp
+c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp
+ar rcs libpffft.a *.o
+```
+
+Where the baseline is scalar code (32-bit Arm, RISC-V, PowerPC), all C++ sources also need
+`-DPFFFT_SCALVEC_ENABLED=1`. Otherwise the baseline has one lane and the variants have four.
+
+PFDSP needs its three `src/pf_*.cpp` and `src/pfdsp_dispatch*.cpp`. For variants on x86-64, all of
+its sources get `-DPFDSP_DISPATCH -DPFDSP_VARIANT_X86V3 -DPFDSP_REQUIRES_X86V3=PF_X86_V3`, and
+`src/pfdsp_variant_x86v3_mixer.cpp` and `src/pfdsp_variant_x86v3_carrier.cpp` are added with the
+flags of the variant.
+
+## x86 and x86-64
+
+**Variants** on x86-64 (32-bit x86 has none):
+
+| Variant | Runs on | What it adds |
+|---|---|---|
+| baseline, `SSE1` and `SSE2` | every x86-64 CPU | |
+| `x86_64_v3` | Intel from Haswell (2013), AMD from Excavator (2015) | fused multiply-add. float: 256-bit passes, eight lanes for complex transforms. double: AVX |
+| `x86_64_v4`, double only | Intel from Ice Lake (2019), but not hybrid CPUs (Alder Lake and later), AMD from Zen 4 (2022) | eight lanes for complex transforms, 32 registers |
+
+- `x86_64_v4` needs AVX512-VBMI2 besides the level x86-64-v4. So it does not run on Skylake-SP,
+  Cascade Lake and Cooper Lake, which lower their clock for 512-bit instructions.
+- Against `x86_64_v3`, complex transforms with eight lanes were 10 to 28% faster on average on five
+  CPUs, all others 0.1 to 2.7%. The Xeons lost 2 to 10% at some lengths. Single precision with
+  AVX-512 was no faster than `x86_64_v3`.
+- If the flags of the compiler enable x86-64-v3, `x86_64_v4` is the only variant left for double.
+  `-march=native` with GCC turns off what the CPU lacks, so it always gives one variant.
+
+**A build for one kind of CPU** gets fused multiply-add only if you ask for it: with
+`-DTARGET_C_ARCH=haswell`, `x86-64-v3` or later (clang-cl: `AVX2`), and the same `TARGET_CXX_ARCH`
+for PFDSP. Without it, the inner loop of a convolution takes 20 operations instead of 12. GCC's
+`-mavx512f` does not enable FMA. Add `-mfma`.
+
+**Alignment.** Buffers of doubles need 32 bytes. A build with variants also works with 16 bytes,
+which `malloc` gives, but do not rely on that.
+
+**Eight lanes** need no option: every source that is compiled for AVX2 and FMA (float) or AVX-512F
+and FMA (double) has them. To get the results and the order of four lanes, set
+`eight_lanes_max_complex` to 0 in the tuning. `PFFFT_DISABLE_WIDE` does so too, but makes single
+precision slower, because it also leaves out the 256-bit passes.
+
+## 32-bit Arm
+
+**Variants,** for float: the baseline, `NEON/armv7_neon` and `NEON/armv7_neon_vfpv4`, which has
+fused multiply-add (Cortex-A7, A15, A17, and 64-bit CPUs that run 32-bit code). The compilers of
+Debian, Ubuntu and Raspberry Pi OS do not enable NEON, so their baseline is scalar code. Android's
+does.
+
+- Builds for Linux, Android and FreeBSD have variants. Compilers for soft-float (armel) and bare
+  metal do not. Neither do builds with `PFFFT_USE_SCALAR_VECT=OFF`.
+- **Speed** against the scalar baseline: on a Raspberry Pi 2 (Cortex-A7) −1 to +15% with GCC 14 and
+  +12 to +33% with Clang 19, on a phone's Cortex-A78 and A55 +43 to +122%.
+- NEON flushes subnormal numbers to zero on these CPUs.
+
+**Alignment.** Float buffers need 8 bytes with NEON, and 16 on Android. With less, the program stops
+with a bus error.
+
+**Use Clang.** GCC generates poor NEON code for 32-bit Arm: it copies vectors in halves, with 1600
+64-bit loads and stores in the float kernels, against 181 with Clang (GCC 12.2, Clang 14). GCC 16.1
+does the same, and no flag changes it. The [bug
+report](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=43725) is from 2010. `cmake` prints a reminder.
+
+## 64-bit Arm
+
+NEON is a part of the architecture, so there are no variants, and nothing to choose. Float buffers
+need an alignment of 4 bytes, doubles of 16.
+
+README.md describes [targets without unaligned memory
+access](../README.md#targets-without-unaligned-memory-access).
+
+## 64-bit RISC-V
+
+**Variants:** the baseline, which is scalar code for RV64GC, and `RVV/rv64_v` for the vector
+extension V 1.0.
+
+- Builds for Linux and Android have variants, if the compiler does not enable V already, as
+  toolchains for the RVA23 profile do. The RVV backend needs GCC 14 or Clang 16. Older ones compile
+  it to scalar code, so there are no variants with them, and `cmake` reports `RVV (scalar code)` for
+  a build with V.
+- The variant runs where the kernel reports V 1.0 (`riscv_hwprobe`, Linux 6.4) and allows it for the
+  process (`AT_HWCAP`). The incompatible version 0.7.1 of T-Head cores does not count.
+- It works with every vector length from 128 bits on. A variant with `zvl256b` or the like never
+  runs, because pffft does not detect the vector length.
+- Its speed has not been measured on hardware.
+
+**`-DTARGET_C_ARCH=auto`** (and `TARGET_CXX_ARCH`) is the `native` of RISC-V: it enables V if the
+build machine has it, and `zvlNNNb` for longer vectors. It runs a small program for that. In a cross
+build the program runs under `CMAKE_CROSSCOMPILING_EMULATOR`, and without one the compiler's default
+is kept. `auto` excludes `-march` and `-mcpu` in the compiler flags.
+
+**QEMU** needs a CPU with V, for example:
+
+```sh
+-DCMAKE_CROSSCOMPILING_EMULATOR="qemu-riscv64-static;-L;/usr/riscv64-linux-gnu;-cpu;rv64,v=true,vlen=256,vext_spec=v1.0"
+```
+
+The libraries of Ubuntu 26.04 need `-cpu;rva23u64,vlen=256` and the program `qemu-riscv64`.
+
+## PowerPC
+
+**Variants,** for float: the baseline, which is scalar code, and `ALTIVEC/ppc_altivec` (PowerPC 7400
+and later G4, G5, POWER6 and later).
+
+- Big-endian builds for Linux and FreeBSD have them, if the compiler does not enable AltiVec
+  already. `ppc64le` always does, and so does Clang for 64-bit PowerPC.
+- For a build for one kind of CPU, use `-DTARGET_C_ARCH=7400` or the like, which gives `-mcpu`.
+- The speed has not been measured on hardware.
+
+**Alignment.** Float buffers need 16 bytes. AltiVec ignores the low bits of an address, so with less
+the results are wrong, without an error. A debug build of pffft checks the alignment.
+
+## WebAssembly
+
+CMake enables WASM SIMD (`-msimd128`) for each WebAssembly target. Add the flag in other build
+systems.
+
+With [Emscripten](https://emscripten.org/docs/getting_started/downloads.html):
+
+```sh
+emcmake cmake -B build
+cmake --build build
+ctest --test-dir build
+```
+
+With [WASI-SDK](https://github.com/WebAssembly/wasi-sdk), or another Clang for `wasm32`:
+
+```sh
+cmake -B build \
+  -DCMAKE_TOOLCHAIN_FILE=$WASI_SDK_PATH/share/cmake/wasi-sdk.cmake -DWASI_SDK_PREFIX=$WASI_SDK_PATH \
+  -DPFFFT_BUILD_TESTS=OFF -DPFFFT_BUILD_BENCHMARKS=OFF -DPFFFT_BUILD_EXAMPLES=OFF
+cmake --build build
+```
+
+The tests need `-D_WASI_EMULATED_PROCESS_CLOCKS` in the C flags, `-lwasi-emulated-process-clocks` in
+the linker flags, and `-DCMAKE_CROSSCOMPILING_EMULATOR=wasmtime`. The C++ tests use exceptions,
+which WASI-SDK does not support by default.
+
+**Relaxed SIMD** (`-DPFFFT_USE_WASM_RELAXED_SIMD=ON`) made transforms from 1024 points on 6 to 11%
+faster, on [runtimes that have it](https://caniuse.com/mdn-webassembly_relaxed-simd). It is off by
+default, because the runtime decides whether it rounds once or twice. So the last bits can differ
+between runtimes.
+
+## Arm Cortex-M
+
+These cores run the scalar code. The Cortex-M55 and M85 have the vector extension Helium. pffft has
+an **experimental** backend for it, for float: `-DPFFFT_USE_HELIUM=ON` with a compiler that targets
+such a core, or `-DPFFFT_ENABLE_HELIUM -mcpu=cortex-m55` without CMake. It gives correct results
+under QEMU, but nobody has measured its speed on hardware. It may be slower than the scalar code.
+Float buffers need an alignment of 8 bytes.
+
+To run the tests on QEMU's Cortex-M55 board, with `arm-none-eabi-gcc`, newlib and `qemu-system-arm`:
+
+```sh
+cmake -B build_m55 -DCMAKE_TOOLCHAIN_FILE=tests/cortex-m55/toolchain.cmake -DPFFFT_USE_HELIUM=ON
+cmake --build build_m55
+ctest --test-dir build_m55 -E "^bench_"      # the benchmarks need about 1 GiB of memory
+```
