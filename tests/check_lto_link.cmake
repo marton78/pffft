@@ -25,6 +25,8 @@ string(REPLACE "," ";" LIBS "${LIBS}")
 separate_arguments(FLAGS NATIVE_COMMAND "${FLAGS}")  # backslashes of Windows paths kept there
 separate_arguments(STDLIBS NATIVE_COMMAND "${STDLIBS}")
 
+# a directory of its own in WORK: it is deleted first
+set(WORK "${WORK}/pffft-check-lto-link")
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 set(objects ${OBJECTS})
