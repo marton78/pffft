@@ -993,8 +993,8 @@ static int test_eight_lanes(void)
    points with a factor 2^5 or more, transformed with them at every size and
    without them, both directions, ordered and not, also split; all with four
    lanes (eight_lanes_max_complex 0), whose loops these kernels replace.
-   Elsewhere the fields do nothing and the two agree trivially. Returns 1 on
-   failure. */
+   Elsewhere the fields do nothing and the two agree trivially. The setups run
+   the variant of --variant. Returns 1 on failure. */
 static int test_rows_bits(void)
 {
   static const char *what[] = { "the row kernels", "the [re | im] kernels" };
@@ -1010,6 +1010,7 @@ static int test_rows_bits(void)
     setup_t *s_on, *s_off;
     pffft_scalar *x, *y_on, *y_off, *w;
     PF(default_tuning)(&on, sizeof on);
+    if (g_tuning) on.variant = g_tuning->variant;
     on.eight_lanes_max_complex = 0;
     if (split) on.split_max_real = on.split_max_complex = 1024;
     off = on;
@@ -1024,9 +1025,12 @@ static int test_rows_bits(void)
     }
     s_on = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &on);
     s_off = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &off);
-    if (!s_on || !s_off) {
+    /* every length here is valid in every build */
+    if (!s_on || !s_off || (g_variant && strcmp(PF(variant_in_use)(s_on), g_variant) != 0)) {
+      printf("%s %d: %s\n", kind ? "complex" : "real", N, s_on && s_off ? "not the forced SIMD variant" : "no setup");
       PF(destroy_setup)(s_on);
       PF(destroy_setup)(s_off);
+      ret = 1;
       continue;
     }
     x = PF(aligned_malloc)((size_t)len * sizeof *x);
