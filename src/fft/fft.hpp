@@ -514,6 +514,16 @@ struct Fft
   static NEVER_INLINE(void)  real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                      const Vec* e);
 
+  /* the steps before and after the passes, for ordered and unordered transforms */
+  static ALWAYS_INLINE(void) cplx_finish(const Setup* setup, const Vec* in, Vec* out, bool ordered);
+  static ALWAYS_INLINE(void) real_finish(const Setup* setup, const Vec* in, Vec* out, bool ordered);
+  static ALWAYS_INLINE(void) cplx_prepare(const Setup* setup, const Vec* in, Vec* out,
+                                          bool ordered);
+  static ALWAYS_INLINE(void) real_prepare(const Setup* setup, const Vec* in, Vec* out,
+                                          bool ordered);
+  static ALWAYS_INLINE(void) uninterleave(int Ncvec, const Vec* in, Vec* out);
+  static ALWAYS_INLINE(void) copy_vectors(int Ncvec, const Vec* in, Vec* out);
+
   /* the transforms */
   static ALWAYS_INLINE(void) transform_body_1(const Setup* setup, const Scalar* finput,
                                               Scalar* foutput, Vec* scratch,
@@ -527,12 +537,12 @@ struct Fft
   static NEVER_INLINE(void)  transform_on_stack(const Setup* setup, const Scalar* finput,
                                                 Scalar* foutput, pffft_direction_t direction,
                                                 bool ordered);
-  static NEVER_INLINE(int)   transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0,
-                                              Vec* buff1, int ib, pffft_direction_t direction,
-                                              bool ordered);
-  static NEVER_INLINE(int)   transform_long(const Setup* setup, const Vec* vinput, Vec* buff0,
-                                            Vec* buff1, int ib, pffft_direction_t direction,
-                                            bool ordered);
+  static NEVER_INLINE(int) transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0,
+                                            Vec* buff1, pffft_direction_t direction, bool ordered);
+  static NEVER_INLINE(int) transform_long(const Setup* setup, const Vec* vinput, Vec* buff0,
+                                          Vec* buff1, pffft_direction_t direction, bool ordered);
+  static Vec* split_cplx(const Setup* setup, const Vec* in, Vec* a, Vec* b, bool forward,
+                         bool ordered, Thresholds thr);
 
   /* what a convolution writes */
   enum class Product {
