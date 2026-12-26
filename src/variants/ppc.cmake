@@ -12,8 +12,8 @@
 # powerpc port) and of Debian's for 64-bit big-endian PowerPC (POWER4) has
 # no AltiVec: pffft's 4xScalar code. Compilers whose default CPU has AltiVec
 # already (Ubuntu's cross compiler for ppc64, POWER7) build the AltiVec
-# backend as before, and so does Clang for 64-bit big-endian PowerPC, which
-# enables AltiVec whatever -mcpu says (only -mno-altivec turns it off).
+# backend without dispatch, and so does Clang for 64-bit big-endian PowerPC,
+# which enables AltiVec whatever -mcpu says (only -mno-altivec turns it off).
 # AltiVec runs float only: there is no AltiVec backend for double.
 #
 # -maltivec is added to the baseline's flags (a -mcpu there stays). Without

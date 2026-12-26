@@ -62,7 +62,7 @@ struct Sse2F64x4
   static constexpr int stack_align  = alignof(Vec);
 
   /* The vectors by value: by reference, with their halves loaded one by one,
-     Clang's loops of the real radix 3 and 5 are up to 40% longer. */
+     Clang's loops of the real radix 3 and 5 get longer. */
   static ALWAYS_INLINE(Vec) zero() { return {_mm_setzero_pd(), _mm_setzero_pd()}; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return {_mm_set1_pd(s), _mm_set1_pd(s)}; }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b)
@@ -85,8 +85,8 @@ struct Sse2F64x4
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
 
   /* The shuffles are _mm_shuffle_pd throughout: with _mm_unpacklo_pd and
-     _mm_unpackhi_pd, the same instructions, GCC copies more registers, and
-     the loops of split_top<4, 1> are up to 10% longer.
+     _mm_unpackhi_pd, the same instructions, GCC copies more registers,
+     which makes the loops of split_top<4, 1> longer.
      interleave2 and uninterleave2 take references, to load the lower halves of
      both inputs before the upper halves. */
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)

@@ -683,8 +683,8 @@ jobs:
     - uses: actions/checkout@v7
     - name: configure, build and test
       run: |
-        # a compiler whose default target is x86-64-v3 already does not
-        # dispatch (as it should): give it the plain x86-64 baseline here
+        # a compiler whose default target is x86-64-v3 leaves that variant out:
+        # give it the plain x86-64 baseline, so that the variant is tested
         $CC --version | head -1
         BASE=""
         if echo | $CC -dM -E - | grep -q "__AVX2__"; then
@@ -737,12 +737,12 @@ jobs:
     - name: the 256-bit kernels give the bits of the 128-bit loops
       if: matrix.v4 == false && !contains(matrix.opts, 'BUILD_SHARED_LIBS=ON')
       run: |
-        # single precision built for Haswell (AVX2 and FMA) with its 256-bit
-        # kernels and without them (PFFFT_DISABLE_WIDE): the same operations
-        # per element, so the same hashes of the outputs (test_pffft --hash);
-        # the first library must hold the row kernels and the second not:
-        # the complex one, CplxPass<...>::passf4<PF_ROWS> (PF_ROWS = 8), by its
-        # mangled name (Itanium: ...6passf4ILi8E...; Microsoft: ...passf4@$07@...)
+        # Single precision with the 256-bit kernels, and without them
+        # (PFFFT_DISABLE_WIDE). Both do the same operations per element, so the
+        # hashes of the outputs are the same (test_pffft --hash). The first
+        # library must hold the row kernels, the second must not. The search is
+        # for the mangled name of passf4<PF_ROWS> (PF_ROWS = 8):
+        # ...6passf4ILi8E... or, with clang-cl, ...passf4@$07@...
         for w in OFF ON; do
           # NO_BENCH_FFTS is split into words on purpose
           # shellcheck disable=SC2086
@@ -813,10 +813,7 @@ jobs:
         build/tests/$BUILD_TYPE/test_pfdsp.exe --expect-count=2 --expect-default=x86-64-v3
     - name: the 256-bit kernels give the bits of the 128-bit loops
       run: |
-        # as on Linux: single precision with /arch:AVX2, with and without its
-        # 256-bit kernels (PFFFT_DISABLE_WIDE), must hash the same, and only
-        # the first library holds the row kernels (passf4@$07@, clang-cl's
-        # name of passf4<PF_ROWS>: see Linux)
+        # as on Linux (build_x86_dispatch)
         for w in OFF ON; do
           # TOOLSET and NO_BENCH_FFTS are split into words on purpose
           # shellcheck disable=SC2086
@@ -897,8 +894,7 @@ jobs:
     - name: builds that do not dispatch, and a partial baseline that does
       run: |
         # PFFFT and PFDSP decide each with its own options (TARGET_C_ARCH and
-        # TARGET_CXX_ARCH), both with the flags of C++, which pffft's kernels
-        # are
+        # TARGET_CXX_ARCH), both with the flags of C++
         . .github/scripts/qemu-dispatch.sh
         configure() {  # <build dir> <expected text of the report for PFFFT> <for PFDSP> <cmake options>
           dispatch_configure "$1" "$2" "${@:4}"

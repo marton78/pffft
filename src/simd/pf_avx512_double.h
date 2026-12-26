@@ -73,7 +73,7 @@ struct Avx512F64x8
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm512_fnmadd_pd(a, b, c); }
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm512_loadu_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm512_loadu_pd(p); }
-  /* no prefetch(): it made the transforms slower (fft/pass_policy.hpp says how much) */
+  /* no prefetch(), which made these transforms slower: see docs/tuning.md */
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {

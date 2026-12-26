@@ -26,10 +26,8 @@
  * shift_unroll and of the recursive oscillator. Those of shift_addfast and
  * of shift_limited_unroll, and the three _sse_ loops (which differ in the
  * layout of their tables), are checked against the reference only: their
- * loops are written differently, and compilers fuse or schedule them
- * differently (clang with -ffp-contract=fast; Apple clang's Debug build
- * with the address sanitizer on arm64 for the _sse_ loops), so the source
- * does not promise the same bits. The
+ * loops are written differently, and compilers may fuse or schedule them
+ * differently, so the source does not promise the same bits. The
  * addfast and unroll pairs compute the phase they return for the next call
  * with the same expression, outside the loop: that must be the same.
  *
@@ -46,7 +44,6 @@
  *
  * The recursive oscillators also change their rate in the middle
  * (..._update_rate): the phase goes on from where it was, at the new rate.
- * The bounds below were measured.
  *
  * shift_table_cc looks its sines up in a table of TABLE_SIZE entries over a
  * quarter turn: the sine at the phase rounded down to an entry, the cosine
@@ -132,22 +129,13 @@ typedef struct mixer_info {
 
 /* Bounds: about 4 times the largest error |out - reference| measured, over
  * all rates, starting phases and lengths below (the input of modulus <= 1).
- * Measured in 26 builds (Release unless -O0 is named), whose results fall
- * into two groups:
+ * The errors of GCC and Clang on x86-64, arm64, RISC-V, Cortex-M55 and
+ * WebAssembly fall into two groups:
  *
  *   fused:   multiplies and adds fused, by the code (_mm_fmadd_ps) or by
- *            the compiler: arm64 with NEON (Apple clang 21, clang 21,
- *            gcc 15) and without (PFFFT_USE_SIMD=OFF: Apple clang, gcc
- *            15), x86-64-v3 (gcc 13, gcc 15, clang 21; Apple clang with
- *            TARGET_CXX_ARCH=haswell under Rosetta), clang with
- *            -ffp-contract=fast (Apple clang 21 and clang 21 on arm64,
- *            clang 21 at x86-64-v3), Cortex-M55 (gcc arm-none-eabi 14.2
- *            and 15.3, scalar), RISC-V under qemu (gcc 15 RVA23; gcc 14
- *            rv64gc; gcc 13 and 14 rv64gcv)
- *   unfused: x86-64 baseline, SSE (gcc 15, clang 21, Apple clang under
- *            Rosetta), WebAssembly (Emscripten, scalar), arm64 gcc 15
- *            with -ffp-contract=off, gcc 15 at -O0 (arm64, x86-64,
- *            x86-64-v3)
+ *            the compiler
+ *   unfused: no fused multiply-add, as on the x86-64 baseline, or with
+ *            -ffp-contract=off
  *
  *   function                            fused     unfused   bound
  *   shift_math_cc                       3.40e-4   3.40e-4   1.5e-3
@@ -167,25 +155,13 @@ typedef struct mixer_info {
  *   shift_recursive_osc_update_rate     9.47e-5   9.47e-5   4e-4
  *   shift_recursive_osc_sse_update_rate 1.09e-4   1.69e-4   8e-4
  *
- * The _sse_ loops with pffft's other SIMD backends, under QEMU or Node.js:
- * 32-bit Arm NEON (gcc 13, clang 18; also the four-lane scalar code),
- * AltiVec with and without VSX (gcc 14; clang 19 without), RVV (gcc 14 and
- * 15), WebAssembly with and without relaxed SIMD (Emscripten), Helium (gcc
- * arm-none-eabi): their errors are those above, except the modulus of the
- * limited unroll loops where the division and square root are estimates
- * refined by Newton steps: 32-bit Arm NEON 1.96e-7 (1.88e-7 with VFPv4 or
- * ARMv8), AltiVec without VSX 2.00e-7. With GCC, the four-lane scalar
- * code's _sse_ loops never fuse (see pf_mixer.cpp): the modulus of the
- * limited unroll loops is then 1.78e-7, as with Clang where the target
- * has no FMA. Where it has FMA, the recursive oscillator's errors with
- * GCC stay close to the fused column (2.09e-4, 1.11e-4 after an update
- * of the rate), as its update of the rate, which sets its state and
- * constants, still fuses.
+ * The _sse_ loops have the same errors with every SIMD backend. The modulus
+ * of the limited unroll loops is the exception: up to 2.00e-7 where the
+ * division and square root are estimates refined by Newton steps (32-bit Arm
+ * NEON, AltiVec without VSX).
  *
- * (*) measured in two builds only, Apple clang 21 on arm64 and under Rosetta
- * at x86-64; as for shift_math_cc,
- * the phase sets the error (the table adds at most one step,
- * pi/2/TABLE_SIZE = 2.4e-5).
+ * (*) as for shift_math_cc, the phase sets the error (the table adds at most
+ * one step, pi/2/TABLE_SIZE = 2.4e-5).
  *
  *   shift_table_cc, table of 16 (*)     9.18e-2   9.18e-2   1.08e-1
  *
@@ -196,9 +172,7 @@ typedef struct mixer_info {
  * increment of a block (the recursive oscillators); it grows with n. The
  * addfast and unroll loops return the phase for the next call as p0 + n*w
  * brought into [-pi, pi], computed in double: "returned phase" is its
- * distance from that value, modulo 2*pi, after the first of two calls
- * (computed in float, it was off by up to 0.016 after 2048 samples near
- * rate 0.5, which made two calls far worse than one).
+ * distance from that value, modulo 2*pi, after the first of two calls.
  *
  * "from 1.01" is the error from sample 128 on of a run whose phasor starts
  * with modulus 1.01 (see above): the first renormalisation brings back the
@@ -210,11 +184,9 @@ typedef struct mixer_info {
  * within this one.
  *
  * Two calls must give the bits of one where split_bits says so, which it
- * does not for shift_recursive_osc_cc and _inp_c: built by gcc for
- * Cortex-M55, two calls of them differ from one in the last bits from the
- * first sample of the second call on (within the bound). That is gcc's
- * Helium code with fused multiply-adds: neither -ffp-contract=off nor
- * -fno-tree-vectorize shows it. */
+ * does not for shift_recursive_osc_cc and _inp_c: with gcc's code for
+ * Cortex-M55 (Helium, fused multiply-adds), two calls of them differ from
+ * one in the last bits (within the bound). */
 static const mixer_info mixers[M_COUNT] = {
     {"shift_math_cc", 1, 0, 1, PHASE_N, 1, 0, 1.5e-3, 0},
     {"shift_table_cc", 1, 0, 1, PHASE_N, 1, 0, 1.5e-3, 0},

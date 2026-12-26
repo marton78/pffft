@@ -48,13 +48,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define qof(complexf_input_p,i) (*(((float*)complexf_input_p)+2*(i)+1))
 
 /* The phase p + n*w brought into [-pi, pi], for the next call of a mixer
-   that returns it. In double: n*w is many turns for a long block, and in
-   float its rounding, and that of subtracting a float 2*pi turn by turn,
-   left the phase off by up to about 0.016 after 2048 samples. The turns
-   taken off are of 2*PI_D, not 2*PI: with the float PI, 1.8e-4 after
-   2048 samples near rate 0.5. rint() is one instruction on arm64 and with
-   SSE4.1; at the x86-64 baseline gcc inlines it, Clang calls the C
-   library's. */
+   that returns it. In double: n*w is many turns for a long block, and its
+   rounding in float would be an error of the phase. The turns taken off are
+   of 2*PI_D, not 2*PI, as the error of the float PI grows with every turn. */
 static float next_phase(float p, int n, float w)
 {
     double a = (double)p + (double)n * (double)w;
@@ -96,11 +92,10 @@ static float next_phase(float p, int n, float w)
 #endif
 
 /* GCC for 32-bit Arm with NEON, which has 32 double registers (D32): the
-   recursive oscillators' loops spill more (about 150 instructions instead
-   of 127 in shift_recursive_osc_cc), 23-33% slower on a Cortex-A7 and an
-   A55 than with 16 (VFPv3-D16, Debian's and Ubuntu's armhf baseline). Their
-   scalar code needs no NEON: compiled for the 16-register FPU (with VFPv4's
-   fused multiply-add where the build has it), the same arithmetic. */
+   recursive oscillators' loops spill more and are slower than with 16
+   (VFPv3-D16, Debian's and Ubuntu's armhf baseline). Their scalar code needs
+   no NEON: compiled for the 16-register FPU (with VFPv4's fused multiply-add
+   where the build has it), the same arithmetic. */
 #if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
     defined(__ARM_NEON)
 #  if defined(__ARM_FEATURE_FMA)
@@ -115,9 +110,8 @@ static float next_phase(float p, int n, float w)
 /* GCC for 32-bit Arm with NEON: its straight-line (SLP) vectoriser turns
    the eight scalar stores per iteration of shift_addfast_inp_c into two
    128-bit stores by writing the results to the stack one float at a time
-   and reading them back as vectors, which made it 14% slower than the
-   scalar code on a Cortex-A7. Without the SLP vectoriser it stores them as
-   the scalar code does. */
+   and reading them back as vectors, which is slower than the scalar code.
+   Without the SLP vectoriser it stores them as the scalar code does. */
 #if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
     defined(__ARM_NEON)
 #  define PF_MIXER_NO_SLP __attribute__((optimize("no-tree-slp-vectorize")))
@@ -143,19 +137,17 @@ using Ops = PF_OPS; /* for the macros of the operations */
 }
 
 /* GCC with the four-lane scalar code: the _sse_ loops without contraction.
-   With it, GCC (13 to 15 for x86-64-v3, 15 for arm64, 14 for Cortex-M55
-   without PFFFT_USE_HELIUM) fused the multiply-adds of the lanes that its
-   straight-line (SLP) vectoriser had grouped differently in different
-   copies of the same update (at x86-64-v3: the phasor a call carries on and
-   the one it stores for the next call), so two calls differed from one in
-   their last bits. Unfused, the copies round alike, where floats are
-   computed in float (not with x87's excess precision). Clang contracts
-   only within an expression by default. Contracting across statements
-   (Clang 21 with -ffp-contract=fast, icx by default) still gave two calls
-   the bits of one where the loops were compiled apart from their callers,
-   but not, with Clang 21 for arm64 and icx for x86-64-v3, where they were
-   inlined into a caller in the same translation unit. icc and nvc++
-   define __GNUC__ but warn on the attribute. */
+   The compiler makes several copies of the same update of the phasor: one
+   that a call carries on with, and one that it stores for the next call.
+   GCC (13 to 15) groups the lanes of these copies differently (its
+   straight-line, SLP, vectoriser) and then fuses different multiply-adds, so
+   that two calls would differ from one in their last bits. Unfused, the
+   copies round alike, where floats are computed in float (not with x87's
+   excess precision). Clang contracts only within an expression by default,
+   which is safe. With contraction across statements (-ffp-contract=fast, the
+   default of icx), two calls can differ from one where the loops are inlined
+   into their caller. icc and nvc++ define __GNUC__ but warn on the
+   attribute. */
 #if defined(PFFFT_SIMD_DISABLE) && defined(__GNUC__) && !defined(__clang__) && \
     !defined(__INTEL_COMPILER) && !defined(__NVCOMPILER)
 #  define PF_MIXER_SSE_NO_CONTRACT __attribute__((optimize("fp-contract=off")))
@@ -298,7 +290,6 @@ shift_addfast_data_t shift_addfast_init(float rate)
 float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_addfast_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
-    //fprintf(stderr, "shift_addfast_cc: input_size = %d\n", input_size);
     float cos_start=cosf(starting_phase);
     float sin_start=sinf(starting_phase);
     float cos_vals_0, cos_vals_1, cos_vals_2, cos_vals_3,
@@ -334,7 +325,6 @@ float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_
 PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
-    //fprintf(stderr, "shift_addfast_cc: input_size = %d\n", input_size);
     float cos_start=cosf(starting_phase);
     float sin_start=sinf(starting_phase);
     float tmp_inp_cos, tmp_inp_sin,
@@ -401,7 +391,6 @@ void shift_unroll_deinit(shift_unroll_data_t* d)
 float shift_unroll_cc(complexf *input, complexf* output, int input_size, shift_unroll_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
-    //fprintf(stderr, "shift_addfast_cc: input_size = %d\n", input_size);
     float cos_start = cosf(starting_phase);
     float sin_start = sinf(starting_phase);
     float cos_val = cos_start, sin_val = sin_start;
@@ -964,8 +953,8 @@ void gen_recursive_osc_c(complexf* output,
         // output complex oscillator value
 #ifdef PF_MIXER_NEON_VST2
         // Clang for 32-bit Arm stores the interleaved values one at a time
-        // (16 single-lane stores and their addresses), 24% slower on a
-        // Cortex-A7 than the scalar code: NEON's interleaving store instead
+        // (16 single-lane stores and their addresses), which is slower than the
+        // scalar code: NEON's interleaving store instead
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j+=4)
         {
             float32x4x2_t c;

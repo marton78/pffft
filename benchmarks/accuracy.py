@@ -34,6 +34,11 @@ backward on a random spectrum. The round trip is shown, not judged: errors of
 the twiddles largely cancel in it. docs/accuracy.md has the calibration
 of the tolerances.
 
+On x86-64 with AVX2, some complex transforms run with eight lanes. Split ones
+always run with four, which give other bits, so the check of the split library
+fails. Check in two runs: the four lanes with --tune '*=eight=0', the eight
+lanes with --no-split --xform cplx (docs/accuracy.md, "Eight lanes").
+
 --cmake A="ARGS" builds A's libraries with these CMake arguments added (B,
 or * for both, likewise): e.g. --cmake B="-DPFFFT_DISABLE_PREFETCH=ON" checks a
 build without the prefetches. On Windows both are built with clang-cl
@@ -73,9 +78,7 @@ import targets
 # (up to six radix-5 passes)
 DEFAULT_SIZES = "all,picked"
 DEFAULT_MAX = 4194304
-# Tolerances, about 8 times what an arithmetic change without an effect on
-# accuracy gives (3c480ca against its parent on the M2: 0.6% at most per
-# case, 0.7% per class); see docs/accuracy.md.
+# The tolerances: docs/accuracy.md says why these
 CASE_TOL = 0.05
 CLASS_TOL = 0.01
 

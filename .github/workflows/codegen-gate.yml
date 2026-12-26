@@ -2,10 +2,10 @@ name: Codegen gate
 
 # Compares the code that the compilers generate for a pinned reference
 # (.github/codegen-reference), the merge base and the head, function by
-# function, and the bits of the results (benchmarks/codegen_gate.py,
-# benchmarks/README.md "Codegen gate"). Every pull request runs it, whatever
-# its base branch, so that a pull request stacked on another one is checked
-# too; workflow_dispatch runs it for any branch against a base of choice.
+# function, and the bits of the results (docs/codegen-gate.md). Every pull
+# request runs it, whatever its base branch, so that a pull request stacked on
+# another one is checked too; workflow_dispatch runs it for any branch against
+# a base of choice.
 on:
   pull_request:
   workflow_dispatch:

@@ -29,7 +29,7 @@
 #include <utility>
 #endif
 
-/* define own constants required to turn off g++ extensions .. */
+/* math.h of strict C++ need not have M_PI */
 #ifndef M_PI
   #define M_PI    3.14159265358979323846  /* pi */
 #endif
@@ -323,7 +323,7 @@ ZPRejectTest(int N)
 }
 
 // exercise the public wrapper surface for the unscaled and zero-phase
-// convolutions added to Fft<T>: unscaled convolve must match
+// convolutions of Fft<T>: unscaled convolve must match
 // convolve(.., 1.0), the zero-phase path must reproduce a time-domain
 // circular convolution, and COMPLEX setups must reject zp conversion.
 template<typename T>

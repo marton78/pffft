@@ -483,14 +483,14 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   {
     for ( i = 0; i < lenC; ++i )
     {
-      X[2*i  ] = (float)(i % 4093);  /* 4094 is a prime number. see https://en.wikipedia.org/wiki/List_of_prime_numbers */
+      X[2*i  ] = (float)(i % 4093);  /* 4093 is a prime number. see https://en.wikipedia.org/wiki/List_of_prime_numbers */
       X[2*i+1] = (float)((i+2048) % 4093);
     }
   }
   else
   {
     for ( i = 0; i < len; ++i )
-      X[i] = (float)(i % 4093);  /* 4094 is a prime number. see https://en.wikipedia.org/wiki/List_of_prime_numbers */
+      X[i] = (float)(i % 4093);  /* 4093 is a prime number. see https://en.wikipedia.org/wiki/List_of_prime_numbers */
   }
   X[ len    ] = INVALID_FLOAT_VAL;
   X[ len +1 ] = INVALID_FLOAT_VAL;
@@ -628,7 +628,6 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
           printf("  convolution '%s' output size %ld == (cplx) len %d + %ld\n", convCases[yi].text, (long)outN[yi], len / cplxFactor, (long)(outN[yi] - len / cplxFactor));
         }
         aSpeedFactor[yi] = 1.0;
-        /*  */
         yRangeMin = FLT_MAX;
         yRangeMax = FLT_MIN;
         for ( i = 0; i < refOutLen; ++i )

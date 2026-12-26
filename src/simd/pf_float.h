@@ -38,25 +38,6 @@
 #include <stdint.h>
 
 
-/*
- *  SIMD reference material:
- *
- * general SIMD introduction:
- * https://www.linuxjournal.com/content/introduction-gcc-compiler-intrinsics-vector-processing
- *
- * SSE 1:
- * https://software.intel.com/sites/landingpage/IntrinsicsGuide/
- *
- * ARM NEON:
- * https://developer.arm.com/architectures/instruction-sets/simd-isas/neon/intrinsics
- *
- * Altivec:
- * https://www.nxp.com/docs/en/reference-manual/ALTIVECPIM.pdf
- * https://gcc.gnu.org/onlinedocs/gcc-4.9.2/gcc/PowerPC-AltiVec_002fVSX-Built-in-Functions.html
- * better one?
- *
- */
-
 #include "pf_may_alias.h" /* PF_MAY_ALIAS, on every backend's Union */
 #include "pf_ops_settings.h"
 

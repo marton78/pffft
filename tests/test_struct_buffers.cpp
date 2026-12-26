@@ -1,15 +1,10 @@
 /* pffft compiled together with callers whose buffers are members of their
-   own structs or arrays of them. The backends whose vector is a struct (the
-   four-lane scalar code; double precision with SSE2, NEON and WebAssembly
-   SIMD) read and write the buffers through pointers to it, and before their
-   types got GCC's may_alias attribute, GCC 12 to 16 concluded that pffft
-   touched none of the callers' objects: it removed a caller's copy into an
-   input as a dead store, and read an output's old values after the call.
-   Every backend reads and writes single lanes of the buffers through its
-   v4sf_union, which had the attribute on those backends only: without
-   it, GCC read the old values of those lanes back, from arrays of
-   std::complex too, and even after a call it did not inline (the cases
-   "lanes" in test_struct_buffers_impl.h).
+   own structs or arrays of them. pffft reads and writes the buffers through
+   pointers to its vector types, some of which are structs, and single lanes
+   through a union. Without the attribute may_alias on these types, GCC (12 to
+   16) concludes that pffft touches none of the callers' objects: it removes a
+   caller's copy into an input as a dead store, and reads an output's old
+   values after the call (src/simd/pf_may_alias.h).
 
    The library's sources are compiled into the test, without SIMD or with
    the build's backend (tests/CMakeLists.txt): with

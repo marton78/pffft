@@ -5,8 +5,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-/* SSE and co like 16-bytes aligned pointers
- * with a 64-byte alignment, we are even aligned on L2 cache lines... */
+/* 64 bytes: a cache line, and more than any SIMD backend needs */
 #define MALLOC_V4SF_ALIGNMENT 64
 #define EXTRA_BYTES_FOR_ALIGNMENT_AND_A_POINTER (MALLOC_V4SF_ALIGNMENT - 1 + sizeof(void*))
 
@@ -25,7 +24,6 @@ static void Valigned_free(void *p) {
 
 static int next_power_of_two(int N) {
   /* https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2 */
-  /* compute the next highest power of 2 of 32-bit v */
   unsigned v = N;
   v--;
   v |= v >> 1;

@@ -34,8 +34,8 @@ case $DISPATCH in off*) dispatch=false ;; *) dispatch=true ;; esac
 
 db=$build/compile_commands.json
 [ -s "$db" ] || { echo "::error::$db is missing or empty"; exit 1; }
-# grep exits with 1 when nothing matches, which is fine here
-# one line per command (a command may hold \" as in -DX=\"A|B\")
+# one line per command (a command may hold \" as in -DX=\"A|B\"). grep exits
+# with 1 when nothing matches, which is fine here
 cmds=$({ grep '"command": ' "$db" || [ $? -eq 1 ]; })
 variant_cmds=$({ grep -E 'src/variants/[A-Za-z0-9_]+_f(32|64)\.c' <<< "$cmds" || [ $? -eq 1 ]; })
 other_cmds=$({ grep -vE 'src/variants/[A-Za-z0-9_]+_f(32|64)\.c|test_fused_rounding_(float|double)_rv64_v_ops\.dir' <<< "$cmds" \

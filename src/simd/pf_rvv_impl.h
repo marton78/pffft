@@ -66,7 +66,7 @@ struct PF_RVV_OPS
 
   static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
   /* not Vec{s, s, s, s}: with it, GCC 14 makes some loops for double much
-     longer (radb4: 280 -> 485 instructions), though most get shorter */
+     longer (radb4), though most get shorter */
   static ALWAYS_INLINE(Vec) set1(Scalar s)
   {
     const Vec v = {s};
@@ -89,7 +89,7 @@ struct PF_RVV_OPS
   /* both results before the first output: with each written right away,
      GCC 14 makes the loops of zreorder longer for double. In uninterleave2
      it is the other way round: with both results first, the loop of
-     real_reorder_preprocess grows from 350 to 447 instructions at -O2. */
+     real_reorder_preprocess gets longer at -O2. */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const Vec l = __builtin_shufflevector(a, b, 0, 4, 1, 5);
@@ -126,9 +126,9 @@ struct PF_RVV_OPS
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_OPERATORS
 
 /* A macro, not a function of the struct: with a function, in any form,
-   Clang 18 computes the rows in another order, and the loop of
-   real_reorder_preprocess grows from 193 to 222 instructions for double.
-   Clang 21 to 23 do as well with a function. */
+   Clang 18 computes the rows in another order, which makes the loop of
+   real_reorder_preprocess longer for double. Clang 21 to 23 do as well with a
+   function. */
 #  define VTRANSPOSE4(r0, r1, r2, r3)                                                    \
     do {                                                                                 \
       const typename Ops::Vec row_0 = (r0);                                              \

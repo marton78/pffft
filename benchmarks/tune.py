@@ -50,7 +50,7 @@ default where nothing beats it clearly. Run it twice; a row should rest on
 both runs. -o DIR keeps the CSVs.
 
 The prefetch thresholds are swept on x86 only, in a build for generic
-x86-64 (x86-64-v3, or -v2 without AVX2; MSVC: as for this CPU): a build for
+x86-64 (x86-64-v3, or -v2 without AVX2; clang-cl: as for this CPU): a build for
 an AMD Zen CPU, as -march=native gives with gcc and clang, leaves the
 prefetching code out, and the row must also serve builds that have it.
 

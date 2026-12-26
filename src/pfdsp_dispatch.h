@@ -108,8 +108,8 @@ const struct pfdsp_variant *pfdsp_dispatch_variant(void) PFDSP_HIDDEN;
 /* Each dispatching file keeps a pointer to its table of the chosen
    variant (PFDSP_DISPATCH_FILE), so that a public function is two loads
    and an indirect jump: the generators take a few nanoseconds on short
-   blocks, which a call to pfdsp_dispatch_variant() on every call would
-   cost a third of. The pointer starts at a table of the file's own
+   blocks, and a call to pfdsp_dispatch_variant() on every call would be a
+   large part of that. The pointer starts at a table of the file's own
    functions that look the variant up, store its table and call on, as a
    resolver does for an ifunc. The tables are constant data, ready before
    any code runs, so the pointer needs no ordering: a thread that still

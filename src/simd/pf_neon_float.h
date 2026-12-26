@@ -178,7 +178,7 @@ struct NeonF32x4
 
 /* The macros copy the inputs before the call and the outputs after it. If the
    functions write the outputs, Clang computes the addresses in another way, and
-   either the loop of passb8_il or that of passb4_il gets 5% longer. */
+   either the loop of passb8_il or that of passb4_il gets longer. */
 #  define PF_NEON_SHUFFLE(function, a, b, out0, out1) \
     do {                                              \
       const typename Ops::Reg a_ = (a), b_ = (b);     \

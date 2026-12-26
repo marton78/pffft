@@ -34,9 +34,6 @@ typedef PFFFT_Setup setup_t;
 #  define VALIDATE_SIMD validate_pffft_simd_ex
 #  define VALIDATE_SIMD_VARIANT validate_pffft_simd_variant_ex
 #else
-/*
-Note: adapted for double precision dynamic range version.
-*/
 #include "pffft/pffft_double.h"
 
 typedef double pffft_scalar;
@@ -64,7 +61,7 @@ static int g_expect_eight_lanes = 0;
 #define TEST_NEW_SETUP(N, kind) \
   (g_tuning ? PF(new_setup_tuned)(N, kind, g_tuning) : PF(new_setup)(N, kind))
 
-/* define own constants required to turn off g++ extensions .. */
+/* math.h of strict C99 need not have M_PI */
 #ifndef M_PI
   #define M_PI    3.14159265358979323846  /* pi */
 #endif
@@ -72,12 +69,10 @@ static int g_expect_eight_lanes = 0;
 /* EXPECTED_DYN_RANGE in dB:
  * single precision float has 24 bits mantissa
  * => 24 Bits * 6 dB = 144 dB
- * allow a few dB tolerance (even 144 dB looks good on my PC)
+ * allow a few dB tolerance
  *
  * Sizes with factors 3 or 5 need more, inexact twiddle multiplies per
- * output than powers of two; measured floor is ~136 dB in float (vs 145
- * for powers of two), so allow 8 dB less there. In double the measured
- * floor is > 240 dB for every tested size.
+ * output than powers of two, so allow 8 dB less there in float.
  */
 #ifdef PFFFT_ENABLE_FLOAT
 #define EXPECTED_DYN_RANGE  140.0
@@ -135,7 +130,7 @@ int test(int N, int cplx, int useOrdered) {
      whose input span is a multiple of 16 sees identical inputs and the
      radix-3/5 codelets' outputs are zero no matter what their twiddle
      constants are. For non-power-of-two N use a step coprime to N (full
-     period, every stage sees distinct inputs). Powers of two keep N/16,
+     period, every pass sees distinct inputs). Powers of two keep N/16,
      which also visits the DC and Nyquist bins. Below N = 32 that would
      give a step of 0 or less: there, every bin (step 1). */
   if ( step < 1 )
@@ -434,15 +429,11 @@ static int test_zconvolve_unscaled(int N)
   return retError;
 }
 
-/* pffft_zconvolve_accumulate() is public API with no coverage in this
-   suite and no caller anywhere in the library, so nothing exercised it
-   at all -- which is how a misspelled guard around an alternative
-   implementation of this very loop went unnoticed for years.
-
-   Invariant: the destination must end up as its previous content plus
-   what pffft_zconvolve_scale() writes for the same inputs, which is an
-   independently written loop. Pre-filling the destination with distinct
-   nonzero values makes a short trip count or a dropped tail fail too.
+/* pffft_zconvolve_accumulate(): the destination must end up as its
+   previous content plus what pffft_zconvolve_scale() writes for the same
+   inputs, which is an independently written loop. Pre-filling the
+   destination with distinct nonzero values makes a short trip count or a
+   dropped tail fail too.
    The accumulate fuses its multiply-add where the hardware allows, so
    this is a 1-ULP comparison rather than a bit-exact one. */
 static int test_zconvolve_accumulate(int N, int cplx)
@@ -573,8 +564,8 @@ static int test_zerophase(int N)
 
   /* zero-phase invariants, layout-independent by construction:
      1) conversion writes EVERY lane of its destination -- sentinel-fill
-        first so unwritten lanes cannot hide (this is exactly what the
-        vector-1 defect violated); no lane-value assumptions needed.
+        first so unwritten lanes cannot hide; no lane-value assumptions
+        needed.
      2) conversion is linear in scaling.
      Lane-level value correctness is covered by the cross-check and the
      time-domain round-trip below, which compare whole buffers without
@@ -608,9 +599,8 @@ static int test_zerophase(int N)
     }
   }
 
-  /* documented aliasing: in == out must work (this was the crux of the
-     vector-1 defect: a naive zero-then-restore order destroys the
-     Nyquist lane before it is read) */
+  /* documented aliasing: in == out must work (zeroing the lanes before
+     they are saved would destroy the Nyquist lane before it is read) */
   {
     for ( j = 0; j < N; ++j )
       CRef[j] = H[j];

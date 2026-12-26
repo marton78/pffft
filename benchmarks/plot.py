@@ -41,11 +41,9 @@ POW2_ONLY = {"vdsp", "green", "ooura"}  # engines that support powers of two onl
 # what it is: Green FFT green, vDSP (Apple only) gray, FFTW orange with
 # fftw-meas as a pale fftw-est (45% of the way to the surface), pffft the
 # strongest blue. The others were then picked, within a hue each (PocketFFT
-# brown, KISS FFT pink, FFTPACK crimson, Ooura navy, MKL teal), to be as
-# different as possible in OKLab, for every pair, since any two lines can
-# cross: without MKL the worst pair is 15.2 apart (x100) to normal vision and
-# 7.8 under simulated protan or deutan vision (Machado et al. 2009); MKL,
-# x86 only and never next to vDSP, is at least 14.0 and 9.5 from the others.
+# brown, KISS FFT pink, FFTPACK crimson, Ooura navy, MKL teal), so that every
+# pair is easy to tell apart, as any two lines can cross. The measure is the
+# distance in OKLab, for normal and for simulated protan and deutan vision.
 # pffft@LABEL engines take the colors of the libraries that are absent.
 SERIES = {"pffft": "#2a78d6", "fftw-est": "#e16037", "fftw-meas": "#eda68f", "vdsp": "#848380",
           "pocketfft": "#633416", "kissfft": "#cf76bb", "fftpack": "#c1154f", "green": "#42660a",
@@ -294,7 +292,6 @@ def plot_engines(args, files, plt) -> None:
                     v = cases.get((e, prec, xform, m))
                     if not v:
                         continue
-                    # floating-point log2, see commit 419a7e60cd1
                     flops = (5 if xform == "cplx" else 2.5) * n * math.log2(n)
                     vals = [flops / x for x in v]  # per cycle, or per ns: GFLOPS
                     pts[0 if results.is_pow2(n) else 1].append((n, *results.summary(vals)))

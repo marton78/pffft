@@ -38,8 +38,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 /* 32-bit Arm: Clang compiles a loop that stores a fixed period of values
    so that it loads the period from memory again in every iteration
-   (ARMv7, position-independent code), which made the NEON copy of the
-   generators below up to 41% slower than the scalar code on a Cortex-A7.
+   (ARMv7, position-independent code). The NEON copy of the generators
+   below is then slower than the scalar code.
    Written from a local array, the period stays in registers. Elsewhere the
    loops stay as they are: compilers for other targets keep the period in
    registers already. */

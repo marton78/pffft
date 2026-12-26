@@ -81,8 +81,8 @@ code lies at the same address in both.
 --orders LIST compares the revisions at other orders of their functions,
 which the pads cannot vary: they move the whole library, so every function
 keeps its distance to every other one. Every revision is built once per
-order, with function_order.py as the compiler launcher (GCC and Clang; not
-MSVC): each source is compiled to assembly, its functions are put in that
+order, with function_order.py as the compiler launcher (GCC and Clang, not
+clang-cl): each source is compiled to assembly, its functions are put in that
 order and it is assembled, so that every function keeps its instructions
 (but for alignment no-ops that GCC puts inside functions). An order is
 plain (the ordinary build), identity (the compiler's order, through the
@@ -97,11 +97,9 @@ orders. A revision given twice (LABEL=REV) is the A/A: the same libraries,
 loaded as copies. Not with --pads.
 
 --shuffle (always on with --pads and --orders) loads the libraries in another order in
-each launch, each from a new copy of its file. On an EPYC 9V45 (a VM) the
-library file that the build wrote ran 14%, and in another run 40%, slower
-than its byte-identical copy at the same pad, in every trial of three
-launches, also with the load order shuffled; with new copies per launch no
-library was slow throughout. The cause is open.
+each launch, each from a new copy of its file. One library file can be slower
+than a byte-identical copy in every trial (docs/code-layout.md). With new
+copies per launch, no revision keeps such a file.
 """
 from __future__ import annotations
 

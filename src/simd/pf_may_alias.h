@@ -8,12 +8,12 @@
    C's and C++'s aliasing rules let a compiler assume that such an access
    touches no object of another aggregate type, such as a caller's struct
    holding the buffer or an array of std::complex<float>, float _Complex or
-   {re, im} structs. Where GCC compiled pffft together with the caller (a
-   unity build, LTO), it removed the caller's writes to an input as dead
-   stores and read an output's old values after the call; through a lane
-   of the union it does so even across a call it does not inline, from
-   what it records of the callee's stores. may_alias makes the accesses
-   alias every type, as a char does. The vector types of the compilers
+   {re, im} structs. GCC uses this where it compiles pffft together with the
+   caller (a unity build, LTO). It then removes the caller's writes to an
+   input as dead stores, and reads an output's old values after the call.
+   Through a lane of the union it does so even across a call that it does not
+   inline, from what it records of the callee's stores. may_alias makes the
+   accesses alias every type, as a char does. The vector types of the compilers
    themselves alias their element type: for whole vectors the backends
    built on them need nothing. */
 #ifndef PF_MAY_ALIAS_H

@@ -103,7 +103,7 @@ struct WasmF32x4
   }
 
   /* not wasm_i32x4_shuffle, an intrinsic that Clang does not optimise: it
-     then unrolls loops of zreorder, 813 instructions instead of 657 */
+     then unrolls loops of zreorder, which get longer */
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return __builtin_shufflevector(b, a, 0, 1, 6, 7); }
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s) { return wasm_f32x4_replace_lane(a, 0, s); }
   static ALWAYS_INLINE(Vec) reverse(Vec a) { return wasm_i32x4_shuffle(a, a, 3, 2, 1, 0); }
