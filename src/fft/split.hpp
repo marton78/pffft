@@ -215,7 +215,7 @@ template <class L> struct Split
     if (first == plan.leaf()) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, isign);
     Vec* res = cfft_split_blocks_ps(plan, first, a, b, isign, composed);
     if (composed) return res;
-    Vec* out = res == a ? b : a;
+    Vec* out = Passes<L>::other(res, a, b);
     split_interleave<2>(first->ip, first->ido, res, out);
     return out;
   }
@@ -338,7 +338,7 @@ template <class L> struct Split
       res = rfftf_split_up_ps(plan, first + 1, x + j * size, y + j * size);
     }
     const Vec* in  = split_array_of(res, (first->ip - 1) * size, x, y);
-    Vec*       out = in == x ? y : x;
+    Vec*       out = Passes<L>::other(in, x, y);
     Passes<L>::rfftf_pass_ps(*first, in, out);
     return out;
   }
@@ -378,7 +378,7 @@ template <class L> struct Split
       res = rfftf_split_ps(plan, first + 1, a + j * size, b + j * size, a + j * size, composed);
     }
     const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
-    Vec*       out    = blocks == a ? b : a;
+    Vec*       out    = Passes<L>::other(blocks, a, b);
     Passes<L>::rfftf_pass_ps(*first, blocks, out);
     return out;
   }
@@ -392,7 +392,7 @@ template <class L> struct Split
     if (first == plan.leaf()) return Passes<L>::rfftb1_ps(first, plan.end(), a, a, b);
     if (composed) {
       Vec* leaves = rfftb_split_down_ps(plan, first, a, b);
-      Vec* out    = leaves == a ? b : a;
+      Vec* out    = Passes<L>::other(leaves, a, b);
       SplitSweepRadices::dispatch(plan.last()->ip, [&](auto R) ALWAYS_INLINE_LAMBDA {
         split_real_inter_composed<R>(plan, leaves, out);
       });
@@ -405,7 +405,7 @@ template <class L> struct Split
       res = rfftb_split_ps(plan, first + 1, b + j * size, a + j * size, composed);
     }
     const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
-    Vec*       out    = blocks == a ? b : a;
+    Vec*       out    = Passes<L>::other(blocks, a, b);
     split_interleave<1>(first->ip, first->ido, blocks, out);
     return out;
   }

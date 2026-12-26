@@ -2,8 +2,8 @@
    the access to the canonical order by pairs, for the files after this one, which fuse zreorder
    with other steps.
 
-   Contract: The input and the output of zreorder are different arrays. The last file that uses the
-   macros undefines them.
+   Contract: The input and the output of zreorder are different arrays. Only with one lane they can
+   be the same. The last file that uses the macros undefines them.
 
    Needs: the layout (pffft_layout.hpp), Setup (setup.hpp).
 

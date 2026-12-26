@@ -54,6 +54,14 @@ template <class L> struct Passes
 {
   using Vec = typename L::Vec;
 
+  /* The steps of a transform read one of two arrays, x and y, and write the other. p is one of
+     them, and this function returns the other one. */
+  static ALWAYS_INLINE(Vec*) other(const Vec* p, Vec* x, Vec* y)
+  {
+    assert(p == x || p == y);
+    return p == x ? y : x;
+  }
+
   /* The arrays of a run of passes. A pass reads `in` and writes `out`. Then swap() makes this
      output the input of the next pass, which writes the other one of the two work arrays. */
   struct PassArrays
