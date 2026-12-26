@@ -12,7 +12,8 @@
    test_struct_buffers_double.cpp (a unity build), otherwise as sources of
    their own, which CMake builds with GCC's link-time optimisation. Both
    are wrong only in an optimised build. Both are C++ (the test as well,
-   in the unity build), with pffft_common.c, which is C, on its own. */
+   in the unity build), with pffft_common.c, which is C, on its own.
+   test_struct_buffers_c.c has the callers in C. */
 
 #include <cmath>
 #include <complex> /* the outputs that are arrays of std::complex */

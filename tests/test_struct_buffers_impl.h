@@ -1,7 +1,8 @@
 /* The cases of test_struct_buffers, for one precision. The includer defines
    SB_R (float or double), SB_API(name) (pffft_name or pffftd_name),
    SB_SETUP (PFFFT_Setup or PFFFTD_Setup) and SB_NAME(name), which gives
-   this precision's copy of a name of its own.
+   this precision's copy of a name of its own. The includer can be C++ or C.
+   In C, the cases with std::complex are left out.
 
    Each case hands pffft a buffer that is a member of the caller's struct,
    or an array of the caller's structs, and compares what comes out, bit by
@@ -15,6 +16,12 @@
 
 #define SB_N 64      /* a short transform */
 #define SB_NS 16384  /* a transform split into blocks, with the tuning below */
+
+#ifdef __cplusplus
+#  define SB_ISFINITE(x) std::isfinite(x)
+#else
+#  define SB_ISFINITE(x) isfinite(x)
+#endif
 
 typedef struct { SB_ALIGN SB_R x[SB_N]; } SB_NAME(sb_buf);
 typedef struct { SB_ALIGN SB_R x[SB_NS]; } SB_NAME(sb_buf_split);
@@ -169,6 +176,7 @@ static NOINLINE void SB_NAME(sb_lanes_zconvolve_zp)(SB_SETUP *s, SB_R *res) {
   SB_PICK_LANES(out.x);
 }
 /* outputs that are arrays of std::complex and of {re, im} structs */
+#ifdef __cplusplus
 static NOINLINE void SB_NAME(sb_lanes_forward_complex)(SB_SETUP *s, SB_R *res) {
   SB_ALIGN std::complex<SB_R> out[SB_N / 2] = {};
   SB_API(transform)(s, SB_NAME(sb_g_in).x, reinterpret_cast<SB_R *>(out), NULL, PFFFT_FORWARD);
@@ -186,6 +194,7 @@ static NOINLINE void SB_NAME(sb_lanes_zconvolve_zp_complex)(SB_SETUP *s, SB_R *r
                                                reinterpret_cast<SB_R *>(out));
   SB_PICK_LANES_C(out, SB_CPLX_RE, SB_CPLX_IM);
 }
+#endif
 static NOINLINE void SB_NAME(sb_lanes_zconvert_zp_cpx)(SB_SETUP *s, SB_R *res) {
   SB_ALIGN SB_NAME(sb_cpx) out[SB_N / 2] = {{0, 0}};
   SB_NAME(sb_g_status) |= SB_API(zconvert_zp)(s, SB_NAME(sb_g_spec).x, &out[0].re, 1);
@@ -219,7 +228,7 @@ static int SB_NAME(sb_check)(const char *name, const SB_R *got, const SB_R *want
   int i, bad = 0, not_finite = 0, status = SB_NAME(sb_g_status);
   for (i = 0; i < n; ++i) {
     bad += memcmp(&got[i], &want[i], sizeof(SB_R)) != 0;
-    not_finite += !std::isfinite(want[i]);
+    not_finite += !SB_ISFINITE(want[i]);
     zeros -= want[i] == 0;
   }
   SB_NAME(sb_g_status) = 0;
@@ -324,9 +333,11 @@ static int SB_NAME(sb_run)(void) {
   SB_LANE_CASE(zconvolve, 0, SB_API(zconvolve)(s, a, a, want));
   SB_LANE_CASE(zconvert_zp, SB_ZP_ZEROS, SB_NAME(sb_g_status) |= SB_API(zconvert_zp)(s, a, want, 1));
   SB_LANE_CASE(zconvolve_zp, 0, SB_NAME(sb_g_status) |= SB_API(zconvolve_zp)(s, a, SB_NAME(sb_g_filter).x, want));
+#ifdef __cplusplus
   SB_LANE_CASE(forward_complex, 0, SB_API(transform)(s, b, want, NULL, PFFFT_FORWARD));
   SB_LANE_CASE(zconvolve_accumulate_complex, 0, SB_API(zconvolve_accumulate)(s, a, a, want, 1));
   SB_LANE_CASE(zconvolve_zp_complex, 0, SB_NAME(sb_g_status) |= SB_API(zconvolve_zp)(s, a, SB_NAME(sb_g_filter).x, want));
+#endif
   SB_LANE_CASE(zconvert_zp_cpx, SB_ZP_ZEROS, SB_NAME(sb_g_status) |= SB_API(zconvert_zp)(s, a, want, 1));
 #undef SB_LANE_CASE
 #undef SB_ZP_ZEROS
@@ -359,6 +370,7 @@ static int SB_NAME(sb_run)(void) {
 
 #undef SB_N
 #undef SB_NS
+#undef SB_ISFINITE
 #undef SB_PICK
 #undef SB_L
 #undef SB_NLANES

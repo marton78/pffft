@@ -156,7 +156,8 @@ endif()
 
 # pffft compiled together with callers whose buffers are members of their
 # own structs (test_struct_buffers.cpp): as a unity build (_unity), and, with
-# GCC, as sources of their own with link-time optimisation (_lto). Not with
+# GCC, as sources of their own with link-time optimisation (_lto), also with
+# callers in C (_lto_c, test_struct_buffers_c.c). Not with
 # Clang: only GCC gets these cases wrong without may_alias, and Clang's LTO
 # crashed the armhf cross linker of CI. The tests compile the library's
 # sources themselves: test_struct_buffers_* the four-lane scalar code, whatever
@@ -171,18 +172,22 @@ endif()
 # the kernels and the tests, which include them in the unity build, are
 # C++ (cmake/kernel_cxx.cmake); pffft_common.c is C
 function(pffft_struct_buffers_test name arch_flags)
-  set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
-  set(_lto_srcs ${PFFFT_SOURCE_DIR}/src/pffft.cpp ${PFFFT_SOURCE_DIR}/src/pffft_double.cpp)
-  foreach (_kind unity lto)
-    if (_kind STREQUAL "lto" AND NOT _struct_buffers_ipo)
+  set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp)
+  set(_lib_srcs ${PFFFT_SOURCE_DIR}/src/pffft.cpp ${PFFFT_SOURCE_DIR}/src/pffft_double.cpp)
+  set(_common_src ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
+  foreach (_kind unity lto lto_c)
+    if (NOT _kind STREQUAL "unity" AND NOT _struct_buffers_ipo)
       continue()
     endif()
     set(_t ${name}_${_kind})
     if (_kind STREQUAL "unity")
-      add_executable(${_t} ${_srcs})
+      add_executable(${_t} ${_srcs} ${_common_src})
       target_compile_definitions(${_t} PRIVATE TEST_STRUCT_BUFFERS_UNITY)
     else()
-      add_executable(${_t} ${_srcs} ${_lto_srcs})
+      if (_kind STREQUAL "lto_c")
+        set(_srcs test_struct_buffers_c.c)
+      endif()
+      add_executable(${_t} ${_srcs} ${_lib_srcs} ${_common_src})
       set_target_properties(${_t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
     endif()
     pffft_kernel_cxx_flags(${_t})
