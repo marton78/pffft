@@ -159,7 +159,8 @@ template <class L> struct CplxPass<L, 8>
   }
 
   template <int F>
-  static NEVER_INLINE(void) passf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
+  static PF_ALIGN_STACK NEVER_INLINE(void) passf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                                  Scalar fsign)
   {
     if (fsign < 0) {
       body<F, -1, false>(l1, cc, ch);
@@ -169,7 +170,8 @@ template <class L> struct CplxPass<L, 8>
   }
 
   /* the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_il */
-  static NEVER_INLINE(void) passb8_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
+  static PF_ALIGN_STACK NEVER_INLINE(void) passb8_il(int l1, const Vec* RESTRICT cc,
+                                                     Vec* RESTRICT ch, int pf)
   {
     with_flags<L, 0, PF_RI8 | PF_ALL>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body<flags, +1, true>(l1, cc, ch); });

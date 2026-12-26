@@ -146,7 +146,8 @@ template <class L> struct CplxSteps
 
   /* the step of the complex transforms after the forward passes: for each block of
      lanes x lanes complex numbers the twiddles and a DFT of length lanes */
-  static NEVER_INLINE(void) cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
+  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize(int Ncvec, const Vec* in, Vec* out,
+                                                         const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
@@ -166,8 +167,9 @@ template <class L> struct CplxSteps
   /* cplx_finalize, then zreorder forward: element lanes*k+q + s*Ncvec to pair
      k + s*blocks (stream s). lines: see cplx_finalize_elements. With eight lanes
      each stream gets a pair of 32- or 64-byte vectors per block. */
-  static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                  [[maybe_unused]] bool lines)
+  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out,
+                                                                 const Vec*            e,
+                                                                 [[maybe_unused]] bool lines)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
@@ -185,7 +187,8 @@ template <class L> struct CplxSteps
   }
 
   /* the inverse of cplx_finalize, before the backward passes */
-  static NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
+  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out,
+                                                           const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
@@ -205,8 +208,8 @@ template <class L> struct CplxSteps
   }
 
   /* zreorder backward, then cplx_preprocess */
-  static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
-                                                    const Vec* e)
+  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in,
+                                                                   Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
