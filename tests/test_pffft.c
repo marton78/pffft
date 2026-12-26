@@ -44,6 +44,7 @@ typedef PFFFTD_Setup setup_t;
 #  define VALIDATE_SIMD_VARIANT validate_pffftd_simd_variant_ex
 #endif
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,9 +78,11 @@ static int g_expect_eight_lanes = 0;
 #ifdef PFFFT_ENABLE_FLOAT
 #define EXPECTED_DYN_RANGE  140.0
 #define EXPECTED_DYN_RANGE_NON_POW2  132.0
+#define EPSILON  FLT_EPSILON
 #else
 #define EXPECTED_DYN_RANGE  215.0
 #define EXPECTED_DYN_RANGE_NON_POW2  215.0
+#define EPSILON  DBL_EPSILON
 #endif
 
 /* maximum allowed phase error in degree */
@@ -430,17 +433,93 @@ static int test_zconvolve_unscaled(int N)
   return retError;
 }
 
-/* pffft_zconvolve_accumulate(): the destination must end up as its
-   previous content plus what pffft_zconvolve_scale() writes for the same
-   inputs, which is an independently written loop. Pre-filling the
-   destination with distinct nonzero values makes a short trip count or a
-   dropped tail fail too.
-   The accumulate fuses its multiply-add where the hardware allows, so
-   this is a 1-ULP comparison rather than a bit-exact one. */
+/* The convolutions against results that are known without the library. h is
+   an impulse at sample IMPULSE_AT: 1 in a real signal, the imaginary unit i
+   in a complex one. So the convolution of a signal with h is the signal,
+   shifted by IMPULSE_AT samples, and multiplied by i if it is complex.
+   x and c have values without a pattern, so that each coefficient of their
+   spectra counts. c is what dft_ab holds before the call. dft_ab can be the
+   array of an input: every such case is tested. */
+#define IMPULSE_AT 5
+static int test_zconvolve_impulse(int N, int cplx)
+{
+  enum { X, H, C };
+  static const char *products[] = { "zconvolve", "zconvolve_scale", "zconvolve_accumulate" };
+  /* dft_a and dft_ab; dft_b is always the spectrum of h */
+  static const int arrays[][2] = { {X, C}, {X, X}, {X, H}, {H, C}, {H, H} };
+  static const char *aliases[] = { "a, b, c", "a, b, a", "a, b, b", "a, a, c", "a, a, a" };
+  const double limit = 32 * EPSILON; /* the signals are at most 1 */
+  const pffft_scalar scaling = (pffft_scalar)0.375;
+  const int step = cplx ? 2 : 1, nf = step * N;
+  const size_t bytes = (size_t)nf * sizeof(pffft_scalar);
+  pffft_scalar *signal[3], *spectrum[3], *S[3], *y, *w;
+  unsigned seed = 1;
+  int i, j, k, product, retError = 0;
+  setup_t *s = TEST_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
+  assert(s);
+
+  y = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  w = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  for ( k = 0; k < 3; ++k ) {
+    signal[k]   = (pffft_scalar*)PF(aligned_malloc)(bytes);
+    spectrum[k] = (pffft_scalar*)PF(aligned_malloc)(bytes);
+    S[k]        = (pffft_scalar*)PF(aligned_malloc)(bytes);
+    for ( j = 0; j < nf; ++j ) {
+      seed = seed * 1103515245u + 12345u;
+      signal[k][j] = (pffft_scalar)((int)((seed >> 16) & 0x7fff) - 0x4000) / 0x4000;
+    }
+    if ( k == H ) {
+      memset(signal[H], 0, bytes);
+      signal[H][step * IMPULSE_AT + step - 1] = 1;
+    }
+    PF(transform)(s, signal[k], spectrum[k], w, PFFFT_FORWARD);
+  }
+
+  for ( product = 0; product < 3; ++product )
+  for ( i = 0; i < (int)(sizeof(arrays)/sizeof(arrays[0])); ++i ) {
+    const int a = arrays[i][0], ab = arrays[i][1];
+    const double factor = product == 0 ? 1.0 : (double)scaling;
+    for ( k = 0; k < 3; ++k )
+      memcpy(S[k], spectrum[k], bytes);
+    if ( product == 0 )      PF(zconvolve)(s, S[a], S[H], S[ab]);
+    else if ( product == 1 ) PF(zconvolve_scale)(s, S[a], S[H], S[ab], scaling);
+    else                     PF(zconvolve_accumulate)(s, S[a], S[H], S[ab], scaling);
+    PF(transform)(s, S[ab], y, w, PFFFT_BACKWARD);
+    for ( j = 0; j < nf; ++j ) {
+      const pffft_scalar *from = signal[a] + step * ((j / step - IMPULSE_AT + N) % N);
+      /* i * (re + i*im) = -im + i*re */
+      const double shifted = !cplx ? from[0] : j % 2 ? from[0] : -from[1];
+      const double want = factor * shifted + (product == 2 ? signal[ab][j] : 0.0);
+      const double got = (double)y[j] / N;
+      if ( !(fabs(got - want) <= limit) ) {
+        printf("%s(%s) %s fft %d: element %d : got %g, expected %g\n",
+               products[product], aliases[i], (cplx ? "cplx" : "real"), N, j, got, want);
+        retError = 1;
+        break;
+      }
+    }
+  }
+
+  for ( k = 0; k < 3; ++k ) {
+    PF(aligned_free)(signal[k]); PF(aligned_free)(spectrum[k]); PF(aligned_free)(S[k]);
+  }
+  PF(aligned_free)(y); PF(aligned_free)(w);
+  PF(destroy_setup)(s);
+  return retError;
+}
+
+/* pffft_zconvolve_accumulate() must add to dft_ab what
+   pffft_zconvolve_scale() writes for the same spectra, also where dft_ab is
+   one of them. The two functions share their loop, so this does not check
+   the products: test_zconvolve_impulse() does. dft_ab starts with distinct
+   values other than zero, so that an element that is left out shows. The
+   sum can be fused with the product, so the comparison allows a few
+   roundings of the largest values. */
 static int test_zconvolve_accumulate(int N, int cplx)
 {
   int j, retError = 0;
   const int nf = ( cplx ? 2 : 1 ) * N;
+  double largest = 0, limit;
   const pffft_scalar scaling = (pffft_scalar)0.375;
   setup_t *s;
   pffft_scalar *X, *H, *A, *B, *C, *C0, *D, *W;
@@ -470,9 +549,17 @@ static int test_zconvolve_accumulate(int N, int cplx)
   PF(zconvolve_scale)(s, A, B, D, scaling);
 
   for ( j = 0; j < nf; ++j ) {
+    largest = fmax(largest, fabs((double)A[j]));
+    largest = fmax(largest, fabs((double)B[j]));
+    largest = fmax(largest, fabs((double)C0[j]));
+    largest = fmax(largest, fabs((double)D[j]));
+  }
+  limit = 4 * EPSILON * largest;
+
+  for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)C0[j] + (double)D[j];
-    if ( !(fabs(got - want) <= 1e-5 * (fabs(want) + 1.0)) ) {
+    if ( !(fabs(got - want) <= limit) ) {
       printf("zconvolve_accumulate %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -487,7 +574,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)A[j] + (double)D[j];
-    if ( !(fabs(got - want) <= 1e-5 * (fabs(want) + 1.0)) ) {
+    if ( !(fabs(got - want) <= limit) ) {
       printf("in-place zconvolve_accumulate(a, b, a) %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -499,7 +586,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)B[j] + (double)D[j];
-    if ( !(fabs(got - want) <= 1e-5 * (fabs(want) + 1.0)) ) {
+    if ( !(fabs(got - want) <= limit) ) {
       printf("in-place zconvolve_accumulate(a, b, b) %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -1313,12 +1400,16 @@ int main(int argc, char **argv)
 
   /* N = 32 is the smallest valid size: Ncvec == 4, i.e. two iterations
      of the unrolled-by-two inner loop -- the trip-count edge case */
-  resZacc = test_zconvolve_accumulate(32, 0);
+  resZacc = test_zconvolve_impulse(32, 0);
+  resZacc |= test_zconvolve_impulse(32, 1);
+  resZacc |= test_zconvolve_impulse(256, 0);
+  resZacc |= test_zconvolve_impulse(256, 1);
+  resZacc |= test_zconvolve_accumulate(32, 0);
   resZacc |= test_zconvolve_accumulate(32, 1);
   resZacc |= test_zconvolve_accumulate(256, 0);
   resZacc |= test_zconvolve_accumulate(256, 1);
   if (!resZacc)
-    printf("zconvolve accumulate tests succeeded successfully.\n");
+    printf("zconvolve impulse and accumulate tests succeeded successfully.\n");
 
   resZP = test_zerophase(64);
   if (!resZP)
