@@ -38,11 +38,10 @@ typename Fft<L>::Plan Fft<L>::pass_plan([[maybe_unused]] const Factors& factors,
 /* rfftf1_ps with the nf passes of pass */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                             Vec* work1, Vec* work2, int pf_mask)
+                                             Vec* work1, Vec* work2, int pf)
 {
-  Vec*                       in  = (Vec*) input_readonly;
-  Vec*                       out = (in == work2 ? work1 : work2);
-  [[maybe_unused]] const int pf  = pf_mask & pass_flags; /* the same for every pass */
+  Vec* in  = (Vec*) input_readonly;
+  Vec* out = (in == work2 ? work1 : work2);
   assert(in != out && work1 != work2);
   for (int k = nf - 1; k >= 0; --k) {
     rfftf_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa, pf);
@@ -78,13 +77,11 @@ void Fft<L>::rfftb1_plan_passes(int first, int last, const Pass* pass, int pf, V
 /* rfftb1_ps with the nf passes of pass */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                             Vec* work1, Vec* work2, int pf_mask)
+                                             Vec* work1, Vec* work2, int pf)
 {
-  Vec*                       in  = (Vec*) input_readonly;
-  Vec*                       out = (in == work2 ? work1 : work2);
-  [[maybe_unused]] const int pf  = pf_mask & pass_flags;
-  /* as in rfftb1_ps */
-  [[maybe_unused]] const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
+  Vec*                       in       = (Vec*) input_readonly;
+  Vec*                       out      = (in == work2 ? work1 : work2);
+  [[maybe_unused]] const int pf_first = first_pass_flags(pf);
   assert(in != out);
   if constexpr (L::prefetch) {
     /* the first pass on its own, as in rfftb1_ps */
@@ -113,11 +110,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb1_plan_ps(int nf, const Pass* pass, const Vec
 /* cfftf1_ps with the nf passes of pass */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                             Vec* work1, Vec* work2, int isign, int pf_mask)
+                                             Vec* work1, Vec* work2, int isign, int pf)
 {
-  Vec*                       in  = (Vec*) input_readonly;
-  Vec*                       out = (in == work2 ? work1 : work2);
-  [[maybe_unused]] const int pf  = pf_mask & pass_flags; /* the same for every pass */
+  Vec* in  = (Vec*) input_readonly;
+  Vec* out = (in == work2 ? work1 : work2);
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 1);
   return in;
@@ -128,15 +124,15 @@ typename Fft<L>::Vec* Fft<L>::cfftf1_plan_ps(int nf, const Pass* pass, const Vec
    as split_top_ps does, into x, so there is no sweep of its own that
    uninterleaves in first. The other passes then run as in cfftf1_plan_ps,
    from x, with y as the other array. Returns x or y, the one with the
-   result: y if the number of passes, nf, is even. pf_mask as for cfftf1_ps.
+   result: y if the number of passes, nf, is even. pf as for cfftf1_ps.
    in is not x; it may be y (in place, with an odd number of passes), which
    the second pass writes only after the first one has read all of in. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfftf_il_ps(int nf, const Pass* pass, const Vec* in, Vec* x, Vec* y,
-                                          int pf_mask)
+                                          int pf)
 {
   const int p = pass[0].ip, M = pass[0].ido;
-  const int isign = -1, pf = pf_mask & pass_flags;
+  const int isign = -1;
   Vec *     work1 = x, *work2 = y, *out = y;
   assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
   /* This function needs only one mode, so it does not call split_top_ps, which can run all. */
@@ -147,17 +143,16 @@ typename Fft<L>::Vec* Fft<L>::cfftf_il_ps(int nf, const Pass* pass, const Vec* i
 }
 
 /* The backward complex transform of a setup that is not split: as
-   cfftf1_plan_ps(nf, pass, input, work1, work2, +1, pf_mask) followed by
+   cfftf1_plan_ps(nf, pass, input, work1, work2, +1, pf) followed by
    the INTERLEAVE2 sweep over its result, but the last pass writes its
    output interleaved. Returns work1 or work2, the one with the result. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfftb_il_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
-                                          Vec* work2, int pf_mask)
+                                          Vec* work2, int pf)
 {
   const Vec* in    = input;
   Vec*       out   = (in == work2 ? work1 : work2);
   const int  isign = +1;
-  int        pf    = pf_mask & pass_flags; /* not const: GCC 7 stops with an internal error */
   assert(in != out && work1 != work2);
   CFFT_PLAN_PASSES(0, nf - 2);
   /* factorize_complex puts 8, 6 or 4 last */

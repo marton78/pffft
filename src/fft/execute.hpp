@@ -103,8 +103,7 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
           b = a;
           a = buff[!nf_odd];
         } /* in place: the copy at the end is needed */
-        split_top_ps(p, SPLIT_TOP_IL, Ncvec / p, vinput, b, setup->twiddle, 0, 0, 0,
-                     setup->pf & pass_flags);
+        split_top_ps(p, SPLIT_TOP_IL, Ncvec / p, vinput, b, setup->twiddle, 0, 0, 0, setup->pf);
         res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->factors.ifac, -1,
                                 setup->route.split, *thr);
       } else {
@@ -142,14 +141,13 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
         int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
         if (vinput != a && vinput != b) {
           split_top_ps(p, mode, Ncvec / p, vinput, b, setup->twiddle, setup->e, a,
-                       SplitTop<L>::chunk_bytes, setup->pf & pass_flags);
+                       SplitTop<L>::chunk_bytes, setup->pf);
         } else {
           if (vinput == a) {
             a = b;
             b = buff[nf_odd];
           } /* b is vinput */
-          split_top_inplace_ps(p, mode, Ncvec / p, b, a, setup->twiddle, setup->e,
-                               setup->pf & pass_flags);
+          split_top_inplace_ps(p, mode, Ncvec / p, b, a, setup->twiddle, setup->e, setup->pf);
         }
         res = cfft_split_sub_ps(Ncvec, a, b, setup->twiddle, setup->factors.ifac, +1,
                                 setup->route.split, *thr);

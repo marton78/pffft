@@ -26,17 +26,16 @@ void Fft<L>::rfftb_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, con
       ip, [&](auto P) ALWAYS_INLINE_LAMBDA { RealPass<L, P>::backward(pf, ido, l1, in, out, wa); });
 }
 
-/* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here */
+/* pf: pf_flags() of its arrays */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
-                                        const Scalar* wa, const int* ifac, int pf_mask)
+                                        const Scalar* wa, const int* ifac, int pf)
 {
-  Vec*                       in  = (Vec*) input_readonly;
-  Vec*                       out = (in == work2 ? work1 : work2);
-  int                        nf  = ifac[1];
-  int                        l2  = n;
-  int                        iw  = n - 1;
-  [[maybe_unused]] const int pf  = pf_mask & pass_flags; /* the same for every pass */
+  Vec* in  = (Vec*) input_readonly;
+  Vec* out = (in == work2 ? work1 : work2);
+  int  nf  = ifac[1];
+  int  l2  = n;
+  int  iw  = n - 1;
   assert(in != out && work1 != work2);
   for (int k1 = 1; k1 <= nf; ++k1) {
     int kh   = nf - k1;
@@ -80,21 +79,17 @@ void Fft<L>::rfftb1_passes(int first, int last, int n, const Scalar* wa, const i
   }
 }
 
-/* pf_mask: pf_flags() of its arrays */
+/* pf: pf_flags() of its arrays */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
-                                        const Scalar* wa, const int* ifac, int pf_mask)
+                                        const Scalar* wa, const int* ifac, int pf)
 {
-  Vec*                       in  = (Vec*) input_readonly;
-  Vec*                       out = (in == work2 ? work1 : work2);
-  int                        nf  = ifac[1];
-  int                        l1  = 1;
-  int                        iw  = 0;
-  [[maybe_unused]] const int pf  = pf_mask & pass_flags; /* the same for every pass */
-  /* the first pass writes a buffer this transform has not touched yet,
-     often out of L1: its stores stall without prefetches already from half
-     of the prefetch threshold on (f64 real 1920 to 2560 on Xeons: 2 to 9%) */
-  [[maybe_unused]] const int pf_first = (pf_mask & PF_FIRST ? PF_ALL : 0) | (pf_mask & PF_LINES);
+  Vec*                       in       = (Vec*) input_readonly;
+  Vec*                       out      = (in == work2 ? work1 : work2);
+  int                        nf       = ifac[1];
+  int                        l1       = 1;
+  int                        iw       = 0;
+  [[maybe_unused]] const int pf_first = first_pass_flags(pf);
   assert(in != out);
   if constexpr (L::prefetch) {
     /* The first pass has a call of its own, because its flags differ. With one loop that picks the
@@ -120,19 +115,18 @@ void Fft<L>::cfft_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out, cons
   });
 }
 
-/* pf_mask: pf_flags() of its arrays, of which only pass_flags counts here.
+/* pf: pf_flags() of its arrays.
    Not inlined: the split transforms call it for their blocks, out of line
    as when the transforms that are not split called it too. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfftf1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
-                                        const Scalar* wa, const int* ifac, int isign, int pf_mask)
+                                        const Scalar* wa, const int* ifac, int isign, int pf)
 {
-  Vec*                       in  = (Vec*) input_readonly;
-  Vec*                       out = (in == work2 ? work1 : work2);
-  int                        nf  = ifac[1];
-  int                        l1  = 1;
-  int                        iw  = 0;
-  [[maybe_unused]] const int pf  = pf_mask & pass_flags; /* the same for every pass */
+  Vec* in  = (Vec*) input_readonly;
+  Vec* out = (in == work2 ? work1 : work2);
+  int  nf  = ifac[1];
+  int  l1  = 1;
+  int  iw  = 0;
   assert(in != out && work1 != work2);
   for (int k1 = 2; k1 <= nf + 1; k1++) {
     int ip  = ifac[k1];
