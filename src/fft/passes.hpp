@@ -33,9 +33,20 @@ struct Plan
 
   const Pass* first() const { return pass; }
   const Pass* leaf() const { return pass + levels; } /* the first pass of the leaf blocks */
-  const Pass* last() const { return pass + count - 1; }
   const Pass* end() const { return pass + count; }
-  int         length() const { return pass->ip * pass->ido; } /* of the transform, in elements */
+
+  /* Only length 1 has no pass. Then there is no last pass, and no pass that knows the length. */
+  const Pass* last() const
+  {
+    assert(count > 0);
+    return pass + count - 1;
+  }
+  /* the number of elements of the transform */
+  int length() const
+  {
+    assert(count > 0);
+    return pass->ip * pass->ido;
+  }
 };
 
 /* The drivers, and the functions that call the kernel of one pass */

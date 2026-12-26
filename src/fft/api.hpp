@@ -74,6 +74,11 @@ static pffft_tuning_t complete_tuning(const pffft_tuning_t* tuning)
   size_t         size = tuning->size < sizeof t ? tuning->size : sizeof t;
   /* Copy only whole fields. Each field is a size_t, except two ints: together they
      fill one size_t or two. */
+  static_assert(offsetof(pffft_tuning_t, variant) % sizeof(size_t) == 0 &&
+                    offsetof(pffft_tuning_t, whole_lines_min_real) ==
+                        offsetof(pffft_tuning_t, variant) + 2 * sizeof(int) &&
+                    2 * sizeof(int) % sizeof(size_t) == 0 && sizeof t % sizeof(size_t) == 0,
+                "pffft_tuning_t: a field does not start at a multiple of sizeof(size_t)");
   memcpy(&t, tuning, size - size % sizeof(size_t));
   return t;
 }
@@ -96,11 +101,13 @@ static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_t
   assert(N <= max_fft_size);
   if (N > max_fft_size || !is_valid_size(N, transform)) return nullptr;
   if constexpr (SimdBackend::has_eight) {
-    /* Eight lanes take the complex transforms
-       - whose length is a multiple of 64 (8*8);
+    /* The steps around the passes work on blocks of lanes * lanes elements. So eight lanes take the
+       complex transforms
+       - whose length is a multiple of 64;
        - whose arrays have at most eight_lanes_max_complex bytes;
        - that are not split. */
-    if (transform == PFFFT_COMPLEX && N % 64 == 0) {
+    constexpr int lanes = EightLayout::lanes;
+    if (transform == PFFFT_COMPLEX && N % (lanes * lanes) == 0) {
       size_t bytes = 2 * (size_t) N * sizeof(Scalar);
       if (bytes <= t.eight_lanes_max_complex && bytes <= t.split_max_complex) {
         return (SETUP_STRUCT*) EightSetup::new_setup(N, transform, t);
