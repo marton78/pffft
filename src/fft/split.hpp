@@ -14,13 +14,13 @@
 /*
   Why long transforms are split, and how.
 
-  The drivers that do not split run their passes breadth-first: each pass
-  sweeps the whole array and ping-pongs between two of them. Once two arrays no
-  longer fit in the cache, every pass is a trip through memory, and an f64 complex
-  transform of 2^20 points ran at less than half the speed it reached in L1
-  on an M2. The split transforms below go through memory three or four times
-  instead, and still only in streams: strided access, as the four-step
-  algorithm needs, ran at 13-33 GB/s on an M2 against 50-87 for a copy.
+  In a transform that is not split, each pass reads one whole array and writes
+  another one. If the two arrays do not fit in the cache, every pass goes
+  through memory. An f64 complex transform of 2^20 points then ran at less than
+  half of the speed that short ones have in the L1 cache (M2). The split
+  transforms go through memory only three or four times. They still access it
+  in streams. The four-step algorithm needs strided access, which ran at 13 to
+  33 GB/s on an M2. A copy ran at 50 to 87 GB/s.
 
   The pass with l1 == 1 splits a DFT of length n into p = ifac[2] DFTs of
   length n/p, each on a contiguous block. In a complex transform, and in
@@ -28,16 +28,19 @@
 
     block j [i] = w_n^(i*j) sum_a w_p^(a*j) x[i + a*n/p],   DFT(block j)[m] = X[j + p*m]
 
-  so the blocks' DFTs are followed by a sweep that interleaves them. In the
-  real forward transform it is the last pass (decimation in time), and a
-  sweep that deinterleaves x[j + p*m] into block j comes first. The blocks
-  are transformed one after the other, each while it is in cache, with the
-  remaining factors and the twiddles of the full-length plan (those of a
-  pass depend only on ip*ido), recursively until a block takes at most
-  the setup's split threshold. So the result is bit for bit that of the
-  breadth-first drivers. The interleave of the complex transforms is fused
-  with the step after it (split_cplx_last), the sweep before the first
-  pass with that pass (split_top_ps).
+  so a sweep interleaves the blocks after their DFTs. In the real forward
+  transform, it is the last pass (decimation in time). There a sweep comes
+  first that deinterleaves: it puts x[j + p*m] into block j.
+
+  The blocks are transformed one after the other, each while it is in the
+  cache. A block is split again while it takes more bytes than the split
+  threshold of the setup. The DFT of a block has the remaining factors. It uses
+  the twiddles of the whole transform, because those of a pass depend only on
+  ip*ido. So the result has the same bits as without the split.
+
+  In the complex transforms, two sweeps do two steps at once. split_top_ps does
+  the first pass and the step before it, split_cplx_last the interleave and the
+  step after it.
 
   Arrays of at most split_max_real or split_max_complex bytes
   (pffft_tuning_t) are not split. The best size differs a lot between CPUs,
@@ -57,11 +60,10 @@
   for (int k = 2; k <= nf; ++k) sub[k] = ifac[k + 1];
 }
 
-/* How deep a DFT of these factors, of elements of vec_per_elem vectors, is split:
-   into blocks while an array takes more than split_max bytes and the blocks
-   have two passes or more. All blocks of a level have the same length and
-   factors (split_sub_ifac), so the setup stores the number and the
-   transforms count it down (levels). */
+/* The number of split levels of a DFT with these factors, whose elements have vec_per_elem vectors.
+   A block is split while it takes more than split_max bytes and its own blocks have two passes or
+   more. One number is enough for all blocks: those of a level have the same length and the same
+   factors. */
 template <class L>
 int Fft<L>::split_levels(const Factors& factors, int vec_per_elem, size_t split_max)
 {
@@ -118,20 +120,20 @@ typename Fft<L>::Vec* Fft<L>::split_array_of(const Vec* res, size_t last, Vec* x
   return res == x + last ? x : y;
 }
 
-/* The split transforms take levels, the number of split levels left
-   (split_levels(); 0: the blocks' DFTs are not split), and thr, the
-   setup's thresholds for the flags of the passes (pf_flags()). */
+/* The arguments of the split transforms below:
+     n         the length of the transform, or of the block that the call transforms
+     wa, ifac  the twiddles and the factors for this length, as for cfftf1_ps
+     levels    the number of split levels that are left, 0 if this block is not split
+     thr       the thresholds of the setup, which give the flags of the passes (pf_flags())
+   A leaf block is a block that is not split further.
 
-/* Composed interleave (thr.compose): with 2 split levels or more, the levels
-   below the top one do not interleave their blocks (a sweep over the array
-   each); the last step of the transform (split_cplx_last_composed) reads
-   every element from its leaf block instead. */
+   In a composed complex transform (thr.compose), which has two split levels or more, no level
+   interleaves its blocks. This saves a sweep over the array for each level below the top one. The
+   last step of the transform, split_cplx_last_composed, reads every element from its leaf block. */
 
-/* The complex DFT of length n of a, into a or b (the returned one): a if the
-   blocks' DFTs have an even number of passes, as cfftf1_ps(n, a, a, b, ...)
-   would. ifac and wa as for cfftf1_ps. With thr.compose and levels > 0 it
-   does not interleave: it returns the blocks where cfft_split_blocks_ps
-   left them. */
+/* The complex DFT of a. Returns the array with the result: a if the DFTs of the leaf blocks have an
+   even number of passes, else b. If it is composed and split, it returns what cfft_split_blocks_ps
+   returns, the blocks that are not interleaved. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                             const int* ifac, int isign, int levels, Thresholds thr)
@@ -140,16 +142,14 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar*
     return cfftf1_ps(n, a, a, b, wa, ifac, isign, pf_flags(2 * (size_t) n * sizeof(Vec), thr));
   const int p = ifac[2], M = n / p;
   Vec*      res = cfft_split_blocks_ps(n, a, b, wa, ifac, isign, levels, thr);
-  /* composed: the last step of the whole transform reads the blocks where
-     they are (split_cplx_last_composed) */
   if (thr.compose) return res;
   Vec* out = res == a ? b : a;
   split_interleave<2>(p, M, res, out);
   return out;
 }
 
-/* the DFTs of the p blocks of b, the output of the first pass of
-   cfft_split_blocks_ps: returns a or b, as that */
+/* The DFTs of the p blocks in b, the output of the first pass. Returns the array with the results,
+   a or b, each a block of n/p. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                                 const int* ifac, int isign, int levels,
@@ -166,11 +166,9 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(int n, Vec* a, Vec* b, const Sca
   return split_array_of(res, 2 * (size_t) (p - 1) * M, a, b);
 }
 
-/* The first pass and the DFTs of the blocks of cfft_split_ps: returns a or b,
-   the array that holds the p results, each a block of n/p; b if the blocks'
-   DFTs, cfftf1_ps calls, have an even number of passes. levels > 0. With
-   thr.compose the levels below do not interleave, and each of them flips
-   that array. */
+/* The first pass, from a to b, and the DFTs of the p blocks. levels > 0. Returns the array with the
+   results: b if the DFTs of the leaf blocks have an even number of passes, else a. If the transform
+   is composed, each level below this one swaps the two, because it does not interleave. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                                    const int* ifac, int isign, int levels,
@@ -182,18 +180,20 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
 }
 
 /*
-  The composed real split (thr.compose). With L split levels the
-  forward transform deinterleaves once, straight into the leaf blocks (the
-  blocks that are not split further): leaf block
-  J = j_1 + p_1*(j_2 + p_2*(...)) (j_l its block at level l; P = p_1*...*p_L
-  leaf blocks) gets the elements x[J + P*m] at SplitPos's offset of
-  J + P*m. The backward transform interleaves once, from them. The sweeps
-  also do the leaves' first forward pass (their last backward one, ido ==
-  1), of radix 8 or 4; where it has another radix the split is not
-  composed (find_route).
+  The composed real transforms (thr.compose). The forward transform has one
+  sweep that deinterleaves, straight into the leaf blocks, and the backward one
+  has one sweep that interleaves them.
+
+  With L split levels there are P = p_1*...*p_L leaf blocks. Leaf block
+  J = j_1 + p_1*(j_2 + p_2*(...)) is in block j_l at level l. It gets the
+  elements x[J + P*m]. SplitPos gives the position of element J + P*m.
+
+  Each sweep also does the pass of the leaf blocks with ido == 1. That is their
+  first forward pass and their last backward one. Its radix must be 8 or 4. If
+  it is another one, the transform is not composed (find_route).
 */
 
-/* the radix of the leaves' pass the sweeps do, 0 for none */
+/* the radix of the pass that the sweeps of a composed real transform do, 0 if they cannot do it */
 [[maybe_unused]] static int split_real_fused(const int* ifac, int levels)
 {
   int r = ifac[ifac[1] + 1];
@@ -306,9 +306,8 @@ void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, const
   }
 }
 
-/* the composed forward after the sweep: the FFTs of the leaf blocks in x
-   (their first pass done) and the passes of the levels above; returns
-   x or y, the one with the result */
+/* The composed forward transform after its sweep: the other passes of the leaf blocks, which are in
+   x, and then the passes of the levels above. Returns the array with the result, x or y. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(int n, Vec* x, Vec* y, const Scalar* wa,
                                                 const int* ifac, int levels, Thresholds thr)
@@ -329,9 +328,8 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(int n, Vec* x, Vec* y, const Sca
   return out;
 }
 
-/* the composed backward before the sweep: the passes of the levels and the
-   FFTs of the leaf blocks (without their last pass) of x; returns x or
-   y, the one with the leaf blocks */
+/* The composed backward transform of x before its sweep: the passes of the levels, and then the
+   passes of the leaf blocks without the last one. Returns the array with the results, x or y. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const Scalar* wa,
                                                   const int* ifac, int levels, Thresholds thr)
@@ -350,18 +348,17 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const S
   return split_array_of(res, (size_t) (p - 1) * M, x, y);
 }
 
-/* Whether the composed backward real transform ends in the other array than the uncomposed one. The
-   uncomposed one moves the data once more per level, for the interleave of that level. The composed
-   one has a single interleave, which also does one pass of the leaves. */
+/* Whether the composed backward real transform ends in another array than the one that is not
+   composed. The latter also writes the data once per level, to interleave the blocks. The composed
+   one interleaves only once, and does a pass of the leaf blocks at the same time. */
 [[maybe_unused]] static bool split_real_bwd_flip(bool composed, int levels)
 {
   return composed && levels % 2 != 0;
 }
 
-/* The real forward FFT of length n of in, into a or b (the returned one): a if
-   the blocks' FFTs have an odd number of passes; composed (thr.compose), the
-   other one where the sweep would otherwise write over in (in place). in is
-   not written unless it is a or b. Uncomposed, in is not a. */
+/* The real forward FFT of in. Returns the array with the result: a if the FFTs of the leaf blocks
+   have an odd number of passes, else b. If the transform is composed, in may be a or b, and then
+   the result can be in the other array. If it is not composed, in must not be a. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* b, const Scalar* wa,
                                              const int* ifac, int levels, Thresholds thr)
@@ -369,9 +366,10 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
   const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftf1_ps(n, ifac[1], in, a, b, wa, ifac, pf);
   if (thr.compose) {
-    /* The uncomposed transform writes a first and then moves the data once more per level than
-       this one. So with an odd number of levels this one starts in b, and both end in the same
-       array. The sweep must not write over in: then the result ends in the other array. */
+    /* The transform that is not composed writes a first. It writes the data once more per level
+       than this one. So this one starts with b if the number of levels is odd. Then both end in the
+       same array. But the sweep must not write over its input. If it would, it writes the other
+       array, and the result is in the other array too. */
     Vec* x = levels % 2 != 0 ? b : a;
     if (x == in) x = (x == a ? b : a);
     if (split_real_fused(ifac, levels) == 8) split_real_dein_composed<8>(n, ifac, levels, in, x);
@@ -394,9 +392,8 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
   return out;
 }
 
-/* The real backward FFT of length n of a, into a or b (the returned one): a if
-   the blocks' FFTs have an even number of passes, uncomposed; composed, the
-   other one where split_real_bwd_flip. */
+/* The real backward FFT of a. Returns the array with the result: a if the FFTs of the leaf blocks
+   have an even number of passes, else b. If split_real_bwd_flip is true, it is the other one. */
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                              const int* ifac, int levels, Thresholds thr)
@@ -426,17 +423,19 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
   return out;
 }
 
-/* whether split_top_ps does the first pass of a split complex transform with
-   p = ifac[2] of n = p*M (else the sweep and cfft_pass_ps do) */
+/* Whether split_top_ps can do the first pass of a complex transform of p*M elements, together with
+   the step before it. p is the radix of the pass. */
 template <class L>
 bool Fft<L>::split_top_fused(int p, int M)
 {
   return SplitTop<L>::has_radix(p) && M % 4 == 0;
 }
 
-/* mode SPLIT_TOP_IL is the forward transform (tmp unused), the others are
-   backward: they preprocess chunk bytes of each block at a time into tmp
-   (p*chunk bytes, or 2*p*M vectors), which is neither in nor ch */
+/* The first pass of a complex transform of p*M elements, from in to ch, with the step before it.
+   The mode SPLIT_TOP_IL is for the forward transform, which does not use e, tmp and chunk. The
+   other modes are for the backward one. They preprocess chunk bytes of each block at a time, into
+   tmp. It has room for p*chunk bytes, or for 2*p*M vectors if that is less, and is neither in nor
+   ch. */
 template <class L>
 void Fft<L>::split_top_ps(int p, int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
                           const Vec* e, Vec* tmp, size_t chunk, int pf)
@@ -445,13 +444,14 @@ void Fft<L>::split_top_ps(int p, int mode, int M, const Vec* in, Vec* ch, const 
   SplitTop<L>::call(p, mode, M, in, ch, wa, e, tmp, chunk, pf);
 }
 
-/* split_top_ps in place, for the backward transform: there is no third array
-   for the chunks, so the pass reads a copy of x, made in y, with the chunks on
-   the stack, and writes x. It so computes as out of place (a compiler may
-   contract a*b + c into an FMA in one code path and not in another, and then
-   the results would differ in place). Out of line, so that the stack array is
-   not in the frame of every transform (a probe per call, which cost the
-   shortest transforms on x86 up to 19%). */
+/* split_top_ps in place, for the backward transform. There is no third array for the chunks, so
+   they are on the stack. The pass reads a copy of x, which this function makes in y, and writes x.
+   So the same code runs as out of place. With other code the results could differ in place, because
+   a compiler may contract a*b + c into an FMA in one of the two and not in the other.
+
+   The function is out of line. Inline, the array on the stack would be in the frame of every
+   transform, and each call would probe the stack. This cost the shortest transforms on x86 up to
+   19%. */
 template <class L>
 void Fft<L>::split_top_inplace_ps(int p, int mode, int M, Vec* x, Vec* y, const Scalar* wa,
                                   const Vec* e, int pf)

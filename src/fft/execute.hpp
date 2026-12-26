@@ -182,10 +182,9 @@ typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec*
   return out;
 }
 
-/* transform_internal with the work array scratch (not NULL): with one lane,
-   transform_body_1, with more, transform_body_n. They share little: one lane
-   has no vectors to interleave and no finalize or preprocess step, and its
-   reordering is a step of its own. */
+/* A transform with the work array scratch, which is not NULL. There are two functions: this one for
+   one lane, and transform_body_n for more. They share little. With one lane there is nothing to
+   interleave and no step before or after the passes, and the reordering is a step of its own. */
 template <class L>
 void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* output, Vec* scratch,
                               pffft_direction_t direction, bool ordered)
@@ -194,8 +193,8 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
   int     nf_odd  = (setup->factors.count() & 1);
   Scalar* buff[2] = {output, scratch};
 
-  /* length 1: no pass writes the output. Marked unlikely, or GCC compiles
-     this function a second time into transform_on_stack */
+  /* Length 1: no pass writes the output. Without the hint, GCC compiles this function a second
+     time, into transform_on_stack. */
   if (__builtin_expect(setup->factors.count() == 0, 0)) {
     Scalar re = input[0], im = input[1];
     output[0] = re;
@@ -220,7 +219,7 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
     }
   } else {
     if (input == buff[ib]) {
-      ib = !ib; /* may happen when finput == foutput */
+      ib = !ib; /* in place */
     }
     if (ordered) {
       zreorder(setup, input, buff[!ib], PFFFT_BACKWARD);
@@ -307,14 +306,14 @@ void Fft<L>::transform_body(const Setup* setup, const Scalar* finput, Scalar* fo
      no such pointer exists, and generate wrong code.
 
      The empty asm statements below prevent that. The compiler has to assume
-     that they change the three pointers, so it no longer knows which arrays
-     the pointers belong to.
+     that they change the three pointers, so it does not know which arrays the
+     pointers belong to.
 
      Without prefetches, all pointers stay inside the arrays or point just past
      the end, and no asm is needed.
 
-     Why two statements: a single one made a loop longer with Clang, and
-     three added instructions with GCC. */
+     There are two statements because a single one makes a loop longer with
+     Clang, and three add instructions with GCC. */
   if constexpr (L::prefetch || (prefetch_code && L::wide)) {
     __asm__("" : "+r"(finput), "+r"(scratch));
     __asm__("" : "+r"(foutput));
@@ -323,16 +322,16 @@ void Fft<L>::transform_body(const Setup* setup, const Scalar* finput, Scalar* fo
   else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
 }
 
-/* A transform without a work array (scratch NULL), for transform_internal
-   and EightApi::transform. The work array is on the stack. The function has a
-   copy of transform_body of its own (not with one lane, where GCC would compile
-   the complex passes twice). It is out of line, so that the
-   transform with the caller's work array allocates nothing on the stack at
-   run time: the array in its frame, even of one vector, cost a call of
-   ___chkstk_darwin on Apple's platforms, stack-clash probes with Ubuntu's
-   GCC, __chkstk on Windows, and a frame pointer on every call. With a call of
-   transform_internal here instead of the copy, the transforms without a
-   work array lost up to 11% on an M2 (f32 real 32). */
+/* A transform for which the caller gives no work array, for transform_internal and
+   EightApi::transform. The work array is on the stack.
+
+   The function is out of line, so that a transform with a work array of the caller has no array in
+   its frame. Even an array of one vector costs every call a frame pointer and a check of the stack:
+   ___chkstk_darwin on Apple's platforms, __chkstk on Windows, probes with Ubuntu's GCC.
+
+   The function has its own copy of transform_body. With a call instead, transforms without a work
+   array were up to 11% slower on an M2 (f32 real 32). With one lane there is a call, because GCC
+   would compile the complex passes twice. */
 template <class L>
 void Fft<L>::transform_on_stack(const Setup* setup, const Scalar* finput, Scalar* foutput,
                                 pffft_direction_t direction, bool ordered)

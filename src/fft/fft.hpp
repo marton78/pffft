@@ -58,11 +58,11 @@ struct Factors
   }
 };
 
-/* The position of element K of a split transform of L levels whose levels
-   below the top did not interleave (complex) or deinterleave (real) their
-   blocks: with K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)), it is
-   j_1*M_1 + ... + j_L*M_L + m (elements of 2 vectors complex, 1 real), M_l
-   the length of the blocks of level l. next() steps from K to K + 1. */
+/* The position of element K in the leaf blocks of a composed split transform with L levels. The
+   index is K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)): the element is in block j_l at level l, and it
+   is element m of its leaf block. The position `off` is j_1*M_1 + ... + j_L*M_L + m, where M_l is
+   the length of the blocks of level l. It counts elements: 2 vectors in a complex transform, 1 in a
+   real one. next() steps from K to K + 1. */
 struct SplitPos
 {
   int    L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
@@ -133,23 +133,25 @@ void* aligned_malloc(size_t bytes);
 void  aligned_free(void* memory);
 
 /*
-  The drivers of the transforms, as templates of the layout L
-  (pffft_layout.hpp): its setups, and all functions that depend on the
-  number of lanes or on the vector type. Each copy has one instance per
-  layout (SimdFft and, with eight lanes, EightFft), which the functions of
-  the API (api.hpp) call.
-  The functions are defined and described in the files after this one, outside
-  the class: inside it they would be implicitly inline, and GCC then inlines
-  far more of them (pf_flags(), small and called for whole arrays only, is
-  the exception). Whether one is inlined (ALWAYS_INLINE, NEVER_INLINE) is
-  said in the class: said at the definition only, it has no effect if
-  something has used the class before (a parameter of type SimdFft::Setup
-  is enough), and no compiler warns.
+  The transforms of one layout L (pffft_layout.hpp): the setup, and all
+  functions that depend on the number of lanes or on the vector type. Each copy
+  of the library code has one instance per layout: SimdFft and, with eight
+  lanes, EightFft. The functions of the API (api.hpp) call them.
 
-  What an instance has depends on its lanes: four, all transforms; eight, the
-  complex transforms, which are not split; one (the build without SIMD),
-  simpler versions of the functions after the passes. All is declared for
-  every layout: a member of a template that nothing uses is not compiled.
+  The files after this one define and describe the functions. The definitions
+  are outside the class, because a function defined inside is implicitly
+  inline, and GCC then inlines far more of them. The exception is pf_flags(): it
+  is small, and a transform calls it only for whole arrays.
+
+  ALWAYS_INLINE and NEVER_INLINE stand in the class. At the definition only,
+  they have no effect if something has used the class before. A parameter of
+  type SimdFft::Setup is enough for that, and no compiler warns.
+
+  The transforms of an instance depend on its lanes. Four lanes have all of
+  them. Eight lanes have the complex ones, and do not split them. One lane (the
+  build without SIMD) does not split either, and has simpler steps around the
+  passes. The class declares all functions for every layout: the compiler does
+  not compile a member of a template that nothing uses.
 */
 template <class L>
 struct Fft
@@ -161,19 +163,17 @@ struct Fft
   using Scalar               = typename L::Scalar;
   using Thresholds           = PassThresholds<L::wide>;
   static constexpr int lanes = L::lanes;
-  /* the transforms besides the complex ones that are not split. Where the
-     real ones are one branch of an if, it reads
-       if (has_real && transform == PFFFT_REAL) { if constexpr (has_real) ... }
-     so that the else stays one: the first has_real drops the test, the second
-     the code. */
+  /* Every layout has the complex transforms that are not split. These two say what else it has.
+     A function with a branch for real transforms tests has_real twice:
+       if (has_real && transform == PFFFT_REAL) { if constexpr (has_real) ... } else ...
+     Without real transforms, the first has_real removes the test, the second one the code. */
   static constexpr bool has_real   = lanes != 8;
   static constexpr bool has_split  = lanes == 4;
   static constexpr int  max_length = 1 << 26; /* of a transform: new_setup in api.hpp checks it */
-  /* complex transforms of at least this length (N) that are not split run
-     cfftf_il_ps (if split_top_fused) and cfftb_il_ps (transform_top_il). At
-     N = 32 the fused sweeps lost 3 to 8% on a Core i7-8700B and a Neoverse
-     N2 (and won 6% on a Xeon 6975P and on Cobalt 100 f64); at N = 48 they
-     won up to 22% (Core i7-8700B), 15% (Xeon 6975P) and 12% (EPYC 7763). */
+  /* The smallest length N of the complex transforms of transform_top_il, whose first or last pass
+     also uninterleaves or interleaves the data. For N = 32 they were 3 to 8% slower on a Core
+     i7-8700B and a Neoverse N2, and 6% faster on a Xeon 6975P and, in f64, on Cobalt 100. For
+     N = 48 they were faster, by up to 22% (Core i7-8700B), 15% (Xeon 6975P) and 12% (EPYC 7763). */
   static constexpr int top_il_min_length = 48;
 
   /* What differs between real and complex transforms: the size of an element, and the thresholds of

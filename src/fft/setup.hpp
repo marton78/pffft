@@ -54,9 +54,8 @@ typename Fft<L>::Route Fft<L>::find_route(const Factors& factors, [[maybe_unused
     route.nf_odd    = (factors.count() - route.split) % 2 != 0;
     route.nf_odd_lv = route.nf_odd;
 
-    /* Composed: complex transforms from 2 levels on (with one, there is
-       nothing to compose), real ones where the sweeps can do the leaves'
-       first pass (split_real_fused). */
+    /* A complex transform can compose from two levels on: with one level there is only one sweep.
+       A real one can if its sweeps can do a pass of the leaf blocks (split_real_fused). */
     size_t leaves = 1;
     for (int l = 0; l < route.split; ++l) leaves *= (size_t) factors.radix(l);
     if (leaves < kind.level_sweeps_min)
