@@ -42,25 +42,23 @@ typename Fft<L>::Kind Fft<L>::kind_of(pffft_transform_t transform, const pffft_t
   return kind;
 }
 
-/* the split and the route of a transform (Route) */
+/* the route of a transform with this plan (Route) */
 template <class L>
-typename Fft<L>::Route Fft<L>::find_route(const Factors& factors, [[maybe_unused]] const Kind& kind)
+typename Fft<L>::Route Fft<L>::find_route(const Plan& plan, [[maybe_unused]] const Kind& kind)
 {
-  Route route  = {}; /* no split, all flags false */
-  route.nf_odd = factors.count() % 2 != 0;
+  const int levels = plan.levels;
+  Route     route  = {}; /* all flags false */
+  route.nf_odd     = (plan.count - levels) % 2 != 0;
   if constexpr (has_split) {
-    route.split     = split_levels(factors, kind.vec_per_elem, kind.split_max);
-    route.nf_odd    = (factors.count() - route.split) % 2 != 0;
     route.nf_odd_lv = route.nf_odd;
 
     /* A complex transform can compose from two levels on: with one level there is only one sweep.
-       A real one can if its sweeps can do a pass of the leaf blocks (split_real_fused). */
+       A real one can if its sweeps can do the last pass of the plan (SplitSweepRadices). */
     size_t leaves = 1;
-    for (int l = 0; l < route.split; ++l) leaves *= (size_t) factors.radix(l);
+    for (int l = 0; l < levels; ++l) leaves *= (size_t) plan.pass[l].ip;
     if (leaves < kind.level_sweeps_min)
       route.composed =
-          kind.real ? route.split >= 1 && SplitSweepRadices::has(factors.radix(factors.count() - 1))
-                    : route.split >= 2;
+          kind.real ? levels >= 1 && SplitSweepRadices::has(plan.last()->ip) : levels >= 2;
 
     /* In place, a direction composes only if this needs no copy at the end. nf_odd says here
        whether the leaves have an odd number of passes.
@@ -69,13 +67,13 @@ typename Fft<L>::Route Fft<L>::find_route(const Factors& factors, [[maybe_unused
        - Composed, the result can end in the other array. In a complex transform, each level below
          the top changes the array once. In a real transform, each level does. */
     if (route.composed && kind.real) {
-      const bool in_place        = route.split % 2 == 0 || !route.nf_odd;
+      const bool in_place        = levels % 2 == 0 || !route.nf_odd;
       route.compose_fwd_in_place = in_place;
       route.compose_bwd_in_place = in_place;
-      route.bwd_flip             = split_real_bwd_flip(route.composed, route.split);
+      route.bwd_flip             = split_real_bwd_flip(route.composed, levels);
     } else if (route.composed) {
-      const bool flip  = route.split % 2 == 0;
-      const bool fused = split_top_fused(factors.radix(0), factors.length() / factors.radix(0));
+      const bool flip            = levels % 2 == 0;
+      const bool fused           = split_top_fused(plan.first()->ip, plan.first()->ido);
       route.compose_fwd_in_place = !flip || route.nf_odd || !fused;
       route.compose_bwd_in_place = !flip || !route.compose_fwd_in_place;
       if (flip) route.nf_odd = !route.nf_odd;
@@ -84,35 +82,29 @@ typename Fft<L>::Route Fft<L>::find_route(const Factors& factors, [[maybe_unused
 
   bool top_il = false; /* transform_top_il takes the transform */
   if constexpr (lanes != 1) {
-    top_il = !kind.real && !route.split && factors.length() * lanes >= top_il_min_length;
-    route.top_il_fwd =
-        top_il && split_top_fused(factors.radix(0), factors.length() / factors.radix(0));
+    top_il           = !kind.real && !levels && plan.length() * lanes >= top_il_min_length;
+    route.top_il_fwd = top_il && split_top_fused(plan.first()->ip, plan.first()->ido);
   }
-  route.long_path = route.split || top_il;
+  route.long_path = levels || top_il;
   return route;
 }
 
 /* The members get their values in the order of their declaration. Then the constructor computes the
    twiddles. */
 template <class L>
-Fft<L>::Setup::Setup(int N, const Kind& kind, TwiddleMemory&& twiddle_memory)
-: factors(kind.real ? factorize_real(N / lanes, kind.radix6_max) : factorize_complex(N / lanes))
-, Ncvec(factors.length() * kind.vec_per_elem / 2)
+Fft<L>::Setup::Setup(int N, const Kind& kind, const Factors& factors,
+                     TwiddleMemory&& twiddle_memory)
+: Ncvec(factors.length * kind.vec_per_elem / 2)
 , transform(kind.transform)
 , memory(static_cast<TwiddleMemory&&>(twiddle_memory))
 , e(memory.get())
-, twiddle((const Scalar*) e + lane_scalars(Ncvec))
-, route(find_route(factors, kind))
-, pf(pf_flags(2 * (size_t) Ncvec * sizeof(Vec), kind.thresholds))
-, plan(pass_plan(factors, twiddle, kind, route.split))
+, plan(pass_plan(factors, pass_part(), kind))
+, route(find_route(plan, kind))
 {
   head.lanes = lanes;
   head.N     = N;
-
-  Scalar* lanes_part  = (Scalar*) memory.get();
-  Scalar* passes_part = lanes_part + lane_scalars(Ncvec);
-  lane_twiddles(N, Ncvec, lanes_part);
-  pass_twiddles(factors, kind.vec_per_elem, passes_part);
+  lane_twiddles(N, Ncvec, (Scalar*) memory.get());
+  pass_twiddles(factors, kind.vec_per_elem, pass_part());
 }
 
 template <class L>
@@ -120,7 +112,9 @@ typename Fft<L>::Setup* Fft<L>::new_setup(int N, pffft_transform_t transform,
                                           const pffft_tuning_t& tuning)
 {
   const Kind    kind = kind_of(transform, tuning);
-  TwiddleMemory memory((size_t) (N / lanes) * kind.vec_per_elem);
+  const int     n    = N / lanes;
+  TwiddleMemory memory((size_t) n * kind.vec_per_elem);
   if (!memory) return nullptr;
-  return new Setup(N, kind, static_cast<TwiddleMemory&&>(memory));
+  const Factors factors = kind.real ? factorize_real(n, kind.radix6_max) : factorize_complex(n);
+  return new Setup(N, kind, factors, static_cast<TwiddleMemory&&>(memory));
 }

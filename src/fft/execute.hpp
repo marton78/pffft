@@ -14,13 +14,13 @@
 template <class L>
 void Fft<L>::cplx_finish(const Setup* setup, const Vec* in, Vec* out, bool ordered)
 {
-  if (ordered) cplx_finalize_reorder(setup->Ncvec, in, out, setup->e, (setup->pf & PF_LINES) != 0);
+  if (ordered) cplx_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
   else cplx_finalize(setup->Ncvec, in, out, setup->e);
 }
 template <class L>
 void Fft<L>::real_finish(const Setup* setup, const Vec* in, Vec* out, bool ordered)
 {
-  if (ordered) real_finalize_reorder(setup->Ncvec, in, out, setup->e, (setup->pf & PF_LINES) != 0);
+  if (ordered) real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
   else real_finalize(setup->Ncvec, in, out, setup->e);
 }
 template <class L>
@@ -103,7 +103,7 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
 {
   const Route& route = setup->route;
   const Plan&  plan  = setup->plan;
-  if (!route.split) return transform_top_il(setup, vinput, buff0, buff1, direction, ordered);
+  if (!plan.levels) return transform_top_il(setup, vinput, buff0, buff1, direction, ordered);
 
   /* In place, a direction whose composed transform would need a copy at the end sweeps per level
      (find_route). */
@@ -172,7 +172,7 @@ typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec*
   const Vec* blocks  = fused ? cfft_split_sub_ps(plan, first, a, b, isign, composed)
                              : cfft_split_blocks_ps(plan, first, a, b, isign, composed);
   Vec*       out     = blocks == a ? b : a;
-  const bool reorder = forward && ordered, lines = forward && (setup->pf & PF_LINES);
+  const bool reorder = forward && ordered, lines = forward && setup->whole_lines();
   if (composed) split_cplx_last_composed(plan, blocks, out, setup->e, !forward, reorder, lines);
   else split_cplx_last(plan, blocks, out, setup->e, !forward, reorder, lines);
   return out;

@@ -394,8 +394,7 @@ void Fft<L>::split_cplx_last_composed(const Plan& plan, const Vec* src, Vec* out
   SplitPos pos;
   pos.init(plan.first(), plan.levels);
   LeafCursor cursor{src, pos};
-  split_cplx_last_sweep(cursor, plan.first()->ip * plan.first()->ido, out, e, backward, reorder,
-                        lines);
+  split_cplx_last_sweep(cursor, plan.length(), out, e, backward, reorder, lines);
 }
 
 /* one vector pair of unreversed_copy(dk, in, ...): the pair it writes j-th */

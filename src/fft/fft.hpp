@@ -12,16 +12,14 @@
 
 namespace {
 
-/* the ints of a list of factors: the length, the number of factors, the factors */
-constexpr int IFAC_MAX_SIZE = 25;
-
 /* The factors of the length of a transform: 2, 3, 4, 5, 6 or 8 each. Each factor is the radix of a
-   pass. The passes and the split transforms take the plain array ifac. */
+   pass. */
 struct Factors
 {
-  static constexpr int max_count = IFAC_MAX_SIZE - 2;
+  static constexpr int max_count = 23;
 
-  int ifac[IFAC_MAX_SIZE];
+  int length, count = 0;
+  int radix[max_count];
 
   /* a factor and how often it is in the list one after the other */
   struct Repeated
@@ -29,19 +27,13 @@ struct Factors
     int radix, copies;
   };
   /* the factors of n in the order of `parts` */
-  template <int Parts> Factors(int n, const Repeated (&parts)[Parts])
+  template <int Parts> Factors(int n, const Repeated (&parts)[Parts]) : length(n)
   {
-    ifac[0] = n;
-    ifac[1] = 0;
     for (const Repeated& part : parts) {
-      assert(count() + part.copies <= max_count);
-      for (int i = 0; i < part.copies; ++i) ifac[2 + ifac[1]++] = part.radix;
+      assert(count + part.copies <= max_count);
+      for (int i = 0; i < part.copies; ++i) radix[count++] = part.radix;
     }
   }
-
-  int length() const { return ifac[0]; }
-  int count() const { return ifac[1]; }
-  int radix(int k) const { return ifac[2 + k]; }
 
   /* Calls visit(ip, l1, ido) for each pass, in the order of the factors:
        ip   the radix of the pass
@@ -50,9 +42,9 @@ struct Factors
   template <class Visit> void for_each_pass(const Visit& visit) const
   {
     int l1 = 1;
-    for (int k = 0; k < count(); ++k) {
-      const int ip = radix(k);
-      visit(ip, l1, length() / (l1 * ip));
+    for (int k = 0; k < count; ++k) {
+      const int ip = radix[k];
+      visit(ip, l1, length / (l1 * ip));
       l1 *= ip;
     }
   }
@@ -225,9 +217,6 @@ struct Fft
      split_cplx_last_composed and split_real_dein_composed. */
   struct Route
   {
-    /* The number of split levels (split_levels()). If not 0, cfft_split_ps or rfft?_split_ps run
-       the passes: one pass per level, and cfftf1_ps or rfft?1_ps for the leaf blocks. */
-    int split;
     /* transform_long runs the transform: it is split, or transform_top_il takes it */
     bool long_path;
     /* transform_top_il: the first pass of the forward transform can read the interleaved input
@@ -285,13 +274,15 @@ struct Fft
      passes of the leaf blocks follow. */
   struct Plan
   {
-    int  levels, count; /* the number of split levels, and of all passes */
+    int  levels; /* the number of split levels, 0 if the transform is not split */
+    int  count;  /* the number of passes */
     Pass pass[Factors::max_count];
 
     const Pass* first() const { return pass; }
     const Pass* leaf() const { return pass + levels; } /* the first pass of the leaf blocks */
     const Pass* last() const { return pass + count - 1; }
     const Pass* end() const { return pass + count; }
+    int         length() const { return pass->ip * pass->ido; } /* of the transform, in elements */
   };
 
   /* A setup. The head (pffft_setup_head.h) comes first, before the fields whose
@@ -300,7 +291,6 @@ struct Fft
   struct Setup
   {
     pffft_setup_head head;
-    Factors          factors; /* of N/lanes */
     /* The array of a transform has S scalars: S = N for a real transform,
        S = 2*N for a complex one. */
     int               Ncvec; /* the number of complex vectors in the array, S/(2*lanes) */
@@ -308,18 +298,20 @@ struct Fft
     /* All twiddles, S scalars (2*Ncvec vectors). The first S - S/lanes are those between the lanes
        (none with one lane), the last S/lanes those of the passes. */
     TwiddleMemory memory;
-    const Vec*    e;       /* in memory: the twiddles between the lanes */
-    const Scalar* twiddle; /* in memory: the twiddles of the passes */
-    Route         route;
-    int           pf; /* pf_flags() of the arrays of the transform */
-    Plan          plan;
+    const Vec* e; /* in memory: the twiddles between the lanes. The plan has those of the passes. */
+    Plan       plan;
+    Route      route;
 
     /* N must be a valid length (is_valid_size). The setup takes over the memory, which has room for
        all twiddles. */
-    Setup(int N, const Kind& kind, TwiddleMemory&& twiddle_memory);
+    Setup(int N, const Kind& kind, const Factors& factors, TwiddleMemory&& twiddle_memory);
 
-    /* the number of scalars of the twiddles between the lanes, S - S/lanes */
-    static int lane_scalars(int Ncvec) { return 2 * Ncvec * (lanes - 1); }
+    /* Whether the steps after the passes store whole lines. Their arrays are as large as those of
+       the first pass. */
+    bool whole_lines() const { return (plan.first()->pf & PF_LINES) != 0; }
+
+    /* where the twiddles of the passes start in memory: after S - S/lanes scalars */
+    Scalar* pass_part() const { return (Scalar*) memory.get() + 2 * Ncvec * (lanes - 1); }
 
     /* The library uses the C library only. The global operators new and delete are in the runtime
        of C++. `new` gives a null pointer if there is no memory. */
@@ -355,7 +347,7 @@ struct Fft
   /* the setup */
   static Setup* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& tuning);
   static Kind   kind_of(pffft_transform_t transform, const pffft_tuning_t& tuning);
-  static Route  find_route(const Factors& factors, const Kind& kind);
+  static Route  find_route(const Plan& plan, const Kind& kind);
 
   /* the factors and the twiddles */
   static CosSin  cos_sin_2pi_ps(int m, int n);
@@ -365,7 +357,7 @@ struct Fft
   static void    pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa);
 
   /* the plan of the passes, and the drivers that run a range of it */
-  static Plan pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind, int levels);
+  static Plan                pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind);
   static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out);
   static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int pf);
   static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, int isign);

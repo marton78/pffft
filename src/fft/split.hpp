@@ -59,10 +59,10 @@ template <class L>
 int Fft<L>::split_levels(const Factors& factors, int vec_per_elem, size_t split_max)
 {
   const size_t elem_bytes = vec_per_elem * sizeof(Vec);
-  int          n          = factors.length(); /* of a block of the lowest level */
+  int          n          = factors.length; /* of a block of the lowest level */
   int          levels     = 0;
-  while (factors.count() - levels > 2 && n * elem_bytes > split_max) {
-    n /= factors.radix(levels);
+  while (factors.count - levels > 2 && n * elem_bytes > split_max) {
+    n /= factors.radix[levels];
     ++levels;
   }
   return levels;

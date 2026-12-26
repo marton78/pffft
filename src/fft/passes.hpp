@@ -10,8 +10,7 @@
 
    License: see pffft_priv_impl.hpp. */
 
-/* The plan of a transform with these factors and the twiddles wa (pass_twiddles). levels: the
-   number of split levels.
+/* The plan of a transform with these factors and the twiddles wa (pass_twiddles).
 
    The drivers read all arguments of a pass from the plan. A driver that computes l1 and ido waits
    10 to 26 cycles per pass for a division. In short transforms this is a part of the time that
@@ -21,16 +20,15 @@
    the leaf blocks count l1 from the start of a leaf block. The twiddles are those of the whole
    transform. */
 template <class L>
-typename Fft<L>::Plan Fft<L>::pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind,
-                                        int levels)
+typename Fft<L>::Plan Fft<L>::pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind)
 {
   Plan plan;
   int  blocks = 1; /* the array that the pass gets is one of so many blocks */
   int  pf     = 0; /* the flags for an array of this size */
-  plan.levels = levels;
+  plan.levels = has_split ? split_levels(factors, kind.vec_per_elem, kind.split_max) : 0;
   plan.count  = 0;
   factors.for_each_pass([&](int ip, int l1, int ido) {
-    if (plan.count <= levels) {
+    if (plan.count <= plan.levels) {
       blocks = l1;
       pf     = pf_flags((size_t) ip * ido * kind.vec_per_elem * sizeof(Vec), kind.thresholds);
     }
