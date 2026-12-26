@@ -78,18 +78,19 @@ int Fft<L>::transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0, 
        The two ways give the same bits, if the compiler contracts only within an expression
        (butterflies.hpp). */
     if (setup->route.top_il_fwd && vinput != buff[nf_odd]) {
-      ib = cfftf_il_ps(plan.first(), plan.end(), vinput, buff[nf_odd], buff[!nf_odd]) != buff[0];
+      ib = Passes<L>::cfftf_il_ps(plan.first(), plan.end(), vinput, buff[nf_odd], buff[!nf_odd]) !=
+           buff[0];
     } else {
       Vec* tmp = buff[!nf_odd];
       uninterleave(setup->Ncvec, vinput, tmp);
-      ib = cfftf1_ps(plan.first(), plan.end(), tmp, buff[0], buff[1], -1) != buff[0];
+      ib = Passes<L>::cfftf1_ps(plan.first(), plan.end(), tmp, buff[0], buff[1], -1) != buff[0];
     }
     cplx_finish(setup, buff[ib], buff[!ib], ordered);
     return !ib;
   }
   if (vinput == buff[ib]) ib = !ib; /* in place */
   cplx_prepare(setup, vinput, buff[ib], ordered);
-  return cfftb_il_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1]) != buff[0];
+  return Passes<L>::cfftb_il_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1]) != buff[0];
 }
 
 /* The transforms with setup->route.long_path: the split ones, and those of transform_top_il. A
@@ -134,7 +135,7 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
    order that needs no copy at the end if the input is a third array. Returns the one with the
    result. The steps are:
    1. The step before the passes and the first pass: in one sweep from the input to b if they can be
-      fused (split_top_fused), else from the input to a, and from a to b.
+      fused (SplitTop::fused), else from the input to a, and from a to b.
    2. The transforms of the blocks. All end in a, or all in b.
    3. The last sweep, into the other array: it interleaves the blocks and does the step after the
       passes. */
@@ -144,7 +145,7 @@ typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec*
 {
   const Plan& plan  = setup->plan;
   const Pass* first = plan.first();
-  const bool  fused = split_top_fused(first->ip, first->ido);
+  const bool  fused = SplitTop<L>::fused(first->ip, first->ido);
 
   /* In place, the first sweep must not write over an input that it still has to read. So a and b
      change places if the input is in the wrong one, and the transform then ends with a copy.
@@ -204,9 +205,10 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
 
   if (direction == PFFFT_FORWARD) {
     if (setup->transform == PFFFT_REAL) {
-      ib = rfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib]) != buff[0];
+      ib = Passes<L>::rfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib]) != buff[0];
     } else {
-      ib = cfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib], -1) != buff[0];
+      ib =
+          Passes<L>::cfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib], -1) != buff[0];
     }
     if (ordered) {
       zreorder(setup, buff[ib], buff[!ib], PFFFT_FORWARD);
@@ -221,9 +223,10 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
       input = buff[!ib];
     }
     if (setup->transform == PFFFT_REAL) {
-      ib = rfftb1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib]) != buff[0];
+      ib = Passes<L>::rfftb1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib]) != buff[0];
     } else {
-      ib = cfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib], +1) != buff[0];
+      ib =
+          Passes<L>::cfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib], +1) != buff[0];
     }
   }
   if (buff[ib] != output) {
@@ -256,13 +259,13 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
   } else if (direction == PFFFT_FORWARD) {
     if (has_real && setup->transform == PFFFT_REAL) {
       if constexpr (has_real) {
-        ib = rfftf1_ps(plan.first(), plan.end(), vinput, buff[!ib], buff[ib]) != buff[0];
+        ib = Passes<L>::rfftf1_ps(plan.first(), plan.end(), vinput, buff[!ib], buff[ib]) != buff[0];
         real_finish(setup, buff[ib], buff[!ib], ordered);
       }
     } else {
       Vec* tmp = buff[!ib];
       uninterleave(Ncvec, vinput, tmp);
-      ib = cfftf1_ps(plan.first(), plan.end(), tmp, buff[ib], tmp, -1) != buff[0];
+      ib = Passes<L>::cfftf1_ps(plan.first(), plan.end(), tmp, buff[ib], tmp, -1) != buff[0];
       cplx_finish(setup, buff[ib], buff[!ib], ordered);
     }
     ib = !ib;
@@ -271,11 +274,12 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
     if (has_real && setup->transform == PFFFT_REAL) {
       if constexpr (has_real) {
         real_prepare(setup, vinput, buff[ib], ordered);
-        ib = rfftb1_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1]) != buff[0];
+        ib = Passes<L>::rfftb1_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1]) != buff[0];
       }
     } else {
       cplx_prepare(setup, vinput, buff[ib], ordered);
-      ib = cfftf1_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1], +1) != buff[0];
+      ib =
+          Passes<L>::cfftf1_ps(plan.first(), plan.end(), buff[ib], buff[0], buff[1], +1) != buff[0];
       for (int k = 0; k < Ncvec; ++k) {
         INTERLEAVE2(buff[ib][k * 2], buff[ib][k * 2 + 1], buff[ib][k * 2], buff[ib][k * 2 + 1]);
       }

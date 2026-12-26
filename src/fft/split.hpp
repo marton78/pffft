@@ -2,7 +2,7 @@
    SplitTop for the first pass of a complex one.
 
    Contract: The result has the same bits as that of the transform that is not split. Only
-   layouts with four lanes split. split_top_fused says whether SplitTop can do the first pass.
+   layouts with four lanes split. SplitTop::fused says whether SplitTop can do the first pass.
    The backward first pass needs a scratch array: split_top_ps gets it from the caller,
    split_top_inplace_ps has it on the stack.
 
@@ -130,7 +130,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
                                             int isign, bool composed)
 {
-  if (first == plan.leaf()) return cfftf1_ps(first, plan.end(), a, a, b, isign);
+  if (first == plan.leaf()) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, isign);
   Vec* res = cfft_split_blocks_ps(plan, first, a, b, isign, composed);
   if (composed) return res;
   Vec* out = res == a ? b : a;
@@ -159,7 +159,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(const Plan& plan, const Pass* first, Vec* a,
                                                    Vec* b, int isign, bool composed)
 {
-  cfft_pass_ps(*first, a, b, isign);
+  Passes<L>::cfft_pass_ps(*first, a, b, isign);
   return cfft_split_sub_ps(plan, first, a, b, isign, composed);
 }
 
@@ -287,7 +287,7 @@ void Fft<L>::split_real_inter_composed(const Plan& plan, const Vec* RESTRICT src
 template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(const Plan& plan, const Pass* first, Vec* x, Vec* y)
 {
-  if (first == plan.leaf()) return rfftf1_ps(first, plan.end() - 1, x, x, y);
+  if (first == plan.leaf()) return Passes<L>::rfftf1_ps(first, plan.end() - 1, x, x, y);
   const size_t size = first->ido;
   Vec*         res  = nullptr;
   for (int j = 0; j < first->ip; ++j) {
@@ -295,7 +295,7 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(const Plan& plan, const Pass* fi
   }
   const Vec* in  = split_array_of(res, (first->ip - 1) * size, x, y);
   Vec*       out = in == x ? y : x;
-  rfftf_pass_ps(*first, in, out);
+  Passes<L>::rfftf_pass_ps(*first, in, out);
   return out;
 }
 
@@ -305,8 +305,8 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(const Plan& plan, const Pass* first, Vec* x,
                                                   Vec* y)
 {
-  if (first == plan.leaf()) return rfftb1_ps(first, plan.end() - 1, x, x, y);
-  rfftb_pass_ps(*first, x, y, first->pf);
+  if (first == plan.leaf()) return Passes<L>::rfftb1_ps(first, plan.end() - 1, x, x, y);
+  Passes<L>::rfftb_pass_ps(*first, x, y, first->pf);
   const size_t size = first->ido;
   Vec*         res  = nullptr;
   for (int j = 0; j < first->ip; ++j) {
@@ -330,7 +330,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(const Plan& plan, const Pass* first, const Vec* in,
                                              Vec* a, Vec* b, bool composed)
 {
-  if (first == plan.leaf()) return rfftf1_ps(first, plan.end(), in, a, b);
+  if (first == plan.leaf()) return Passes<L>::rfftf1_ps(first, plan.end(), in, a, b);
   if (composed) {
     /* The transform that is not composed writes a first. It writes the data once more per level
        than this one. So this one starts with b if the number of levels is odd. Then both end in the
@@ -352,7 +352,7 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(const Plan& plan, const Pass* first
   }
   const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
   Vec*       out    = blocks == a ? b : a;
-  rfftf_pass_ps(*first, blocks, out);
+  Passes<L>::rfftf_pass_ps(*first, blocks, out);
   return out;
 }
 
@@ -362,7 +362,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
                                              bool composed)
 {
-  if (first == plan.leaf()) return rfftb1_ps(first, plan.end(), a, a, b);
+  if (first == plan.leaf()) return Passes<L>::rfftb1_ps(first, plan.end(), a, a, b);
   if (composed) {
     Vec* leaves = rfftb_split_down_ps(plan, first, a, b);
     Vec* out    = leaves == a ? b : a;
@@ -371,7 +371,7 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(const Plan& plan, const Pass* first
     });
     return out;
   }
-  rfftb_pass_ps(*first, a, b, first->pf);
+  Passes<L>::rfftb_pass_ps(*first, a, b, first->pf);
   const size_t size = first->ido;
   Vec*         res  = nullptr;
   for (int j = 0; j < first->ip; ++j) {
@@ -383,14 +383,6 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(const Plan& plan, const Pass* first
   return out;
 }
 
-/* Whether split_top_ps can do the first pass of a complex transform of p*M elements, together with
-   the step before it. p is the radix of the pass. */
-template <class L>
-bool Fft<L>::split_top_fused(int p, int M)
-{
-  return SplitTop<L>::has_radix(p) && M % 4 == 0;
-}
-
 /* The first pass of a complex transform of p*M elements, from in to ch, with the step before it.
    The mode SPLIT_TOP_IL is for the forward transform, which does not use e, tmp and chunk. The
    other modes are for the backward one. They preprocess chunk bytes of each block at a time, into
@@ -400,7 +392,7 @@ template <class L>
 void Fft<L>::split_top_ps(const Pass& pass, int mode, const Vec* in, Vec* ch, const Vec* e,
                           Vec* tmp, size_t chunk)
 {
-  assert(split_top_fused(pass.ip, pass.ido) && in != ch);
+  assert(SplitTop<L>::fused(pass.ip, pass.ido) && in != ch);
   SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.pf);
 }
 

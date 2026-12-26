@@ -42,6 +42,50 @@ typename Fft<L>::Kind Fft<L>::kind_of(pffft_transform_t transform, const pffft_t
   return kind;
 }
 
+/* the flags of a pass that gets an array of `bytes` */
+template <class L>
+int Fft<L>::pf_flags(size_t bytes, const Thresholds& t)
+{
+  int f = 0;
+  if (L::prefetch) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min / 2 ? PF_FIRST : 0);
+  if (L::whole_lines && bytes >= t.ln_min) f |= PF_LINES;
+  if constexpr (L::wide) {
+    if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
+    if (bytes >= t.ri_min)
+      f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
+           (bytes <= t.ri8_max ? PF_RI8 : 0);
+  }
+  return f;
+}
+
+/* The plan of a transform with these factors and the twiddles wa (pass_twiddles).
+
+   The drivers read all arguments of a pass from the plan. A driver that computes l1 and ido waits
+   10 to 26 cycles per pass for a division. In short transforms this is a part of the time that
+   counts.
+
+   The pass of a split level gets one block of this level at a time, so its l1 is 1. The passes of
+   the leaf blocks count l1 from the start of a leaf block. The twiddles are those of the whole
+   transform. */
+template <class L>
+Plan Fft<L>::pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind)
+{
+  Plan plan;
+  int  blocks = 1; /* the array that the pass gets is one of so many blocks */
+  int  pf     = 0; /* the flags for an array of this size */
+  plan.levels = has_split ? split_levels(factors, kind.vec_per_elem, kind.split_max) : 0;
+  plan.count  = 0;
+  factors.for_each_pass([&](int ip, int l1, int ido) {
+    if (plan.count <= plan.levels) {
+      blocks = l1;
+      pf     = pf_flags((size_t) ip * ido * kind.vec_per_elem * sizeof(Vec), kind.thresholds);
+    }
+    plan.pass[plan.count++]  = {wa, ip, l1 / blocks, ido, pf};
+    wa                      += (ip - 1) * ido * kind.vec_per_elem;
+  });
+  return plan;
+}
+
 /* the route of a transform with this plan (Route) */
 template <class L>
 typename Fft<L>::Route Fft<L>::find_route(const Plan& plan, [[maybe_unused]] const Kind& kind)
@@ -73,7 +117,7 @@ typename Fft<L>::Route Fft<L>::find_route(const Plan& plan, [[maybe_unused]] con
       route.bwd_flip             = split_real_bwd_flip(route.composed, levels);
     } else if (route.composed) {
       const bool flip            = levels % 2 == 0;
-      const bool fused           = split_top_fused(plan.first()->ip, plan.first()->ido);
+      const bool fused           = SplitTop<L>::fused(plan.first()->ip, plan.first()->ido);
       route.compose_fwd_in_place = !flip || route.nf_odd || !fused;
       route.compose_bwd_in_place = !flip || !route.compose_fwd_in_place;
       if (flip) route.nf_odd = !route.nf_odd;
@@ -83,7 +127,7 @@ typename Fft<L>::Route Fft<L>::find_route(const Plan& plan, [[maybe_unused]] con
   bool top_il = false; /* transform_top_il takes the transform */
   if constexpr (lanes != 1) {
     top_il           = !kind.real && !levels && plan.length() * lanes >= top_il_min_length;
-    route.top_il_fwd = top_il && split_top_fused(plan.first()->ip, plan.first()->ido);
+    route.top_il_fwd = top_il && SplitTop<L>::fused(plan.first()->ip, plan.first()->ido);
   }
   route.long_path = levels || top_il;
   return route;

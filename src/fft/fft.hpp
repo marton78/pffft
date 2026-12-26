@@ -1,8 +1,8 @@
 /* The class template Fft: the setup of a transform and the declarations of all functions that
    depend on the layout. Its instances SimdFft and EightFft. Before it, types that all layouts
-   share: a pass, and the position in a split transform.
+   share: the position in a split transform.
 
-   Contract: The files from passes.hpp to convolution.hpp define the functions, and api.hpp
+   Contract: The files from split.hpp to convolution.hpp define the functions, and api.hpp
    calls them. A function that a layout does not have is declared, but not compiled.
 
    Needs: the layout (pffft_layout.hpp), PassThresholds and the flags (pass_policy.hpp),
@@ -11,17 +11,6 @@
    License: see pffft_priv_impl.hpp. */
 
 namespace {
-
-/* One pass of a transform: the arguments of its kernel, apart from the arrays (radix.hpp). l1
-   counts the blocks in the array that the pass gets. This is the whole array, or a block of a split
-   transform. */
-struct Pass
-{
-  const Scalar* wa; /* the pass's twiddles */
-  int           ip; /* the radix */
-  int           l1, ido;
-  int           pf; /* the flags (Fft::pf_flags) for arrays of this size */
-};
 
 /* The position of element K in the leaf blocks of a composed split transform with L levels. The
    index is K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)): the element is in block j_l at level l, and it
@@ -195,56 +184,6 @@ struct Fft
     bool bwd_flip;
   };
 
-  /* The arrays of a run of passes. A pass reads `in` and writes `out`. Then swap() makes this
-     output the input of the next pass, which writes the other one of the two work arrays. */
-  struct PassArrays
-  {
-    const Vec* in;
-    Vec*       out;
-    Vec *      work1, *work2;
-
-    /* The first pass writes work2, or work1 if the input is in work2. */
-    ALWAYS_INLINE() PassArrays(const Vec* input, Vec* w1, Vec* w2)
-    : in(input), out(input == w2 ? w1 : w2), work1(w1), work2(w2)
-    {
-      assert(work1 != work2);
-    }
-    /* Not `in = out`: with that, Clang's drivers for 64-bit Arm execute a few instructions more. */
-    ALWAYS_INLINE(void) swap()
-    {
-      if (out == work2) {
-        out = work1;
-        in  = work2;
-      } else {
-        out = work2;
-        in  = work1;
-      }
-    }
-    /* The output of the last pass, to be called after swap(). `in` is then one of the work arrays
-       and not the input of the transform, so the cast may remove const. */
-    ALWAYS_INLINE(Vec*) result() const
-    {
-      assert(in == work1 || in == work2);
-      return (Vec*) in;
-    }
-  };
-
-  /* All passes of a transform, in the order of the factors. In a split transform, the first passes
-     are those of the split levels, one per level. All blocks of a level use the same pass. The
-     passes of the leaf blocks follow. */
-  struct Plan
-  {
-    int  levels; /* the number of split levels, 0 if the transform is not split */
-    int  count;  /* the number of passes */
-    Pass pass[Factors::max_count];
-
-    const Pass* first() const { return pass; }
-    const Pass* leaf() const { return pass + levels; } /* the first pass of the leaf blocks */
-    const Pass* last() const { return pass + count - 1; }
-    const Pass* end() const { return pass + count; }
-    int         length() const { return pass->ip * pass->ido; } /* of the transform, in elements */
-  };
-
   /* A setup. The head (pffft_setup_head.h) comes first, before the fields whose
      types depend on the layout: the functions of the API find in it which layout
      made the setup (eight_lanes() in api.hpp). */
@@ -288,24 +227,9 @@ struct Fft
   static Kind   kind_of(pffft_transform_t transform, const pffft_tuning_t& tuning);
   static Route  find_route(const Plan& plan, const Kind& kind);
 
-  /* the plan of the passes, and the drivers that run a range of it */
-  static int                 pf_flags(size_t bytes, const Thresholds& t);
-  static Plan                pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind);
-  static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out);
-  static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int pf);
-  static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, int isign);
-  static ALWAYS_INLINE(void) cfft_passes(const Pass* first, const Pass* end, PassArrays& arrays,
-                                         int isign);
-  static NEVER_INLINE(Vec*)  rfftf1_ps(const Pass* first, const Pass* end, const Vec* input,
-                                       Vec* work1, Vec* work2);
-  static NEVER_INLINE(Vec*)  rfftb1_ps(const Pass* first, const Pass* end, const Vec* input,
-                                       Vec* work1, Vec* work2);
-  static NEVER_INLINE(Vec*)  cfftf1_ps(const Pass* first, const Pass* end, const Vec* input,
-                                       Vec* work1, Vec* work2, int isign);
-  static NEVER_INLINE(Vec*)  cfftf_il_ps(const Pass* first, const Pass* end, const Vec* input,
-                                         Vec* x, Vec* y);
-  static NEVER_INLINE(Vec*)  cfftb_il_ps(const Pass* first, const Pass* end, const Vec* input,
-                                         Vec* work1, Vec* work2);
+  /* the plan of the passes */
+  static int  pf_flags(size_t bytes, const Thresholds& t);
+  static Plan pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind);
 
   /* The split transforms: their blocks one after the other. The recursive functions are out of
      line, because GCC would inline several levels of the recursion: that made transform_long
@@ -336,7 +260,6 @@ struct Fft
                                            bool composed);
 
   /* the first pass of a split complex transform, fused with the sweep before it */
-  static bool split_top_fused(int p, int M);
   static void split_top_ps(const Pass& pass, int mode, const Vec* in, Vec* ch, const Vec* e,
                            Vec* tmp, size_t chunk);
   static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, int mode, Vec* x, Vec* y,

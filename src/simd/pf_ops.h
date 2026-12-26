@@ -191,10 +191,10 @@
    of the struct, for the same reason: choosing by the struct would put a
    function between the macro and the operation.
 
-   The macros use the Ops in scope: a template of the layout L has L::Ops as
-   its member Ops, other code says using Ops = PF_OPS. There is none at file
-   scope, so that a template without the member does not compile, instead of
-   taking the file's. */
+   The macros use the Ops in scope: a template of the layout L that uses them
+   has L::Ops as its member Ops, other code says using Ops = PF_OPS. There is
+   none at file scope, so that a template without the member does not compile,
+   instead of taking the file's. */
 #ifndef PF_OPS_H
 #define PF_OPS_H
 
