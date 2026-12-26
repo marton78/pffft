@@ -30,7 +30,7 @@ for both precisions if it applies to both. A new source or header goes into the 
 | moves data, but computes nothing new: order, loads and stores, prefetches, loops, most thresholds | `python3 benchmarks/accuracy.py master . --bits`: the results must have master's bits |
 | arithmetic: fused operations, radices, the order of the factors, twiddles, scaling | `python3 benchmarks/accuracy.py master .`: the results must not be less accurate |
 | any code that a transform runs | `python3 benchmarks/compare.py master .`: the speed |
-| structure only, with the same machine code | `python3 benchmarks/codegen_gate.py`, see [benchmarks/README.md](benchmarks/README.md#codegen-gate) |
+| structure only, with the same machine code | `python3 benchmarks/codegen_gate.py`, see [docs/codegen-gate.md](docs/codegen-gate.md) |
 
 **Accuracy** ([docs/accuracy.md](docs/accuracy.md)):
 
