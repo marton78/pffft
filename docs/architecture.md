@@ -72,7 +72,9 @@ The kernels and the code around them are in class templates, most with a file of
 | `passes.hpp` | `Plan`, `Pass`; `Passes`: the loops over the passes of a plan |
 | `radix.hpp`, `radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
 | `pass_policy.hpp`, `butterflies.hpp` | the flags of a pass; what kernels share |
-| `steps_complex.hpp`, `steps_real.hpp`, `preprocess_block.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
+| `steps_complex.hpp`, `steps_real.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
+| `preprocess_block.hpp` | `PreprocessBlock`: a block of the complex preprocess, with four lanes |
+| `cplx_block8.hpp` | `CplxBlock8`: a block of the complex finalize and preprocess, with eight lanes |
 | `reorder.hpp` | `Reorder`: between the internal and the canonical order |
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |

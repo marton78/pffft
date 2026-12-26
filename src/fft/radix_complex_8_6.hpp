@@ -55,7 +55,7 @@ template <class L> struct CplxPass<L, 8>
   using WideVec = typename L::WideVec;
 
   /* With eight lanes (whose backends have FMA) the K8 products are fused
-     into the additions of Step 4, as in DFT8_FWD: one rounding fewer per odd
+     into the additions of Step 4, as in CplxBlock8::dft: one rounding fewer per odd
      output, which keeps double precision as accurate as four lanes at the
      powers of 4, where eight lanes take a radix-8 pass and four lanes none. */
   static constexpr bool fused = L::lanes == 8;

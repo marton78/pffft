@@ -274,6 +274,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/radix_real_4.hpp
   src/fft/radix_real_5_8_6.hpp
   src/fft/preprocess_block.hpp
+  src/fft/cplx_block8.hpp
   src/fft/split_top.hpp
   src/fft/factors.hpp
   src/fft/passes.hpp
