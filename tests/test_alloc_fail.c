@@ -79,16 +79,27 @@ static void destroy_conv(void *s) { pffastconv_destroy_setup((PFFASTCONV_Setup *
 
 /* sizes that the library must reject before it allocates */
 static int test_too_large(void) {
+  static const struct {
+    const char *name;
+    void *(*alloc)(size_t);
+    void (*release)(void *);
+  } allocators[3] = {
+    { "pffft_aligned_malloc", pffft_aligned_malloc, pffft_aligned_free },
+    { "pffftd_aligned_malloc", pffftd_aligned_malloc, pffftd_aligned_free },
+    { "pffastconv_malloc", pffastconv_malloc, pffastconv_free },
+  };
   static const float h[1] = { 1 };
   static const int all_flags[3] = { 0, PFFASTCONV_CPLX_INP_OUT, PFFASTCONV_CPLX_INP_OUT | PFFASTCONV_CPLX_SINGLE_FFT };
   int errors = 0;
   size_t less;
-  int f;
+  int f, m;
   fail_at = 0;
   calls = 0;
-  for (less = 0; less < EXTRA_BYTES_FOR_ALIGNMENT_AND_A_POINTER; ++less) {
-    void *p = pffft_aligned_malloc(SIZE_MAX - less);
-    if (p) { printf("pffft_aligned_malloc(SIZE_MAX - %d) returned a block\n", (int)less); ++errors; pffft_aligned_free(p); }
+  for (m = 0; m < 3; ++m) {
+    for (less = 0; less < EXTRA_BYTES_FOR_ALIGNMENT_AND_A_POINTER; ++less) {
+      void *p = allocators[m].alloc(SIZE_MAX - less);
+      if (p) { printf("%s(SIZE_MAX - %d) returned a block\n", allocators[m].name, (int)less); ++errors; allocators[m].release(p); }
+    }
   }
   for (f = 0; f < 3; ++f) {
     static const int lengths[3] = { (1 << 26) + 1, 1 << 30, INT_MAX };
@@ -102,6 +113,23 @@ static int test_too_large(void) {
     }
   }
   if (calls) { printf("too large sizes: %d allocations\n", calls); ++errors; }
+  /* The largest sizes are accepted: the library asks for memory, and the first
+     allocation fails here. Sizes above them by 1 are rejected before that. */
+  fail_at = 1;
+  for (f = 0; f < 3; ++f) {
+    const int largest = (1 << 26) / ((all_flags[f] & PFFASTCONV_CPLX_SINGLE_FFT) ? 2 : 1);
+    int above;
+    for (above = 0; above <= 1; ++above) {
+      int blockLen = largest + above;
+      calls = 0;
+      pffastconv_new_setup(h, 1, &blockLen, all_flags[f]);
+      if (calls != 1 - above) { printf("pffastconv_new_setup: block length %d %s\n", largest + above, calls ? "accepted" : "rejected"); ++errors; }
+      blockLen = 64;
+      calls = 0;
+      pffastconv_new_setup(h, largest / 2 + 1 + above, &blockLen, all_flags[f]);
+      if (calls != 1 - above) { printf("pffastconv_new_setup: filter length %d %s\n", largest / 2 + 1 + above, calls ? "accepted" : "rejected"); ++errors; }
+    }
+  }
   return errors;
 }
 
