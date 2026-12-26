@@ -293,14 +293,16 @@ endforeach()
 
 if (PFFFT_USE_TYPE_FLOAT)
   add_test(NAME test_pffft_float COMMAND test_pffft_float)
-  # self-test of the SIMD macros; passes trivially when SIMD is compiled out
+  # self-test of the SIMD macros; skipped (exit 77) in a build with one lane
   add_test(NAME test_simd_float COMMAND test_pffft_float --test-simd)
+  set_tests_properties(test_simd_float PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME test_alloc_fail COMMAND test_alloc_fail)
 endif()
 
 if (PFFFT_USE_TYPE_DOUBLE)
   add_test(NAME test_pffft_double COMMAND test_pffft_double)
   add_test(NAME test_simd_double COMMAND test_pffft_double --test-simd)
+  set_tests_properties(test_simd_double PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # The split transforms (src/fft/split.hpp) take over only for arrays of

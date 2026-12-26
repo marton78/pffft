@@ -761,7 +761,7 @@ static int test_zerophase(int N)
 void validate_pffft_simd();
 int  validate_pffft_simd_ex(FILE * DbgOut);
 void validate_pffftd_simd();
-int  validate_pffftd_simd_ex(FILE * DbgOut);
+int  validate_pffftd_simd_ex(FILE * DbgOut); /* the number of errors; -1 with one lane: no test */
 /* validate_*_simd_ex() of the k-th SIMD variant: -1 if the build lacks it,
    -2 if this CPU cannot run it (pffft_common.c) */
 int  validate_pffft_simd_variant_ex(int k, FILE * DbgOut);
@@ -1146,7 +1146,8 @@ static int print_hashes(void)
 }
 
 /* Options:
-     --test-simd         only the tests of the SIMD macros
+     --test-simd         only the tests of the SIMD macros; exits 77 (skipped)
+                         in a build with one lane, which has no such tests
      --split             every setup splits arrays of more than 1 KiB, so that
                          the split transforms run at every size, as deep as
                          they go
@@ -1263,6 +1264,10 @@ int main(int argc, char **argv)
     int numErrs = variant ? VALIDATE_SIMD_VARIANT(variant, stdout) : VALIDATE_SIMD(stdout);
     if (numErrs == -2) {
       printf("--variant=%d: this CPU cannot run it: skipped\n", variant);
+      return 77;
+    }
+    if (numErrs == -1) {
+      printf("one lane, no SIMD macros to test: skipped\n");
       return 77;
     }
     fprintf( ( numErrs != 0 ? stderr : stdout ), "validate_pffft_simd_ex() returned %d errors!\n", numErrs);
