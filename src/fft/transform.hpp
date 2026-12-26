@@ -86,12 +86,12 @@ template <class L> struct Transform
                                             Vec* buff1, pffft_direction_t direction, bool ordered)
   {
     const Plan& plan    = setup->plan;
-    const int   nf_odd  = setup->route.nf_odd;
+    const int   odd     = setup->route.odd_passes;
     Vec*        buff[2] = {buff0, buff1};
-    int         ib      = nf_odd;
+    int         ib      = odd;
     if (direction == PFFFT_FORWARD) {
       /* The passes have to end in buff[1], so that the finalize step writes buff[0]. For this the
-         first pass writes buff[nf_odd]. In place with an even number of passes, this is the input.
+         first pass writes buff[odd]. In place with an even number of passes, this is the input.
          Then cfftf_il_ps would need a copy at the end. With the copy, short transforms (N = 48 to
          2048) were 2 to 8% slower than with uninterleave() before cfftf1_ps (Neoverse N2, EPYC 7763
          and 9V45). So uninterleave() runs in this case, and where the first pass cannot read the
@@ -99,11 +99,11 @@ template <class L> struct Transform
 
          The two ways give the same bits, if the compiler contracts only within an expression
          (butterflies.hpp). */
-      if (setup->route.top_il_fwd && vinput != buff[nf_odd]) {
-        ib = Passes<L>::cfftf_il_ps(plan.first(), plan.end(), vinput, buff[nf_odd],
-                                    buff[!nf_odd]) != buff[0];
+      if (setup->route.top_il_fwd && vinput != buff[odd]) {
+        ib = Passes<L>::cfftf_il_ps(plan.first(), plan.end(), vinput, buff[odd], buff[!odd]) !=
+             buff[0];
       } else {
-        Vec* tmp = buff[!nf_odd];
+        Vec* tmp = buff[!odd];
         uninterleave(setup->Ncvec, vinput, tmp);
         ib = Passes<L>::cfftf1_ps(plan.first(), plan.end(), tmp, buff[0], buff[1], -1) != buff[0];
       }
@@ -134,22 +134,19 @@ template <class L> struct Transform
     const bool composed =
         route.composed &&
         (vinput != buff0 || (forward ? route.compose_fwd_in_place : route.compose_bwd_in_place));
-    int  ib      = composed ? route.nf_odd : route.nf_odd_lv;
+    int  ib      = route.odd_passes != (composed && route.composed_flip);
     Vec* buff[2] = {buff0, buff1};
     if (setup->transform == PFFFT_COMPLEX)
       return split_cplx(setup, vinput, buff[ib], buff[!ib], forward, ordered, composed) != buff[0];
 
+    /* In place, the first step must not write over its input. A copy at the end follows then. */
+    if (vinput == buff[ib]) ib = !ib;
     if (forward) {
-      /* Per level, the first sweep writes buff[ib], which must not be the input. Composed,
-         rfftf_split_ps chooses the array itself. */
-      if (!composed && vinput == buff[ib]) ib = !ib;
       ib = Split<L>::rfftf_split_ps(plan, plan.first(), vinput, buff[ib], buff[!ib], composed) !=
            buff[0];
       real_finish(setup, buff[ib], buff[!ib], ordered);
       return !ib;
     }
-    if (composed && route.bwd_flip) ib = !ib;
-    if (vinput == buff[ib]) ib = !ib; /* in place */
     real_prepare(setup, vinput, buff[ib], ordered);
     return Split<L>::rfftb_split_ps(plan, plan.first(), buff[ib], buff[!ib], composed) != buff[0];
   }
@@ -214,7 +211,6 @@ template <class L> struct Transform
   {
     int         Ncvec   = setup->Ncvec;
     const Plan& plan    = setup->plan;
-    int         nf_odd  = (plan.count & 1);
     Scalar*     buff[2] = {output, scratch};
 
     /* Length 1: no pass writes the output. Without the hint, GCC compiles this function a second
@@ -227,7 +223,7 @@ template <class L> struct Transform
     }
 
     if (setup->transform == PFFFT_COMPLEX) ordered = false; /* both orders are the same */
-    int ib = (nf_odd != 0) != ordered;
+    int ib = setup->route.odd_passes != ordered;
 
     if (direction == PFFFT_FORWARD) {
       if (setup->transform == PFFFT_REAL) {
@@ -274,7 +270,7 @@ template <class L> struct Transform
        the forward passes or preprocess before the backward ones. The first step writes buff[ib],
        with ib such that the last one writes the output. (The sweep that uninterleaves the input
        comes before the first step, and writes buff[!ib].) */
-    int ib = setup->route.nf_odd ? 1 : 0;
+    int ib = setup->route.odd_passes ? 1 : 0;
 
     assert(VALIGNED(finput) && VALIGNED(foutput));
 

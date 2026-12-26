@@ -357,31 +357,20 @@ template <class L> struct Split
     return split_array_of(res, (first->ip - 1) * size, x, y);
   }
 
-  /* Whether the composed backward real transform ends in another array than the one that is not
-     composed. The latter also writes the data once per level, to interleave the blocks. The
-     composed one interleaves only once, and does a pass of the leaf blocks at the same time. */
-  static bool split_real_bwd_flip(bool composed, int levels) { return composed && levels % 2 != 0; }
-
-  /* The real forward FFT of in. Returns the array with the result: a if the FFTs of the leaf blocks
-     have an odd number of passes, else b. If the transform is composed, in may be a or b, and then
-     the result can be in the other array. If it is not composed, in must not be a. */
+  /* The real forward FFT of in, which must not be a. Returns the array with the result: a if the
+     FFTs of the leaf blocks have an odd number of passes, else b. If the transform is composed and
+     has an odd number of levels, it is the other one (Route::composed_flip). */
   static NEVER_INLINE(Vec*) rfftf_split_ps(const Plan& plan, const Pass* first, const Vec* in,
                                            Vec* a, Vec* b, bool composed)
   {
     if (first == plan.leaf()) return Passes<L>::rfftf1_ps(first, plan.end(), in, a, b);
-    if (composed) {
-      /* The transform that is not composed writes a first. It writes the data once more per level
-         than this one. So this one starts with b if the number of levels is odd. Then both end in
-         the same array. But the sweep must not write over its input. If it would, it writes the
-         other array, and the result is in the other array too. */
-      Vec* x = plan.levels % 2 != 0 ? b : a;
-      if (x == in) x = (x == a ? b : a);
-      SplitSweepRadices::dispatch(plan.last()->ip, [&](auto R) ALWAYS_INLINE_LAMBDA {
-        split_real_dein_composed<R>(plan, in, x);
-      });
-      return rfftf_split_up_ps(plan, first, x, x == a ? b : a);
-    }
     assert(in != a);
+    if (composed) {
+      SplitSweepRadices::dispatch(plan.last()->ip, [&](auto R) ALWAYS_INLINE_LAMBDA {
+        split_real_dein_composed<R>(plan, in, a);
+      });
+      return rfftf_split_up_ps(plan, first, a, b);
+    }
     split_deinterleave(first->ip, first->ido, in, a);
     const size_t size = first->ido;
     const Vec*   res  = nullptr;
@@ -395,7 +384,8 @@ template <class L> struct Split
   }
 
   /* The real backward FFT of a. Returns the array with the result: a if the FFTs of the leaf blocks
-     have an even number of passes, else b. If split_real_bwd_flip is true, it is the other one. */
+     have an even number of passes, else b. If the transform is composed and has an odd number of
+     levels, it is the other one. */
   static NEVER_INLINE(Vec*) rfftb_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
                                            bool composed)
   {
