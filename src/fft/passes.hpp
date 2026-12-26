@@ -190,8 +190,8 @@ template <class L> struct Passes
   {
     assert(input != x && first->l1 == 1 && SplitTop<L>::fused(first->ip, first->ido));
     /* This function needs only one mode, so it does not call split_top_ps, which can run all. */
-    SplitTop<L>::template call_mode<SPLIT_TOP_IL>(first->ip, first->ido, input, x, first->wa, 0, 0,
-                                                  0, first->pf);
+    SplitTop<L>::template call_mode<SplitTopMode::uninterleave>(
+        first->ip, first->ido, input, x, first->wa, nullptr, nullptr, 0, first->pf);
     PassArrays arrays(x, x, y);
     cfft_passes(first + 1, end, arrays, -1);
     return arrays.result();

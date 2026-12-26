@@ -181,10 +181,12 @@ template <class L> struct Transform
       b          = other;
     }
     if (forward) {
-      if (fused) Split<L>::split_top_ps(*first, SPLIT_TOP_IL, in, b, 0, 0, 0);
+      if (fused)
+        Split<L>::split_top_ps(*first, SplitTopMode::uninterleave, in, b, nullptr, nullptr, 0);
       else uninterleave(setup->Ncvec, in, a);
     } else if (fused) {
-      const int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
+      const SplitTopMode mode =
+          ordered ? SplitTopMode::reorder_preprocess : SplitTopMode::preprocess;
       if (in == b) Split<L>::split_top_inplace_ps(*first, mode, b, a, setup->e);
       else Split<L>::split_top_ps(*first, mode, in, b, setup->e, a, SplitTop<L>::chunk_bytes);
     } else {

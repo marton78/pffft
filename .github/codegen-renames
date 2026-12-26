@@ -48,8 +48,8 @@
 ^passb4_il_ps$=passb4_il
 
 # the first pass of a split complex transform with the sweep before it:
-# SplitTop<L>::split_top<P, Mode>, P the radix, Mode the sweep
-# (SPLIT_TOP_IL = 0, SPLIT_TOP_PRE = 1, SPLIT_TOP_RPRE = 2)
+# SplitTop<L>::split_top<P, Mode>, P the radix, Mode the sweep (SplitTopMode:
+# uninterleave = 0, preprocess = 1, reorder_preprocess = 2)
 ^split_top3_il_ps$=split_top<3, 0>
 ^split_top3_pre_ps$=split_top<3, 1>
 ^split_top3_rpre_ps$=split_top<3, 2>

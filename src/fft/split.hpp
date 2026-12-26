@@ -421,12 +421,12 @@ template <class L> struct Split
   }
 
   /* The first pass of a complex transform of p*M elements, from in to ch, with the step before it.
-     The mode SPLIT_TOP_IL is for the forward transform, which does not use e, tmp and chunk. The
+     The mode uninterleave is for the forward transform, which does not use e, tmp and chunk. The
      other modes are for the backward one. They preprocess chunk bytes of each block at a time, into
      tmp. It has room for p*chunk bytes, or for 2*p*M vectors if that is less, and is neither in nor
      ch. */
-  static NEVER_INLINE(void) split_top_ps(const Pass& pass, int mode, const Vec* in, Vec* ch,
-                                         const Vec* e, Vec* tmp, size_t chunk)
+  static NEVER_INLINE(void) split_top_ps(const Pass& pass, SplitTopMode mode, const Vec* in,
+                                         Vec* ch, const Vec* e, Vec* tmp, size_t chunk)
   {
     assert(SplitTop<L>::fused(pass.ip, pass.ido) && in != ch);
     SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.pf);
@@ -440,8 +440,8 @@ template <class L> struct Split
      The function is out of line. Inline, the array on the stack would be in the frame of every
      transform, and each call would probe the stack. This cost the shortest transforms on x86 up to
      19%. */
-  static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, int mode, Vec* x, Vec* y,
-                                                 const Vec* e)
+  static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, SplitTopMode mode, Vec* x,
+                                                 Vec* y, const Vec* e)
   {
     alignas(Ops::stack_align) Vec stk[SplitTop<L>::stack_bytes / sizeof(Vec)];
     for (size_t k = 0; k < 2 * (size_t) pass.ip * pass.ido; ++k) y[k] = x[k];
