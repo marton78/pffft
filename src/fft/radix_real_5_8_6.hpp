@@ -385,12 +385,14 @@ template <class L> struct RealPass<L, 8>
     const Reg p = VSUB(r1, r3), q = VADD(i1, i3);
     const Reg o1 = SVMUL(sqrt2, VSUB(p, q));
     const Reg o3 = SVMUL(sqrt2, VADD(p, q)); /* minus o_3 */
+    /* The outputs 0, 4, 2, 6 come before the others. Clang computes the sums in the order of the
+       stores. In this order, a Cortex-A55 waits less for the results. */
     leg0[0 * l1] = VADD(e0, o0);
     leg0[4 * l1] = VSUB(e0, o0);
-    leg0[1 * l1] = VADD(e1, o1);
-    leg0[5 * l1] = VSUB(e1, o1);
     leg0[2 * l1] = VADD(e2, o2);
     leg0[6 * l1] = VSUB(e2, o2);
+    leg0[1 * l1] = VADD(e1, o1);
+    leg0[5 * l1] = VSUB(e1, o1);
     leg0[3 * l1] = VSUB(e3, o3);
     leg0[7 * l1] = VADD(e3, o3);
   }
