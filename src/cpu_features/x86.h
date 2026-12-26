@@ -251,7 +251,7 @@ static unsigned long long pf_xgetbv0(void) {
 #else
 #  define PF_XO_AVX512VP2INTERSECT 0u
 #endif
-#if defined(__AVX10_1__) || defined(__AVX10_VER__) /* cl's /arch:AVX10.x defines the latter only */
+#if defined(__AVX10_1__)
 #  define PF_XO_AVX10_1 (1u << 11)
 #else
 #  define PF_XO_AVX10_1 0u
