@@ -181,5 +181,6 @@ radices run without the fusion.
 3. Use it when the setup is made (`Setup::kind_of()`). A flag of the passes goes into
    `pass_policy.hpp` and `Setup::pf_flags()`.
 4. Let the benchmarks change it: `bench_tuning` in `benchmarks/bench.h`, the option `--tune`
-   (`benchmarks/accuracy.c`, `benchmarks/engines.c`) and `benchmarks/tune.py`.
+   (`benchmarks/accuracy.c`, `benchmarks/engines.c`) and `THRESHOLDS` in `benchmarks/tune.py`.
+   `tune.py --selftest` fails if one of them does not know the field.
 5. Say in [tuning.md](tuning.md) what it does and which measurements its values come from.
