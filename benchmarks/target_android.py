@@ -6,8 +6,8 @@ device over adb.
 
 Needs adb on the PATH and an Android NDK: $ANDROID_NDK or $ANDROID_NDK_HOME,
 else the newest one in the ndk/ directory of $ANDROID_HOME or of the SDK's
-default location. The ABI is the device's (ro.product.cpu.abi), the API level
-24. A run copies its binaries into /data/local/tmp/pffft-bench/ and deletes
+default location. The ABI is the device's (ro.product.cpu.abi), or another one
+that it runs: android[:SERIAL]/armeabi-v7a. The API level is 24. A run copies its binaries into /data/local/tmp/pffft-bench/ and deletes
 that directory when it ends, so one device serves one run at a time.
 """
 from __future__ import annotations
@@ -42,9 +42,11 @@ def find_ndk() -> Path:
 class AndroidTarget(targets.Target):
     """An Android device, the only one attached or the one with this serial."""
 
-    def __init__(self, serial: str = None):
+    def __init__(self, serial: str = None, abi: str = None):
         self.adb = ["adb"] + (["-s", serial] if serial else [])
-        self.abi = self.call("shell", "getprop ro.product.cpu.abi")
+        self.abi = abi or self.call("shell", "getprop ro.product.cpu.abi")
+        if abi and abi not in self.call("shell", "getprop ro.product.cpu.abilist").split(","):
+            raise Error(f"the device does not run {abi}")
         self.name = f"android-{self.abi}"
         self.ndk = find_ndk()
         self.cmake_args = [f"-DCMAKE_TOOLCHAIN_FILE={self.ndk / TOOLCHAIN}",

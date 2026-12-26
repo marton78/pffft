@@ -140,15 +140,18 @@ class Target:
 
 
 def make_target(spec: str) -> Target:
-    """'local', 'rosetta[:arch]', 'android[:serial]' or 'ios[:udid]'."""
+    """'local', 'rosetta[:arch]', 'android[:serial][/abi]' or 'ios[:udid]'."""
     kind, _, device = spec.partition(":")
+    if kind.startswith("android/"):
+        kind, device = "android", kind[len("android"):]
     if kind == "local" and not device:
         return LocalTarget()
     if kind == "rosetta":
         return RosettaTarget(device or "haswell")
     if kind == "android":
         import target_android
-        return target_android.AndroidTarget(device or None)
+        serial, _, abi = device.partition("/")
+        return target_android.AndroidTarget(serial or None, abi or None)
     if kind == "ios":
         import target_ios
         return target_ios.IosTarget(device or None)
