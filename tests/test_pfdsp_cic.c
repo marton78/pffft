@@ -62,17 +62,14 @@ static const char *const names[C_COUNT] = {"cicddc_s16_c", "cicddc_cs16_c", "cic
 
 /* The largest error |out - reference| over the rates, factors and inputs
  * below, in units of 32767 (the input's full scale for s16 and cs16): the
- * same in the 20 builds of test_pfdsp_mixer.c, as everything but the final
- * multiplication by the gain is integer arithmetic. Bounds about 4 times
- * that.
+ * same in every build, as everything but the final multiplication by the
+ * gain is integer arithmetic. Bounds about 4 times that.
  *
  *   function        measured  bound
  *   cicddc_s16_c    2.85e-5   1.5e-4
  *   cicddc_cs16_c   3.20e-5   1.5e-4
  *   cicddc_cu8_c    3.71e-5   1.5e-4
- *
- * (the negative rates measured with Apple clang 21 on arm64 and x86-64
- * only; they raised s16's from 2.67e-5) */
+ */
 static const double bounds[C_COUNT] = {1.5e-4, 1.5e-4, 1.5e-4};
 
 static const float rates[] = {0.0f, 0.0137f, 0.1919f, 0.25f, 0.4567f, 0.4913f, 0.73f, -0.0137f, -0.4913f, -0.73f};

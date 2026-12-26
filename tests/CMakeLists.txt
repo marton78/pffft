@@ -156,13 +156,13 @@ endif()
 
 # pffft compiled together with callers whose buffers are members of their
 # own structs (test_struct_buffers.cpp): as a unity build (_unity), and, with
-# GCC, as sources of their own with link-time optimisation (_lto). GCC is
-# the compiler that got these cases wrong; Clang's LTO crashed the armhf
-# cross linker of CI. The tests compile the library's sources themselves:
-# test_struct_buffers_* the four-lane scalar code, whatever the options of
-# the library say; test_struct_buffers_simd_* the backend of the build's own
-# options and target flags (in a build that dispatches at run time, the
-# baseline's), which may be the four-lane scalar code again.
+# GCC, as sources of their own with link-time optimisation (_lto). Not with
+# Clang: only GCC gets these cases wrong without may_alias, and Clang's LTO
+# crashed the armhf cross linker of CI. The tests compile the library's
+# sources themselves: test_struct_buffers_* the four-lane scalar code, whatever
+# the options of the library say; test_struct_buffers_simd_* the backend of the
+# build's own options and target flags (in a build that dispatches at run time,
+# the baseline's), which may be the four-lane scalar code again.
 set(_struct_buffers_ipo OFF)
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
   include(CheckIPOSupported)
@@ -536,7 +536,7 @@ if (PFFFT_USE_TYPE_FLOAT)
   target_activate_cxx_compiler_warnings(test_pf_conv)
   # Is pf_conv_arch_dflt (C++) compiled for the same target as PFFFT (C)?
   # Then it must get the same SIMD backend. That needs the same arch options
-  # and the same flags, of which MSVC gives C++ /GR and /EHsc on top.
+  # and the same flags, to which CMake adds /GR and /EHsc for C++ with clang-cl.
   set(pf_conv_same_target TRUE)
   if (NOT (("${TARGET_C_ARCH}" STREQUAL "${TARGET_CXX_ARCH}") AND ("${TARGET_C_EXTRA}" STREQUAL "${TARGET_CXX_EXTRA}")))
     set(pf_conv_same_target FALSE)
@@ -591,7 +591,7 @@ if (TARGET PFDSP)
       AND NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}" MATCHES "-flto|/GL"
       AND NOT PFFFT_USE_DEBUG_ASAN AND NOT "${PFFFT_KERNEL_FLAGS}" MATCHES "sanitize=address")
     if (WIN32 OR CYGWIN)
-      # COFF: objdump -t; MSVC and clang-cl: the LLVM one, as check_avx_moves
+      # COFF: objdump -t; clang-cl: the LLVM one, as check_avx_moves
       set(_pfdsp_format COFF)
       set(_pfdsp_tool "${CMAKE_OBJDUMP}")
       if (NOT _pfdsp_tool OR MSVC)

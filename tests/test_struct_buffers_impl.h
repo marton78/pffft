@@ -10,8 +10,8 @@
    writes nothing fails too. The callers cast
    nothing but arrays of std::complex, which C++ lets them access as arrays
    of SB_R. They are kept out of line, as callers in a program are, and
-   read the outputs at fixed indices, as the reproductions of the bug do:
-   that is where GCC forwarded old values. */
+   read the outputs at fixed indices: that is where GCC forwards the old
+   values if the vector types lack may_alias. */
 
 #define SB_N 64      /* a short transform */
 #define SB_NS 16384  /* a transform split into blocks, with the tuning below */
@@ -32,7 +32,7 @@ static int SB_NAME(sb_g_status);
 #define SB_PICK(o) do { res[0] = (o)[2]; res[1] = (o)[5]; res[2] = (o)[6]; } while (0)
 
 /* input side: a copy of the caller's struct, handed to pffft and then dead
-   (GCC removed the copy as a dead store) */
+   (without may_alias GCC removes the copy as a dead store) */
 static NOINLINE void SB_NAME(sb_in_zreorder)(SB_SETUP *s, SB_R *out) {
   SB_NAME(sb_buf) in = SB_NAME(sb_g_spec);
   SB_API(zreorder)(s, in.x, out, PFFFT_FORWARD);
@@ -50,8 +50,8 @@ static NOINLINE void SB_NAME(sb_in_transform_ordered)(SB_SETUP *s, SB_R *out) {
   SB_API(transform_ordered)(s, in.x, out, NULL, PFFFT_FORWARD);
 }
 
-/* output side: the caller's struct, zero-filled, written by pffft (GCC
-   read the zeros back) */
+/* output side: the caller's struct, zero-filled, written by pffft (without
+   may_alias GCC reads the zeros back) */
 static NOINLINE void SB_NAME(sb_out_zreorder)(SB_SETUP *s, SB_R *res) {
   SB_NAME(sb_buf) out = {{0}};
   SB_API(zreorder)(s, SB_NAME(sb_g_spec).x, out.x, PFFFT_FORWARD);
@@ -84,8 +84,8 @@ static NOINLINE void SB_NAME(sb_out_complex)(SB_SETUP *s, SB_R *res) {
   res[0] = out[1].re; res[1] = out[2].im; res[2] = out[3].re;
 }
 /* a real transform split into blocks, both sides (static: the buffers are
-   too large for the stacks of some targets). The input side cannot show
-   the bug, a store to a static not being dead; it is there for coverage */
+   too large for the stacks of some targets). The input side cannot fail as
+   the others do, a store to a static not being dead; it is there for coverage */
 static NOINLINE void SB_NAME(sb_out_split)(SB_SETUP *s, SB_R *res) {
   static SB_NAME(sb_buf_split) out;
   SB_NAME(sb_buf_split) *o = &out;
@@ -103,9 +103,7 @@ static NOINLINE void SB_NAME(sb_in_split)(SB_SETUP *s, SB_R *out) {
    through its v4sf_union (SB_L floats per vector): lane 0 of vectors 0 to
    7 at the end of a forward real transform, vectors 0 and N/SB_L - 1 whole
    at the start of a backward one, lane 0 of vectors 0 and 1 in the
-   convolutions, vector 1 in zconvolve_zp. GCC took such a store, through a
-   union with no may_alias, to touch no object of the caller's type, and
-   read the caller's old value back. SB_PICK_LANES reads 0, 1, SB_L,
+   convolutions, vector 1 in zconvolve_zp. SB_PICK_LANES reads 0, 1, SB_L,
    SB_L + 1, 7*SB_L and SB_N - 1, which every one of these calls writes in
    part. */
 #ifdef TEST_STRUCT_BUFFERS_UNITY
@@ -196,10 +194,9 @@ static NOINLINE void SB_NAME(sb_lanes_zconvert_zp_cpx)(SB_SETUP *s, SB_R *res) {
 #ifdef TEST_STRUCT_BUFFERS_UNITY
 /* A store into one lane of the caller's buffer through the backend's
    v4sf_union, alone in a function that is not inlined: with no may_alias
-   on the union, GCC 14 (for x86-64, aarch64, armhf, ppc64le, rv64) read
-   the caller's zeros back after the call, from what it records of the
-   callee's stores. pffft's functions also store whole vectors into the
-   buffers, which hid it there. */
+   on the union, GCC reads the caller's zeros back after the call, from what
+   it records of the callee's stores. pffft's functions also store whole
+   vectors into the buffers, which can hide that error. */
 static NOINLINE void SB_NAME(sb_lane_store)(SB_R *out, SB_R x) {
   ((v4sf_union *)out)[1].f[0] = x;
 }
