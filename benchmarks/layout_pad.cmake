@@ -28,6 +28,10 @@
 # puts all code: .text sorts before any .text$..., so that a pad in .text$a
 # would come after the code. Within .text the linker (lld-link) keeps the
 # order of the objects, and the pad's object is the first.
+# Where the object library PFFFT_objects compiles the sources, clang-cl gets
+# the forced header of GCC and Clang instead (/FI): the library takes finished
+# objects then, and Visual Studio passes those to the linker before the object
+# of a source of the library itself.
 #
 # The objects' code is the same at every pad. The library's symbol addresses
 # show where the functions went: nm reads them (layout.py), and with MSVC the
@@ -96,6 +100,11 @@ ${seg_on}__declspec(noinline) void pffft_layout_pad(void) {
 ${body}}
 ${seg_off}#pragma comment(linker, \"/include:pffft_layout_pad\")
 ")
+    set(PFFFT_LAYOUT_PAD_HEADER "${CMAKE_BINARY_DIR}/pffft_layout_pad.h")
+    pffft_layout_pad_write("${PFFFT_LAYOUT_PAD_HEADER}" "${head}__asm__(\".text\\n\"
+        \"pffft_layout_pad:\\n\"
+        \".skip ${PFFFT_LAYOUT_PAD}\\n\");
+")
   else()
     # A label of its own makes it an atom for ld64 (Mach-O), which keeps it.
     # With ELF and -ffunction-sections (the Android NDK's flags), the object's
@@ -130,7 +139,7 @@ function(pffft_layout_pad_apply)
   if (NOT TARGET PFFFT)
     message(FATAL_ERROR "layout_pad.cmake: this revision has no library target PFFFT")
   endif()
-  if (PFFFT_LAYOUT_PAD_FILE AND MSVC)
+  if (PFFFT_LAYOUT_PAD_FILE AND MSVC AND NOT TARGET PFFFT_objects)
     get_target_property(srcs PFFFT SOURCES)
     set_property(TARGET PFFFT PROPERTY SOURCES "${PFFFT_LAYOUT_PAD_FILE}" ${srcs})
   elseif (PFFFT_LAYOUT_PAD_FILE)
@@ -154,7 +163,11 @@ function(pffft_layout_pad_apply)
     if (NOT first)
       message(FATAL_ERROR "layout_pad.cmake: the library target ${compiles} has no C or C++ source of its own for the pad")
     endif()
-    set_property(SOURCE "${first}" APPEND PROPERTY COMPILE_OPTIONS -include "${PFFFT_LAYOUT_PAD_FILE}")
+    if (MSVC)
+      set_property(SOURCE "${first}" APPEND PROPERTY COMPILE_OPTIONS "/FI${PFFFT_LAYOUT_PAD_HEADER}")
+    else()
+      set_property(SOURCE "${first}" APPEND PROPERTY COMPILE_OPTIONS -include "${PFFFT_LAYOUT_PAD_FILE}")
+    endif()
   endif()
   if (MSVC)
     # clang-cl: Visual Studio links with lld-link (-T ClangCL) and gives it no
