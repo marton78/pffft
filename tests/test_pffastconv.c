@@ -636,7 +636,9 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
           if ( yRangeMax < Yvals[i] )  yRangeMax = Yvals[i];
           if ( yRangeMin > Yvals[i] )  yRangeMin = Yvals[i];
         }
-        yErrLimit = fabsf(yRangeMax - yRangeMin) / ( 100.0F * 1000.0F );
+        /* Rounding errors grow with the values, not with their range: the outputs of a filter of 4096
+           coefficients, about one period of X, lie between 1391000 and 1398000. */
+        yErrLimit = fmaxf( fabsf(yRangeMin), fabsf(yRangeMax) ) / ( 100.0F * 1000.0F );
         if (testOutLen) {
           printf("reference output len = %ld smp\n", (long)outN[0]);
           printf("reference output range |%.1f ..%.1f| = %.1f ==> err limit = %f\n", yRangeMin, yRangeMax, yRangeMax - yRangeMin, yErrLimit);
