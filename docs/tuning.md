@@ -1,0 +1,265 @@
+# Tuning: the choices that depend on the CPU
+
+For someone who changes a threshold, adds a CPU, or wonders why pffft takes one way on one CPU and
+another way on the next. The source of the values is the table in
+[src/pffft_tuning.h](../src/pffft_tuning.h). This page has the reasons for them and the
+measurements. [include/pffft/pffft_types.h](../include/pffft/pffft_types.h) describes the fields for
+a program that sets its own.
+
+- [How a setup gets its thresholds](#how-a-setup-gets-its-thresholds)
+- [The machines](#the-machines)
+- [The thresholds](#the-thresholds)
+- [Choices that are the same on all CPUs](#choices-that-are-the-same-on-all-cpus)
+- [How to measure and choose](#how-to-measure-and-choose)
+
+## How a setup gets its thresholds
+
+`pffft_new_setup()` takes the values of `pffft_default_tuning()`. That function identifies the CPU
+once per process and takes the first row of the table that matches:
+
+| CPU | Identified by | Cache sizes from |
+|---|---|---|
+| x86 | vendor, family and model (`cpuid`) | `cpuid` leaf 4, on AMD and Hygon 0x8000001D. None on Intel's hybrid CPUs, whose cores differ |
+| Arm, Linux and Android | implementer and part number of the fastest core (`/proc/cpuinfo`) | `/sys/devices/system/cpu`, which Android often hides from apps |
+| Arm, Windows | the same (registry) | unknown |
+| Apple | the vendor | `sysctl` |
+
+`pffft_cpu_describe()` tells what was found and which row matched. A CPU without a row gets the last
+one of its architecture. On Arm that is the values of the phones on Android, and of the servers
+elsewhere.
+
+A value is a number of bytes, a fraction of a cache, or never. Bytes are the size of one array of
+the transform: N scalars if it is real, 2·N if it is complex. Sizes as fractions of a cache were
+tried for the split thresholds, and fitted no better than fixed ones.
+
+Two build options leave code out: `PFFFT_DISABLE_PREFETCH` the prefetches, `PFFFT_DISABLE_WIDE` the
+256-bit kernels of single precision and the eight lanes of both precisions.
+
+## The machines
+
+Unless this page says otherwise, the numbers are from November and December 2026, with GCC and
+Clang. "+5%" means 5% faster.
+
+| Name here | CPU | Notes |
+|---|---|---|
+| Xeon 6975P-C | Intel Granite Rapids, 48 KiB L1d | cloud VM |
+| Xeon 8573C | Intel Emerald Rapids (Platinum), 48 KiB L1d | cloud VM |
+| Xeon 8370C | Intel Ice Lake server (Platinum), 48 KiB L1d | cloud VM |
+| i7-8700B | Intel Core, Coffee Lake, 32 KiB L1d | macOS VM, which reports another model |
+| EPYC 7763, 9V74, 9V45 | AMD Zen 3, Zen 4, Zen 5 | cloud VMs |
+| Neoverse N2 | Arm server core | cloud VM. The Cobalt 100 is the same core under Windows, measured with clang-cl |
+| M2, A13 | Apple (MacBook, iPhone 11 Pro) | |
+| MT6878 | MediaTek phone: Cortex-A78 and Cortex-A55 | Android |
+| Pi 2 | Raspberry Pi 2, Cortex-A7 | 32 bits |
+
+Some values rest on measurements with Microsoft's compiler (cl.exe), which pffft no longer supports.
+They are marked. Measure those again with clang-cl before you rely on them.
+
+## The thresholds
+
+### Splitting: `split_max_real`, `split_max_complex`
+
+A transform whose arrays are larger is split into blocks, which are transformed one after the other
+while they are in the cache ([architecture.md](architecture.md#split-transforms)). Without the
+split, an f64 complex transform of 2^20 points ran at less than half the speed that short ones have
+in the L1 cache (M2). The best size differs a lot between CPUs, and not with the cache sizes alone.
+
+| Row | Real | Complex | Measured (against never splitting, unless noted) |
+|---|---|---|---|
+| Intel, other x86 | 1 MiB | 1 MiB | 65536 to 4194304 points: Xeon 6975P-C +31%, 8573C +20% (cl.exe), 8370C +17% (cl.exe), i7-8700B +14% |
+| Xeon 6975P-C | 1 MiB | 1 MiB − 1 | splits arrays of exactly 1 MiB too: +14% there. The 8573C lost 4.4 to 4.8% that way at f32 complex 524288 |
+| AMD Zen, Hygon | 10 MiB | 8 MiB | 8 MiB: EPYC 7763 +7.0% (cl.exe), 9V74 +10.3%, 9V45 +7.9% |
+| Apple | 8 MiB | 8 MiB | M2: real +10.7%, complex +17.0% |
+| Arm Neoverse | never | 8 MiB | complex +1.3 to +4.3%. No size from 256 KiB to 16 MiB gained for real transforms |
+| Arm Cortex, C1 | 256 KiB | 256 KiB | MT6878: real +22.6%, complex +21.1% |
+
+What a change has to beat:
+
+- Intel, 512 KiB: as good on average, but real arrays of 512 KiB to 1 MiB lost 5 to 15%, mostly at
+  mixed-radix lengths (f64 73728 to 98304, f32 147456 to 192000).
+- Intel, 2 MiB and more: the Xeons lost 5 to 11% on average. The i7-8700B was 2.5% (real) and 1.5%
+  (complex) faster from 3 MiB on, but Xeons without a row of their own share its row.
+- Zen, real transforms: arrays of 8 to 10 MiB ran up to 15% faster unsplit. With 10.67 MiB and more,
+  the 9V45 and 9V74 lost 6 and 12 to 14% at f32 real 2764800.
+- Zen, complex transforms with 10 MiB: the 9V74 lost 0.4% on average, and 14% at f64 655360.
+- Apple, complex transforms with 4 MiB: +1% up to 10^6 points, −1 to −5% above.
+- Cortex, 1 MiB: about the same on average, up to −10% at single lengths. The Pi 2 gained 17.7%
+  (real) and 7.7% (complex) at 256 KiB, and 1.3% more at 128 KiB.
+
+### Sweeps of a split transform: `split_level_sweeps_min_real`, `split_level_sweeps_min_complex`
+
+These two count leaf blocks. With fewer blocks, one sweep moves the data through all levels of the
+split, and also does a pass of the leaf blocks (real) or the last step (complex). That saves a sweep
+over the array per level. But the sweep has a stream of memory accesses per leaf block, and some
+cores do not keep up with that many.
+
+- Default: never, so always one sweep. Against a sweep per level: real transforms from 1 MiB on +10
+  to +18% on Intel, +3 to +10% on the M2. Complex ones +0.2 to +21% on Intel. On Zen, real f64
+  transforms gained 6 to 19% even with 64 and 256 blocks (f32 lost up to 8.7% at 8388608 points).
+- Zen, Hygon, Apple, complex transforms: per level from 25 blocks on. One sweep over 25 lost up to
+  8.8% (EPYC 7763), 8.4% (9V45) and 4.5% (M2). Over 16 it gained 12.2% (9V45), 3.9% (7763), 7.7%
+  (A13), and lost 1.8% on the M2.
+- Neoverse N2, complex transforms: always per level with GCC and Clang. One sweep gained at most
+  0.5% and lost 3.2 to 5.6% with 16 and 25 blocks. The Cobalt 100 with clang-cl gained 0.1 to 2.8%,
+  so Windows takes one sweep.
+- Cortex, real transforms: per level from 25 blocks on. One sweep gained 2 to 10% with 4 and 16
+  blocks, and lost up to 4.4% with 25 and up to 7.0% with 64 and 256 (MT6878).
+- Cortex, complex transforms: always per level. One sweep lost 4.8 to 8.4% (f32) and 1 to 4.4%
+  (f64), and 24.7% at f64 2097152.
+
+### Prefetches: `prefetch_min_real`, `prefetch_min_complex` (x86)
+
+Out of the L1 cache, the passes wait for their stores: each writes 2 to 8 output streams. On the
+Xeon 6975P-C, 40 to 50% of the cycles of a real transform stalled on a full store buffer. So the
+passes prefetch each output stream 128 bytes ahead. A prefetch for reading was as good as one for
+writing.
+
+- Intel: from half the L1 data cache on. Out of L1, real transforms gained up to 43% and complex
+  ones up to 23% (Xeon 6975P-C, 8573C, i7-8700B). In L1 the prefetches cost 0.5 to 5%. On the
+  i7-8700B, 16 KiB was 0.6% better than 24 KiB from 1024 to 8192 points.
+- Ice Lake server, complex transforms: from 1 MiB on. From 24 KiB on they cost f32 2.4% on average
+  and up to 6% from 4096 to 65536 points. Without any, f64 lost up to 3% above 1 MiB. (Windows,
+  cl.exe)
+- AMD Zen: never. They cost the EPYC 7763 4 to 9% from 4096 to 65536 points.
+
+The first pass of a backward real transform prefetches from half the threshold on: it writes an
+array that the transform has not touched yet, and that is often not in the L1 cache. That gained 2
+to 9% (f64 real 1920 to 2560, Xeons).
+
+Some code has no prefetches at all:
+
+- builds whose compiler targets Zen (`-march=znver3`, or `native` on such a CPU);
+- complex radix 5: f32 lost up to 2.6% (Xeon 6975P-C), about what f64 gained;
+- f64 with eight lanes: 1 to 32% slower with them, at any distance from 128 to 512 bytes (Xeon
+  8573C, 24 KiB to 1 MiB). There, each vector is a cache line.
+
+### Whole-line stores: `whole_lines_min_real`, `whole_lines_min_complex`
+
+Most passes fill a 64-byte line of an output stream over several steps, between stores to other
+streams. Many cores read a line from memory before they write a part of it. With whole-line stores,
+a pass writes the line in one go, and a core can skip that read. With 16-byte vectors this takes two
+elements per step.
+
+| Row | Real | Complex | Measured (against never) |
+|---|---|---|---|
+| Xeon, Sapphire Rapids and later | 32 KiB | never | real: 6975P-C f32 +0.5 to +6.8%, f64 +2.2 to +9.9%; 8573C f32 +1.2 to +5.2%, f64 +3.5 to +15.2%. Real at 16 KiB: −5.2% (6975P-C, f32). Complex: within 2% |
+| Ice Lake server | 32 KiB | 32 KiB | complex f32: +4.2 to +20.6% with GCC, −0.2% at 131072 points |
+| Other Intel | never | never | i7-8700B: f32 real −4.0% on average, f64 real +1.7% |
+| AMD Zen | never | never | EPYC 7763: f32 real −4.6 to −8.2%, f32 complex −2 to −3.9%. 9V45: up to −3.5% below 1 MiB, −1.2% on average with them from 1 MiB on. 9V74: +0.3% |
+| Apple | 128 KiB | never | A13 f32 +1.6%, f64 +3.1%; M2 +0.8 and +1.3%. From 64 KiB: f64 −1.3 and −2.7% at 8192 points |
+| Neoverse N2 | 16 KiB | 32 KiB | real f32 +3.2 to +13.1%, f64 +1.2 to +17.9%; complex f32 +4.0 to +11.5%, f64 within 0.5% |
+| the same with clang-cl | 64 KiB | 1 MiB | Cobalt 100: real f32 +4.5%, f64 +4.2%; complex f32 +3.1%. At smaller sizes f32 lost up to 2.8% |
+| Cortex, C1 | 128 KiB | 128 KiB | MT6878: real f32 +6.8%, f64 +7.8%, complex f32 +13.1%, f64 0. From 64 KiB: real f64 −3.5% at 8192 and 12288 points |
+
+The other Neoverse cores never take them. A Neoverse V3 lost up to 18%.
+
+**32-bit builds.** The loops for whole lines hold twice as many vectors. 32-bit Arm has 16 vector
+registers and 32-bit x86 has 8, so the loops spill to the stack. In 32-bit Arm builds, real
+transforms never take them: the Cortex-A55 and A78 lost up to 10.5% with GCC and 32% with Clang, the
+Cortex-A7 up to 12.9 points. Complex transforms take them from 1 MiB on with GCC (A55 0 to +9.8%,
+A78 +0.9 to +7.3%), and never with Clang (up to −26.6%). 32-bit x86 never takes them. That was not
+measured.
+
+### Radix 6 as the last pass: `radix6_max`
+
+A real transform with a factor 3 ends with a radix-6 pass up to this size, and with radix 8 above.
+In the cache radix 6 was faster (384 points: f32 8 to 10% on two Xeons, 1% on the M2; f64 3 to 9%),
+out of the cache slower (24576 points: 1 to 5%). The value is 32 KiB everywhere: 0, 8, 16 and 64 KiB
+were within −1.4 and +0.4% of it on six machines.
+
+This threshold changes the last bits of the results.
+
+### 256-bit rows: `wide_rows_min_…`, `wide_rows_max_…` (x86-64, f32 with AVX2 and FMA)
+
+The radix-4 passes with twiddles hold two rows of four lanes in a 256-bit register. That keeps 16
+streams going instead of 8. Where whole-line stores apply, those run instead.
+
+- Up to 32 KiB. Beyond the L1 cache the streams fill the store buffer: without a limit, complex
+  transforms of 6144 to 65536 points lost 4 to 18% (Xeon 6975P-C), 5 to 11% (8573C, clang-cl) and up
+  to 16% (i7-8700B). 16 KiB lost 1 to 15% at complex 3072 and 4 to 12% at real 6144.
+- From 0 on, except for real transforms on Zen 3 and Ice Lake server, from 4 KiB (1024 points) on.
+  At 256 to 768 points, the EPYC 7763 lost 0.5 to 6.8% and the Xeon 8370C 1.6 to 6.1%. From 1024 to
+  4096 they gained up to 9.8 and 14.1%. Zen 4 and Zen 5 gained 2 to 7% at the short lengths.
+- Never on cores that execute a 256-bit operation as two halves: Zen 1, Zen+, Hygon, and Intel's
+  CPUs with E-cores only. None of them was measured. llvm-mca puts the row loops at 16.1 to 17.6
+  cycles per butterfly on Zen 1, against 13.6 to 15.9 for the four-lane loops.
+- Real transforms built with GCC never take them: its code lost 4% (Xeon 6975P-C) and 12% (EPYC
+  7763) at 256 points. `PFFFT_WIDE_REAL_ROWS` in `src/fft/butterflies.hpp` switches them, for
+  experiments.
+
+Two rows per register need no shuffles between registers. Two elements of one row would need blended
+twiddles, and stores that cost f32 complex transforms 2 to 8% in an experiment (Xeon 6975P-C).
+
+### 256-bit elements: `wide_ri_min_complex`, `wide_ri4_max_…`, `wide_ri6_max_…`, `wide_ri8_max_…` (as above)
+
+The last pass of a complex transform holds an element [re, im] in a 256-bit register.
+
+- From 640 bytes (80 points) on. In smaller arrays, the 256-bit loads read what the pass before has
+  just written with 128-bit stores, and the CPU cannot forward it from the store buffer: 32 points
+  were 16% slower (Xeon 6975P-C).
+- No upper limit. In radix 8, all 8 output lines of a step can fall into one set of the L1 cache.
+  That is more than an 8-way cache holds (Zen 3, Zen 4), and cost 1.5 to 5% at such lengths (8192,
+  32768, 40960, ...) on the EPYC 9V74. There the pass prefetches its output lines for writing, which
+  won it back (−1.5 to +0.4% against four lanes). Builds that target Zen keep this prefetch,
+  `PFFFT_DISABLE_PREFETCH` leaves it out.
+
+### Eight lanes: `eight_lanes_max_complex` (x86-64, f32 with AVX2 and FMA, f64 with AVX-512)
+
+Complex transforms whose length is a multiple of 64 run with eight lanes, unless they are split.
+Against four lanes: f32 +24 to +48% on average per machine (i7-8700B to EPYC 9V74), f64 +10 to +37%
+(EPYC 9V74, 9V45).
+
+- No limit. In f64 the Xeons 6975P-C and 8573C lost 2 to 10% at 7 lengths from 32 KiB to 1 MiB,
+  mostly where eight lanes need as many passes as four. A lower limit would lose up to 15%
+  elsewhere, and it would apply to f32 too.
+- Never on Zen 1, Zen+, Hygon and Intel's E-cores (see the 256-bit rows). Not measured.
+
+This threshold changes the order of the unordered spectrum and the last bits of the results. So does
+`split_max_complex` where it makes a transform of eight lanes a split one of four.
+
+## Choices that are the same on all CPUs
+
+These are constants in the sources. The measurements are here for someone who wants to change them.
+
+| Constant | Value | Why |
+|---|---|---|
+| `PF_PREFETCH_DIST` (`pass_policy.hpp`) | 128 bytes | It is a constant so that it becomes part of the instruction. An address computed at run time cost up to 5% (i7-8700B, Clang) |
+| `RealPass<L, 4>::row_max_bytes` (`radix_real_4.hpp`) | 2 KiB | Up to this row length, a pass finishes a block before it starts the next, instead of three sweeps. 2 KiB was up to 3.4% faster than 512 bytes and 1 KiB (EPYC 7763, 9V45, 8192 and 16384 points) |
+| `RealPass<L, 4>::block_loop_min_bytes` | 64 KiB on 64-bit Arm, else 0 | In the L1 cache these loops cost f32 1 to 3.4% with Clang (Neoverse N2, V3, a phone) and f64 1 to 5% on Apple. Beyond it they gained 2 to 10% (Neoverse V3). On x86 they pay in the cache too, up to 11% (EPYC 7763, GCC) |
+| `SplitTop::chunk_bytes` (`split_top.hpp`) | 128 KiB | The backward pass at the top of a split preprocesses this much of each block at a time. 64 to 512 KiB were equally fast on the M2, 16 to 256 KiB on the MT6878. Without chunks it was up to 12% slower than two sweeps (M2) |
+| `Setup::top_il_min_length` (`setup.hpp`) | 48 points | From this length on, the first or last pass of a complex transform also separates or interleaves the real and imaginary parts. At 48 points that gained up to 22% (i7-8700B). At 32 it lost 3 to 8% (i7-8700B, Neoverse N2) |
+
+- **One radix-8 pass, the last one** (`factors.hpp`). It needs no twiddles there. As 8, 8, 8, 8,
+  complex transforms of 16384 points ran 15 to 27% slower: a radix-8 butterfly with twiddles needs
+  about 40 vectors at a time.
+- **The top pass of a split transform is fused with the step before it** (`split_top.hpp`). The
+  sweep that this saves took 4 to 7% of a transform out of the cache.
+- **A split that keeps streams, and not the four-step algorithm** (`split.hpp`). That one needs
+  strided access, which ran at 13 to 33 GB/s on the M2, against 50 to 87 GB/s for a copy.
+
+## How to measure and choose
+
+```sh
+python3 benchmarks/tune.py                    # all thresholds but eight lanes; prints the table row
+python3 benchmarks/tune.py --only split       # one of them
+python3 benchmarks/compare_many.py base=HEAD x=HEAD --tune x=split=8m --sizes 1048576
+```
+
+- **Measure all values in one build.** Each value is a `--tune` of the same library, so all of them
+  run the same code. One build per value would also measure where the linker puts the code.
+- **Split thresholds that were not measured** follow from those that were. A transform depends on
+  the threshold only through its number of split levels, so `benchmarks/split_sim.py` computes other
+  thresholds from the results of a sweep. `--cases` lists the lengths that change.
+- **Change a row only for a clear gain:** more than half a percent of the geometric mean. All
+  machines that share the row count the same.
+- **Test mixed lengths before you decide,** such as 96000, 192000, 209952 and 1500000. `tune.py`
+  measures 1, 3, 5, 9 and 15 times a power of two. With such lengths only, losses of 5 to 15% once
+  went unseen.
+- **Test the bits.** `radix6_max` and `eight_lanes_max_complex` change them, and so does
+  `split_max_complex` where it turns eight lanes into four. These need the accuracy run in
+  [accuracy.md](accuracy.md). All other thresholds must leave the bits equal: `accuracy.py master .
+  --bits`.
+
+**To add a CPU,** run `tune.py` twice on it. Put the row that it prints above the rows that match
+the CPU now, and add to this page the machine, the compiler, the date and the numbers. Please send
+both outputs with the pull request.

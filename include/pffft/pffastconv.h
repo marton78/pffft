@@ -37,9 +37,9 @@
 
    - 1D transforms only, with 32-bit single precision.
 
-   - all (float*) pointers in the functions below are expected to
-   have the alignment that pffft.h asks for. 16 bytes are enough
-   everywhere.
+   - input and output need an alignment only with PFFASTCONV_DIRECT_INP
+   and PFFASTCONV_DIRECT_OUT: the one that pffft.h asks for. 16 bytes are
+   enough everywhere.
   
    You can allocate such buffers with the functions
    pffft_aligned_malloc / pffft_aligned_free (or with stuff like
@@ -137,15 +137,20 @@ extern "C" {
 
   /*
     prepare for performing fast convolution(s) of 'filterLen' with input 'blockLen'.
-    The output 'blockLen' might be bigger to allow the fast convolution.
+    The output 'blockLen' might be bigger to allow the fast convolution:
+    it is a power of 2. With complex data, it counts complex samples.
     
     'flags' are bitmask over the 'pffastconv_flags_t' enum.
+
+    Returns NULL if 'flags' has PFFASTCONV_CPLX_FILTER, if there is no
+    memory, or if pffft has no transform of the length that is needed.
 
     PFFASTCONV_Setup structure can't be shared accross multiple filters
     or concurrent threads.
   */
   PFFASTCONV_EXPORT PFFASTCONV_Setup * pffastconv_new_setup( const float * filterCoeffs, int filterLen, int * blockLen, int flags );
 
+  /* Frees a setup. NULL is allowed. */
   PFFASTCONV_EXPORT void pffastconv_destroy_setup(PFFASTCONV_Setup *);
 
   /* 
@@ -158,7 +163,8 @@ extern "C" {
      in this case, multiple FFTs are called internally, to process the
      input[].
 
-     'output' vector must have size >= (inputLen - filterLen + 1)
+     'output' vector must have size >= (inputLen - filterLen + 1),
+     and twice as many floats for complex data. It must not overlap 'input'.
 
      set bool option 'applyFlush' to process the full input[].
      with this option, 'tail samples' of input are also processed.
@@ -178,7 +184,7 @@ extern "C" {
   PFFASTCONV_EXPORT void *pffastconv_malloc(size_t nb_bytes);
   PFFASTCONV_EXPORT void pffastconv_free(void *);
 
-  /* return 4 or 1 wether support SSE/Altivec instructions was enabled when building pffft.cpp */
+  /* the same as pffft_simd_size(): 4 with SIMD or the four-lane scalar code, else 1 */
   PFFASTCONV_EXPORT int pffastconv_simd_size();
 
 
