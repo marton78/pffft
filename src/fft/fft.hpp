@@ -42,6 +42,20 @@ struct Factors
   int length() const { return ifac[0]; }
   int count() const { return ifac[1]; }
   int radix(int k) const { return ifac[2 + k]; }
+
+  /* Calls visit(ip, l1, ido) for each pass, in the order of the factors:
+       ip   the radix of the pass
+       l1   the product of the factors before ip
+       ido  the product of the factors after ip */
+  template <class Visit> void for_each_pass(const Visit& visit) const
+  {
+    int l1 = 1;
+    for (int k = 0; k < count(); ++k) {
+      const int ip = radix(k);
+      visit(ip, l1, length() / (l1 * ip));
+      l1 *= ip;
+    }
+  }
 };
 
 /* The position of element K of a split transform of L levels whose levels
@@ -220,8 +234,7 @@ struct Fft
     bool bwd_flip;
   };
 
-  /* One pass of a transform that is not split. l1 is the product of the factors before this one,
-     ido of those after it. */
+  /* one pass of a transform that is not split (Factors::for_each_pass) */
   struct Pass
   {
     const Scalar* wa; /* the pass's twiddles */
@@ -306,8 +319,7 @@ struct Fft
   static void    lane_twiddles(int N, int Ncvec, Scalar* e);
   static Factors factorize_real(int n, size_t radix6_max);
   static Factors factorize_complex(int n);
-  static void    pass_twiddles_real(const Factors& factors, Scalar* wa);
-  static void    pass_twiddles_complex(const Factors& factors, Scalar* wa);
+  static void    pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa);
 
   /* the passes, one after the other over the whole array */
   static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out,

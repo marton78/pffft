@@ -26,13 +26,11 @@ typename Fft<L>::Plan Fft<L>::pass_plan([[maybe_unused]] const Factors& factors,
 {
   Plan plan;
   if constexpr (lanes != 1) {
-    int l1 = 1;
-    for (int k = 0; k < factors.count(); ++k) {
-      const int ip = factors.radix(k), ido = factors.length() / (ip * l1);
-      plan.pass[k]  = {wa, ip, l1, ido};
-      wa           += (ip - 1) * ido * vec_per_elem;
-      l1           *= ip;
-    }
+    Pass* pass = plan.pass;
+    factors.for_each_pass([&](int ip, int l1, int ido) {
+      *pass++  = {wa, ip, l1, ido};
+      wa      += (ip - 1) * ido * vec_per_elem;
+    });
   }
   return plan;
 }

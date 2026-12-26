@@ -13,11 +13,8 @@
   transform. It is the length of the list of factors.
 
   The complex transforms and the backward real one run the passes in the
-  order of the list, the forward real transform in the reverse order. The pass
-  of factor ip has
-    l1   the product of the factors before ip,
-    ido  n / (l1*ip), the product of the factors after ip,
-  in all transforms.
+  order of the list, the forward real transform in the reverse order.
+  l1 and ido of a pass are the same in all transforms (Factors::for_each_pass).
 */
 
 namespace {
@@ -166,55 +163,26 @@ Factors Fft<L>::factorize_complex(int n)
   return Factors(n, order);
 }
 
-/* The twiddles of the passes of a real transform of n vectors with these
-   factors, as rfftf1_ps, rfftb1_ps and pass_plan take them: pass after
-   pass in the order of the factors, and for each pass the legs j = 1..ip-1, of
-   ido scalars each. A leg holds the pairs
-     cos, sin of 2*pi*i*j*l1/n    for i = 1 .. (ido-1)/2.
-   One scalar of a leg remains unused if ido is odd, two if ido is even. The
-   last pass has ido == 1 and so no twiddles. wa has room for n-1 scalars, the
-   sum of (ip-1)*ido over the passes. */
-template <class L>
-void Fft<L>::pass_twiddles_real(const Factors& factors, Scalar* wa)
-{
-  const int n  = factors.length();
-  int       l1 = 1;
-  for (int k = 0; k < factors.count(); ++k) {
-    const int ip = factors.radix(k), ido = n / (l1 * ip);
-    for (int j = 1; j < ip; ++j) {
-      for (int i = 1; 2 * i < ido; ++i) {
-        const CosSin w = cos_sin_2pi_ps(i * j * l1, n);
-        wa[2 * i - 2]  = w.cos;
-        wa[2 * i - 1]  = w.sin;
-      }
-      wa += ido;
-    }
-    l1 *= ip;
-  }
-}
+/* The twiddles of the passes: pass after pass in the order of the factors, and for each pass the
+   legs j = 1 .. ip-1. The pairs of a leg are cos, sin of 2*pi*i*j*l1/n with i = 0 .. ido-1 in a
+   complex transform, and i = 1 .. (ido-1)/2 in a real one. A leg takes ido elements of vec_per_elem
+   scalars. So a real leg has one scalar at its end that is not used, or two if ido is even.
 
-/* The twiddles of the passes of a complex transform of n vectors with these
-   factors, as cfftf1_ps and pass_plan take them: pass after pass in the
-   order of the factors, and for each pass the legs j = 1..ip-1, of ido pairs
-   each. A leg holds the pairs
-     cos, sin of 2*pi*i*j*l1/n    for i = 0 .. ido-1.
-   wa has room for 2*(n-1) scalars, twice the sum of (ip-1)*ido over the
-   passes. */
+   wa has room for (n-1)*vec_per_elem scalars: the sum of (ip-1)*ido over the passes is n-1. */
 template <class L>
-void Fft<L>::pass_twiddles_complex(const Factors& factors, Scalar* wa)
+void Fft<L>::pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa)
 {
-  const int n  = factors.length();
-  int       l1 = 1;
-  for (int k = 0; k < factors.count(); ++k) {
-    const int ip = factors.radix(k), ido = n / (l1 * ip);
+  const int  n    = factors.length();
+  const bool real = vec_per_elem == 1;
+  factors.for_each_pass([&](int ip, int l1, int ido) {
+    const int first = real ? 1 : 0, pairs = real ? (ido - 1) / 2 : ido;
     for (int j = 1; j < ip; ++j) {
-      for (int i = 0; i < ido; ++i) {
-        const CosSin w = cos_sin_2pi_ps(i * j * l1, n);
+      for (int i = 0; i < pairs; ++i) {
+        const CosSin w = cos_sin_2pi_ps((first + i) * j * l1, n);
         wa[2 * i]      = w.cos;
         wa[2 * i + 1]  = w.sin;
       }
-      wa += 2 * ido;
+      wa += ido * vec_per_elem;
     }
-    l1 *= ip;
-  }
+  });
 }

@@ -74,7 +74,7 @@ template <class L> struct CplxPass<L, 2>
   ido == 2 is one complex element per row: the driver of the passes counts it
   as ido = 1. It is the last pass of a complex transform whose Ncvec has no
   factor 4, which is only possible with one lane (factorize_complex). The loop
-  then runs once per k, with the twiddles 1 and 0 that pass_twiddles_complex
+  then runs once per k, with the twiddles 1 and 0 that pass_twiddles
   writes for the first element of each leg.
 */
 namespace {

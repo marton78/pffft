@@ -116,8 +116,7 @@ Fft<L>::Setup::Setup(int N, const Kind& kind, TwiddleMemory&& twiddle_memory)
   Scalar* lanes_part  = (Scalar*) memory.get();
   Scalar* passes_part = lanes_part + lane_scalars(Ncvec);
   lane_twiddles(N, Ncvec, lanes_part);
-  if (kind.real) pass_twiddles_real(factors, passes_part);
-  else pass_twiddles_complex(factors, passes_part);
+  pass_twiddles(factors, kind.vec_per_elem, passes_part);
 }
 
 template <class L>
