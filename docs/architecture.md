@@ -1,0 +1,185 @@
+# Source map
+
+How the transforms in `src/` are built: for someone who wants to find their way in the code, or add
+a radix, a SIMD backend or a threshold. Each file in `src/fft/` starts with a comment that says what
+the file holds, its contract, and what it needs from the files before it. This page says how the
+files fit together. [tuning.md](tuning.md) is about the thresholds, [code-layout.md](code-layout.md)
+about the machine code.
+
+## Copies
+
+pffft is compiled several times from the same source. Each copy has one **precision** (float is f32,
+double is f64) and one set of SIMD instructions.
+
+| Step | File |
+|---|---|
+| The translation unit of a copy | `src/pffft.cpp` (f32) or `src/pffft_double.cpp` (f64) |
+| Compiler macros, the SIMD backend, the names of the C functions | `src/pffft_precision_impl.h` |
+| The implementation: includes the files below in order | `src/pffft_priv_impl.hpp` |
+
+The files in `src/fft/` are not headers of their own. They are parts of one translation unit, and
+each uses the types and macros of those before it. Everything that depends on the copy is in an
+unnamed namespace, so that the copies do not collide in the linker.
+
+Without runtime dispatch, a library has one copy per precision. With it, there is a **baseline**,
+compiled with the compiler's own flags, and one more copy per **variant** and precision:
+`src/variants/<architecture>.cmake` lists the variants, and `src/variants/<id>_f32.cpp` is the
+translation unit. `src/pffft_dispatch.c` has the public functions then. A setup starts with a
+pointer to the function table of its copy, through which these functions call it. Only pointers and
+scalars pass between copies.
+
+`src/pffft_common.c` is compiled once. It detects the CPU, reads the table of thresholds
+(`src/pffft_tuning.h`) and has the functions that serve both precisions.
+
+## Backend and layout
+
+A **backend** is a struct with the operations of one instruction set, one scalar type and one number
+of lanes, such as `NeonF32x4`. `src/simd/pf_ops.h` lists the operations. The preprocessor picks the
+backend from the compiler's flags (`src/simd/pf_float.h`, `src/simd/pf_double.h`), and names it
+`PF_OPS`. Without SIMD instructions, the backend is scalar code with four lanes or one lane.
+
+A **layout** (`src/pffft_layout.hpp`) is a backend with a number of lanes. All kernels and drivers
+are templates of the layout `L`. It gives them the vector type `L::Vec`, the operations `L::Ops`,
+and constants for what the layout can do.
+
+| Layout | Lanes | Transforms |
+|---|---|---|
+| `SimdLayout` | 4, or 1 in the one-lane scalar code | all. Long ones are split with four lanes only |
+| `EightLayout` | 8: f32 with AVX2 and FMA, f64 with AVX-512 | complex, length a multiple of 64, not split |
+
+## What happens in a transform
+
+With *v* lanes, a transform of length *N* is *v* transforms of length *n* = *N*/*v*, which run side
+by side: lane *j* holds the values *x*[*j* + *v·m*]. Another step combines the lanes.
+
+| Forward | Backward |
+|---|---|
+| complex only: separate real and imaginary parts (uninterleave) | **preprocess**: split the spectrum into the lanes; an ordered one is reordered first |
+| the passes: a mixed-radix FFT of length *n* on vectors | the passes |
+| **finalize**: combine the lanes; an ordered transform then reorders the result | complex only: interleave the real and imaginary parts |
+
+The steps alternate between two arrays, the output and the work array. Neighbouring steps are often
+fused into one sweep over the data, because a sweep costs time out of the cache. The one-lane code
+has only the passes and the reordering.
+
+The kernels and the code around them are in class templates, most with a file of their own:
+
+| Files in `src/fft/` | Content |
+|---|---|
+| `api.hpp` | The C functions of the copy. They choose four or eight lanes |
+| `setup.hpp`, `factors.hpp` | `Setup`: the twiddles, the plan and the route of a transform; the order of the factors |
+| `transform.hpp` | `Transform`: which steps run, and in which array |
+| `passes.hpp` | `Plan`, `Pass`; `Passes`: the loops over the passes of a plan |
+| `radix.hpp`, `radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
+| `pass_policy.hpp`, `butterflies.hpp` | the flags of a pass; what kernels share |
+| `steps_complex.hpp`, `steps_real.hpp`, `preprocess_block.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
+| `reorder.hpp` | `Reorder`: between the internal and the canonical order |
+| `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
+| `convolution.hpp` | `Convolution`: products of two spectra |
+| `sizes.hpp` | the valid lengths |
+
+### Setup, plan and route
+
+`Setup::new_setup()` decides everything that does not depend on the data:
+
+- the **factors** of *n* (`factors.hpp`), each 2, 3, 4, 5, 6 or 8;
+- the **plan**: one `Pass` per factor, with its radix, `l1`, `ido`, twiddles and flags;
+- the **route**: which driver runs the transform, and in which array it ends.
+
+No transform changes the setup.
+
+### Passes and flags
+
+A pass of radix *p* combines *p* inputs at a time. `l1` is the product of the factors before it,
+`ido` that of the factors after it. The pass structs pick a kernel, a function out of line, by the
+**flags** of the pass:
+
+| Flag | The kernel |
+|---|---|
+| `PF_ALL` | prefetches its output (x86) |
+| `PF_FIRST` | the same in the first pass of a backward real transform, which prefetches from half the threshold on |
+| `PF_LINES` | stores whole 64-byte lines |
+| `PF_ROWS` | holds two rows of four lanes per 256-bit register |
+| `PF_RI4`, `PF_RI6`, `PF_RI8` | holds each element [re, im] in a 256-bit register, in the last complex pass of this radix |
+
+`Setup::pf_flags()` compares the size of the array with the thresholds of the tuning. All kernels of
+a pass give the same bits. `with_flags()` makes the flags a template argument, so a kernel does not
+test them in its loops.
+
+### Split transforms
+
+In a transform that does not fit in the cache, every pass would go through memory. So the drivers in
+`split.hpp` transform one block of the array at a time. A pass of radix *p* at the top divides the
+array into *p* blocks. A block that is still larger than the threshold (`split_max_real`,
+`split_max_complex`) is divided again: each division is a **level**. The blocks at the end are the
+**leaf blocks**. The elements are put in order in one sweep for all levels together (**composed**),
+or in one sweep per level (`split_level_sweeps_min_real`, `_complex`). `SplitTop` fuses the top pass
+of a complex transform with the step before it. The results have the same bits as without the split.
+
+## Glossary
+
+| Word | Meaning |
+|---|---|
+| vector, lane | a SIMD value of *v* scalars; one of them |
+| element | what a pass counts: one vector in a real pass, two (re, im) in a complex one |
+| `Ncvec` | the number of complex vectors in the array of a transform |
+| `ip`, `ido`, `l1` | the radix of a pass; the elements per row (in the kernels of complex passes: the vectors); the number of blocks |
+| row | `ido` elements next to each other. A pass of radix *p* has *p·l1* of them on each side |
+| block | *p* rows next to each other, on one side of a pass. In split transforms, a part of the array that is transformed on its own |
+| leg | `l1` rows next to each other, on the other side of a pass |
+| pair | in the real passes, the elements *i*−1 and *i*, a complex number |
+| `wa` | the twiddles of a pass |
+| `e` | the twiddles between the lanes, for finalize and preprocess |
+| `cc`, `ch` | the input and the output of a kernel |
+| `in`, `out`, `work` | whole arrays of a transform |
+| internal order | the order of an unordered spectrum |
+| zreorder | from the internal to the canonical order, and back |
+
+`l1`, `ido`, `wa`, `cc` and `ch` are the names of FFTPACK.
+
+## How to add ...
+
+After each of these, run the tests, and see [benchmarks/README.md](../benchmarks/README.md) for the
+measurements.
+
+### a radix
+
+1. Write the specialisations `CplxPass<L, P>` and `RealPass<L, P>`, with the functions that
+   `radix.hpp` lists. A new file also goes into `src/pffft_priv_impl.hpp` and into
+   `PFFFT_FFT_HEADERS` in `CMakeLists.txt`.
+2. Add P to `PassRadices` in `radix.hpp`.
+3. Let `factorize_real()` and `factorize_complex()` in `factors.hpp` use it. For a new prime factor,
+   also change `RadixCounts` there and `is_valid_size()` in `sizes.hpp`, and the lengths that
+   `pffft.h` and `pffft_double.h` describe.
+4. `tests/test_fft_factors.c` tests the lengths. [accuracy.md](accuracy.md) says how to test the
+   results: a change of the factors changes their last bits.
+
+Optional: `SplitTop` and `Split::SplitSweepRadices` list the radices of their fused sweeps. Other
+radices run without the fusion.
+
+### a SIMD backend
+
+1. Write a header in `src/simd/` with a struct of the operations. Start from
+   `src/simd/pf_wasm_float.h`, a short one, and `src/simd/pf_ops.h`, the description. The header
+   defines `PF_OPS`, `SIMD_SZ` and `VARCH`, the name of the backend, if the compiler's flags have
+   the instructions.
+2. Include it in `src/simd/pf_float.h` or `src/simd/pf_double.h`, and add it to the lists of headers
+   in `CMakeLists.txt`.
+3. If the backend needs compiler flags, add them in `cmake/target_optimizations.cmake`. For runtime
+   dispatch, add a line to `src/variants/<architecture>.cmake`, a source per precision, and the bits
+   of the CPU features to `src/cpu_features/`. The comment in `src/variants/x86_64.cmake` describes
+   a line.
+4. `test_pffft` starts with a self-test of the operations. `tests/test_pffft_align16.c` has the
+   alignment that a backend needs. Describe that in `pffft.h` or `pffft_double.h` too.
+
+### a threshold
+
+1. Add a field at the end of `pffft_tuning_t` in `include/pffft/pffft_types.h`: callers may have
+   been compiled with the older, shorter struct.
+2. Add a column to `tuning_row` in `src/pffft_tuning.h`, a value to each row, and the line that
+   copies it to `pffft_priv_cpu_tuning()` in `src/pffft_common.c`.
+3. Use it when the setup is made (`Setup::kind_of()`). A flag of the passes goes into
+   `pass_policy.hpp` and `Setup::pf_flags()`.
+4. Let the benchmarks change it: `bench_tuning` in `benchmarks/bench.h`, the option `--tune`
+   (`benchmarks/accuracy.c`, `benchmarks/engines.c`) and `benchmarks/tune.py`.
+5. Say in [tuning.md](tuning.md) what it does and which measurements its values come from.
