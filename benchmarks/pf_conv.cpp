@@ -21,7 +21,7 @@
 #endif
 
 /* pffft's SIMD macros, as pffft.cpp uses them. The backends need
- * ALWAYS_INLINE (pffft_precision_impl.h). */
+ * ALWAYS_INLINE (pffft_precision_impl.hpp). */
 #ifndef ALWAYS_INLINE
 #  if defined(_MSC_VER)
 #    define ALWAYS_INLINE(return_type) __forceinline return_type

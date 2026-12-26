@@ -61,11 +61,11 @@
    Author: Dario Mambro @ https://github.com/unevens/pffft
 */
 
-/* the copy f64 of pffft (pffft_precision_impl.h) */
+/* the copy f64 of pffft (pffft_precision_impl.hpp) */
 #define PFFFT_PRECISION_DOUBLE
 
 /* the prefix of this copy's functions (in a build that dispatches at run
-   time, pffft_precision_impl.h adds the variant's id), and its names of types */
+   time, pffft_precision_impl.hpp adds the variant's id), and its names of types */
 #define PFFFT_NAME_STEM            pffftd_
 #define SETUP_STRUCT               PFFFTD_Setup
 #define PFFFT_VARIANT_TABLE_T      pffftd_variant_t
@@ -81,7 +81,7 @@
 #  pragma GCC diagnostic warning "-Wfloat-conversion"
 #endif
 
-#include "pffft_precision_impl.h"
+#include "pffft_precision_impl.hpp"
 
 #if defined(__clang__)
 #  pragma clang diagnostic pop
@@ -95,17 +95,11 @@
    no code). In an ELF shared library its calls to the exported names would
    go through the PLT, whose new entries would move all the code. */
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
-#  ifdef __cplusplus
 extern "C" {
-#  endif
 const char *pffftd_priv_simd_arch(void) __attribute__((alias("pffftd_simd_arch"), visibility("hidden")));
 int pffftd_priv_validate_simd_ex(FILE *DbgOut) __attribute__((alias("validate_pffftd_simd_ex"), visibility("hidden")));
-#  ifdef __cplusplus
 }
-#  endif
 #endif
-
-
 
 /* deprecated synonym for pffftd_zconvolve_scale() -- kept for ABI compatibility */
 void pffftd_zconvolve_no_accu(const PFFFTD_Setup *setup, const double *dft_a, const double *dft_b, double *dft_ab, double scaling) {

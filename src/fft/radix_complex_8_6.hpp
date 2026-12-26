@@ -3,7 +3,7 @@
    Contract: As for CplxPass<L, 3> (radix_complex_2_to_5.hpp), but these are always last passes and
    have no twiddles. passb8_il and passb6_il write their output interleaved.
 
-   Needs: the layout (pffft_layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
+   Needs: the layout (layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
    (pass_policy.hpp), the operations of the butterflies (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -55,7 +55,7 @@ template <class L> struct CplxPass<L, 8>
   using WideVec = typename L::WideVec;
 
   /* With eight lanes (whose backends have FMA) the K8 products are fused
-     into the additions of Step 4, as in DFT8_FWD: one rounding fewer per odd
+     into the additions of Step 4, as in CplxBlock8::dft: one rounding fewer per odd
      output, which keeps double precision as accurate as four lanes at the
      powers of 4, where eight lanes take a radix-8 pass and four lanes none. */
   static constexpr bool fused = L::lanes == 8;

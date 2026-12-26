@@ -1,9 +1,9 @@
 /* The real passes of radix 5, 8 and 6: RealPass<L, 5>, RealPass<L, 8> and RealPass<L, 6>.
 
-   Contract: As for RealPass<L, 2> (radix_real_2_3.hpp). The passes of radix 8 and 6 have no
+   Contract: As for RealPass<L, 3> (radix_real_2_3.hpp). The passes of radix 8 and 6 have no
    twiddles: they run only where ido is 1.
 
-   Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
+   Needs: the layout (layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
    (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -326,7 +326,7 @@ template <class L> struct RealPass<L, 5>
   X0, Re X1, Im X1, Re X2, Im X2, Re X3, Im X3, X4 at 8*k (forward
   output, backward input), as radf4 lays out X0, Re X1, Im X1, X2.
 
-  A template of the layout L, as RealPass<L, 2>. The backward pass writes 8 output
+  A template of the layout L, as RealPass<L, 3>. The backward pass writes 8 output
   streams (6 with radix 6), l1 vectors apart, which it prefetches on x86 as
   passf8 does (pass_policy.hpp): bodyb is its loop, radb8<F> the kernels
   with the flags F, and backward() picks one. The forward pass writes a single
@@ -340,64 +340,75 @@ template <class L> struct RealPass<L, 8>
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
-  static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  /* The butterflies: firstf from element 0 of the eight legs to a block, firstb from a block to the
+     legs. The legs are l1 vectors apart. l1 has the type of the caller's variable: with a
+     conversion, Clang makes the loops of the passes longer. */
+  template <class Int>
+  static ALWAYS_INLINE(void) firstf(const Vec* leg0, Int l1, Vec* block)
   {
     static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
-    const Vec* RESTRICT cc_end      = cc + l1;
-    while (cc < cc_end) {
-      const Reg x0 = cc[0], x1 = cc[1 * l1], x2 = cc[2 * l1], x3 = cc[3 * l1];
-      const Reg x4 = cc[4 * l1], x5 = cc[5 * l1], x6 = cc[6 * l1], x7 = cc[7 * l1];
-      /* the even outputs are the DFT-4 of the sums at stride 4 */
-      const Reg a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
-      /* the odd ones that of the differences times W8^j */
-      const Reg b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
-      const Reg s02 = VADD(a0, a2), s13 = VADD(a1, a3);
-      const Reg t1  = SVMUL(minus_hsqt2, VSUB(b3, b1));
-      const Reg t2  = SVMUL(minus_hsqt2, VADD(b1, b3));
-      ch[0]         = VADD(s02, s13); /* X0 */
-      ch[1]         = VADD(b0, t1);   /* Re X1 */
-      ch[2]         = VSUB(t2, b2);   /* Im X1 */
-      ch[3]         = VSUB(a0, a2);   /* Re X2 */
-      ch[4]         = VSUB(a3, a1);   /* Im X2 */
-      ch[5]         = VSUB(b0, t1);   /* Re X3 */
-      ch[6]         = VADD(b2, t2);   /* Im X3 */
-      ch[7]         = VSUB(s02, s13); /* X4 */
-      cc           += 1;
-      ch           += 8;
-    }
+    const Reg           x0 = leg0[0], x1 = leg0[1 * l1], x2 = leg0[2 * l1], x3 = leg0[3 * l1];
+    const Reg           x4 = leg0[4 * l1], x5 = leg0[5 * l1], x6 = leg0[6 * l1], x7 = leg0[7 * l1];
+    /* the even outputs are the DFT-4 of the sums at stride 4 */
+    const Reg a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
+    /* the odd ones that of the differences times W8^j */
+    const Reg b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
+    const Reg s02 = VADD(a0, a2), s13 = VADD(a1, a3);
+    const Reg t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
+    const Reg t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
+    block[0]     = VADD(s02, s13); /* X0 */
+    block[1]     = VADD(b0, t1);   /* Re X1 */
+    block[2]     = VSUB(t2, b2);   /* Im X1 */
+    block[3]     = VSUB(a0, a2);   /* Re X2 */
+    block[4]     = VSUB(a3, a1);   /* Im X2 */
+    block[5]     = VSUB(b0, t1);   /* Re X3 */
+    block[6]     = VADD(b2, t2);   /* Im X3 */
+    block[7]     = VSUB(s02, s13); /* X4 */
+  }
+  template <class Int>
+  static ALWAYS_INLINE(void) firstb(const Vec* block, Vec* leg0, Int l1)
+  {
+    static const Scalar two   = 2;
+    static const Scalar sqrt2 = (Scalar) M_SQRT2;
+    const Reg           x0 = block[0], r1 = block[1], i1 = block[2], r2 = block[3];
+    const Reg           i2 = block[4], r3 = block[5], i3 = block[6], x4 = block[7];
+    /* x_j = e_j + o_j, x_{j+4} = e_j - o_j: e_j from X0, X2, X4 and
+       o_j from X1, X3 */
+    const Reg s = VADD(x0, x4), d = VSUB(x0, x4);
+    const Reg r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
+    const Reg e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
+    const Reg e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
+    const Reg o0 = SVMUL(two, VADD(r1, r3));
+    const Reg o2 = SVMUL(two, VSUB(i3, i1));
+    /* p and q come after o0 and o2, and not before them: with SSE2 in double precision, GCC then
+       needs the stack less */
+    const Reg p = VSUB(r1, r3), q = VADD(i1, i3);
+    const Reg o1 = SVMUL(sqrt2, VSUB(p, q));
+    const Reg o3 = SVMUL(sqrt2, VADD(p, q)); /* minus o_3 */
+    leg0[0 * l1] = VADD(e0, o0);
+    leg0[4 * l1] = VSUB(e0, o0);
+    leg0[1 * l1] = VADD(e1, o1);
+    leg0[5 * l1] = VSUB(e1, o1);
+    leg0[2 * l1] = VADD(e2, o2);
+    leg0[6 * l1] = VSUB(e2, o2);
+    leg0[3 * l1] = VSUB(e3, o3);
+    leg0[7 * l1] = VADD(e3, o3);
+  }
+
+  static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    const Vec* RESTRICT cc_end = cc + l1;
+    for (; cc < cc_end; cc += 1, ch += 8) firstf(cc, l1, ch);
   }
 
   template <int F>
   static ALWAYS_INLINE(void) bodyb(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
-    static const Scalar two    = 2;
-    static const Scalar sqrt2  = (Scalar) M_SQRT2;
-    Vec* RESTRICT       ch_end = ch + l1;
-    while (ch < ch_end) {
-      if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1);
-      const Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
-      const Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
-      /* x_j = e_j + o_j, x_{j+4} = e_j - o_j: e_j from X0, X2, X4 and
-         o_j from X1, X3 */
-      const Reg s = VADD(x0, x4), d = VSUB(x0, x4);
-      const Reg r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
-      const Reg e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
-      const Reg e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
-      const Reg p = VSUB(r1, r3), q = VADD(i1, i3);
-      const Reg o0  = SVMUL(two, VADD(r1, r3));
-      const Reg o2  = SVMUL(two, VSUB(i3, i1));
-      const Reg o1  = SVMUL(sqrt2, VSUB(p, q));
-      const Reg o3  = SVMUL(sqrt2, VADD(p, q)); /* minus o_3 */
-      ch[0 * l1]    = VADD(e0, o0);
-      ch[4 * l1]    = VSUB(e0, o0);
-      ch[1 * l1]    = VADD(e1, o1);
-      ch[5 * l1]    = VSUB(e1, o1);
-      ch[2 * l1]    = VADD(e2, o2);
-      ch[6 * l1]    = VSUB(e2, o2);
-      ch[3 * l1]    = VSUB(e3, o3);
-      ch[7 * l1]    = VADD(e3, o3);
-      cc           += 8;
-      ch           += 1;
+    /* With a counter, not with pointers as in radf8. With those and one lane, Clang puts hundreds
+       of instructions before the loop, to test whether the outputs overlap. */
+    for (int k = 0; k < l1; ++k) {
+      if (F & PF_ALL) prefetch_rows<L, 8>(ch + k, l1);
+      firstb(cc + 8 * k, ch + k, l1);
     }
   }
 

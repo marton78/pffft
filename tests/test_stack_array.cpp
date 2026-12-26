@@ -1,4 +1,4 @@
-/* Tests PF_STACK_ARRAY (src/pf_stack_array.h), which makes the work array of a transform that gets
+/* Tests PF_STACK_ARRAY (src/pf_stack_array.hpp), which makes the work array of a transform that gets
    none. The test checks that
    - the array has the alignment that was asked for;
    - the array overlaps neither a local variable nor the arrays of nested calls;
@@ -9,14 +9,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifdef _MSC_VER
-#  define ALWAYS_INLINE(return_type) __forceinline return_type
-#  define NEVER_INLINE(return_type)  __declspec(noinline) return_type
-#else
-#  define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
-#  define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
-#endif
-#include "pf_stack_array.h"
+#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
+#define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
+#include "pf_stack_array.hpp"
 #ifdef PFFFT_ENABLE_DOUBLE
 #  include "simd/pf_double.h"
 #else

@@ -27,7 +27,7 @@
    Laboratory, the University Corporation for Atmospheric Research,
    nor the names of its sponsors or contributors may be used to
    endorse or promote products derived from this Software without
-   specific prior written permission.  
+   specific prior written permission.
 
    - Redistributions of source code must retain the above copyright
    notices, this list of conditions, and the disclaimer below.
@@ -79,54 +79,32 @@
 #  include "pffft.h"
 #endif
 
-/* detect compiler flavour */
-#if defined(_MSC_VER)
-#  define COMPILER_MSVC
-#elif defined(__GNUC__)
-#  define COMPILER_GCC
-#endif
-
-#if defined(COMPILER_MSVC) && defined(PFFFT_PRECISION_DOUBLE)
-#  ifndef _USE_MATH_DEFINES
-#    define _USE_MATH_DEFINES
-#  endif
-#endif
-
-#include <stdlib.h>
+#include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <math.h>
-#include <assert.h>
-#ifdef __cplusplus
-#  include <cstddef>     /* std::max_align_t */
-#  include <type_traits> /* the properties of the setups (fft/setup.hpp) */
-#endif
+#include <stdlib.h>
+#include <cstddef>     /* std::max_align_t */
+#include <type_traits> /* the properties of the setups (fft/setup.hpp) */
 
-#if defined(COMPILER_GCC)
-#  define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
-#  define NEVER_INLINE(return_type) return_type __attribute__ ((noinline))
+/* GCC, Clang and clang-cl have these attributes */
+#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
+#define NEVER_INLINE(return_type)  return_type __attribute__((noinline))
 /* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
-#  define RESTRICT __restrict__
-#elif defined(COMPILER_MSVC)
-#  define ALWAYS_INLINE(return_type) __forceinline return_type
-#  define NEVER_INLINE(return_type) __declspec(noinline) return_type
-#  define RESTRICT __restrict
-#endif
+#define RESTRICT __restrict__
+
 /* ALWAYS_INLINE for a lambda. It stands between the parameters and the body. */
-#define ALWAYS_INLINE_LAMBDA __attribute__ ((always_inline))
-#include "pf_stack_array.h"
+#define ALWAYS_INLINE_LAMBDA __attribute__((always_inline))
 
-#ifdef COMPILER_MSVC
-#pragma warning( disable : 4244 4305 4204 4456 )
-#endif
+#include "pf_stack_array.hpp"
 
-/* 
+/*
    vector support macros: the rest of the code is independent of
    SSE/AVX/Altivec/NEON -- adding support for other platforms with 4-element
    vectors should be limited to a header with a struct of functions, which
    simd/pf_ops.h describes. What the copies share
    (pffft_priv_impl.hpp and the files it includes) says Scalar for the type of
-   an element (pffft_layout.hpp), never float: in the f64 copies that compiles
+   an element (fft/layout.hpp), never float: in the f64 copies that compiles
    as well, and computes in single precision
 */
 #ifdef PFFFT_PRECISION_DOUBLE
@@ -142,7 +120,7 @@
 #endif
 
 /* the names of this copy's C functions (pffft_names.h). fft/api.hpp and
-   pffft_validate_simd_impl.h define the functions. pffft_dispatch.c and
+   fft/validate_simd.hpp define the functions. pffft_dispatch.c and
    pffft_common.c call them, and tools find them, by these names */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
@@ -152,9 +130,10 @@
 #  include "pffft_dispatch.h"
 #  ifdef PFFFT_VARIANT_ID
 #    define PFFFT_VARIANT_NAMED 1
-#    define PFFFT_VARIANT_REQUIRES (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/<arch>.cmake */
+#    define PFFFT_VARIANT_REQUIRES \
+      (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)) /* src/variants/<arch>.cmake */
 #  else
-#    define PFFFT_VARIANT_ID baseline
+#    define PFFFT_VARIANT_ID       baseline
 #    define PFFFT_VARIANT_REQUIRES 0u
 #  endif
 #  define PFFFT_PREFIX PF_VCAT3(PFFFT_NAME_STEM, PFFFT_VARIANT_ID, _)
@@ -168,8 +147,8 @@
 
 #ifdef PFFFT_DISPATCH
 #  define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
-#  include "pf_cpu_features.h" /* for pffft_dispatch_variant.h, with its system headers */
-#  include "pffft_dispatch_variant.h" /* pffft_priv_impl.hpp as a variant: hidden, with its table */
+#  include "pf_cpu_features.h"      /* for pffft_dispatch_variant.hpp, with its system headers */
+#  include "pffft_dispatch_variant.hpp" /* pffft_priv_impl.hpp as a variant: hidden, with its table */
 #else
 #  include "pffft_priv_impl.hpp"
 #endif

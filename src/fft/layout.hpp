@@ -85,6 +85,10 @@ struct Layout
   using Wide                 = WideOf<Ops>;
   using WideVec              = typename Wide::Vec;
   static constexpr int lanes = Lanes;
+  /* The steps before and after the passes work on blocks of lanes x lanes complex numbers. A block
+     has block_vecs vectors, and block_twiddles vectors of twiddles. */
+  static constexpr int block_vecs     = 2 * Lanes;
+  static constexpr int block_twiddles = 2 * (Lanes - 1);
   /* the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
      vectors of 16 bytes or 2 of 32 */
   static constexpr bool whole_lines = (Lanes == 4);

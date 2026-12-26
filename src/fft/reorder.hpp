@@ -2,10 +2,10 @@
    the access to the canonical order by pairs, for the files after this one, which fuse zreorder
    with other steps.
 
-   Contract: The input and the output of zreorder are different arrays. The last file that uses the
-   macros undefines them.
+   Contract: The input and the output of zreorder are different arrays. Only with one lane they can
+   be the same. The last file that uses the macros undefines them.
 
-   Needs: the layout (pffft_layout.hpp), Setup (setup.hpp).
+   Needs: the layout (layout.hpp), Setup (setup.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -81,43 +81,44 @@ template <class L> struct Reorder
         out[N - 1] = x_N;
       }
     } else {
-      const int  Ncvec = setup->Ncvec;
-      const int  dk    = Ncvec / lanes; /* the number of blocks of the internal order */
-      const Vec* vin   = (const Vec*) in;
-      Vec*       vout  = (Vec*) out;
+      const int  Ncvec  = setup->Ncvec;
+      const int  blocks = Ncvec / lanes; /* of the internal order */
+      const Vec* vin    = (const Vec*) in;
+      Vec*       vout   = (Vec*) out;
       assert(in != out && VALIGNED(in) && VALIGNED(out));
       if (L::has_real && setup->transform == PFFFT_REAL) {
         if constexpr (L::has_real) {
           /* The canonical order has four streams of a quarter each. Two vectors of every block of
              eight belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down. */
-          const int quarter = 2 * dk;
+          const int quarter = 2 * blocks;
           if (direction == PFFFT_FORWARD) {
             Vec *stream0 = vout, *stream2 = vout + 2 * quarter;
-            for (int k = 0; k < dk; ++k) {
-              const Vec* block = vin + 8 * k;
+            for (int k = 0; k < blocks; ++k) {
+              const Vec* block = vin + L::block_vecs * k;
               INTERLEAVE2(block[0], block[1], stream0[2 * k], stream0[2 * k + 1]);
               INTERLEAVE2(block[4], block[5], stream2[2 * k], stream2[2 * k + 1]);
             }
             Vec *end1 = vout + 2 * quarter, *end3 = vout + 4 * quarter;
-            reversed_copy(dk, vin + 2, 8, end1);
-            reversed_copy(dk, vin + 6, 8, end3);
+            reversed_copy(blocks, vin + 2, L::block_vecs, end1);
+            reversed_copy(blocks, vin + 6, L::block_vecs, end3);
           } else {
             const Vec *stream0 = vin, *stream1 = vin + quarter;
             const Vec *stream2 = vin + 2 * quarter, *stream3 = vin + 3 * quarter;
-            for (int k = 0; k < dk; ++k) {
-              Vec* block = vout + 8 * k;
+            for (int k = 0; k < blocks; ++k) {
+              Vec* block = vout + L::block_vecs * k;
               UNINTERLEAVE2(stream0[2 * k], stream0[2 * k + 1], block[0], block[1]);
               UNINTERLEAVE2(stream2[2 * k], stream2[2 * k + 1], block[4], block[5]);
             }
-            Vec* last_block = vout + 8 * (dk - 1);
-            unreversed_copy(dk, stream1, last_block + 2, -8);
-            unreversed_copy(dk, stream3, last_block + 6, -8);
+            Vec* last_block = vout + L::block_vecs * (blocks - 1);
+            unreversed_copy(blocks, stream1, last_block + 2, -L::block_vecs);
+            unreversed_copy(blocks, stream3, last_block + 6, -L::block_vecs);
           }
         }
       } else {
-        /* element q of block k of the internal order is element k + q * dk of the canonical one */
+        /* element q of block k in the internal order is element k + q * blocks in the canonical
+           one */
         for (int i = 0; i < Ncvec; ++i) {
-          const int k = i / lanes, q = i % lanes, to = k + q * dk;
+          const int k = i / lanes, q = i % lanes, to = k + q * blocks;
           if (direction == PFFFT_FORWARD)
             INTERLEAVE2(vin[2 * i], vin[2 * i + 1], vout[2 * to], vout[2 * to + 1]);
           else UNINTERLEAVE2(vin[2 * to], vin[2 * to + 1], vout[2 * i], vout[2 * i + 1]);
@@ -132,8 +133,8 @@ template <class L> struct Reorder
     pairs [a[j], b[j]], j = 0..3, of which each vector holds two; the stores of
     a reordered stream put each pair at its place on its own, and the loads of
     the backward transforms gather them. Pair q of 4x4 block k goes to (comes
-    from) pair 4k + q of a forward stream and pair (4dk - 4k - q) mod 4dk of a
-    backward one (dk blocks), which the vector code reaches with VSWAPHL and a
+    from) pair 4k + q of a forward stream and pair (4n - 4k - q) mod 4n of a
+    backward one, for n blocks, which the vector code reaches with VSWAPHL and a
     carry from block to block. A pair is two floats (doubles) of the stream.
     Without L::store_by_pairs the stores take whole vectors (INTERLEAVE2, and
     VSWAPHL on the backward streams), without L::load_by_pairs the loads do.

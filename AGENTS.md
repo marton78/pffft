@@ -59,6 +59,8 @@ for both precisions if it applies to both. A new source or header goes into the 
 
 **Language.** The kernels (`src/*.cpp`, `src/*.hpp`, `src/fft/`, `src/simd/`) are C++17, PFDSP is
 C++11, the rest is C99. The public C headers must compile as C99, `pffft.hpp` as C++98.
+In `src/`, a header that only C++ files can include ends in `.hpp`. The SIMD backends in `src/simd/`
+are the exception.
 
 **The library links no C++ runtime.** A C program links pffft with a C compiler alone. So there are
 no exceptions, no RTTI, no global constructors, and no `new` but the one of `Setup`. The test
@@ -75,7 +77,7 @@ at the end of `pffft_tuning_t`. Each exported function is called in `tests/consu
 - `Reg` for each local variable that holds a vector;
 - `Scalar`, never `float`: that compiles in the double copies too, and loses precision.
 
-Never let a template deduce the vector type. `src/pffft_layout.hpp` says why.
+Never let a template deduce the vector type. `src/fft/layout.hpp` says why.
 
 **Floating point.** The compiler may fuse a product and a sum only within one expression
 (`-ffp-contract=on`). Two ways to compute the same result must have the same expressions, so that

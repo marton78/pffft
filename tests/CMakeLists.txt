@@ -210,7 +210,7 @@ if (PFFFT_USE_SIMD)
 endif()
 
 # the array on the stack of the transforms without a work array
-# (src/pf_stack_array.h), with the vectors of each precision's backend: the
+# (src/pf_stack_array.hpp), with the vectors of each precision's backend: the
 # library's flags and options (in a build that dispatches at run time, the
 # baseline's)
 foreach (_prec float double)

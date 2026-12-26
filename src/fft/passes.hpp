@@ -4,7 +4,7 @@
    in turn, and the drivers return the one with the result (PassArrays). cfftf_il_ps and cfftb_il_ps
    include the sweep that uninterleaves the input or interleaves the output.
 
-   Needs: the layout (pffft_layout.hpp), Factors (factors.hpp), the templates of the passes,
+   Needs: the layout (layout.hpp), Factors (factors.hpp), the templates of the passes,
    PassRadices and RadixList (radix.hpp), SplitTop, the flags (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -33,15 +33,34 @@ struct Plan
 
   const Pass* first() const { return pass; }
   const Pass* leaf() const { return pass + levels; } /* the first pass of the leaf blocks */
-  const Pass* last() const { return pass + count - 1; }
   const Pass* end() const { return pass + count; }
-  int         length() const { return pass->ip * pass->ido; } /* of the transform, in elements */
+
+  /* Only length 1 has no pass. Then there is no last pass, and no pass that knows the length. */
+  const Pass* last() const
+  {
+    assert(count > 0);
+    return pass + count - 1;
+  }
+  /* the number of elements of the transform */
+  int length() const
+  {
+    assert(count > 0);
+    return pass->ip * pass->ido;
+  }
 };
 
 /* The drivers, and the functions that call the kernel of one pass */
 template <class L> struct Passes
 {
   using Vec = typename L::Vec;
+
+  /* The steps of a transform read one of two arrays, x and y, and write the other. p is one of
+     them, and this function returns the other one. */
+  static ALWAYS_INLINE(Vec*) other(const Vec* p, Vec* x, Vec* y)
+  {
+    assert(p == x || p == y);
+    return p == x ? y : x;
+  }
 
   /* The arrays of a run of passes. A pass reads `in` and writes `out`. Then swap() makes this
      output the input of the next pass, which writes the other one of the two work arrays. */
@@ -80,7 +99,7 @@ template <class L> struct Passes
   /* one pass of the real forward transform */
   static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out)
   {
-    PassRadices::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    PassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       RealPass<L, P>::forward(pass.pf, pass.ido, pass.l1, in, out, pass.wa);
     });
   }
@@ -89,7 +108,7 @@ template <class L> struct Passes
      because the first pass has others than the plan (first_pass_flags()). */
   static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int pf)
   {
-    PassRadices::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    PassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       RealPass<L, P>::backward(pf, pass.ido, pass.l1, in, out, pass.wa);
     });
   }
@@ -100,7 +119,7 @@ template <class L> struct Passes
     /* The vectors per row. If each call computes them, Clang and GCC make the drivers longer. The
        variable must not be const: GCC 7 stops with an internal error if it is. */
     int row = 2 * pass.ido;
-    PassRadices::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    PassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       CplxPass<L, P>::call(pass.pf, row, pass.l1, in, out, pass.wa, isign);
     });
   }
@@ -179,8 +198,8 @@ template <class L> struct Passes
   {
     assert(input != x && first->l1 == 1 && SplitTop<L>::fused(first->ip, first->ido));
     /* This function needs only one mode, so it does not call split_top_ps, which can run all. */
-    SplitTop<L>::template call_mode<SPLIT_TOP_IL>(first->ip, first->ido, input, x, first->wa, 0, 0,
-                                                  0, first->pf);
+    SplitTop<L>::template call_mode<SplitTopMode::uninterleave>(
+        first->ip, first->ido, input, x, first->wa, nullptr, nullptr, 0, first->pf);
     PassArrays arrays(x, x, y);
     cfft_passes(first + 1, end, arrays, -1);
     return arrays.result();
