@@ -16,7 +16,7 @@ namespace {
    transforms (transform_internal in api.hpp). For callers that must not have a copy of the code. */
 ALWAYS_INLINE(void)
 call_transform(const Setup<SimdLayout>* setup, const Scalar* input, Scalar* output,
-               SimdLayout::Vec* scratch, pffft_direction_t direction, int ordered);
+               SimdLayout::Vec* scratch, pffft_direction_t direction, bool ordered);
 
 /* The transforms of one layout. The functions of the API (api.hpp) call them.
 

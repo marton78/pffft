@@ -146,7 +146,7 @@ extern "C" void PF_VNAME(destroy_setup)(SETUP_STRUCT* s)
    function it changes the code that GCC makes of the split transforms. */
 extern "C" void PF_VNAME(transform_internal)(const SimdSetup* setup, const Scalar* input,
                                              Scalar* output, SimdLayout::Vec* scratch,
-                                             pffft_direction_t direction, int ordered)
+                                             pffft_direction_t direction, bool ordered)
 {
   if (!scratch) Transform<SimdLayout>::transform_on_stack(setup, input, output, direction, ordered);
   else Transform<SimdLayout>::transform_body(setup, input, output, scratch, direction, ordered);
@@ -156,7 +156,7 @@ namespace {
 
 /* transform.hpp says what it is for */
 void call_transform(const SimdSetup* setup, const Scalar* input, Scalar* output,
-                    SimdLayout::Vec* scratch, pffft_direction_t direction, int ordered)
+                    SimdLayout::Vec* scratch, pffft_direction_t direction, bool ordered)
 {
   PF_VNAME(transform_internal)(setup, input, output, scratch, direction, ordered);
 }
@@ -169,7 +169,7 @@ struct EightApi
 {
   static NEVER_INLINE(void) transform(const SETUP_STRUCT* setup, const Scalar* input,
                                       Scalar* output, Scalar* work, pffft_direction_t direction,
-                                      int ordered)
+                                      bool ordered)
   {
     assert(!work || is_aligned<EightLayout::Ops>(work));
     if (!work)
@@ -208,20 +208,20 @@ struct EightApi
 extern "C" void PF_VNAME(transform)(const SETUP_STRUCT* setup, const Scalar* input, Scalar* output,
                                     Scalar* work, pffft_direction_t direction)
 {
-  if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, 0);
+  if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, false);
   assert(!work || is_aligned<SimdLayout::Ops>(work));
   PF_VNAME(transform_internal)((const SimdSetup*) setup, input, output, (SimdLayout::Vec*) work,
-                               direction, 0);
+                               direction, false);
 }
 
 extern "C" void PF_VNAME(transform_ordered)(const SETUP_STRUCT* setup, const Scalar* input,
                                             Scalar* output, Scalar* work,
                                             pffft_direction_t direction)
 {
-  if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, 1);
+  if (eight_lanes(setup)) return EightApi::transform(setup, input, output, work, direction, true);
   assert(!work || is_aligned<SimdLayout::Ops>(work));
   PF_VNAME(transform_internal)((const SimdSetup*) setup, input, output, (SimdLayout::Vec*) work,
-                               direction, 1);
+                               direction, true);
 }
 
 /* the other functions: the code for SimdSetup is inlined here */
