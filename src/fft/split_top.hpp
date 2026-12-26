@@ -74,21 +74,22 @@ template <class L> struct SplitTop
   static constexpr bool backward = L::lanes == 4;
 
   /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
-     cplx_preprocess or cplx_reorder_preprocess (mode) of in; dk = Ncvec/4 */
-  static ALWAYS_INLINE(void) pre_group(SplitTopMode mode, const Vec* in, size_t G, size_t dk,
+     cplx_preprocess or cplx_reorder_preprocess (mode) of in. A group is a block of
+     these steps. groups is the number of groups in the array. */
+  static ALWAYS_INLINE(void) pre_group(SplitTopMode mode, const Vec* in, size_t G, size_t groups,
                                        const Vec* e, Vec* x)
   {
     PreprocessBlock<L> block;
     if (mode == SplitTopMode::preprocess) {
-      block.load(in + 8 * G);
+      block.load(in + L::block_vecs * G);
     } else {
       const Vec* g = in + 2 * G;
       UNINTERLEAVE2(g[0], g[1], block.r0, block.i0);
-      UNINTERLEAVE2(g[2 * dk], g[2 * dk + 1], block.r1, block.i1);
-      UNINTERLEAVE2(g[4 * dk], g[4 * dk + 1], block.r2, block.i2);
-      UNINTERLEAVE2(g[6 * dk], g[6 * dk + 1], block.r3, block.i3);
+      UNINTERLEAVE2(g[2 * groups], g[2 * groups + 1], block.r1, block.i1);
+      UNINTERLEAVE2(g[4 * groups], g[4 * groups + 1], block.r2, block.i2);
+      UNINTERLEAVE2(g[6 * groups], g[6 * groups + 1], block.r3, block.i3);
     }
-    block.preprocess(e + 6 * G);
+    block.preprocess(e + L::block_twiddles * G);
     block.store(x);
   }
 
@@ -172,7 +173,7 @@ template <class L> struct SplitTop
       /* the preprocess of chunk bytes of each block into tmp, then
          the pass over them: reading the 4p streams of the reorder group by
          group, or in chunks of 2 KiB, took more time than the sweep it saves */
-      size_t dk = (size_t) p * M / 4, Mg = M / 4, gn;
+      size_t groups = (size_t) p * M / 4, Mg = M / 4, gn;
       size_t C = chunk / (8 * sizeof(Vec)); /* groups; tmp holds p*8*C vectors */
       if (C > Mg) C = Mg;
       if (C < 1) C = 1;
@@ -180,7 +181,7 @@ template <class L> struct SplitTop
         gn = Mg - g0 < C ? Mg - g0 : C;
         for (int j = 0; j < p; ++j) {
           for (size_t g = 0; g < gn; ++g) {
-            pre_group(mode, in, j * Mg + g0 + g, dk, e, tmp + 8 * (j * C + g));
+            pre_group(mode, in, j * Mg + g0 + g, groups, e, tmp + 8 * (j * C + g));
           }
         }
         for (int i = 0; i < (int) (8 * gn); i += 2 * ne) {

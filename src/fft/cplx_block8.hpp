@@ -66,29 +66,29 @@ template <class L> struct CplxBlock8
     out[14] = r7, out[15] = i7;
   }
 
-  /* In the order of an ordered transform, with dk blocks: r_s and i_s are interleaved, in the pair
-     k + s * dk. */
-  ALWAYS_INLINE(void) load_ordered(const Vec* in, int k, int dk)
+  /* In the order of an ordered transform, r_s and i_s are interleaved, in the pair k + s * blocks.
+     blocks is the number of blocks of the transform. */
+  ALWAYS_INLINE(void) load_ordered(const Vec* in, int k, int blocks)
   {
-    UNINTERLEAVE2(in[2 * (k + 0 * dk)], in[2 * (k + 0 * dk) + 1], r0, i0);
-    UNINTERLEAVE2(in[2 * (k + 1 * dk)], in[2 * (k + 1 * dk) + 1], r1, i1);
-    UNINTERLEAVE2(in[2 * (k + 2 * dk)], in[2 * (k + 2 * dk) + 1], r2, i2);
-    UNINTERLEAVE2(in[2 * (k + 3 * dk)], in[2 * (k + 3 * dk) + 1], r3, i3);
-    UNINTERLEAVE2(in[2 * (k + 4 * dk)], in[2 * (k + 4 * dk) + 1], r4, i4);
-    UNINTERLEAVE2(in[2 * (k + 5 * dk)], in[2 * (k + 5 * dk) + 1], r5, i5);
-    UNINTERLEAVE2(in[2 * (k + 6 * dk)], in[2 * (k + 6 * dk) + 1], r6, i6);
-    UNINTERLEAVE2(in[2 * (k + 7 * dk)], in[2 * (k + 7 * dk) + 1], r7, i7);
+    UNINTERLEAVE2(in[2 * (k + 0 * blocks)], in[2 * (k + 0 * blocks) + 1], r0, i0);
+    UNINTERLEAVE2(in[2 * (k + 1 * blocks)], in[2 * (k + 1 * blocks) + 1], r1, i1);
+    UNINTERLEAVE2(in[2 * (k + 2 * blocks)], in[2 * (k + 2 * blocks) + 1], r2, i2);
+    UNINTERLEAVE2(in[2 * (k + 3 * blocks)], in[2 * (k + 3 * blocks) + 1], r3, i3);
+    UNINTERLEAVE2(in[2 * (k + 4 * blocks)], in[2 * (k + 4 * blocks) + 1], r4, i4);
+    UNINTERLEAVE2(in[2 * (k + 5 * blocks)], in[2 * (k + 5 * blocks) + 1], r5, i5);
+    UNINTERLEAVE2(in[2 * (k + 6 * blocks)], in[2 * (k + 6 * blocks) + 1], r6, i6);
+    UNINTERLEAVE2(in[2 * (k + 7 * blocks)], in[2 * (k + 7 * blocks) + 1], r7, i7);
   }
-  ALWAYS_INLINE(void) store_ordered(Vec* out, int k, int dk) const
+  ALWAYS_INLINE(void) store_ordered(Vec* out, int k, int blocks) const
   {
-    INTERLEAVE2(r0, i0, out[2 * (k + 0 * dk)], out[2 * (k + 0 * dk) + 1]);
-    INTERLEAVE2(r1, i1, out[2 * (k + 1 * dk)], out[2 * (k + 1 * dk) + 1]);
-    INTERLEAVE2(r2, i2, out[2 * (k + 2 * dk)], out[2 * (k + 2 * dk) + 1]);
-    INTERLEAVE2(r3, i3, out[2 * (k + 3 * dk)], out[2 * (k + 3 * dk) + 1]);
-    INTERLEAVE2(r4, i4, out[2 * (k + 4 * dk)], out[2 * (k + 4 * dk) + 1]);
-    INTERLEAVE2(r5, i5, out[2 * (k + 5 * dk)], out[2 * (k + 5 * dk) + 1]);
-    INTERLEAVE2(r6, i6, out[2 * (k + 6 * dk)], out[2 * (k + 6 * dk) + 1]);
-    INTERLEAVE2(r7, i7, out[2 * (k + 7 * dk)], out[2 * (k + 7 * dk) + 1]);
+    INTERLEAVE2(r0, i0, out[2 * (k + 0 * blocks)], out[2 * (k + 0 * blocks) + 1]);
+    INTERLEAVE2(r1, i1, out[2 * (k + 1 * blocks)], out[2 * (k + 1 * blocks) + 1]);
+    INTERLEAVE2(r2, i2, out[2 * (k + 2 * blocks)], out[2 * (k + 2 * blocks) + 1]);
+    INTERLEAVE2(r3, i3, out[2 * (k + 3 * blocks)], out[2 * (k + 3 * blocks) + 1]);
+    INTERLEAVE2(r4, i4, out[2 * (k + 4 * blocks)], out[2 * (k + 4 * blocks) + 1]);
+    INTERLEAVE2(r5, i5, out[2 * (k + 5 * blocks)], out[2 * (k + 5 * blocks) + 1]);
+    INTERLEAVE2(r6, i6, out[2 * (k + 6 * blocks)], out[2 * (k + 6 * blocks) + 1]);
+    INTERLEAVE2(r7, i7, out[2 * (k + 7 * blocks)], out[2 * (k + 7 * blocks) + 1]);
   }
 
   /* the twiddles, then the forward DFT */

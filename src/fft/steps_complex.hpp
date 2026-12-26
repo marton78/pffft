@@ -21,7 +21,9 @@ template <class L> struct CplxSteps
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
-  static constexpr int lanes = L::lanes;
+  static constexpr int lanes          = L::lanes;
+  static constexpr int block_vecs     = L::block_vecs;
+  static constexpr int block_twiddles = L::block_twiddles;
 
   /* Three cursors over the elements of a complex transform, in the order of the elements. get()
      gives the two vectors of the current element, advance() goes to the next one. */
@@ -103,27 +105,28 @@ template <class L> struct CplxSteps
     x[7] = VADD(di0, dr1);
   }
 
-  /* The complex finalize of dk blocks, whose elements the cursor gives, in steps of Blocks blocks
-     (more than one only with reorder). With reorder it is fused with zreorder forward: element 4k +
-     q goes to pair k + q * dk, so there are four output streams. */
-  template <int Blocks, class Cursor>
-  static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e,
+  /* The complex finalize. The cursor gives the elements of the blocks. An iteration takes Step
+     blocks (more than one only with reorder). With reorder it is fused with zreorder forward:
+     element 4k + q goes to pair k + q * blocks, so there are four output streams. */
+  template <int Step, class Cursor>
+  static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int blocks, Vec* out, const Vec* e,
                                                 bool reorder)
   {
-    assert(Blocks == 1 || reorder);
+    assert(Step == 1 || reorder);
     /* one pointer per stream: GCC stores in pairs through them, but not through
-       out + 2 * (q * dk + k) */
-    Vec *out0 = out, *out1 = out + 2 * dk, *out2 = out + 4 * dk, *out3 = out + 6 * dk;
-    for (int k = 0; k < dk; k += Blocks) {
-      Reg x[Blocks][8];
-      for (int s = 0; s < Blocks; ++s) cplx_finalize_block(cursor, e + 6 * (k + s), x[s]);
+       out + 2 * (q * blocks + k) */
+    Vec *out0 = out, *out1 = out + 2 * blocks, *out2 = out + 4 * blocks, *out3 = out + 6 * blocks;
+    for (int k = 0; k < blocks; k += Step) {
+      Reg x[Step][8];
+      for (int s = 0; s < Step; ++s)
+        cplx_finalize_block(cursor, e + block_twiddles * (k + s), x[s]);
       if (reorder) {
-        for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2 * (k + s));
-        for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2 * (k + s));
-        for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2 * (k + s));
-        for (int s = 0; s < Blocks; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
+        for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2 * (k + s));
+        for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2 * (k + s));
+        for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2 * (k + s));
+        for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
       } else {
-        Vec* block = out + 8 * k;
+        Vec* block = out + block_vecs * k;
         for (int j = 0; j < 8; ++j) block[j] = x[0][j];
       }
     }
@@ -133,50 +136,50 @@ template <class L> struct CplxSteps
      16-byte vectors it is two, so that each of the four streams gets a whole 64-byte line (4
      vectors) at a time rather than half of one. */
   template <class Cursor>
-  static ALWAYS_INLINE(void) cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e,
-                                                    bool reorder, bool lines)
+  static ALWAYS_INLINE(void) cplx_finalize_elements(Cursor& cursor, int blocks, Vec* out,
+                                                    const Vec* e, bool reorder, bool lines)
   {
-    if (reorder && lines && sizeof(Vec) == 16 && dk % 2 == 0)
-      cplx_finalize_loop<2>(cursor, dk, out, e, true);
-    else cplx_finalize_loop<1>(cursor, dk, out, e, reorder);
+    if (reorder && lines && sizeof(Vec) == 16 && blocks % 2 == 0)
+      cplx_finalize_loop<2>(cursor, blocks, out, e, true);
+    else cplx_finalize_loop<1>(cursor, blocks, out, e, reorder);
   }
 
-  /* the step of the complex transforms after the forward passes: dk blocks of
-     lanes x lanes complex numbers, twiddles and a DFT of length lanes each */
+  /* the step of the complex transforms after the forward passes: for each block of
+     lanes x lanes complex numbers the twiddles and a DFT of length lanes */
   static NEVER_INLINE(void) cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
-    const int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
+    const int blocks = Ncvec / lanes;
     assert(in != out);
     if constexpr (lanes == 4) {
       ArrayCursor cursor{in};
-      cplx_finalize_elements(cursor, dk, out, e, false, false);
+      cplx_finalize_elements(cursor, blocks, out, e, false, false);
     } else { /* eight lanes */
-      for (int k = 0; k < dk; ++k) {
+      for (int k = 0; k < blocks; ++k) {
         CplxBlock8<L> block;
-        block.load_transposed(in + 16 * k);
-        block.finalize(e + 14 * k);
-        block.store(out + 16 * k);
+        block.load_transposed(in + block_vecs * k);
+        block.finalize(e + block_twiddles * k);
+        block.store(out + block_vecs * k);
       }
     }
   }
 
   /* cplx_finalize, then zreorder forward: element lanes*k+q + s*Ncvec to pair
-     k + s*dk (stream s). lines: see cplx_finalize_elements. With eight lanes
+     k + s*blocks (stream s). lines: see cplx_finalize_elements. With eight lanes
      each stream gets a pair of 32- or 64-byte vectors per block. */
   static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
                                                   [[maybe_unused]] bool lines)
   {
-    int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
+    const int blocks = Ncvec / lanes;
     assert(in != out);
     if constexpr (lanes == 4) {
       ArrayCursor cursor{in};
-      cplx_finalize_elements(cursor, dk, out, e, true, lines);
+      cplx_finalize_elements(cursor, blocks, out, e, true, lines);
     } else { /* eight lanes */
-      for (int k = 0; k < dk; ++k) {
+      for (int k = 0; k < blocks; ++k) {
         CplxBlock8<L> block;
-        block.load_transposed(in + 16 * k);
-        block.finalize(e + 14 * k);
-        block.store_ordered(out, k, dk);
+        block.load_transposed(in + block_vecs * k);
+        block.finalize(e + block_twiddles * k);
+        block.store_ordered(out, k, blocks);
       }
     }
   }
@@ -184,19 +187,19 @@ template <class L> struct CplxSteps
   /* the inverse of cplx_finalize, before the backward passes */
   static NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
-    const int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
+    const int blocks = Ncvec / lanes;
     assert(in != out);
-    for (int k = 0; k < dk; ++k) {
+    for (int k = 0; k < blocks; ++k) {
       if constexpr (lanes == 4) {
         PreprocessBlock<L> block;
-        block.load(in + 8 * k);
-        block.preprocess(e + 6 * k);
-        block.store(out + 8 * k);
+        block.load(in + block_vecs * k);
+        block.preprocess(e + block_twiddles * k);
+        block.store(out + block_vecs * k);
       } else { /* eight lanes */
         CplxBlock8<L> block;
-        block.load(in + 16 * k);
-        block.preprocess(e + 14 * k);
-        block.store_transposed(out + 16 * k);
+        block.load(in + block_vecs * k);
+        block.preprocess(e + block_twiddles * k);
+        block.store_transposed(out + block_vecs * k);
       }
     }
   }
@@ -205,25 +208,25 @@ template <class L> struct CplxSteps
   static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                     const Vec* e)
   {
-    const int dk = Ncvec / lanes; /* number of 4x4 or 8x8 matrix blocks */
+    const int blocks = Ncvec / lanes;
     assert(in != out);
     if constexpr (lanes == 4) {
-      const Vec *in0 = in, *in1 = in + 2 * dk, *in2 = in + 4 * dk, *in3 = in + 6 * dk;
-      for (int k = 0; k < dk; ++k) {
+      const Vec *in0 = in, *in1 = in + 2 * blocks, *in2 = in + 4 * blocks, *in3 = in + 6 * blocks;
+      for (int k = 0; k < blocks; ++k) {
         PreprocessBlock<L> block;
         UNINTERLEAVE2_FROM(in0 + 2 * k, block.r0, block.i0);
         UNINTERLEAVE2_FROM(in1 + 2 * k, block.r1, block.i1);
         UNINTERLEAVE2_FROM(in2 + 2 * k, block.r2, block.i2);
         UNINTERLEAVE2_FROM(in3 + 2 * k, block.r3, block.i3);
-        block.preprocess(e + 6 * k);
-        block.store(out + 8 * k);
+        block.preprocess(e + block_twiddles * k);
+        block.store(out + block_vecs * k);
       }
     } else { /* eight lanes */
-      for (int k = 0; k < dk; ++k) {
+      for (int k = 0; k < blocks; ++k) {
         CplxBlock8<L> block;
-        block.load_ordered(in, k, dk);
-        block.preprocess(e + 14 * k);
-        block.store_transposed(out + 16 * k);
+        block.load_ordered(in, k, blocks);
+        block.preprocess(e + block_twiddles * k);
+        block.store_transposed(out + block_vecs * k);
       }
     }
   }
