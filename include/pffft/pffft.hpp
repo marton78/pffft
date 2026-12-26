@@ -456,6 +456,8 @@ private:
 // NULL; it must be freed with alignedFree()
 template<typename T>
 inline T* alignedAlloc(int length) {
+  if (length < 0 || ::std::size_t(length) > ::std::numeric_limits< ::std::size_t>::max() / sizeof(T))
+    return 0;
   return (T*)::pffft_aligned_malloc( length * sizeof(T) );
 }
 
@@ -1129,8 +1131,9 @@ class PFAlloc {
     }
 
     pointer allocate (size_type num, const void* = 0) {
-        pointer ret = (pointer)( alignedAlloc<T>(int(num)) );
-        return ret;
+        if (num > max_size())
+            return 0;
+        return (pointer)::pffft_aligned_malloc( num * sizeof(T) );
     }
 
     void construct (pointer p, const T& value) {

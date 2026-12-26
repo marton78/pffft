@@ -645,6 +645,17 @@ main(int argc, char** argv)
       return 77;
   }
 
+  // the size in bytes of so many elements overflows. As an int, their number is 8.
+#ifdef PFFFT_ENABLE_FLOAT
+  void* tooLarge = pffft::PFAlloc<float>().allocate(size_t(-1) / sizeof(float) + 9);
+#else
+  void* tooLarge = pffft::PFAlloc<double>().allocate(size_t(-1) / sizeof(double) + 9);
+#endif
+  if (tooLarge) {
+    printf("PFAlloc: returned memory for a number of elements that is too large\n");
+    return 1;
+  }
+
   int inp_power_of_two[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 511, 512, 513 };
   int ref_power_of_two[] = { 1, 2, 4, 4, 8, 8, 8, 8, 16, 512, 512, 1024 };
 
