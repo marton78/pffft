@@ -105,12 +105,12 @@ def tune_variant(spec: str):
 
 def tune_label(engine: str) -> str:
     """The label of an engine's pffft in --tune and in the header's tune and
-    simd lines: LABEL for pffft@LABEL and pffft-ip@, -nw@, -un@, -cv@LABEL, pffft for the built-in
+    simd lines: LABEL for pffft@LABEL and pffft-XX@LABEL (bench_fft --lib), pffft for the built-in
     pffft engines (pffft, pffft-ip, pffft-un). In the CSV of bench_fft --accuracy the
     engine is the label."""
-    for prefix in ("pffft@", "pffft-ip@", "pffft-nw@", "pffft-un@", "pffft-cv@"):
-        if engine.startswith(prefix):
-            return engine[len(prefix):]
+    prefix, sep, label = engine.partition("@")
+    if sep and re.fullmatch("pffft(-[a-z][a-z])?", prefix):
+        return label
     return "pffft" if engine.startswith("pffft") else engine
 
 

@@ -233,7 +233,19 @@ static void destroy_pffft(bench_instance *inst)
  * "pffft-cv@label", one block of a fast convolution: pffft_transform()
  * forward, pffft_zconvolve() with a filter's spectrum and pffft_transform()
  * backward (both only when --engines names them; pffft-cv@ only from a
- * library with pffft_zconvolve()). The library may be of any revision. The
+ * library with pffft_zconvolve()).
+ *
+ * Also only when --engines names them: "pffft-iu@label", pffft_transform()
+ * in place, and single functions, of which a pair is two calls:
+ * "pffft-zr@label" pffft_zreorder() (a pair is both directions),
+ * "pffft-zc@label" pffft_zconvolve_no_accu(), "pffft-za@label"
+ * pffft_zconvolve_accumulate(), "pffft-su@label" pffft_new_setup() and
+ * pffft_destroy_setup().
+ *
+ * inst->direction (--direction) makes a pair two transforms of one direction,
+ * between the arrays that this direction has in a normal pair.
+ *
+ * The library may be of any revision. The
  * types of its functions are those of this tree's headers, as in accuracy.c;
  * functions that a revision lacks are NULL.
  * ---------------------------------------------------------------------- */
@@ -246,12 +258,23 @@ typedef void (*lib_destroy_setup_fn)(pf_setup *setup);
 typedef void (*lib_transform_fn)(const pf_setup *setup, const scalar *in, scalar *out, scalar *work,
                                  pffft_direction_t direction);
 typedef void (*lib_zconvolve_fn)(const pf_setup *setup, const scalar *a, const scalar *b, scalar *ab);
+typedef void (*lib_zscale_fn)(const pf_setup *setup, const scalar *a, const scalar *b, scalar *ab, scalar scaling);
+typedef void (*lib_zreorder_fn)(const pf_setup *setup, const scalar *in, scalar *out, pffft_direction_t direction);
+
+/* bench_engine.variant of the engines of a library */
+enum { LIB_ORDERED, LIB_IN_PLACE, LIB_NO_WORK, LIB_UNORDERED, LIB_CONVOLVE, LIB_UNORDERED_IN_PLACE,
+       LIB_ZREORDER, LIB_ZCONVOLVE, LIB_ZACCUMULATE, LIB_SETUP, LIB_ENGINES };
 
 typedef struct state_lib {
   pf_setup *setup;
-  lib_transform_fn transform; /* ordered, or for pffft-un@ and pffft-cv@ unordered */
+  lib_transform_fn transform; /* ordered, or for pffft-un@, pffft-iu@ and pffft-cv@ unordered */
   lib_zconvolve_fn zconvolve; /* pffft-cv@ */
-  scalar *filter; /* pffft-cv@: the spectrum of the filter, or NULL */
+  lib_zscale_fn zscale;       /* pffft-zc@ and pffft-za@ */
+  lib_zreorder_fn zreorder;   /* pffft-zr@ */
+  lib_new_setup_fn new_setup; /* pffft-su@ */
+  pffft_transform_t kind;
+  int n;
+  scalar *filter; /* pffft-cv@, -zc@ and -za@: the spectrum of the filter, or NULL */
   lib_destroy_setup_fn destroy_setup;
   bench_bufs bufs;
 } state_lib;
@@ -288,9 +311,10 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
   if (is_valid_size && !is_valid_size(n, kind)) return 1;
   /* pffft-nw@: the transform puts its work array on the stack, which is
      1 MiB in the main thread of Windows and iOS */
-  if (e->variant == 2 && (size_t)n * (cplx ? 2 : 1) * sizeof(scalar) > NW_MAX_BYTES) return 1;
-  /* pffft-cv@: revisions without pffft_zconvolve() */
-  if (e->variant == 4 && !bench_dl_sym(e->lib, PF_SYMBOL("zconvolve"))) return 1;
+  if (e->variant == LIB_NO_WORK && (size_t)n * (cplx ? 2 : 1) * sizeof(scalar) > NW_MAX_BYTES) return 1;
+  /* revisions without the function that the engine needs */
+  if (e->variant == LIB_CONVOLVE && !bench_dl_sym(e->lib, PF_SYMBOL("zconvolve"))) return 1;
+  if (e->variant == LIB_ZCONVOLVE && !bench_dl_sym(e->lib, PF_SYMBOL("zconvolve_no_accu"))) return 1;
   s = malloc(sizeof *s);
   if (!s) return 1;
   if (new_setup_tuned && default_tuning) {
@@ -311,13 +335,19 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
     free(s);
     return BENCH_TUNE_FORCED_VARIANT(e->tune) ? -1 : 1; /* a valid size: the variant failed */
   }
-  lib_function(e->lib, e->variant >= 3 ? PF_SYMBOL("transform") : PF_SYMBOL("transform_ordered"),
+  lib_function(e->lib, e->variant >= LIB_UNORDERED ? PF_SYMBOL("transform") : PF_SYMBOL("transform_ordered"),
                &s->transform);
   lib_function(e->lib, PF_SYMBOL("zconvolve"), &s->zconvolve);
+  lib_function(e->lib, e->variant == LIB_ZACCUMULATE ? PF_SYMBOL("zconvolve_accumulate")
+                                                     : PF_SYMBOL("zconvolve_no_accu"), &s->zscale);
+  lib_function(e->lib, PF_SYMBOL("zreorder"), &s->zreorder);
+  s->new_setup = new_setup;
+  s->kind = kind;
+  s->n = n;
   lib_function(e->lib, PF_SYMBOL("destroy_setup"), &s->destroy_setup);
   s->bufs = *bufs;
   s->filter = NULL;
-  if (e->variant == 4) {
+  if (e->variant == LIB_CONVOLVE || e->variant == LIB_ZCONVOLVE || e->variant == LIB_ZACCUMULATE) {
     /* the filter: a unit impulse, so that the output is the input times n,
        as of the other engines; its spectrum in the setup's own order. The
        third array is the output's, free until the run. */
@@ -335,7 +365,28 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
     s->transform(s->setup, impulse, s->filter, bufs->buf[3], PFFFT_FORWARD);
   }
   inst->variant = bench_variant_in_use(e->lib, BENCH_IS_F64, s->setup);
-  return instance_ready(inst, s, bufs, e->variant == 1 ? IN_PLACE : OUT_OF_PLACE, n, cplx, (double)n);
+  switch (e->variant) {
+  case LIB_IN_PLACE:
+  case LIB_UNORDERED_IN_PLACE: return instance_ready(inst, s, bufs, IN_PLACE, n, cplx, (double)n);
+  case LIB_SETUP: return instance_ready(inst, s, bufs, IN_PLACE, n, cplx, 1);
+  case LIB_ZREORDER: return instance_ready(inst, s, bufs, OUT_OF_PLACE, n, cplx, 1);
+  /* the two products of a pair go to the second array */
+  case LIB_ZCONVOLVE: return instance_ready(inst, s, bufs, 1, n, cplx, 1);
+  case LIB_ZACCUMULATE: return instance_ready(inst, s, bufs, 1, n, cplx, 2);
+  default: return instance_ready(inst, s, bufs, OUT_OF_PLACE, n, cplx, (double)n);
+  }
+}
+
+/* --direction: a pair is two transforms of inst->direction from in to out */
+static void run_lib_one(const bench_instance *inst, int pairs, const void *in, void *out, void *work)
+{
+  const state_lib *s = inst->state;
+  const pffft_direction_t direction = inst->direction == BENCH_BACKWARD ? PFFFT_BACKWARD : PFFFT_FORWARD;
+  int i;
+  for (i = 0; i < pairs; i++) {
+    s->transform(s->setup, in, out, work, direction);
+    s->transform(s->setup, in, out, work, direction);
+  }
 }
 
 static void run_lib(const bench_instance *inst, int pairs)
@@ -343,6 +394,11 @@ static void run_lib(const bench_instance *inst, int pairs)
   const state_lib *s = inst->state;
   void *x = s->bufs.buf[0], *y = s->bufs.buf[1], *z = s->bufs.buf[2], *work = s->bufs.buf[3];
   int i;
+  if (inst->direction) {
+    const int backward = inst->direction == BENCH_BACKWARD;
+    run_lib_one(inst, pairs, backward ? y : x, backward ? z : y, work);
+    return;
+  }
   for (i = 0; i < pairs; i++) {
     s->transform(s->setup, x, y, work, PFFFT_FORWARD);
     s->transform(s->setup, y, z, work, PFFFT_BACKWARD);
@@ -355,6 +411,10 @@ static void run_lib_ip(const bench_instance *inst, int pairs)
   const state_lib *s = inst->state;
   void *x = s->bufs.buf[0], *work = s->bufs.buf[3];
   int i;
+  if (inst->direction) {
+    run_lib_one(inst, pairs, x, x, work);
+    return;
+  }
   for (i = 0; i < pairs; i++) {
     s->transform(s->setup, x, x, work, PFFFT_FORWARD);
     s->transform(s->setup, x, x, work, PFFFT_BACKWARD);
@@ -367,6 +427,11 @@ static void run_lib_nw(const bench_instance *inst, int pairs)
   const state_lib *s = inst->state;
   void *x = s->bufs.buf[0], *y = s->bufs.buf[1], *z = s->bufs.buf[2];
   int i;
+  if (inst->direction) {
+    const int backward = inst->direction == BENCH_BACKWARD;
+    run_lib_one(inst, pairs, backward ? y : x, backward ? z : y, NULL);
+    return;
+  }
   for (i = 0; i < pairs; i++) {
     s->transform(s->setup, x, y, NULL, PFFFT_FORWARD);
     s->transform(s->setup, y, z, NULL, PFFFT_BACKWARD);
@@ -386,6 +451,43 @@ static void run_lib_cv(const bench_instance *inst, int pairs)
     s->zconvolve(s->setup, z, s->filter, y);
     s->transform(s->setup, y, z, work, PFFFT_BACKWARD);
   }
+}
+
+/* pffft-zr@label: the reordering alone */
+static void run_lib_zreorder(const bench_instance *inst, int pairs)
+{
+  const state_lib *s = inst->state;
+  void *x = s->bufs.buf[0], *y = s->bufs.buf[1], *z = s->bufs.buf[2];
+  const int backward = inst->direction == BENCH_BACKWARD;
+  int i;
+  if (inst->direction) {
+    const pffft_direction_t direction = backward ? PFFFT_BACKWARD : PFFFT_FORWARD;
+    const void *in = backward ? y : x;
+    void *out = backward ? z : y;
+    for (i = 0; i < 2 * pairs; i++) s->zreorder(s->setup, in, out, direction);
+    return;
+  }
+  for (i = 0; i < pairs; i++) {
+    s->zreorder(s->setup, x, y, PFFFT_FORWARD);
+    s->zreorder(s->setup, y, z, PFFFT_BACKWARD);
+  }
+}
+
+/* pffft-zc@label and pffft-za@label: a product of spectra alone */
+static void run_lib_zscale(const bench_instance *inst, int pairs)
+{
+  const state_lib *s = inst->state;
+  int i;
+  for (i = 0; i < 2 * pairs; i++)
+    s->zscale(s->setup, s->bufs.buf[0], s->filter, s->bufs.buf[1], 1);
+}
+
+/* pffft-su@label: a setup made with the default tuning, and destroyed */
+static void run_lib_setup(const bench_instance *inst, int pairs)
+{
+  const state_lib *s = inst->state;
+  int i;
+  for (i = 0; i < 2 * pairs; i++) s->destroy_setup(s->new_setup(s->n, s->kind));
 }
 
 static void destroy_lib(bench_instance *inst)
@@ -962,9 +1064,24 @@ int BENCH_LIB_ENGINES(const char *label, const char *path, bench_engine *list, i
 {
   static const char *const needed[3] = {PF_SYMBOL("new_setup"), PF_SYMBOL("destroy_setup"),
                                         PF_SYMBOL("transform_ordered")};
+  static const struct {
+    const char *prefix; /* of the name: PREFIX@LABEL */
+    void (*run)(const bench_instance *inst, int pairs);
+  } engines[LIB_ENGINES] = {
+    [LIB_ORDERED] = {"pffft", run_lib},
+    [LIB_IN_PLACE] = {"pffft-ip", run_lib_ip},
+    [LIB_NO_WORK] = {"pffft-nw", run_lib_nw},
+    [LIB_UNORDERED] = {"pffft-un", run_lib}, /* with pffft_transform(), see create_lib() */
+    [LIB_CONVOLVE] = {"pffft-cv", run_lib_cv},
+    [LIB_UNORDERED_IN_PLACE] = {"pffft-iu", run_lib_ip},
+    [LIB_ZREORDER] = {"pffft-zr", run_lib_zreorder},
+    [LIB_ZCONVOLVE] = {"pffft-zc", run_lib_zscale},
+    [LIB_ZACCUMULATE] = {"pffft-za", run_lib_zscale},
+    [LIB_SETUP] = {"pffft-su", run_lib_setup},
+  };
   void *lib;
   int i;
-  if (max < 5) {
+  if (max < LIB_ENGINES) {
     snprintf(err, errlen, "no room for the engines of %s", path);
     return -1;
   }
@@ -972,31 +1089,15 @@ int BENCH_LIB_ENGINES(const char *label, const char *path, bench_engine *list, i
   if (!lib) return -1;
   for (i = 0; i < 3; i++)
     if (!bench_dl_sym(lib, needed[i])) return 0; /* built without this precision */
-  snprintf(list->name, sizeof list->name, "pffft@%s", label);
-  list->create = create_lib;
-  list->run = run_lib;
-  list->destroy = destroy_lib;
-  list->lib = lib;
-  list->variant = 0;
-  list->on_request = 0;
-  list->tune = NULL;
-  list[1] = list[0];
-  snprintf(list[1].name, sizeof list[1].name, "pffft-ip@%s", label);
-  list[1].run = run_lib_ip;
-  list[1].variant = 1;
-  list[1].on_request = 1;
-  list[2] = list[0];
-  snprintf(list[2].name, sizeof list[2].name, "pffft-nw@%s", label);
-  list[2].run = run_lib_nw;
-  list[2].variant = 2;
-  list[2].on_request = 1;
-  list[3] = list[1];
-  snprintf(list[3].name, sizeof list[3].name, "pffft-un@%s", label);
-  list[3].run = run_lib; /* with pffft_transform(), see create_lib() */
-  list[3].variant = 3;
-  list[4] = list[1];
-  snprintf(list[4].name, sizeof list[4].name, "pffft-cv@%s", label);
-  list[4].run = run_lib_cv;
-  list[4].variant = 4;
-  return 5;
+  for (i = 0; i < LIB_ENGINES; i++) {
+    snprintf(list[i].name, sizeof list[i].name, "%s@%s", engines[i].prefix, label);
+    list[i].create = create_lib;
+    list[i].run = engines[i].run;
+    list[i].destroy = destroy_lib;
+    list[i].lib = lib;
+    list[i].variant = i;
+    list[i].on_request = i != LIB_ORDERED;
+    list[i].tune = NULL;
+  }
+  return LIB_ENGINES;
 }

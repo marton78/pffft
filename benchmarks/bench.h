@@ -102,7 +102,11 @@ typedef struct bench_instance {
   size_t len;   /* scalars of signal in in and out: n if real, 2*n if complex */
   double gain;  /* after one pair, out[i] == gain * (in[i] before the pair) */
   const char *variant; /* pffft engines: the SIMD variant the setup runs, or NULL */
+  int direction; /* BENCH_BOTH, or what a pair is instead (--direction; engines from --lib) */
 } bench_instance;
+
+/* A pair is a forward and a backward transform, or two of the same direction. */
+enum { BENCH_BOTH, BENCH_FORWARD, BENCH_BACKWARD };
 
 /* An FFT library, or one way of calling it. A "pair" is one forward transform
  * followed by one backward transform of its result. */
@@ -131,7 +135,7 @@ struct bench_engine {
   const struct bench_tune *tune;
 };
 
-#define BENCH_MAX_ENGINES 128
+#define BENCH_MAX_ENGINES 192
 
 /* The engines compiled into this program, for one precision. Appends at most
  * `max` entries to list and returns how many. Which of the two functions

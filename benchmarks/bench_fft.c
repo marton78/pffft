@@ -42,6 +42,7 @@ enum { SHOW_CYCLES, SHOW_NS, SHOW_MFLOPS };
 
 static const char *const prec_name[NPREC] = {"f32", "f64"};
 static const char *const xform_name[2] = {"real", "cplx"};
+static const char *const direction_name[3] = {"both", "forward", "backward"};
 
 int bench_fftw_measure_max = 65536;
 
@@ -52,7 +53,7 @@ typedef struct options {
   const char *events; /* --events, NULL: none */
   int show; /* SHOW_*, or -1: cycles if counted, else ns */
   struct {
-    char label[41]; /* "pffft-ip@" (or -nw@, -un@, -cv@) and the label fit a bench_engine name */
+    char label[41]; /* "pffft-ip@" (or another two letters) and the label fit a bench_engine name */
     const char *path;
   } lib[MAX_LIBS];
   int nlibs;
@@ -69,6 +70,7 @@ typedef struct options {
   double batch_us, case_seconds;
   unsigned long seed;
   int have_seed;
+  int direction; /* --direction: BENCH_BOTH, ... */
 } options;
 
 /* The engines of one precision: all that exist, and those that take part. */
@@ -224,6 +226,9 @@ static void load_engines(const options *o) {
       if (!found) die("no engine '%s' (--list prints the engines)", name);
     }
   }
+  for (int p = 0; p < NPREC && o->direction; p++)
+    for (int i = 0; i < g_reg[p].nsel; i++)
+      if (!g_reg[p].sel[i]->lib) die("--direction: for engines of a --lib only, not %s", g_reg[p].sel[i]->name);
 }
 
 /* ------------------------------------------------------------------------
@@ -349,7 +354,10 @@ static void run_trial(const options *o, const registry *reg, int prec, int cplx,
     int kept = 0;
     for (int i = 0; i < count; i++) {
       slot *s = &slots[i];
-      double err = self_check(s, prec);
+      double err;
+      /* pffft-za@ adds to what is there */
+      for (int k = 1; k < 4; k++) memset(bufs.buf[k], 0, bufs.bytes);
+      err = self_check(s, prec);
       if (err <= (prec == F32 ? 1e-3 : 1e-9)) {
         slots[kept++] = *s;
         continue;
@@ -363,6 +371,7 @@ static void run_trial(const options *o, const registry *reg, int prec, int cplx,
     count = kept;
   }
   for (int i = 0; i < count; i++) {
+    slots[i].inst.direction = o->direction; /* the check above needed both */
     alloc_batches(&slots[i], o->rounds);
     order[i] = i;
   }
@@ -468,6 +477,7 @@ static void write_header(FILE *f, const char *prefix, const options *o, const ch
   fprintf(f, "%srounds: %d\n", prefix, o->rounds);
   fprintf(f, "%sbatch_us: %g\n", prefix, o->batch_us);
   fprintf(f, "%sseed: %lu\n", prefix, o->seed);
+  if (o->direction) fprintf(f, "%sdirection: %s\n", prefix, direction_name[o->direction]);
   if (o->events) fprintf(f, "%sevents: %s\n", prefix, o->events);
   write_tunings(f, prefix, o);
   write_simd(f, prefix, o);
@@ -567,8 +577,12 @@ static void usage(FILE *f) {
           "  --lib LABEL=PATH    add the engine pffft@LABEL from a pffft shared library,\n"
           "                      and pffft-ip@LABEL, the same in place,\n"
           "                      pffft-nw@LABEL, without a work array, pffft-un@LABEL,\n"
-          "                      unordered, and pffft-cv@LABEL, forward, zconvolve and\n"
-          "                      backward (these four only if named)\n"
+          "                      unordered, pffft-iu@LABEL, unordered in place,\n"
+          "                      pffft-cv@LABEL, forward, zconvolve and backward, and the\n"
+          "                      functions alone: pffft-zr@LABEL zreorder, pffft-zc@LABEL\n"
+          "                      zconvolve_no_accu, pffft-za@LABEL zconvolve_accumulate,\n"
+          "                      pffft-su@LABEL new_setup and destroy_setup (all but\n"
+          "                      pffft@LABEL only if named)\n"
           "                      (repeatable; the same PATH may be given under several\n"
           "                      labels, e.g. with a --tune each)\n"
           "  --tune LABEL=SPEC   setups of pffft@LABEL (LABEL pffft: the built-in pffft\n"
@@ -593,6 +607,8 @@ static void usage(FILE *f) {
           "                      the K-th SIMD variant built in (0: the default); the run\n"
           "                      stops before timing if the library cannot run it on\n"
           "                      this CPU\n"
+          "  --direction WHICH   both (default), forward or backward: times transforms and\n"
+          "                      zreorder of one direction only (engines of a --lib)\n"
           "  --trials T          default 1\n"
           "  --rounds R          default 100\n"
           "  --batch-us U        default 300\n"
@@ -759,6 +775,10 @@ static void parse_options(int argc, char **argv, options *o) {
     else if (!strcmp(a, "--batch-us")) o->batch_us = real_arg(a, v);
     else if (!strcmp(a, "--case-seconds")) o->case_seconds = real_arg(a, v);
     else if (!strcmp(a, "--csv")) o->csv = v;
+    else if (!strcmp(a, "--direction")) {
+      while (o->direction < 3 && strcmp(v, direction_name[o->direction]) != 0) o->direction++;
+      if (o->direction == 3) die("%s: unknown '%s'", a, v);
+    }
     else if (!strcmp(a, "--show")) {
       o->show = 0;
       while (o->show < 3 && strcmp(v, show_names[o->show]) != 0) o->show++;
