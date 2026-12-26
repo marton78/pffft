@@ -369,6 +369,7 @@ struct Fft
   template <int vec_per_elem>
   static NEVER_INLINE(void) split_interleave(int p, int M, const Vec* src, Vec* dst);
   static NEVER_INLINE(void) split_deinterleave(int p, int M, const Vec* src, Vec* dst);
+  static Vec*               split_array_of(const Vec* res, size_t last, Vec* x, Vec* y);
   static Vec* cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,
                             int levels, Thresholds thr);
   static Vec* cfft_split_sub_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,

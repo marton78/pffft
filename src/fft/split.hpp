@@ -110,6 +110,14 @@ void Fft<L>::split_deinterleave(int p, int M, const Vec* src, Vec* dst)
   }
 }
 
+/* The transforms of the blocks of a split transform all end in x or all in y. This function returns
+   the array that holds res, the result of the last block, which starts at element last. */
+template <class L>
+typename Fft<L>::Vec* Fft<L>::split_array_of(const Vec* res, size_t last, Vec* x, Vec* y)
+{
+  return res == x + last ? x : y;
+}
+
 /* The split transforms take levels, the number of split levels left
    (split_levels(); 0: the blocks' DFTs are not split), and thr, the
    setup's thresholds for the flags of the passes (pf_flags()). */
@@ -135,12 +143,9 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_ps(int n, Vec* a, Vec* b, const Scalar*
   /* composed: the last step of the whole transform reads the blocks where
      they are (split_cplx_last_composed) */
   if (thr.compose) return res;
-  if (res == b) {
-    split_interleave<2>(p, M, b, a);
-    return a;
-  }
-  split_interleave<2>(p, M, a, b);
-  return b;
+  Vec* out = res == a ? b : a;
+  split_interleave<2>(p, M, res, out);
+  return out;
 }
 
 /* the DFTs of the p blocks of b, the output of the first pass of
@@ -158,8 +163,7 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_sub_ps(int n, Vec* a, Vec* b, const Sca
     res = cfft_split_ps(M, b + 2 * (size_t) j * M, a + 2 * (size_t) j * M, wa + (p - 1) * 2 * M,
                         sub, isign, levels - 1, thr);
   }
-  /* every block ends in the same array: res is block p-1 of a or b */
-  return (res == b + 2 * (size_t) (p - 1) * M) ? b : a;
+  return split_array_of(res, 2 * (size_t) (p - 1) * M, a, b);
 }
 
 /* The first pass and the DFTs of the blocks of cfft_split_ps: returns a or b,
@@ -309,7 +313,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(int n, Vec* x, Vec* y, const Scalar* wa,
                                                 const int* ifac, int levels, Thresholds thr)
 {
-  [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
+  const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftf1_ps(n, ifac[1] - 1, x, x, y, wa, ifac, pf);
   const int p = ifac[2], M = n / p;
   int       sub[IFAC_MAX_SIZE];
@@ -319,12 +323,10 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(int n, Vec* x, Vec* y, const Sca
     res = rfftf_split_up_ps(M, x + (size_t) j * M, y + (size_t) j * M, wa + (p - 1) * M, sub,
                             levels - 1, thr);
   }
-  if (res == y + (size_t) (p - 1) * M) {
-    rfftf_pass_ps({wa, p, 1, M}, y, x, pf);
-    return x;
-  }
-  rfftf_pass_ps({wa, p, 1, M}, x, y, pf);
-  return y;
+  const Vec* in  = split_array_of(res, (size_t) (p - 1) * M, x, y);
+  Vec*       out = in == x ? y : x;
+  rfftf_pass_ps({wa, p, 1, M}, in, out, pf);
+  return out;
 }
 
 /* the composed backward before the sweep: the passes of the levels and the
@@ -334,7 +336,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const Scalar* wa,
                                                   const int* ifac, int levels, Thresholds thr)
 {
-  [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
+  const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftb1_ps(n, ifac[1] - 1, x, x, y, wa, ifac, pf);
   const int p = ifac[2], M = n / p;
   rfftb_pass_ps({wa, p, 1, M}, x, y, pf);
@@ -345,7 +347,7 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const S
     res = rfftb_split_down_ps(M, y + (size_t) j * M, x + (size_t) j * M, wa + (p - 1) * M, sub,
                               levels - 1, thr);
   }
-  return res == y + (size_t) (p - 1) * M ? y : x;
+  return split_array_of(res, (size_t) (p - 1) * M, x, y);
 }
 
 /* Whether the composed backward real transform ends in the other array than the uncomposed one. The
@@ -364,7 +366,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* b, const Scalar* wa,
                                              const int* ifac, int levels, Thresholds thr)
 {
-  [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
+  const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftf1_ps(n, ifac[1], in, a, b, wa, ifac, pf);
   if (thr.compose) {
     /* The uncomposed transform writes a first and then moves the data once more per level than
@@ -386,12 +388,10 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
     res = rfftf_split_ps(M, a + (size_t) j * M, b + (size_t) j * M, a + (size_t) j * M,
                          wa + (p - 1) * M, sub, levels - 1, thr);
   }
-  if (res == b + (size_t) (p - 1) * M) {
-    rfftf_pass_ps({wa, p, 1, M}, b, a, pf);
-    return a;
-  }
-  rfftf_pass_ps({wa, p, 1, M}, a, b, pf);
-  return b;
+  const Vec* blocks = split_array_of(res, (size_t) (p - 1) * M, a, b);
+  Vec*       out    = blocks == a ? b : a;
+  rfftf_pass_ps({wa, p, 1, M}, blocks, out, pf);
+  return out;
 }
 
 /* The real backward FFT of length n of a, into a or b (the returned one): a if
@@ -401,7 +401,7 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar* wa,
                                              const int* ifac, int levels, Thresholds thr)
 {
-  [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
+  const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
   if (!levels) return rfftb1_ps(n, ifac[1], a, a, b, wa, ifac, pf);
   if (thr.compose) {
     Vec* leaves = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
@@ -420,12 +420,10 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
     res = rfftb_split_ps(M, b + (size_t) j * M, a + (size_t) j * M, wa + (p - 1) * M, sub,
                          levels - 1, thr);
   }
-  if (res == b + (size_t) (p - 1) * M) {
-    split_interleave<1>(p, M, b, a);
-    return a;
-  }
-  split_interleave<1>(p, M, a, b);
-  return b;
+  const Vec* blocks = split_array_of(res, (size_t) (p - 1) * M, a, b);
+  Vec*       out    = blocks == a ? b : a;
+  split_interleave<1>(p, M, blocks, out);
+  return out;
 }
 
 /* whether split_top_ps does the first pass of a split complex transform with
