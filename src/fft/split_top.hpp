@@ -12,27 +12,24 @@
 
 /*
   The first pass of a split complex transform (cfft_split_blocks_ps) fused
-  with the sweep before it (SplitTopMode). That saves a sweep over the
-  array, which out of cache made 4 to 7% of a transform.
+  with the sweep before it (SplitTopMode). That saves a sweep over the array.
   The butterflies are those of the passes CplxPass<L, P> with l1 == 1, for
-  the same results bit for bit (their functions bfly), in a loop of their
-  own rather than a load option of those loops: that cost double-precision
-  complex transforms in cache up to 3.4% on an M2.
+  the same results bit for bit (their functions bfly). SplitTop has loops of
+  its own: if the loops of these passes could do the sweep too, complex
+  transforms in the cache would be slower (docs/tuning.md).
 
   The p inputs of element m of the pass are elements m + j*M (block j) of
   what the sweep writes. The preprocess makes 4 elements, 4G to 4G+3, from
   the 8 vectors of its group G, so the backward pass needs M % 4 == 0
   (fused()). It preprocesses chunk_bytes of each block
   into tmp, the scratch array of the blocks' DFTs, then runs the pass over
-  them. Read group by group, the 4p streams of the reorder (4 per block)
-  made the ordered backward transform up to 12% slower than the two sweeps
-  on an M2, and chunks of 2 KiB were still slower. Chunks of 64 to 512 KiB
-  were about equally fast on the M2, of 16 to 256 KiB on a MediaTek MT6878.
+  them. To read the 4p streams of the reorder (4 per block) group by group,
+  or in small chunks, takes more time than the sweep that this saves.
 
   A template of the layout L, as the passes. body is the loop. It takes the radix
   p, the mode and the flags pf as arguments, and split_top passes constants
   for them. With template parameters instead, GCC makes the whole-line loop
-  of split_top<4, uninterleave> for SSE2 with five more stack accesses.
+  of split_top<4, uninterleave> for SSE2 with more stack accesses.
   split_top<P, Mode>, out of line, is the kernel for one radix and
   mode, and inlines body once for each set of flags that the radix has;
   call() and call_mode() pick the kernel for p. The forward mode is built for
@@ -170,9 +167,7 @@ template <class L> struct SplitTop
         bfly<Sign>(p, x, ch, i, ido, wa, pf);
       }
     } else if constexpr (backward) {
-      /* the preprocess of chunk bytes of each block into tmp, then
-         the pass over them: reading the 4p streams of the reorder group by
-         group, or in chunks of 2 KiB, took more time than the sweep it saves */
+      /* the preprocess of chunk bytes of each block into tmp, then the pass over them */
       size_t groups = (size_t) p * M / 4, Mg = M / 4, gn;
       size_t C = chunk / (8 * sizeof(Vec)); /* groups; tmp holds p*8*C vectors */
       if (C > Mg) C = Mg;

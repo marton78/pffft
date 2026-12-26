@@ -106,7 +106,7 @@ template <class L> struct RealSteps
 
      The scalars go into the vectors in registers (VSET_LANE0). With a store of
      each scalar into the vector in memory, a load of the vector would follow,
-     which store forwarding cannot serve: a stall of 10 to 15 cycles each. */
+     which store forwarding cannot serve, so the CPU would wait each time. */
   static ALWAYS_INLINE(void) real_finalize_first_block(int Ncvec, const Vec* in, const Vec* e,
                                                        Vec* out)
   {

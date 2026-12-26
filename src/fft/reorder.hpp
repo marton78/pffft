@@ -163,7 +163,7 @@ template <class L> struct Reorder
 } /* namespace */
 
 /* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b), by pairs where the backend has
-   them. With functions instead of these macros, some loops of GCC get up to 5% longer. */
+   them. With functions instead of these macros, some loops of GCC get longer. */
 #define INTERLEAVE2_TO(a, b, p)                                                          \
   do {                                                                                   \
     if constexpr (L::store_by_pairs)                                                     \

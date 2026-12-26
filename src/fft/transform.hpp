@@ -99,10 +99,9 @@ template <class L> struct Transform
     Vec*        a    = setup->route.odd_passes ? work : out;
     Vec*        b    = Passes<L>::other(a, out, work);
     if (direction == PFFFT_FORWARD) {
-      /* If the input is a, cfftf_il_ps would need a copy at the end. With the copy, short
-         transforms (N = 48 to 2048) were 2 to 8% slower than with uninterleave() before cfftf1_ps
-         (Neoverse N2, EPYC 7763 and 9V45). So uninterleave() runs in this case, and where the first
-         pass cannot read the interleaved input.
+      /* If the input is a, cfftf_il_ps would need a copy at the end. For short transforms, the copy
+         takes longer than uninterleave() before cfftf1_ps (docs/tuning.md). So uninterleave() runs
+         in this case, and where the first pass cannot read the interleaved input.
 
          The two ways give the same bits, if the compiler contracts only within an expression
          (butterflies.hpp). */
@@ -346,9 +345,9 @@ template <class L> struct Transform
      in its frame. Even an array of one vector costs every call a frame pointer and a check of the
      stack: ___chkstk_darwin on Apple's platforms, __chkstk on Windows, probes with Ubuntu's GCC.
 
-     The function has its own copy of transform_body. With a call instead, transforms without a work
-     array were up to 11% slower on an M2 (f32 real 32). With one lane there is a call, because GCC
-     would compile the complex passes twice. */
+     The function has its own copy of transform_body. With a call instead, short transforms without
+     a work array are slower (docs/tuning.md). With one lane there is a call, because GCC would
+     compile the complex passes twice. */
   static NEVER_INLINE(void) transform_on_stack(const Setup<L>* setup, const Scalar* finput,
                                                Scalar* foutput, pffft_direction_t direction,
                                                bool ordered)
