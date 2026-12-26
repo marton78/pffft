@@ -3,7 +3,8 @@
 # it can. cmake/simd_dispatch.cmake reads the table of the target's
 # architecture (src/variants/<architecture>.cmake), or the one
 # PFFFT_SIMD_VARIANTS_FILE names (empty: no dispatch); a build by hand
-# follows it (README, "Building by hand"). One line per variant:
+# follows it (docs/platforms.md, "Several variants by hand"). One line per
+# variant:
 #
 #   pffft_variant(<id> <precisions> <requires> <GCC/Clang flags> [<clang-cl flags>])
 #
@@ -34,15 +35,14 @@
 #   define PFFFT_F32_VARIANT_<k>=<id> (PFFFT_F64_VARIANT_<k>; k: its place
 #     among the variants of the precision built) and
 #     PFFFT_REQUIRES_<id>=<requires> for every source of the library.
-# A build by hand does the same (README, "Building by hand").
 
 # x86_64_v4, double precision only: complex transforms with eight lanes of
 # 512 bits (src/simd/pf_avx512_double.h), the rest four-lane with AVX-512's 32
 # registers. It requires AVX512-VBMI2 too, which its flags need not enable
 # (PF_X86_RUNTIME_ONLY): Intel from Ice Lake on and AMD from Zen 4 on have
 # it, not Skylake-SP and Cascade Lake, whose clock drops under 512-bit load.
-# Single precision with AVX-512 was no faster than x86_64_v3 where it was
-# measured: a table with it has f32,f64 on that line.
+# Not for single precision, where AVX-512 is no faster than x86_64_v3
+# (docs/platforms.md). A table with it has f32,f64 on that line.
 #             id         precisions requires                     GCC/Clang          clang-cl
 pffft_variant(x86_64_v3  f32,f64    PF_X86_V3                    "-march=x86-64-v3" "/arch:AVX2")
 pffft_variant(x86_64_v4  f64        PF_X86_V4|PF_X86_AVX512VBMI2 "-march=x86-64-v4" "/arch:AVX512 -mno-prfchw")

@@ -2,8 +2,7 @@
 #
 # pffft_kernel_cxx(<object target>): compiles the kernel sources of
 # <object target> (the .cpp sources; pffft_common.c and pffft_dispatch.c
-# are C) as C++17, with the flags that keep the code of the C sources they
-# were:
+# are C) as C++17, with these flags:
 #   - no exceptions and no RTTI: the library links no C++ runtime;
 #   - GCC: floating-point contraction within one expression only
 #     (-ffp-contract=on), what Clang and clang-cl do by default: GCC's C++

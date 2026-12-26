@@ -20,20 +20,9 @@
 # https://en.wikipedia.org/wiki/Comparison_of_ARMv7-A_cores
 # https://en.wikipedia.org/wiki/Comparison_of_ARMv8-A_cores
 
-# arm32_rpi1 untested
-#   -mcpu=arm1176jzf-s -mfloat-abi=hard -mfpu=vfp         -mtune=arm1176jzf-s
-# arm32_rpi2 untested
-#   "-march=armv7-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4"
-#   "-march=armv8-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4"
-# arm32_rpi3 with "armv7-a" tested on Raspbian GNU/Linux 10 (buster), 32-bit: NEON, 128 bits
-#   "-march=armv7-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4"
-# arm32_rpi3 with "armv8-a" tested on Raspbian GNU/Linux 10 (buster), 32-bit: NEON, 128 bits
-#   "-march=armv8-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4"
-# arm32_rpi3 with "armv8-a" tested on Raspbian GNU/Linux 10 (buster), 32-bit: NEON, 128 bits
-#   "-march=armv8-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4" "-mtune=cortex-a53"
-# arm32_rpi4 untested
-#   RPi 4 Model B:    Cortex-A72  =>  "-mtune=cortex-a72"  ?
-#   "-mcpu=cortex-a72 -mfloat-abi=hard -mfpu=neon-fp-armv8 -mneon-for-64bits  -mtune=cortex-a72"
+# The presets of TARGET_C_EXTRA and TARGET_CXX_EXTRA. The neon_* ones are for
+# 32-bit Arm, together with TARGET_C_ARCH=armv7-a or armv8-a. neon_vfpv4 and
+# neon_rpi3_a53 were tested on a Raspberry Pi 3, neon_rpi4_a72 on no board.
 
 set(GCC_EXTRA_OPT_none "")
 set(GCC_EXTRA_OPT_neon_vfpv4    "-mfloat-abi=hard" "-mfpu=neon-vfpv4")
@@ -177,10 +166,8 @@ endforeach()
 #
 # The SSE-float and AVX-double VMADD/VNMADD macros lower to true FMA only when
 # the compiler guarantees FMA3 -- gcc/clang via -march=haswell or later,
-# clang-cl via /arch:AVX2. Without it every fused op costs a separate multiply plus add,
-# which in the frequency-domain multiply loops means 20 floating point
-# operations per iteration instead of 12 (measured on gcc 12 and clang 14,
-# x86-64 and i686, float and double alike).
+# clang-cl via /arch:AVX2. Without it every fused op costs a separate multiply
+# plus add (docs/platforms.md says what that means for the convolution loops).
 #
 # The default is deliberately left alone: FMA3 needs Haswell (2013) or
 # Piledriver, and raising the baseline would break older CPUs. On x86-64,
@@ -215,12 +202,10 @@ endif()
 # pointer more than once per iteration hits the latter. clang takes a different
 # position and uses vld1.32 for the same code. See GCC PR43725 comment 1.
 #
-# Measured with gcc 12.2 over the whole float translation unit: 1600 vldr/vstr
-# and 344 vld1/vst1, against clang 14's 181 and 797 -- about twice the
-# load/store operations for the same bytes, spread over ~19 functions. No flag
-# changes it (14 combinations tried), and gcc 16.1.0 behaves like 12.2. The
-# alternative to switching compilers would be to load/store through
-# vld1q_f32()/vst1q_f32() intrinsics, which this library does not do.
+# That is about twice the load/store operations for the same bytes (gcc 12 to
+# 16), and no flag changes it. The alternative to switching compilers would be
+# to load/store through vld1q_f32()/vst1q_f32() intrinsics, which this library
+# does not do.
 if (PFFFT_TARGET_IS_ARMV7 AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
     message(STATUS "gcc moves 128-bit NEON vectors in 64-bit pieces on ARMv7"
                    " (see GCC PR43725), roughly doubling load/store work across the"

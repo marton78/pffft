@@ -70,8 +70,6 @@ option(PFFFT_BUILD_TESTS      "Build pffft tests?" ${PFFFT_IS_TOPLEVEL})
 option(PFFFT_BUILD_BENCHMARKS "Build pffft benchmarks?" ${PFFFT_IS_TOPLEVEL})
 option(PFFFT_BUILD_EXAMPLES   "Build pffft examples?" ${PFFFT_IS_TOPLEVEL})
 
-# C90 requires the gcc extensions for function attributes like always_inline
-# C99 provides the function attributes: no gcc extensions required
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_EXTENSIONS OFF)
 
@@ -255,13 +253,10 @@ endif()
 # that it includes (listed for IDEs)
 set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu_features/arm32.h
     src/cpu_features/rv64.h src/cpu_features/ppc.h)
-# PFFFT is built from objects that the private object library PFFFT_objects
-# compiles, in the order of the sources, with PFFFT's own settings
-# (pffft_stage_objects() below): a library whose sources CMake knows to be
-# C++ would make every program that links it link the C++ runtime, though
-# the library needs none. Its kernels (the .cpp sources; pffft_common.c and
-# pffft_dispatch.c are C) are C++17 (cmake/kernel_cxx.cmake). Xcode compiles
-# them in PFFFT itself (PFFFT_STAGE, cmake/staged_objects.cmake).
+# The private object library PFFFT_objects compiles the sources, and PFFFT
+# takes its objects, so that programs link the library without the C++
+# runtime (cmake/staged_objects.cmake). The kernels (the .cpp sources) are
+# C++17 (cmake/kernel_cxx.cmake); pffft_common.c and pffft_dispatch.c are C.
 set(PFFFT_OBJECT_SOURCES ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK})
 set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
 list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.](c|cpp)$")
@@ -319,9 +314,9 @@ set_target_properties(PFFFT PROPERTIES PFFFT_ARCH_ALSO_CXX ON)
 target_set_c_arch_flags(PFFFT)
 # GCC's RISC-V vector code fuses multiplies and adds into FMAs even without
 # floating-point contraction (the default with -std=c99), and not alike in
-# every function: double-precision ordered transforms then differed in their
-# last bits from pffft_transform followed by pffft_zreorder (gcc 14 and 15).
-# With contraction, GCC fuses them in the source, the same way everywhere.
+# every function (gcc 14 and 15): an ordered transform would then differ in
+# its last bits from pffft_transform followed by pffft_zreorder. With
+# contraction, GCC fuses them in the source, the same way everywhere.
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
   target_compile_options(PFFFT PRIVATE "-ffp-contract=fast")
 endif()
