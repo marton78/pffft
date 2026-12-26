@@ -58,7 +58,7 @@ static int round_trip_float(void)
     pffft_transform_ordered(s, x, y, w, PFFFT_FORWARD);
     pffft_transform_ordered(s, y, y, w, PFFFT_BACKWARD);
     for (k = 0; k < N; ++k)
-      bad |= fabsf(y[k] / N - x[k]) > 1e-4f;
+      bad |= !(fabsf(y[k] / N - x[k]) <= 1e-4f); /* true for NaN */
   }
   pffft_aligned_free(w);
   pffft_aligned_free(y);
@@ -80,7 +80,7 @@ static int round_trip_double(void)
     pffftd_transform(s, x, y, NULL, PFFFT_FORWARD);
     pffftd_transform(s, y, y, NULL, PFFFT_BACKWARD);
     for (k = 0; k < 2 * N; ++k)
-      bad |= fabs(y[k] / N - x[k]) > 1e-12;
+      bad |= !(fabs(y[k] / N - x[k]) <= 1e-12); /* true for NaN */
   }
   pffftd_aligned_free(y);
   pffftd_aligned_free(x);

@@ -35,10 +35,9 @@
 /*
   Single precision with eight lanes (AVX2 and FMA, x86-64): the struct
   PF_OPS_EIGHT, next to the four-lane struct of pf_sse1_float.h (PF_OPS).
-  pffft runs the complex transforms up to eight_lanes_max_complex bytes
-  (pffft_tuning_t) with it. PFFFT_DISABLE_WIDE leaves it out, with the
-  other 256-bit kernels of float. 32-bit x86, with 8 vector registers,
-  does not get it.
+  new_setup() in src/fft/api.hpp decides which transforms run with it.
+  PFFFT_DISABLE_WIDE leaves it out, with the other 256-bit kernels of float.
+  32-bit x86, with 8 vector registers, does not get it.
 */
 #if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(__FMA__) && \
     defined(__AVX2__) && defined(__x86_64__)

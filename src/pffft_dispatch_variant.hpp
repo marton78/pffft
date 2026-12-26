@@ -27,7 +27,7 @@
    SSE4.2 and POPCNT too), and the flags none that pffft does not detect. A
    variant that has more runs only where the baseline's flags enable it too
    (pffft_dispatch_impl.h): the warning says so, also where the extra
-   feature comes from the baseline's flags (CMAKE_C_FLAGS). */
+   feature comes from the baseline's flags (CMAKE_CXX_FLAGS). */
 #if defined(PFFFT_VARIANT_NAMED) && \
     ((PF_CPU_COMPILED & ~(PFFFT_VARIANT_REQUIRES)) != 0 || PF_CPU_COMPILED_OTHER != 0)
 #  warning \

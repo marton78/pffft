@@ -17,6 +17,11 @@ if (CONSUMER_PFFFT_SOURCE)
   set(PFFFT_BUILD_EXAMPLES OFF CACHE BOOL "")
   # an option as an ordinary variable: it must count in a new build directory
   set(PFFFT_DISABLE_PREFETCH ON)
+  # many projects have this option for all their C++ sources. The library must
+  # still link as C, without the C++ runtime
+  if (NOT MSVC)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
+  endif()
   add_subdirectory("${CONSUMER_PFFFT_SOURCE}" pffft)
   get_target_property(_defs PFFFT COMPILE_DEFINITIONS)
   if (NOT CMAKE_VERSION VERSION_LESS 3.13 AND NOT "PFFFT_DISABLE_PREFETCH=1" IN_LIST _defs)

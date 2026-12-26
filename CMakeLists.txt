@@ -339,11 +339,14 @@ pffft_simd_dispatch_report()
 pffft_library_end(PFFFT PFFFT_STATIC_DEFINE
   PRIVATE_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include/pffft)
 if (PFFFT_STAGE)
-  pffft_kernel_cxx(PFFFT_objects)
+  # The options of the kernels come last: a parent project may have -fexceptions
+  # for all its C++ sources. The library is linked as C, without the C++ runtime.
   pffft_stage_objects(PFFFT PFFFT_objects)
+  pffft_kernel_cxx(PFFFT_objects)
 else()
   pffft_kernel_cxx(PFFFT)
-  set_target_properties(PFFFT PROPERTIES LINKER_LANGUAGE C)
+  # the two precisions define the same names: one object for each source
+  set_target_properties(PFFFT PROPERTIES LINKER_LANGUAGE C UNITY_BUILD OFF)
 endif()
 if (INSTALL_PFFFT)
   set(INSTALL_TARGETS ${INSTALL_TARGETS} PFFFT)

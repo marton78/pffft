@@ -130,13 +130,14 @@ flags of the variant.
 for PFDSP. Without it, the inner loop of a convolution takes 20 operations instead of 12. GCC's
 `-mavx512f` does not enable FMA. Add `-mfma`.
 
-**Alignment.** Buffers of doubles need 32 bytes. A build with variants also works with 16 bytes,
-which `malloc` gives, but do not rely on that.
+**Alignment.** Buffers of doubles need 32 bytes. Some builds also work with 16 bytes, which `malloc`
+gives, but do not rely on that.
 
-**Eight lanes** need no option: every source that is compiled for AVX2 and FMA (float) or AVX-512F
-and FMA (double) has them. To get the results and the order of four lanes, set
-`eight_lanes_max_complex` to 0 in the tuning. `PFFFT_DISABLE_WIDE` does so too, but makes single
-precision slower, because it also leaves out the 256-bit passes.
+**Eight lanes** need no option: every source that is compiled for x86-64 with AVX2 and FMA (float) or
+AVX-512F and FMA (double) has them. They run the complex transforms whose length is a multiple of 64
+and that are not split, up to `eight_lanes_max_complex` in the tuning. To get the results and the
+order of four lanes, set this field to 0. `PFFFT_DISABLE_WIDE` does so too, but makes single precision
+slower, because it also leaves out the 256-bit passes.
 
 ## 32-bit Arm
 

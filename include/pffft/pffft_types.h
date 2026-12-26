@@ -75,14 +75,16 @@ extern "C" {
     size_t size;
     /* The largest arrays of real transforms that are not split. Longer
        transforms are split into blocks, which are transformed one after the
-       other while they are in the cache. SIZE_MAX: never split. Without
-       effect in the one-lane scalar code, which does not split. */
+       other while they are in the cache. A transform with too few factors
+       is not split either. SIZE_MAX: never split. Without effect in the
+       one-lane scalar code, which does not split. */
     size_t split_max_real;
     /* the same for complex transforms */
     size_t split_max_complex;
     /* x86: the passes of a real transform prefetch the lines they write. The
-       first pass of a backward real transform does so from half of this size
-       on. Without effect on other CPUs, and in builds without the prefetches
+       first pass of a backward real transform that is not split, or of each
+       of its blocks if it is, does so from half of this size on. Without
+       effect on other CPUs, and in builds without the prefetches
        (PFFFT_DISABLE_PREFETCH, a compiler that targets AMD Zen, no SIMD). */
     size_t prefetch_min_real;
     /* the same for complex transforms */

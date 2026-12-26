@@ -60,14 +60,15 @@ They are marked. Measure those again with clang-cl before you rely on them.
 ### Splitting: `split_max_real`, `split_max_complex`
 
 A transform whose arrays are larger is split into blocks, which are transformed one after the other
-while they are in the cache ([architecture.md](architecture.md#split-transforms)). Without the
-split, an f64 complex transform of 2^20 points ran at less than half the speed that short ones have
-in the L1 cache (M2). The best size differs a lot between CPUs, and not with the cache sizes alone.
+while they are in the cache ([architecture.md](architecture.md#split-transforms)). Only a transform
+with three or more passes is split, because each block keeps at least two. Without the split, an f64
+complex transform of 2^20 points ran at less than half the speed that short ones have in the L1
+cache (M2). The best size differs a lot between CPUs, and not with the cache sizes alone.
 
 | Row | Real | Complex | Measured (against never splitting, unless noted) |
 |---|---|---|---|
 | Intel, other x86 | 1 MiB | 1 MiB | 65536 to 4194304 points: Xeon 6975P-C +31%, 8573C +20% (cl.exe), 8370C +17% (cl.exe), i7-8700B +14% |
-| Xeon 6975P-C | 1 MiB | 1 MiB − 1 | splits arrays of exactly 1 MiB too: +14% there. The 8573C lost 4.4 to 4.8% that way at f32 complex 524288 |
+| Xeon 6975P-C (models 0xad, 0xae) | 1 MiB | 1 MiB − 1 | splits arrays of exactly 1 MiB too: +14% there. The 8573C lost 4.4 to 4.8% that way at f32 complex 524288 |
 | AMD Zen, Hygon | 10 MiB | 8 MiB | 8 MiB: EPYC 7763 +7.0% (cl.exe), 9V74 +10.3%, 9V45 +7.9% |
 | Apple | 8 MiB | 8 MiB | M2: real +10.7%, complex +17.0% |
 | Arm Neoverse | never | 8 MiB | complex +1.3 to +4.3%. No size from 256 KiB to 16 MiB gained for real transforms |
@@ -95,7 +96,8 @@ What a change has to beat:
 These two count leaf blocks. With fewer blocks, one sweep moves the data through all levels of the
 split, and also does a pass of the leaf blocks (real) or the last step (complex). That saves a sweep
 over the array per level. But the sweep has a stream of memory accesses per leaf block, and some
-cores do not keep up with that many.
+cores do not keep up with that many. A real transform whose last pass has a radix other than 4 or 8
+always takes a sweep per level.
 
 - Default: never, so always one sweep. Against a sweep per level: real transforms from 1 MiB on +10
   to +18% on Intel, +3 to +10% on the M2. Complex ones +0.2 to +21% on Intel. On Zen, real f64
@@ -128,10 +130,11 @@ writing.
 - AMD Zen: never. They cost the EPYC 7763 4 to 9% from 4096 to 65536 points.
 
 The first pass of a backward real transform prefetches from half the threshold on: it writes an
-array that the transform has not touched yet, and that is often not in the L1 cache. That gained 2
-to 9% (f64 real 1920 to 2560, Xeons).
+array that the transform has not touched yet, and that is often not in the L1 cache. In a split
+transform, this is the first pass of each leaf block. That gained 2 to 9% (f64 real 1920 to 2560,
+Xeons).
 
-Some code has no prefetches at all:
+Some code does not have these prefetches (the 256-bit elements below have one of another kind):
 
 - builds whose compiler targets Zen (`-march=znver3`, or `native` on such a CPU);
 - complex radix 5: f32 lost up to 2.6% (Xeon 6975P-C), about what f64 gained;
@@ -147,7 +150,7 @@ elements per step.
 
 | Row | Real | Complex | Measured (against never) |
 |---|---|---|---|
-| Xeon, Sapphire Rapids and later | 32 KiB | never | real: 6975P-C f32 +0.5 to +6.8%, f64 +2.2 to +9.9%; 8573C f32 +1.2 to +5.2%, f64 +3.5 to +15.2%. Real at 16 KiB: −5.2% (6975P-C, f32). Complex: within 2% |
+| Xeon, Sapphire Rapids and later, without E-cores | 32 KiB | never | real: 6975P-C f32 +0.5 to +6.8%, f64 +2.2 to +9.9%; 8573C f32 +1.2 to +5.2%, f64 +3.5 to +15.2%. Real at 16 KiB: −5.2% (6975P-C, f32). Complex: within 2% |
 | Ice Lake server | 32 KiB | 32 KiB | complex f32: +4.2 to +20.6% with GCC, −0.2% at 131072 points |
 | Other Intel | never | never | i7-8700B: f32 real −4.0% on average, f64 real +1.7% |
 | AMD Zen | never | never | EPYC 7763: f32 real −4.6 to −8.2%, f32 complex −2 to −3.9%. 9V45: up to −3.5% below 1 MiB, −1.2% on average with them from 1 MiB on. 9V74: +0.3% |
@@ -170,6 +173,9 @@ them. That was not measured.
 ### Radix 6 as the last pass: `radix6_max`
 
 A real transform with a factor 3 ends with a radix-6 pass up to this size, and with radix 8 above.
+This holds if the length divided by the number of lanes has an odd number of factors 2, three or
+more, such as 384 = 4 · 96 with 96 = 2^5 · 3. The other lengths end with neither.
+
 In the cache radix 6 was faster (384 points: f32 8 to 10% on two Xeons, 1% on the M2; f64 3 to 9%),
 out of the cache slower (24576 points: 1 to 5%). The value is 32 KiB everywhere: 0, 8, 16 and 64 KiB
 were within −1.4 and +0.4% of it on six machines.

@@ -94,8 +94,8 @@ The tools pair functions by name, without scope, parameters and the suffixes of 
 
 ## Link and install checks
 
-The same workflow also checks what the libraries need when they are linked. Each check has a test
-that it must fail on (`tests/link/CMakeLists.txt`).
+The same workflow also checks what the libraries need when they are linked. Each check, except that of
+the AVX moves, has a test that it must fail on (`tests/link/CMakeLists.txt`).
 
 | Check | What it makes sure of |
 |---|---|
@@ -106,7 +106,8 @@ that it must fail on (`tests/link/CMakeLists.txt`).
 
 The `consumers` job installs the libraries (Release and Debug, static and shared, with and without
 link-time optimisation) and uses them from a C program: with `find_package`, with
-`add_subdirectory`, and with the C compiler alone. To run it yourself:
+`add_subdirectory`, and with the C compiler alone. To run it yourself (it works in a new directory in
+`WORK`):
 
 ```sh
 cmake -DSRC=. -DWORK=/tmp/consumers -P tests/consumer/check_consumers.cmake

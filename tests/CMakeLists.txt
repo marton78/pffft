@@ -156,7 +156,8 @@ endif()
 
 # pffft compiled together with callers whose buffers are members of their
 # own structs (test_struct_buffers.cpp): as a unity build (_unity), and, with
-# GCC, as sources of their own with link-time optimisation (_lto). Not with
+# GCC, as sources of their own with link-time optimisation (_lto), also with
+# callers in C (_lto_c, test_struct_buffers_c.c). Not with
 # Clang: only GCC gets these cases wrong without may_alias, and Clang's LTO
 # crashed the armhf cross linker of CI. The tests compile the library's
 # sources themselves: test_struct_buffers_* the four-lane scalar code, whatever
@@ -171,18 +172,22 @@ endif()
 # the kernels and the tests, which include them in the unity build, are
 # C++ (cmake/kernel_cxx.cmake); pffft_common.c is C
 function(pffft_struct_buffers_test name arch_flags)
-  set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
-  set(_lto_srcs ${PFFFT_SOURCE_DIR}/src/pffft.cpp ${PFFFT_SOURCE_DIR}/src/pffft_double.cpp)
-  foreach (_kind unity lto)
-    if (_kind STREQUAL "lto" AND NOT _struct_buffers_ipo)
+  set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp)
+  set(_lib_srcs ${PFFFT_SOURCE_DIR}/src/pffft.cpp ${PFFFT_SOURCE_DIR}/src/pffft_double.cpp)
+  set(_common_src ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
+  foreach (_kind unity lto lto_c)
+    if (NOT _kind STREQUAL "unity" AND NOT _struct_buffers_ipo)
       continue()
     endif()
     set(_t ${name}_${_kind})
     if (_kind STREQUAL "unity")
-      add_executable(${_t} ${_srcs})
+      add_executable(${_t} ${_srcs} ${_common_src})
       target_compile_definitions(${_t} PRIVATE TEST_STRUCT_BUFFERS_UNITY)
     else()
-      add_executable(${_t} ${_srcs} ${_lto_srcs})
+      if (_kind STREQUAL "lto_c")
+        set(_srcs test_struct_buffers_c.c)
+      endif()
+      add_executable(${_t} ${_srcs} ${_lib_srcs} ${_common_src})
       set_target_properties(${_t} PROPERTIES INTERPROCEDURAL_OPTIMIZATION TRUE)
     endif()
     pffft_kernel_cxx_flags(${_t})
@@ -288,20 +293,23 @@ endforeach()
 
 if (PFFFT_USE_TYPE_FLOAT)
   add_test(NAME test_pffft_float COMMAND test_pffft_float)
-  # self-test of the SIMD macros; passes trivially when SIMD is compiled out
+  # self-test of the SIMD macros; skipped (exit 77) in a build with one lane
   add_test(NAME test_simd_float COMMAND test_pffft_float --test-simd)
+  set_tests_properties(test_simd_float PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME test_alloc_fail COMMAND test_alloc_fail)
 endif()
 
 if (PFFFT_USE_TYPE_DOUBLE)
   add_test(NAME test_pffft_double COMMAND test_pffft_double)
   add_test(NAME test_simd_double COMMAND test_pffft_double --test-simd)
+  set_tests_properties(test_simd_double PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # The split transforms (src/fft/split.hpp) take over only for arrays of
 # megabytes by default. With --split, every setup splits arrays of more than
-# 1 KiB, so that the tests run them at every size, as deep as they go. The
-# prefetches (x86) start at tens of KiB, and on some CPUs never:
+# 1 KiB if they have three passes or more, so that the tests run them at
+# every size, as deep as they go. The prefetches (x86) start at tens of KiB,
+# and on some CPUs never:
 # --prefetch=all runs the kernels with them at every size, --prefetch=none
 # those without, and both options together the split transforms with them.
 # The whole-line stores start at hundreds of KiB, or never: --whole-lines=all
@@ -459,9 +467,10 @@ endif()
 # A build with more than one SIMD variant (one that dispatches at run time)
 # runs the tests once per variant, forced through the tuning (--variant=K):
 # those of one precision up to its count (PFFFT_SIMD_VARIANT_COUNT_F32,
-# _F64), those of both up to the larger (PFFFT_SIMD_VARIANT_COUNT), where a
-# precision without variant K runs its default. A variant that this CPU
-# cannot run is skipped (exit 77).
+# _F64), those of both up to the larger (PFFFT_SIMD_VARIANT_COUNT). There, a
+# precision without variant K, or whose variant K this CPU cannot run, runs its
+# default (test_pffft_cpp) or is left out (test_accuracy). A test is skipped
+# (exit 77) if this CPU can run variant K in none of its precisions.
 foreach (_v PFFFT_SIMD_VARIANT_COUNT PFFFT_SIMD_VARIANT_COUNT_F32 PFFFT_SIMD_VARIANT_COUNT_F64)
   if (NOT ${_v})
     set(${_v} 1)

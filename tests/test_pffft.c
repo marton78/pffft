@@ -44,6 +44,7 @@ typedef PFFFTD_Setup setup_t;
 #  define VALIDATE_SIMD_VARIANT validate_pffftd_simd_variant_ex
 #endif
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,9 +78,11 @@ static int g_expect_eight_lanes = 0;
 #ifdef PFFFT_ENABLE_FLOAT
 #define EXPECTED_DYN_RANGE  140.0
 #define EXPECTED_DYN_RANGE_NON_POW2  132.0
+#define EPSILON  FLT_EPSILON
 #else
 #define EXPECTED_DYN_RANGE  215.0
 #define EXPECTED_DYN_RANGE_NON_POW2  215.0
+#define EPSILON  DBL_EPSILON
 #endif
 
 /* maximum allowed phase error in degree */
@@ -110,7 +113,7 @@ int test(int N, int cplx, int useOrdered) {
   pffft_scalar amp = (pffft_scalar)1.0;
   double freq, dPhi, phi, phi0;
   double pwr, pwrCar, pwrOther, err, errSum, mag, expextedMag;
-  int k, j, m, iter, kmaxOther, retError = 0;
+  int k, j, m, iter, kmaxOther = -1, retError = 0;
   int step = N/16;
   const double expectedDynRange = ( N & (N-1) ) ? EXPECTED_DYN_RANGE_NON_POW2 : EXPECTED_DYN_RANGE;
 
@@ -254,7 +257,8 @@ int test(int N, int cplx, int useOrdered) {
         }
       }
 
-      if ( PWR2LOG(pwrCar) - PWR2LOG(pwrOther) < expectedDynRange ) {
+      /* !(a >= b), here and below, is also true for NaN, a < b is not */
+      if ( !(PWR2LOG(pwrCar) - PWR2LOG(pwrOther) >= expectedDynRange) ) {
         printf("%s fft %d amp %f iter %d:\n", (cplx ? "cplx":"real"), N, amp, iter);
         printf("  carrier power  at bin %d: %g == %f dB\n", k, pwrCar, PWR2LOG(pwrCar) );
         printf("  carrier mag || at bin %d: %g\n", k, sqrt(pwrCar) );
@@ -268,7 +272,7 @@ int test(int N, int cplx, int useOrdered) {
       if ( k > 0 && k != N/2 )
       {
         phi = atan2( Y[2*k+1], Y[2*k] );
-        if ( fabs( phi - phi0) > DEG_ERR_LIMIT * M_PI / 180.0 )
+        if ( !(fabs( phi - phi0) <= DEG_ERR_LIMIT * M_PI / 180.0) )
         {
         retError = 1;
         printf("%s fft %d  bin %d amp %f : phase mismatch! phase = %f deg   expected = %f deg\n",
@@ -278,7 +282,7 @@ int test(int N, int cplx, int useOrdered) {
 
       expextedMag = cplx ? amp : ( (k == 0 || k == N/2) ? amp : (amp/2) );
       mag = sqrt(pwrCar) / N;
-      if ( fabs(mag - expextedMag) > MAG_ERR_LIMIT )
+      if ( !(fabs(mag - expextedMag) <= MAG_ERR_LIMIT) )
       {
         retError = 1;
         printf("%s fft %d  bin %d amp %f : mag = %g   expected = %g\n", (cplx ? "cplx":"real"), N, k, amp, mag, expextedMag );
@@ -323,7 +327,7 @@ int test(int N, int cplx, int useOrdered) {
         errSum += err;
       }
 
-      if ( errSum > N * 1E-7 )
+      if ( !(errSum <= N * 1E-7) )
       {
         retError = 1;
         printf("%s fft %d  bin %d : inverse FFT doesn't match original signal! errSum = %g ; mean err = %g\n", (cplx ? "cplx":"real"), N, k, errSum, errSum / N);
@@ -415,7 +419,7 @@ static int test_zconvolve_unscaled(int N)
   for ( j = 0; j < N-4; ++j ) {
     pffft_scalar expected = (pffft_scalar)(X[j]);
     pffft_scalar got      = (pffft_scalar)(Y[j+4] / N);
-    if ( fabs(got - expected) > 1e-4 ) {
+    if ( !(fabs(got - expected) <= 1e-4) ) {
       printf("real fft %d: delayed convolution mismatch at j = %d : got %g, expected %g\n",
              N, j, (double)got, (double)expected);
       retError = 1;
@@ -429,17 +433,93 @@ static int test_zconvolve_unscaled(int N)
   return retError;
 }
 
-/* pffft_zconvolve_accumulate(): the destination must end up as its
-   previous content plus what pffft_zconvolve_scale() writes for the same
-   inputs, which is an independently written loop. Pre-filling the
-   destination with distinct nonzero values makes a short trip count or a
-   dropped tail fail too.
-   The accumulate fuses its multiply-add where the hardware allows, so
-   this is a 1-ULP comparison rather than a bit-exact one. */
+/* The convolutions against results that are known without the library. h is
+   an impulse at sample IMPULSE_AT: 1 in a real signal, the imaginary unit i
+   in a complex one. So the convolution of a signal with h is the signal,
+   shifted by IMPULSE_AT samples, and multiplied by i if it is complex.
+   x and c have values without a pattern, so that each coefficient of their
+   spectra counts. c is what dft_ab holds before the call. dft_ab can be the
+   array of an input: every such case is tested. */
+#define IMPULSE_AT 5
+static int test_zconvolve_impulse(int N, int cplx)
+{
+  enum { X, H, C };
+  static const char *products[] = { "zconvolve", "zconvolve_scale", "zconvolve_accumulate" };
+  /* dft_a and dft_ab; dft_b is always the spectrum of h */
+  static const int arrays[][2] = { {X, C}, {X, X}, {X, H}, {H, C}, {H, H} };
+  static const char *aliases[] = { "a, b, c", "a, b, a", "a, b, b", "a, a, c", "a, a, a" };
+  const double limit = 32 * EPSILON; /* the signals are at most 1 */
+  const pffft_scalar scaling = (pffft_scalar)0.375;
+  const int step = cplx ? 2 : 1, nf = step * N;
+  const size_t bytes = (size_t)nf * sizeof(pffft_scalar);
+  pffft_scalar *signal[3], *spectrum[3], *S[3], *y, *w;
+  unsigned seed = 1;
+  int i, j, k, product, retError = 0;
+  setup_t *s = TEST_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
+  assert(s);
+
+  y = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  w = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  for ( k = 0; k < 3; ++k ) {
+    signal[k]   = (pffft_scalar*)PF(aligned_malloc)(bytes);
+    spectrum[k] = (pffft_scalar*)PF(aligned_malloc)(bytes);
+    S[k]        = (pffft_scalar*)PF(aligned_malloc)(bytes);
+    for ( j = 0; j < nf; ++j ) {
+      seed = seed * 1103515245u + 12345u;
+      signal[k][j] = (pffft_scalar)((int)((seed >> 16) & 0x7fff) - 0x4000) / 0x4000;
+    }
+    if ( k == H ) {
+      memset(signal[H], 0, bytes);
+      signal[H][step * IMPULSE_AT + step - 1] = 1;
+    }
+    PF(transform)(s, signal[k], spectrum[k], w, PFFFT_FORWARD);
+  }
+
+  for ( product = 0; product < 3; ++product )
+  for ( i = 0; i < (int)(sizeof(arrays)/sizeof(arrays[0])); ++i ) {
+    const int a = arrays[i][0], ab = arrays[i][1];
+    const double factor = product == 0 ? 1.0 : (double)scaling;
+    for ( k = 0; k < 3; ++k )
+      memcpy(S[k], spectrum[k], bytes);
+    if ( product == 0 )      PF(zconvolve)(s, S[a], S[H], S[ab]);
+    else if ( product == 1 ) PF(zconvolve_scale)(s, S[a], S[H], S[ab], scaling);
+    else                     PF(zconvolve_accumulate)(s, S[a], S[H], S[ab], scaling);
+    PF(transform)(s, S[ab], y, w, PFFFT_BACKWARD);
+    for ( j = 0; j < nf; ++j ) {
+      const pffft_scalar *from = signal[a] + step * ((j / step - IMPULSE_AT + N) % N);
+      /* i * (re + i*im) = -im + i*re */
+      const double shifted = !cplx ? from[0] : j % 2 ? from[0] : -from[1];
+      const double want = factor * shifted + (product == 2 ? signal[ab][j] : 0.0);
+      const double got = (double)y[j] / N;
+      if ( !(fabs(got - want) <= limit) ) {
+        printf("%s(%s) %s fft %d: element %d : got %g, expected %g\n",
+               products[product], aliases[i], (cplx ? "cplx" : "real"), N, j, got, want);
+        retError = 1;
+        break;
+      }
+    }
+  }
+
+  for ( k = 0; k < 3; ++k ) {
+    PF(aligned_free)(signal[k]); PF(aligned_free)(spectrum[k]); PF(aligned_free)(S[k]);
+  }
+  PF(aligned_free)(y); PF(aligned_free)(w);
+  PF(destroy_setup)(s);
+  return retError;
+}
+
+/* pffft_zconvolve_accumulate() must add to dft_ab what
+   pffft_zconvolve_scale() writes for the same spectra, also where dft_ab is
+   one of them. The two functions share their loop, so this does not check
+   the products: test_zconvolve_impulse() does. dft_ab starts with distinct
+   values other than zero, so that an element that is left out shows. The
+   sum can be fused with the product, so the comparison allows a few
+   roundings of the largest values. */
 static int test_zconvolve_accumulate(int N, int cplx)
 {
   int j, retError = 0;
   const int nf = ( cplx ? 2 : 1 ) * N;
+  double largest = 0, limit;
   const pffft_scalar scaling = (pffft_scalar)0.375;
   setup_t *s;
   pffft_scalar *X, *H, *A, *B, *C, *C0, *D, *W;
@@ -469,9 +549,17 @@ static int test_zconvolve_accumulate(int N, int cplx)
   PF(zconvolve_scale)(s, A, B, D, scaling);
 
   for ( j = 0; j < nf; ++j ) {
+    largest = fmax(largest, fabs((double)A[j]));
+    largest = fmax(largest, fabs((double)B[j]));
+    largest = fmax(largest, fabs((double)C0[j]));
+    largest = fmax(largest, fabs((double)D[j]));
+  }
+  limit = 4 * EPSILON * largest;
+
+  for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)C0[j] + (double)D[j];
-    if ( fabs(got - want) > 1e-5 * (fabs(want) + 1.0) ) {
+    if ( !(fabs(got - want) <= limit) ) {
       printf("zconvolve_accumulate %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -486,7 +574,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)A[j] + (double)D[j];
-    if ( fabs(got - want) > 1e-5 * (fabs(want) + 1.0) ) {
+    if ( !(fabs(got - want) <= limit) ) {
       printf("in-place zconvolve_accumulate(a, b, a) %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -498,7 +586,7 @@ static int test_zconvolve_accumulate(int N, int cplx)
   for ( j = 0; j < nf; ++j ) {
     const double got  = (double)C[j];
     const double want = (double)B[j] + (double)D[j];
-    if ( fabs(got - want) > 1e-5 * (fabs(want) + 1.0) ) {
+    if ( !(fabs(got - want) <= limit) ) {
       printf("in-place zconvolve_accumulate(a, b, b) %s fft %d: element %d : got %g, expected %g\n",
              (cplx ? "cplx" : "real"), N, j, got, want);
       retError = 1;
@@ -510,6 +598,82 @@ static int test_zconvolve_accumulate(int N, int cplx)
   PF(aligned_free)(C); PF(aligned_free)(C0); PF(aligned_free)(D); PF(aligned_free)(W);
   PF(destroy_setup)(s);
   return retError;
+}
+
+/* pffft_zconvolve_no_accu(), the deprecated name of pffft_zconvolve_scale():
+   the same bits. It overwrites dft_ab, which starts with other values. */
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#  pragma warning(push)
+#  pragma warning(disable : 4996)
+#endif
+static int test_zconvolve_no_accu(int N, int cplx)
+{
+  const int nf = ( cplx ? 2 : 1 ) * N;
+  const size_t bytes = (size_t)nf * sizeof(pffft_scalar);
+  int j, retError = 0;
+  setup_t *s = TEST_NEW_SETUP(N, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
+  pffft_scalar *A  = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  pffft_scalar *B  = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  pffft_scalar *C  = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  pffft_scalar *D  = (pffft_scalar*)PF(aligned_malloc)(bytes);
+  assert(s);
+  for ( j = 0; j < nf; ++j ) {
+    A[j] = (pffft_scalar)(j + 1);
+    B[j] = (pffft_scalar)(nf - 2 * j);
+    C[j] = (pffft_scalar)1000;
+    D[j] = (pffft_scalar)-1000;
+  }
+  PF(zconvolve_no_accu)(s, A, B, C, (pffft_scalar)0.25);
+  PF(zconvolve_scale)(s, A, B, D, (pffft_scalar)0.25);
+  if ( memcmp(C, D, bytes) != 0 ) {
+    printf("%s fft %d: zconvolve_no_accu() differs from zconvolve_scale()\n", (cplx ? "cplx" : "real"), N);
+    retError = 1;
+  }
+  PF(aligned_free)(A); PF(aligned_free)(B); PF(aligned_free)(C); PF(aligned_free)(D);
+  PF(destroy_setup)(s);
+  return retError;
+}
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#  pragma warning(pop)
+#endif
+
+/* pffft_cpu_describe(): returns the length of the whole text, whatever the
+   buffer takes, terminates what it writes, and writes nothing behind the
+   buffer. Returns 1 on failure. */
+static int test_cpu_describe(void)
+{
+  char text[512], buf[512];
+  const int len = PF(cpu_describe)(text, (int)sizeof text);
+  const int sizes[] = { 0, 1, len, len + 1 }; /* len: the last character does not fit */
+  int i, ret = 0;
+  if ( len < 1 || len > (int)sizeof text - 2 || strlen(text) != (size_t)len ) {
+    printf("cpu_describe: returned %d for a text of another length\n", len);
+    return 1;
+  }
+  for ( i = 0; i < (int)(sizeof(sizes)/sizeof(sizes[0])); ++i ) {
+    const int size = sizes[i];
+    int got;
+    memset(buf, '#', sizeof buf);
+    got = PF(cpu_describe)(buf, size);
+    if ( got != len ) {
+      printf("cpu_describe: returned %d for a buffer of %d bytes, expected %d\n", got, size, len);
+      ret = 1;
+    }
+    if ( buf[size] != '#' ) {
+      printf("cpu_describe: wrote behind a buffer of %d bytes\n", size);
+      ret = 1;
+    }
+    if ( size > 0 && (memcmp(buf, text, (size_t)size - 1) != 0 || buf[size - 1] != 0) ) {
+      printf("cpu_describe: wrong text in a buffer of %d bytes\n", size);
+      ret = 1;
+    }
+  }
+  return ret;
 }
 
 /* zero-phase filtering check: a linear-phase FIR centered at t = 0
@@ -587,7 +751,7 @@ static int test_zerophase(int N)
   {
     int lin_bad = -1;
     for ( j = 0; j < N; ++j ) {
-      if ( fabs((double)(HZP[j]*2 - CRef[j])) > 1e-3 * (fabs((double)HZP[j]) + 1.0) ) {
+      if ( !(fabs((double)(HZP[j]*2 - CRef[j])) <= 1e-3 * (fabs((double)HZP[j]) + 1.0)) ) {
         lin_bad = j;
         break;
       }
@@ -632,7 +796,7 @@ static int test_zerophase(int N)
       pffft_scalar ref = 0;
       for ( k = -4; k <= 4; ++k )
         ref += (pffft_scalar)(ht[4+k] * X[(j-k+N) % N]);
-      if ( fabs((double)(Y[j]) - (double)(ref)) > 1e-4 * (fabs((double)ref) + 1.0) ) {
+      if ( !(fabs((double)(Y[j]) - (double)(ref)) <= 1e-4 * (fabs((double)ref) + 1.0)) ) {
         printf("zero-phase fft %d: sample %d : got %g expected %g\n", N, j, (double)(Y[j]), (double)ref);
         retError = 1;
         break;
@@ -655,7 +819,7 @@ static int test_zerophase(int N)
      zconvolve_scale's REAL epilogue writes the DC and Nyquist lanes with
      the same component-wise products -- so every float must match. */
   for ( j = 0; j < N; ++j ) {
-    if ( fabs((double)(C[j] - CRef[j])) > 1e-3 ) {
+    if ( !(fabs((double)(C[j] - CRef[j])) <= 1e-3) ) {
       printf("zero-phase fft %d: zp convolve differs from plain convolve at float %d\n", N, j);
       retError = 1;
       break;
@@ -673,7 +837,7 @@ static int test_zerophase(int N)
 void validate_pffft_simd();
 int  validate_pffft_simd_ex(FILE * DbgOut);
 void validate_pffftd_simd();
-int  validate_pffftd_simd_ex(FILE * DbgOut);
+int  validate_pffftd_simd_ex(FILE * DbgOut); /* the number of errors; -1 with one lane: no test */
 /* validate_*_simd_ex() of the k-th SIMD variant: -1 if the build lacks it,
    -2 if this CPU cannot run it (pffft_common.c) */
 int  validate_pffft_simd_variant_ex(int k, FILE * DbgOut);
@@ -815,7 +979,7 @@ static int test_eight_lanes(void)
           err += ((double)y8[k] - y4[k]) * ((double)y8[k] - y4[k]);
           ref += (double)y4[k] * y4[k];
         }
-        if (err > tol * tol * ref) {
+        if (!(err <= tol * tol * ref)) {
           printf("complex %d %s: eight lanes differ from four by %g (relative)\n", N, d ? "backward" : "forward", sqrt(err / ref));
           ret = 1;
         }
@@ -842,7 +1006,7 @@ static int test_eight_lanes(void)
           err += e * e;
           ref += (double)x[k] * x[k];
         }
-        if (err > tol * tol * ref) { printf("complex %d: the unordered round trip is off by %g\n", N, sqrt(err / ref)); ret = 1; }
+        if (!(err <= tol * tol * ref)) { printf("complex %d: the unordered round trip is off by %g\n", N, sqrt(err / ref)); ret = 1; }
       }
       /* the unordered output: another order with eight lanes */
       PF(transform)(s8, x, y8, w, PFFFT_FORWARD);
@@ -884,7 +1048,7 @@ static int test_eight_lanes(void)
           err += ((double)y8[k] - y4[k]) * ((double)y8[k] - y4[k]);
           ref += (double)y4[k] * y4[k];
         }
-        if (err > tol * tol * ref) {
+        if (!(err <= tol * tol * ref)) {
           printf("complex %d: convolution %d with eight lanes differs from four by %g (relative)\n", N, d, sqrt(err / ref));
           ret = 1;
         }
@@ -905,8 +1069,8 @@ static int test_eight_lanes(void)
    points with a factor 2^5 or more, transformed with them at every size and
    without them, both directions, ordered and not, also split; all with four
    lanes (eight_lanes_max_complex 0), whose loops these kernels replace.
-   Elsewhere the fields do nothing and the two agree trivially. Returns 1 on
-   failure. */
+   Elsewhere the fields do nothing and the two agree trivially. The setups run
+   the variant of --variant. Returns 1 on failure. */
 static int test_rows_bits(void)
 {
   static const char *what[] = { "the row kernels", "the [re | im] kernels" };
@@ -922,6 +1086,7 @@ static int test_rows_bits(void)
     setup_t *s_on, *s_off;
     pffft_scalar *x, *y_on, *y_off, *w;
     PF(default_tuning)(&on, sizeof on);
+    if (g_tuning) on.variant = g_tuning->variant;
     on.eight_lanes_max_complex = 0;
     if (split) on.split_max_real = on.split_max_complex = 1024;
     off = on;
@@ -936,9 +1101,12 @@ static int test_rows_bits(void)
     }
     s_on = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &on);
     s_off = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &off);
-    if (!s_on || !s_off) {
+    /* every length here is valid in every build */
+    if (!s_on || !s_off || (g_variant && strcmp(PF(variant_in_use)(s_on), g_variant) != 0)) {
+      printf("%s %d: %s\n", kind ? "complex" : "real", N, s_on && s_off ? "not the forced SIMD variant" : "no setup");
       PF(destroy_setup)(s_on);
       PF(destroy_setup)(s_off);
+      ret = 1;
       continue;
     }
     x = PF(aligned_malloc)((size_t)len * sizeof *x);
@@ -1054,7 +1222,8 @@ static int print_hashes(void)
 }
 
 /* Options:
-     --test-simd         only the tests of the SIMD macros
+     --test-simd         only the tests of the SIMD macros; exits 77 (skipped)
+                         in a build with one lane, which has no such tests
      --split             every setup splits arrays of more than 1 KiB, so that
                          the split transforms run at every size, as deep as
                          they go
@@ -1173,6 +1342,10 @@ int main(int argc, char **argv)
       printf("--variant=%d: this CPU cannot run it: skipped\n", variant);
       return 77;
     }
+    if (numErrs == -1) {
+      printf("one lane, no SIMD macros to test: skipped\n");
+      return 77;
+    }
     fprintf( ( numErrs != 0 ? stderr : stdout ), "validate_pffft_simd_ex() returned %d errors!\n", numErrs);
     return ( numErrs > 0 ? 1 : 0 );
   }
@@ -1180,7 +1353,7 @@ int main(int argc, char **argv)
   if (hash) return print_hashes();
   if (g_expect_eight_lanes) return test_eight_lanes();
 
-  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes();
+  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes() | test_cpu_describe();
 
   resNextPw2 = 0;
   resIsPw2 = 0;
@@ -1312,12 +1485,18 @@ int main(int argc, char **argv)
 
   /* N = 32 is the smallest valid size: Ncvec == 4, i.e. two iterations
      of the unrolled-by-two inner loop -- the trip-count edge case */
-  resZacc = test_zconvolve_accumulate(32, 0);
+  resZacc = test_zconvolve_impulse(32, 0);
+  resZacc |= test_zconvolve_impulse(32, 1);
+  resZacc |= test_zconvolve_impulse(256, 0);
+  resZacc |= test_zconvolve_impulse(256, 1);
+  resZacc |= test_zconvolve_accumulate(32, 0);
   resZacc |= test_zconvolve_accumulate(32, 1);
   resZacc |= test_zconvolve_accumulate(256, 0);
   resZacc |= test_zconvolve_accumulate(256, 1);
+  resZacc |= test_zconvolve_no_accu(64, 0);
+  resZacc |= test_zconvolve_no_accu(64, 1);
   if (!resZacc)
-    printf("zconvolve accumulate tests succeeded successfully.\n");
+    printf("zconvolve impulse and accumulate tests succeeded successfully.\n");
 
   resZP = test_zerophase(64);
   if (!resZP)

@@ -22,11 +22,51 @@ static int check_size(int N, int N_min, int valid, int has_setup)
   while (R >= 3*N_min && (R % 3) == 0) {  R /= 3; ++f3; }
   while (R >= 2*N_min && (R % 2) == 0) {  R /= 2; ++f2; }
   factorizable = (R == N_min);
-  if ((valid != 0) == factorizable && has_setup == factorizable)
+  if (valid == factorizable && has_setup == factorizable) /* valid must be 0 or 1 */
     return 1;
   fprintf(stderr, "N = %d is %sfactorizable into min(=%d), 2^%d, 3^%d, 5^%d (R = %d), but is_valid_size() returned %d and the fft setup was %ssuccessful\n",
       N, factorizable ? "" : "NOT ", N_min, f2, f3, f5, R, valid, has_setup ? "" : "UN");
   return 0;
+}
+
+
+/* Checks nearest(), the library's nearest_transform_size(). 7 * N_min is not
+   valid; its neighbours are 6 * N_min and 8 * N_min. Returns 1 if all results
+   are right. Otherwise prints the wrong ones and returns 0. */
+static int check_nearest(int (*nearest)(int, pffft_transform_t, int), pffft_transform_t cplx, int N_min)
+{
+  const int N_max = 1 << 26;
+  /* N, the result with higher == 0, and with higher == 1 */
+  const int cases[][3] = {
+    { 6*N_min,     6*N_min, 6*N_min },
+    { 6*N_min + 1, 6*N_min, 8*N_min },
+    { 7*N_min,     6*N_min, 8*N_min },
+    { 8*N_min - 1, 6*N_min, 8*N_min },
+    { 8*N_min,     8*N_min, 8*N_min },
+    { N_min,       N_min,   N_min },
+    { N_min - 1,   N_min,   N_min },
+    { 0,           N_min,   N_min },
+    { -1,          N_min,   N_min },
+    { N_max,       N_max,   N_max },
+  };
+  int ok = 1;
+  for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); ++i)
+    for (int higher = 0; higher <= 1; ++higher)
+    {
+      const int got = nearest(cases[i][0], cplx, higher);
+      if (got != cases[i][1 + higher])
+      {
+        fprintf(stderr, "nearest_transform_size(%d, %s, %d) returned %d, expected %d\n",
+            cases[i][0], (cplx == PFFFT_REAL) ? "REAL" : "COMPLEX", higher, got, cases[i][1 + higher]);
+        ok = 0;
+      }
+    }
+  if (nearest(N_max - 1, cplx, 1) != N_max)
+  {
+    fprintf(stderr, "nearest_transform_size(%d, .., 1) returned another length than %d\n", N_max - 1, N_max);
+    ok = 0;
+  }
+  return ok;
 }
 
 
@@ -60,6 +100,8 @@ int test_float(int TL)
         if (!check_size(N, N_min, pffft_is_valid_size(N, cplx), has_setup))
           return 1;
       }
+      if (!check_nearest(pffft_nearest_transform_size, cplx, N_min))
+        return 1;
 
     }
   }
@@ -97,6 +139,8 @@ int test_double(int TL)
         if (!check_size(N, N_min, pffftd_is_valid_size(N, cplx), has_setup))
           return 1;
       }
+      if (!check_nearest(pffftd_nearest_transform_size, cplx, N_min))
+        return 1;
 
     }
   }

@@ -163,7 +163,10 @@ if (NOT BUILD_SHARED_LIBS AND NOT _link_asan)
   # the same library for two architectures: the check must fail for each,
   # though nm reads the host's alone (not with machine options in the flags,
   # which one of the two would refuse)
-  if (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}" MATCHES "(^| )-(m|arch|-?target)")
+  _pffft_machine_options(C _link_machine_c)
+  _pffft_machine_options(CXX _link_machine_cxx)
+  if (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT _link_machine_c AND NOT _link_machine_cxx
+      AND NOT "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}" MATCHES "(^| )-(arch|-?target)")
     pffft_link_fixture(pffft_fixture_cxx_universal fixture_c_object.c fixture_cxx_runtime.cpp)
     set_target_properties(pffft_fixture_cxx_universal PROPERTIES OSX_ARCHITECTURES "arm64;x86_64")
     add_test(NAME check_runtime_refs_fixture_universal

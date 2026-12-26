@@ -10,7 +10,7 @@
 /*
   The factors of a transform and the twiddles of its passes. n is the length
   in vectors: complex ones for a complex transform, real ones for a real
-  transform. It is the length of the list of factors.
+  transform. It is the product of the factors.
 
   The complex transforms and the backward real one run the passes in the
   order of the list, the forward real transform in the reverse order.

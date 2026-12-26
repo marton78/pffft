@@ -10,9 +10,10 @@
  * --split: every setup splits arrays of more than 1 KiB into blocks
  * (pffft_new_setup_tuned()), so that the split transforms run at every
  * length, as deep as they go.
- * --variant=K: every setup runs the K-th SIMD variant built in; exits 77
- * (skipped) if this CPU cannot run it. A precision that has fewer variants
- * (on 32-bit Arm, double has one) is not tested then.
+ * --variant=K: every setup runs the K-th SIMD variant built in. A precision
+ * that has fewer variants (on 32-bit Arm, double has one), or whose variant K
+ * this CPU cannot run, is not tested then. Exits 77 (skipped) if that leaves
+ * none.
  */
 #include "bench.h"
 #ifdef BENCH_HAVE_F32
@@ -93,11 +94,11 @@ int main(int argc, char **argv) {
   }
   for (int f64 = 0; f64 < 2; f64++) {
     int r = prec[f64] ? bench_variant_check(NULL, f64, lib.tune, err, sizeof err) : 0;
-    if (r) {
-      printf("%s: %s%s\n", f64 ? "f64" : "f32", err, r == -2 ? ": skipped" : "");
-      return r == -2 ? 77 : 1;
-    }
+    if (r) printf("%s: %s%s\n", f64 ? "f64" : "f32", err, r == -2 ? ": not tested" : "");
+    if (r == -2) prec[f64] = 0;
+    else if (r) return 1;
   }
+  if (!prec[0] && !prec[1]) return 77;
   if (!nsizes)
     for (size_t i = 0; i < sizeof defaults / sizeof defaults[0]; i++) sizes[nsizes++] = defaults[i];
   bench_accuracy_columns(stdout);

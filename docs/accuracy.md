@@ -40,7 +40,7 @@ the difference is what you want to test. The report names the SIMD variant that 
 ## What the tool measures
 
 The tool builds each version twice: as configured by default, and as a "split" library. The setups
-of the split library cut every array of more than 1 KiB into blocks (the tuning `split=1k`). So the
+of the split library cut arrays of more than 1 KiB into blocks (the tuning `split=1k`). So the
 code for long transforms also runs at short lengths. Then `bench_fft --accuracy` runs all four
 libraries.
 
