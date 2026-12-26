@@ -3,8 +3,7 @@
    Contract: A block belongs to a layout with four lanes. The results are those of the inverse of
    cplx_finalize_block, times 4.
 
-   Needs: the layout (pffft_layout.hpp). split_top.hpp, finalize.hpp and finalize_reorder.hpp use
-   the block.
+   Needs: the layout (pffft_layout.hpp). split_top.hpp and steps_complex.hpp use the block.
 
    License: see pffft_priv_impl.hpp. */
 

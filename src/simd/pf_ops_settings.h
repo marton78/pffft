@@ -10,7 +10,7 @@
 #define PF_ARITHMETIC_HALVES    3
 #define PF_ARITHMETIC_OPERATORS 4
 
-/* How the kernels that also reorder (fft/finalize_reorder.hpp) access their
+/* How the kernels that also reorder (fft/reorder.hpp) access their
    streams: by whole vectors, or by pairs of scalars, each pair at its own place.
    A backend that has the functions for pairs says in its member pair_access where
    the kernels use them (pf_avx_double.h). The other backends have no such

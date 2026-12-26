@@ -14,26 +14,28 @@
 template <class L>
 void Fft<L>::cplx_finish(const Setup<L>* setup, const Vec* in, Vec* out, bool ordered)
 {
-  if (ordered) cplx_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
-  else cplx_finalize(setup->Ncvec, in, out, setup->e);
+  if (ordered)
+    CplxSteps<L>::cplx_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
+  else CplxSteps<L>::cplx_finalize(setup->Ncvec, in, out, setup->e);
 }
 template <class L>
 void Fft<L>::real_finish(const Setup<L>* setup, const Vec* in, Vec* out, bool ordered)
 {
-  if (ordered) real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
-  else real_finalize(setup->Ncvec, in, out, setup->e);
+  if (ordered)
+    RealSteps<L>::real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
+  else RealSteps<L>::real_finalize(setup->Ncvec, in, out, setup->e);
 }
 template <class L>
 void Fft<L>::cplx_prepare(const Setup<L>* setup, const Vec* in, Vec* out, bool ordered)
 {
-  if (ordered) cplx_reorder_preprocess(setup->Ncvec, in, out, setup->e);
-  else cplx_preprocess(setup->Ncvec, in, out, setup->e);
+  if (ordered) CplxSteps<L>::cplx_reorder_preprocess(setup->Ncvec, in, out, setup->e);
+  else CplxSteps<L>::cplx_preprocess(setup->Ncvec, in, out, setup->e);
 }
 template <class L>
 void Fft<L>::real_prepare(const Setup<L>* setup, const Vec* in, Vec* out, bool ordered)
 {
-  if (ordered) real_reorder_preprocess(setup->Ncvec, in, out, setup->e);
-  else real_preprocess(setup->Ncvec, in, out, setup->e);
+  if (ordered) RealSteps<L>::real_reorder_preprocess(setup->Ncvec, in, out, setup->e);
+  else RealSteps<L>::real_preprocess(setup->Ncvec, in, out, setup->e);
 }
 
 /* the interleaved input of a complex transform, for the passes; in place too */
@@ -175,8 +177,9 @@ typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup<L>* setup, const Vec* in, V
                              : Split<L>::cfft_split_blocks_ps(plan, first, a, b, isign, composed);
   Vec*       out     = blocks == a ? b : a;
   const bool reorder = forward && ordered, lines = forward && setup->whole_lines();
-  if (composed) split_cplx_last_composed(plan, blocks, out, setup->e, !forward, reorder, lines);
-  else split_cplx_last(plan, blocks, out, setup->e, !forward, reorder, lines);
+  if (composed)
+    CplxSteps<L>::split_cplx_last_composed(plan, blocks, out, setup->e, !forward, reorder, lines);
+  else CplxSteps<L>::split_cplx_last(plan, blocks, out, setup->e, !forward, reorder, lines);
   return out;
 }
 

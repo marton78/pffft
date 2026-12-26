@@ -12,7 +12,8 @@ namespace {
 
 /*
   The transforms of one layout L (pffft_layout.hpp), and the steps around the
-  passes. Each copy of the library code has one instance per layout: SimdFft and, with eight
+  passes. Each copy of the library code has one instance per layout: SimdFft
+  and, with eight
   lanes, EightFft. The functions of the API (api.hpp) call them.
 
   The files after this one define and describe the functions. The definitions
@@ -38,99 +39,6 @@ struct Fft
   using Union                = typename L::Union;
   using Scalar               = typename L::Scalar;
   static constexpr int lanes = L::lanes;
-
-  /* the step after the forward passes (finalize) and before the backward ones
-     (preprocess) */
-  static NEVER_INLINE(void)  cplx_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-  static NEVER_INLINE(void)  cplx_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-  static ALWAYS_INLINE(void) real_finalize_4x4(Reg r0, Reg i0, const Vec* rest, const Vec* e,
-                                               Vec* out);
-  static ALWAYS_INLINE(void) real_finalize_first_block(int Ncvec, const Vec* in, const Vec* e,
-                                                       Vec* out);
-  static ALWAYS_INLINE(void) real_finalize_block(size_t k, const Vec* in, const Vec* e, Vec* out);
-  static NEVER_INLINE(void)  real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-  static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool first);
-  static ALWAYS_INLINE(void) real_preprocess_lane0(const Vec* block0, Scalar* Xr, Scalar* Xi);
-  static ALWAYS_INLINE(void) real_preprocess_edges(const Scalar* Xr, const Scalar* Xi, int Ncvec,
-                                                   Vec* out);
-  static ALWAYS_INLINE(void) real_preprocess_block(size_t k, const Vec* in, const Vec* e, Vec* out);
-  static NEVER_INLINE(void)  real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e);
-
-  /* Three cursors over the elements of a complex transform, in the order of the elements. get()
-     gives the two vectors of the current element, advance() goes to the next one. */
-  /* the elements one after the other in an array */
-  struct ArrayCursor
-  {
-    const Vec* src;
-
-    ALWAYS_INLINE(const Vec*) get() const { return src; }
-    ALWAYS_INLINE(void)       advance() { src += 2; }
-  };
-  /* The elements in p blocks of M, as one level of a split transform leaves them. Element K is
-     element K / p of block K % p. src points to the current element, which is in block j. */
-  struct BlockCursor
-  {
-    const Vec* src;
-    int        p, M;
-    int        j = 0;
-
-    ALWAYS_INLINE(const Vec*) get() const { return src; }
-    ALWAYS_INLINE(void)       advance()
-    {
-      if (++j < p) src += 2 * (size_t) M;
-      else {
-        /* from the last block back to the first one, to its next element */
-        j    = 0;
-        src -= 2 * ((size_t) (p - 1) * M - 1);
-      }
-    }
-  };
-  /* the elements in the leaf blocks of a composed split transform */
-  struct LeafCursor
-  {
-    const Vec* src;
-    SplitPos&  pos;
-
-    ALWAYS_INLINE(const Vec*) get() const { return src + 2 * pos.off; }
-    ALWAYS_INLINE(void)       advance() { pos.next(); }
-  };
-
-  /* finalize and preprocess fused with the reordering */
-  static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                  bool lines);
-  static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
-                                                    const Vec* e);
-  template <class Cursor>
-  static ALWAYS_INLINE(void) cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x);
-  template <int Blocks, class Cursor>
-  static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int dk, Vec* out, const Vec* e,
-                                                bool reorder);
-  template <class Cursor>
-  static ALWAYS_INLINE(void) cplx_finalize_elements(Cursor& cursor, int dk, Vec* out, const Vec* e,
-                                                    bool reorder, bool lines);
-  static ALWAYS_INLINE(void) real_finalize_reorder_blocks(int dk, const Vec* in, Vec* out,
-                                                          const Vec* e, Vec* o);
-  static ALWAYS_INLINE(void) real_finalize_reorder_lines(int dk, const Vec* in, Vec* out,
-                                                         const Vec* e, Vec* o);
-  static NEVER_INLINE(void)  real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                   bool lines);
-
-  /* the last pass of a split complex transform, fused with the step after it */
-  template <class Cursor>
-  static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
-                                                   const Vec* e, bool backward, bool reorder,
-                                                   bool lines);
-  static NEVER_INLINE(void)  split_cplx_last(const Plan& plan, const Vec* src, Vec* out,
-                                             const Vec* e, bool backward, bool reorder, bool lines);
-  static NEVER_INLINE(void)  split_cplx_last_composed(const Plan& plan, const Vec* src, Vec* out,
-                                                      const Vec* e, bool backward, bool reorder,
-                                                      bool lines);
-
-  /* the reordering fused with the step after it, for real transforms */
-  static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const Vec* in, Vec* o0, Vec* o1);
-  static ALWAYS_INLINE(void) zreorder_backward_block(int k, int dk, const Vec* in, Vec* blk);
-  static NEVER_INLINE(void)  real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
-                                                     const Vec* e);
 
   /* the steps before and after the passes, for ordered and unordered transforms */
   static ALWAYS_INLINE(void) cplx_finish(const Setup<L>* setup, const Vec* in, Vec* out,

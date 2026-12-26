@@ -85,9 +85,9 @@
 
 /* the steps before and after the passes, and the functions of the API */
 #include "fft/reorder.hpp"
+#include "fft/steps_complex.hpp"
+#include "fft/steps_real.hpp"
 #include "fft/fft.hpp"
-#include "fft/finalize.hpp"
-#include "fft/finalize_reorder.hpp"
 #include "fft/execute.hpp"
 #include "fft/convolution.hpp"
 #include "fft/api.hpp"
