@@ -1,9 +1,6 @@
-# The pinned reference of the codegen gate (.github/workflows/codegen-gate.yml):
-# the kernels as C++17 templates behind the C interface, in the files of
-# src/fft. The differences from the earlier references (the C code, then the
-# same code compiled as C++17) were explained and accepted. The gate compares
-# every pull request's head with this commit, as well as with its merge base,
-# so that small accepted differences cannot add up.
+# The pinned reference of the codegen gate (docs/codegen-gate.md). The gate
+# compares every pull request's head with this commit, as well as with its
+# merge base, so that small accepted differences cannot add up.
 # Change this commit only to re-pin: for a new compiler on the runners, if the
 # commit itself was replaced on merging, or after a change of the code that is
 # accepted as a whole. Do that with the change that makes it necessary or in a

@@ -246,12 +246,11 @@ static void clock_ratios(slot *slots, int count, const int *who, const double *g
  * slot; -1 where they were not measured.
  *
  * Cycles do not count a clock that the competitor itself slows: on Apple
- * chips the clock drops by 10-25% while the AMX matrix unit works (vDSP uses
- * it for f32 FFTs from n=256 or 512 on an M2), much as AVX-512 slows Intel
- * cores. The competitors take turns batch by batch, so a clock that differs
- * between them is their own doing, not the system's. One that runs at a lower
- * clock than the others is charged its cycles at theirs, which makes it
- * compare by time. */
+ * chips the clock drops while the AMX matrix unit works (vDSP uses it for
+ * f32 FFTs), much as AVX-512 slows Intel cores. The competitors take turns
+ * batch by batch, so a clock that differs between them is their own doing,
+ * not the system's. One that runs at a lower clock than the others is charged
+ * its cycles at theirs, which makes it compare by time. */
 static void set_costs(result *r, const slot *s, double per) {
   r->ns_median = net(median(s->ns, s->batches), g_overhead.ns) * per;
   r->ns = net(s->ns[0], g_overhead.ns) * per;

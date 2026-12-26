@@ -324,8 +324,7 @@ static void run_trial(const options *o, const registry *reg, int prec, int cplx,
   }
 
   /* In a random order: at small n an engine can be a few percent faster just
-   * for being created after another (2.5% for f32 real n=64 on an M2, with
-   * two copies of one library), presumably through where its tables fall.
+   * for being created after another, presumably through where its tables fall.
    * A fixed order would hand that to the same engine in every trial. */
   for (int c = 0; c < reg->nsel; c++) order[c] = c;
   shuffle(order, reg->nsel);

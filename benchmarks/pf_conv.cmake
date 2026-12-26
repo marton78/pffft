@@ -11,7 +11,7 @@ set(_pf_conv_dir ${PFFFT_SOURCE_DIR}/benchmarks)
 # pf_conv_arch_<opt>, with the SIMD macros of pffft (src/simd/pf_float.h)
 # under the same definitions as PFFFT. pf_conv_arch_none is always scalar.
 # The libraries are static also with BUILD_SHARED_LIBS: they export nothing,
-# so MSVC would make no import library for them.
+# so Windows' linker would make no import library for them.
 function(pf_conv_arch_target target arch_post)
   add_library(${target} STATIC ${_pf_conv_dir}/pf_conv.cpp ${_pf_conv_dir}/pf_conv.h ${PFFFT_SOURCE_DIR}/include/pffft/pf_cplx.h ${SIMD_FLOAT_HDRS})
   target_include_directories(${target} PRIVATE ${PFFFT_SOURCE_DIR}/include ${PFFFT_SOURCE_DIR}/src)
@@ -48,10 +48,9 @@ target_link_libraries(pf_conv_dispatcher pf_conv_arch_none pf_conv_arch_dflt)
 
 if (PFFFT_TARGET_IS_X86 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
 
-  # The kernels are 4 wide (SSE) on every x86. Of the variants for core2,
-  # nehalem and sandybridge, none was faster than avx2 (haswell: FMA) on the
-  # x86 CPUs measured, and with gcc core2 and nehalem were slower than dflt,
-  # the SSE2 baseline of x86-64. So avx2 is the only one besides dflt.
+  # The kernels are 4 wide (SSE) on every x86. avx2 (haswell: FMA) is the only
+  # variant besides dflt, the SSE2 baseline of x86-64: ones for core2, nehalem
+  # and sandybridge are not faster.
   if ((CMAKE_CXX_COMPILER_ID STREQUAL "GNU") OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
       set(PF_CONV_ARCHES "avx2")
       set(PF_CONV_OPT_avx2 "haswell")  # emulate a map
