@@ -50,9 +50,8 @@ template <class L> struct Setup
   static constexpr int lanes = L::lanes;
 
   /* The smallest length N of the complex transforms of transform_top_il, whose first or last pass
-     also uninterleaves or interleaves the data. For N = 32 they were 3 to 8% slower on a Core
-     i7-8700B and a Neoverse N2, and 6% faster on a Xeon 6975P and, in f64, on Cobalt 100. For
-     N = 48 they were faster, by up to 22% (Core i7-8700B), 15% (Xeon 6975P) and 12% (EPYC 7763). */
+     also uninterleaves or interleaves the data. Shorter transforms are slower with such a pass on
+     some CPUs (docs/tuning.md). */
   static constexpr int top_il_min_length = 48;
 
   /* What differs between real and complex transforms: the size of an element, and the thresholds of
@@ -183,8 +182,7 @@ template <class L> struct Setup
   /* The plan of a transform with these factors and the twiddles wa (pass_twiddles).
 
      The drivers read all arguments of a pass from the plan. A driver that computes l1 and ido waits
-     10 to 26 cycles per pass for a division. In short transforms this is a part of the time that
-     counts.
+     for a division in each pass. This would make short transforms slower.
 
      The pass of a split level gets one block of this level at a time, so its l1 is 1. The passes of
      the leaf blocks count l1 from the start of a leaf block. The twiddles are those of the whole
