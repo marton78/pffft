@@ -84,6 +84,7 @@ jobs:
       MANY_ARGS: ${{ inputs.many_args }}
       ROUNDS: ""
       ACCURACY: ""
+      BESIDES: ""
       SWEEP_CMAKE: ""
     steps:
       - uses: actions/checkout@v7
@@ -137,6 +138,7 @@ jobs:
                   env.write(f"FFTW={'true' if e.get('fftw', e.get('sweep')) else 'false'}\n")
                   env.write("COMPARES=" + json.dumps(e.get("compares", [])) + "\n")
                   env.write("ROUNDS=" + json.dumps(e.get("rounds", [])) + "\n")
+                  env.write("BESIDES=" + " ".join(e.get("besides", [])) + "\n")
                   env.write("ACCURACY=" + json.dumps(e.get("accuracy", [])) + "\n")
                   for k in ("compare_args", "many", "many_args"): env.write(f"{k.upper()}={e.get(k, '')}\n")
           EOF
@@ -242,6 +244,15 @@ jobs:
               failed |= p.returncode != 0
           sys.exit(1 if failed else 0)
           EOF
+
+      - name: Library size, build time, compiler memory, stack
+        # "besides": ["gcc14", "clang21"] of the CPU's entry: the compilers of benchmarks/campaign/besides.py
+        if: ${{ !cancelled() && env.BESIDES != '' && steps.cpu.outputs.skip != 'true' }}
+        run: |
+          for cc in $BESIDES; do
+            $PY benchmarks/campaign/besides.py --clone . --cc "$cc" -o "out/besides"
+            $PY benchmarks/campaign/fastconv.py --clone . --cc "$cc" -o "out/besides"
+          done
 
       - name: Upload
         if: always()
