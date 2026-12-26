@@ -121,14 +121,15 @@ int Fft<L>::transform_long(const Setup* setup, const Vec* vinput, Vec* buff0, Ve
     /* Per level, the first sweep writes buff[ib], which must not be the input. Composed,
        rfftf_split_ps chooses the array itself. */
     if (!composed && vinput == buff[ib]) ib = !ib;
-    ib = rfftf_split_ps(plan, plan.first(), vinput, buff[ib], buff[!ib], composed) != buff[0];
+    ib = Split<L>::rfftf_split_ps(plan, plan.first(), vinput, buff[ib], buff[!ib], composed) !=
+         buff[0];
     real_finish(setup, buff[ib], buff[!ib], ordered);
     return !ib;
   }
   if (composed && route.bwd_flip) ib = !ib;
   if (vinput == buff[ib]) ib = !ib; /* in place */
   real_prepare(setup, vinput, buff[ib], ordered);
-  return rfftb_split_ps(plan, plan.first(), buff[ib], buff[!ib], composed) != buff[0];
+  return Split<L>::rfftb_split_ps(plan, plan.first(), buff[ib], buff[!ib], composed) != buff[0];
 }
 
 /* The split complex transforms of transform_long. a and b are the output and the work array, in the
@@ -159,19 +160,19 @@ typename Fft<L>::Vec* Fft<L>::split_cplx(const Setup* setup, const Vec* in, Vec*
     b          = other;
   }
   if (forward) {
-    if (fused) split_top_ps(*first, SPLIT_TOP_IL, in, b, 0, 0, 0);
+    if (fused) Split<L>::split_top_ps(*first, SPLIT_TOP_IL, in, b, 0, 0, 0);
     else uninterleave(setup->Ncvec, in, a);
   } else if (fused) {
     const int mode = ordered ? SPLIT_TOP_RPRE : SPLIT_TOP_PRE;
-    if (in == b) split_top_inplace_ps(*first, mode, b, a, setup->e);
-    else split_top_ps(*first, mode, in, b, setup->e, a, SplitTop<L>::chunk_bytes);
+    if (in == b) Split<L>::split_top_inplace_ps(*first, mode, b, a, setup->e);
+    else Split<L>::split_top_ps(*first, mode, in, b, setup->e, a, SplitTop<L>::chunk_bytes);
   } else {
     cplx_prepare(setup, in, a, ordered);
   }
 
   const int  isign   = forward ? -1 : +1;
-  const Vec* blocks  = fused ? cfft_split_sub_ps(plan, first, a, b, isign, composed)
-                             : cfft_split_blocks_ps(plan, first, a, b, isign, composed);
+  const Vec* blocks  = fused ? Split<L>::cfft_split_sub_ps(plan, first, a, b, isign, composed)
+                             : Split<L>::cfft_split_blocks_ps(plan, first, a, b, isign, composed);
   Vec*       out     = blocks == a ? b : a;
   const bool reorder = forward && ordered, lines = forward && setup->whole_lines();
   if (composed) split_cplx_last_composed(plan, blocks, out, setup->e, !forward, reorder, lines);

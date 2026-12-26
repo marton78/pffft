@@ -1,8 +1,7 @@
 /* The class template Fft: the setup of a transform and the declarations of all functions that
-   depend on the layout. Its instances SimdFft and EightFft. Before it, types that all layouts
-   share: the position in a split transform.
+   depend on the layout. Its instances SimdFft and EightFft.
 
-   Contract: The files from split.hpp to convolution.hpp define the functions, and api.hpp
+   Contract: The files from setup.hpp to convolution.hpp define the functions, and api.hpp
    calls them. A function that a layout does not have is declared, but not compiled.
 
    Needs: the layout (pffft_layout.hpp), PassThresholds and the flags (pass_policy.hpp),
@@ -11,79 +10,6 @@
    License: see pffft_priv_impl.hpp. */
 
 namespace {
-
-/* The position of element K in the leaf blocks of a composed split transform with L levels. The
-   index is K = j_1 + p_1*(j_2 + p_2*(... + p_L*m)): the element is in block j_l at level l, and it
-   is element m of its leaf block. The position `off` is j_1*M_1 + ... + j_L*M_L + m, where M_l is
-   the length of the blocks of level l. It counts elements: 2 vectors in a complex transform, 1 in a
-   real one. next() steps from K to K + 1. */
-struct SplitPos
-{
-  /* p and M are the radix and the ido of the pass of the level. They are copies: with a pointer to
-     the plan, Clang reloads the pointer from the stack several times per block on x86. They stand
-     next to j: with an array for each of the three, GCC vectorizes the short loop of init(). */
-  struct Level
-  {
-    int    p, j;
-    size_t M;
-  };
-  Level  level[Factors::max_count];
-  int    levels;
-  size_t off;
-
-  /* goes to element 0; passes: one per level */
-  void                init(const Pass* passes, int count);
-  ALWAYS_INLINE(void) next();
-};
-
-void SplitPos::init(const Pass* passes, int count)
-{
-  levels = count;
-  off    = 0;
-  for (int l = 0; l < levels; ++l) level[l] = {passes[l].ip, 0, (size_t) passes[l].ido};
-}
-
-void SplitPos::next()
-{
-  int l  = 0;
-  off   += level[0].M;
-  while (++level[l].j == level[l].p) {
-    level[l].j  = 0;
-    off        -= level[l].p * level[l].M;
-    if (++l == levels) {
-      off += 1;
-      return;
-    }
-    off += level[l].M;
-  }
-}
-
-/* The position of the composed real sweeps in the leaf blocks of a split transform. A sweep handles
-   eight consecutive vectors of a leaf block at a time (a row) and goes through all leaf blocks
-   before it takes the next row. The leaf blocks come in the order of their elements,
-   J = j_1 + p_1*J'. A group is the p_1 blocks with the same J'. They are M_1 vectors apart, so a
-   plain loop walks over them. `lower` gives the start of each group: it is the position in the
-   levels below the top one. With a single level there is only one group. */
-struct LeafGroups
-{
-  int      count; /* the number of groups */
-  SplitPos lower;
-
-  /* goes to the first row of the first group; passes: one per level, as for SplitPos */
-  void init(const Pass* passes, int levels)
-  {
-    lower.init(passes + 1, levels - 1);
-    count = 1;
-    for (int l = 1; l < levels; ++l) count *= passes[l].ip;
-  }
-  /* the first vector of the row in the first block of the group */
-  ALWAYS_INLINE(size_t) offset() const { return lower.off; }
-  /* only for a transform with several levels */
-  ALWAYS_INLINE(void) next_group() { lower.next(); }
-  /* To be called after the last group. With several levels, next_group() has then gone on to the
-     next vector of the first group, one of the eight. */
-  ALWAYS_INLINE(void) next_row(int levels) { lower.off += levels > 1 ? 7 : 8; }
-};
 
 /* The library's aligned memory, freed with aligned_free. A null pointer if there is none. api.hpp
    defines the two functions. */
@@ -230,40 +156,6 @@ struct Fft
   /* the plan of the passes */
   static int  pf_flags(size_t bytes, const Thresholds& t);
   static Plan pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind);
-
-  /* The split transforms: their blocks one after the other. The recursive functions are out of
-     line, because GCC would inline several levels of the recursion: that made transform_long
-     several times as long. */
-  static int split_levels(const Factors& factors, int vec_per_elem, size_t split_max);
-  template <int vec_per_elem>
-  static NEVER_INLINE(void) split_interleave(int p, int M, const Vec* src, Vec* dst);
-  static NEVER_INLINE(void) split_deinterleave(int p, int M, const Vec* src, Vec* dst);
-  static Vec*               split_array_of(const Vec* res, size_t last, Vec* x, Vec* y);
-  static NEVER_INLINE(Vec*) cfft_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
-                                          int isign, bool composed);
-  static Vec* cfft_split_sub_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b, int isign,
-                                bool composed);
-  static Vec* cfft_split_blocks_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b, int isign,
-                                   bool composed);
-  template <int r>
-  static NEVER_INLINE(void) split_real_dein_composed(const Plan& plan, const Vec* RESTRICT in,
-                                                     Vec* RESTRICT dst);
-  template <int r>
-  static NEVER_INLINE(void) split_real_inter_composed(const Plan& plan, const Vec* RESTRICT src,
-                                                      Vec* RESTRICT out);
-  static NEVER_INLINE(Vec*) rfftf_split_up_ps(const Plan& plan, const Pass* first, Vec* x, Vec* y);
-  static NEVER_INLINE(Vec*) rfftb_split_down_ps(const Plan& plan, const Pass* first, Vec* x,
-                                                Vec* y);
-  static NEVER_INLINE(Vec*) rfftf_split_ps(const Plan& plan, const Pass* first, const Vec* in,
-                                           Vec* a, Vec* b, bool composed);
-  static NEVER_INLINE(Vec*) rfftb_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
-                                           bool composed);
-
-  /* the first pass of a split complex transform, fused with the sweep before it */
-  static void split_top_ps(const Pass& pass, int mode, const Vec* in, Vec* ch, const Vec* e,
-                           Vec* tmp, size_t chunk);
-  static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, int mode, Vec* x, Vec* y,
-                                                 const Vec* e);
 
   /* between the order of the passes and the canonical one */
   static ALWAYS_INLINE(void) zreorder(const Setup* setup, const Scalar* in, Scalar* out,

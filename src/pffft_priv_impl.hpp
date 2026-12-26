@@ -79,9 +79,9 @@
 /* the setup of a transform, and the drivers, which run the passes */
 #include "fft/factors.hpp"
 #include "fft/passes.hpp"
+#include "fft/split.hpp"
 #include "pffft_setup_head.h"
 #include "fft/fft.hpp"
-#include "fft/split.hpp"
 #include "fft/setup.hpp"
 
 /* the steps before and after the passes, and the functions of the API */

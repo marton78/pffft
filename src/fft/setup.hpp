@@ -73,7 +73,7 @@ Plan Fft<L>::pass_plan(const Factors& factors, const Scalar* wa, const Kind& kin
   Plan plan;
   int  blocks = 1; /* the array that the pass gets is one of so many blocks */
   int  pf     = 0; /* the flags for an array of this size */
-  plan.levels = has_split ? split_levels(factors, kind.vec_per_elem, kind.split_max) : 0;
+  plan.levels = has_split ? Split<L>::split_levels(factors, kind.vec_per_elem, kind.split_max) : 0;
   plan.count  = 0;
   factors.for_each_pass([&](int ip, int l1, int ido) {
     if (plan.count <= plan.levels) {
@@ -101,8 +101,8 @@ typename Fft<L>::Route Fft<L>::find_route(const Plan& plan, [[maybe_unused]] con
     size_t leaves = 1;
     for (int l = 0; l < levels; ++l) leaves *= (size_t) plan.pass[l].ip;
     if (leaves < kind.level_sweeps_min)
-      route.composed =
-          kind.real ? levels >= 1 && SplitSweepRadices::has(plan.last()->ip) : levels >= 2;
+      route.composed = kind.real ? levels >= 1 && Split<L>::SplitSweepRadices::has(plan.last()->ip)
+                                 : levels >= 2;
 
     /* In place, a direction composes only if this needs no copy at the end. nf_odd says here
        whether the leaves have an odd number of passes.
@@ -114,7 +114,7 @@ typename Fft<L>::Route Fft<L>::find_route(const Plan& plan, [[maybe_unused]] con
       const bool in_place        = levels % 2 == 0 || !route.nf_odd;
       route.compose_fwd_in_place = in_place;
       route.compose_bwd_in_place = in_place;
-      route.bwd_flip             = split_real_bwd_flip(route.composed, levels);
+      route.bwd_flip             = Split<L>::split_real_bwd_flip(route.composed, levels);
     } else if (route.composed) {
       const bool flip            = levels % 2 == 0;
       const bool fused           = SplitTop<L>::fused(plan.first()->ip, plan.first()->ido);
