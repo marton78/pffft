@@ -552,18 +552,22 @@ template <class L> struct CplxPass<L, 5>
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
+  static constexpr Scalar sin1 = (Scalar) 0.95105651629515357212; /* sin(2*pi/5) */
+  static constexpr Scalar sin2 = (Scalar) 0.58778525229247312917; /* sin(4*pi/5) */
+
   /* the radix-5 butterfly of body() and SplitTop::bfly5 for one element: its inputs
      c[j*s], c[j*s + 1] (j = 0..4), its twiddles w1..w4 (re, im); output j to d[j*ds],
      d[j*ds + 1]. c and d are not RESTRICT: with it, GCC for arm64 makes the loop of
-     SplitTop::body longer in double precision. */
+     SplitTop::body longer in double precision. ti11 and ti12 are Sign * sin1 and
+     Sign * sin2. body() computes them before its loop: LD_PS1 can need them in memory,
+     and GCC for 32-bit Arm stores them for each element if they are variables of bfly. */
   template <int Sign>
   static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2,
-                                  const Scalar* w3, const Scalar* w4, Vec* d, int ds)
+                                  const Scalar* w3, const Scalar* w4, const Scalar& ti11,
+                                  const Scalar& ti12, Vec* d, int ds)
   {
-    static const Scalar tr11 = (Scalar) 0.30901699437494742410; /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-    const Scalar        ti11 = (Scalar) 0.95105651629515357212 * Sign; /* sin(2*pi/5) */
+    static const Scalar tr11 = (Scalar) 0.30901699437494742410;  /* cos(2*pi/5) = (sqrt(5)-1)/4 */
     static const Scalar tr12 = (Scalar) -0.80901699437494742410; /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
-    const Scalar        ti12 = (Scalar) 0.58778525229247312917 * Sign; /* sin(4*pi/5) */
     const Reg           ti4  = VSUB(c[s + 1], c[4 * s + 1]);
     const Reg           ti1  = VADD(c[s + 1], c[4 * s + 1]);
     const Reg           ti3  = VSUB(c[2 * s + 1], c[3 * s + 1]);
@@ -613,11 +617,12 @@ template <class L> struct CplxPass<L, 5>
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   const Scalar* wa4)
   {
-    const int l1ido = l1 * ido;
+    const Scalar ti11 = sin1 * Sign, ti12 = sin2 * Sign;
+    const int    l1ido = l1 * ido;
     assert(ido >= 2);
     for (int k = 0; k < l1ido; k += ido, cc += 5 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
-        bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ch + i, l1ido);
+        bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ti11, ti12, ch + i, l1ido);
       }
     }
   }

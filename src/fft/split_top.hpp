@@ -129,7 +129,9 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) bfly5(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const Scalar* wa3, const Scalar* wa4)
   {
-    CplxPass<L, 5>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ch + i, ido);
+    using Pass = CplxPass<L, 5>;
+    Pass::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, Pass::sin1 * Sign,
+                              Pass::sin2 * Sign, ch + i, ido);
   }
 
   /* the butterfly of radix p for the element at i, or for two elements (bfly4) */

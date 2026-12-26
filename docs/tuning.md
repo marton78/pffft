@@ -267,6 +267,7 @@ simpler, but slower:
 | The loops of the complex passes also do the step before the first pass, instead of loops of their own (`split_top.hpp`) | up to 3.4% at f64 in the cache (M2) |
 | `pffft_zreorder` stores the two results of a complex element without variables between (`reorder.hpp`) | 17 to 22% for f64 backward up to 1024 points (M2, Clang) |
 | `pffft_zreorder` unrolls its loop over the lanes also where a vector is two registers (`reorder.hpp`) | 7 to 11% for f64 backward from 12288 points, about 40% at 6144 (M2) |
+| The sines of the complex radix-5 pass as static constants (`radix_complex_2_to_5.hpp`) | 4 to 8% backward at 400 to 12800 points (Cortex-A78, 32 bits, GCC 14) |
 | `cos_sin_2pi_ps` returns a struct instead of storing its two results (`factors.hpp`) | 11 to 18% of the time of a setup (M2, Clang) |
 
 ## How to measure and choose
