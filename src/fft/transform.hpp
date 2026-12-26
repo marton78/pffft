@@ -69,13 +69,20 @@ template <class L> struct Transform
     }
   }
 
-  /* copies 2 * Ncvec vectors */
+  /* Copies 2 * Ncvec vectors. For vectors of 16 bytes it reads two before it writes, so that Clang
+     can copy both with one AVX register. Longer vectors get no variables: if a vector has two
+     registers (double on Arm), the compilers also write such variables to the stack. */
   static ALWAYS_INLINE(void) copy_vectors(int Ncvec, const Vec* in, Vec* out)
   {
     for (int k = 0; k < Ncvec; ++k) {
-      Reg a = in[2 * k], b = in[2 * k + 1];
-      out[2 * k]     = a;
-      out[2 * k + 1] = b;
+      if constexpr (sizeof(Vec) == 16) {
+        const Reg a = in[2 * k], b = in[2 * k + 1];
+        out[2 * k]     = a;
+        out[2 * k + 1] = b;
+      } else {
+        out[2 * k]     = in[2 * k];
+        out[2 * k + 1] = in[2 * k + 1];
+      }
     }
   }
 

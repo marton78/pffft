@@ -269,6 +269,7 @@ simpler, but slower:
 | `pffft_zreorder` unrolls its loop over the lanes also where a vector is two registers (`reorder.hpp`) | 7 to 11% for f64 backward from 12288 points, about 40% at 6144 (M2) |
 | The sines of the complex radix-5 pass as static constants (`radix_complex_2_to_5.hpp`) | 4 to 8% backward at 400 to 12800 points (Cortex-A78, 32 bits, GCC 14) |
 | `interleave2` and `uninterleave2` write their first output first (`pf_neon_float.h`) | about 1% for f32 complex forward up to 2048 points (M2) |
+| `copy_vectors` as one loop over single vectors (`transform.hpp`) | up to 4% (Cortex-A78), 5% (Neoverse N2) and 6% (EPYC 7763) for f32 in place, Clang. `memcpy` lost 9% at f32 real 32768 (M2) |
 | `cos_sin_2pi_ps` returns a struct instead of storing its two results (`factors.hpp`) | 11 to 18% of the time of a setup (M2, Clang) |
 
 ## How to measure and choose
