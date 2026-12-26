@@ -248,13 +248,13 @@ extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut)
       if (numAligned >= 1 && numUnaligned >= 4) break;
     }
     if (numAligned < 1) {
-      fprintf(stderr, "VALIGNED() should have found at least 1 occurence!");
+      fprintf(stderr, "VALIGNED() should have found at least 1 occurrence!");
       ++numErrs;
     }
     /* backends without alignment requirements (NEON/WASM float) may accept
        every float address -- then there is no unaligned path to exercise */
     if (numUnaligned < 4 && !(VALIGNED(&a[1]) && VALIGNED(&a[2]) && VALIGNED(&a[3]))) {
-      fprintf(stderr, "!VALIGNED() should have found at least 4 occurences!");
+      fprintf(stderr, "!VALIGNED() should have found at least 4 occurrences!");
       ++numErrs;
     }
   }
