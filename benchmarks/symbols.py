@@ -51,7 +51,7 @@ _renames = None
 # ---- four and eight lanes ----
 #
 # The lanes of a function are those of the layout around it
-# (Cplx8<Layout<SimdBackend, 8>>::passf8<0>). Revisions without that layout,
+# (CplxPass<Layout<SimdBackend, 8>, 6>::passf6<0>). Revisions without that layout,
 # and those of C, tell them only by the file. They had one more file for
 # eight lanes next to each: pffft_eight.cpp next to pffft.cpp,
 # x86_64_v3_f32_eight.cpp next to x86_64_v3_f32.cpp. All functions of such an
@@ -139,7 +139,7 @@ def demangle(names):
                 # of the function itself, the first component
                 # ("?k@?A0x31E910BA@@YAMM@Z" -> "k"), which pairs with the C
                 # function k; a function template with integer arguments
-                # ("??$passf4@$07@?$Cplx4@..." -> "passf4<8>") as
+                # ("??$passf4@$07@?$CplxPass@..." -> "passf4<8>") as
                 # llvm-undname names it; other special names ("??0", "??_G")
                 # stay mangled
                 m = re.match(r"\?([A-Za-z_][A-Za-z_0-9]*)@", n)

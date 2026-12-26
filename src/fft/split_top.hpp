@@ -5,7 +5,7 @@
    other.
 
    Needs: the layout (pffft_layout.hpp), the flags and the prefetches (pass_policy.hpp), the
-   butterflies of Cplx3, Cplx4 and Cplx5 (radix_complex_2_to_5.hpp), PreprocessBlock
+   butterflies of the complex radices 3, 4 and 5 (radix_complex_2_to_5.hpp), PreprocessBlock
    (preprocess_block.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -16,7 +16,7 @@
   (SPLIT_TOP_IL), or the cplx_preprocess (SPLIT_TOP_PRE) or
   cplx_reorder_preprocess (SPLIT_TOP_RPRE) of the backward one. That saves
   a sweep over the array, which out of cache made 4 to 7% of a transform.
-  The butterflies are those of Cplx3, Cplx4 and Cplx5 with l1 == 1, for
+  The butterflies are those of the passes CplxPass<L, P> with l1 == 1, for
   the same results bit for bit (their functions bfly), in a loop of their
   own rather than a load option of those loops: that cost double-precision
   complex transforms in cache up to 3.4% on an M2.
@@ -31,7 +31,7 @@
   on an M2, and chunks of 2 KiB were still slower. Chunks of 64 to 512 KiB
   were about equally fast on the M2, of 16 to 256 KiB on a MediaTek MT6878.
 
-  A template of the layout L, as Cplx3. body is the loop. It takes the radix
+  A template of the layout L, as the passes. body is the loop. It takes the radix
   p, the mode and the flags pf as arguments, and split_top passes constants
   for them. With template parameters instead, GCC makes the whole-line loop
   of split_top<4, SPLIT_TOP_IL> for SSE2 with five more stack accesses.
@@ -88,19 +88,19 @@ template <class L> struct SplitTop
     block.store(x);
   }
 
-  /* the butterflies of Cplx3::body, Cplx4::body and Cplx5::body for
-     element i/2: input j is x[2j], x[2j+1], output j goes to ch[i + j*ido] */
+  /* the butterflies of the passes of radix 3, 4 and 5 for element i/2: input j is x[2j],
+     x[2j+1], output j goes to ch[i + j*ido] */
   template <int Sign>
   static ALWAYS_INLINE(void) bfly3(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const int pf)
   {
     if (pf & PF_ALL) prefetch_rows<L, 3>(ch + i, ido);
-    Cplx3<L>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
+    CplxPass<L, 3>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
   }
 
-  /* the radix-4 butterfly for the element at i (Cplx4::bfly). With PF_LINES also the one for the
-     next element, whose inputs are x[8] to x[15]: each output stream then gets the two elements, a
-     whole 64-byte line, at a time. */
+  /* the radix-4 butterfly for the element at i. With PF_LINES also the one for the next element,
+     whose inputs are x[8] to x[15]: each output stream then gets the two elements, a whole 64-byte
+     line, at a time. */
   template <int Sign>
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
                                    const int pf)
@@ -108,13 +108,13 @@ template <class L> struct SplitTop
     Vec* y = ch + i;
     if (pf & PF_ALL) prefetch_rows<L, 4>(y, ido);
     if (!(pf & PF_LINES)) {
-      Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
+      CplxPass<L, 4>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
       return;
     }
     Reg o[8], q[8];
-    Cplx4<L>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, o, 2);
-    Cplx4<L>::template bfly<Sign>(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2 * ido + i + 2, q,
-                                  2);
+    CplxPass<L, 4>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, o, 2);
+    CplxPass<L, 4>::template bfly<Sign>(x + 8, 2, wa + i + 2, wa + ido + i + 2,
+                                        wa + 2 * ido + i + 2, q, 2);
     for (int j = 0; j < 4; ++j) {
       y[j * ido]     = o[2 * j];
       y[j * ido + 1] = o[2 * j + 1];
@@ -127,7 +127,7 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) bfly5(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const Scalar* wa3, const Scalar* wa4)
   {
-    Cplx5<L>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ch + i, ido);
+    CplxPass<L, 5>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ch + i, ido);
   }
 
   /* the butterfly of radix p for the element at i, or for two elements (bfly4) */
@@ -142,7 +142,7 @@ template <class L> struct SplitTop
 
   /* the radix-p pass with l1 == 1 over the p blocks of M elements of what the
      sweep of mode would write from in, into ch; wa as for the kernels
-     of Cplx3, Cplx4 and Cplx5 */
+     of the passes CplxPass<L, P> */
   template <int Sign>
   static ALWAYS_INLINE(void) body(const int p, const int mode, int M, const Vec* in, Vec* ch,
                                   const Scalar* wa, [[maybe_unused]] const Vec* e,
@@ -150,8 +150,8 @@ template <class L> struct SplitTop
                                   const int pf)
   {
     const int ido = 2 * M;
-    /* elements per step: 2 with PF_LINES (only in radix 4, Cplx4::lines), so that each output
-       stream gets a whole 64-byte line at a time (ido = 2M, a multiple of 8: split_top_fused) */
+    /* elements per step: 2 with PF_LINES (only in radix 4), so that each output stream gets a whole
+       64-byte line at a time (ido = 2M, a multiple of 8: split_top_fused) */
     const int ne = pf & PF_LINES ? 2 : 1;
     Reg       x[2 * max_radix * 2];
     if (mode == SPLIT_TOP_IL) {
@@ -200,7 +200,7 @@ template <class L> struct SplitTop
     static_assert(has_radix(P) && (Mode == SPLIT_TOP_IL || backward), "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
     constexpr int Sign  = Mode == SPLIT_TOP_IL ? -1 : +1;
-    constexpr int lines = P == 4 ? Cplx4<L>::lines : 0;
+    constexpr int lines = P == 4 ? CplxPass<L, 4>::lines : 0;
     with_flags<L, 0, lines | PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, flags);
     });

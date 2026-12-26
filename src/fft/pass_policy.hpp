@@ -29,9 +29,10 @@
     prefetches cost 0.5-5%. All passes of a transform write the same
     number of vectors, so the transform picks the kernels once, with the
     prefetches or without, both from one loop: f<PF_ALL> or
-    f<0> (call(), callf() or callb() of the pass's template).
+    f<0> (call(), forward() or backward() of the pass's template).
     Deciding in each kernel instead cost up to 4% at small n.
-  - Not in Cplx5, where they cost more than they gave (see there).
+  - Not in the complex passes of radix 5, where they cost more than they gave
+    (see CplxPass<L, 5>).
   - AMD Zen cores did not gain (up to 6% slower with gcc and 14% with MSVC
     at single lengths), so their prefetch thresholds are "never"
     (pffft_tuning.h). A build whose compiler targets Zen

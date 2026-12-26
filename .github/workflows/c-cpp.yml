@@ -741,7 +741,7 @@ jobs:
         # kernels and without them (PFFFT_DISABLE_WIDE): the same operations
         # per element, so the same hashes of the outputs (test_pffft --hash);
         # the first library must hold the row kernels and the second not:
-        # the complex one, Cplx4<...>::passf4<PF_ROWS> (PF_ROWS = 8), by its
+        # the complex one, CplxPass<...>::passf4<PF_ROWS> (PF_ROWS = 8), by its
         # mangled name (Itanium: ...6passf4ILi8E...; Microsoft: ...passf4@$07@...)
         for w in OFF ON; do
           # NO_BENCH_FFTS is split into words on purpose

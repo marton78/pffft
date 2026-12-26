@@ -1,21 +1,21 @@
-/* The real passes of radix 5, 8 and 6: Real5, Real8 and Real6.
+/* The real passes of radix 5, 8 and 6: RealPass<L, 5>, RealPass<L, 8> and RealPass<L, 6>.
 
-   Contract: As for Real2 (radix_real_2_3.hpp). The passes of radix 8 and 6 have no twiddles:
-   they run only where ido is 1.
+   Contract: As for RealPass<L, 2> (radix_real_2_3.hpp). The passes of radix 8 and 6 have no
+   twiddles: they run only where ido is 1.
 
-   Needs: the layout (pffft_layout.hpp), PF_ALL and the prefetches (pass_policy.hpp), M_SQRT2 and
-   M_SQRT1_2 (sizes.hpp).
+   Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
+   (pass_policy.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 namespace {
 /*
   The real radix-5 passes, forward and backward, a template of the layout
-  L, as Real3: bodyf and bodyb with their i-loops rowsf and rowsb, the
-  kernels radf5<F> and radb5<F> that a pass calls, and callf() and callb(),
+  L, as RealPass<L, 3>: bodyf and bodyb with their i-loops rowsf and rowsb, the
+  kernels radf5<F> and radb5<F> that a pass calls, and forward() and backward(),
   which pick them.
 */
-template <class L> struct Real5
+template <class L> struct RealPass<L, 5>
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
@@ -101,7 +101,7 @@ template <class L> struct Real5
         y3[1]         = VSUB(ti3, ti2);
       }
       if constexpr (Even) {
-        /* the Nyquist terms x_j (see Real3): with
+        /* the Nyquist terms x_j (see RealPass<L, 3>): with
            W = exp(-i*pi/5), X0 = sum_j x_j W^j and X1 = sum_j x_j W^(3j) are
              Re X0 = x0 - cos(pi/5) (x4 - x1) + cos(2*pi/5) (x2 - x3),
              Im X0 = -sin(pi/5) (x1 + x4) - sin(2*pi/5) (x2 + x3),
@@ -226,7 +226,7 @@ template <class L> struct Real5
         y4[1] = di4;
       }
       if constexpr (Even) {
-        /* the Nyquist terms, from X0, X1 and X2 (see Real3):
+        /* the Nyquist terms, from X0, X1 and X2 (see RealPass<L, 3>):
              x0 = 2 Re X0 + 2 Re X1 + X2,
              x1, x4 = -+(X2 - 2 cos(pi/5) Re X0 + 2 cos(2*pi/5) Re X1)
                       - 2 sin(pi/5) Im X0 - 2 sin(2*pi/5) Im X1,
@@ -298,15 +298,15 @@ template <class L> struct Real5
   }
 
   /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) callf(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa)
+  static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                     Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       radf5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
-  static ALWAYS_INLINE(void) callb(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                   Vec* RESTRICT ch, const Scalar* wa)
+  static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+                                      Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       radb5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
@@ -326,15 +326,14 @@ template <class L> struct Real5
   X0, Re X1, Im X1, Re X2, Im X2, Re X3, Im X3, X4 at 8*k (forward
   output, backward input), as radf4 lays out X0, Re X1, Im X1, X2.
 
-  A template of the layout L, as Real2. The backward pass writes 8 output
+  A template of the layout L, as RealPass<L, 2>. The backward pass writes 8 output
   streams (6 with radix 6), l1 vectors apart, which it prefetches on x86 as
   passf8 does (pass_policy.hpp): bodyb is its loop, radb8<F> the kernels
-  with the flags F, and callb() picks one. The forward pass writes a single
+  with the flags F, and backward() picks one. The forward pass writes a single
   stream, 8 (6) vectors per k, and reads the 8 (6), which the hardware
-  prefetchers follow, so radf8 is its only kernel, without flags, and a
-  pass calls it directly.
+  prefetchers follow, so radf8 is its only kernel, without flags.
 */
-template <class L> struct Real8
+template <class L> struct RealPass<L, 8>
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
@@ -408,9 +407,20 @@ template <class L> struct Real8
     bodyb<F>(l1, cc, ch);
   }
 
-  /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) callb(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  /* the kernel for the pass */
+  static ALWAYS_INLINE(void) forward(int /* pf */, [[maybe_unused]] int ido, int l1,
+                                     const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                     const Scalar* /* wa */)
   {
+    assert(ido == 1);
+    radf8(l1, cc, ch);
+  }
+  /* the kernel for the flags pf of the pass */
+  static ALWAYS_INLINE(void) backward(int pf, [[maybe_unused]] int ido, int l1,
+                                      const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                      const Scalar* /* wa */)
+  {
+    assert(ido == 1);
     with_flags<L, 0, PF_ALL>(pf,
                              [&](auto flags) ALWAYS_INLINE_LAMBDA { radb8<flags>(l1, cc, ch); });
   }
@@ -433,9 +443,9 @@ template <class L> struct Real8
   direct real 6-point DFT with the symmetric sums x_j +- x_{6-j} costs the
   same; the Cooley-Tukey 2x3 split would add twiddles by W6^j.
 
-  A template of the layout L, as Real8.
+  A template of the layout L, as RealPass<L, 8>.
 */
-template <class L> struct Real6
+template <class L> struct RealPass<L, 6>
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
@@ -499,9 +509,20 @@ template <class L> struct Real6
     bodyb<F>(l1, cc, ch);
   }
 
-  /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) callb(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  /* the kernel for the pass */
+  static ALWAYS_INLINE(void) forward(int /* pf */, [[maybe_unused]] int ido, int l1,
+                                     const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                     const Scalar* /* wa */)
   {
+    assert(ido == 1);
+    radf6(l1, cc, ch);
+  }
+  /* the kernel for the flags pf of the pass */
+  static ALWAYS_INLINE(void) backward(int pf, [[maybe_unused]] int ido, int l1,
+                                      const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                      const Scalar* /* wa */)
+  {
+    assert(ido == 1);
     with_flags<L, 0, PF_ALL>(pf,
                              [&](auto flags) ALWAYS_INLINE_LAMBDA { radb6<flags>(l1, cc, ch); });
   }
