@@ -34,6 +34,14 @@ int min_fft_size(pffft_transform_t transform)
   return 1;
 }
 
+/* Divides n by p as often as this leaves no remainder. Returns how often. */
+int divide_out(int& n, int p)
+{
+  int count = 0;
+  for (; n % p == 0; n /= p) ++count;
+  return count;
+}
+
 /* Whether a transform can have the length N: the smallest length times a product of 2, 3 and 5. A
    setup has an upper limit too (Fft::max_length). */
 bool is_valid_size(int N, pffft_transform_t transform)
@@ -41,9 +49,9 @@ bool is_valid_size(int N, pffft_transform_t transform)
   const int N_min = min_fft_size(transform);
   if (N <= 0 || N % N_min != 0) return false;
   int rest = N / N_min;
-  while (rest % 5 == 0) rest /= 5;
-  while (rest % 3 == 0) rest /= 3;
-  while (rest % 2 == 0) rest /= 2;
+  divide_out(rest, 5);
+  divide_out(rest, 3);
+  divide_out(rest, 2);
   return rest == 1;
 }
 

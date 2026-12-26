@@ -5,10 +5,9 @@ new_setup
 variant_new_setup_tuned
 Setup
 find_route
-decompose
 factorize_*
 cos_sin_2pi_ps
-pass_twiddles_*
+pass_twiddles
 lane_twiddles
 kind_of
 split_levels

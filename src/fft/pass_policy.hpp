@@ -118,15 +118,13 @@ ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int dist
 } /* namespace */
 
 /* The flags of the passes. Fft::pf_flags() computes them for a whole transform, from the size of
-   its arrays in bytes and from the thresholds of the setup (PassThresholds). All passes of a
-   transform get the same flags: those that the layout has kernels for (Fft::pass_flags).
-
-   The first pass of a backward real transform is the exception. It prefetches if the flags have
-   PF_FIRST, and it keeps PF_LINES. The comment in rfftb1_ps says why. */
+   its arrays in bytes and from the thresholds of the setup (PassThresholds). It sets only flags for
+   which the layout has kernels. All passes of a transform get the same flags, except the first pass
+   of a backward real transform (first_pass_flags()). */
 namespace {
 /* The pass prefetches its output. For arrays of at least pf_min bytes. */
 constexpr int PF_ALL = 1;
-/* The first pass of a backward real transform gets PF_ALL. For arrays of pf_min/2 bytes or more. */
+/* Only for first_pass_flags(): no pass reads this flag. For arrays of at least pf_min/2 bytes. */
 constexpr int PF_FIRST = 2;
 /* A pass that can store whole 64-byte lines does so. For arrays of at least ln_min bytes. */
 constexpr int PF_LINES = 4;
@@ -139,6 +137,13 @@ constexpr int PF_ROWS = 8;
 constexpr int PF_RI4 = 16;
 constexpr int PF_RI6 = 32;
 constexpr int PF_RI8 = 64;
+
+/* The flags of the first pass of a backward real transform, whose passes have the flags pf. This
+   pass writes to an array that the transform has not touched before, and that is often not in the
+   L1 cache. Without prefetches its stores stall already from half of the threshold on (f64 real
+   1920 to 2560 on Xeons: 2 to 9%). PF_ROWS has no effect where l1 is 1. It is left out, because
+   Clang makes a longer driver with it. */
+constexpr int first_pass_flags(int pf) { return (pf & PF_FIRST ? PF_ALL : 0) | (pf & PF_LINES); }
 
 /* The flags of a kernel are a template argument, F. So the compiler makes a function of its own for
    each set of flags, without tests of flags in its loops. The flags pf of a pass are known only at
