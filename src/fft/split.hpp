@@ -8,8 +8,8 @@
    split_top_inplace_ps has it on the stack.
 
    Needs: the layout (pffft_layout.hpp), Plan and Passes (passes.hpp), Factors (factors.hpp),
-   SplitTop, RealPass<L, 4> (radix_real_4.hpp), RadixList (radix.hpp), M_SQRT2 and M_SQRT1_2
-   (sizes.hpp).
+   SplitTop, the butterflies of the real radices 4 and 8 (radix_real_4.hpp, radix_real_5_8_6.hpp),
+   RadixList (radix.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -264,8 +264,7 @@ template <class L> struct Split
   static NEVER_INLINE(void) split_real_dein_composed(const Plan& plan, const Vec* RESTRICT in,
                                                      Vec* RESTRICT dst)
   {
-    [[maybe_unused]] static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2;
-    LeafGroups                           groups;
+    LeafGroups groups;
     groups.init(plan.first(), plan.levels);
     const int    p1 = plan.first()->ip;
     const size_t M1 = (size_t) plan.first()->ido; /* the distance of the leaf blocks of a group */
@@ -282,21 +281,7 @@ template <class L> struct Split
         for (int j = 0; j < p1; ++j, ++cc, at += M1) {
           Vec* ch = dst + at;
           if constexpr (r == 8) {
-            Reg x0 = cc[0], x1 = cc[1 * ls], x2 = cc[2 * ls], x3 = cc[3 * ls];
-            Reg x4 = cc[4 * ls], x5 = cc[5 * ls], x6 = cc[6 * ls], x7 = cc[7 * ls];
-            Reg a0 = VADD(x0, x4), a1 = VADD(x1, x5), a2 = VADD(x2, x6), a3 = VADD(x3, x7);
-            Reg b0 = VSUB(x0, x4), b1 = VSUB(x1, x5), b2 = VSUB(x2, x6), b3 = VSUB(x3, x7);
-            Reg s02 = VADD(a0, a2), s13 = VADD(a1, a3);
-            Reg t1 = SVMUL(minus_hsqt2, VSUB(b3, b1));
-            Reg t2 = SVMUL(minus_hsqt2, VADD(b1, b3));
-            ch[0]  = VADD(s02, s13);
-            ch[1]  = VADD(b0, t1);
-            ch[2]  = VSUB(t2, b2);
-            ch[3]  = VSUB(a0, a2);
-            ch[4]  = VSUB(a3, a1);
-            ch[5]  = VSUB(b0, t1);
-            ch[6]  = VADD(b2, t2);
-            ch[7]  = VSUB(s02, s13);
+            RealPass<L, 8>::firstf(cc, ls, ch);
           } else {
             RealPass<L, 4>::firstf(cc, ls, ch, 1);
             RealPass<L, 4>::firstf(cc + P, ls, ch + 4, 1);
@@ -314,9 +299,7 @@ template <class L> struct Split
   static NEVER_INLINE(void) split_real_inter_composed(const Plan& plan, const Vec* RESTRICT src,
                                                       Vec* RESTRICT out)
   {
-    static const Scalar                  two   = 2.f;
-    [[maybe_unused]] static const Scalar sqrt2 = (Scalar) M_SQRT2;
-    LeafGroups                           groups;
+    LeafGroups groups;
     groups.init(plan.first(), plan.levels);
     const int    p1 = plan.first()->ip;
     const size_t M1 = (size_t) plan.first()->ido; /* the distance of the leaf blocks of a group */
@@ -332,25 +315,7 @@ template <class L> struct Split
         for (int j = 0; j < p1; ++j, ++ch, at += M1) {
           const Vec* cc = src + at;
           if constexpr (r == 8) {
-            Reg x0 = cc[0], r1 = cc[1], i1 = cc[2], r2 = cc[3];
-            Reg i2 = cc[4], r3 = cc[5], i3 = cc[6], x4 = cc[7];
-            Reg s = VADD(x0, x4), d = VSUB(x0, x4);
-            Reg r2x2 = SVMUL(two, r2), i2x2 = SVMUL(two, i2);
-            Reg e0 = VADD(s, r2x2), e2 = VSUB(s, r2x2);
-            Reg e1 = VSUB(d, i2x2), e3 = VADD(d, i2x2);
-            Reg pp = VSUB(r1, r3), qq = VADD(i1, i3);
-            Reg o0     = SVMUL(two, VADD(r1, r3));
-            Reg o2     = SVMUL(two, VSUB(i3, i1));
-            Reg o1     = SVMUL(sqrt2, VSUB(pp, qq));
-            Reg o3     = SVMUL(sqrt2, VADD(pp, qq));
-            ch[0 * ls] = VADD(e0, o0);
-            ch[4 * ls] = VSUB(e0, o0);
-            ch[1 * ls] = VADD(e1, o1);
-            ch[5 * ls] = VSUB(e1, o1);
-            ch[2 * ls] = VADD(e2, o2);
-            ch[6 * ls] = VSUB(e2, o2);
-            ch[3 * ls] = VSUB(e3, o3);
-            ch[7 * ls] = VADD(e3, o3);
+            RealPass<L, 8>::firstb(cc, ch, ls);
           } else {
             RealPass<L, 4>::firstb(cc, 1, ch, ls);
             RealPass<L, 4>::firstb(cc + 4, 1, ch + P, ls);
