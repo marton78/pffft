@@ -189,12 +189,12 @@ template <class L> struct Setup
      transform. */
   static Plan pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind)
   {
-    Plan plan;
+    /* All zero: the function returns the plan, and a copy reads the unused passes too. */
+    Plan plan{};
     int  blocks = 1; /* the array that the pass gets is one of so many blocks */
     int  pf     = 0; /* the flags for an array of this size */
     plan.levels =
         L::has_split ? Split<L>::split_levels(factors, kind.vec_per_elem, kind.split_max) : 0;
-    plan.count = 0;
     factors.for_each_pass([&](int ip, int l1, int ido) {
       if (plan.count <= plan.levels) {
         blocks = l1;
