@@ -399,18 +399,17 @@ struct Fft
 
   /* the passes of a setup that is not split, by its plan */
   static Plan                pass_plan(const Factors& factors, const Scalar* wa, int vec_per_elem);
-  static ALWAYS_INLINE(void) cfft_plan_passes(int first, int last, const Pass* pass,
-                                              PassArrays& arrays, int isign, int pf);
-  static NEVER_INLINE(Vec*)  cfftf1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
-                                            Vec* work2, int isign, int pf);
-  static NEVER_INLINE(Vec*)  cfftf_il_ps(int nf, const Pass* pass, const Vec* in, Vec* x, Vec* y,
-                                         int pf);
-  static NEVER_INLINE(Vec*)  cfftb_il_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
-                                         Vec* work2, int pf);
-  static NEVER_INLINE(Vec*)  rfftf1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
-                                            Vec* work2, int pf);
-  static NEVER_INLINE(Vec*)  rfftb1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
-                                            Vec* work2, int pf);
+  static ALWAYS_INLINE(void) cfft_plan_passes(const Setup* setup, int first, int last,
+                                              PassArrays& arrays, int isign);
+  static NEVER_INLINE(Vec*)  cfftf1_plan_ps(const Setup* setup, const Vec* input, Vec* work1,
+                                            Vec* work2, int isign);
+  static NEVER_INLINE(Vec*)  cfftf_il_ps(const Setup* setup, const Vec* input, Vec* x, Vec* y);
+  static NEVER_INLINE(Vec*)  cfftb_il_ps(const Setup* setup, const Vec* input, Vec* work1,
+                                         Vec* work2);
+  static NEVER_INLINE(Vec*)  rfftf1_plan_ps(const Setup* setup, const Vec* input, Vec* work1,
+                                            Vec* work2);
+  static NEVER_INLINE(Vec*)  rfftb1_plan_ps(const Setup* setup, const Vec* input, Vec* work1,
+                                            Vec* work2);
 
   /* between the order of the passes and the canonical one */
   static ALWAYS_INLINE(void) zreorder(const Setup* setup, const Scalar* in, Scalar* out,

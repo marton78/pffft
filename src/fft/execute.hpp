@@ -30,15 +30,13 @@ int Fft<L>::transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0, 
        -ffp-contract=fast they may round differently, as the split
        transforms already may. */
     if (setup->route.top_il_fwd && vinput != buff[nf_odd]) {
-      ib = cfftf_il_ps(setup->factors.count(), setup->plan.pass, vinput, buff[nf_odd],
-                       buff[!nf_odd], setup->pf) != buff[0];
+      ib = cfftf_il_ps(setup, vinput, buff[nf_odd], buff[!nf_odd]) != buff[0];
     } else {
       Vec* tmp = buff[!nf_odd];
       for (int k = 0; k < Ncvec; ++k) {
         UNINTERLEAVE2(vinput[k * 2], vinput[k * 2 + 1], tmp[k * 2], tmp[k * 2 + 1]);
       }
-      ib = cfftf1_plan_ps(setup->factors.count(), setup->plan.pass, tmp, buff[0], buff[1], -1,
-                          setup->pf) != buff[0];
+      ib = cfftf1_plan_ps(setup, tmp, buff[0], buff[1], -1) != buff[0];
     }
     if (ordered)
       cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], setup->e, (setup->pf & PF_LINES) != 0);
@@ -50,8 +48,7 @@ int Fft<L>::transform_top_il(const Setup* setup, const Vec* vinput, Vec* buff0, 
   }
   if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], setup->e);
   else cplx_preprocess(Ncvec, vinput, buff[ib], setup->e);
-  return cfftb_il_ps(setup->factors.count(), setup->plan.pass, buff[ib], buff[0], buff[1],
-                     setup->pf) != buff[0];
+  return cfftb_il_ps(setup, buff[ib], buff[0], buff[1]) != buff[0];
 }
 
 /* The transforms of setup->route.long_path of transform_internal: the split
@@ -261,8 +258,7 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
     ib = !ib;
     if (has_real && setup->transform == PFFFT_REAL) {
       if constexpr (has_real) {
-        ib = rfftf1_plan_ps(setup->factors.count(), setup->plan.pass, vinput, buff[ib], buff[!ib],
-                            setup->pf) != buff[0];
+        ib = rfftf1_plan_ps(setup, vinput, buff[ib], buff[!ib]) != buff[0];
         if (ordered)
           real_finalize_reorder(Ncvec, buff[ib], buff[!ib], setup->e, (setup->pf & PF_LINES) != 0);
         else real_finalize(Ncvec, buff[ib], buff[!ib], setup->e);
@@ -273,8 +269,7 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
       for (int k = 0; k < Ncvec; ++k) {
         UNINTERLEAVE2(vinput[k * 2], vinput[k * 2 + 1], tmp[k * 2], tmp[k * 2 + 1]);
       }
-      ib = cfftf1_plan_ps(setup->factors.count(), setup->plan.pass, buff[ib], buff[!ib], buff[ib],
-                          -1, setup->pf) != buff[0];
+      ib = cfftf1_plan_ps(setup, buff[ib], buff[!ib], buff[ib], -1) != buff[0];
       if (ordered)
         cplx_finalize_reorder(Ncvec, buff[ib], buff[!ib], setup->e, (setup->pf & PF_LINES) != 0);
       else cplx_finalize(Ncvec, buff[ib], buff[!ib], setup->e);
@@ -288,14 +283,12 @@ void Fft<L>::transform_body_n(const Setup* setup, const Scalar* finput, Scalar* 
       if constexpr (has_real) {
         if (ordered) real_reorder_preprocess(Ncvec, vinput, buff[ib], setup->e);
         else real_preprocess(Ncvec, vinput, buff[ib], setup->e);
-        ib = rfftb1_plan_ps(setup->factors.count(), setup->plan.pass, buff[ib], buff[0], buff[1],
-                            setup->pf) != buff[0];
+        ib = rfftb1_plan_ps(setup, buff[ib], buff[0], buff[1]) != buff[0];
       }
     } else {
       if (ordered) cplx_reorder_preprocess(Ncvec, vinput, buff[ib], setup->e);
       else cplx_preprocess(Ncvec, vinput, buff[ib], setup->e);
-      ib = cfftf1_plan_ps(setup->factors.count(), setup->plan.pass, buff[ib], buff[0], buff[1], +1,
-                          setup->pf) != buff[0];
+      ib = cfftf1_plan_ps(setup, buff[ib], buff[0], buff[1], +1) != buff[0];
       for (int k = 0; k < Ncvec; ++k) {
         INTERLEAVE2(buff[ib][k * 2], buff[ib][k * 2 + 1], buff[ib][k * 2], buff[ib][k * 2 + 1]);
       }
