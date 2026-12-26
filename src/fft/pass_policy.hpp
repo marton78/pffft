@@ -117,10 +117,11 @@ ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int dist
 }
 } /* namespace */
 
-/* The flags of the passes. Fft::pf_flags() computes them for a whole transform, from the size of
-   its arrays in bytes and from the thresholds of the setup (PassThresholds). It sets only flags for
-   which the layout has kernels. All passes of a transform get the same flags, except the first pass
-   of a backward real transform (first_pass_flags()). */
+/* The flags of the passes. Fft::pf_flags() computes them when a setup is made, from the size in
+   bytes of the array that the pass gets and from the thresholds of the tuning (PassThresholds). It
+   sets only flags for which the layout has kernels. All passes of a transform that is not split
+   have the same flags, and so have all passes of a leaf block of a split one. Only the first pass
+   of a backward real transform runs with others (first_pass_flags()). */
 namespace {
 /* The pass prefetches its output. For arrays of at least pf_min bytes. */
 constexpr int PF_ALL = 1;
@@ -188,7 +189,7 @@ ALWAYS_INLINE(void) assume(bool condition)
   if (!condition) __builtin_unreachable();
 }
 
-/* The thresholds of a setup, in bytes. They come from its tuning (pffft_tuning_t):
+/* The thresholds of the flags, in bytes. They come from the tuning of a setup (pffft_tuning_t):
    - pf_min from prefetch_min_*;
    - ln_min from whole_lines_min_*;
    - rows_min and rows_max from wide_rows_min_* and wide_rows_max_*;
@@ -199,9 +200,6 @@ template <bool Wide>
 struct PassThresholds
 {
   size_t pf_min, ln_min;
-  /* true: the split transform moves its data in one sweep over all levels
-     (split_level_sweeps_min_*; Fft::find_route). false: it has a sweep per level. */
-  bool compose;
 };
 /* written out, not derived from the other: the setup stays a type of
    standard layout */
@@ -211,6 +209,5 @@ struct PassThresholds<true>
   size_t pf_min, ln_min;
   size_t rows_min, rows_max;
   size_t ri_min, ri4_max, ri6_max, ri8_max;
-  bool   compose;
 };
 } /* namespace */

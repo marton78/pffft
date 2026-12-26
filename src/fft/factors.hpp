@@ -172,7 +172,7 @@ Factors Fft<L>::factorize_complex(int n)
 template <class L>
 void Fft<L>::pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa)
 {
-  const int  n    = factors.length();
+  const int  n    = factors.length;
   const bool real = vec_per_elem == 1;
   factors.for_each_pass([&](int ip, int l1, int ido) {
     const int first = real ? 1 : 0, pairs = real ? (ido - 1) / 2 : ido;

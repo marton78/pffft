@@ -2,6 +2,7 @@
 *transform_ordered
 *transform
 *transform_internal
+rfftf1_plan_ps
 rfftf1_ps
 radf4_ps
 radf4<0>
@@ -19,6 +20,7 @@ radf4_ln_ps
 radf4<4>
 real_finalize_reorder
 *real_finalize
+rfftb1_plan_ps
 rfftb1_ps
 real_reorder_preprocess
 *real_preprocess

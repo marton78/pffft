@@ -82,7 +82,6 @@
 #include "fft/factors.hpp"
 #include "fft/passes.hpp"
 #include "fft/split.hpp"
-#include "fft/plan.hpp"
 #include "fft/setup.hpp"
 
 /* the steps before and after the passes, and the functions of the API */

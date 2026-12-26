@@ -12,16 +12,14 @@
 
 namespace {
 
-/* the ints of a list of factors: the length, the number of factors, the factors */
-constexpr int IFAC_MAX_SIZE = 25;
-
 /* The factors of the length of a transform: 2, 3, 4, 5, 6 or 8 each. Each factor is the radix of a
-   pass. The passes and the split transforms take the plain array ifac. */
+   pass. */
 struct Factors
 {
-  static constexpr int max_count = IFAC_MAX_SIZE - 2;
+  static constexpr int max_count = 23;
 
-  int ifac[IFAC_MAX_SIZE];
+  int length, count = 0;
+  int radix[max_count];
 
   /* a factor and how often it is in the list one after the other */
   struct Repeated
@@ -29,19 +27,13 @@ struct Factors
     int radix, copies;
   };
   /* the factors of n in the order of `parts` */
-  template <int Parts> Factors(int n, const Repeated (&parts)[Parts])
+  template <int Parts> Factors(int n, const Repeated (&parts)[Parts]) : length(n)
   {
-    ifac[0] = n;
-    ifac[1] = 0;
     for (const Repeated& part : parts) {
-      assert(count() + part.copies <= max_count);
-      for (int i = 0; i < part.copies; ++i) ifac[2 + ifac[1]++] = part.radix;
+      assert(count + part.copies <= max_count);
+      for (int i = 0; i < part.copies; ++i) radix[count++] = part.radix;
     }
   }
-
-  int length() const { return ifac[0]; }
-  int count() const { return ifac[1]; }
-  int radix(int k) const { return ifac[2 + k]; }
 
   /* Calls visit(ip, l1, ido) for each pass, in the order of the factors:
        ip   the radix of the pass
@@ -50,12 +42,23 @@ struct Factors
   template <class Visit> void for_each_pass(const Visit& visit) const
   {
     int l1 = 1;
-    for (int k = 0; k < count(); ++k) {
-      const int ip = radix(k);
-      visit(ip, l1, length() / (l1 * ip));
+    for (int k = 0; k < count; ++k) {
+      const int ip = radix[k];
+      visit(ip, l1, length / (l1 * ip));
       l1 *= ip;
     }
   }
+};
+
+/* One pass of a transform: the arguments of its kernel, apart from the arrays (radix.hpp). l1
+   counts the blocks in the array that the pass gets. This is the whole array, or a block of a split
+   transform. */
+struct Pass
+{
+  const Scalar* wa; /* the pass's twiddles */
+  int           ip; /* the radix */
+  int           l1, ido;
+  int           pf; /* the flags (Fft::pf_flags) for arrays of this size */
 };
 
 /* The position of element K in the leaf blocks of a composed split transform with L levels. The
@@ -65,38 +68,42 @@ struct Factors
    real one. next() steps from K to K + 1. */
 struct SplitPos
 {
-  int    L, p[IFAC_MAX_SIZE], j[IFAC_MAX_SIZE];
-  size_t M[IFAC_MAX_SIZE], off;
+  /* p and M are the radix and the ido of the pass of the level. They are copies: with a pointer to
+     the plan, Clang reloads the pointer from the stack several times per block on x86. They stand
+     next to j: with an array for each of the three, GCC vectorizes the short loop of init(). */
+  struct Level
+  {
+    int    p, j;
+    size_t M;
+  };
+  Level  level[Factors::max_count];
+  int    levels;
+  size_t off;
 
-  /* goes to element 0 of a transform of n elements, whose first radices are given: one per level */
-  void                init(int n, const int* radices, int levels);
+  /* goes to element 0; passes: one per level */
+  void                init(const Pass* passes, int count);
   ALWAYS_INLINE(void) next();
 };
 
-void SplitPos::init(int n, const int* radices, int levels)
+void SplitPos::init(const Pass* passes, int count)
 {
-  L   = levels;
-  off = 0;
-  for (int l = 0; l < levels; ++l) {
-    p[l]  = radices[l];
-    j[l]  = 0;
-    n    /= p[l];
-    M[l]  = (size_t) n;
-  }
+  levels = count;
+  off    = 0;
+  for (int l = 0; l < levels; ++l) level[l] = {passes[l].ip, 0, (size_t) passes[l].ido};
 }
 
 void SplitPos::next()
 {
   int l  = 0;
-  off   += M[0];
-  while (++j[l] == p[l]) {
-    j[l]  = 0;
-    off  -= (size_t) p[l] * M[l];
-    if (++l == L) {
+  off   += level[0].M;
+  while (++level[l].j == level[l].p) {
+    level[l].j  = 0;
+    off        -= level[l].p * level[l].M;
+    if (++l == levels) {
       off += 1;
       return;
     }
-    off += M[l];
+    off += level[l].M;
   }
 }
 
@@ -111,12 +118,12 @@ struct LeafGroups
   int      count; /* the number of groups */
   SplitPos lower;
 
-  /* goes to the first row of the first group, for a transform of length n with the factors ifac */
-  void init(int n, const int* ifac, int levels)
+  /* goes to the first row of the first group; passes: one per level, as for SplitPos */
+  void init(const Pass* passes, int levels)
   {
-    lower.init(n / ifac[2], ifac + 3, levels - 1); /* ifac + 3: the radices after the first one */
+    lower.init(passes + 1, levels - 1);
     count = 1;
-    for (int l = 0; l < levels - 1; ++l) count *= lower.p[l];
+    for (int l = 1; l < levels; ++l) count *= passes[l].ip;
   }
   /* the first vector of the row in the first block of the group */
   ALWAYS_INLINE(size_t) offset() const { return lower.off; }
@@ -140,8 +147,7 @@ void  aligned_free(void* memory);
 
   The files after this one define and describe the functions. The definitions
   are outside the class, because a function defined inside is implicitly
-  inline, and GCC then inlines far more of them. The exception is pf_flags(): it
-  is small, and a transform calls it only for whole arrays.
+  inline, and GCC then inlines far more of them.
 
   ALWAYS_INLINE and NEVER_INLINE stand in the class. At the definition only,
   they have no effect if something has used the class before. A parameter of
@@ -186,7 +192,7 @@ struct Fft
     size_t            radix6_max;   /* real only */
     size_t            split_max;
     size_t            level_sweeps_min; /* a number of leaf blocks. The others are bytes. */
-    Thresholds        thresholds;       /* those of the passes, with compose false */
+    Thresholds        thresholds;       /* those of the passes */
   };
 
   /* The memory of the twiddles. One object owns it, and its destructor frees it. It is moved with a
@@ -210,16 +216,12 @@ struct Fft
      split_cplx_last_composed and split_real_dein_composed. */
   struct Route
   {
-    /* The number of split levels (split_levels()). If not 0, cfft_split_ps or rfft?_split_ps run
-       the passes, not the drivers of the pass plan (cfftf1_plan_ps, rfft?1_plan_ps). */
-    int split;
     /* transform_long runs the transform: it is split, or transform_top_il takes it */
     bool long_path;
     /* transform_top_il: the first pass of the forward transform can read the interleaved input
        (cfftf_il_ps) */
     bool top_il_fwd;
-    /* A split transform moves its data in one sweep over all levels, not in one per level. The
-       drivers read this from Setup::thr.compose. */
+    /* A split transform moves its data in one sweep over all levels, not in one per level. */
     bool composed;
     /* Composed transforms: the directions that compose in place too. The other direction would need
        a copy at the end. In place, it sweeps per level, as that ends in the output. */
@@ -230,14 +232,6 @@ struct Fft
     bool nf_odd_lv; /* split transforms only: nf_odd for a sweep per level */
     /* the backward real transform ends in the other array than nf_odd says (split_real_bwd_flip) */
     bool bwd_flip;
-  };
-
-  /* One pass of a transform. Factors::for_each_pass explains ip, l1 and ido. */
-  struct Pass
-  {
-    const Scalar* wa; /* the pass's twiddles */
-    int           ip; /* the radix */
-    int           l1, ido;
   };
 
   /* The arrays of a run of passes. A pass reads `in` and writes `out`. Then swap() makes this
@@ -274,11 +268,20 @@ struct Fft
     }
   };
 
-  /* All passes of a transform that is not split, in the order of the factors. With one lane there
-     is no plan. An array cannot be empty, so one unused element remains there. */
+  /* All passes of a transform, in the order of the factors. In a split transform, the first passes
+     are those of the split levels, one per level. All blocks of a level use the same pass. The
+     passes of the leaf blocks follow. */
   struct Plan
   {
-    Pass pass[lanes == 1 ? 1 : Factors::max_count];
+    int  levels; /* the number of split levels, 0 if the transform is not split */
+    int  count;  /* the number of passes */
+    Pass pass[Factors::max_count];
+
+    const Pass* first() const { return pass; }
+    const Pass* leaf() const { return pass + levels; } /* the first pass of the leaf blocks */
+    const Pass* last() const { return pass + count - 1; }
+    const Pass* end() const { return pass + count; }
+    int         length() const { return pass->ip * pass->ido; } /* of the transform, in elements */
   };
 
   /* A setup. The head (pffft_setup_head.h) comes first, before the fields whose
@@ -287,7 +290,6 @@ struct Fft
   struct Setup
   {
     pffft_setup_head head;
-    Factors          factors; /* of N/lanes */
     /* The array of a transform has S scalars: S = N for a real transform,
        S = 2*N for a complex one. */
     int               Ncvec; /* the number of complex vectors in the array, S/(2*lanes) */
@@ -295,20 +297,20 @@ struct Fft
     /* All twiddles, S scalars (2*Ncvec vectors). The first S - S/lanes are those between the lanes
        (none with one lane), the last S/lanes those of the passes. */
     TwiddleMemory memory;
-    const Vec*    e;       /* in memory: the twiddles between the lanes */
-    const Scalar* twiddle; /* in memory: the twiddles of the passes */
-    Route         route;
-    int           pf;     /* pf_flags() of the arrays of the transform */
-    Thresholds    thr;    /* the thresholds of pf_flags(), for the blocks of split transforms */
-    Thresholds    thr_lv; /* thr for a sweep per level (compose false) */
-    Plan          plan;   /* for the transform if it is not split */
+    const Vec* e; /* in memory: the twiddles between the lanes. The plan has those of the passes. */
+    Plan       plan;
+    Route      route;
 
     /* N must be a valid length (is_valid_size). The setup takes over the memory, which has room for
        all twiddles. */
-    Setup(int N, const Kind& kind, TwiddleMemory&& twiddle_memory);
+    Setup(int N, const Kind& kind, const Factors& factors, TwiddleMemory&& twiddle_memory);
 
-    /* the number of scalars of the twiddles between the lanes, S - S/lanes */
-    static int lane_scalars(int Ncvec) { return 2 * Ncvec * (lanes - 1); }
+    /* Whether the steps after the passes store whole lines. Their arrays are as large as those of
+       the first pass. */
+    bool whole_lines() const { return (plan.first()->pf & PF_LINES) != 0; }
+
+    /* where the twiddles of the passes start in memory: after S - S/lanes scalars */
+    Scalar* pass_part() const { return (Scalar*) memory.get() + 2 * Ncvec * (lanes - 1); }
 
     /* The library uses the C library only. The global operators new and delete are in the runtime
        of C++. `new` gives a null pointer if there is no memory. */
@@ -326,25 +328,10 @@ struct Fft
     Scalar cos, sin;
   };
 
-  /* the flags of the passes over arrays of `bytes` */
-  static int pf_flags(size_t bytes, Thresholds t)
-  {
-    int f = 0;
-    if (L::prefetch) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min / 2 ? PF_FIRST : 0);
-    if (L::whole_lines && bytes >= t.ln_min) f |= PF_LINES;
-    if constexpr (L::wide) {
-      if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
-      if (bytes >= t.ri_min)
-        f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
-             (bytes <= t.ri8_max ? PF_RI8 : 0);
-    }
-    return f;
-  }
-
   /* the setup */
   static Setup* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& tuning);
   static Kind   kind_of(pffft_transform_t transform, const pffft_tuning_t& tuning);
-  static Route  find_route(const Factors& factors, const Kind& kind);
+  static Route  find_route(const Plan& plan, const Kind& kind);
 
   /* the factors and the twiddles */
   static CosSin  cos_sin_2pi_ps(int m, int n);
@@ -353,64 +340,59 @@ struct Fft
   static Factors factorize_complex(int n);
   static void    pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa);
 
-  /* the passes, one after the other over the whole array */
-  static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out, int pf);
+  /* the plan of the passes, and the drivers that run a range of it */
+  static int                 pf_flags(size_t bytes, const Thresholds& t);
+  static Plan                pass_plan(const Factors& factors, const Scalar* wa, const Kind& kind);
+  static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out);
   static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int pf);
-  static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, int isign, int pf);
-  static NEVER_INLINE(Vec*)  rfftf1_ps(int n, int nf, const Vec* input, Vec* work1, Vec* work2,
-                                       const Scalar* wa, const int* ifac, int pf);
-  static NEVER_INLINE(Vec*)  rfftb1_ps(int n, int nf, const Vec* input, Vec* work1, Vec* work2,
-                                       const Scalar* wa, const int* ifac, int pf);
-  static NEVER_INLINE(Vec*)  cfftf1_ps(int n, const Vec* input, Vec* work1, Vec* work2,
-                                       const Scalar* wa, const int* ifac, int isign, int pf);
+  static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, int isign);
+  static ALWAYS_INLINE(void) cfft_passes(const Pass* first, const Pass* end, PassArrays& arrays,
+                                         int isign);
+  static NEVER_INLINE(Vec*)  rfftf1_ps(const Pass* first, const Pass* end, const Vec* input,
+                                       Vec* work1, Vec* work2);
+  static NEVER_INLINE(Vec*)  rfftb1_ps(const Pass* first, const Pass* end, const Vec* input,
+                                       Vec* work1, Vec* work2);
+  static NEVER_INLINE(Vec*)  cfftf1_ps(const Pass* first, const Pass* end, const Vec* input,
+                                       Vec* work1, Vec* work2, int isign);
+  static NEVER_INLINE(Vec*)  cfftf_il_ps(const Pass* first, const Pass* end, const Vec* input,
+                                         Vec* x, Vec* y);
+  static NEVER_INLINE(Vec*)  cfftb_il_ps(const Pass* first, const Pass* end, const Vec* input,
+                                         Vec* work1, Vec* work2);
 
-  /* the split transforms: their blocks one after the other */
+  /* The split transforms: their blocks one after the other. The recursive functions are out of
+     line, because GCC would inline several levels of the recursion: that made transform_long
+     several times as long. */
   static int split_levels(const Factors& factors, int vec_per_elem, size_t split_max);
   template <int vec_per_elem>
   static NEVER_INLINE(void) split_interleave(int p, int M, const Vec* src, Vec* dst);
   static NEVER_INLINE(void) split_deinterleave(int p, int M, const Vec* src, Vec* dst);
   static Vec*               split_array_of(const Vec* res, size_t last, Vec* x, Vec* y);
-  static Vec* cfft_split_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,
-                            int levels, Thresholds thr);
-  static Vec* cfft_split_sub_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int isign,
-                                int levels, Thresholds thr);
-  static Vec* cfft_split_blocks_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac,
-                                   int isign, int levels, Thresholds thr);
+  static NEVER_INLINE(Vec*) cfft_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
+                                          int isign, bool composed);
+  static Vec* cfft_split_sub_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b, int isign,
+                                bool composed);
+  static Vec* cfft_split_blocks_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b, int isign,
+                                   bool composed);
   template <int r>
-  static NEVER_INLINE(void) split_real_dein_composed(int n, const int* ifac, int levels,
-                                                     const Vec* RESTRICT in, Vec* RESTRICT dst);
+  static NEVER_INLINE(void) split_real_dein_composed(const Plan& plan, const Vec* RESTRICT in,
+                                                     Vec* RESTRICT dst);
   template <int r>
-  static NEVER_INLINE(void) split_real_inter_composed(int n, const int* ifac, int levels,
-                                                      const Vec* RESTRICT src, Vec* RESTRICT out);
-  static Vec* rfftf_split_up_ps(int n, Vec* x, Vec* y, const Scalar* wa, const int* ifac,
-                                int levels, Thresholds thr);
-  static Vec* rfftb_split_down_ps(int n, Vec* x, Vec* y, const Scalar* wa, const int* ifac,
-                                  int levels, Thresholds thr);
-  static Vec* rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* b, const Scalar* wa,
-                             const int* ifac, int levels, Thresholds thr);
-  static Vec* rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar* wa, const int* ifac, int levels,
-                             Thresholds thr);
+  static NEVER_INLINE(void) split_real_inter_composed(const Plan& plan, const Vec* RESTRICT src,
+                                                      Vec* RESTRICT out);
+  static NEVER_INLINE(Vec*) rfftf_split_up_ps(const Plan& plan, const Pass* first, Vec* x, Vec* y);
+  static NEVER_INLINE(Vec*) rfftb_split_down_ps(const Plan& plan, const Pass* first, Vec* x,
+                                                Vec* y);
+  static NEVER_INLINE(Vec*) rfftf_split_ps(const Plan& plan, const Pass* first, const Vec* in,
+                                           Vec* a, Vec* b, bool composed);
+  static NEVER_INLINE(Vec*) rfftb_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
+                                           bool composed);
 
   /* the first pass of a split complex transform, fused with the sweep before it */
   static bool split_top_fused(int p, int M);
-  static void split_top_ps(int p, int mode, int M, const Vec* in, Vec* ch, const Scalar* wa,
-                           const Vec* e, Vec* tmp, size_t chunk, int pf);
-  static NEVER_INLINE(void) split_top_inplace_ps(int p, int mode, int M, Vec* x, Vec* y,
-                                                 const Scalar* wa, const Vec* e, int pf);
-
-  /* the passes of a setup that is not split, by its plan */
-  static Plan                pass_plan(const Factors& factors, const Scalar* wa, int vec_per_elem);
-  static ALWAYS_INLINE(void) cfft_plan_passes(const Setup* setup, int first, int last,
-                                              PassArrays& arrays, int isign);
-  static NEVER_INLINE(Vec*)  cfftf1_plan_ps(const Setup* setup, const Vec* input, Vec* work1,
-                                            Vec* work2, int isign);
-  static NEVER_INLINE(Vec*)  cfftf_il_ps(const Setup* setup, const Vec* input, Vec* x, Vec* y);
-  static NEVER_INLINE(Vec*)  cfftb_il_ps(const Setup* setup, const Vec* input, Vec* work1,
-                                         Vec* work2);
-  static NEVER_INLINE(Vec*)  rfftf1_plan_ps(const Setup* setup, const Vec* input, Vec* work1,
-                                            Vec* work2);
-  static NEVER_INLINE(Vec*)  rfftb1_plan_ps(const Setup* setup, const Vec* input, Vec* work1,
-                                            Vec* work2);
+  static void split_top_ps(const Pass& pass, int mode, const Vec* in, Vec* ch, const Vec* e,
+                           Vec* tmp, size_t chunk);
+  static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, int mode, Vec* x, Vec* y,
+                                                 const Vec* e);
 
   /* between the order of the passes and the canonical one */
   static ALWAYS_INLINE(void) zreorder(const Setup* setup, const Scalar* in, Scalar* out,
@@ -503,11 +485,11 @@ struct Fft
   static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
                                                    const Vec* e, bool backward, bool reorder,
                                                    bool lines);
-  static NEVER_INLINE(void)  split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e,
-                                             bool backward, bool reorder, bool lines);
-  static NEVER_INLINE(void)  split_cplx_last_composed(int Ncvec, const int* ifac, int levels,
-                                                      const Vec* src, Vec* out, const Vec* e,
-                                                      bool backward, bool reorder, bool lines);
+  static NEVER_INLINE(void)  split_cplx_last(const Plan& plan, const Vec* src, Vec* out,
+                                             const Vec* e, bool backward, bool reorder, bool lines);
+  static NEVER_INLINE(void)  split_cplx_last_composed(const Plan& plan, const Vec* src, Vec* out,
+                                                      const Vec* e, bool backward, bool reorder,
+                                                      bool lines);
 
   /* the reordering fused with the step after it, for real transforms */
   static ALWAYS_INLINE(void) unreversed_pair(int j, int dk, const Vec* in, Vec* o0, Vec* o1);
@@ -543,7 +525,7 @@ struct Fft
   static NEVER_INLINE(int) transform_long(const Setup* setup, const Vec* vinput, Vec* buff0,
                                           Vec* buff1, pffft_direction_t direction, bool ordered);
   static Vec* split_cplx(const Setup* setup, const Vec* in, Vec* a, Vec* b, bool forward,
-                         bool ordered, Thresholds thr);
+                         bool ordered, bool composed);
 
   /* what a convolution writes */
   enum class Product {

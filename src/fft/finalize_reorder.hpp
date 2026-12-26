@@ -374,28 +374,27 @@ void Fft<L>::split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out, const Ve
   } else cplx_finalize_elements(cursor, Ncvec / lanes, out, e, reorder, lines);
 }
 
-/* split_cplx_last_sweep for the p blocks of M elements of one level */
+/* split_cplx_last_sweep for the blocks of the top level */
 template <class L>
-void Fft<L>::split_cplx_last(int p, int M, const Vec* src, Vec* out, const Vec* e, bool backward,
-                             bool reorder, bool lines)
+void Fft<L>::split_cplx_last(const Plan& plan, const Vec* src, Vec* out, const Vec* e,
+                             bool backward, bool reorder, bool lines)
 {
   assert(src != out);
+  const int   p = plan.first()->ip, M = plan.first()->ido;
   BlockCursor cursor{src, p, M};
   split_cplx_last_sweep(cursor, p * M, out, e, backward, reorder, lines);
 }
 
-/* The same for a transform of levels >= 2 split levels composed (thr.compose): Ncvec elements, ifac
-   as in the setup */
+/* The same for the leaf blocks of a composed transform, which has two levels or more */
 template <class L>
-void Fft<L>::split_cplx_last_composed(int Ncvec, const int* ifac, int levels, const Vec* src,
-                                      Vec* out, const Vec* e, bool backward, bool reorder,
-                                      bool lines)
+void Fft<L>::split_cplx_last_composed(const Plan& plan, const Vec* src, Vec* out, const Vec* e,
+                                      bool backward, bool reorder, bool lines)
 {
   assert(src != out);
   SplitPos pos;
-  pos.init(Ncvec, ifac + 2, levels);
+  pos.init(plan.first(), plan.levels);
   LeafCursor cursor{src, pos};
-  split_cplx_last_sweep(cursor, Ncvec, out, e, backward, reorder, lines);
+  split_cplx_last_sweep(cursor, plan.length(), out, e, backward, reorder, lines);
 }
 
 /* one vector pair of unreversed_copy(dk, in, ...): the pair it writes j-th */
