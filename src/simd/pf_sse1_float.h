@@ -41,7 +41,7 @@
 #  include <immintrin.h>
 /*
   Two four-lane vectors in one register (PF_V8SF; see L::wide in
-  fft/butterflies.hpp; the kernels are in the files after it): single
+  fft/layout.hpp; the kernels are in the files after it): single
   precision on x86-64 where the compiler targets AVX2 and FMA, a 256-bit
   register of two vectors, SseF32x4::Wide. 32-bit x86 does not get them:
   with 8 vector registers, the kernels' 16 streams would spill.

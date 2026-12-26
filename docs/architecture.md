@@ -115,10 +115,11 @@ test them in its loops.
 In a transform that does not fit in the cache, every pass would go through memory. So the drivers in
 `split.hpp` transform one block of the array at a time. A pass of radix *p* at the top divides the
 array into *p* blocks. A block that is still larger than the threshold (`split_max_real`,
-`split_max_complex`) is divided again: each division is a **level**. The blocks at the end are the
-**leaf blocks**. The elements are put in order in one sweep for all levels together (**composed**),
-or in one sweep per level (`split_level_sweeps_min_real`, `_complex`). `SplitTop` fuses the top pass
-of a complex transform with the step before it. The results have the same bits as without the split.
+`split_max_complex`) is divided again, as long as at least two passes are left for its own blocks:
+each division is a **level**. The blocks at the end are the **leaf blocks**. The elements are put in
+order in one sweep for all levels together (**composed**), or in one sweep per level
+(`split_level_sweeps_min_real`, `_complex`). `SplitTop` fuses the top pass of a complex transform
+with the step before it. The results have the same bits as without the split.
 
 ## Glossary
 
@@ -173,7 +174,7 @@ radices run without the fusion.
    dispatch, add a line to `src/variants/<architecture>.cmake`, a source per precision, and the bits
    of the CPU features to `src/cpu_features/`. The comment in `src/variants/x86_64.cmake` describes
    a line.
-4. `test_pffft` starts with a self-test of the operations. `tests/test_pffft_align16.c` has the
+4. `test_pffft --test-simd` tests the operations. `tests/test_pffft_align16.c` has the
    alignment that a backend needs. Describe that in `pffft.h` or `pffft_double.h` too.
 
 ### a threshold

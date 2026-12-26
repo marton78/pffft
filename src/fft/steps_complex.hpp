@@ -186,7 +186,8 @@ template <class L> struct CplxSteps
     }
   }
 
-  /* the inverse of cplx_finalize, before the backward passes */
+  /* The inverse of cplx_finalize, but the results are larger by the factor `lanes`. It runs before
+     the backward passes. */
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                            const Vec* e)
   {

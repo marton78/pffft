@@ -9,7 +9,7 @@ mixers, carrier generators and a CIC decimator.
 
 | | |
 |---|---|
-| **Lengths** | *N* = *M* · 2^a · 3^b · 5^c, up to 2^26. *M* is 32 for real and 16 for complex transforms |
+| **Lengths** | *N* = *M* · 2^a · 3^b · 5^c, up to 2^26. *M* is 32 for real and 16 for complex transforms (scalar code with one lane: 2 and 1) |
 | **SIMD** | SSE, AVX2 and AVX-512 (x86), NEON (Arm), WebAssembly SIMD, RVV (RISC-V), AltiVec (PowerPC); scalar code elsewhere |
 | **Build** | CMake 3.10, a C and a C++17 compiler: GCC, Clang, clang-cl or MinGW |
 | **Use** | a C99 or C++98 compiler. A program needs no C++ runtime |
@@ -103,8 +103,9 @@ alignment. It is a header only, for C++98 and later. Define `PFFFT_ENABLE_DOUBLE
 it for `double`, and also `PFFFT_ENABLE_FLOAT` for both precisions. [examples/](examples) has
 programs in C and C++.
 
-[pfdsp.h](include/pffft/pfdsp.h) includes the headers of PFDSP: `pf_mixer.h` (frequency shifts),
-`pf_carrier.h` and `pf_cic.h`.
+PFDSP has three headers: [pf_mixer.h](include/pffft/pf_mixer.h) (frequency shifts),
+[pf_carrier.h](include/pffft/pf_carrier.h) and [pf_cic.h](include/pffft/pf_cic.h).
+[pfdsp.h](include/pffft/pfdsp.h) has the functions that name its SIMD variants.
 
 ## Building
 
@@ -117,7 +118,7 @@ Give them to `cmake` as `-D<option>=<value>`; `ccmake` and `cmake-gui` list all 
 | `PFFFT_USE_TYPE_FLOAT`, `PFFFT_USE_TYPE_DOUBLE` | ON | the precisions to build. PFFASTCONV and PFDSP need float |
 | `BUILD_SHARED_LIBS` | OFF | shared libraries instead of static ones |
 | `TARGET_C_ARCH` | `none` | build pffft for one kind of CPU: `native`, `haswell`, `armv7-a`, `rv64gcv` ... This is a value of `-march`, on PowerPC of `-mcpu`, with clang-cl also of `/arch` (`AVX2`). `none`: for every CPU of the compiler's target, with [several variants](#one-library-for-all-cpus) where possible |
-| `TARGET_CXX_ARCH` | `none` | the same for PFDSP, the C++ tests and the examples |
+| `TARGET_CXX_ARCH` | `none` | the same for PFDSP and the convolution benchmark |
 | `TARGET_C_EXTRA`, `TARGET_CXX_EXTRA` | `none` | a preset of more flags, such as `neon_vfpv4` or `neon_rpi4_a72` on 32-bit Arm |
 | `PFFFT_SIMD_VARIANTS_FILE` | by architecture | the table of SIMD variants. Empty: one variant only |
 | `PFFFT_USE_SIMD` | ON | OFF: scalar code |
@@ -174,7 +175,9 @@ or, with the sources in a folder or submodule, `add_subdirectory(pffft)`.
   its SIMD variants when it is configured. If you set `OSX_ARCHITECTURES` on the target afterwards,
   a new architecture gets no variants, and a change from x86-64 to arm64 does not build.
 - **Other settings of the target** can follow later. Compile options and definitions reach the
-  kernels. Properties such as `INTERPROCEDURAL_OPTIMIZATION` do with CMake 3.19 or later.
+  kernels. But pffft's own flags for exceptions, RTTI and (with GCC) floating-point contraction come
+  after your options. Properties such as `INTERPROCEDURAL_OPTIMIZATION` reach the kernels with CMake
+  3.19 or later.
 
 ### Building by hand
 
@@ -192,10 +195,15 @@ give a transform other bits in place than out of place. (Except on RISC-V, where
 `-ffp-contract=fast`.) With clang-cl, use `/std:c++17 /GR- /EHs-c- /TP /D_USE_MATH_DEFINES`.
 
 - Add the flags of your CPU, such as `-march=native`.
-- Without SIMD, add `-DPFFFT_SCALVEC_ENABLED=1` to the C++ flags, as CMake does. The scalar code has
-  one lane otherwise.
+- For scalar code, add `-DPFFFT_SIMD_DISABLE=1` to the C++ flags. For scalar code and on a CPU
+  without SIMD, add `-DPFFFT_SCALVEC_ENABLED=1` too, as CMake does. The scalar code has one lane
+  otherwise.
 - If you build only one precision, define `PFFFT_COMMON_NO_DOUBLE` or `PFFFT_COMMON_NO_FLOAT` for
-  `pffft_common.c`.
+  all C files of pffft.
+- On Windows, the headers declare the functions of a DLL. For a static library, define
+  `PFFFT_STATIC_DEFINE` for its sources and for the programs that use it (`PFFASTCONV_STATIC_DEFINE`
+  for PFFASTCONV and `PFDSP_STATIC_DEFINE` for PFDSP). For a DLL, define `PFFFT_EXPORTS` for its
+  sources (`PFFASTCONV_EXPORTS`, `PFDSP_EXPORTS`).
 - PFFASTCONV is one more C file, `src/pffastconv.c`.
 
 [docs/platforms.md](docs/platforms.md#several-variants-by-hand) shows a build by hand with several

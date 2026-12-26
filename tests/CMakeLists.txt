@@ -300,8 +300,9 @@ endif()
 
 # The split transforms (src/fft/split.hpp) take over only for arrays of
 # megabytes by default. With --split, every setup splits arrays of more than
-# 1 KiB, so that the tests run them at every size, as deep as they go. The
-# prefetches (x86) start at tens of KiB, and on some CPUs never:
+# 1 KiB if they have three passes or more, so that the tests run them at
+# every size, as deep as they go. The prefetches (x86) start at tens of KiB,
+# and on some CPUs never:
 # --prefetch=all runs the kernels with them at every size, --prefetch=none
 # those without, and both options together the split transforms with them.
 # The whole-line stores start at hundreds of KiB, or never: --whole-lines=all
