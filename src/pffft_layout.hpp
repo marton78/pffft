@@ -1,6 +1,6 @@
 /* The layout of a copy of pffft_priv_impl.hpp as a C++ type, for what is a
-   template of it: the kernels (CplxPass and RealPass in fft/) and the drivers
-   (Fft in fft/fft.hpp).
+   template of it: the kernels (CplxPass and RealPass in fft/) and the structs
+   of the other files in fft/ (Setup, Passes, Transform and more).
 
    A backend is the SIMD of the copy (simd/pf_float.h, simd/pf_double.h:
    the preprocessor picked one) with its physical capabilities; a layout is

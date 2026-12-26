@@ -58,7 +58,13 @@
    instructions. It is one translation unit, of the files below in this order.
    None of them is a header of its own: each uses the macros and types of those
    before it. Before this file come pffft_precision_impl.h and what it includes:
-   the names, the precision and the SIMD backend of the copy. */
+   the names, the precision and the SIMD backend of the copy.
+
+   A function that is defined in a struct is implicitly inline, and GCC then
+   inlines it more often. So the functions of the structs have the mark
+   ALWAYS_INLINE or NEVER_INLINE. A function has no mark if it does not matter
+   what the compiler does: it runs a few times per transform, or only when a
+   setup is made. */
 
 /* clang-format off */
 #include "fft/sizes.hpp"
@@ -87,8 +93,7 @@
 #include "fft/reorder.hpp"
 #include "fft/steps_complex.hpp"
 #include "fft/steps_real.hpp"
-#include "fft/fft.hpp"
-#include "fft/execute.hpp"
+#include "fft/transform.hpp"
 #include "fft/convolution.hpp"
 #include "fft/api.hpp"
 
