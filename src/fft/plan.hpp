@@ -9,16 +9,12 @@
 
    License: see pffft_priv_impl.hpp. */
 
-/*
-  The pass plan of a setup that is not split: for each pass, its radix, l1,
-  ido and twiddles, in the order of the factors (pass_plan). The drivers below read them instead of
-  dividing per pass, as rfftf1_ps, rfftb1_ps and cfftf1_ps do (l1 = l2/ip and ido = n/l2, a division
-  of some 10 to 26 cycles on the way to the addresses of each pass). The real forward transform runs
-  the factors last to first, the backward one and the complex ones first to last; both real
-  directions take the same twiddles per factor (the forward offsets count
-  down from n-1, and the passes' twiddles add up to n-1).
-*/
-/* wa: the twiddles of the passes. vec_per_elem: the vectors of an element, 1 real, 2 complex. */
+/* The plan of the passes, in the order of the factors. The drivers below read radix, l1, ido and
+   the twiddles of a pass from it. A driver that computes l1 and ido, as those in passes.hpp do,
+   waits 10 to 26 cycles per pass for a division. In short transforms this is a part of the time
+   that counts.
+
+   wa: the twiddles of all passes. vec_per_elem: the vectors of an element, 1 real, 2 complex. */
 template <class L>
 typename Fft<L>::Plan Fft<L>::pass_plan([[maybe_unused]] const Factors& factors,
                                         [[maybe_unused]] const Scalar*  wa,
@@ -37,86 +33,57 @@ typename Fft<L>::Plan Fft<L>::pass_plan([[maybe_unused]] const Factors& factors,
 
 /* rfftf1_ps with the nf passes of pass */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::rfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                             Vec* work1, Vec* work2, int pf)
+typename Fft<L>::Vec* Fft<L>::rfftf1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
+                                             Vec* work2, int pf)
 {
-  Vec* in  = (Vec*) input_readonly;
-  Vec* out = (in == work2 ? work1 : work2);
-  assert(in != out && work1 != work2);
+  PassArrays arrays(input, work1, work2);
   for (int k = nf - 1; k >= 0; --k) {
-    rfftf_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa, pf);
-    if (out == work2) {
-      out = work1;
-      in  = work2;
-    } else {
-      out = work2;
-      in  = work1;
-    }
+    rfftf_pass_ps(pass[k], arrays.in, arrays.out, pf);
+    arrays.swap();
   }
-  return in;
-}
-
-/* the passes first .. last (0 to nf-1) of rfftb1_plan_ps, all with the
-   prefetching pf */
-template <class L>
-void Fft<L>::rfftb1_plan_passes(int first, int last, const Pass* pass, int pf, Vec*& in, Vec*& out,
-                                Vec* work1, Vec* work2)
-{
-  for (int k = first; k <= last; k++) {
-    rfftb_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa, pf);
-    if (out == work2) {
-      out = work1;
-      in  = work2;
-    } else {
-      out = work2;
-      in  = work1;
-    }
-  }
+  return arrays.result();
 }
 
 /* rfftb1_ps with the nf passes of pass */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::rfftb1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                             Vec* work1, Vec* work2, int pf)
+typename Fft<L>::Vec* Fft<L>::rfftb1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
+                                             Vec* work2, int pf)
 {
-  Vec*                       in       = (Vec*) input_readonly;
-  Vec*                       out      = (in == work2 ? work1 : work2);
-  [[maybe_unused]] const int pf_first = first_pass_flags(pf);
-  assert(in != out);
+  PassArrays arrays(input, work1, work2);
+  int        k = 0;
   if constexpr (L::prefetch) {
-    /* the first pass on its own, as in rfftb1_ps */
-    rfftb1_plan_passes(0, 0, pass, pf_first, in, out, work1, work2);
-    rfftb1_plan_passes(1, nf - 1, pass, pf, in, out, work1, work2);
-  } else {
-    rfftb1_plan_passes(0, nf - 1, pass, pf, in, out, work1, work2);
+    /* The first pass has a call of its own, because its flags differ. With one loop that picks the
+       flags per pass, short real transforms ran 3 to 8% slower on a Core i7-8700B with Clang
+       (lengths 64 to 160). Without L::prefetch the flags do not differ. */
+    rfftb_pass_ps(pass[k++], arrays.in, arrays.out, first_pass_flags(pf));
+    arrays.swap();
   }
-  return in;
+  for (; k < nf; ++k) {
+    rfftb_pass_ps(pass[k], arrays.in, arrays.out, pf);
+    arrays.swap();
+  }
+  return arrays.result();
 }
 
-/* The complex passes K1 to KL of pass (0 to nf-1: all of them). The macro uses the caller's
-   variables in, out, work1, work2, isign and pf. */
-#define CFFT_PLAN_PASSES(K1, KL)                                                       \
-  for (int k = K1; k <= KL; k++) {                                                     \
-    cfft_pass_ps(pass[k].ip, pass[k].ido, pass[k].l1, in, out, pass[k].wa, isign, pf); \
-    if (out == work2) {                                                                \
-      out = work1;                                                                     \
-      in  = work2;                                                                     \
-    } else {                                                                           \
-      out = work2;                                                                     \
-      in  = work1;                                                                     \
-    }                                                                                  \
+/* the passes first .. last-1 of the complex transforms */
+template <class L>
+void Fft<L>::cfft_plan_passes(int first, int last, const Pass* pass, PassArrays& arrays, int isign,
+                              int pf)
+{
+  for (int k = first; k < last; ++k) {
+    cfft_pass_ps(pass[k], arrays.in, arrays.out, isign, pf);
+    arrays.swap();
   }
+}
 
 /* cfftf1_ps with the nf passes of pass */
 template <class L>
-typename Fft<L>::Vec* Fft<L>::cfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                             Vec* work1, Vec* work2, int isign, int pf)
+typename Fft<L>::Vec* Fft<L>::cfftf1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
+                                             Vec* work2, int isign, int pf)
 {
-  Vec* in  = (Vec*) input_readonly;
-  Vec* out = (in == work2 ? work1 : work2);
-  assert(in != out && work1 != work2);
-  CFFT_PLAN_PASSES(0, nf - 1);
-  return in;
+  PassArrays arrays(input, work1, work2);
+  cfft_plan_passes(0, nf, pass, arrays, isign, pf);
+  return arrays.result();
 }
 
 /* The forward complex transform of a setup that is not split, from the
@@ -132,14 +99,12 @@ typename Fft<L>::Vec* Fft<L>::cfftf_il_ps(int nf, const Pass* pass, const Vec* i
                                           int pf)
 {
   const int p = pass[0].ip, M = pass[0].ido;
-  const int isign = -1;
-  Vec *     work1 = x, *work2 = y, *out = y;
-  assert(in != x && x != y && pass[0].l1 == 1 && split_top_fused(p, M));
+  assert(in != x && pass[0].l1 == 1 && split_top_fused(p, M));
   /* This function needs only one mode, so it does not call split_top_ps, which can run all. */
   SplitTop<L>::template call_mode<SPLIT_TOP_IL>(p, M, in, x, pass[0].wa, 0, 0, 0, pf);
-  in = x;
-  CFFT_PLAN_PASSES(1, nf - 1);
-  return (Vec*) in;
+  PassArrays arrays(x, x, y);
+  cfft_plan_passes(1, nf, pass, arrays, -1, pf);
+  return arrays.result();
 }
 
 /* The backward complex transform of a setup that is not split: as
@@ -150,17 +115,12 @@ template <class L>
 typename Fft<L>::Vec* Fft<L>::cfftb_il_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
                                           Vec* work2, int pf)
 {
-  const Vec* in    = input;
-  Vec*       out   = (in == work2 ? work1 : work2);
-  const int  isign = +1;
-  assert(in != out && work1 != work2);
-  CFFT_PLAN_PASSES(0, nf - 2);
+  PassArrays arrays(input, work1, work2);
+  cfft_plan_passes(0, nf - 1, pass, arrays, +1, pf);
   /* factorize_complex puts 8, 6 or 4 last */
   const Pass& last = pass[nf - 1];
   RadixList<8, 6, 4>::dispatch(last.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-    CplxPass<L, P>::backward_il(pf, last.l1, in, out);
+    CplxPass<L, P>::backward_il(pf, last.l1, arrays.in, arrays.out);
   });
-  return out;
+  return arrays.out;
 }
-
-#undef CFFT_PLAN_PASSES

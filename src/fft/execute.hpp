@@ -199,8 +199,8 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
 
   if (direction == PFFFT_FORWARD) {
     if (setup->transform == PFFFT_REAL) {
-      ib = rfftf1_ps(Ncvec * 2, input, buff[ib], buff[!ib], setup->twiddle, setup->factors.ifac,
-                     setup->pf) != buff[0];
+      ib = rfftf1_ps(Ncvec * 2, setup->factors.count(), input, buff[ib], buff[!ib], setup->twiddle,
+                     setup->factors.ifac, setup->pf) != buff[0];
     } else {
       ib = cfftf1_ps(Ncvec, input, buff[ib], buff[!ib], setup->twiddle, setup->factors.ifac, -1,
                      setup->pf) != buff[0];
@@ -218,8 +218,8 @@ void Fft<L>::transform_body_1(const Setup* setup, const Scalar* input, Scalar* o
       input = buff[!ib];
     }
     if (setup->transform == PFFFT_REAL) {
-      ib = rfftb1_ps(Ncvec * 2, input, buff[ib], buff[!ib], setup->twiddle, setup->factors.ifac,
-                     setup->pf) != buff[0];
+      ib = rfftb1_ps(Ncvec * 2, setup->factors.count(), input, buff[ib], buff[!ib], setup->twiddle,
+                     setup->factors.ifac, setup->pf) != buff[0];
     } else {
       ib = cfftf1_ps(Ncvec, input, buff[ib], buff[!ib], setup->twiddle, setup->factors.ifac, +1,
                      setup->pf) != buff[0];

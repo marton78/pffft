@@ -172,7 +172,7 @@ typename Fft<L>::Vec* Fft<L>::cfft_split_blocks_ps(int n, Vec* a, Vec* b, const 
                                                    const int* ifac, int isign, int levels,
                                                    Thresholds thr)
 {
-  cfft_pass_ps(ifac[2], n / ifac[2], 1, a, b, wa, isign,
+  cfft_pass_ps({wa, ifac[2], 1, n / ifac[2]}, a, b, isign,
                pf_flags(2 * (size_t) n * sizeof(Vec), thr));
   return cfft_split_sub_ps(n, a, b, wa, ifac, isign, levels, thr);
 }
@@ -302,58 +302,6 @@ void Fft<L>::split_real_inter_composed(int n, const int* ifac, int levels, const
   }
 }
 
-/* rfftf1_ps from its second pass on, the first one (radix ifac[nf+1],
-   ido == 1) done: in holds its output */
-template <class L>
-typename Fft<L>::Vec* Fft<L>::rfftf1_from2_ps(int n, Vec* in, Vec* work1, Vec* work2,
-                                              const Scalar* wa, const int* ifac, int pf)
-{
-  Vec* out = work2;
-  int  nf  = ifac[1];
-  int  l2  = n / ifac[nf + 1];
-  int  iw  = n - 1 - (ifac[nf + 1] - 1);
-  assert(in == work1 && nf >= 2); /* a split's leaves have 2 passes or more */
-  for (int k1 = 2; k1 <= nf; ++k1) {
-    int kh   = nf - k1;
-    int ip   = ifac[kh + 2];
-    int l1   = l2 / ip;
-    int ido  = n / l2;
-    iw      -= (ip - 1) * ido;
-    rfftf_pass_ps(ip, ido, l1, in, out, &wa[iw], pf);
-    l2 = l1;
-    if (out == work2) {
-      out = work1;
-      in  = work2;
-    } else {
-      out = work2;
-      in  = work1;
-    }
-  }
-  return in;
-}
-
-/* rfftb1_ps without its last pass (radix ifac[nf+1], ido == 1) */
-template <class L>
-typename Fft<L>::Vec* Fft<L>::rfftb1_but_last_ps(int n, const Vec* input_readonly, Vec* work1,
-                                                 Vec* work2, const Scalar* wa, const int* ifac,
-                                                 int pf)
-{
-  Vec*                       in       = (Vec*) input_readonly;
-  Vec*                       out      = work2;
-  int                        last     = ifac[1] - 1;
-  int                        l1       = 1;
-  int                        iw       = 0;
-  [[maybe_unused]] const int pf_first = first_pass_flags(pf);
-  assert(in == work1 && last >= 1); /* a split's leaves have 2 passes or more */
-  if constexpr (L::prefetch) {
-    rfftb1_passes(1, 1, n, wa, ifac, pf_first, l1, iw, in, out, work1, work2);
-    rfftb1_passes(2, last, n, wa, ifac, pf, l1, iw, in, out, work1, work2);
-  } else {
-    rfftb1_passes(1, last, n, wa, ifac, pf, l1, iw, in, out, work1, work2);
-  }
-  return in;
-}
-
 /* the composed forward after the sweep: the FFTs of the leaf blocks in x
    (their first pass done) and the passes of the levels above; returns
    x or y, the one with the result */
@@ -362,7 +310,7 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(int n, Vec* x, Vec* y, const Sca
                                                 const int* ifac, int levels, Thresholds thr)
 {
   [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  if (!levels) return rfftf1_from2_ps(n, x, x, y, wa, ifac, pf);
+  if (!levels) return rfftf1_ps(n, ifac[1] - 1, x, x, y, wa, ifac, pf);
   const int p = ifac[2], M = n / p;
   int       sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
@@ -372,10 +320,10 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_up_ps(int n, Vec* x, Vec* y, const Sca
                             levels - 1, thr);
   }
   if (res == y + (size_t) (p - 1) * M) {
-    rfftf_pass_ps(p, M, 1, y, x, wa, pf);
+    rfftf_pass_ps({wa, p, 1, M}, y, x, pf);
     return x;
   }
-  rfftf_pass_ps(p, M, 1, x, y, wa, pf);
+  rfftf_pass_ps({wa, p, 1, M}, x, y, pf);
   return y;
 }
 
@@ -387,9 +335,9 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_down_ps(int n, Vec* x, Vec* y, const S
                                                   const int* ifac, int levels, Thresholds thr)
 {
   [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  if (!levels) return rfftb1_but_last_ps(n, x, x, y, wa, ifac, pf);
+  if (!levels) return rfftb1_ps(n, ifac[1] - 1, x, x, y, wa, ifac, pf);
   const int p = ifac[2], M = n / p;
-  rfftb_pass_ps(p, M, 1, x, y, wa, pf);
+  rfftb_pass_ps({wa, p, 1, M}, x, y, pf);
   int sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
   Vec* res = nullptr;
@@ -417,7 +365,7 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
                                              const int* ifac, int levels, Thresholds thr)
 {
   [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  if (!levels) return rfftf1_ps(n, in, a, b, wa, ifac, pf);
+  if (!levels) return rfftf1_ps(n, ifac[1], in, a, b, wa, ifac, pf);
   if (thr.compose) {
     /* The uncomposed transform writes a first and then moves the data once more per level than
        this one. So with an odd number of levels this one starts in b, and both end in the same
@@ -439,10 +387,10 @@ typename Fft<L>::Vec* Fft<L>::rfftf_split_ps(int n, const Vec* in, Vec* a, Vec* 
                          wa + (p - 1) * M, sub, levels - 1, thr);
   }
   if (res == b + (size_t) (p - 1) * M) {
-    rfftf_pass_ps(p, M, 1, b, a, wa, pf);
+    rfftf_pass_ps({wa, p, 1, M}, b, a, pf);
     return a;
   }
-  rfftf_pass_ps(p, M, 1, a, b, wa, pf);
+  rfftf_pass_ps({wa, p, 1, M}, a, b, pf);
   return b;
 }
 
@@ -454,7 +402,7 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
                                              const int* ifac, int levels, Thresholds thr)
 {
   [[maybe_unused]] const int pf = pf_flags((size_t) n * sizeof(Vec), thr);
-  if (!levels) return rfftb1_ps(n, a, a, b, wa, ifac, pf);
+  if (!levels) return rfftb1_ps(n, ifac[1], a, a, b, wa, ifac, pf);
   if (thr.compose) {
     Vec* leaves = rfftb_split_down_ps(n, a, b, wa, ifac, levels, thr);
     Vec* out    = leaves == a ? b : a;
@@ -464,7 +412,7 @@ typename Fft<L>::Vec* Fft<L>::rfftb_split_ps(int n, Vec* a, Vec* b, const Scalar
     return out;
   }
   const int p = ifac[2], M = n / p;
-  rfftb_pass_ps(p, M, 1, a, b, wa, pf);
+  rfftb_pass_ps({wa, p, 1, M}, a, b, pf);
   int sub[IFAC_MAX_SIZE];
   split_sub_ifac(ifac, sub);
   Vec* res = nullptr;

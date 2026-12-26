@@ -232,12 +232,46 @@ struct Fft
     bool bwd_flip;
   };
 
-  /* one pass of a transform that is not split (Factors::for_each_pass) */
+  /* One pass of a transform. Factors::for_each_pass explains ip, l1 and ido. */
   struct Pass
   {
     const Scalar* wa; /* the pass's twiddles */
     int           ip; /* the radix */
     int           l1, ido;
+  };
+
+  /* The arrays of a run of passes. A pass reads `in` and writes `out`. Then swap() makes this
+     output the input of the next pass, which writes the other one of the two work arrays. */
+  struct PassArrays
+  {
+    const Vec* in;
+    Vec*       out;
+    Vec *      work1, *work2;
+
+    /* The first pass writes work2, or work1 if the input is in work2. */
+    ALWAYS_INLINE() PassArrays(const Vec* input, Vec* w1, Vec* w2)
+    : in(input), out(input == w2 ? w1 : w2), work1(w1), work2(w2)
+    {
+      assert(work1 != work2);
+    }
+    /* Not `in = out`: with that, Clang's drivers for 64-bit Arm execute a few instructions more. */
+    ALWAYS_INLINE(void) swap()
+    {
+      if (out == work2) {
+        out = work1;
+        in  = work2;
+      } else {
+        out = work2;
+        in  = work1;
+      }
+    }
+    /* The output of the last pass, to be called after swap(). `in` is then one of the work arrays
+       and not the input of the transform, so the cast may remove const. */
+    ALWAYS_INLINE(Vec*) result() const
+    {
+      assert(in == work1 || in == work2);
+      return (Vec*) in;
+    }
   };
 
   /* All passes of a transform that is not split, in the order of the factors. With one lane there
@@ -320,20 +354,14 @@ struct Fft
   static void    pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa);
 
   /* the passes, one after the other over the whole array */
-  static ALWAYS_INLINE(void) rfftf_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out,
-                                           const Scalar* wa, int pf);
-  static ALWAYS_INLINE(void) rfftb_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out,
-                                           const Scalar* wa, int pf);
-  static ALWAYS_INLINE(void) cfft_pass_ps(int ip, int ido, int l1, const Vec* in, Vec* out,
-                                          const Scalar* wa, int isign, int pf);
-  static NEVER_INLINE(Vec*)  rfftf1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
+  static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out, int pf);
+  static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int pf);
+  static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, int isign, int pf);
+  static NEVER_INLINE(Vec*)  rfftf1_ps(int n, int nf, const Vec* input, Vec* work1, Vec* work2,
                                        const Scalar* wa, const int* ifac, int pf);
-  static ALWAYS_INLINE(void) rfftb1_passes(int first, int last, int n, const Scalar* wa,
-                                           const int* ifac, int pf, int& l1, int& iw, Vec*& in,
-                                           Vec*& out, Vec* work1, Vec* work2);
-  static NEVER_INLINE(Vec*)  rfftb1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
+  static NEVER_INLINE(Vec*)  rfftb1_ps(int n, int nf, const Vec* input, Vec* work1, Vec* work2,
                                        const Scalar* wa, const int* ifac, int pf);
-  static NEVER_INLINE(Vec*)  cfftf1_ps(int n, const Vec* input_readonly, Vec* work1, Vec* work2,
+  static NEVER_INLINE(Vec*)  cfftf1_ps(int n, const Vec* input, Vec* work1, Vec* work2,
                                        const Scalar* wa, const int* ifac, int isign, int pf);
 
   /* the split transforms: their blocks one after the other */
@@ -353,11 +381,6 @@ struct Fft
   template <int r>
   static NEVER_INLINE(void) split_real_inter_composed(int n, const int* ifac, int levels,
                                                       const Vec* RESTRICT src, Vec* RESTRICT out);
-  static NEVER_INLINE(Vec*) rfftf1_from2_ps(int n, Vec* in, Vec* work1, Vec* work2,
-                                            const Scalar* wa, const int* ifac, int pf);
-  static NEVER_INLINE(Vec*) rfftb1_but_last_ps(int n, const Vec* input_readonly, Vec* work1,
-                                               Vec* work2, const Scalar* wa, const int* ifac,
-                                               int pf);
   static Vec* rfftf_split_up_ps(int n, Vec* x, Vec* y, const Scalar* wa, const int* ifac,
                                 int levels, Thresholds thr);
   static Vec* rfftb_split_down_ps(int n, Vec* x, Vec* y, const Scalar* wa, const int* ifac,
@@ -376,18 +399,18 @@ struct Fft
 
   /* the passes of a setup that is not split, by its plan */
   static Plan                pass_plan(const Factors& factors, const Scalar* wa, int vec_per_elem);
-  static NEVER_INLINE(Vec*)  cfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                            Vec* work1, Vec* work2, int isign, int pf);
+  static ALWAYS_INLINE(void) cfft_plan_passes(int first, int last, const Pass* pass,
+                                              PassArrays& arrays, int isign, int pf);
+  static NEVER_INLINE(Vec*)  cfftf1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
+                                            Vec* work2, int isign, int pf);
   static NEVER_INLINE(Vec*)  cfftf_il_ps(int nf, const Pass* pass, const Vec* in, Vec* x, Vec* y,
                                          int pf);
   static NEVER_INLINE(Vec*)  cfftb_il_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
                                          Vec* work2, int pf);
-  static NEVER_INLINE(Vec*)  rfftf1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                            Vec* work1, Vec* work2, int pf);
-  static ALWAYS_INLINE(void) rfftb1_plan_passes(int first, int last, const Pass* pass, int pf,
-                                                Vec*& in, Vec*& out, Vec* work1, Vec* work2);
-  static NEVER_INLINE(Vec*)  rfftb1_plan_ps(int nf, const Pass* pass, const Vec* input_readonly,
-                                            Vec* work1, Vec* work2, int pf);
+  static NEVER_INLINE(Vec*)  rfftf1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
+                                            Vec* work2, int pf);
+  static NEVER_INLINE(Vec*)  rfftb1_plan_ps(int nf, const Pass* pass, const Vec* input, Vec* work1,
+                                            Vec* work2, int pf);
 
   /* between the order of the passes and the canonical one */
   static ALWAYS_INLINE(void) zreorder(const Setup* setup, const Scalar* in, Scalar* out,

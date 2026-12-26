@@ -3,7 +3,6 @@
 *transform
 *transform_internal
 rfftf1_ps
-rfftf1_from2_ps
 radf4_ps
 radf4<0>
 radf2_ps
@@ -21,7 +20,6 @@ radf4<4>
 real_finalize_reorder
 *real_finalize
 rfftb1_ps
-rfftb1_but_last_ps
 real_reorder_preprocess
 *real_preprocess
 radb4_ps

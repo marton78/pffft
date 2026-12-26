@@ -334,7 +334,7 @@ offsets modulo 64 than the plain build has.
 
 Moving functions in the source can change the code as well: with six
 functions moved to the end of the file, gcc 15.2 compiled one of the real
-split's functions (`rfftb1_but_last_ps`) to 379 instead of 520 instructions.
+split's functions to 379 instead of 520 instructions.
 That function runs only in split transforms, so that probe still compared
 the same code at short lengths, but only `layout.py diff` tells.
 
