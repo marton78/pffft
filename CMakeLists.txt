@@ -294,6 +294,12 @@ add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h 
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)
   add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})
+  # pffft_stage_objects() below gives the object library the compile options of
+  # PFFFT, which contain the directory's. If the object library also had the
+  # directory's options of its own, those would come first, and CMake drops an
+  # option that repeats. A -march of the directory would then stand before that
+  # of TARGET_C_ARCH=auto and no longer win.
+  set_property(TARGET PFFFT_objects PROPERTY COMPILE_OPTIONS "")
 endif()
 pffft_library_begin(PFFFT C)
 # pffft_common.c holds functions of both precisions (pffft_new_setup_tuned and

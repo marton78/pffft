@@ -5,7 +5,27 @@
    pf_float.h and pf_double.h include this file then. Two headers define a
    struct with eight lanes (pf_avx_float.h, pf_avx512_double.h) and say its name
    in PF_OPS_EIGHT. The translation unit then has two structs: PF_OPS_EIGHT,
-   and PF_OPS with four lanes, which another header defines. A struct has
+   and PF_OPS with four lanes, which another header defines.
+
+   The struct is in an unnamed namespace: every file that is compiled with
+   flags of its own has its own.
+
+   The rules for all functions of a struct
+
+   All are static and always inlined. They take vectors by value, and their
+   outputs, where they have several, as references. An input may be at the place
+   of an output; load_transpose8 reads memory, which its outputs must not be in.
+   interleave2 and uninterleave2 of some backends take their inputs by const
+   reference, because a vector is two registers there or the shuffle goes through
+   memory. The function then chooses the order in which it loads the halves of
+   the inputs, and it writes an output only after it has read both inputs. set1
+   takes the scalar as the backend's compilers do best with, by value or, where
+   it is a load that fills all lanes, by reference.
+
+   A backend may have functions besides these, as pf_avx_double.h has for pairs
+   of doubles. Its member pair_access says where the kernels use them.
+
+   The types and the constants
 
      Scalar, Vec            the types; code that is a template of the layout
                             names the vector type as a member and never
@@ -45,6 +65,9 @@
                             bytes: that of Vec, or more where Vec has less
                             than its registers (the AVX vectors, and float with
                             NEON on 64-bit Arm and with WebAssembly)
+
+   The functions
+
      zero(), set1(s)        all lanes 0, all lanes s
      add, sub, mul(a, b)
      madd(a, b, c)          a*b + c. How often the result is rounded depends on
@@ -123,20 +146,42 @@
                             of interleave2(re, im)
      prefetchw(p)           a prefetch of the line at p for writing
      l1_way_bytes           the bytes of one way of the L1 data cache of the
-                            cores whose 256-bit stores need it (see CplxPass<L, 8>)
+                            cores whose 256-bit stores need it (see CplxPass<L, 8>) */
+#ifndef PF_OPS_H
+#define PF_OPS_H
 
-   All are static and always inlined. They take vectors by value, and their
-   outputs, where they have several, as references. An input may be at the place
-   of an output; load_transpose8 reads memory, which its outputs must not be in.
-   interleave2 and uninterleave2 of some backends take their inputs by const
-   reference, because a vector is two registers there or the shuffle goes through
-   memory. The function then chooses the order in which it loads the halves of
-   the inputs, and it writes an output only after it has read both inputs. set1
-   takes the scalar as the backend's compilers do best with, by value or, where
-   it is a load that fills all lanes, by reference.
+#ifndef PF_OPS_ARITHMETIC
+#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_CALLS
+#endif
 
-   A backend may have functions besides these, as pf_avx_double.h has for pairs
-   of doubles. Its member pair_access says where the kernels use them.
+static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
+#ifdef PF_OPS_EIGHT
+static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS,
+              "the macros below do not suit the struct with eight lanes");
+#endif
+
+/* the types by their old names, for code that is not a template of a layout
+   (pf_mixer.cpp) */
+using v4sf       = PF_OPS::Reg;
+using v4sf_union = PF_OPS::Union;
+
+/* The macros
+
+   They use the Ops in scope: a template of the layout L that uses them
+   has L::Ops as its member Ops, other code says using Ops = PF_OPS. There is
+   none at file scope, so that a template without the member does not compile,
+   instead of taking the file's.
+
+   The code shared by the backends writes the macros below (VADD(a, b)), not
+   the functions (Ops::add(a, b)), because add is not the same thing for all
+   of them. With one lane and on RISC-V it is an operator, which must stand
+   in one expression with the multiply for the compiler to fuse the two, so
+   a function would change the results. Where a vector is two registers it is
+   two operations in one expression, and without FMA the order in which madd
+   evaluates its arguments counts; there functions of whole vectors make
+   some loops longer. PF_OPS_ARITHMETIC is a macro of the file, not a member
+   of the struct, for the same reason: choosing by the struct would put a
+   function between the macro and the operation.
 
    How the macros of the arithmetic (VZERO, LD_PS1, VADD, VSUB, VMUL, VDIV,
    VMADD, VNMADD) use the struct is the backend's choice, whichever keeps the
@@ -175,43 +220,7 @@
 
    A backend can also have a macro of its own for interleave2, uninterleave2
    or transpose4, where a call of the function alone makes a loop longer: its
-   header then defines INTERLEAVE2, UNINTERLEAVE2 or VTRANSPOSE4.
-
-   The struct is in an unnamed namespace: every file that is compiled with
-   flags of its own has its own.
-
-   The code shared by the backends writes the macros below (VADD(a, b)), not
-   the functions (Ops::add(a, b)), because add is not the same thing for all
-   of them. With one lane and on RISC-V it is an operator, which must stand
-   in one expression with the multiply for the compiler to fuse the two, so
-   a function would change the results. Where a vector is two registers it is
-   two operations in one expression, and without FMA the order in which madd
-   evaluates its arguments counts; there functions of whole vectors make
-   some loops longer. PF_OPS_ARITHMETIC is a macro of the file, not a member
-   of the struct, for the same reason: choosing by the struct would put a
-   function between the macro and the operation.
-
-   The macros use the Ops in scope: a template of the layout L that uses them
-   has L::Ops as its member Ops, other code says using Ops = PF_OPS. There is
-   none at file scope, so that a template without the member does not compile,
-   instead of taking the file's. */
-#ifndef PF_OPS_H
-#define PF_OPS_H
-
-#ifndef PF_OPS_ARITHMETIC
-#  define PF_OPS_ARITHMETIC PF_ARITHMETIC_CALLS
-#endif
-
-static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
-#ifdef PF_OPS_EIGHT
-static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS,
-              "the macros below do not suit the struct with eight lanes");
-#endif
-
-/* the types by their old names, for code that is not a template of a layout
-   (pf_mixer.cpp) */
-using v4sf       = PF_OPS::Reg;
-using v4sf_union = PF_OPS::Union;
+   header then defines INTERLEAVE2, UNINTERLEAVE2 or VTRANSPOSE4. */
 
 /* VMADD(a, b, c) is a*b + c. VNMADD(a, b, c) is c - a*b, as fnmadd of x86. The fnmadd of 64-bit
    Arm, RISC-V and PowerPC is another operation: -(a*b) - c. */
@@ -259,7 +268,8 @@ using v4sf_union = PF_OPS::Union;
 #define SVNMADD(f, v, c) VNMADD(LD_PS1(f), v, c)
 
 /* The complex products a *= b and a *= conj(b). ar and br are vectors of real parts, ai and bi of
-   imaginary parts. As functions, they make some loops of the passes up to 8% longer: GCC for
+   imaginary parts. br and bi must not contain ar or ai, which the macros overwrite.
+   As functions, they make some loops of the passes up to 8% longer: GCC for
    64-bit Arm and Clang with SSE2, both for double. */
 #define VCPLXMUL(ar, ai, br, bi)               \
   do {                                         \

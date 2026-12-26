@@ -20,5 +20,5 @@
 #  include "pf_mixer.cpp"
 /* the CPU features this copy's flags enable, for the choice
    (pfdsp_dispatch.cpp) */
-const unsigned pfdsp_neon_compiled[2] = {PF_ARM_COMPILED, PF_ARM_COMPILED_OTHER};
+const pfdsp_flags pfdsp_neon_flags = {PF_ARM_COMPILED, PF_ARM_COMPILED_OTHER};
 #endif

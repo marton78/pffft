@@ -4,10 +4,11 @@ src/pffft_tuning.h that they make.
 
     python3 benchmarks/tune.py [REV] [--only LIST] [--target T] [--cmake ARGS] [--max N]
                            [--launches 2] [--trials 2] [--quick] [-o DIR]
+    python3 benchmarks/tune.py --selftest
 
 REV is the revision to measure (default: the working tree), built once as a
-shared library. Each threshold of pffft_tuning_t is swept on its own, every
-value a --tune of that one library (bench_fft --tune), so that all values run
+shared library. Each of these thresholds of pffft_tuning_t is swept on its own,
+every value a --tune of that one library (bench_fft --tune), so that all values run
 the same code side by side in one process:
 
   split     split_max_real and split_max_complex: 128 KiB to 16 MiB and never,
@@ -39,6 +40,8 @@ the same code side by side in one process:
             radix), single precision only: the [re | im] kernels of those
             builds.
 
+eight_lanes_max_complex is not swept: the row keeps the default.
+
 Per threshold, kind (real, complex) and precision it prints the speed of each
 value against the default this CPU gets now (geometric mean over the lengths,
 median over launches x trials), the best value, and then the table row. A
@@ -58,6 +61,7 @@ prefetching code out, and the row must also serve builds that have it.
 --max N: no lengths above N (for a machine with little memory: the
 4194304-point complex transforms of all the values take about 1.5 GB in
 double precision).
+--selftest: check that the row has every threshold of the struct, in its order.
 """
 from __future__ import annotations
 
@@ -70,12 +74,43 @@ import shlex
 import statistics
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import results
 import targets
 from results import KIB, MIB, NEVER, format_size, geomean_pct, parse_size
 
-# knob -> (tuning keys, values, kinds, sizes); 0 for radix6 is "no radix-6 pass"
+
+class Threshold(NamedTuple):
+    field: str  # of pffft_tuning_t, and of a row of src/pffft_tuning.h
+    key: str    # of bench_fft --tune
+    knob: str   # what --only names
+    xform: str
+
+
+# in the order of the fields: table_row() writes the row from this list
+THRESHOLDS = (
+    Threshold("split_max_real", "split_real", "split", "real"),
+    Threshold("split_max_complex", "split_complex", "split", "cplx"),
+    Threshold("prefetch_min_real", "prefetch_real", "prefetch", "real"),
+    Threshold("prefetch_min_complex", "prefetch_complex", "prefetch", "cplx"),
+    Threshold("radix6_max", "radix6", "radix6", "real"),
+    Threshold("whole_lines_min_real", "whole_lines_real", "whole_lines", "real"),
+    Threshold("whole_lines_min_complex", "whole_lines_complex", "whole_lines", "cplx"),
+    Threshold("split_level_sweeps_min_real", "level_sweeps_real", "level_sweeps", "real"),
+    Threshold("split_level_sweeps_min_complex", "level_sweeps_complex", "level_sweeps", "cplx"),
+    Threshold("wide_rows_min_real", "rows_min_real", "rows_min", "real"),
+    Threshold("wide_rows_min_complex", "rows_min_complex", "rows_min", "cplx"),
+    Threshold("wide_rows_max_real", "rows_max_real", "rows_max", "real"),
+    Threshold("wide_rows_max_complex", "rows_max_complex", "rows_max", "cplx"),
+    Threshold("wide_ri_min_complex", "ri_min", "ri_min", "cplx"),
+    Threshold("wide_ri4_max_complex", "ri4_max", "ri4_max", "cplx"),
+    Threshold("wide_ri6_max_complex", "ri6_max", "ri6_max", "cplx"),
+    Threshold("wide_ri8_max_complex", "ri8_max", "ri8_max", "cplx"),
+    Threshold("eight_lanes_max_complex", "eight", "eight", "cplx"),
+)
+
+# the values of the sweeps; 0 for radix6 is "no radix-6 pass"
 SPLIT_VALUES = [128 * KIB, 256 * KIB, 512 * KIB, MIB, 2 * MIB, 4 * MIB, 8 * MIB, 16 * MIB, NEVER]
 PREFETCH_VALUES = [8 * KIB, 12 * KIB, 16 * KIB, 24 * KIB, 32 * KIB, 48 * KIB, 64 * KIB, NEVER]
 RADIX6_VALUES = [0, 8 * KIB, 16 * KIB, 32 * KIB, 64 * KIB]
@@ -141,7 +176,10 @@ def main() -> None:
                     help='CMake arguments for the library, as one value: --cmake="-DTARGET_C_ARCH=..."')
     ap.add_argument("--max", type=int, default=0, help="no lengths above this")
     ap.add_argument("-o", metavar="DIR", type=Path, help="write the CSV of each sweep to DIR")
+    ap.add_argument("--selftest", action="store_true", help="check that the row has every threshold")
     args = ap.parse_args()
+    if args.selftest:
+        sys.exit(selftest())
     if args.quick:
         args.launches = args.trials = 1
     knobs = [k.strip() for k in args.only.split(",") if k.strip()]
@@ -169,29 +207,22 @@ def main() -> None:
     meta, best = {}, {}
     for knob in knobs:
         if knob == "split":
-            sweep = dict(keys=("split_real", "split_complex"), values=SPLIT_VALUES,
-                         sizes=lengths(65536, 4194304), xforms="real,cplx")
+            sweep = dict(values=SPLIT_VALUES, sizes=lengths(65536, 4194304), xforms="real,cplx")
         elif knob == "prefetch":
-            sweep = dict(keys=("prefetch_real", "prefetch_complex"), values=PREFETCH_VALUES,
-                         sizes=lengths(1024, 262144),
-                         xforms="real,cplx")
+            sweep = dict(values=PREFETCH_VALUES, sizes=lengths(1024, 262144), xforms="real,cplx")
         elif knob == "whole_lines":
-            sweep = dict(keys=("whole_lines_real", "whole_lines_complex"), values=WHOLE_LINES_VALUES,
-                         sizes=lengths(8192, 4194304), xforms="real,cplx")
+            sweep = dict(values=WHOLE_LINES_VALUES, sizes=lengths(8192, 4194304), xforms="real,cplx")
         elif knob in ("rows_min", "rows_max"):
             lo, hi, values = (64, 16384, ROWS_MIN_VALUES) if knob == "rows_min" else (2048, 262144, ROWS_MAX_VALUES)
-            sweep = dict(keys=(f"{knob}_real", f"{knob}_complex"), values=values, sizes=lengths(lo, hi),
-                         xforms="real,cplx", prec="f32")
+            sweep = dict(values=values, sizes=lengths(lo, hi), xforms="real,cplx", prec="f32")
         elif knob in RI_KNOBS:
             values, sizes = ((RI_MIN_VALUES, cplx_lengths(32, 2048, 0)) if knob == "ri_min" else
                              (RI_MAX_VALUES, cplx_lengths(2048, 4194304, int(knob[2]))))
-            sweep = dict(keys=(knob,), values=values, sizes=sizes, xforms="cplx", prec="f32")
+            sweep = dict(values=values, sizes=sizes, xforms="cplx", prec="f32")
         elif knob == "level_sweeps":
-            sweep = dict(keys=("level_sweeps_real", "level_sweeps_complex"), values=LEVEL_SWEEPS_VALUES,
-                         sizes=lengths(262144, 4194304), xforms="real,cplx")
+            sweep = dict(values=LEVEL_SWEEPS_VALUES, sizes=lengths(262144, 4194304), xforms="real,cplx")
         else:
-            sweep = dict(keys=("radix6",), values=RADIX6_VALUES, sizes=lengths(1536, 98304, odd=(3, 9, 15)),
-                         xforms="real")
+            sweep = dict(values=RADIX6_VALUES, sizes=lengths(1536, 98304, odd=(3, 9, 15)), xforms="real")
         sizes = [n for n in sweep["sizes"] if not args.max or n <= args.max]
         sizes = sizes[::2] if args.quick else sizes
         knob_lib = build(target, src, extra + generic_x86_args()) if knob == "prefetch" else lib
@@ -200,7 +231,11 @@ def main() -> None:
             results.write_csv(args.o / f"tune-{knob}.csv", meta, rows)
         best[knob] = report(knob, sweep, meta, rows)
 
-    print_row(meta, best)
+    print(f"\npffft sees: {meta.get('pffft_cpu') or 'nothing (a revision from before the tuning?)'}")
+    print(f"machine: {meta.get('cpu')}, {meta.get('os')}, {meta.get('compiler')}")
+    print("row for src/pffft_tuning.h (above the row that matches now; ids as found, widen them\n"
+          "to the family or the core type if you know it):\n")
+    print(table_row(meta, best))
 
 
 def build(target, src, extra):
@@ -242,7 +277,8 @@ def run_sweep(target, harness, lib, knob, sweep, sizes, args):
     for v in sweep["values"]:
         label = f"{knob}-{format_size(v)}"
         libs[label] = lib
-        bench_args += ["--tune", f"{label}=" + ",".join(f"{k}={format_size(v)}" for k in sweep["keys"])]
+        settings = ",".join(f"{t.key}={format_size(v)}" for t in THRESHOLDS if t.knob == knob)
+        bench_args += ["--tune", f"{label}={settings}"]
     rows, meta = [], {}
     for launch in range(args.launches):
         print(f"{knob}: launch {launch + 1} of {args.launches}", file=sys.stderr)
@@ -256,13 +292,8 @@ def run_sweep(target, harness, lib, knob, sweep, sizes, args):
 
 def default_value(meta, knob, xform) -> int | None:
     """The default this CPU gets now, from the CSV header's "tuning default"."""
-    text = meta.get("tuning default", "")
-    kind = "real" if xform == "real" else "complex"
-    key = {"split": f"split_{kind}", "prefetch": f"prefetch_{kind}", "radix6": "radix6",
-           "whole_lines": f"whole_lines_{kind}", "level_sweeps": f"level_sweeps_{kind}",
-           "rows_min": f"rows_min_{kind}", "rows_max": f"rows_max_{kind}",
-           **{k: k for k in RI_KNOBS}}[knob]
-    m = re.search(rf"\b{key}=(\w+)", text)
+    key = next(t.key for t in THRESHOLDS if (t.knob, t.xform) == (knob, xform))
+    m = re.search(rf"\b{key}=(\w+)", meta.get("tuning default", ""))
     if not m:
         return None
     return parse_size(m.group(1))
@@ -329,9 +360,9 @@ def choose(scores: dict, default) -> int:
     return pick
 
 
-def print_row(meta, best) -> None:
+def table_row(meta, best) -> str:
+    """The row for src/pffft_tuning.h: the best values, and the default where nothing was swept."""
     cpu = meta.get("pffft_cpu", "")
-    print(f"\npffft sees: {cpu or 'nothing (a revision from before the tuning?)'}")
     m_x86 = re.match(r"x86 (.+?) family 0x([0-9a-f]+) model 0x([0-9a-f]+)", cpu)
     m_arm = re.match(r"Arm implementer 0x([0-9a-f]+) part 0x([0-9a-f]+)", cpu)
     if m_x86:
@@ -344,22 +375,49 @@ def print_row(meta, best) -> None:
         head = f'PFFFT_CPU_ARM, 0x{int(m_arm.group(1), 16):02x}, {part}, {part}'
     else:
         head = "PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF"
-    dflt = {}
-    keys = (("split_real", "split", "real"), ("split_complex", "split", "cplx"),
-            ("prefetch_real", "prefetch", "real"), ("prefetch_complex", "prefetch", "cplx"),
-            ("radix6", "radix6", "real"), ("whole_lines_real", "whole_lines", "real"), ("whole_lines_complex", "whole_lines", "cplx"),
-            ("level_sweeps_real", "level_sweeps", "real"), ("level_sweeps_complex", "level_sweeps", "cplx"),
-            ("rows_min_real", "rows_min", "real"), ("rows_min_complex", "rows_min", "cplx"),
-            ("rows_max_real", "rows_max", "real"), ("rows_max_complex", "rows_max", "cplx"),
-            *((k, k, "cplx") for k in RI_KNOBS))
-    for key, knob, xform in keys:
-        v = best.get(knob, {}).get(xform)
-        dflt[key] = v if v is not None else default_value(meta, knob, xform)
-    vals = ", ".join(c_value(dflt[k], knob == "level_sweeps") if dflt[k] is not None else "?" for k, knob, _ in keys)
-    print(f"machine: {meta.get('cpu')}, {meta.get('os')}, {meta.get('compiler')}")
-    print("row for src/pffft_tuning.h (above the row that matches now; ids as found, widen them\n"
-          "to the family or the core type if you know it):\n")
-    print(f'  {{"{meta.get("cpu", "?")}", {head},\n   {vals}}},')
+    values = []
+    for t in THRESHOLDS:
+        v = best.get(t.knob, {}).get(t.xform)
+        if v is None:
+            v = default_value(meta, t.knob, t.xform)
+        values.append(c_value(v, t.knob == "level_sweeps") if v is not None else "?")
+    return f'  {{"{meta.get("cpu", "?")}", {head},\n   {", ".join(values)}}},'
+
+
+def c_body(path: str, start: str, end: str) -> str:
+    """The C code of a file from start (a regular expression) to end, without comments."""
+    text = re.sub(r"/\*.*?\*/", "", (targets.REPO / path).read_text(), flags=re.S)
+    return re.split(start, text, maxsplit=1)[1].split(end, 1)[0]
+
+
+def selftest() -> int:
+    """Compares THRESHOLDS and a row with the C sources: the struct, the table, the names of the keys."""
+    failed = 0
+
+    def check(ok, what):
+        nonlocal failed
+        failed += not ok
+        print(f"{'ok' if ok else 'FAILED'}: {what}")
+
+    struct = re.findall(r"\bsize_t (\w+);", c_body("include/pffft/pffft_types.h", r"struct pffft_tuning_t \{", "}"))
+    fields = [f for f in struct if f != "size"]
+    columns = re.findall(r"\w+", c_body("src/pffft_tuning.h", r"\btuning_rule (?=split_)", ";"))
+    check(fields == columns, f"the table has a column for each of the {len(fields)} thresholds of the struct")
+    check(fields == [t.field for t in THRESHOLDS], "THRESHOLDS has the fields of the struct, in their order")
+    names = re.findall(r'"(\w+)"', c_body("benchmarks/accuracy.c", r"\bnames\[\d+\] = \{", "}"))
+    values = re.findall(r"t->(\w+)", c_body("benchmarks/accuracy.c", r"\bvalues\[\d+\] = \{", "}"))
+    check([(t.key, t.field) for t in THRESHOLDS] == list(zip(names, values)),
+          "bench_fft writes each threshold under the key that THRESHOLDS has")
+
+    # defaults from bench_fft, a different one for each field, and the row made of them
+    default = {f: 100 + i for i, f in enumerate(fields)}
+    header = ",".join(f"{name}={default.get(f)}" for name, f in zip(names, values))
+    row = table_row({"cpu": "a CPU", "pffft_cpu": "", "tuning default": header}, {})
+    printed = [int(v) for v in re.findall(r"(?:BYTES|BLOCKS)\((\d+)\)", row)]
+    check(printed == [default[f] for f in columns], "a row has the value of each threshold in its column")
+    row = table_row({"tuning default": header}, {"split": {"real": MIB, "cplx": NEVER}})
+    check("BYTES(1 * MIB), NEVER, BYTES(102)," in row, "a row has the values that a sweep found")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

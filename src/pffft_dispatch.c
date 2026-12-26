@@ -12,6 +12,7 @@
 #define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
 #include "pf_cpu_features.h"
 #include "pffft_dispatch.h"
+#include "pffft_setup_head.h"
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #  define PFFFT_TABLE_HIDDEN __attribute__((visibility("hidden")))

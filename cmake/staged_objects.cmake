@@ -10,7 +10,9 @@
 #       the staged objects of the sources, for the sources of the library
 #   - function: pffft_stage_objects(<target> <object_target>) after the library's own settings:
 #       <object_target> (an object library of the sources) compiles with <target>'s
-#       settings, and a custom command stages its objects
+#       settings, and a custom command stages its objects. Clear the COMPILE_OPTIONS
+#       that <object_target> gets from the directory when it is created: <target> has
+#       them too, in its own order
 #
 # The staged objects take the names that CMake's Makefile and Ninja
 # generators give the objects (pffft.cpp.o, pffft.cpp.obj), in the order of the
@@ -104,36 +106,6 @@ endfunction()
 function(pffft_stage_objects target object_target)
     get_target_property(_srcs ${object_target} SOURCES)
     pffft_staged_objects(_staged ${object_target} ${_srcs})
-    # the compile options of the library in its order: the object library
-    # starts with those of the directory, which the library's include
-    # already, and CMake keeps the first of options that repeat, so they
-    # would come before those that the library puts first (the -march of
-    # TARGET_C_ARCH=auto, which one of the directory must follow and win)
-    get_directory_property(_dir_opts COMPILE_OPTIONS)
-    get_target_property(_own_opts ${object_target} COMPILE_OPTIONS)
-    if (NOT _own_opts)
-        set(_own_opts "")
-    endif()
-    if (_dir_opts)
-        list(LENGTH _dir_opts _n)
-        list(LENGTH _own_opts _n_own)
-        math(EXPR _last "${_n} - 1")
-        set(_head "")
-        if (NOT _n_own LESS _n)
-            foreach (_i RANGE ${_last})
-                list(GET _own_opts ${_i} _o)
-                list(APPEND _head "${_o}")
-            endforeach()
-        endif()
-        if (NOT "${_head}" STREQUAL "${_dir_opts}")
-            message(FATAL_ERROR "pffft_stage_objects: ${object_target} must be created in the directory of the call "
-                                "and its compile options must start with the directory's")
-        endif()
-        foreach (_i RANGE ${_last})
-            list(REMOVE_AT _own_opts 0)
-        endforeach()
-        set_property(TARGET ${object_target} PROPERTY COMPILE_OPTIONS ${_own_opts})
-    endif()
     # the settings of the library: those it has when it is generated,
     # those a parent project adds after this call included
     target_compile_definitions(${object_target} PRIVATE $<TARGET_PROPERTY:${target},COMPILE_DEFINITIONS>)

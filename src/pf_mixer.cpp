@@ -584,6 +584,45 @@ shift_limited_unroll_A_sse_data_t shift_limited_unroll_A_sse_init(float relative
 }
 
 
+/* The steps of the _sse_ mixers. They take four complex numbers at a time, the
+   real parts in one vector and the imaginary parts in the other.
+   They are macros, because GCC makes some loops longer with inline functions:
+   with the scalar backend, GCC vectorizes these lines only if they stand in the
+   loop itself. */
+static_assert(PF_SHIFT_LIMITED_SIMD_SZ == Ops::lanes && PF_SHIFT_RECURSIVE_SIMD_SSE_SZ == Ops::lanes &&
+              PF_SHIFT_LIMITED_UNROLL_SIZE % Ops::lanes == 0, "a block of a mixer has whole vectors");
+
+/* out_re + i*out_im = (re + i*im) * (cos_vals + i*sin_vals).
+   The outputs must be other variables than the inputs. */
+#define ROTATE_FOUR(re, im, cos_vals, sin_vals, out_re, out_im)                    \
+    do {                                                                           \
+        out_re = VNMADD( im, sin_vals, VMUL(re, cos_vals) );                       \
+        out_im = VMADD( im, cos_vals, VMUL(re, sin_vals) );                        \
+    } while (0)
+
+/* u[0..3] *= cos_vals + i*sin_vals, for complex u */
+#define MIX_FOUR(u, cos_vals, sin_vals)                                            \
+    do {                                                                           \
+        v4sf inp_re, inp_im, product_re, product_im, out_a, out_b;                 \
+        UNINTERLEAVE2( VLOAD(u), VLOAD((u)+4), inp_re, inp_im );                   \
+        ROTATE_FOUR( inp_re, inp_im, cos_vals, sin_vals, product_re, product_im ); \
+        INTERLEAVE2( product_re, product_im, out_a, out_b );                       \
+        VSTORE( u, out_a );                                                        \
+        VSTORE( (u)+4, out_b );                                                    \
+    } while (0)
+
+/* vals /= |vals|, so that the magnitude does not fade towards 0.
+   An estimate of 1/|vals|, as from _mm_rsqrt_ps(), causes more spikes in the spectrum. With the square
+   root and the divisions, the spectrum is comparable to that of shift_math_cc(). They are slow in
+   blocks of 64 samples (PF_SHIFT_LIMITED_UNROLL_SIZE), and fast enough in blocks of 128. */
+#define NORMALIZE_FOUR(cos_vals, sin_vals)                                               \
+    do {                                                                                 \
+        const v4sf mag = VSQRT( VMADD( cos_vals, cos_vals, VMUL(sin_vals, sin_vals) ) ); \
+        cos_vals = VDIV( cos_vals, mag );                                                \
+        sin_vals = VDIV( sin_vals, mag );                                                \
+    } while (0)
+
+
 PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_A_sse_data_t* d)
 {
     // "vals := starts := phase_state"
@@ -591,9 +630,6 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out,
     v4sf sin_starts = VLOAD( &d->phase_state_q[0] );
     v4sf cos_vals = cos_starts;
     v4sf sin_vals = sin_starts;
-    v4sf inp_re, inp_im;
-    v4sf product_re, product_im;
-    v4sf interl_prod_a, interl_prod_b;
     float * RESTRICT p_trig_cos_tab;
     float * RESTRICT p_trig_sin_tab;
     float * RESTRICT u = (float*)in_out;
@@ -606,47 +642,22 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out,
         p_trig_sin_tab = &d->dsin[0];
         while (B)
         {
-            // complex multiplication of 4 complex values from/to in_out[]
-            // ==  u[0..3] *= (cos_val[0..3] + i * sin_val[0..3]):
             // "out[] = inp[] * vals"
-            UNINTERLEAVE2(VLOAD(u), VLOAD(u+4), inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-            product_re = VNMADD( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
-            product_im = VMADD( inp_im, cos_vals, VMUL(inp_re, sin_vals) );
-            INTERLEAVE2( product_re, product_im, interl_prod_a, interl_prod_b);
-            VSTORE(u, interl_prod_a);
-            VSTORE(u+4, interl_prod_b);
+            MIX_FOUR(u, cos_vals, sin_vals);
             u += 8;
             // calculate complex phasor for next iteration
-            // cos_val = cos_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] - sin_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
-            // sin_val = sin_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] + cos_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
-            // cos_val[]/sin_val[] .. can't fade towards 0 inside this while loop :-)
             // "vals :=  d[] * starts"
-            inp_re = VLOAD(p_trig_cos_tab);
-            inp_im = VLOAD(p_trig_sin_tab);
-            cos_vals = VNMADD( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
-            sin_vals = VMADD( inp_im, cos_starts, VMUL(inp_re, sin_starts) );
+            const v4sf trig_cos = VLOAD(p_trig_cos_tab), trig_sin = VLOAD(p_trig_sin_tab);
+            ROTATE_FOUR(trig_cos, trig_sin, cos_starts, sin_starts, cos_vals, sin_vals);
             p_trig_cos_tab += 4;
             p_trig_sin_tab += 4;
             B -= 4;
         }
         N_cplx -= NB;
-        /* normalize d->phase_state_i[]/d->phase_state_q[], that magnitude does not fade towards 0 ! */
-        /* re-use product_re[]/product_im[] for normalization */
         // "starts := vals := vals / |vals|"
-        product_re = VMADD( cos_vals, cos_vals, VMUL(sin_vals, sin_vals) );
-#if 0
-        // more spikes in spectrum! at PF_SHIFT_LIMITED_UNROLL_SIZE = 64
-        // higher spikes in spectrum at PF_SHIFT_LIMITED_UNROLL_SIZE = 16
-        product_im = _mm_rsqrt_ps(product_re);
-        cos_starts = cos_vals = VMUL(cos_vals, product_im);
-        sin_starts = sin_vals = VMUL(sin_vals, product_im);
-#else
-        // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
-        // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = VSQRT(product_re);
-        cos_starts = cos_vals = VDIV(cos_vals, product_im);
-        sin_starts = sin_vals = VDIV(sin_vals, product_im);
-#endif
+        NORMALIZE_FOUR(cos_vals, sin_vals);
+        cos_starts = cos_vals;
+        sin_starts = sin_vals;
     }
     // "phase_state := starts"
     VSTORE( &d->phase_state_i[0], cos_starts );
@@ -705,9 +716,6 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out,
     v4sf sin_starts = VLOAD( &d->phase_state_q[0] );
     v4sf cos_vals = cos_starts;
     v4sf sin_vals = sin_starts;
-    v4sf inp_re, inp_im;
-    v4sf product_re, product_im;
-    v4sf interl_prod_a, interl_prod_b;
     float * RESTRICT p_trig_tab;
     float * RESTRICT u = (float*)in_out;
 
@@ -718,46 +726,23 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out,
         p_trig_tab = &d->dtrig[0];
         while (B)
         {
-            // complex multiplication of 4 complex values from/to in_out[]
-            // ==  u[0..3] *= (cos_val[0..3] + i * sin_val[0..3]):
             // "out[] = inp[] * vals"
-            UNINTERLEAVE2(VLOAD(u), VLOAD(u+4), inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-            product_re = VNMADD( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
-            product_im = VMADD( inp_im, cos_vals, VMUL(inp_re, sin_vals) );
-            INTERLEAVE2( product_re, product_im, interl_prod_a, interl_prod_b);
-            VSTORE(u, interl_prod_a);
-            VSTORE(u+4, interl_prod_b);
+            MIX_FOUR(u, cos_vals, sin_vals);
             u += 8;
             // calculate complex phasor for next iteration
-            // cos_val = cos_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] - sin_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
-            // sin_val = sin_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] + cos_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
-            // cos_val[]/sin_val[] .. can't fade towards 0 inside this while loop :-)
             // "vals :=  d[] * starts"
-            product_re = VLOAD(p_trig_tab);
-            UNINTERLEAVE2(product_re, product_re, inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-            cos_vals = VNMADD( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
-            sin_vals = VMADD( inp_im, cos_starts, VMUL(inp_re, sin_starts) );
+            const v4sf trig = VLOAD(p_trig_tab);
+            v4sf trig_cos, trig_sin;
+            UNINTERLEAVE2(trig, trig, trig_cos, trig_sin);
+            ROTATE_FOUR(trig_cos, trig_sin, cos_starts, sin_starts, cos_vals, sin_vals);
             p_trig_tab += 4;
             B -= 4;
         }
         N_cplx -= NB;
-        /* normalize d->phase_state_i[]/d->phase_state_q[], that magnitude does not fade towards 0 ! */
-        /* re-use product_re[]/product_im[] for normalization */
         // "starts := vals := vals / |vals|"
-        product_re = VMADD( cos_vals, cos_vals, VMUL(sin_vals, sin_vals) );
-#if 0
-        // more spikes in spectrum! at PF_SHIFT_LIMITED_UNROLL_SIZE = 64
-        // higher spikes in spectrum at PF_SHIFT_LIMITED_UNROLL_SIZE = 16
-        product_im = _mm_rsqrt_ps(product_re);
-        cos_starts = cos_vals = VMUL(cos_vals, product_im);
-        sin_starts = sin_vals = VMUL(sin_vals, product_im);
-#else
-        // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
-        // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = VSQRT(product_re);
-        cos_starts = cos_vals = VDIV(cos_vals, product_im);
-        sin_starts = sin_vals = VDIV(sin_vals, product_im);
-#endif
+        NORMALIZE_FOUR(cos_vals, sin_vals);
+        cos_starts = cos_vals;
+        sin_starts = sin_vals;
     }
     // "phase_state := starts"
     VSTORE( &d->phase_state_i[0], cos_starts );
@@ -820,9 +805,6 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out,
     v4sf sin_starts = VLOAD( &d->phase_state_q[0] );
     v4sf cos_vals = cos_starts;
     v4sf sin_vals = sin_starts;
-    v4sf inp_re, inp_im;
-    v4sf product_re, product_im;
-    v4sf interl_prod_a, interl_prod_b;
     float * RESTRICT p_trig_tab;
     float * RESTRICT u = (float*)in_out;
 
@@ -833,46 +815,21 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out,
         p_trig_tab = &d->dinterl_trig[0];
         while (B)
         {
-            // complex multiplication of 4 complex values from/to in_out[]
-            // ==  u[0..3] *= (cos_val[0..3] + i * sin_val[0..3]):
             // "out[] = inp[] * vals"
-            UNINTERLEAVE2(VLOAD(u), VLOAD(u+4), inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-            product_re = VNMADD( inp_im, sin_vals, VMUL(inp_re, cos_vals) );
-            product_im = VMADD( inp_im, cos_vals, VMUL(inp_re, sin_vals) );
-            INTERLEAVE2( product_re, product_im, interl_prod_a, interl_prod_b);
-            VSTORE(u, interl_prod_a);
-            VSTORE(u+4, interl_prod_b);
+            MIX_FOUR(u, cos_vals, sin_vals);
             u += 8;
             // calculate complex phasor for next iteration
-            // cos_val = cos_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] - sin_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
-            // sin_val = sin_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] + cos_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
-            // cos_val[]/sin_val[] .. can't fade towards 0 inside this while loop :-)
             // "vals :=  d[] * starts"
-            inp_re = VLOAD(p_trig_tab);
-            inp_im = VLOAD(p_trig_tab+4);
-            cos_vals = VNMADD( inp_im, sin_starts, VMUL(inp_re, cos_starts) );
-            sin_vals = VMADD( inp_im, cos_starts, VMUL(inp_re, sin_starts) );
+            const v4sf trig_cos = VLOAD(p_trig_tab), trig_sin = VLOAD(p_trig_tab+4);
+            ROTATE_FOUR(trig_cos, trig_sin, cos_starts, sin_starts, cos_vals, sin_vals);
             p_trig_tab += 8;
             B -= 4;
         }
         N_cplx -= NB;
-        /* normalize d->phase_state_i[]/d->phase_state_q[], that magnitude does not fade towards 0 ! */
-        /* re-use product_re[]/product_im[] for normalization */
         // "starts := vals := vals / |vals|"
-        product_re = VMADD( cos_vals, cos_vals, VMUL(sin_vals, sin_vals) );
-#if 0
-        // more spikes in spectrum! at PF_SHIFT_LIMITED_UNROLL_SIZE = 64
-        // higher spikes in spectrum at PF_SHIFT_LIMITED_UNROLL_SIZE = 16
-        product_im = _mm_rsqrt_ps(product_re);
-        cos_starts = cos_vals = VMUL(cos_vals, product_im);
-        sin_starts = sin_vals = VMUL(sin_vals, product_im);
-#else
-        // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 64 - but slower!
-        // spectrally comparable to shift_match_cc() with PF_SHIFT_LIMITED_UNROLL_SIZE = 128 - fast again
-        product_im = VSQRT(product_re);
-        cos_starts = cos_vals = VDIV(cos_vals, product_im);
-        sin_starts = sin_vals = VDIV(sin_vals, product_im);
-#endif
+        NORMALIZE_FOUR(cos_vals, sin_vals);
+        cos_starts = cos_vals;
+        sin_starts = sin_vals;
     }
     // "phase_state := starts"
     VSTORE( &d->phase_state_i[0], cos_starts );
@@ -1090,34 +1047,17 @@ PF_MIXER_SSE_NO_CONTRACT void shift_recursive_osc_sse_inp_c(complexf* in_out,
     const v4sf k2 = LD_PS1( conf->k2 );
     v4sf u_cos = VLOAD( &state_ext->u_cos[0] );
     v4sf v_sin = VLOAD( &state_ext->v_sin[0] );
-    v4sf inp_re, inp_im;
-    v4sf product_re, product_im;
-    v4sf interl_prod_a, interl_prod_b;
     float * RESTRICT u = (float*)in_out;
 
     while (N_cplx)
     {
-        //inp_i[j] = in_out[PF_SHIFT_RECURSIVE_SIMD_SSE_SZ*i+j].i;
-        //inp_q[j] = in_out[PF_SHIFT_RECURSIVE_SIMD_SSE_SZ*i+j].q;
-        UNINTERLEAVE2(VLOAD(u), VLOAD(u+4), inp_re, inp_im);  /* inp_re = all reals; inp_im = all imags */
-
-        //we multiply two complex numbers - similar to shift_math_cc
-        //iof(in_out,PF_SHIFT_RECURSIVE_SIMD_SSE_SZ*i+j) = state.u_cos[j] * inp_i[j] - state.v_sin[j] * inp_q[j];
-        //qof(in_out,PF_SHIFT_RECURSIVE_SIMD_SSE_SZ*i+j) = state.v_sin[j] * inp_i[j] + state.u_cos[j] * inp_q[j];
-        product_re = VNMADD( inp_im, v_sin, VMUL(inp_re, u_cos) );
-        product_im = VMADD( inp_im, u_cos, VMUL(inp_re, v_sin) );
-        INTERLEAVE2( product_re, product_im, interl_prod_a, interl_prod_b);
-        VSTORE(u, interl_prod_a);
-        VSTORE(u+4, interl_prod_b);
+        MIX_FOUR(u, u_cos, v_sin);
         u += 8;
 
         // update complex phasor - like incrementing phase
-        // tmp[j] = state.u_cos[j] - k1 * state.v_sin[j];
-        product_re = VNMADD( k1, v_sin, u_cos );
-        // state.v_sin[j] += k2 * tmp[j];
-        v_sin = VMADD( k2, product_re, v_sin );
-        // state.u_cos[j] = tmp[j] - k1 * state.v_sin[j];
-        u_cos = VNMADD( k1, v_sin, product_re );
+        const v4sf tmp = VNMADD( k1, v_sin, u_cos );
+        v_sin = VMADD( k2, tmp, v_sin );
+        u_cos = VNMADD( k1, v_sin, tmp );
 
         N_cplx -= 4;
     }

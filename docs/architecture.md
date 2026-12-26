@@ -176,10 +176,12 @@ radices run without the fusion.
 
 1. Add a field at the end of `pffft_tuning_t` in `include/pffft/pffft_types.h`: callers may have
    been compiled with the older, shorter struct.
-2. Add a column to `tuning_row` in `src/pffft_tuning.h`, a value to each row, and the line that
-   copies it to `pffft_priv_cpu_tuning()` in `src/pffft_common.c`.
+2. Add a column to `tuning_row` in `src/pffft_tuning.h`, a value to each row and to each list of
+   thresholds that rows share, and the line that copies it to `pffft_priv_cpu_tuning()` in
+   `src/pffft_common.c`.
 3. Use it when the setup is made (`Setup::kind_of()`). A flag of the passes goes into
    `pass_policy.hpp` and `Setup::pf_flags()`.
 4. Let the benchmarks change it: `bench_tuning` in `benchmarks/bench.h`, the option `--tune`
-   (`benchmarks/accuracy.c`, `benchmarks/engines.c`) and `benchmarks/tune.py`.
+   (`benchmarks/accuracy.c`, `benchmarks/engines.c`) and `THRESHOLDS` in `benchmarks/tune.py`.
+   `tune.py --selftest` fails if one of them does not know the field.
 5. Say in [tuning.md](tuning.md) what it does and which measurements its values come from.

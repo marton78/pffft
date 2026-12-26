@@ -3,8 +3,8 @@
    pffft_precision_impl.h in place of pffft_priv_impl.hpp, after the names
    (pffft_names.h, with the variant's prefix), SETUP_STRUCT,
    PFFFT_VARIANT_TABLE_T and PFFFT_VARIANT_REQUIRES. This copy's functions
-   are hidden: pffft_dispatch.c has the public ones. Its setups begin with
-   the table of the variant, defined at the end (pffft_setup_head.h). */
+   are hidden: pffft_dispatch.c has the public ones. The head of its
+   setups (pffft_setup_head.h) points to the table of the variant, defined at the end. */
 
 /* pf_cpu_features.h: included by pffft_precision_impl.h */
 
@@ -49,7 +49,6 @@
    makes, for pffft_dispatch.c */
 PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, Scalar)
 extern "C" const PFFFT_VARIANT_TABLE_T PF_VNAME(table);
-static_assert(offsetof(pffft_setup_head, variant) == 0, "the table of the variant first in every setup");
 
 /* a setup of this copy, with four or with eight lanes: both have the same head
    (pffft_setup_head.h), which gets the table of this variant */

@@ -109,6 +109,16 @@ struct AltivecF32x4
   }
 #  endif
 
+  /* The lanes I, J, K and L of a and b: 0 to 3 are the lanes of a, 4 to 7 the
+     lanes of b. vec_perm counts in bytes. */
+  template <int I, int J, int K, int L>
+  static ALWAYS_INLINE(Vec) permute(Vec a, Vec b)
+  {
+    return vec_perm(a, b,
+                    Perm{4 * I, 4 * I + 1, 4 * I + 2, 4 * I + 3, 4 * J, 4 * J + 1, 4 * J + 2, 4 * J + 3,
+                         4 * K, 4 * K + 1, 4 * K + 2, 4 * K + 3, 4 * L, 4 * L + 1, 4 * L + 2, 4 * L + 3});
+  }
+
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const Vec l = vec_mergeh(a, b);
@@ -117,9 +127,9 @@ struct AltivecF32x4
   }
   static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
   {
-    const Vec e = vec_perm(a, b, Perm{0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27});
-    odd  = vec_perm(a, b, Perm{4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31});
-    even = e;
+    const Vec e = permute<0, 2, 4, 6>(a, b);
+    odd         = permute<1, 3, 5, 7>(a, b);
+    even        = e;
   }
   static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
   {
@@ -133,19 +143,10 @@ struct AltivecF32x4
     r3           = vec_mergel(t1, t3);
   }
 
-  static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b)
-  {
-    return vec_perm(a, b, Perm{16, 17, 18, 19, 20, 21, 22, 23, 8, 9, 10, 11, 12, 13, 14, 15});
-  }
+  static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return permute<4, 5, 2, 3>(a, b); }
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s) { return vec_insert(s, a, 0); }
-  static ALWAYS_INLINE(Vec) reverse(Vec a)
-  {
-    return vec_perm(a, a, Perm{12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3});
-  }
-  static ALWAYS_INLINE(Vec) reverse_pairs(Vec a)
-  {
-    return vec_perm(a, a, Perm{8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7});
-  }
+  static ALWAYS_INLINE(Vec) reverse(Vec a) { return permute<3, 2, 1, 0>(a, a); }
+  static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return permute<2, 3, 0, 1>(a, a); }
 };
 } /* namespace */
 #  define PF_OPS AltivecF32x4

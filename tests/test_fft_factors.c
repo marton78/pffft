@@ -10,7 +10,24 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <assert.h>
+
+
+/* Computes whether N is N_min * 2^a * 3^b * 5^c. Returns 1 if the library agrees:
+   valid is what its is_valid_size() returned, and has_setup says whether it
+   made a setup. Otherwise prints the numbers and returns 0. */
+static int check_size(int N, int N_min, int valid, int has_setup)
+{
+  int R = N, f2 = 0, f3 = 0, f5 = 0, factorizable;
+  while (R >= 5*N_min && (R % 5) == 0) {  R /= 5; ++f5; }
+  while (R >= 3*N_min && (R % 3) == 0) {  R /= 3; ++f3; }
+  while (R >= 2*N_min && (R % 2) == 0) {  R /= 2; ++f2; }
+  factorizable = (R == N_min);
+  if ((valid != 0) == factorizable && has_setup == factorizable)
+    return 1;
+  fprintf(stderr, "N = %d is %sfactorizable into min(=%d), 2^%d, 3^%d, 5^%d (R = %d), but is_valid_size() returned %d and the fft setup was %ssuccessful\n",
+      N, factorizable ? "" : "NOT ", N_min, f2, f3, f5, R, valid, has_setup ? "" : "UN");
+  return 0;
+}
 
 
 
@@ -23,7 +40,6 @@ int test_float(int TL)
   {
     for (int cplx_i = 0; cplx_i <= 1; ++cplx_i)
     {
-      const pffft_direction_t dir = (!dir_i) ? PFFFT_FORWARD : PFFFT_BACKWARD;
       const pffft_transform_t cplx = (!cplx_i) ? PFFFT_REAL : PFFFT_COMPLEX;
       const int N_min = pffft_min_fft_size(cplx);
       const int N_max = N_min * 11 + N_min;
@@ -37,29 +53,12 @@ int test_float(int TL)
       const int N_step = (N_min/2) ? (N_min/2) : 1;
       for (int N = (N_min/2); N <= N_max; N += N_step)
       {
-        int R = N, f2 = 0, f3 = 0, f5 = 0, tmp_f;
-        const int factorizable = pffft_is_valid_size(N, cplx);
-        while (R >= 5*N_min && (R % 5) == 0) {  R /= 5; ++f5; }
-        while (R >= 3*N_min && (R % 3) == 0) {  R /= 3; ++f3; }
-        while (R >= 2*N_min && (R % 2) == 0) {  R /= 2; ++f2; }
-        tmp_f = (R == N_min) ? 1 : 0;
-        assert( factorizable == tmp_f );
-
         S = pffft_new_setup(N, cplx);
-
-        if ( S && !factorizable )
-        {
-          fprintf(stderr, "fft setup successful, but NOT factorizable into min(=%d), 2^%d, 3^%d, 5^%d for N = %d (R = %d)\n", N_min, f2, f3, f5, N, R);
-          return 1;
-        }
-        else if ( !S && factorizable)
-        {
-          fprintf(stderr, "fft setup UNsuccessful, but factorizable into min(=%d), 2^%d, 3^%d, 5^%d for N = %d (R = %d)\n", N_min, f2, f3, f5, N, R);
-          return 1;
-        }
-        
+        const int has_setup = (S != NULL);
         if (S)
           pffft_destroy_setup(S);
+        if (!check_size(N, N_min, pffft_is_valid_size(N, cplx), has_setup))
+          return 1;
       }
 
     }
@@ -78,7 +77,6 @@ int test_double(int TL)
   {
     for (int cplx_i = 0; cplx_i <= 1; ++cplx_i)
     {
-      const pffft_direction_t dir = (!dir_i) ? PFFFT_FORWARD : PFFFT_BACKWARD;
       const pffft_transform_t cplx = (!cplx_i) ? PFFFT_REAL : PFFFT_COMPLEX;
       const int N_min = pffftd_min_fft_size(cplx);
       const int N_max = N_min * 11 + N_min;
@@ -92,29 +90,12 @@ int test_double(int TL)
       const int N_step = (N_min/2) ? (N_min/2) : 1;
       for (int N = (N_min/2); N <= N_max; N += N_step)
       {
-        int R = N, f2 = 0, f3 = 0, f5 = 0, tmp_f;
-        const int factorizable = pffftd_is_valid_size(N, cplx);
-        while (R >= 5*N_min && (R % 5) == 0) {  R /= 5; ++f5; }
-        while (R >= 3*N_min && (R % 3) == 0) {  R /= 3; ++f3; }
-        while (R >= 2*N_min && (R % 2) == 0) {  R /= 2; ++f2; }
-        tmp_f = (R == N_min) ? 1 : 0;
-        assert( factorizable == tmp_f );
-
         S = pffftd_new_setup(N, cplx);
-
-        if ( S && !factorizable )
-        {
-          fprintf(stderr, "fft setup successful, but NOT factorizable into min(=%d), 2^%d, 3^%d, 5^%d for N = %d (R = %d)\n", N_min, f2, f3, f5, N, R);
-          return 1;
-        }
-        else if ( !S && factorizable)
-        {
-          fprintf(stderr, "fft setup UNsuccessful, but factorizable into min(=%d), 2^%d, 3^%d, 5^%d for N = %d (R = %d)\n", N_min, f2, f3, f5, N, R);
-          return 1;
-        }
-        
+        const int has_setup = (S != NULL);
         if (S)
           pffftd_destroy_setup(S);
+        if (!check_size(N, N_min, pffftd_is_valid_size(N, cplx), has_setup))
+          return 1;
       }
 
     }
