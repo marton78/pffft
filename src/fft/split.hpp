@@ -187,6 +187,23 @@ template <class L> struct Split
     return res == x + last ? x : y;
   }
 
+  /* Ends the write streaming of the CPU. Some CPUs (Cortex-A78) detect that a sweep writes whole
+     cache lines one after the other. They then write the lines to memory, past their caches, and go
+     on with this in the passes after the sweep. But the output of a pass over a block has to stay
+     in the caches, because the next pass reads it. Stores that each write only a part of another
+     line, here on the stack, make such a CPU use its caches again. The drivers call this function
+     before each block. size is the number of vectors of the block.
+
+     Not with a single split level, and not before small blocks. There, these CPUs are faster if
+     they go on with the write streaming (docs/tuning.md). */
+  static NEVER_INLINE(void) end_write_streaming(const Plan& plan, size_t size)
+  {
+    if (plan.levels == 1 || size * sizeof(Vec) < 256 * 1024) return;
+    constexpr int line = 64, lines = 16, stores = 128;
+    volatile char stack[lines * line];
+    for (int k = 0; k < stores; ++k) stack[k % lines * line] = 0;
+  }
+
   /* The arguments of the split transforms below:
        plan      the plan of the whole transform
        first     The first pass of the block that the call transforms. Each pass before plan.leaf()
@@ -222,6 +239,7 @@ template <class L> struct Split
     const size_t size = 2 * (size_t) first->ido; /* the vectors of a block */
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
+      end_write_streaming(plan, size);
       res = cfft_split_ps(plan, first + 1, b + j * size, a + j * size, isign, composed);
     }
     return split_array_of(res, (first->ip - 1) * size, a, b);
@@ -329,6 +347,7 @@ template <class L> struct Split
     const size_t size = first->ido;
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
+      end_write_streaming(plan, size);
       res = rfftf_split_up_ps(plan, first + 1, x + j * size, y + j * size);
     }
     const Vec* in  = split_array_of(res, (first->ip - 1) * size, x, y);
@@ -346,6 +365,7 @@ template <class L> struct Split
     const size_t size = first->ido;
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
+      end_write_streaming(plan, size);
       res = rfftb_split_down_ps(plan, first + 1, y + j * size, x + j * size);
     }
     return split_array_of(res, (first->ip - 1) * size, x, y);
@@ -369,6 +389,7 @@ template <class L> struct Split
     const size_t size = first->ido;
     const Vec*   res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
+      end_write_streaming(plan, size);
       res = rfftf_split_ps(plan, first + 1, a + j * size, b + j * size, a + j * size, composed);
     }
     const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
@@ -396,6 +417,7 @@ template <class L> struct Split
     const size_t size = first->ido;
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
+      end_write_streaming(plan, size);
       res = rfftb_split_ps(plan, first + 1, b + j * size, a + j * size, composed);
     }
     const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
