@@ -179,17 +179,17 @@ struct EightApi
   static NEVER_INLINE(void) zconvolve_accumulate(const SETUP_STRUCT* s, const Scalar* a,
                                                  const Scalar* b, Scalar* ab, Scalar scaling)
   {
-    EightFft::zconvolve_accumulate((const EightSetup*) s, a, b, ab, scaling);
+    Convolution<EightLayout>::zconvolve_accumulate((const EightSetup*) s, a, b, ab, scaling);
   }
   static NEVER_INLINE(void) zconvolve_scale(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
                                             Scalar* ab, Scalar scaling)
   {
-    EightFft::zconvolve_scale((const EightSetup*) s, a, b, ab, scaling);
+    Convolution<EightLayout>::zconvolve_scale((const EightSetup*) s, a, b, ab, scaling);
   }
   static NEVER_INLINE(void) zconvolve(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
                                       Scalar* ab)
   {
-    EightFft::zconvolve((const EightSetup*) s, a, b, ab);
+    Convolution<EightLayout>::zconvolve((const EightSetup*) s, a, b, ab);
   }
 };
 } /* namespace */
@@ -231,7 +231,7 @@ extern "C" void PF_VNAME(zconvolve_accumulate)(const SETUP_STRUCT* s, const Scal
 {
   if (SimdBackend::has_eight && eight_lanes(s))
     return EightApi::zconvolve_accumulate(s, a, b, ab, scaling);
-  SimdFft::zconvolve_accumulate((const SimdSetup*) s, a, b, ab, scaling);
+  Convolution<SimdLayout>::zconvolve_accumulate((const SimdSetup*) s, a, b, ab, scaling);
 }
 
 extern "C" void PF_VNAME(zconvolve_scale)(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
@@ -239,7 +239,7 @@ extern "C" void PF_VNAME(zconvolve_scale)(const SETUP_STRUCT* s, const Scalar* a
 {
   if (SimdBackend::has_eight && eight_lanes(s))
     return EightApi::zconvolve_scale(s, a, b, ab, scaling);
-  SimdFft::zconvolve_scale((const SimdSetup*) s, a, b, ab, scaling);
+  Convolution<SimdLayout>::zconvolve_scale((const SimdSetup*) s, a, b, ab, scaling);
 }
 
 extern "C" void PF_VNAME(zconvolve)(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
@@ -248,7 +248,7 @@ extern "C" void PF_VNAME(zconvolve)(const SETUP_STRUCT* s, const Scalar* a, cons
   if (SimdBackend::has_eight && eight_lanes(s)) return EightApi::zconvolve(s, a, b, ab);
   /* a variable of its own, see the comment at SimdSetup */
   const SimdSetup* setup = (const SimdSetup*) s;
-  SimdFft::zconvolve(setup, a, b, ab);
+  Convolution<SimdLayout>::zconvolve(setup, a, b, ab);
 }
 
 /* real transforms only: -1 for the setups with eight lanes, which are complex */
@@ -256,12 +256,12 @@ extern "C" int PF_VNAME(zconvert_zp)(const SETUP_STRUCT* s, const Scalar* in, Sc
                                      Scalar scaling)
 {
   if (eight_lanes(s)) return -1;
-  return SimdFft::zconvert_zp((const SimdSetup*) s, in, out, scaling);
+  return Convolution<SimdLayout>::zconvert_zp((const SimdSetup*) s, in, out, scaling);
 }
 
 extern "C" int PF_VNAME(zconvolve_zp)(const SETUP_STRUCT* s, const Scalar* x, const Scalar* hzp,
                                       Scalar* ab)
 {
   if (eight_lanes(s)) return -1;
-  return SimdFft::zconvolve_zp((const SimdSetup*) s, x, hzp, ab);
+  return Convolution<SimdLayout>::zconvolve_zp((const SimdSetup*) s, x, hzp, ab);
 }
