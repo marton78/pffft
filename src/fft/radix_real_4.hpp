@@ -448,29 +448,37 @@ template <class L> struct RealPass<L, 4>
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, Vec* RESTRICT d, int ds)
   {
-    /* the pairs of the rows 0 and 2, and the mirrored pairs of the rows 1 and 3, counted back
-       from the end of the row: with another order of these sums, Clang reloads more
-       addresses in the loops of rowsb. */
-    const Vec* x0  = block + i - 1;
-    const Vec* x1  = block + 2 * ido - (i + 1);
-    const Vec* x2  = block + 2 * ido + i - 1;
-    const Vec* x3  = block + 4 * ido - (i + 1);
-    const Reg  tr1 = VSUB(x0[0], x3[0]);
-    const Reg  tr2 = VADD(x0[0], x3[0]);
-    const Reg  ti4 = VSUB(x2[0], x1[0]);
-    const Reg  tr3 = VADD(x2[0], x1[0]);
-    d[0]           = VADD(tr2, tr3);
-    Reg       cr2  = VSUB(tr2, tr3);
-    const Reg ti3  = VSUB(x2[1], x1[1]);
-    const Reg tr4  = VADD(x2[1], x1[1]);
-    Reg       cr1  = VSUB(tr1, tr4);
-    Reg       cr3  = VADD(tr1, tr4);
-    const Reg ti1  = VADD(x0[1], x3[1]);
-    const Reg ti2  = VSUB(x0[1], x3[1]);
-    d[1]           = VADD(ti2, ti3);
-    Reg ci2        = VSUB(ti2, ti3);
-    Reg ci1        = VADD(ti1, ti4);
-    Reg ci3        = VSUB(ti1, ti4);
+    /* x0 and x2 are the pairs of the rows 0 and 2. x1 and x3 are the mirrored pairs of the rows 1
+       and 3, counted back from the end of the row. Clang derives the order of the loads and the
+       registers for the addresses from the grouping of these sums. The grouping for 64-bit Arm
+       makes long transforms much faster on a Cortex-A55. On x86 it would make the loop that stores
+       whole lines use the stack more. */
+    const Vec* x0 = block + i - 1;
+#if defined(__aarch64__) || defined(_M_ARM64)
+    const Vec* x1 = block + (2 * ido - i) - 1;
+    const Vec* x2 = block + (2 * ido + i) - 1;
+    const Vec* x3 = block + (4 * ido - i) - 1;
+#else
+    const Vec* x1 = block + 2 * ido - (i + 1);
+    const Vec* x2 = block + 2 * ido + i - 1;
+    const Vec* x3 = block + 4 * ido - (i + 1);
+#endif
+    const Reg tr1 = VSUB(x0[0], x3[0]);
+    const Reg tr2 = VADD(x0[0], x3[0]);
+    const Reg ti4 = VSUB(x2[0], x1[0]);
+    const Reg tr3 = VADD(x2[0], x1[0]);
+    d[0]          = VADD(tr2, tr3);
+    Reg       cr2 = VSUB(tr2, tr3);
+    const Reg ti3 = VSUB(x2[1], x1[1]);
+    const Reg tr4 = VADD(x2[1], x1[1]);
+    Reg       cr1 = VSUB(tr1, tr4);
+    Reg       cr3 = VADD(tr1, tr4);
+    const Reg ti1 = VADD(x0[1], x3[1]);
+    const Reg ti2 = VSUB(x0[1], x3[1]);
+    d[1]          = VADD(ti2, ti3);
+    Reg ci2       = VSUB(ti2, ti3);
+    Reg ci1       = VADD(ti1, ti4);
+    Reg ci3       = VSUB(ti1, ti4);
     VCPLXMUL(cr1, ci1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
     d[ds]     = cr1;
     d[ds + 1] = ci1;
@@ -533,14 +541,15 @@ template <class L> struct RealPass<L, 4>
         for (int i = 2; i < ido; i += 2) {
           if (pf & PF_ALL) prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1, ch3 + i - 1);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
-          ch0[i - 1] = o[0];
-          ch0[i]     = o[1];
-          ch1[i - 1] = o[2];
-          ch1[i]     = o[3];
-          ch2[i - 1] = o[4];
-          ch2[i]     = o[5];
-          ch3[i - 1] = o[6];
-          ch3[i]     = o[7];
+          Vec *y0 = ch0 + i - 1, *y1 = ch1 + i - 1, *y2 = ch2 + i - 1, *y3 = ch3 + i - 1;
+          y0[0] = o[0];
+          y0[1] = o[1];
+          y1[0] = o[2];
+          y1[1] = o[3];
+          y2[0] = o[4];
+          y2[1] = o[5];
+          y3[0] = o[6];
+          y3[1] = o[7];
         }
       }
       lastb(block[ido - 1], block[ido], block[3 * ido - 1], block[3 * ido], e0, e1, e2, e3);
@@ -650,8 +659,10 @@ template <class L> struct RealPass<L, 4>
       rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
     }
-    const Vec* block = cc;
-    for (int k = 0; k < l1ido; k += ido, block += 4 * ido) firstb(block, ido, ch + k, l1ido);
+    /* This loop has a counter and does not advance pointers. With pointers, GCC would make no
+       separate loop for ido == 1, and Clang would unroll the loop for x86. Both make short
+       transforms slower. */
+    for (ptrdiff_t k = 0; k < l1; ++k) firstb(cc + 4 * ido * k, ido, ch + ido * k, l1ido);
     if (ido < 2) return;
     if (ido == 3) {
       /* one pair per row: i = 2, ic = 1 */
@@ -660,7 +671,14 @@ template <class L> struct RealPass<L, 4>
       }
       return;
     }
-    if (ido != 2) {
+    if (block_loop_min_bytes > 0 && ido == 4) {
+      /* One pair per row here too. The nested loops below are slower, because they compute the
+         addresses for the loop over i again for each row. Without block_loop_min_bytes, rowsb
+         takes every pass with ido == 4. */
+      for (int k = 0; k < l1ido; k += 4) {
+        bflyb(cc + 4 * k, 4, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
+      }
+    } else if (ido != 2) {
       for (int k = 0; k < l1ido; k += ido) {
         Vec* RESTRICT y0 = ch + k + 1; /* the pair of leg 0 */
         for (int i = 2; i < ido; i += 2, y0 += 2) {
