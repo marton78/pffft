@@ -1,6 +1,6 @@
 /* The real passes of radix 5, 8 and 6: RealPass<L, 5>, RealPass<L, 8> and RealPass<L, 6>.
 
-   Contract: As for RealPass<L, 2> (radix_real_2_3.hpp). The passes of radix 8 and 6 have no
+   Contract: As for RealPass<L, 3> (radix_real_2_3.hpp). The passes of radix 8 and 6 have no
    twiddles: they run only where ido is 1.
 
    Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
@@ -326,7 +326,7 @@ template <class L> struct RealPass<L, 5>
   X0, Re X1, Im X1, Re X2, Im X2, Re X3, Im X3, X4 at 8*k (forward
   output, backward input), as radf4 lays out X0, Re X1, Im X1, X2.
 
-  A template of the layout L, as RealPass<L, 2>. The backward pass writes 8 output
+  A template of the layout L, as RealPass<L, 3>. The backward pass writes 8 output
   streams (6 with radix 6), l1 vectors apart, which it prefetches on x86 as
   passf8 does (pass_policy.hpp): bodyb is its loop, radb8<F> the kernels
   with the flags F, and backward() picks one. The forward pass writes a single

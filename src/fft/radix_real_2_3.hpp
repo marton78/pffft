@@ -10,143 +10,87 @@
    License: see pffft_priv_impl.hpp. */
 
 namespace {
-/*
-  The real radix-2 passes, forward and backward, a template of the layout
-  L, as CplxPass<L, 3>: bodyf and bodyb are their loops, templates of the flags F
-  (PF_ALL: the prefetches); radf2<F> and radb2<F>, out of line, are the
-  kernels that a pass calls; forward() and backward() pick the kernel for the
-  flags pf of the pass.
-*/
+/* The real passes of radix 2, forward and backward. Only the transforms with one lane have them,
+   where the length is 2 * ido with an odd ido (factorize_real). The 2 is then the first factor, so
+   there is one block. */
 template <class L> struct RealPass<L, 2>
 {
+  static_assert(L::lanes == 1, "with more lanes, an 8 or a 6 takes the 2");
+
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
-  template <int F>
-  static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1)
-  {
-    static const Scalar minus_one = -1;
-    const int           l1ido     = l1 * ido;
-    Vec*                block     = ch;
-    for (int k = 0; k < l1ido; k += ido, block += 2 * ido) {
-      const Vec* leg0 = cc + k;
-      const Reg  x0 = leg0[0], x1 = leg0[l1ido];
-      block[0]           = VADD(x0, x1);
-      block[2 * ido - 1] = VSUB(x0, x1);
-    }
-    if (ido < 2) return;
-    if (ido != 2) {
-      for (int k = 0; k < l1ido; k += ido) {
-        /* row k of the legs 0 and 1 */
-        const Vec* cc0 = cc + k;
-        const Vec* cc1 = cc + k + l1ido;
-        /* the rows 0 and 1 of the block */
-        Vec* ch0 = ch + 2 * k;
-        Vec* ch1 = ch + 2 * k + ido;
-        for (int i = 2; i < ido; i += 2) {
-          const int  ic = ido - i;
-          const Vec* x0 = cc0 + i - 1;
-          const Vec* x1 = cc1 + i - 1;
-          Vec*       y0 = ch0 + i - 1;
-          Vec*       y1 = ch1 + ic - 1;
-          if (F & PF_ALL) {
-            prefetch<L, +1>(ch0 + i - 1);
-            prefetch<L, -1>(ch1 + ic - 1);
-          }
-          Reg       dr1 = x1[0], di1 = x1[1];
-          const Reg br = x0[0], bi = x0[1];
-          VCPLXMULCONJ(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
-          y0[1] = VADD(bi, di1);
-          y1[1] = VSUB(di1, bi);
-          y0[0] = VADD(br, dr1);
-          y1[0] = VSUB(br, dr1);
-        }
-      }
-      if (ido % 2 == 1) return;
-    }
-    for (int k = 0; k < l1ido; k += ido) {
-      ch[2 * k + ido]     = SVMUL(minus_one, cc[k + l1ido + ido - 1]);
-      ch[2 * k + ido - 1] = cc[k + ido - 1];
-    }
-  }
-
-  template <int F>
-  static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1)
-  {
-    static const Scalar minus_two = -2;
-    const int           l1ido     = l1 * ido;
-    const Vec*          block     = cc;
-    for (int k = 0; k < l1ido; k += ido, block += 2 * ido) {
-      Vec*      leg0 = ch + k;
-      const Reg x0 = block[0], x1 = block[2 * ido - 1];
-      leg0[0]     = VADD(x0, x1);
-      leg0[l1ido] = VSUB(x0, x1);
-    }
-    if (ido < 2) return;
-    if (ido != 2) {
-      for (int k = 0; k < l1ido; k += ido) {
-        /* the rows 0 and 1 of the block */
-        const Vec* cc0 = cc + 2 * k;
-        const Vec* cc1 = cc + 2 * k + ido;
-        /* row k of the legs 0 and 1 */
-        Vec* ch0 = ch + k;
-        Vec* ch1 = ch + k + l1ido;
-        for (int i = 2; i < ido; i += 2) {
-          const int  ic = ido - i;
-          const Vec* x0 = cc0 + i - 1;
-          const Vec* x1 = cc1 + ic - 1;
-          Vec*       y0 = ch0 + i - 1;
-          Vec*       y1 = ch1 + i - 1;
-          if (F & PF_ALL) prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1);
-          const Reg a = x0[0], b = x1[0];
-          const Reg c = x0[1], d = x1[1];
-          y0[0]   = VADD(a, b);
-          Reg dr1 = VSUB(a, b);
-          y0[1]   = VSUB(c, d);
-          Reg di1 = VADD(c, d);
-          VCPLXMUL(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
-          y1[0] = dr1;
-          y1[1] = di1;
-        }
-      }
-      if (ido % 2 == 1) return;
-    }
-    for (int k = 0; k < l1ido; k += ido) {
-      const Reg x0 = cc[2 * k + ido - 1], x1 = cc[2 * k + ido];
-      ch[k + ido - 1]         = VADD(x0, x0);
-      ch[k + l1ido + ido - 1] = SVMUL(minus_two, x1);
-    }
-  }
-
-  template <int F>
-  static NEVER_INLINE(void) radf2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+  static NEVER_INLINE(void) radf2(int ido, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1)
   {
-    bodyf<F>(ido, l1, cc, ch, wa1);
-  }
-  template <int F>
-  static NEVER_INLINE(void) radb2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa1)
-  {
-    bodyb<F>(ido, l1, cc, ch, wa1);
+    /* the legs 0 and 1 */
+    const Vec* cc0 = cc;
+    const Vec* cc1 = cc + ido;
+    /* the rows 0 and 1 of the block */
+    Vec* ch0 = ch;
+    Vec* ch1 = ch + ido;
+
+    ch0[0]       = VADD(cc0[0], cc1[0]);
+    ch1[ido - 1] = VSUB(cc0[0], cc1[0]);
+    for (int i = 2; i < ido; i += 2) {
+      const int  ic  = ido - i;
+      const Vec* x0  = cc0 + i - 1;
+      const Vec* x1  = cc1 + i - 1;
+      Vec*       y0  = ch0 + i - 1;
+      Vec*       y1  = ch1 + ic - 1;
+      Reg        dr1 = x1[0], di1 = x1[1];
+      const Reg  br = x0[0], bi = x0[1];
+      VCPLXMULCONJ(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
+      y0[1] = VADD(bi, di1);
+      y1[1] = VSUB(di1, bi);
+      y0[0] = VADD(br, dr1);
+      y1[0] = VSUB(br, dr1);
+    }
   }
 
-  /* the kernel for the flags pf of the pass */
-  static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch, const Scalar* wa)
+  static NEVER_INLINE(void) radb2(int ido, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                  const Scalar* wa1)
   {
-    with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
-                                     ALWAYS_INLINE_LAMBDA { radf2<flags>(ido, l1, cc, ch, wa); });
+    /* the rows 0 and 1 of the block */
+    const Vec* cc0 = cc;
+    const Vec* cc1 = cc + ido;
+    /* the legs 0 and 1 */
+    Vec* ch0 = ch;
+    Vec* ch1 = ch + ido;
+
+    ch0[0] = VADD(cc0[0], cc1[ido - 1]);
+    ch1[0] = VSUB(cc0[0], cc1[ido - 1]);
+    for (int i = 2; i < ido; i += 2) {
+      const int  ic = ido - i;
+      const Vec* x0 = cc0 + i - 1;
+      const Vec* x1 = cc1 + ic - 1;
+      Vec*       y0 = ch0 + i - 1;
+      Vec*       y1 = ch1 + i - 1;
+      const Reg  a = x0[0], b = x1[0];
+      const Reg  c = x0[1], d = x1[1];
+      y0[0]   = VADD(a, b);
+      Reg dr1 = VSUB(a, b);
+      y0[1]   = VSUB(c, d);
+      Reg di1 = VADD(c, d);
+      VCPLXMUL(dr1, di1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
+      y1[0] = dr1;
+      y1[1] = di1;
+    }
   }
-  static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
-                                      Vec* RESTRICT ch, const Scalar* wa)
+
+  static ALWAYS_INLINE(void) forward(int /* pf */, int ido, [[maybe_unused]] int l1,
+                                     const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_flags<L, 0, PF_ALL>(pf, [&](auto flags)
-                                     ALWAYS_INLINE_LAMBDA { radb2<flags>(ido, l1, cc, ch, wa); });
+    assert(l1 == 1 && ido % 2 == 1);
+    radf2(ido, cc, ch, wa);
+  }
+  static ALWAYS_INLINE(void) backward(int /* pf */, int ido, [[maybe_unused]] int l1,
+                                      const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa)
+  {
+    assert(l1 == 1 && ido % 2 == 1);
+    radb2(ido, cc, ch, wa);
   }
 };
 } /* namespace */
@@ -154,8 +98,9 @@ template <class L> struct RealPass<L, 2>
 namespace {
 /*
   The real radix-3 passes, forward and backward, a template of the layout
-  L, as RealPass<L, 2>: bodyf and bodyb, the kernels radf3<F> and radb3<F> that a
-  pass calls, and forward() and backward(), which pick them. rowsf and rowsb
+  L: bodyf and bodyb are their loops, templates of the flags F (PF_ALL: the
+  prefetches). radf3<F> and radb3<F>, out of line, are the kernels that a
+  pass calls. forward() and backward() pick them. rowsf and rowsb
   are the i-loops of bodyf and bodyb over all k; with Even (ido even),
   each k ends with its Nyquist terms, while its rows are still in cache.
 

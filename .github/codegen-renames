@@ -60,12 +60,13 @@
 ^split_top5_pre_ps$=split_top<5, 1>
 ^split_top5_rpre_ps$=split_top<5, 2>
 
-# real radix 2, 3 and 5: RealPass<L, 2>::radf2<F>, radb2<F>, RealPass<L, 3>::radf3<F>,
-# radb3<F>, RealPass<L, 5>::radf5<F>, radb5<F>, F the flags (PF_ALL = 1)
-^radf2_ps$=radf2<0>
-^radf2_pf_ps$=radf2<1>
-^radb2_ps$=radb2<0>
-^radb2_pf_ps$=radb2<1>
+# real radix 2: RealPass<L, 2>::radf2, radb2. Older revisions had them for more
+# lanes and flags too, radf2<1> and radf2_pf_ps for example.
+^radf2(_ps|<0>)$=radf2
+^radb2(_ps|<0>)$=radb2
+
+# real radix 3 and 5: RealPass<L, 3>::radf3<F>, radb3<F>, RealPass<L, 5>::radf5<F>,
+# radb5<F>, F the flags (PF_ALL = 1)
 ^radf3_ps$=radf3<0>
 ^radf3_pf_ps$=radf3<1>
 ^radb3_ps$=radb3<0>

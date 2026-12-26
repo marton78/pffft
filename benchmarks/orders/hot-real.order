@@ -7,7 +7,7 @@ rfftf1_ps
 radf4_ps
 radf4<0>
 radf2_ps
-radf2<0>
+radf2
 radf3_ps
 radf3<0>
 radf5_ps
@@ -27,7 +27,7 @@ real_reorder_preprocess
 radb4_ps
 radb4<0>
 radb2_ps
-radb2<0>
+radb2
 radb3_ps
 radb3<0>
 radb5_ps

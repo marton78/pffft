@@ -1,6 +1,6 @@
 /* The real pass of radix 4: RealPass<L, 4>.
 
-   Contract: As for RealPass<L, 2> (radix_real_2_3.hpp).
+   Contract: As for RealPass<L, 3> (radix_real_2_3.hpp).
 
    Needs: the layout (pffft_layout.hpp), RealPass (radix.hpp), the flags and the prefetches
    (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp), M_SQRT2 and
@@ -36,7 +36,7 @@
 namespace {
 /*
   The real radix-4 passes, forward and backward, a template of the layout
-  L, as RealPass<L, 2>: bodyf and bodyb pick the loop for the flags pf of the pass,
+  L, as RealPass<L, 3>: bodyf and bodyb pick the loop for the flags pf of the pass,
   radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
   the flags F, and forward() and backward() pick the kernel for the pass. The
   kernels are:

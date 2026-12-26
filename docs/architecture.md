@@ -82,7 +82,8 @@ The kernels and the code around them are in class templates, most with a file of
 
 `Setup::new_setup()` decides everything that does not depend on the data:
 
-- the **factors** of *n* (`factors.hpp`), each 2, 3, 4, 5, 6 or 8;
+- the **factors** of *n* (`factors.hpp`), each 3, 4, 5, 6 or 8, and with one or eight lanes also
+  2;
 - the **plan**: one `Pass` per factor, with its radix, `l1`, `ido`, twiddles and flags;
 - the **route**: which driver runs the transform, and in which array it ends.
 
@@ -147,7 +148,7 @@ measurements.
 1. Write the specialisations `CplxPass<L, P>` and `RealPass<L, P>`, with the functions that
    `radix.hpp` lists. A new file also goes into `src/pffft_priv_impl.hpp` and into
    `PFFFT_FFT_HEADERS` in `CMakeLists.txt`.
-2. Add P to `PassRadices` in `radix.hpp`.
+2. Add P to the lists of `PassRadices` in `radix.hpp`: one for four lanes, one for the others.
 3. Let `factorize_real()` and `factorize_complex()` in `factors.hpp` use it. For a new prime factor,
    also change `RadixCounts` there and `is_valid_size()` in `sizes.hpp`, and the lengths that
    `pffft.h` and `pffft_double.h` describe.

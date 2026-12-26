@@ -91,7 +91,7 @@ template <class L> struct Passes
   /* one pass of the real forward transform */
   static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out)
   {
-    PassRadices::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    PassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       RealPass<L, P>::forward(pass.pf, pass.ido, pass.l1, in, out, pass.wa);
     });
   }
@@ -100,7 +100,7 @@ template <class L> struct Passes
      because the first pass has others than the plan (first_pass_flags()). */
   static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int pf)
   {
-    PassRadices::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    PassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       RealPass<L, P>::backward(pf, pass.ido, pass.l1, in, out, pass.wa);
     });
   }
@@ -111,7 +111,7 @@ template <class L> struct Passes
     /* The vectors per row. If each call computes them, Clang and GCC make the drivers longer. The
        variable must not be const: GCC 7 stops with an internal error if it is. */
     int row = 2 * pass.ido;
-    PassRadices::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    PassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       CplxPass<L, P>::call(pass.pf, row, pass.l1, in, out, pass.wa, isign);
     });
   }
