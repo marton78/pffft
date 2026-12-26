@@ -265,6 +265,9 @@ simpler, but slower:
 | A transform without a work array calls the code for one with a work array (`transform.hpp`) | up to 11% at f32 real 32 (M2) |
 | `split_top_inplace_ps` inline, so that every transform has its array on the stack (`split.hpp`) | up to 19% at the shortest lengths (i7-8700B, Clang) |
 | The loops of the complex passes also do the step before the first pass, instead of loops of their own (`split_top.hpp`) | up to 3.4% at f64 in the cache (M2) |
+| `pffft_zreorder` stores the two results of a complex element without variables between (`reorder.hpp`) | 17 to 22% for f64 backward up to 1024 points (M2, Clang) |
+| `pffft_zreorder` unrolls its loop over the lanes also where a vector is two registers (`reorder.hpp`) | 7 to 11% for f64 backward from 12288 points, about 40% at 6144 (M2) |
+| `cos_sin_2pi_ps` returns a struct instead of storing its two results (`factors.hpp`) | 11 to 18% of the time of a setup (M2, Clang) |
 
 ## How to measure and choose
 

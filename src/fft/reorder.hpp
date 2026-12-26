@@ -11,6 +11,12 @@
 
 namespace {
 
+/* How often the compiler unrolls the loop over the lanes in zreorder. 8 unrolls the loop
+   completely. For double with NEON and WebAssembly a vector is two registers, and the loop must
+   not be unrolled: long transforms would be slower (docs/tuning.md). GCC does not accept a constant
+   of the template in the pragma, so this one is outside. */
+constexpr int reorder_unroll = PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES ? 1 : 8;
+
 /* zreorder, and the access by pairs */
 template <class L> struct Reorder
 {
@@ -25,12 +31,12 @@ template <class L> struct Reorder
      them 0 n-1 ... 2 1. The input is N groups of four, in_stride vectors apart, each a vector of
      real parts and one of imaginary parts. The output is pairs [re im], two per vector, and is
      written from its end out down. */
-  static void reversed_copy(int N, const Vec* in, int in_stride, Vec* out)
+  static void reversed_copy(ptrdiff_t N, const Vec* in, int in_stride, Vec* out)
   {
     Reg first, before; /* the pairs 0 1 of the input; the last two pairs of the group before */
     INTERLEAVE2(in[0], in[1], first, before);
     *--out = VSWAPHL(first, before); /* VSWAPHL([a b], [c d]) is [c b] */
-    for (int k = 1; k < N; ++k) {
+    for (ptrdiff_t k = 1; k < N; ++k) {
       Reg lo, hi;
       in += in_stride;
       INTERLEAVE2(in[0], in[1], lo, hi);
@@ -44,10 +50,10 @@ template <class L> struct Reorder
   /* The inverse of reversed_copy: N groups of four complex numbers, read from in up and written
      out_stride vectors apart. The first group written is the last one in the order of the numbers,
      so out is its address and out_stride is negative. */
-  static void unreversed_copy(int N, const Vec* in, Vec* out, int out_stride)
+  static void unreversed_copy(ptrdiff_t N, const Vec* in, Vec* out, int out_stride)
   {
     Reg first = *in++, before = first; /* before: the vector before the two of this group */
-    for (int k = 1; k < N; ++k) {
+    for (ptrdiff_t k = 1; k < N; ++k) {
       Reg lo = *in++, hi = *in++;
       before = VSWAPHL(before, lo);
       lo     = VSWAPHL(lo, hi);
@@ -81,19 +87,21 @@ template <class L> struct Reorder
         out[N - 1] = x_N;
       }
     } else {
-      const int  Ncvec  = setup->Ncvec;
-      const int  blocks = Ncvec / lanes; /* of the internal order */
-      const Vec* vin    = (const Vec*) in;
-      Vec*       vout   = (Vec*) out;
+      /* The blocks of the internal order. The division is unsigned, and the count has the size of a
+         pointer: so the compiler needs fewer instructions before the loops. For short transforms
+         this matters. */
+      const ptrdiff_t blocks = (unsigned) setup->Ncvec / lanes;
+      const Vec*      vin    = (const Vec*) in;
+      Vec*            vout   = (Vec*) out;
       assert(in != out && VALIGNED(in) && VALIGNED(out));
       if (L::has_real && setup->transform == PFFFT_REAL) {
         if constexpr (L::has_real) {
           /* The canonical order has four streams of a quarter each. Two vectors of every block of
              eight belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down. */
-          const int quarter = 2 * blocks;
+          const ptrdiff_t quarter = 2 * blocks;
           if (direction == PFFFT_FORWARD) {
             Vec *stream0 = vout, *stream2 = vout + 2 * quarter;
-            for (int k = 0; k < blocks; ++k) {
+            for (ptrdiff_t k = 0; k < blocks; ++k) {
               const Vec* block = vin + L::block_vecs * k;
               INTERLEAVE2(block[0], block[1], stream0[2 * k], stream0[2 * k + 1]);
               INTERLEAVE2(block[4], block[5], stream2[2 * k], stream2[2 * k + 1]);
@@ -104,7 +112,7 @@ template <class L> struct Reorder
           } else {
             const Vec *stream0 = vin, *stream1 = vin + quarter;
             const Vec *stream2 = vin + 2 * quarter, *stream3 = vin + 3 * quarter;
-            for (int k = 0; k < blocks; ++k) {
+            for (ptrdiff_t k = 0; k < blocks; ++k) {
               Vec* block = vout + L::block_vecs * k;
               UNINTERLEAVE2(stream0[2 * k], stream0[2 * k + 1], block[0], block[1]);
               UNINTERLEAVE2(stream2[2 * k], stream2[2 * k + 1], block[4], block[5]);
@@ -115,13 +123,25 @@ template <class L> struct Reorder
           }
         }
       } else {
-        /* element q of block k in the internal order is element k + q * blocks in the canonical
-           one */
-        for (int i = 0; i < Ncvec; ++i) {
-          const int k = i / lanes, q = i % lanes, to = k + q * blocks;
-          if (direction == PFFFT_FORWARD)
-            INTERLEAVE2(vin[2 * i], vin[2 * i + 1], vout[2 * to], vout[2 * to + 1]);
-          else UNINTERLEAVE2(vin[2 * to], vin[2 * to + 1], vout[2 * i], vout[2 * i + 1]);
+        /* Element q of block k in the internal order is element k + q * blocks in the canonical
+           one. The results go through a and b, so that the compiler stores them in the order of the
+           addresses, which is faster (docs/tuning.md). */
+        auto move_element = [&](ptrdiff_t k, int q) ALWAYS_INLINE_LAMBDA {
+          const ptrdiff_t i = lanes * k + q, c = k + q * blocks; /* internal, canonical */
+          Reg             a, b;
+          if (direction == PFFFT_FORWARD) {
+            INTERLEAVE2(vin[2 * i], vin[2 * i + 1], a, b);
+            vout[2 * c]     = a;
+            vout[2 * c + 1] = b;
+          } else {
+            UNINTERLEAVE2(vin[2 * c], vin[2 * c + 1], a, b);
+            vout[2 * i]     = a;
+            vout[2 * i + 1] = b;
+          }
+        };
+        for (ptrdiff_t k = 0; k < blocks; ++k) {
+#pragma GCC unroll reorder_unroll
+          for (int q = 0; q < lanes; ++q) move_element(k, q);
         }
       }
     }
