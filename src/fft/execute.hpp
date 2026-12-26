@@ -212,7 +212,7 @@ void Fft<L>::transform_body_1(const Setup<L>* setup, const Scalar* input, Scalar
           Passes<L>::cfftf1_ps(plan.first(), plan.end(), input, buff[ib], buff[!ib], -1) != buff[0];
     }
     if (ordered) {
-      zreorder(setup, buff[ib], buff[!ib], PFFFT_FORWARD);
+      Reorder<L>::zreorder(setup, buff[ib], buff[!ib], PFFFT_FORWARD);
       ib = !ib;
     }
   } else {
@@ -220,7 +220,7 @@ void Fft<L>::transform_body_1(const Setup<L>* setup, const Scalar* input, Scalar
       ib = !ib; /* in place */
     }
     if (ordered) {
-      zreorder(setup, input, buff[!ib], PFFFT_BACKWARD);
+      Reorder<L>::zreorder(setup, input, buff[!ib], PFFFT_BACKWARD);
       input = buff[!ib];
     }
     if (setup->transform == PFFFT_REAL) {

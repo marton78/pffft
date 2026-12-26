@@ -82,10 +82,10 @@
 #include "fft/split.hpp"
 #include "pffft_setup_head.h"
 #include "fft/setup.hpp"
-#include "fft/fft.hpp"
 
 /* the steps before and after the passes, and the functions of the API */
 #include "fft/reorder.hpp"
+#include "fft/fft.hpp"
 #include "fft/finalize.hpp"
 #include "fft/finalize_reorder.hpp"
 #include "fft/execute.hpp"

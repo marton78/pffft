@@ -4,8 +4,8 @@
    Contract: A function computes what the two steps compute one after the other. The input and
    the output are different arrays.
 
-   Needs: Fft, PreprocessBlock (preprocess_block.hpp), the macros of finalize.hpp, SplitPos
-   (fft.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
+   Needs: Fft, PreprocessBlock (preprocess_block.hpp), the macros of finalize.hpp and reorder.hpp,
+   Reorder, SplitPos (split.hpp), M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -14,55 +14,6 @@
   (forward) or after it (backward), which saves a sweep over the data. Each
   block of the finalize or preprocess step is reordered right away.
 */
-
-/*
-  Pair access (L::load_by_pairs and L::store_by_pairs: AVX double,
-  simd/pf_avx_double.h). INTERLEAVE2(a, b, ...) makes the
-  pairs [a[j], b[j]], j = 0..3, of which each vector holds two; the stores of
-  a reordered stream put each pair at its place on its own, and the loads of
-  the backward transforms gather them. Pair q of 4x4 block k goes to (comes
-  from) pair 4k + q of a forward stream and pair (4dk - 4k - q) mod 4dk of a
-  backward one (dk blocks), which the vector code reaches with VSWAPHL and a
-  carry from block to block. A pair is two floats (doubles) of the stream.
-  Without L::store_by_pairs the stores take whole vectors (INTERLEAVE2, and
-  VSWAPHL on the backward streams), without L::load_by_pairs the loads do.
-*/
-/* [a[j], b[j]] to pj, j = 0..3 */
-template <class L>
-void Fft<L>::store_pairs(Reg a, Reg b, Scalar* p0, Scalar* p1, Scalar* p2, Scalar* p3)
-{
-  Reg lo, hi;
-  Ops::pairs(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
-  Ops::store_pair_lo(p0, lo);
-  Ops::store_pair_lo(p1, hi);
-  Ops::store_pair_hi(p2, lo);
-  Ops::store_pair_hi(p3, hi);
-}
-
-/* the inverse: *a = [p0[0] p1[0] p2[0] p3[0]], *b = [p0[1] p1[1] p2[1] p3[1]] */
-template <class L>
-void Fft<L>::load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2, const Scalar* p3,
-                        Vec* a, Vec* b)
-{
-  Reg t0 = Ops::load_pairs(p0, p2), t1 = Ops::load_pairs(p1, p3);
-  Ops::pairs(t0, t1, *a, *b);
-}
-
-/* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b), by pairs where the backend has
-   them. With functions instead of these macros, some loops of GCC get up to 5% longer. */
-#define INTERLEAVE2_TO(a, b, p)                                                                  \
-  do {                                                                                           \
-    if constexpr (L::store_by_pairs)                                                             \
-      store_pairs(a, b, (Scalar*) (p), (Scalar*) (p) + 2, (Scalar*) (p) + 4, (Scalar*) (p) + 6); \
-    else INTERLEAVE2(a, b, (p)[0], (p)[1]);                                                      \
-  } while (0)
-#define UNINTERLEAVE2_FROM(p, a, b)                                                     \
-  do {                                                                                  \
-    if constexpr (L::load_by_pairs)                                                     \
-      load_pairs((const Scalar*) (p), (const Scalar*) (p) + 2, (const Scalar*) (p) + 4, \
-                 (const Scalar*) (p) + 6, &(a), &(b));                                  \
-    else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                           \
-  } while (0)
 
 /* A 4x4 block of the complex finalize, with its six twiddles e. The cursor gives its four elements
    and ends at the next block. Element q of the block goes to x[2q], x[2q+1]. After the
@@ -340,15 +291,15 @@ void Fft<L>::real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec
     const int m = 8 * dk;
     INTERLEAVE2_TO(o[0], o[1], A);
     INTERLEAVE2_TO(o[4], o[5], B);
-    store_pairs(o[2], o[3], C, C + m - 2, C + m - 4, C + m - 6);
-    store_pairs(o[6], o[7], D, D + m - 2, D + m - 4, D + m - 6);
+    Reorder<L>::store_pairs(o[2], o[3], C, C + m - 2, C + m - 4, C + m - 6);
+    Reorder<L>::store_pairs(o[6], o[7], D, D + m - 2, D + m - 4, D + m - 6);
     for (int k = 1; k < dk; ++k) {
       Scalar *c = C + m - 8 * k, *d = D + m - 8 * k;
       real_finalize_block(k, in, e, o);
       INTERLEAVE2_TO(o[0], o[1], A + 8 * k);
       INTERLEAVE2_TO(o[4], o[5], B + 8 * k);
-      store_pairs(o[2], o[3], c, c - 2, c - 4, c - 6);
-      store_pairs(o[6], o[7], d, d - 2, d - 4, d - 6);
+      Reorder<L>::store_pairs(o[2], o[3], c, c - 2, c - 4, c - 6);
+      Reorder<L>::store_pairs(o[6], o[7], d, d - 2, d - 4, d - 6);
     }
   } else {
     if (lines && sizeof(Vec) == 16 && dk % 2 == 0) real_finalize_reorder_lines(dk, in, out, e, o);
@@ -419,8 +370,8 @@ void Fft<L>::zreorder_backward_block(int k, int dk, const Vec* in, Vec* blk)
     const Scalar *c = C + m - 8 * k, *d = D + m - 8 * k;
     UNINTERLEAVE2_FROM(A + 8 * k, blk[0], blk[1]);
     UNINTERLEAVE2_FROM(B + 8 * k, blk[4], blk[5]);
-    load_pairs(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
-    load_pairs(k ? d : D, d - 2, d - 4, d - 6, &blk[6], &blk[7]);
+    Reorder<L>::load_pairs(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
+    Reorder<L>::load_pairs(k ? d : D, d - 2, d - 4, d - 6, &blk[6], &blk[7]);
   } else {
     UNINTERLEAVE2(in[2 * k], in[2 * k + 1], blk[0], blk[1]);
     UNINTERLEAVE2(in[2 * (2 * dk + k)], in[2 * (2 * dk + k) + 1], blk[4], blk[5]);

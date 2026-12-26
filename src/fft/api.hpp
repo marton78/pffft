@@ -174,7 +174,7 @@ struct EightApi
   static NEVER_INLINE(void) zreorder(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
                                      pffft_direction_t direction)
   {
-    EightFft::zreorder((const EightSetup*) s, in, out, direction);
+    Reorder<EightLayout>::zreorder((const EightSetup*) s, in, out, direction);
   }
   static NEVER_INLINE(void) zconvolve_accumulate(const SETUP_STRUCT* s, const Scalar* a,
                                                  const Scalar* b, Scalar* ab, Scalar scaling)
@@ -221,7 +221,7 @@ extern "C" void PF_VNAME(zreorder)(const SETUP_STRUCT* s, const Scalar* in, Scal
                                    pffft_direction_t direction)
 {
   if (eight_lanes(s)) return EightApi::zreorder(s, in, out, direction);
-  SimdFft::zreorder((const SimdSetup*) s, in, out, direction);
+  Reorder<SimdLayout>::zreorder((const SimdSetup*) s, in, out, direction);
 }
 
 /* The three convolutions below also test has_eight. eight_lanes() alone gives the same result, but

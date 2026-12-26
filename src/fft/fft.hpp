@@ -1,7 +1,7 @@
 /* The class template Fft: the declarations of the transforms and of the steps around the passes.
    Its instances SimdFft and EightFft.
 
-   Contract: The files from reorder.hpp to convolution.hpp define the functions, and api.hpp
+   Contract: The files from finalize.hpp to convolution.hpp define the functions, and api.hpp
    calls them. A function that a layout does not have is declared, but not compiled.
 
    Needs: the layout (pffft_layout.hpp), Setup (setup.hpp), Plan (passes.hpp), SplitPos (split.hpp).
@@ -38,12 +38,6 @@ struct Fft
   using Union                = typename L::Union;
   using Scalar               = typename L::Scalar;
   static constexpr int lanes = L::lanes;
-
-  /* between the order of the passes and the canonical one */
-  static ALWAYS_INLINE(void) zreorder(const Setup<L>* setup, const Scalar* in, Scalar* out,
-                                      pffft_direction_t direction);
-  static void                reversed_copy(int N, const Vec* in, int in_stride, Vec* out);
-  static void                unreversed_copy(int N, const Vec* in, Vec* out, int out_stride);
 
   /* the step after the forward passes (finalize) and before the backward ones
      (preprocess) */
@@ -102,14 +96,10 @@ struct Fft
   };
 
   /* finalize and preprocess fused with the reordering */
-  static ALWAYS_INLINE(void) store_pairs(Reg a, Reg b, Scalar* p0, Scalar* p1, Scalar* p2,
-                                         Scalar* p3);
-  static ALWAYS_INLINE(void) load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2,
-                                        const Scalar* p3, Vec* a, Vec* b);
-  static NEVER_INLINE(void)  cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                   bool lines);
-  static NEVER_INLINE(void)  cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
-                                                     const Vec* e);
+  static NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
+                                                  bool lines);
+  static NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
+                                                    const Vec* e);
   template <class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x);
   template <int Blocks, class Cursor>
