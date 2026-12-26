@@ -20,22 +20,22 @@
   in all transforms.
 */
 
-/* The factors of n, which are among the four of radices: each as often as possible, in the order of
-   radices, but a 2 goes to the start of the list. */
-static Factors decompose(int n, const int (&radices)[4])
+namespace {
+/* How often 4, 2, 3 and 5 divide n, in this order: the 4s come first, so at most one 2 is left. */
+struct RadixCounts
 {
-  Factors factors;
-  factors.ifac[0] = n;
-  factors.ifac[1] = 0;
-  for (int radix : radices) {
-    for (; n % radix == 0; n /= radix) {
-      if (radix == 2) factors.push_front(2);
-      else factors.push_back(radix);
-    }
+  int fours, twos, threes, fives;
+
+  explicit RadixCounts(int n)
+  : fours(divide_out(n, 4))
+  , twos(divide_out(n, 2))
+  , threes(divide_out(n, 3))
+  , fives(divide_out(n, 5))
+  {
+    assert(n == 1);
   }
-  assert(n == 1);
-  return factors;
-}
+};
+} /* namespace */
 
 /*
   cos and sin of 2*pi*m/n, for every twiddle table of the setup.
@@ -98,107 +98,72 @@ void Fft<L>::lane_twiddles(int N, int Ncvec, Scalar* e)
   }
 }
 
-/* The factors of a real transform of n vectors, 8, 6, 5, 4, 3 or 2 each. An 8
-   or a 6 is always the last factor, and there is at most one of them.
-   radix6_max is the largest transform, in bytes per array of n vectors, that
-   takes a radix-6 instead of a radix-8 pass where it can (pffft_tuning_t). */
+/*
+  The order of the factors, of a real transform and of a complex one.
+
+  A radix-8 pass takes the place of a 2 and a 4, and a radix-6 pass that of a 2 and a 3. This saves
+  one pass over the data. There is at most one such pass, and it is always the last one. There ido
+  is 1, so the pass needs no twiddles. More radix-8 passes would have twiddles: complex transforms
+  of length N = 16384 with four lanes ran 15 to 27% slower as 8, 8, 8, 8. The reason is probably
+  that a butterfly of radix 8 with 7 products by twiddles needs about 40 vectors at a time.
+
+  The order decides how the results are rounded. A change of the order changes their last bits.
+*/
+
+/* The factors of a real transform of n vectors, for example [4, 3, 5, 8]. If there is a 2 and a 4,
+   the last pass has radix 8 or 6. It has radix 6 if there is a 3 and an array of the transform
+   takes at most radix6_max bytes (pffft_tuning_t). In the cache the 6 was faster (transform length
+   N = 384: f32 8 to 10% on two Xeons, 1% on an Apple M2; f64 3 to 9%), out of the cache slower
+   (N = 24576: 1 to 5%).
+
+   The 3s and 5s come after the 4s. Their ido is even if an 8 or a 6 follows, else odd. A 2 without
+   a 4, which only one lane has, is the first factor. */
 template <class L>
 Factors Fft<L>::factorize_real(int n, size_t radix6_max)
 {
-  Factors factors = decompose(n, {4, 2, 3, 5});
-
-  /* decompose() puts the lone factor 2, if there is one, first, then the
-     4s, then the 3s and 5s: [2, 4, ..., 3, ..., 5, ...]. Merge the 2 and a
-     4 into a radix-8 pass at the end, where ido == 1 and the pass needs
-     no twiddles, as factorize_complex does: [4, ..., 3, ..., 5, ..., 8]. The
-     3s and 5s, which {4,2,3,5} puts last so that their ido is odd, then
-     get an even ido, which their passes handle (see RealPass<L, 3>). The
-     twiddle table is filled the same way for an even ido: (ido-1)/2 pairs
-     per leg, i.e. none for the element ido-1, which needs none.
-
-     Where there is a 3 and an array of the transform takes at most
-     radix6_max (32 KiB by default), merge the 2 and a 3 into a radix-6 pass at the end
-     instead: [4, ..., 3 (one fewer), ..., 5, ..., 6]. In cache that was
-     faster than the radix-8 merge (transform length N = 384, i.e.
-     n = 96: f32 8-10% on two Xeons, 1% on an Apple M2; f64 3-9%), out of
-     cache slower (N = 24576, f32 and f64: 1-5%). */
-  if (factors.count() >= 2 && factors.radix(0) == 2 && factors.radix(1) == 4) {
-    int k3 = 2; /* the first 3, if there is one */
-    while (k3 < factors.count() && factors.radix(k3) != 3) ++k3;
-    const bool radix6 = k3 < factors.count() && (size_t) n * sizeof(Vec) <= radix6_max;
-    factors.erase(radix6 ? k3 : 1);
-    factors.erase(0);
-    factors.push_back(radix6 ? 6 : 8);
-  }
-  return factors;
+  const RadixCounts       c(n);
+  const bool              merge   = c.twos && c.fours;
+  const bool              six     = merge && c.threes && (size_t) n * sizeof(Vec) <= radix6_max;
+  const bool              eight   = merge && !six;
+  const Factors::Repeated order[] = {
+      {2, c.twos - six - eight},
+      {4,      c.fours - eight},
+      {3,       c.threes - six},
+      {5,              c.fives},
+      {6,                  six},
+      {8,                eight}
+  };
+  return Factors(n, order);
 }
 
-/* the position of the last factor 3, or -1 */
-static int last_radix3(const Factors& factors)
-{
-  int k = factors.count() - 1;
-  while (k >= 0 && factors.radix(k) != 3) --k;
-  return k;
-}
-
-/* The factors of a complex transform of n vectors, 8, 6, 5, 4, 3 or 2 each. An
-   8 or a 6 is always the last factor, and there is at most one of them. */
+/* The factors of a complex transform of n vectors, for example [5, 3, 4, 6]. The last pass has
+   radix 6 if there is a 2 and a 3, and radix 8 if there is a 2 and a 4 but no 3. Only one lane has
+   lengths with a 2 but neither a 3 nor a 4: the 2 is the first factor then. */
 template <class L>
 Factors Fft<L>::factorize_complex(int n)
 {
-  Factors factors = decompose(n, {5, 3, 4, 2});
-
-  /* decompose() puts the lone factor 2, if there is one, first and the 4s
-     last: [2, ..., 4]. Merge the 2 into the last 4 as one radix-8 pass:
-     one pass fewer over the data, and the radix-2 pass that goes away is
-     one with twiddles. The last pass has ido == 1 (one complex
-     element per row), hence no twiddles, so passf8 holds only its 8 inputs
-     and temporaries. Factoring by {5,3,8,4,2} instead, which makes all
-     but the last radix-8 pass one with twiddles, made complex transforms of
-     length N = 16384 with four lanes (n = N/4 = 4096: 8, 8, 8, 8) 15-27%
-     slower, likely because a radix-8 butterfly with 7 twiddle multiplies
-     holds about 40 vectors live.
-     Where there is also a 3, the 2 and a 3 become a radix-6 pass at the
-     end instead, as twiddle-free as the radix-8 one (passf6):
-     [2, 5.., 3, 3.., 4..] -> [5.., 3.., 4.., 6]. The radix-2 and a
-     radix-3 pass with twiddles go away, and all the 4s stay. The other
-     factors keep their order.
-     With one lane, n may have no factor 4. Then:
-     - a 2 and a 3 still become a 6 at the end: n = 6 is [6], n = 18 is
-       [3, 6], n = 30 is [5, 6];
-     - a 2 without a 3 stays a radix-2 pass, the first: n = 2 is [2],
-       n = 10 is [2, 5];
-     - without a 2, the factors stay as they are, and the last pass is a 3
-       or a 5: n = 15 is [5, 3].
-     pass_twiddles_complex writes only trivial twiddles for the 6 (ido == 1),
-     and passf6 does not read them, as for the 8. */
-  if constexpr (lanes == 8) {
-    /* Eight lanes, where n = N/8 has a 3 but no lone 2 (an even power of 2):
-       the last 4 becomes 2*2. One 2 is merged with a 3 below, the other
-       stays a radix-2 pass:
-       [5.., 3, 3.., 4.., 4] -> [2, 5.., 3, 3.., 4.., 2] ->
-       [5.., 3.., 4.., 2, 6]. The number of passes stays the same, and so do
-       the other 3s: n = 144 is [3, 3, 4, 4] at first and [3, 4, 2, 6] at the
-       end. The radix-3 pass with twiddles that goes away made those lengths
-       up to 6% less accurate than four lanes (f64 complex 1920). Four lanes
-       keep their factors, and their bits. */
-    if (factors.count() >= 2 && factors.radix(0) != 2 && factors.radix(factors.count() - 1) == 4 &&
-        last_radix3(factors) >= 0)
-    {
-      factors.erase(factors.count() - 1);
-      factors.push_back(2);
-      factors.push_front(2);
-    }
+  RadixCounts c(n);
+  /* Eight lanes: a 4 becomes two 2s if there is a 3 but no 2. One of them makes a radix-6 pass with
+     a 3, the other stays, before the 6: n = 144 is [3, 4, 2, 6] and not [3, 3, 4, 4]. The number
+     of passes is the same, but one fewer is a radix-3 pass with twiddles. With that pass, these
+     lengths were up to 6% less accurate than with four lanes (f64, N = 1920). */
+  const bool split4 = lanes == 8 && c.threes && c.fours && !c.twos;
+  if (split4) {
+    c.fours -= 1;
+    c.twos   = 1; /* the one for the 6 */
   }
-  if (factors.count() >= 2 && factors.radix(0) == 2) {
-    const int k3 = last_radix3(factors), last = factors.count() - 1;
-    if (k3 >= 0 || factors.radix(last) == 4) {
-      factors.erase(k3 >= 0 ? k3 : last);
-      factors.erase(0);
-      factors.push_back(k3 >= 0 ? 6 : 8);
-    }
-  }
-  return factors;
+  const bool              six     = c.twos && c.threes;
+  const bool              eight   = c.twos && c.fours && !six;
+  const Factors::Repeated order[] = {
+      {2, c.twos - six - eight},
+      {5,              c.fives},
+      {3,       c.threes - six},
+      {4,      c.fours - eight},
+      {2,               split4},
+      {6,                  six},
+      {8,                eight}
+  };
+  return Factors(n, order);
 }
 
 /* The twiddles of the passes of a real transform of n vectors with these

@@ -23,26 +23,25 @@ struct Factors
 
   int ifac[IFAC_MAX_SIZE];
 
+  /* a factor and how often it is in the list one after the other */
+  struct Repeated
+  {
+    int radix, copies;
+  };
+  /* the factors of n in the order of `parts` */
+  template <int Parts> Factors(int n, const Repeated (&parts)[Parts])
+  {
+    ifac[0] = n;
+    ifac[1] = 0;
+    for (const Repeated& part : parts) {
+      assert(count() + part.copies <= max_count);
+      for (int i = 0; i < part.copies; ++i) ifac[2 + ifac[1]++] = part.radix;
+    }
+  }
+
   int length() const { return ifac[0]; }
   int count() const { return ifac[1]; }
   int radix(int k) const { return ifac[2 + k]; }
-
-  void push_back(int r)
-  {
-    assert(count() < max_count);
-    ifac[2 + ifac[1]++] = r;
-  }
-  void push_front(int r)
-  {
-    push_back(r);
-    for (int k = count() - 1; k > 0; --k) ifac[2 + k] = ifac[1 + k];
-    ifac[2] = r;
-  }
-  void erase(int k)
-  {
-    --ifac[1];
-    for (; k < count(); ++k) ifac[2 + k] = ifac[3 + k];
-  }
 };
 
 /* The position of element K of a split transform of L levels whose levels
