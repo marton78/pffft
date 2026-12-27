@@ -80,6 +80,9 @@ Older versions had their kernels in C. If you move from one of them:
 - **Lengths above 2^26 are not valid.** `pffft_is_valid_size()` is false for them. For *N* above
   2^26, `pffft_nearest_transform_size()` returns 0 if you ask for the next higher length. Older
   versions gave longer lengths there, but no setup for them.
+- **Some targets need a stricter alignment:** 16 bytes for `float` on OpenBSD for 64-bit Arm and in
+  64-bit Arm builds with `-mstrict-align`. On 32-bit Arm with NEON, 8 bytes were always needed, and
+  16 on Android. The headers now say so.
 - **C++ programs that use `pffft.hpp`:** compile all objects with the new header, or functions that
   take a `pffft::Tuning` or `pffft::TransformType` do not link. Write the names of the C interface,
   such as `PFFFT_REAL`, without `pffft::detail::`.
