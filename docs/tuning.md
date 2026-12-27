@@ -278,7 +278,6 @@ simpler, but slower:
 | `interleave2` and `uninterleave2` write their first output first (`pf_neon_float.h`) | about 1% for f32 complex forward up to 2048 points (M2) |
 | `copy_vectors` as one loop over single vectors (`transform.hpp`) | up to 4% (Cortex-A78), 5% (Neoverse N2) and 6% (EPYC 7763) for f32 in place, Clang. `memcpy` lost 9% at f32 real 32768 (M2) |
 | GCC orders the half-vector stores of `store_transpose8` as it likes (`pf_avx_float.h`) | 8 to 11% for unordered backward f32 complex transforms from 4096 points (Xeon 8370C and 8573C). The fixed order costs about 1% at 512 to 1536 points (Xeon 8573C, 6975P-C). In order for both parts it would cost 2 to 3.5% there |
-| `cos_sin_2pi_ps` returns a struct instead of storing its two results (`factors.hpp`) | 11 to 18% of the time of a setup (M2, Clang) |
 
 ## How to measure and choose
 

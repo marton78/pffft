@@ -6,8 +6,8 @@
    dispatches adds the variant (pffft_dispatch_variant.hpp).
 
    Needs: the layout (layout.hpp), pffft_setup_head.h, PassThresholds and the flags
-   (pass_policy.hpp), the functions of factors.hpp, Plan (passes.hpp), Split (split.hpp),
-   SplitTop::fused.
+   (pass_policy.hpp), the functions of factors.hpp, setup_twiddles (twiddles.hpp), Plan
+   (passes.hpp), Split (split.hpp), SplitTop::fused.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -115,8 +115,7 @@ template <class L> struct Setup
 
     head.lanes = lanes;
     head.N     = N;
-    lane_twiddles<L>(N, Ncvec, (Scalar*) memory.get());
-    pass_twiddles(factors, kind.vec_per_elem, pass_part());
+    setup_twiddles<L>(N, factors, kind.vec_per_elem, (Scalar*) memory.get(), pass_part());
   }
 
   /* Whether the steps after the passes store whole lines. Their arrays are as large as those of
