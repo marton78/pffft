@@ -52,8 +52,9 @@ static void AL(al16_pass)(AL_SETUP *s, int n, int cplx, int off, int nullwork, A
 static int AL_FN(const char *prec, int is_float, int *tested) {
   /* x86-64, where the AVX variant takes them: up to sizes that split by
      default too; elsewhere short ones (the split tuning below splits them).
-     288 and 1152 run the passes of radix 3. */
-  static const int sizes[] = {32, 64, 96, 128, 160, 288, 480, 1024, 1152, 4000
+     288 and 1152 run the passes of radix 3. The first seven have functions of
+     their own on some targets (src/fft/short_lengths.hpp). */
+  static const int sizes[] = {16, 32, 48, 64, 96, 128, 256, 160, 288, 480, 1024, 1152, 4000
 #if defined(__x86_64__) || defined(_M_X64)
     , 960, 1920, 65536, 100000, 1048576
 #endif

@@ -139,7 +139,7 @@ template <class L> struct RealSteps
 
   /* In place too: then a block writes over the first input of the next one, and the loop holds this
      input in a register. */
-  static NEVER_INLINE(void) real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
+  static ALWAYS_INLINE(void) real_finalize_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     if (in == out) {
@@ -155,6 +155,10 @@ template <class L> struct RealSteps
     }
     real_finalize_first_block(Ncvec, in, e, out);
     for (int k = 1; k < blocks; ++k) real_finalize_block(k, in, e, out + block_vecs * k);
+  }
+  static NEVER_INLINE(void) real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
+  {
+    real_finalize_body(Ncvec, in, out, e);
   }
 
   /*
@@ -279,8 +283,8 @@ template <class L> struct RealSteps
      forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
      and out + N, as reversed_copy does. lines (PF_LINES): each stream gets a
      whole 64-byte line at a time. */
-  static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
-                                                  [[maybe_unused]] bool lines)
+  static ALWAYS_INLINE(void) real_finalize_reorder_body(int Ncvec, const Vec* in, Vec* out,
+                                                        const Vec* e, [[maybe_unused]] bool lines)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
@@ -309,6 +313,11 @@ template <class L> struct RealSteps
         real_finalize_reorder_lines(blocks, in, out, e, o);
       else real_finalize_reorder_blocks(blocks, in, out, e, o);
     }
+  }
+  static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
+                                                  bool lines)
+  {
+    real_finalize_reorder_body(Ncvec, in, out, e, lines);
   }
 
   /* A 4x4 block of the real preprocess. first: block 0 has no r0 and i0, so only the six vectors
@@ -407,7 +416,7 @@ template <class L> struct RealSteps
 
   /* In place too: a block loads its input before it stores. The one vector that it stores outside
      of its place is the last input of the block before. The edges come last. */
-  static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
+  static ALWAYS_INLINE(void) real_preprocess_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     Scalar    Xr[4], Xi[4];
@@ -415,6 +424,10 @@ template <class L> struct RealSteps
     real_preprocess_4x4(in, e, out + 1, true);
     for (int k = 1; k < blocks; ++k) real_preprocess_block(k, in + block_vecs * k, e, out);
     real_preprocess_edges(Xr, Xi, Ncvec, out);
+  }
+  static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
+  {
+    real_preprocess_body(Ncvec, in, out, e);
   }
 
   /* one vector pair of unreversed_copy(blocks, in, ...): the pair it writes j-th */
@@ -448,8 +461,8 @@ template <class L> struct RealSteps
   }
 
   /* zreorder backward, then real_preprocess */
-  static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
-                                                    const Vec* e)
+  static ALWAYS_INLINE(void) real_reorder_preprocess_body(int Ncvec, const Vec* in, Vec* out,
+                                                          const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
@@ -463,6 +476,11 @@ template <class L> struct RealSteps
       real_preprocess_block(k, blk, e, out);
     }
     real_preprocess_edges(Xr, Xi, Ncvec, out);
+  }
+  static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
+                                                    const Vec* e)
+  {
+    real_reorder_preprocess_body(Ncvec, in, out, e);
   }
 };
 

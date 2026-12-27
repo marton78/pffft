@@ -679,7 +679,7 @@ jobs:
         include:
           - { name: gcc, os: ubuntu-26.04, cc: gcc, cxx: g++, opts: "", v4: false }
           - { name: clang, os: ubuntu-26.04, cc: clang, cxx: clang++, opts: "", v4: false }
-          - { name: gcc shared, os: ubuntu-26.04, cc: gcc, cxx: g++, opts: "-DBUILD_SHARED_LIBS=ON", v4: false }
+          - { name: gcc shared, os: ubuntu-26.04, cc: gcc, cxx: g++, opts: "-DBUILD_SHARED_LIBS=ON -DPFFFT_DISABLE_SHORT_TRANSFORMS=ON", v4: false }
           - { name: Apple clang, os: macos-26-intel, cc: cc, cxx: c++, opts: "", v4: false }
           - { name: gcc v4, os: ubuntu-26.04, cc: gcc, cxx: g++, opts: "", v4: true }
     defaults:

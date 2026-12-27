@@ -143,11 +143,13 @@ extern "C" void PF_VNAME(destroy_setup)(SETUP_STRUCT* s)
 
 /* scratch: the work array, or NULL for one on the stack. Only this copy calls the function. It has
    C linkage all the same: benchmarks/layout.py finds the copies by its name, and as a static
-   function it changes the code that GCC makes of the split transforms. */
-extern "C" void PF_VNAME(transform_internal)(const SimdSetup* setup, const Scalar* input,
-                                             Scalar* output, SimdLayout::Vec* scratch,
-                                             pffft_direction_t direction, bool ordered)
+   function it changes the code that GCC makes of the split transforms. NEVER_INLINE: GCC would
+   inline the code up to the short transforms in each caller. */
+extern "C" NEVER_INLINE(void)
+PF_VNAME(transform_internal)(const SimdSetup* setup, const Scalar* input, Scalar* output,
+                             SimdLayout::Vec* scratch, pffft_direction_t direction, bool ordered)
 {
+  if (run_short_transform(setup, input, output, direction, ordered)) return;
   if (!scratch) Transform<SimdLayout>::transform_on_stack(setup, input, output, direction, ordered);
   else Transform<SimdLayout>::transform_body(setup, input, output, scratch, direction, ordered);
 }
@@ -171,13 +173,13 @@ struct EightApi
                                       Scalar* output, Scalar* work, pffft_direction_t direction,
                                       bool ordered)
   {
+    const EightSetup* s = (const EightSetup*) setup;
     assert(!work || is_aligned<EightLayout::Ops>(work));
-    if (!work)
-      Transform<EightLayout>::transform_on_stack((const EightSetup*) setup, input, output,
-                                                 direction, ordered);
+    if (run_short_transform(s, input, output, direction, ordered)) return;
+    if (!work) Transform<EightLayout>::transform_on_stack(s, input, output, direction, ordered);
     else
-      Transform<EightLayout>::transform_body((const EightSetup*) setup, input, output,
-                                             (EightLayout::Vec*) work, direction, ordered);
+      Transform<EightLayout>::transform_body(s, input, output, (EightLayout::Vec*) work, direction,
+                                             ordered);
   }
   static NEVER_INLINE(void) zreorder(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
                                      pffft_direction_t direction)

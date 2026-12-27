@@ -136,6 +136,7 @@ Give them to `cmake` as `-D<option>=<value>`; `ccmake` and `cmake-gui` list all 
 | `PFFFT_USE_HELIUM` | OFF | the experimental backend for [Cortex-M55 and M85](docs/platforms.md#arm-cortex-m) |
 | `PFFFT_DISABLE_PREFETCH` | OFF | x86: leave out the [prefetches](docs/tuning.md#prefetches-prefetch_min_real-prefetch_min_complex-x86). pffft uses them only on CPUs where they help, so this only makes the library smaller |
 | `PFFFT_DISABLE_WIDE` | OFF | x86-64: leave out the 256-bit kernels of single precision and the [eight lanes](docs/tuning.md#eight-lanes-eight_lanes_max_complex-x86-64-f32-with-avx2-and-fma-f64-with-avx-512) of both precisions |
+| `PFFFT_DISABLE_SHORT_TRANSFORMS` | OFF | x86-64 with AVX2, 64-bit Arm, RISC-V with V: leave out the functions for [the shortest transforms](docs/tuning.md#the-shortest-transforms). They save up to 44% of the time, and take 18 to 58 KiB per precision and SIMD variant |
 | `INSTALL_PFFFT`, `INSTALL_PFFASTCONV`, `INSTALL_PFDSP` | ON, OFF, OFF | what `install` installs. PFFASTCONV needs PFFFT |
 | `PFFFT_BUILD_TESTS`, `PFFFT_BUILD_BENCHMARKS`, `PFFFT_BUILD_EXAMPLES` | ON; OFF inside another project | what to build besides the libraries |
 
@@ -208,6 +209,8 @@ give a transform other bits in place than out of place. (Except on RISC-V, where
 - For scalar code, add `-DPFFFT_SIMD_DISABLE=1` to the C++ flags. For scalar code and on a CPU
   without SIMD, add `-DPFFFT_SCALVEC_ENABLED=1` too, as CMake does. The scalar code has one lane
   otherwise.
+- For a smaller library, add `-DPFFFT_DISABLE_SHORT_TRANSFORMS` to the C++ flags (see
+  [Options](#options)).
 - If you need only `float`, leave out `src/pffft_double.cpp` and `src/pffft_dispatch_double.c`. For
   only `double`, leave out `src/pffft.cpp` and `src/pffft_dispatch.c`.
 - On Windows, the headers declare the functions of a DLL. For a static library, define

@@ -7,7 +7,7 @@
 
    Needs: the layout (layout.hpp), pffft_setup_head.h, PassThresholds and the flags
    (pass_policy.hpp), the functions of factors.hpp, setup_twiddles (twiddles.hpp), Plan
-   (passes.hpp), Split (split.hpp), SplitTop::fused.
+   (passes.hpp), Split (split.hpp), SplitTop::fused, ShortFunctions (short_lengths.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -38,6 +38,15 @@ struct Route
   /* The composed transform ends in the other array than the one with a sweep per level. */
   bool composed_flip;
 };
+
+#if PF_SHORT_TRANSFORMS
+template <class L> struct Setup;
+/* The functions for the whole transform with this plan, if there are any (short_transform.hpp).
+   There are none if the tuning asks for prefetches or for whole-line stores in arrays of this size:
+   the functions have neither. */
+template <class L> ShortFunctions<L> find_short_functions(const Plan&                    plan,
+                                                          const typename Setup<L>::Kind& kind);
+#endif
 
 /* A setup. The head (pffft_setup_head.h) comes first, before the fields whose
    types depend on the layout: the functions of the API find in it which layout
@@ -96,6 +105,10 @@ template <class L> struct Setup
   Plan       plan;
   Route      route;
 
+#if PF_SHORT_TRANSFORMS
+  ShortFunctions<L> short_functions;
+#endif
+
   /* N must be a valid length (is_valid_size). The setup takes over the memory, which has room for
      all twiddles. The members get their values in the order of their declaration. Then the
      constructor computes the twiddles. */
@@ -106,6 +119,9 @@ template <class L> struct Setup
   , e(memory.get())
   , plan(pass_plan(factors, pass_part(), kind))
   , route(find_route(plan, kind))
+#if PF_SHORT_TRANSFORMS
+  , short_functions(find_short_functions<L>(plan, kind))
+#endif
   {
     /* eight_lanes() and the dispatcher read the head at the start of a setup
        (pffft_setup_head.h). The checks are in a function, because they need the complete struct. */

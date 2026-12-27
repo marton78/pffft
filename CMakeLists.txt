@@ -43,6 +43,7 @@ option(PFFFT_USE_HELIUM "use the experimental, unbenchmarked Arm Helium (MVE) ba
 option(PFFFT_USE_WASM_RELAXED_SIMD "use WebAssembly Relaxed SIMD for higher performance? requires a browser/runtime with Relaxed SIMD support" OFF)
 option(PFFFT_DISABLE_PREFETCH "x86: leave the prefetching code out of the build (pffft turns the prefetches off at run time where they do not pay, see README)" OFF)
 option(PFFFT_DISABLE_WIDE "x86-64: single precision keeps its passes at 128 bits where the compiler targets AVX2 and FMA (no 256-bit kernels, see README), and neither precision has eight lanes" OFF)
+option(PFFFT_DISABLE_SHORT_TRANSFORMS "leave the functions for the shortest transforms out of the build? The library is smaller then, but these transforms are slower (see README)" OFF)
 
 # what to install?
 option(INSTALL_PFFFT      "install pffft to CMAKE_INSTALL_PREFIX?" ON)
@@ -275,6 +276,7 @@ pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
 # the implementation, in the order in which src/pffft_priv_impl.hpp includes it,
 # and the two files of the self-test
 set(PFFFT_FFT_HEADERS
+  src/fft/short_lengths.hpp
   src/fft/sizes.hpp
   src/fft/pass_policy.hpp
   src/fft/butterflies.hpp
@@ -297,6 +299,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/steps_complex.hpp
   src/fft/steps_real.hpp
   src/fft/transform.hpp
+  src/fft/short_transform.hpp
   src/fft/convolution.hpp
   src/fft/api.hpp
   src/fft/validate_ops.hpp
@@ -336,6 +339,9 @@ if (PFFFT_DISABLE_PREFETCH)
 endif()
 if (PFFFT_DISABLE_WIDE)
   target_compile_definitions(PFFFT PRIVATE PFFFT_DISABLE_WIDE=1)
+endif()
+if (PFFFT_DISABLE_SHORT_TRANSFORMS)
+  target_compile_definitions(PFFFT PRIVATE PFFFT_DISABLE_SHORT_TRANSFORMS=1)
 endif()
 pffft_simd_dispatch_apply(PFFFT)
 pffft_report_simd_backend(PFFFT)

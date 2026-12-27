@@ -31,7 +31,7 @@ struct Factors
                 "3^16 = 43046721: a transform can have more factors");
 
   int length, count = 0;
-  int radix[max_count];
+  int radix[max_count] = {}; /* A constant needs a value in each element. */
 
   /* a factor and how often it is in the list one after the other */
   struct Repeated
@@ -39,7 +39,7 @@ struct Factors
     int radix, copies;
   };
   /* the factors of n in the order of `parts`. Their product is n. */
-  template <int Parts> Factors(int n, const Repeated (&parts)[Parts]) : length(n)
+  template <int Parts> constexpr Factors(int n, const Repeated (&parts)[Parts]) : length(n)
   {
     [[maybe_unused]] int product = 1;
     for (const Repeated& part : parts) {
@@ -56,7 +56,7 @@ struct Factors
        ip   the radix of the pass
        l1   the product of the factors before ip
        ido  the product of the factors after ip */
-  template <class Visit> void for_each_pass(const Visit& visit) const
+  template <class Visit> constexpr void for_each_pass(const Visit& visit) const
   {
     int l1 = 1;
     for (int k = 0; k < count; ++k) {
@@ -72,7 +72,7 @@ struct RadixCounts
 {
   int fours, twos, threes, fives;
 
-  explicit RadixCounts(int n)
+  constexpr explicit RadixCounts(int n)
   : fours(divide_out(n, 4))
   , twos(divide_out(n, 2))
   , threes(divide_out(n, 3))
@@ -102,7 +102,7 @@ struct RadixCounts
    The 3s and 5s come after the 4s. Their ido is even if an 8 or a 6 follows, else odd. A 2 without
    a 4, which only one lane has, is the first factor. */
 template <class L>
-Factors factorize_real(int n, size_t radix6_max)
+constexpr Factors factorize_real(int n, size_t radix6_max)
 {
   const RadixCounts c(n);
   const bool        merge = c.twos && c.fours;
@@ -123,7 +123,7 @@ Factors factorize_real(int n, size_t radix6_max)
    radix 6 if there is a 2 and a 3, and radix 8 if there is a 2 and a 4 but no 3. Only one lane has
    lengths with a 2 but neither a 3 nor a 4: the 2 is the first factor then. */
 template <class L>
-Factors factorize_complex(int n)
+constexpr Factors factorize_complex(int n)
 {
   RadixCounts c(n);
   /* Eight lanes: a 4 becomes two 2s if there is a 3 but no 2. One of them makes a radix-6 pass with

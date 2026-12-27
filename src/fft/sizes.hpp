@@ -38,7 +38,7 @@ int min_fft_size(pffft_transform_t transform)
 constexpr int max_fft_size = 1 << 26;
 
 /* Divides n by p as often as this leaves no remainder. Returns how often. */
-int divide_out(int& n, int p)
+constexpr int divide_out(int& n, int p)
 {
   int count = 0;
   for (; n % p == 0; n /= p) ++count;

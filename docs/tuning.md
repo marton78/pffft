@@ -10,6 +10,7 @@ a program that sets its own.
 - [The machines](#the-machines)
 - [The thresholds](#the-thresholds)
 - [Choices that are the same on all CPUs](#choices-that-are-the-same-on-all-cpus)
+- [The shortest transforms](#the-shortest-transforms)
 - [How to measure and choose](#how-to-measure-and-choose)
 
 ## How a setup gets its thresholds
@@ -296,6 +297,77 @@ simpler, but slower:
 | `interleave2` and `uninterleave2` write their first output first (`pf_neon_float.h`) | about 1% for f32 complex forward up to 2048 points (M2) |
 | `copy_vectors` as one loop over single vectors (`transform.hpp`) | up to 4% (Cortex-A78), 5% (Neoverse N2) and 6% (EPYC 7763) for f32 in place, Clang. `memcpy` lost 9% at f32 real 32768 (M2) |
 | GCC orders the half-vector stores of `store_transpose8` as it likes (`pf_avx_float.h`) | 8 to 11% for unordered backward f32 complex transforms from 4096 points (Xeon 8370C and 8573C). The fixed order costs about 1% at 512 to 1536 points (Xeon 8573C, 6975P-C). In order for both parts it would cost 2 to 3.5% there |
+
+## The shortest transforms
+
+On some targets, the shortest lengths have functions of their own
+([architecture.md](architecture.md#the-shortest-transforms)). The compiler's target decides, not the
+CPU at run time: the table is in `src/fft/short_lengths.hpp`. `PFFFT_DISABLE_SHORT_TRANSFORMS`
+leaves the functions out of the build. The thresholds of the 256-bit kernels have no effect on these
+functions. In three cases, a setup runs the general code instead:
+
+- Its tuning asks for prefetches or whole-line stores in arrays of this size.
+- Its tuning leads to other factors: real 96 with a small `radix6_max`.
+- It has four lanes, but the function is for [eight
+  lanes](#eight-lanes-eight_lanes_max_complex-x86-64-f32-with-avx2-and-fma-f64-with-avx-512): complex
+  64, f32 with AVX2 and f64 with AVX-512. CPUs for which `eight_lanes_max_complex` is 0 by default
+  have no function there.
+
+Time saved against the general code in percent, GCC 14 / Clang 21: the mean of forward and backward,
+ordered and unordered, in place and out of place. A negative number is a loss, "–" a length without
+a function. EPYC runs the variant with AVX2 for f32 and with AVX-512 for f64. The X60 (`-march`
+`rv64gcv_zvl256b`) has Clang 19. The numbers of the M2 (Apple Clang, out of place) are from an
+earlier version of the functions.
+
+| f32 | EPYC 9V74 | EPYC 9V45 | Neoverse N2 | M2 | SpacemiT X60 |
+|---|---|---|---|---|---|
+| real 32 | 19 / 27 | 17 / 23 | 8 / 9 | 26 | 22 / 23 |
+| real 64 | 37 / 43 | 26 / 33 | 13 / 11 | 42 | 31 / 36 |
+| real 96 | 28 / 31 | 18 / 23 | – | – | – |
+| real 128 | 21 / 23 | 14 / 20 | – | – | – |
+| real 256 | 15 / 15 | 11 / 14 | – | – | – |
+| complex 16 | 37 / 39 | 37 / 39 | 25 / 23 | 44 | 35 / 34 |
+| complex 32 | 22 / 23 | 19 / 19 | 13 / 11 | 33 | 27 / 17 |
+| complex 48 | 21 / 23 | 17 / 17 | 8 / 4 | 30 | 12 / 13 |
+| complex 64 | 20 / 22 | 15 / 15 | 3 / −1 | 27 | 11 / 10 |
+
+| f64 | EPYC 9V74 | EPYC 9V45 | Neoverse N2 | M2 | SpacemiT X60 |
+|---|---|---|---|---|---|
+| real 32 | 18 / 30 | 15 / 24 | 5 / 2 | 21 | 15 / 21 |
+| real 64 | 36 / 42 | 31 / 35 | 1 / −3 | 34 | 26 / 38 |
+| real 96 | 24 / 32 | 20 / 25 | – | – | – |
+| real 128 | 19 / 22 | 14 / 21 | – | – | – |
+| real 256 | 15 / 21 | 16 / 21 | – | – | – |
+| complex 16 | 30 / 35 | 29 / 34 | 10 / 16 | 35 | 25 / 35 |
+| complex 32 | 19 / 24 | 18 / 21 | 5 / 5 | 23 | 18 / 17 |
+| complex 48 | 15 / 23 | 12 / 17 | 2 / −1 | 14 | 8 / 11 |
+| complex 64 | 17 / 15 | 18 / 18 | 2 / 0 | 15 | 6 / 9 |
+
+- **64-bit Arm:** the list is for Apple's cores. The Neoverse N2 gains clearly only at the shortest
+  lengths, and loses at f64 real 64: up to 10% in the slowest call, ordered backward. One stage of
+  this transform already fills all 32 registers. Real 96, 128 and 256 gain on the M2, but not on the
+  Neoverse N2 and V3, which lose up to 15%.
+- **RISC-V, f64:** only for targets with vectors of at least 256 bits, such as `rv64gcv_zvl256b`. With
+  `rv64gcv` and GCC 14, complex 16 took 27% longer and real 32 took 20% longer (SpacemiT X60). With
+  `rv64gcv`, f32 saves 7 to 35%.
+- **Longer ones** save too little for their code, 4 to 17 KiB each: 1 to 15% at real 512 and complex
+  96, 128 and 256 on x86-64.
+- **SSE2** would save about as much as AVX2, but the functions are twice as large in f64. CPUs with
+  AVX2 run that variant anyway.
+- **Other targets** were not measured.
+
+The code of all functions of a precision takes 50 to 58 KiB on x86-64, 18 to 24 KiB on 64-bit Arm
+and 20 to 34 KiB on RISC-V. A library that dispatches at run time has this in each variant with functions.
+
+After a change of these functions, look at the code that GCC makes. Four details cost up to 40% at
+single lengths. The comments at their places in the source say what to avoid:
+
+| Place | Without it |
+|---|---|
+| `alignas` of the arrays (`ShortTransform::short_forward`), AVX | loads and stores cross cache lines |
+| one function per direction, `ShortTransform::hidden` | GCC loads all twiddles before a test and saves them on the stack |
+| `CplxBlock8::store_transposed_whole` | a load waits for two stores of half a vector |
+| eight assignments, not a loop (`CplxSteps::cplx_finalize_loop`) | GCC makes a `memcpy`, and its loads wait for smaller stores |
 
 ## How to measure and choose
 

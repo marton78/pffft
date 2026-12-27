@@ -70,6 +70,7 @@
 /* clang-format off */
 #ifndef PFFFT_VALIDATE_ONLY
 
+#include "fft/short_lengths.hpp"
 #include "fft/sizes.hpp"
 #include "fft/pass_policy.hpp"
 #include "fft/butterflies.hpp"
@@ -99,6 +100,7 @@
 #include "fft/steps_complex.hpp"
 #include "fft/steps_real.hpp"
 #include "fft/transform.hpp"
+#include "fft/short_transform.hpp"
 #include "fft/convolution.hpp"
 #include "fft/api.hpp"
 
