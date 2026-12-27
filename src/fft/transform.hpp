@@ -96,8 +96,10 @@ template <class L> struct Transform
 
      In place, a is the input if the number of passes is even. Then one step has to work in place:
      - complex forward: the first pass;
-     - complex backward: preprocess, or if the transform is ordered the first pass.
-     The first step of a real transform writes b then, and the result needs a copy at the end. */
+     - complex backward: preprocess, or if the transform is ordered the first pass;
+     - real, not ordered: finalize or preprocess.
+     An ordered real transform has no such step, because the reordering and the real passes cannot
+     work in place. Its first step writes b, and the result needs a copy at the end. */
 
   /* The complex transforms that transform_long does not split: the forward one with cfftf_il_ps
      where that is possible, the backward one with cfftb_il_ps. The result is always in out. */
@@ -236,8 +238,8 @@ template <class L> struct Transform
 
     if (setup->transform == PFFFT_COMPLEX) ordered = false; /* both orders are the same */
     /* The first step writes a, as in the drivers above. The steps are the passes, and zreorder if
-       the transform is ordered. In place, a can be the input. This is no problem for zreorder. If a
-       pass is the first step, it writes b then, and the transform ends with a copy. */
+       the transform is ordered. In place, a can be the input. Then zreorder works in place. If the
+       transform has no such step, the first pass writes b, and the transform ends with a copy. */
     Vec* a = setup->route.odd_passes != ordered ? out : work;
     Vec* b = Passes<L>::other(a, out, work);
     Vec* result;
@@ -246,9 +248,8 @@ template <class L> struct Transform
         result = Passes<L>::rfftf1_ps(plan.first(), plan.end(), in, b, a);
       else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, -1);
       if (ordered) {
-        Vec* passed = result;
-        result      = Passes<L>::other(passed, out, work);
-        Reorder<L>::zreorder(setup, passed, result, PFFFT_FORWARD);
+        Reorder<L>::zreorder(setup, result, out, PFFFT_FORWARD);
+        result = out;
       }
     } else {
       if (ordered) {
@@ -288,7 +289,7 @@ template <class L> struct Transform
       if (L::has_real && setup->transform == PFFFT_REAL) {
         if constexpr (L::has_real) {
           passed = Passes<L>::rfftf1_ps(plan.first(), plan.end(), in, b, a);
-          result = Passes<L>::other(passed, out, work);
+          result = ordered ? Passes<L>::other(passed, out, work) : out;
           real_finish(setup, passed, result, ordered);
         }
       } else {
@@ -298,9 +299,9 @@ template <class L> struct Transform
         cplx_finish(setup, passed, result, ordered);
       }
     } else {
-      if (in == a) a = Passes<L>::other(a, out, work);
       if (L::has_real && setup->transform == PFFFT_REAL) {
         if constexpr (L::has_real) {
+          if (in == a && ordered) a = work;
           real_prepare(setup, in, a, ordered);
           result = Passes<L>::rfftb1_ps(plan.first(), plan.end(), a, out, work);
         }
