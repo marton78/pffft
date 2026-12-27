@@ -191,12 +191,12 @@ template <class L> struct Passes
 
   /* The passes of the forward complex transform, from its interleaved input. The first pass
      uninterleaves the input while it reads it, as in split_top_ps, so this needs no sweep of its
-     own. The passes write x and y in turn, x first. The input must not be x. It may be y: the
-     second pass writes y after the first one has read all of the input. */
+     own. The passes write x and y in turn, x first. The input can be one of the two: the first pass
+     works in place, and the second pass writes y after the first one has read all of the input. */
   static NEVER_INLINE(Vec*) cfftf_il_ps(const Pass* first, const Pass* end, const Vec* input,
                                         Vec* x, Vec* y)
   {
-    assert(input != x && first->l1 == 1 && SplitTop<L>::fused(first->ip, first->ido));
+    assert(first->l1 == 1 && SplitTop<L>::fused(first->ip, first->ido));
     /* This function needs only one mode, so it does not call split_top_ps, which can run all. */
     SplitTop<L>::template call_mode<SplitTopMode::uninterleave>(
         first->ip, first->ido, input, x, first->wa, nullptr, nullptr, 0, first->pf);

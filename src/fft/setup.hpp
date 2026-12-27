@@ -29,9 +29,9 @@ struct Route
   bool top_il_fwd;
   /* A split transform moves its data in one sweep over all levels, not in one per level. */
   bool composed;
-  /* Composed transforms: the directions that compose in place too. The other direction would need
-     a copy at the end. In place, it sweeps per level, which ends in the output. */
-  bool compose_fwd_in_place, compose_bwd_in_place;
+  /* An ordered real transform is composed in place too. This is false if only the composed one
+     would need a copy at the end. In place, the transform then sweeps per level. */
+  bool compose_in_place;
   /* The number of passes is odd: of a leaf block if the transform is split, else of the transform.
      Each pass changes the array, so the driver chooses the array for the first step by this. */
   bool odd_passes;
@@ -225,20 +225,14 @@ template <class L> struct Setup
          transform changes it once if the transform is complex. In a real one it also does a pass,
          so it does not add a change. If the difference is odd, the result is in the other array.
 
-         In place, a transform needs a copy at the end if the first step would write over the input.
-         With a sweep per level, these are the real transforms and the backward complex ones if
-         odd_passes is false, and the forward complex ones if it is true. If composed_flip is false,
-         the composed transform needs the copy in the same cases. If it is true, it needs the copy
-         in the other cases. So a direction composes in place unless only the composed one needs the
-         copy. */
+         In place, an ordered real transform needs a copy at the end if its first step would write
+         over the input. With a sweep per level, this is so if odd_passes is false. If composed_flip
+         is false, the composed transform needs the copy in the same case. If it is true, it needs
+         the copy in the other case. So the transform composes in place unless only the composed one
+         needs the copy. */
       if (route.composed) {
-        const bool flip            = kind.real ? levels % 2 != 0 : levels % 2 == 0;
-        route.composed_flip        = flip;
-        route.compose_fwd_in_place = !flip || route.odd_passes != kind.real;
-        route.compose_bwd_in_place = !flip || !route.odd_passes;
-        /* The rule for the forward complex transforms holds if the first pass is fused. With two
-           levels or more it always is: its radix is 3, 4 or 5, and its ido is a multiple of 4. */
-        assert(kind.real || SplitTop<L>::fused(plan.first()->ip, plan.first()->ido));
+        route.composed_flip    = kind.real ? levels % 2 != 0 : levels % 2 == 0;
+        route.compose_in_place = !route.composed_flip || !route.odd_passes;
       }
     }
 

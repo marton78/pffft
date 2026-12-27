@@ -268,9 +268,9 @@ simpler, but slower:
 |---|---|
 | Each kernel tests the size for its prefetches, instead of once per transform (`pass_policy.hpp`) | up to 4% at short lengths |
 | One loop over all passes of the backward real transform, though the first pass has its own flags (`passes.hpp`) | 3 to 8% at 64 to 160 points (i7-8700B, Clang) |
-| The forward complex transform in place always reads the interleaved input in its first pass, and copies the result at the end (`transform.hpp`) | 2 to 8% at 48 to 2048 points (Neoverse N2, EPYC 7763 with cl.exe, 9V45) |
+| A transform in place with an even number of passes ends with a copy, instead of having one step that works in place (`transform.hpp`) | mostly 5 to 20% at the lengths with an even number of passes (M2, SpacemiT X60). Ordered real transforms still have the copy |
 | A transform without a work array calls the code for one with a work array (`transform.hpp`) | up to 11% at f32 real 32 (M2) |
-| `split_top_inplace_ps` inline, so that every transform has its array on the stack (`split.hpp`) | up to 19% at the shortest lengths (i7-8700B, Clang) |
+| `split_top_stack_ps` inline, so that every transform has its array on the stack (`split.hpp`) | up to 19% at the shortest lengths (i7-8700B, Clang) |
 | The loops of the complex passes also do the step before the first pass, instead of loops of their own (`split_top.hpp`) | up to 3.4% at f64 in the cache (M2) |
 | `pffft_zreorder` stores the two results of a complex element without variables between (`reorder.hpp`) | 17 to 22% for f64 backward up to 1024 points (M2, Clang) |
 | `pffft_zreorder` unrolls its loop over the lanes also where a vector is two registers (`reorder.hpp`) | 7 to 11% for f64 backward from 12288 points, about 40% at 6144 (M2) |

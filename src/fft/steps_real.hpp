@@ -2,8 +2,9 @@
    of the forward transform, real_preprocess before those of the backward one. The ordered
    transforms have versions of the two that are fused with zreorder.
 
-   Contract: The input and the output are different arrays. A fused function computes what its steps
-   compute one after the other. Only layouts with four lanes use these steps.
+   Contract: The input and the output of the ordered versions are different arrays. The other two
+   work in place too. A fused function computes what its steps compute one after the other. Only
+   layouts with four lanes use these steps.
 
    Needs: the layout (layout.hpp), Reorder and the macros of reorder.hpp, which this file
    undefines, M_SQRT2 and M_SQRT1_2 (sizes.hpp).
@@ -136,10 +137,22 @@ template <class L> struct RealSteps
     out[7] = VSET_LANE0(o[7], xi3);
   }
 
+  /* In place too: then a block writes over the first input of the next one, and the loop holds this
+     input in a register. */
   static NEVER_INLINE(void) real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
-    assert(in != out);
+    if (in == out) {
+      Reg r0 = in[block_vecs - 1];
+      real_finalize_first_block(Ncvec, in, e, out);
+      for (int k = 1; k < blocks; ++k) {
+        Vec*      block = out + block_vecs * k;
+        const Reg next  = block[block_vecs - 1];
+        real_finalize_4x4(r0, block[0], block + 1, e + block_twiddles * k, block);
+        r0 = next;
+      }
+      return;
+    }
     real_finalize_first_block(Ncvec, in, e, out);
     for (int k = 1; k < blocks; ++k) real_finalize_block(k, in, e, out + block_vecs * k);
   }
@@ -392,11 +405,12 @@ template <class L> struct RealSteps
     real_preprocess_4x4(in, e + block_twiddles * k, out + (block_vecs * k - 1), false);
   }
 
+  /* In place too: a block loads its input before it stores. The one vector that it stores outside
+     of its place is the last input of the block before. The edges come last. */
   static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
-    assert(in != out);
-    Scalar Xr[4], Xi[4];
+    Scalar    Xr[4], Xi[4];
     real_preprocess_lane0(in, Xr, Xi);
     real_preprocess_4x4(in, e, out + 1, true);
     for (int k = 1; k < blocks; ++k) real_preprocess_block(k, in + block_vecs * k, e, out);

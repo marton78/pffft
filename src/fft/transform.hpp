@@ -94,11 +94,15 @@ template <class L> struct Transform
      step has to write out, so a is work if the number of passes is odd. (The sweep that
      uninterleaves the input comes before the first step, and writes b.)
 
-     In place, a can be the input. A first step that must not write over its input then writes b,
-     and the result needs a copy at the end. */
+     In place, a is the input if the number of passes is even. Then one step has to work in place:
+     - complex forward: the first pass;
+     - complex backward: preprocess, or if the transform is ordered the first pass;
+     - real, not ordered: finalize or preprocess.
+     An ordered real transform has no such step, because the reordering and the real passes cannot
+     work in place. Its first step writes b, and the result needs a copy at the end. */
 
   /* The complex transforms that transform_long does not split: the forward one with cfftf_il_ps
-     where that is possible, the backward one with cfftb_il_ps. */
+     where that is possible, the backward one with cfftb_il_ps. The result is always in out. */
   static NEVER_INLINE(Vec*) transform_top_il(const Setup<L>* setup, const Vec* in, Vec* out,
                                              Vec* work, pffft_direction_t direction, bool ordered)
   {
@@ -106,26 +110,26 @@ template <class L> struct Transform
     Vec*        a    = setup->route.odd_passes ? work : out;
     Vec*        b    = Passes<L>::other(a, out, work);
     if (direction == PFFFT_FORWARD) {
-      /* If the input is a, cfftf_il_ps would need a copy at the end. For short transforms, the copy
-         takes longer than uninterleave() before cfftf1_ps (docs/tuning.md). So uninterleave() runs
-         in this case, and where the first pass cannot read the interleaved input.
-
-         The two ways give the same bits, if the compiler contracts only within an expression
-         (butterflies.hpp). */
       const Vec* passed;
-      if (setup->route.top_il_fwd && in != a) {
+      if (setup->route.top_il_fwd) {
         passed = Passes<L>::cfftf_il_ps(plan.first(), plan.end(), in, a, b);
       } else {
         uninterleave(setup->Ncvec, in, b);
         passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, out, work, -1);
       }
-      Vec* result = Passes<L>::other(passed, out, work);
-      cplx_finish(setup, passed, result, ordered);
-      return result;
+      cplx_finish(setup, passed, out, ordered);
+      return out;
     }
-    if (in == a) a = b;
-    cplx_prepare(setup, in, a, ordered);
-    return Passes<L>::cfftb_il_ps(plan.first(), plan.end(), a, out, work);
+    const Pass* first = plan.first();
+    if (in == a && ordered) {
+      a = b;
+      cplx_prepare(setup, in, a, true);
+      SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, a, first->wa, first->pf);
+      ++first;
+    } else {
+      cplx_prepare(setup, in, a, ordered);
+    }
+    return Passes<L>::cfftb_il_ps(first, plan.end(), a, out, work);
   }
 
   /* The transforms with setup->route.long_path: the split ones, and those of transform_top_il. A
@@ -138,24 +142,25 @@ template <class L> struct Transform
     const Plan&  plan  = setup->plan;
     if (!plan.levels) return transform_top_il(setup, in, out, work, direction, ordered);
 
-    /* In place, a direction whose composed transform would need a copy at the end sweeps per level
-       (find_route). */
+    /* An ordered real transform in place sweeps per level if only the composed one would need a
+       copy at the end (find_route). */
     const bool forward = direction == PFFFT_FORWARD;
+    const bool cplx    = setup->transform == PFFFT_COMPLEX;
     const bool composed =
-        route.composed &&
-        (in != out || (forward ? route.compose_fwd_in_place : route.compose_bwd_in_place));
+        route.composed && (cplx || !ordered || in != out || route.compose_in_place);
     Vec* a = route.odd_passes != (composed && route.composed_flip) ? work : out;
     Vec* b = Passes<L>::other(a, out, work);
-    if (setup->transform == PFFFT_COMPLEX)
-      return split_cplx(setup, in, a, b, forward, ordered, composed);
+    if (cplx) return split_cplx(setup, in, a, b, forward, ordered, composed);
 
-    if (in == a) {
+    /* In place, a can be the input. Only real_preprocess can write over it. The passes can end in
+       out then, and real_finalize works in place. */
+    if (in == a && (forward || ordered)) {
       a = b;
-      b = out; /* the input, which is the output here */
+      b = out;
     }
     if (forward) {
       const Vec* passed = Split<L>::rfftf_split_ps(plan, plan.first(), in, a, b, composed);
-      Vec*       result = Passes<L>::other(passed, out, work);
+      Vec*       result = ordered ? Passes<L>::other(passed, out, work) : out;
       real_finish(setup, passed, result, ordered);
       return result;
     }
@@ -164,47 +169,39 @@ template <class L> struct Transform
   }
 
   /* The split complex transforms of transform_long. a and b are the output and the work array, in
-     the order that needs no copy at the end if the input is a third array. Returns the one with the
-     result. The steps are:
-     1. The step before the passes and the first pass: in one sweep from the input to b if they can
-        be fused (SplitTop::fused), else from the input to a, and from a to b.
+     the order in which the transform ends in the output. The input can be one of the two. Returns
+     the output. The steps are:
+     1. The step before the passes and the first pass, in one sweep from the input to b.
+        SplitTop can always do this: a split transform has three passes or more, so the radix of
+        the first one is 3, 4 or 5, and its ido is a multiple of 4.
      2. The transforms of the blocks. All end in a, or all in b.
      3. The last sweep, into the other array: it interleaves the blocks and does the step after the
-        passes. */
+        passes.
+
+     In place, step 1 can write over its input, except in an ordered backward transform. If that one
+     would have to, it writes a instead of b, and the first pass of each block then works in place.
+   */
   static Vec* split_cplx(const Setup<L>* setup, const Vec* in, Vec* a, Vec* b, bool forward,
                          bool ordered, bool composed)
   {
     const Plan& plan  = setup->plan;
     const Pass* first = plan.first();
-    const bool  fused = SplitTop<L>::fused(first->ip, first->ido);
+    const int   isign = forward ? -1 : +1;
 
-    /* In place, the first sweep must not write over an input that it still has to read. So a and b
-       change places if the input is in the wrong one, and the transform then ends with a copy.
-       Forward: the fused sweep writes b, so the input must not be b. The other sweep,
-       uninterleave(), writes a and works in place too.
-       Backward: the input must not be a. The fused sweep needs a for scratch data, and the other
-       one writes a. If the input is b, split_top_inplace_ps does the fused sweep. */
-    if (forward ? fused && in == b : in == a) {
-      Vec* tmp = a;
-      a        = b;
-      b        = tmp;
-    }
+    /* the array with the output of the first pass */
+    Vec* top = b;
     if (forward) {
-      if (fused)
-        Split<L>::split_top_ps(*first, SplitTopMode::uninterleave, in, b, nullptr, nullptr, 0);
-      else uninterleave(setup->Ncvec, in, a);
-    } else if (fused) {
+      Split<L>::split_top_ps(*first, SplitTopMode::uninterleave, in, b, nullptr, nullptr, 0);
+    } else {
       const SplitTopMode mode =
           ordered ? SplitTopMode::reorder_preprocess : SplitTopMode::preprocess;
-      if (in == b) Split<L>::split_top_inplace_ps(*first, mode, b, a, setup->e);
+      if (in == b && ordered) top = a;
+      /* the sweep needs scratch data: in a, if the input is a third array */
+      if (in == a || in == b) Split<L>::split_top_stack_ps(*first, mode, in, top, setup->e);
       else Split<L>::split_top_ps(*first, mode, in, b, setup->e, a, SplitTop<L>::chunk_bytes);
-    } else {
-      cplx_prepare(setup, in, a, ordered);
     }
 
-    const int  isign   = forward ? -1 : +1;
-    const Vec* blocks  = fused ? Split<L>::cfft_split_sub_ps(plan, first, a, b, isign, composed)
-                               : Split<L>::cfft_split_blocks_ps(plan, first, a, b, isign, composed);
+    const Vec* blocks  = Split<L>::cfft_split_sub_ps(plan, first, top, a, b, isign, composed);
     Vec*       result  = Passes<L>::other(blocks, a, b);
     const bool reorder = forward && ordered, lines = forward && setup->whole_lines();
     if (composed)
@@ -234,8 +231,8 @@ template <class L> struct Transform
 
     if (setup->transform == PFFFT_COMPLEX) ordered = false; /* both orders are the same */
     /* The first step writes a, as in the drivers above. The steps are the passes, and zreorder if
-       the transform is ordered. In place, a can be the input. This is no problem for zreorder. If a
-       pass is the first step, it writes b then, and the transform ends with a copy. */
+       the transform is ordered. In place, a can be the input. Then zreorder works in place. If the
+       transform has no such step, the first pass writes b, and the transform ends with a copy. */
     Vec* a = setup->route.odd_passes != ordered ? out : work;
     Vec* b = Passes<L>::other(a, out, work);
     Vec* result;
@@ -244,9 +241,8 @@ template <class L> struct Transform
         result = Passes<L>::rfftf1_ps(plan.first(), plan.end(), in, b, a);
       else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, -1);
       if (ordered) {
-        Vec* passed = result;
-        result      = Passes<L>::other(passed, out, work);
-        Reorder<L>::zreorder(setup, passed, result, PFFFT_FORWARD);
+        Reorder<L>::zreorder(setup, result, out, PFFFT_FORWARD);
+        result = out;
       }
     } else {
       if (ordered) {
@@ -286,7 +282,7 @@ template <class L> struct Transform
       if (L::has_real && setup->transform == PFFFT_REAL) {
         if constexpr (L::has_real) {
           passed = Passes<L>::rfftf1_ps(plan.first(), plan.end(), in, b, a);
-          result = Passes<L>::other(passed, out, work);
+          result = ordered ? Passes<L>::other(passed, out, work) : out;
           real_finish(setup, passed, result, ordered);
         }
       } else {
@@ -296,9 +292,9 @@ template <class L> struct Transform
         cplx_finish(setup, passed, result, ordered);
       }
     } else {
-      if (in == a) a = Passes<L>::other(a, out, work);
       if (L::has_real && setup->transform == PFFFT_REAL) {
         if constexpr (L::has_real) {
+          if (in == a && ordered) a = work;
           real_prepare(setup, in, a, ordered);
           result = Passes<L>::rfftb1_ps(plan.first(), plan.end(), a, out, work);
         }
@@ -311,9 +307,9 @@ template <class L> struct Transform
       }
     }
 
-    if (result != out) {
-      /* only possible in place */
-      assert(in == out);
+    if (L::has_real && result != out) {
+      /* only an ordered real transform in place */
+      assert(in == out && ordered && setup->transform == PFFFT_REAL);
       copy_vectors(Ncvec, result, out);
     }
   }
