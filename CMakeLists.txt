@@ -169,7 +169,7 @@ set( SIMD_FLOAT_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_float.h ${PFFFT_SOURCE_DIR}
 set( SIMD_DOUBLE_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops_settings.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx512_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_sse2_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_neon_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_wasm_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_may_alias.h )
 
 if (PFFFT_USE_TYPE_FLOAT)
-  set( FLOAT_SOURCES src/pffft.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
+  set( FLOAT_SOURCES src/pffft.cpp src/validate_pffft.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.h)
   endif()
@@ -179,7 +179,7 @@ endif()
 
 
 if (PFFFT_USE_TYPE_DOUBLE)
-  set( DOUBLE_SOURCES src/pffft_double.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
+  set( DOUBLE_SOURCES src/pffft_double.cpp src/validate_pffft_double.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft_double.h)
   endif()
@@ -240,14 +240,17 @@ endfunction()
 
 # a build that dispatches at run time (cmake/simd_dispatch.cmake) compiles
 # pffft.cpp and pffft_double.cpp each followed by its precision's SIMD variants
-# (src/variants/), and pffft_dispatch.c last
+# (src/variants/), and pffft_dispatch.c and validate_pffft_dispatch.c last. The
+# self-test of each copy (src/validate_pffft.cpp and the like) comes right after the
+# copy. It is a source of its own, so that a static link takes it only if the program
+# calls it
 pffft_simd_dispatch_sources(PFFFT_DISPATCH_FRONT PFFFT_DISPATCH_BACK)
 # (CMake before 3.14 refuses REMOVE_ITEM on an empty list)
 if (PFFFT_DISPATCH_FRONT AND FLOAT_SOURCES)
-  list(REMOVE_ITEM FLOAT_SOURCES src/pffft.cpp)
+  list(REMOVE_ITEM FLOAT_SOURCES src/pffft.cpp src/validate_pffft.cpp)
 endif()
 if (PFFFT_DISPATCH_FRONT AND DOUBLE_SOURCES)
-  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.cpp)
+  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.cpp src/validate_pffft_double.cpp)
 endif()
 # the CPU feature detection: pf_cpu_features.h and the file per architecture
 # that it includes (listed for IDEs)
@@ -256,13 +259,15 @@ set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu
 # The private object library PFFFT_objects compiles the sources, and PFFFT
 # takes its objects, so that programs link the library without the C++
 # runtime (cmake/staged_objects.cmake). The kernels (the .cpp sources) are
-# C++17 (cmake/kernel_cxx.cmake); pffft_common.c and pffft_dispatch.c are C.
+# C++17 (cmake/kernel_cxx.cmake); pffft_common.c, pffft_dispatch.c and
+# validate_pffft_dispatch.c are C.
 set(PFFFT_OBJECT_SOURCES ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK})
 set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
 list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.](c|cpp)$")
 list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.](c|cpp)$")
 pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
-# the implementation, in the order in which src/pffft_priv_impl.hpp includes it
+# the implementation, in the order in which src/pffft_priv_impl.hpp includes it,
+# and the two files of the self-test
 set(PFFFT_FFT_HEADERS
   src/fft/sizes.hpp
   src/fft/pass_policy.hpp

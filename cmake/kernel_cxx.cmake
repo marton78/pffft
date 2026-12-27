@@ -1,8 +1,8 @@
 # pffft's kernels as C++17 behind its C interface.
 #
 # pffft_kernel_cxx(<object target>): compiles the kernel sources of
-# <object target> (the .cpp sources; pffft_common.c and pffft_dispatch.c
-# are C) as C++17, with these flags:
+# <object target> (the .cpp sources; pffft_common.c, pffft_dispatch.c and
+# validate_pffft_dispatch.c are C) as C++17, with these flags:
 #   - no exceptions and no RTTI: the library links no C++ runtime;
 #   - GCC: floating-point contraction within one expression only
 #     (-ffp-contract=on), what Clang and clang-cl do by default: GCC's C++
@@ -17,7 +17,7 @@
 #     (pffft_strict_align_options below).
 # The SIMD backend and variants follow the kernels' compiler and flags
 # (CMAKE_CXX_FLAGS; TARGET_C_ARCH and TARGET_C_EXTRA set pffft's C and C++
-# code alike); pffft_common.c and pffft_dispatch.c take CMAKE_C_FLAGS. The C
+# code alike); the C sources take CMAKE_C_FLAGS. The C
 # compiler must be the same compiler, and the machine options of
 # CMAKE_C_FLAGS those of CMAKE_CXX_FLAGS (a warning says where they are
 # not).

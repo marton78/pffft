@@ -31,8 +31,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 VERSIONS = ROOT / ".github" / "clang-tools.txt"
 
-# the sources that include the kernels
-KERNEL_SOURCE = re.compile(r"src/(pffft|pffft_double|variants/\w+)\.cpp")
+# the sources that include the kernels, and those that include their self-test
+KERNEL_SOURCE = re.compile(r"src/((validate_)?pffft|(validate_)?pffft_double|variants/\w+)\.cpp")
 
 # what --self-test adds to file N, and the findings that it must cause
 BAD_TYPES = """

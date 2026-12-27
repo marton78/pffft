@@ -87,15 +87,14 @@
 #  pragma GCC diagnostic pop
 #endif
 
-/* the public functions' companions */
-#ifndef PFFFT_DISPATCH
-/* for pffft_common.c: two of the functions above under hidden names (aliases:
-   no code). In an ELF shared library its calls to the exported names would
-   go through the PLT, whose new entries would move all the code. */
+/* the public functions' companions (not in the object of the self-test) */
+#if !defined(PFFFT_DISPATCH) && !defined(PFFFT_VALIDATE_ONLY)
+/* for pffft_common.c and the self-test: one of the functions above under a hidden
+   name (an alias: no code). In an ELF shared library their calls to the exported
+   name would go through the PLT, whose new entries would move all the code. */
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
 extern "C" {
 const char *pffftd_priv_simd_arch(void) __attribute__((alias("pffftd_simd_arch"), visibility("hidden")));
-int pffftd_priv_validate_simd_ex(FILE *DbgOut) __attribute__((alias("validate_pffftd_simd_ex"), visibility("hidden")));
 }
 #endif
 
@@ -104,4 +103,4 @@ void pffftd_zconvolve_no_accu(const PFFFTD_Setup *setup, const double *dft_a, co
   pffftd_zconvolve_scale(setup, dft_a, dft_b, dft_ab, scaling);
 }
 
-#endif /* !PFFFT_DISPATCH */
+#endif /* !PFFFT_DISPATCH && !PFFFT_VALIDATE_ONLY */

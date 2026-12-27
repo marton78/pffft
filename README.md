@@ -71,11 +71,15 @@ Older versions had their kernels in C. If you move from one of them:
 - **On Windows, build with clang-cl or MinGW.** CMake refuses Microsoft's compiler (cl.exe).
   Programs that use an installed pffft may still be built with it ([Windows](#windows)).
 - **If you build without CMake,** the list of sources and flags has changed ([Building by
-  hand](#building-by-hand)).
+  hand](#building-by-hand)). A program that calls the self-test of the SIMD code
+  (`validate_pffft_simd()`, ...) also needs the files of the self-test.
 - **The unordered spectrum can have another order,** also on another CPU with the same library. Do
   not store it or compare it. The ordered spectrum is as before.
 - **Results can differ in the last bits,** also between CPUs ([The same results
   everywhere](#the-same-results-everywhere)).
+- **Lengths above 2^26 are not valid.** `pffft_is_valid_size()` is false for them. For *N* above
+  2^26, `pffft_nearest_transform_size()` returns 0 if you ask for the next higher length. Older
+  versions gave longer lengths there, but no setup for them.
 - **C++ programs that use `pffft.hpp`:** compile all objects with the new header, or functions that
   take a `pffft::Tuning` or `pffft::TransformType` do not link. Write the names of the C interface,
   such as `PFFFT_REAL`, without `pffft::detail::`.
@@ -205,6 +209,10 @@ give a transform other bits in place than out of place. (Except on RISC-V, where
   for PFFASTCONV and `PFDSP_STATIC_DEFINE` for PFDSP). For a DLL, define `PFFFT_EXPORTS` for its
   sources (`PFFASTCONV_EXPORTS`, `PFDSP_EXPORTS`).
 - PFFASTCONV is one more C file, `src/pffastconv.c`.
+- pffft's self-test of its SIMD code (`validate_pffft_simd_ex()` and its relatives, which pffft's own
+  tests call) is in files of its own: `src/validate_pffft.cpp` and `src/validate_pffft_double.cpp`.
+  Leave them out if your program does not call it. Otherwise compile them with the same flags as the
+  kernels.
 
 [docs/platforms.md](docs/platforms.md#several-variants-by-hand) shows a build by hand with several
 variants, and PFDSP.

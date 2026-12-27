@@ -45,6 +45,7 @@ typedef PFFFTD_Setup setup_t;
 #endif
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1260,6 +1261,7 @@ int main(int argc, char **argv)
 
   int inp_power_of_two[] = { 1, 2, 3, 4, 5, 6, 7, 8,  9, 511, 512,  513 };
   int ref_power_of_two[] = { 1, 2, 4, 4, 8, 8, 8, 8, 16, 512, 512, 1024 };
+  const int no_power_of_two[] = { 0, -1, -2, -512, INT_MIN };
 
   int testSimd = 0, variant = 0, hash = 0;
 
@@ -1376,6 +1378,13 @@ int main(int argc, char **argv)
         resIsPw2 = 1;
         printf("pffft_is_power_of_two(%d) delivers true; expected false!\n", inp_power_of_two[k]);
       }
+    }
+  }
+  /* 0 and negative numbers are not powers of 2. */
+  for ( k = 0; k < (int)(sizeof(no_power_of_two)/sizeof(no_power_of_two[0])); ++k) {
+    if (PF(is_power_of_two)(no_power_of_two[k])) {
+      resIsPw2 = 1;
+      printf("pffft_is_power_of_two(%d) delivers true; expected false!\n", no_power_of_two[k]);
     }
   }
   if (!resNextPw2)

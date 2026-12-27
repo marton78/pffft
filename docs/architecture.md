@@ -16,6 +16,7 @@ double is f64) and one set of SIMD instructions.
 | The translation unit of a copy | `src/pffft.cpp` (f32) or `src/pffft_double.cpp` (f64) |
 | Compiler macros, the SIMD backend, the names of the C functions | `src/pffft_precision_impl.hpp` |
 | The implementation: includes the files below in order | `src/pffft_priv_impl.hpp` |
+| The self-test of the copy, a translation unit of its own | `src/validate_pffft.cpp` or `src/validate_pffft_double.cpp` |
 
 The files in `src/fft/` are not headers of their own. They are parts of one translation unit, and
 each uses the types and macros of those before it. Everything that depends on the copy is in an
@@ -27,6 +28,12 @@ compiled with the compiler's own flags, and one more copy per **variant** and pr
 translation unit. `src/pffft_dispatch.c` has the public functions then. A setup starts with a
 pointer to the function table of its copy, through which these functions call it. Only pointers and
 scalars pass between copies.
+
+The self-test checks the SIMD operations of its copy. It is compiled with the same flags, from the
+same files with `PFFFT_VALIDATE_ONLY` defined. A variant has `src/variants/validate_<id>_f32.cpp`, and
+`src/validate_pffft_dispatch.c` has the public functions of the self-tests. No other object refers
+to these: a program that links the static library gets the self-test only if it calls it. The test
+`check_no_self_test` makes sure of that.
 
 `src/pffft_common.c` is compiled once. It detects the CPU, reads the table of thresholds
 (`src/pffft_tuning.h`) and has the functions that serve both precisions.
@@ -171,9 +178,9 @@ radices run without the fusion.
 2. Include it in `src/simd/pf_float.h` or `src/simd/pf_double.h`, and add it to the lists of headers
    in `CMakeLists.txt`.
 3. If the backend needs compiler flags, add them in `cmake/target_optimizations.cmake`. For runtime
-   dispatch, add a line to `src/variants/<architecture>.cmake`, a source per precision, and the bits
-   of the CPU features to `src/cpu_features/`. The comment in `src/variants/x86_64.cmake` describes
-   a line.
+   dispatch, add a line to `src/variants/<architecture>.cmake`, two sources per precision (the
+   variant and its self-test), and the bits of the CPU features to `src/cpu_features/`. The comment
+   in `src/variants/x86_64.cmake` describes a line.
 4. `test_pffft --test-simd` tests the operations. `tests/test_pffft_align16.c` has the
    alignment that a backend needs. Describe that in `pffft.h` or `pffft_double.h` too.
 

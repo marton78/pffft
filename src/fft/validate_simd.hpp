@@ -50,11 +50,41 @@
 
 /* Internal: the self-test of the SIMD macros (VADD, INTERLEAVE2,
    VTRANSPOSE4, ...), not of the transforms: PF_VALIDATE_NAME(simd) and
-   PF_VALIDATE_NAME(simd_ex) of one copy of pffft_priv_impl.hpp, which includes
-   this file at its end. Their names are in pffft_names.h
-   (validate_pffft_simd_ex in a build without SIMD variants).
+   PF_VALIDATE_NAME(simd_ex) of one copy of pffft_priv_impl.hpp. Their names are in
+   pffft_names.h (validate_pffft_simd_ex in a build without SIMD variants).
+
+   The self-test of a copy has an object of its own (src/validate_pffft.cpp and the
+   like), compiled with the flags and definitions of the copy. Nothing in the other
+   objects refers to it: a program that links the static library gets the self-test
+   only if it calls one of its functions. tests/link has a test for that.
 
    Needs: SimdLayout and EightLayout (layout.hpp), OpsTest (validate_ops.hpp). */
+
+#include <string.h>
+
+/* The name of the backend that the transforms of this copy have. The function is
+   in their object. In a build without SIMD variants it is exported, and an ELF
+   shared library calls it by its hidden name (pffft.cpp). */
+#if !defined(PFFFT_DISPATCH) && defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
+extern "C" __attribute__((visibility("hidden"))) const char* PF_VNAME(priv_simd_arch)(void);
+
+static const char* transforms_arch() { return PF_VNAME(priv_simd_arch)(); }
+#else
+extern "C" const char* PF_VNAME(simd_arch)(void);
+
+static const char* transforms_arch() { return PF_VNAME(simd_arch)(); }
+#endif
+
+/* Whether the transforms have the backend of this file. Other flags for the two
+   objects can give them different ones, and the self-test would then say nothing
+   about the transforms. */
+static bool same_backend()
+{
+  if (strcmp(transforms_arch(), VARCH) == 0) return true;
+  fprintf(stderr, "the self-test was compiled for %s, the transforms for %s\n", VARCH,
+          transforms_arch());
+  return false;
+}
 
 #if (SIMD_SZ == 4)
 
@@ -176,7 +206,8 @@ static void pffft_assert4(vsfscalar v0, vsfscalar v1, vsfscalar v2, vsfscalar v3
     pffft_assert4((V).f[0], (V).f[1], (V).f[2], (V).f[3], a, b, c, d, FUNCTXT, &numErrs, __FILE__, \
                   __LINE__)
 
-extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut)
+/* the number of errors */
+static int count_errors(FILE* DbgOut)
 {
   using Ops   = SimdLayout::Ops;
   int numErrs = 0;
@@ -518,6 +549,21 @@ extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut)
 
 extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)() {}
 
-extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE*) { return -1; }
+static int count_errors(FILE*) { return -1; }
 
 #endif /* end if ( SIMD_SZ == 4 ) */
+
+/* The number of errors. -1 with one lane: there is nothing to test. The body is not in the
+   exported function, as another one calls it too: that call would go through the PLT. */
+static int simd_errors(FILE* DbgOut) { return same_backend() ? count_errors(DbgOut) : 1; }
+
+extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut) { return simd_errors(DbgOut); }
+
+#ifndef PFFFT_DISPATCH
+/* The self-test of variant k. A build without SIMD variants has one: -1 for the others.
+   validate_pffft_dispatch.c has this function for builds with SIMD variants. */
+extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_variant_ex)(int k, FILE* DbgOut)
+{
+  return k == 1 ? simd_errors(DbgOut) : -1;
+}
+#endif

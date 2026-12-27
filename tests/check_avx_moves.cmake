@@ -5,9 +5,8 @@
 # Disassembles the object MEMBER (<id>_f64 or <id>_f32) of the static library
 # LIB with OBJDUMP; moves on the stack frame (rsp, rbp) and on
 # constants (rip) are fine, on rbp with an index register only where rbp holds
-# the frame. The self-test's functions are left out: they take no buffers, and
-# have arrays of their own aligned to 64 bytes, whose address the compiler may
-# keep in any register. Fails also if the object has no unaligned ymm
+# the frame. The self-test, whose arrays are aligned to 64 bytes, has objects of
+# its own (validate_<id>_f64). Fails also if the object has no unaligned ymm
 # moves at all: then the check would pass for nothing. EIGHT_LANES says that
 # the object must have the code with eight lanes too (EightApi).
 #   cmake -DOBJDUMP=<objdump> -DLIB=<libpffft.a> -DMEMBER=x86_64_v3_f64 -DEIGHT_LANES=OFF -P check_avx_moves.cmake
@@ -54,7 +53,6 @@ string(REGEX MATCHALL "\n[0-9a-f]+ <[^\n]*>:|movq?[ \t]+%rsp, ?%rbp|mov[ \t]+rbp
 set(bad "")
 set(rbp_indexed "") # this function's moves on rbp with an index register
 set(rbp_frame FALSE)
-set(self_test FALSE)
 foreach (line IN LISTS lines ITEMS "\nend")
   if (line MATCHES "^\n")
     if (NOT rbp_frame)
@@ -62,14 +60,6 @@ foreach (line IN LISTS lines ITEMS "\nend")
     endif()
     set(rbp_indexed "")
     set(rbp_frame FALSE)
-    # validate_<prefix>_simd_ex, OpsTest's members
-    if (line MATCHES "validate_|OpsTest")
-      set(self_test TRUE)
-    else()
-      set(self_test FALSE)
-    endif()
-  elseif (self_test)
-    continue()
   elseif (line MATCHES "^mov")
     set(rbp_frame TRUE)
   # rbp with an index register: an array on the stack in a function that has

@@ -63,7 +63,12 @@
      PFFFT_NAME_STEM         the prefix of its functions: pffft_, pffftd_
      SETUP_STRUCT            the public type of its setups
      PFFFT_VARIANT_TABLE_T   the type of a variant's table (pffft_dispatch.h)
-   and adds what only a build without runtime dispatch has after it. */
+   and adds what only a build without runtime dispatch has after it.
+
+   validate_pffft.cpp and validate_pffft_double.cpp include the two files with
+   PFFFT_VALIDATE_ONLY defined: the self-test of the same copy, in an object of
+   its own. A program that links the static library gets this object only if it
+   calls the self-test. */
 
 /* a SIMD variant above the baseline of a build that dispatches at run time
    (src/variants/), with Microsoft's C runtime (clang-cl): its inline stdio functions,

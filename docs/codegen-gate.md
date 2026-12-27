@@ -100,6 +100,7 @@ the AVX moves, has a test that it must fail on (`tests/link/CMakeLists.txt`).
 | Check | What it makes sure of |
 |---|---|
 | `check_variant_comdat_pffft` | the objects of the SIMD variants define no name twice, and no weak code. Otherwise the linker could use AVX2 code for the baseline |
+| `check_no_self_test` | a program that links the static library contains the self-test of the SIMD operations only if it calls it |
 | `check_runtime_refs` | the libraries use nothing of the C++ runtime, and only known functions of the C library |
 | `check_lto_odr_pffft` | with link-time optimisation, all definitions of a type agree (GCC) |
 | `check_avx_moves_*` | the AVX variants have no aligned 32-byte or 64-byte moves, and eight lanes where they should |

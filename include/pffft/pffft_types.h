@@ -152,7 +152,7 @@ extern "C" {
   /* The smallest power of 2 that is not below N, for N from 1 to 2^30. */
   PFFFT_EXPORT int pffft_next_power_of_two(int N);
 
-  /* Whether N is a power of 2: 1 or 0. For N >= 0. */
+  /* Whether N is a power of 2: 1 or 0. */
   PFFFT_EXPORT int pffft_is_power_of_two(int N);
 
   /*

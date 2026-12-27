@@ -10,6 +10,9 @@
 # * check_runtime_refs: no reference to the C++ runtime, nothing outside
 #   the C runtime's allowlist of the platform. Fixtures: a library with an
 #   object that calls operator new, on macOS also for two architectures.
+# * check_no_self_test: a program that links the static library and does not call
+#   the self-test of the SIMD operations does not contain it. Fixture: the same
+#   program with calls of the self-test.
 # * check_exports_pffft (a shared library, ELF or Mach-O): the library
 #   exports every function that the public headers of its precisions declare
 #   with PFFFT_EXPORT, and the self-tests of the SIMD macros, and nothing
@@ -100,7 +103,7 @@ if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link
   foreach (_p f32 f64)
     string(TOUPPER "${_p}" _P)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
-      list(APPEND _members ${_id}_${_p})
+      list(APPEND _members ${_id}_${_p} validate_${_id}_${_p})
     endforeach()
   endforeach()
   string(REPLACE ";" "|" _ids "${PFFFT_DISPATCH_IDS}")
@@ -175,6 +178,27 @@ if (NOT BUILD_SHARED_LIBS AND NOT _link_asan)
     set_tests_properties(check_runtime_refs_fixture_universal PROPERTIES
       PASS_REGULAR_EXPRESSION "\\(new or delete\\).*\\(new or delete\\).*failed for [^ ]+ and ")
   endif()
+endif()
+
+# --- the self-test only in the programs that call it. The check reads the
+# program, whatever its format is. Not for WebAssembly (above), and not with
+# link-time optimisation, which can remove the message that the check looks for.
+if (NOT BUILD_SHARED_LIBS AND NOT _link_lto)
+  foreach (_t pffft_static_program pffft_static_program_self_test)
+    add_executable(${_t} static_program.c)
+    pffft_test_precisions(${_t})
+    target_link_libraries(${_t} PFFFT ${ASANLIB} ${MATHLIB})
+    add_test(NAME ${_t} COMMAND ${_t})
+  endforeach()
+  target_compile_definitions(pffft_static_program_self_test PRIVATE CALL_SELF_TEST)
+  set(_no_self_test_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_no_self_test.cmake")
+  add_test(NAME check_no_self_test
+    COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:pffft_static_program>" -P "${_no_self_test_script}")
+  add_test(NAME check_no_self_test_fixture
+    COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:pffft_static_program_self_test>" -P "${_no_self_test_script}")
+  # (CMake wraps the message: where depends on the length of the path)
+  set_tests_properties(check_no_self_test_fixture PROPERTIES
+    PASS_REGULAR_EXPRESSION "contains[ \r\n]+the[ \r\n]+self-test")
 endif()
 
 # --- a shared library exports what the public headers declare, no more, no less
