@@ -5,7 +5,7 @@ against pffft 1.1.0. The page [benchmarks/README.md](../benchmarks/README.md) sa
 yourself.
 
 - [Compared with other libraries](#compared-with-other-libraries)
-- [Compared with pffft 1.1.0](#compared-with-pffft-110)
+- [Compared with Julien Pommier's original (pffft 1.1.0)](#compared-with-julien-pommiers-original-pffft-110)
 - [One chart per machine](#one-chart-per-machine)
 - [How it was measured](#how-it-was-measured)
 
@@ -65,12 +65,15 @@ for vDSP, are means as in the table. Single lengths can differ much from them.
 - Double precision: pffft was faster on Apple's chips (1.26 to 1.64). On the Intel Mac, pffft was
   faster in real transforms (1.19) and slower in complex ones (0.90).
 
-## Compared with pffft 1.1.0
+## Compared with Julien Pommier's original (pffft 1.1.0)
 
-This comparison shows what changed since version 1.1.0. Its single-precision FFT was still Julien
-Pommier's code, apart from small changes. The measured commit is c14802c, shortly after 1.1.0. It
-has the same transforms, but it also uses NEON on 64-bit Arm. A default build of 1.1.0 did not. The
-comparison covers 45 lengths from 32 to 2^22. Both versions ran in one process and took turns.
+The single-precision FFT of version 1.1.0 was still Julien Pommier's code, apart from small changes.
+So this comparison shows what a program gains if it moves from the original to this version. The
+original has no double precision. There, the comparison is with the code that 1.1.0 had added.
+
+The measured commit is c14802c, shortly after 1.1.0. It has the same transforms, but it also uses
+NEON on 64-bit Arm. A default build of 1.1.0 did not. The comparison covers 45 lengths from 32 to
+2^22. Both versions ran in one process and took turns.
 
 ![pffft vs 1.1.0 on Apple M2, iPhone 11 Pro and MediaTek MT6878](benchmarks/pffft-vs-1.1.0.svg)
 
@@ -88,6 +91,9 @@ double. The last column is the smallest gain of a single case.
 | Intel Xeon 6975P-C, GCC | 73.9% | 74.6% | 19.4% (f32 real 1024) |
 | Intel Core i7-8700B, Clang | 63.6% | 54.9% | 18.3% (f64 real 1024) |
 | AMD EPYC 7763, GCC | 55.1% | 43.2% | 13.8% (f64 real 15360) |
+
+For single precision alone, these averages are 32 to 57% on the Arm devices and 47 to 74% on the x86
+machines. For double precision they are 33 to 42% and 40 to 82%.
 
 The Core i7 is a shared virtual machine, and its results at long lengths vary from run to run. So
 its row and its line in the chart combine five runs, and its bands are wider. From n = 4096, the
