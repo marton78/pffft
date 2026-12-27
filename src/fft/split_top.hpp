@@ -2,7 +2,7 @@
    SplitTop.
 
    Contract: The result has the same bits as that of the sweep and the pass one after the
-   other.
+   other. The input and the output can be the same array, except in the mode reorder_preprocess.
 
    Needs: the layout (layout.hpp), the flags and the prefetches (pass_policy.hpp), the
    butterflies of the complex radices 3, 4 and 5 (radix_complex_2_to_5.hpp), PreprocessBlock
@@ -11,7 +11,7 @@
    License: see pffft_priv_impl.hpp. */
 
 /*
-  The first pass of a split complex transform (cfft_split_blocks_ps) fused
+  The first pass of a split complex transform (Transform::split_cplx) fused
   with the sweep before it (SplitTopMode). That saves a sweep over the array.
   The butterflies are those of the passes CplxPass<L, P> with l1 == 1, for
   the same results bit for bit (their functions bfly). SplitTop has loops of
@@ -26,6 +26,11 @@
   them. To read the 4p streams of the reorder (4 per block) group by group,
   or in small chunks, takes more time than the sweep that this saves.
 
+  With l1 == 1, the p outputs of an element have the places of its p inputs.
+  body() reads all inputs of a step before it writes, so the pass works in
+  place. The other passes do not. The preprocess keeps the elements of a group
+  in place too, but the reorder does not.
+
   A template of the layout L, as the passes. body is the loop. It takes the radix
   p, the mode and the flags pf as arguments, and split_top passes constants
   for them. With template parameters instead, GCC makes the whole-line loop
@@ -33,8 +38,9 @@
   split_top<P, Mode>, out of line, is the kernel for one radix and
   mode, and inlines body once for each set of flags that the radix has;
   call() and call_mode() pick the kernel for p. The forward mode is built for
-  four and for eight lanes (cfftf_il_ps uses it), the backward ones, those of
-  the split transforms, for four only. A further radix goes into has_radix()
+  four and for eight lanes (cfftf_il_ps uses it), and so is the mode without a
+  sweep (first_backward_pass_in_place). The backward modes with a sweep, those
+  of the split transforms, are for four only. A further radix goes into has_radix()
   (and max_radix), its butterfly into bfly(), and its kernels into
   call_mode().
 */
@@ -44,7 +50,8 @@ namespace {
 enum class SplitTopMode {
   uninterleave       = 0, /* forward: the interleaved input */
   preprocess         = 1, /* backward: cplx_preprocess */
-  reorder_preprocess = 2  /* backward, ordered: cplx_reorder_preprocess */
+  reorder_preprocess = 2, /* backward, ordered: cplx_reorder_preprocess */
+  none               = 3  /* backward: no sweep, only the pass */
 };
 
 template <class L> struct SplitTop
@@ -67,7 +74,7 @@ template <class L> struct SplitTop
   /* in place they have an array of this size on the stack, for the chunks of
      all blocks together */
   static constexpr size_t stack_bytes = 16384;
-  /* whether the layout has the backward modes */
+  /* whether the layout has the backward modes with a sweep */
   static constexpr bool backward = L::lanes == 4;
 
   /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
@@ -158,12 +165,17 @@ template <class L> struct SplitTop
        64-byte line at a time (ido = 2M, a multiple of 8: fused()) */
     const int ne = pf & PF_LINES ? 2 : 1;
     Reg       x[2 * max_radix * 2];
-    if (mode == SplitTopMode::uninterleave) {
+    if (mode == SplitTopMode::uninterleave || mode == SplitTopMode::none) {
       for (int i = 0; i < ido; i += 2 * ne) {
         for (int s = 0; s < ne; ++s) {
           for (int j = 0; j < p; ++j) {
-            UNINTERLEAVE2(in[i + 2 * s + j * ido], in[i + 2 * s + j * ido + 1],
-                          x[2 * p * s + 2 * j], x[2 * p * s + 2 * j + 1]);
+            if (mode == SplitTopMode::uninterleave) {
+              UNINTERLEAVE2(in[i + 2 * s + j * ido], in[i + 2 * s + j * ido + 1],
+                            x[2 * p * s + 2 * j], x[2 * p * s + 2 * j + 1]);
+            } else {
+              x[2 * p * s + 2 * j]     = in[i + 2 * s + j * ido];
+              x[2 * p * s + 2 * j + 1] = in[i + 2 * s + j * ido + 1];
+            }
           }
         }
         bfly<Sign>(p, x, ch, i, ido, wa, pf);
@@ -199,7 +211,8 @@ template <class L> struct SplitTop
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
                                       Vec* tmp, size_t chunk, int pf)
   {
-    static_assert(has_radix(P) && (Mode == SplitTopMode::uninterleave || backward),
+    static_assert(has_radix(P) && (Mode == SplitTopMode::uninterleave ||
+                                   Mode == SplitTopMode::none || backward),
                   "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
     constexpr int Sign  = Mode == SplitTopMode::uninterleave ? -1 : +1;
@@ -219,7 +232,18 @@ template <class L> struct SplitTop
     else split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
   }
 
-  /* the kernel for radix p and mode, any of the three */
+  /* The first pass of a backward transform, in place. The passes CplxPass<L, P> cannot do this:
+     the compiler may assume that their two arrays do not overlap. The results have the same bits.
+     The radix must have a kernel here. It has one if the transform has two passes or more, except
+     with one lane. */
+  static ALWAYS_INLINE(void) first_backward_pass_in_place(int p, int M, Vec* x, const Scalar* wa,
+                                                          int pf)
+  {
+    assert(has_radix(p) && M % 2 == 0);
+    call_mode<SplitTopMode::none>(p, M, x, x, wa, nullptr, nullptr, 0, pf);
+  }
+
+  /* the kernel for radix p and mode, any of those with a sweep */
   static ALWAYS_INLINE(void) call(int p, SplitTopMode mode, int M, const Vec* in, Vec* ch,
                                   const Scalar* wa, const Vec* e, Vec* tmp, size_t chunk, int pf)
   {

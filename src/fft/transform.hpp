@@ -94,11 +94,13 @@ template <class L> struct Transform
      step has to write out, so a is work if the number of passes is odd. (The sweep that
      uninterleaves the input comes before the first step, and writes b.)
 
-     In place, a can be the input. A first step that must not write over its input then writes b,
-     and the result needs a copy at the end. */
+     In place, a is the input if the number of passes is even. Then one step has to work in place:
+     - complex forward: the first pass;
+     - complex backward: preprocess, or if the transform is ordered the first pass.
+     The first step of a real transform writes b then, and the result needs a copy at the end. */
 
   /* The complex transforms that transform_long does not split: the forward one with cfftf_il_ps
-     where that is possible, the backward one with cfftb_il_ps. */
+     where that is possible, the backward one with cfftb_il_ps. The result is always in out. */
   static NEVER_INLINE(Vec*) transform_top_il(const Setup<L>* setup, const Vec* in, Vec* out,
                                              Vec* work, pffft_direction_t direction, bool ordered)
   {
@@ -106,26 +108,26 @@ template <class L> struct Transform
     Vec*        a    = setup->route.odd_passes ? work : out;
     Vec*        b    = Passes<L>::other(a, out, work);
     if (direction == PFFFT_FORWARD) {
-      /* If the input is a, cfftf_il_ps would need a copy at the end. For short transforms, the copy
-         takes longer than uninterleave() before cfftf1_ps (docs/tuning.md). So uninterleave() runs
-         in this case, and where the first pass cannot read the interleaved input.
-
-         The two ways give the same bits, if the compiler contracts only within an expression
-         (butterflies.hpp). */
       const Vec* passed;
-      if (setup->route.top_il_fwd && in != a) {
+      if (setup->route.top_il_fwd) {
         passed = Passes<L>::cfftf_il_ps(plan.first(), plan.end(), in, a, b);
       } else {
         uninterleave(setup->Ncvec, in, b);
         passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, out, work, -1);
       }
-      Vec* result = Passes<L>::other(passed, out, work);
-      cplx_finish(setup, passed, result, ordered);
-      return result;
+      cplx_finish(setup, passed, out, ordered);
+      return out;
     }
-    if (in == a) a = b;
-    cplx_prepare(setup, in, a, ordered);
-    return Passes<L>::cfftb_il_ps(plan.first(), plan.end(), a, out, work);
+    const Pass* first = plan.first();
+    if (in == a && ordered) {
+      a = b;
+      cplx_prepare(setup, in, a, true);
+      SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, a, first->wa, first->pf);
+      ++first;
+    } else {
+      cplx_prepare(setup, in, a, ordered);
+    }
+    return Passes<L>::cfftb_il_ps(first, plan.end(), a, out, work);
   }
 
   /* The transforms with setup->route.long_path: the split ones, and those of transform_top_il. A

@@ -3,8 +3,8 @@
    transforms have versions of the two that are fused with zreorder. The last step of the split
    complex transforms is here too (split_cplx_last...).
 
-   Contract: The input and the output are different arrays. A fused function computes what its steps
-   compute one after the other.
+   Contract: The input and the output are different arrays. Only cplx_preprocess works in place too.
+   A fused function computes what its steps compute one after the other.
 
    Needs: the layout (layout.hpp), PreprocessBlock (preprocess_block.hpp), CplxBlock8
    (cplx_block8.hpp), SplitPos (split.hpp), Plan (passes.hpp), the macros of reorder.hpp.
@@ -187,12 +187,11 @@ template <class L> struct CplxSteps
   }
 
   /* The inverse of cplx_finalize, but the results are larger by the factor `lanes`. It runs before
-     the backward passes. */
+     the backward passes. In place too: it loads a whole block before it stores the block. */
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                            const Vec* e)
   {
     const int blocks = Ncvec / lanes;
-    assert(in != out);
     for (int k = 0; k < blocks; ++k) {
       if constexpr (lanes == 4) {
         PreprocessBlock<L> block;
@@ -235,7 +234,7 @@ template <class L> struct CplxSteps
     }
   }
 
-  /* The last step of a split complex transform (cfft_split_blocks_ps): the interleave of its
+  /* The last step of a split complex transform (Transform::split_cplx): the interleave of its
      blocks, fused with the step after it. The cursor gives the elements in their final order. That
      step is
      - for a forward transform cplx_finalize, or with reorder cplx_finalize_reorder;
