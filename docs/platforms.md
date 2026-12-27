@@ -194,6 +194,9 @@ access](../README.md#targets-without-unaligned-memory-access).
   variants with them, and `cmake` reports `RVV (scalar code)` for a build with V.
 - The variants run where the kernel reports V 1.0 (`riscv_hwprobe`, Linux 6.4) and allows it for the
   process (`AT_HWCAP`). The incompatible version 0.7.1 of T-Head cores does not count.
+- Some containers refuse `riscv_hwprobe` with the error `EPERM`. Then pffft takes V from `AT_HWCAP`,
+  if the kernel has Linux's own support for vectors (6.5) and `vsetvli` behaves as in version 1.0. If
+  the container answers with `ENOSYS`, pffft runs the baseline.
 - **Why two variants:** pffft has four lanes, so both have the same code in the source. But
   `rv64_v` must work with registers of 128 bits. It takes two for a vector of doubles, and GCC takes
   a detour through the stack for some operations. On a SpacemiT K1 (X60 cores, 256 bits),

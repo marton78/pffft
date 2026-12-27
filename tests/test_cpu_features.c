@@ -5,7 +5,8 @@
    Linux kernel). 64-bit RISC-V: the same single-letter extensions as the
    kernel's AT_HWCAP, but V only where riscv_hwprobe reports it too
    (AT_HWCAP's V may mean T-Head's vector extension 0.7.1,
-   pf_cpu_features.h), and VLEN 256 only where vsetvli gives as much.
+   pf_cpu_features.h), and VLEN 256 only where vsetvli gives as much. The
+   detection without riscv_hwprobe finds the same where both work.
    PowerPC: AltiVec as the kernel's AT_HWCAP has it,
    and as its /proc/cpuinfo says ("altivec supported"), where that is a
    PowerPC kernel's (under qemu-user it is the host's).
@@ -191,7 +192,7 @@ int main(void) {
   static const struct { unsigned bit; char letter; } letters[] = {
     {PF_RV_M, 'M'}, {PF_RV_A, 'A'}, {PF_RV_F, 'F'}, {PF_RV_D, 'D'}, {PF_RV_C, 'C'}, {PF_RV_V, 'V'},
   };
-  unsigned f = pf_rv_features(), i;
+  unsigned f = pf_rv_features(), without, i;
   unsigned long hwcap = getauxval(AT_HWCAP);
   pf_rv_hwprobe_pair p[2];
   long rc;
@@ -214,7 +215,15 @@ int main(void) {
     printf("FAILED: unknown bits\n");
     failed = 1;
   }
-  if (rc != 0) {
+  if (rc == -1) {
+    /* refused (EPERM), as by a container's seccomp filter */
+    int k = (hwcap >> ('V' - 'A')) & 1, want = k && pf_rv_v_is_1_0();
+    printf("riscv_hwprobe refused; PR_RISCV_V_GET_CONTROL %ld\n", pf_rv_v_control());
+    if (((f & PF_RV_V) != 0) != want || (f & ~(PF_RV_V | PF_RV_VLEN256)) != (pf_rv_features_hwcap() & ~PF_RV_V)) {
+      printf("FAILED: not the features of AT_HWCAP\n");
+      failed = 1;
+    }
+  } else if (rc != 0) {
     /* a kernel before 6.4: nothing detected */
     if (f) {
       printf("FAILED: features without riscv_hwprobe\n");
@@ -238,16 +247,28 @@ int main(void) {
     printf("FAILED: VLEN 256 without V\n");
     failed = 1;
   }
+  if (rc != 0) return failed;
+  /* the same features without riscv_hwprobe, but for V where the kernel (or
+     qemu) lacks the prctl; and the vtype test knows a V 1.0 */
+  without = pf_rv_features_hwcap();
+  if (without != (f & ~PF_RV_VLEN256 & ~(pf_rv_v_control() < 0 ? PF_RV_V : 0u))) {
+    printf("FAILED: without riscv_hwprobe pffft would find %#x\n", without);
+    failed = 1;
+  }
+  if ((f & PF_RV_V) && !pf_rv_vtype_is_1_0()) {
+    printf("FAILED: vsetvli says that V is not version 1.0\n");
+    failed = 1;
+  }
   for (i = 0; i < sizeof letters / sizeof letters[0]; i++) {
     int k = (hwcap >> (letters[i].letter - 'A')) & 1, has = (f & letters[i].bit) != 0;
-    /* V: AT_HWCAP's (this process may use V) and riscv_hwprobe's (V 1.0,
-       not T-Head's vector extension 0.7.1) */
-    int want = letters[i].bit == PF_RV_V ? k && p[1].key == 4 && (p[1].value & 4u) : k;
+    /* V: AT_HWCAP's (this process may use V), riscv_hwprobe's, and version
+       1.0, not T-Head's vector extension 0.7.1 */
+    int want = letters[i].bit == PF_RV_V ? k && p[1].key == 4 && (p[1].value & 4u) && pf_rv_vtype_is_1_0() : k;
     if (has != want) {
       printf("FAILED: %c: AT_HWCAP says %s, pffft %s\n", letters[i].letter, k ? "yes" : "no", has ? "yes" : "no");
       failed = 1;
     } else if (letters[i].bit == PF_RV_V && k && !has) {
-      printf("AT_HWCAP has V, riscv_hwprobe not: not vector 1.0\n");
+      printf("AT_HWCAP has V, but not vector 1.0\n");
     }
   }
   return failed;
