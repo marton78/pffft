@@ -561,7 +561,7 @@ extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut) { return sim
 
 #ifndef PFFFT_DISPATCH
 /* The self-test of variant k. A build without SIMD variants has one: -1 for the others.
-   validate_pffft_dispatch.c has this function for builds with SIMD variants. */
+   pffft_dispatch_impl.h has this function for builds with SIMD variants. */
 extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_variant_ex)(int k, FILE* DbgOut)
 {
   return k == 1 ? simd_errors(DbgOut) : -1;

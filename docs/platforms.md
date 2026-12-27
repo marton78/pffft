@@ -95,11 +95,14 @@ flags and its id. For x86-64 with Clang:
 DEF="-DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
 CF="-O3 -Isrc -Iinclude -Iinclude/pffft $DEF"
 CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti"   # GCC: also -ffp-contract=on
-cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c
+cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c src/pffft_dispatch_double.c
 c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp
 c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp
 ar rcs libpffft.a *.o
 ```
+
+`pffft_dispatch.c` has the public functions for `float`, `pffft_dispatch_double.c` those for `double`.
+Without the second one, programs that use `double` do not link.
 
 The self-test of the SIMD code is left out here. A program that calls it (`validate_pffft_simd_ex()`
 and its relatives) needs for each of these files, except `pffft_common.c`, the one with `validate_` at

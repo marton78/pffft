@@ -1,6 +1,6 @@
-/* A small program for check_no_self_test (CMakeLists.txt): a setup and a
-   transform per precision. With CALL_SELF_TEST it calls the self-test of the
-   SIMD operations too: the fixture, which the check must fail on. */
+/* A small program for check_no_self_test and check_one_precision (CMakeLists.txt):
+   a setup and a transform per precision. With CALL_SELF_TEST it calls the self-test
+   of the SIMD operations too: the fixture, which check_no_self_test must fail on. */
 #ifdef PFFFT_ENABLE_FLOAT
 #  include "pffft/pffft.h"
 #endif
@@ -25,7 +25,7 @@ int main(void) {
     int k;
     for (k = 0; k < N; ++k) x[k] = 1;
     pffft_transform_ordered(s, x, x, NULL, PFFFT_FORWARD);
-    failed |= x[0] != N;
+    failed |= x[0] != N || !pffft_variant_in_use(s);
   } else {
     failed = 1;
   }
@@ -43,7 +43,7 @@ int main(void) {
       int k;
       for (k = 0; k < N; ++k) xd[k] = 1;
       pffftd_transform_ordered(sd, xd, xd, NULL, PFFFT_FORWARD);
-      failed |= xd[0] != N;
+      failed |= xd[0] != N || !pffftd_variant_in_use(sd);
     } else {
       failed = 1;
     }

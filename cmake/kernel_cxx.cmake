@@ -1,8 +1,8 @@
 # pffft's kernels as C++17 behind its C interface.
 #
 # pffft_kernel_cxx(<object target>): compiles the kernel sources of
-# <object target> (the .cpp sources; pffft_common.c, pffft_dispatch.c and
-# validate_pffft_dispatch.c are C) as C++17, with these flags:
+# <object target> (the .cpp sources; pffft_common.c and the sources
+# *pffft_dispatch*.c are C) as C++17, with these flags:
 #   - no exceptions and no RTTI: the library links no C++ runtime;
 #   - GCC: floating-point contraction within one expression only
 #     (-ffp-contract=on), what Clang and clang-cl do by default: GCC's C++
@@ -66,7 +66,7 @@ function(_pffft_check_machine_options)
     string(REPLACE ";" " " _c "${_c}")
     string(REPLACE ";" " " _cxx "${_cxx}")
     message(WARNING "pffft: its kernels are C++ and take CMAKE_CXX_FLAGS, whose machine options ('${_cxx}') "
-                    "choose its SIMD backend and variants; its C sources (pffft_common.c, pffft_dispatch.c) "
+                    "choose its SIMD backend and variants; its C sources (pffft_common.c, pffft_dispatch.c, ...) "
                     "take CMAKE_C_FLAGS, whose machine options ('${_c}') differ: the library then needs what "
                     "both enable. Give both the same.")
   endif()

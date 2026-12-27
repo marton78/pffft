@@ -3,7 +3,7 @@
    pffft_precision_impl.hpp in place of pffft_priv_impl.hpp, after the names
    (pffft_names.h, with the variant's prefix), SETUP_STRUCT,
    PFFFT_VARIANT_TABLE_T and PFFFT_VARIANT_REQUIRES. This copy's functions
-   are hidden: pffft_dispatch.c has the public ones. The head of its
+   are hidden: pffft_dispatch_impl.h has the public ones. The head of its
    setups (pffft_setup_head.h) points to the table of the variant, defined at the end. */
 
 /* pf_cpu_features.h: included by pffft_precision_impl.hpp */
@@ -49,7 +49,7 @@
 #ifndef PFFFT_VALIDATE_ONLY /* the object of the self-test has no table */
 
 /* the table of this variant (pffft_dispatch.h), stored in every setup it
-   makes, for pffft_dispatch.c */
+   makes, for pffft_dispatch_impl.h */
 /* NOLINTNEXTLINE(readability-identifier-naming): C files use this name too */
 PFFFT_VARIANT_TABLE_TYPE(PFFFT_VARIANT_TABLE_T, SETUP_STRUCT, Scalar)
 extern "C" const PFFFT_VARIANT_TABLE_T PF_VNAME(table);

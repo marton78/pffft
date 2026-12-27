@@ -123,7 +123,7 @@ extern "C" SETUP_STRUCT* PF_VNAME(new_setup)(int N, pffft_transform_t transform)
 }
 
 /* Private: the public function new_setup_tuned looks at the SIMD variant that the tuning asks for,
-   and calls this one (pffft_common.c, pffft_dispatch.c). */
+   and calls this one (pffft_dispatch_impl.h). */
 extern "C" SETUP_STRUCT* PF_VNAME(priv_new_setup_tuned)(int N, pffft_transform_t transform,
                                                         const pffft_tuning_t* tuning)
 {

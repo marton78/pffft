@@ -168,8 +168,12 @@ endif()
 set( SIMD_FLOAT_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops_settings.h ${PFFFT_SOURCE_DIR}/src/simd/pf_sse1_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_altivec_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_neon_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_wasm_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_helium_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_may_alias.h )
 set( SIMD_DOUBLE_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops_settings.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx512_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_sse2_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_neon_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_wasm_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_may_alias.h )
 
+# the public functions that deal with the SIMD variants: a source per precision, so
+# that a static link takes only the precision that the program uses
+set( PUBLIC_SOURCES )
 if (PFFFT_USE_TYPE_FLOAT)
   set( FLOAT_SOURCES src/pffft.cpp src/validate_pffft.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
+  list(APPEND PUBLIC_SOURCES src/pffft_dispatch.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.h)
   endif()
@@ -180,6 +184,7 @@ endif()
 
 if (PFFFT_USE_TYPE_DOUBLE)
   set( DOUBLE_SOURCES src/pffft_double.cpp src/validate_pffft_double.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
+  list(APPEND PUBLIC_SOURCES src/pffft_dispatch_double.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft_double.h)
   endif()
@@ -240,10 +245,10 @@ endfunction()
 
 # a build that dispatches at run time (cmake/simd_dispatch.cmake) compiles
 # pffft.cpp and pffft_double.cpp each followed by its precision's SIMD variants
-# (src/variants/), and pffft_dispatch.c and validate_pffft_dispatch.c last. The
-# self-test of each copy (src/validate_pffft.cpp and the like) comes right after the
-# copy. It is a source of its own, so that a static link takes it only if the program
-# calls it
+# (src/variants/), and the public functions of the self-tests last
+# (validate_pffft_dispatch.c, validate_pffft_dispatch_double.c). The self-test of each
+# copy (src/validate_pffft.cpp and the like) comes right after the copy. It is a source
+# of its own, so that a static link takes it only if the program calls it
 pffft_simd_dispatch_sources(PFFFT_DISPATCH_FRONT PFFFT_DISPATCH_BACK)
 # (CMake before 3.14 refuses REMOVE_ITEM on an empty list)
 if (PFFFT_DISPATCH_FRONT AND FLOAT_SOURCES)
@@ -259,9 +264,10 @@ set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu
 # The private object library PFFFT_objects compiles the sources, and PFFFT
 # takes its objects, so that programs link the library without the C++
 # runtime (cmake/staged_objects.cmake). The kernels (the .cpp sources) are
-# C++17 (cmake/kernel_cxx.cmake); pffft_common.c, pffft_dispatch.c and
-# validate_pffft_dispatch.c are C.
-set(PFFFT_OBJECT_SOURCES ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES} src/pffft_common.c ${PFFFT_DISPATCH_BACK})
+# C++17 (cmake/kernel_cxx.cmake); the others are C. The kernels come first: the
+# speed of short transforms depends on their place (docs/code-layout.md).
+set(PFFFT_OBJECT_SOURCES ${PFFFT_DISPATCH_FRONT} ${FLOAT_SOURCES} ${DOUBLE_SOURCES}
+    src/pffft_common.c ${PUBLIC_SOURCES} ${PFFFT_DISPATCH_BACK})
 set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
 list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.](c|cpp)$")
 list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.](c|cpp)$")
@@ -306,14 +312,6 @@ if (PFFFT_STAGE)
   set_property(TARGET PFFFT_objects PROPERTY COMPILE_OPTIONS "")
 endif()
 pffft_library_begin(PFFFT C)
-# pffft_common.c holds functions of both precisions (pffft_new_setup_tuned and
-# the SIMD variants): leave out the one not built
-if (NOT PFFFT_USE_TYPE_FLOAT)
-  target_compile_definitions(PFFFT PRIVATE PFFFT_COMMON_NO_FLOAT)
-endif()
-if (NOT PFFFT_USE_TYPE_DOUBLE)
-  target_compile_definitions(PFFFT PRIVATE PFFFT_COMMON_NO_DOUBLE)
-endif()
 if (PFFFT_USE_SCALAR_VECT)
   target_compile_definitions(PFFFT PRIVATE PFFFT_SCALVEC_ENABLED=1)
 endif()

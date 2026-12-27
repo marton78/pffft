@@ -123,8 +123,8 @@
 #endif
 
 /* the names of this copy's C functions (pffft_names.h). fft/api.hpp and
-   fft/validate_simd.hpp define the functions. pffft_dispatch.c and
-   pffft_common.c call them, and tools find them, by these names */
+   fft/validate_simd.hpp define the functions. pffft_dispatch_impl.h
+   calls them, and tools find them, by these names */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
    src/variants/<id>_f32.cpp (_f64.cpp), compiled with PFFFT_VARIANT_ID=<id>,

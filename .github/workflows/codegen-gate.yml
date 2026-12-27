@@ -299,6 +299,8 @@ jobs:
         # the variant objects and their moves where the build dispatches
         need="check_runtime_refs check_runtime_refs_fixture check_variant_comdat_fixture_template_ab
               check_variant_comdat_fixture_template_ba check_variant_comdat_fixture_duplicate
+              check_one_precision_float check_one_precision_double
+              check_one_precision_fixture_float check_one_precision_fixture_double
               check_lto_odr_fixture_mismatch check_lto_odr_fixture_odr"
         if [ "$(uname -m)" = x86_64 ]; then
           need="$need check_variant_comdat_pffft check_avx_moves_x86_64_v3_f32 check_avx_moves_x86_64_v3_f64"
