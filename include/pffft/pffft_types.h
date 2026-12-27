@@ -149,6 +149,15 @@ extern "C" {
        unordered spectrum has another order (pffft.h). Without effect in
        other builds, and with PFFFT_DISABLE_WIDE. */
     size_t eight_lanes_max_complex;
+    /* an experiment, off by default on every CPU: complex transforms in
+       place, with arrays from this size on, read the work array before their
+       second pass writes it. The array is then in the L2 cache. Only
+       transforms whose first pass works in place do this. Those are not
+       split, and have an even number of passes. Without effect on unordered
+       backward transforms, which would lose time */
+    size_t early_read_min_complex;
+    /* the largest arrays that early_read_min_complex takes */
+    size_t early_read_max_complex;
   } pffft_tuning_t;
 
   /* The smallest power of 2 that is not below N, for N from 1 to 2^30. */

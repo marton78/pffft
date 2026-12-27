@@ -40,7 +40,9 @@ the same code side by side in one process:
             radix), single precision only: the [re | im] kernels of those
             builds.
 
-eight_lanes_max_complex is not swept: the row keeps the default.
+eight_lanes_max_complex is not swept: the row keeps the default. The limits of the
+early read (early_read_min_complex, early_read_max_complex) are not swept either:
+they concern transforms in place, and this script times transforms out of place.
 
 Per threshold, kind (real, complex) and precision it prints the speed of each
 value against the default this CPU gets now (geometric mean over the lengths,
@@ -108,6 +110,8 @@ THRESHOLDS = (
     Threshold("wide_ri6_max_complex", "ri6_max", "ri6_max", "cplx"),
     Threshold("wide_ri8_max_complex", "ri8_max", "ri8_max", "cplx"),
     Threshold("eight_lanes_max_complex", "eight", "eight", "cplx"),
+    Threshold("early_read_min_complex", "early_min", "early_min", "cplx"),
+    Threshold("early_read_max_complex", "early_max", "early_max", "cplx"),
 )
 
 # the values of the sweeps; 0 for radix6 is "no radix-6 pass"

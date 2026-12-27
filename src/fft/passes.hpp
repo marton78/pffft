@@ -189,17 +189,37 @@ template <class L> struct Passes
     return arrays.result();
   }
 
+  /* Reads one byte of each 64-byte line of x, an array of `vectors` vectors. A transform in place
+     calls this function between its first pass, which works in place, and the second pass, which
+     writes x. The L2 cache then has the lines of x when the second pass writes them. docs/tuning.md
+     has the measurements.
+
+     The loop goes from the end to the start. If the L2 cache is too small for all arrays, it then
+     keeps the start of x, which the second pass writes first.
+
+     The empty asm takes the values, so that the compiler keeps the reads. */
+  static NEVER_INLINE(void) read_early(const Vec* x, int vectors)
+  {
+    constexpr size_t     line  = 64;
+    const unsigned char* bytes = (const unsigned char*) x;
+    for (size_t end = (size_t) vectors * sizeof(Vec); end >= line; end -= line) {
+      __asm__("" : : "r"((unsigned) bytes[end - line]));
+    }
+  }
+
   /* The passes of the forward complex transform, from its interleaved input. The first pass
      uninterleaves the input while it reads it, as in split_top_ps, so this needs no sweep of its
      own. The passes write x and y in turn, x first. The input can be one of the two: the first pass
-     works in place, and the second pass writes y after the first one has read all of the input. */
+     works in place, and the second pass writes y after the first one has read all of the input.
+     early: call read_early() between these two passes. */
   static NEVER_INLINE(Vec*) cfftf_il_ps(const Pass* first, const Pass* end, const Vec* input,
-                                        Vec* x, Vec* y)
+                                        Vec* x, Vec* y, bool early)
   {
     assert(first->l1 == 1 && SplitTop<L>::fused(first->ip, first->ido));
     /* This function needs only one mode, so it does not call split_top_ps, which can run all. */
     SplitTop<L>::template call_mode<SplitTopMode::uninterleave>(
         first->ip, first->ido, input, x, first->wa, nullptr, nullptr, 0, first->pf);
+    if (early) read_early(y, 2 * first->ip * first->ido);
     PassArrays arrays(x, x, y);
     cfft_passes(first + 1, end, arrays, -1);
     return arrays.result();

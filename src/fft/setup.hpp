@@ -37,6 +37,8 @@ struct Route
   bool odd_passes;
   /* The composed transform ends in the other array than the one with a sweep per level. */
   bool composed_flip;
+  /* transform_top_il calls Passes::read_early after a first pass that works in place. */
+  bool early_read;
 };
 
 #if PF_SHORT_TRANSFORMS
@@ -71,6 +73,7 @@ template <class L> struct Setup
     bool              real;
     int               vec_per_elem; /* the vectors of an element: 1 real, 2 complex */
     size_t            radix6_max;   /* real only */
+    size_t            early_read_min, early_read_max; /* complex only */
     size_t            split_max;
     size_t            level_sweeps_min; /* a number of leaf blocks. The others are bytes. */
     Thresholds        thresholds;       /* those of the passes */
@@ -150,10 +153,12 @@ template <class L> struct Setup
   static Kind kind_of(pffft_transform_t transform, const pffft_tuning_t& tuning)
   {
     Kind kind;
-    kind.transform    = transform;
-    kind.real         = L::has_real && transform == PFFFT_REAL;
-    kind.vec_per_elem = kind.real ? 1 : 2;
-    kind.radix6_max   = tuning.radix6_max;
+    kind.transform      = transform;
+    kind.real           = L::has_real && transform == PFFFT_REAL;
+    kind.vec_per_elem   = kind.real ? 1 : 2;
+    kind.radix6_max     = tuning.radix6_max;
+    kind.early_read_min = tuning.early_read_min_complex;
+    kind.early_read_max = tuning.early_read_max_complex;
 
     Thresholds& thr = kind.thresholds;
     if (kind.real) {
@@ -256,6 +261,9 @@ template <class L> struct Setup
     if constexpr (lanes != 1) {
       top_il           = !kind.real && !levels && plan.length() * lanes >= top_il_min_length;
       route.top_il_fwd = top_il && SplitTop<L>::fused(plan.first()->ip, plan.first()->ido);
+
+      const size_t bytes = (size_t) plan.length() * kind.vec_per_elem * sizeof(Vec);
+      route.early_read   = top_il && bytes >= kind.early_read_min && bytes <= kind.early_read_max;
     }
     route.long_path = levels || top_il;
     return route;

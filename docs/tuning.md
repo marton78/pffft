@@ -272,6 +272,42 @@ separate or interleave the real and imaginary parts. With shuffles instead, GCC 
 This threshold changes the order of the unordered spectrum and the last bits of the results. So does
 `split_max_complex` where it is the limit of the eight lanes.
 
+### Early read of the work array: `early_read_min_complex`, `early_read_max_complex`
+
+An experiment, off on every CPU. It concerns complex transforms in place that are not split and have
+an even number of passes. Their first pass works in place. The second pass writes the work array,
+and the third pass reads it. The X60 was slow in this third pass at some lengths, probably because
+the input, the work array and the twiddles do not fit into the L2 cache together. No cache counter
+was read. Between the two limits, a transform reads one byte of each line of the work array before
+the second pass writes it.
+
+X60, f64 with four lanes, against the same transforms without the read: the mean over ordered
+forward, unordered forward and ordered backward transforms, and in brackets the lowest and the
+highest length.
+
+| Array | GCC 14 | Clang 19 |
+|---|---|---|
+| 81 to 122 KiB | −4.5% (−7 to −1) | −5.1% (−7 to −3) |
+| 135 to 169 KiB | −0.7% (−3 to +2) | −1.0% (−6 to +4) |
+| 180 and 192 KiB | +9.9% (+4 to +13) | +10.6% (+9 to +12) |
+| 202 to 256 KiB | +7.2% (−1 to +16) | +7.8% (0 to +18) |
+| 270 to 320 KiB | +4.8% (−2 to +11) | +4.9% (−2 to +12) |
+| 338 to 384 KiB | −1.0% (−3 to +1) | −0.8% (−5 to +1) |
+| 450 to 750 KiB | −5.8% (−9 to −3) | −6.1% (−8 to −4) |
+
+- The read pays from about a third to three fifths of the L2 cache. f32 with four lanes has the same
+  range: +3 to +12% on average there.
+- The X60 splits longer f64 transforms than 192 KiB, and split transforms do not read. So only the
+  lengths at 180 and 192 KiB would gain. From 270 KiB on, the split is faster than the read.
+- f32 with eight lanes, which the X60 does not split below 512 KiB, gains less: +5.3% (GCC) and
+  +4.0% (Clang) on average from 202 to 256 KiB, with single lengths from −3 to +19%. From 270 to
+  320 KiB the mean is 0, with −12 to +11%. Elsewhere the read costs 2 to 8% on average.
+- Unordered backward transforms do not read: no form of the read that was tried made them faster.
+- Real transforms do not read. Unordered backward ones could. They gained 4 to 6% at f64 24576, and
+  lost up to 6% at most other lengths.
+- The Cortex-A55 and the Cortex-A78 of a MediaTek MT6878 have no such range. With arrays of 20 KiB to
+  1.4 MiB, not split, the read costs 1 to 4% (A55) and 3 to 7% (A78) on average, in f32 and in f64.
+
 ## Choices that are the same on all CPUs
 
 These are constants in the sources. The measurements are here for someone who wants to change them.
@@ -385,7 +421,7 @@ single lengths. The comments at their places in the source say what to avoid:
 ## How to measure and choose
 
 ```sh
-python3 benchmarks/tune.py                    # all thresholds but eight lanes; prints the table row
+python3 benchmarks/tune.py                    # all but eight lanes and the early read; prints the table row
 python3 benchmarks/tune.py --only split       # one of them
 python3 benchmarks/compare_many.py base=HEAD x=HEAD --tune x=split=8m --sizes 1048576
 ```

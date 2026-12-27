@@ -163,6 +163,7 @@ typedef struct bench_tuning {
   size_t wide_rows_min_real, wide_rows_min_complex, wide_rows_max_real, wide_rows_max_complex;
   size_t wide_ri_min_complex, wide_ri4_max_complex, wide_ri6_max_complex, wide_ri8_max_complex;
   size_t eight_lanes_max_complex;
+  size_t early_read_min_complex, early_read_max_complex;
 } bench_tuning;
 
 /* whether a library's tuning, as its default_tuning() reported it, has variant */
@@ -194,6 +195,8 @@ typedef struct bench_tune {
 #define BENCH_TUNE_RI6_MAX          65536u
 #define BENCH_TUNE_RI8_MAX          131072u
 #define BENCH_TUNE_EIGHT_LANES      262144u
+#define BENCH_TUNE_EARLY_MIN         524288u
+#define BENCH_TUNE_EARLY_MAX         1048576u
 
 /* the SIMD variant that tune forces: k >= 1, or 0 (none: the default) */
 #define BENCH_TUNE_FORCED_VARIANT(tune) ((tune) && ((tune)->set & BENCH_TUNE_VARIANT) ? (tune)->tuning.variant : 0)
@@ -207,7 +210,7 @@ void bench_tune_apply(const bench_tune *tune, bench_tuning *t);
  * whole_lines_complex, rows_min (both kinds), rows_min_real, rows_min_complex, rows_max (both
  * kinds), rows_max_real, rows_max_complex (wide_rows_min_*, wide_rows_max_*), ri_min,
  * ri_max (all three), ri4_max, ri6_max, ri8_max (wide_ri_min_complex, wide_ri*_max_complex), eight
- * (eight_lanes_max_complex)
+ * (eight_lanes_max_complex), early_min, early_max (early_read_min_complex, early_read_max_complex)
  * and radix6 (radix6_max), VALUE bytes with an optional suffix k or m (KiB,
  * MiB), or never; level_sweeps (both kinds), level_sweeps_real and level_sweeps_complex
  * (split_level_sweeps_min_*), VALUE a number of blocks, or never; or variant, VALUE a variant

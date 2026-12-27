@@ -20,24 +20,28 @@
 
 /* The changes of the default tuning. split: split_max_real and split_max_complex, 0: no change.
    level_sweeps: both split_level_sweeps_min_ fields. large: the thresholds of the kernels for large
-   arrays are 0, so that all arrays count as large. four_lanes: no transform has eight lanes. */
+   arrays are 0, so that all arrays count as large. four_lanes: no transform has eight lanes.
+   early_read: early_read_min_complex is 0, so that all sizes have the early read. */
 typedef struct tuning_change {
   const char *name;
   size_t split;
   size_t level_sweeps;
   int large;
   int four_lanes;
+  int early_read;
 } tuning_change;
 
 static const tuning_change changes[] = {
-  {"default",                               0,        0, 0, 0},
-  {"large",                                 0,        0, 1, 0},
-  {"four lanes",                            0,        0, 0, 1},
-  {"four lanes, large",                     0,        0, 1, 1},
-  {"split at 2 KiB, composed",           2048, SIZE_MAX, 0, 1},
-  {"split at 2 KiB, a sweep per level",  2048,        0, 0, 1},
-  {"split at 256 B, composed, large",     256, SIZE_MAX, 1, 1},
-  {"split at 256 B, a sweep per level",   256,        0, 0, 1},
+  {"default",                               0,        0, 0, 0, 0},
+  {"large",                                 0,        0, 1, 0, 0},
+  {"four lanes",                            0,        0, 0, 1, 0},
+  {"four lanes, large",                     0,        0, 1, 1, 0},
+  {"early read",                            0,        0, 0, 0, 1},
+  {"four lanes, large, early read",         0,        0, 1, 1, 1},
+  {"split at 2 KiB, composed",           2048, SIZE_MAX, 0, 1, 0},
+  {"split at 2 KiB, a sweep per level",  2048,        0, 0, 1, 0},
+  {"split at 256 B, composed, large",     256, SIZE_MAX, 1, 1, 0},
+  {"split at 256 B, a sweep per level",   256,        0, 0, 1, 0},
 };
 #define NCHANGES ((int)(sizeof changes / sizeof changes[0]))
 
@@ -52,6 +56,8 @@ static void change_tuning(pffft_tuning_t *t, const tuning_change *c, int variant
     t->whole_lines_min_real = t->whole_lines_min_complex = 0;
   }
   if (c->four_lanes) t->eight_lanes_max_complex = 0;
+  t->early_read_min_complex = c->early_read ? 0 : SIZE_MAX;
+  t->early_read_max_complex = SIZE_MAX;
 }
 
 #ifdef PFFFT_ENABLE_FLOAT

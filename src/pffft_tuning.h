@@ -74,7 +74,8 @@ typedef struct tuning_row {
   tuning_rule split_max_real, split_max_complex, prefetch_min_real, prefetch_min_complex, radix6_max,
       whole_lines_min_real, whole_lines_min_complex, split_level_sweeps_min_real, split_level_sweeps_min_complex,
       wide_rows_min_real, wide_rows_min_complex, wide_rows_max_real, wide_rows_max_complex, wide_ri_min_complex,
-      wide_ri4_max_complex, wide_ri6_max_complex, wide_ri8_max_complex, eight_lanes_max_complex;
+      wide_ri4_max_complex, wide_ri6_max_complex, wide_ri8_max_complex, eight_lanes_max_complex,
+      early_read_min_complex, early_read_max_complex;
 } tuning_row;
 
 /* Whole-line stores in 32-bit builds. The loops that store two elements per
@@ -142,6 +143,10 @@ typedef struct tuning_row {
 #define EIGHT_LANES NEVER
 #define NO_EIGHT_LANES BYTES(0)
 
+/* The early read of complex transforms in place (early_read_min_complex and
+   early_read_max_complex). It is an experiment. No CPU has it by default. */
+#define NO_EARLY_READ NEVER, NEVER
+
 /* The thresholds that several rows share. Two values in a line are for real
    and for complex transforms. */
 #define XEON_THRESHOLDS(split_max_complex) \
@@ -150,28 +155,28 @@ typedef struct tuning_row {
   BYTES(32 * KIB),                                     /* radix6_max */ \
   X86_WHOLE_LINES(BYTES(32 * KIB), NEVER),             /* whole_lines_min */ \
   NEVER, NEVER,                                        /* split_level_sweeps_min */ \
-  WIDE_ROWS, WIDE_RI, EIGHT_LANES
+  WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ
 #define E_CORE_THRESHOLDS \
   BYTES(1 * MIB), BYTES(1 * MIB),                      /* split_max */ \
   CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB),  /* prefetch_min */ \
   BYTES(32 * KIB),                                     /* radix6_max */ \
   NEVER, NEVER,                                        /* whole_lines_min */ \
   NEVER, NEVER,                                        /* split_level_sweeps_min */ \
-  NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES
+  NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES, NO_EARLY_READ
 #define NEOVERSE_THRESHOLDS \
   NEVER, BYTES(8 * MIB),  /* split_max */ \
   NEVER, NEVER,           /* prefetch_min */ \
   BYTES(32 * KIB),        /* radix6_max */ \
   NEVER, NEVER,           /* whole_lines_min */ \
   NEVER, NEVER,           /* split_level_sweeps_min */ \
-  WIDE_ROWS, WIDE_RI, EIGHT_LANES
+  WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ
 #define CORTEX_THRESHOLDS \
   BYTES(256 * KIB), BYTES(256 * KIB),                   /* split_max */ \
   NEVER, NEVER,                                         /* prefetch_min */ \
   BYTES(32 * KIB),                                      /* radix6_max */ \
   ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)),  /* whole_lines_min */ \
   BLOCKS(25), BLOCKS(0),                                /* split_level_sweeps_min */ \
-  WIDE_ROWS, WIDE_RI, EIGHT_LANES
+  WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ
 /* Without the row kernels and the eight lanes, in which the rows of AMD Zen
    differ */
 #define ZEN_THRESHOLDS \
@@ -189,16 +194,16 @@ static const tuning_row tuning_rows[] = {
      sweep over all the levels of a split is slower. Zen 3 has rows of its own
      for the row kernels (ZEN3_WIDE_ROWS), and Zen 1 and Hygon have neither row
      kernels nor eight lanes (NO_WIDE_ROWS, NO_EIGHT_LANES). */
-  {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1900, 0x190F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
-  {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1920, 0x195F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
-  {"AMD Zen 1", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x172F, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
-  {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
-  {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
+  {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1900, 0x190F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ},
+  {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1920, 0x195F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ},
+  {"AMD Zen 1", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x172F, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES, NO_EARLY_READ},
+  {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ},
+  {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES, NO_EARLY_READ},
   /* Intel Ice Lake server cores (Xeon 8370C, model 0x6a; and 0x6c). Unlike
      the later Xeons below, complex transforms prefetch only from 1 MiB on, and
      take whole-line stores. The row kernels as on Zen 3. */
   {"Intel Ice Lake server", PFFFT_CPU_X86, X86_INTEL, 0x066a, 0x066c,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ},
   /* Intel's server cores from Sapphire Rapids on (models 0x8f, 0xad, 0xae and
      0xcf). Prefetches pay from half the L1 data cache on. Only real transforms
      gain from whole-line stores. The threshold of 1 MiB - 1 splits complex
@@ -217,14 +222,14 @@ static const tuning_row tuning_rows[] = {
      server Xeons without a row of their own take this row too, and the Xeons
      that were measured lost with 2 MiB and more. So it splits from 1 MiB on. */
   {"x86", PFFFT_CPU_X86, 0, 0, 0xFFFFFFFF,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ},
 
   /* ---- Arm ----
      Apple: real transforms take whole-line stores from the size of the L1 data
      cache on (128 KiB). Complex ones do not gain from them, and sweep level by
      level from 25 leaf blocks on, as on AMD Zen. */
   {"Apple", PFFFT_CPU_ARM, 0x61, 0, 0xFFFFFFFF,
-   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(128 * KIB), NEVER, NEVER, BLOCKS(25), WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(128 * KIB), NEVER, NEVER, BLOCKS(25), WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ},
   /* Arm Neoverse servers (N1 0xd0c, V1 0xd40, N2 0xd49, V2 0xd4f, V3AE and V3
      0xd83-0xd84, N3 0xd8e; the Cobalt 100 is an N2 by Microsoft) have a large,
      fast system cache: real transforms never split, complex ones from 8 MiB.
@@ -245,7 +250,7 @@ static const tuning_row tuning_rows[] = {
   BYTES(32 * KIB),                          /* radix6_max */ \
   NEOVERSE_N2_WHOLE_LINES,                  /* whole_lines_min */ \
   NEVER, NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX,  /* split_level_sweeps_min */ \
-  WIDE_ROWS, WIDE_RI, EIGHT_LANES
+  WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ
   {"Arm Neoverse N1", PFFFT_CPU_ARM, 0x41, 0xd0c, 0xd0c, NEOVERSE_THRESHOLDS},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd40, 0xd40, NEOVERSE_THRESHOLDS},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd49, 0xd49, NEOVERSE_N2_THRESHOLDS},
@@ -283,11 +288,11 @@ static const tuning_row tuning_rows[] = {
      faster than four with one. Other RISC-V CPUs take the last row: none was
      measured. */
   {"SpacemiT X60", PFFFT_CPU_RISCV, 0x710, 0x58000001, 0x58000001,
-   BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, BYTES(512 * KIB - 1)},
+   BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, BYTES(512 * KIB - 1), NO_EARLY_READ},
 
   /* ---- anything else ---- */
   {"other", PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF,
-   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_EARLY_READ},
 };
 
 #endif /* PFFFT_TUNING_H */

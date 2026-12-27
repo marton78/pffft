@@ -99,7 +99,10 @@ template <class L> struct Transform
      - complex backward: preprocess, or if the transform is ordered the first pass;
      - real, not ordered: finalize or preprocess.
      An ordered real transform has no such step, because the reordering and the real passes cannot
-     work in place. Its first step writes b, and the result needs a copy at the end. */
+     work in place. Its first step writes b, and the result needs a copy at the end.
+
+     If the first pass works in place and route.early_read is set, transform_top_il reads the array
+     that the second pass writes before that pass starts (read_early). */
 
   /* The complex transforms that transform_long does not split: the forward one with cfftf_il_ps
      where that is possible, the backward one with cfftb_il_ps. The result is always in out. */
@@ -112,7 +115,8 @@ template <class L> struct Transform
     if (direction == PFFFT_FORWARD) {
       const Vec* passed;
       if (setup->route.top_il_fwd) {
-        passed = Passes<L>::cfftf_il_ps(plan.first(), plan.end(), in, a, b);
+        passed = Passes<L>::cfftf_il_ps(plan.first(), plan.end(), in, a, b,
+                                        in == a && setup->route.early_read);
       } else {
         uninterleave(setup->Ncvec, in, b);
         passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, out, work, -1);
@@ -125,6 +129,7 @@ template <class L> struct Transform
       a = b;
       cplx_prepare(setup, in, a, true);
       SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, a, first->wa, first->pf);
+      if (setup->route.early_read) Passes<L>::read_early(out, 2 * setup->Ncvec);
       ++first;
     } else {
       cplx_prepare(setup, in, a, ordered);
