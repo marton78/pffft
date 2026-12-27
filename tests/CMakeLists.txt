@@ -371,6 +371,17 @@ pffft_test_precisions(test_simd_variants)
 target_link_libraries(test_simd_variants PFFFT ${ASANLIB} ${MATHLIB})
 add_test(NAME test_simd_variants COMMAND test_simd_variants)
 
+# in place and out of place, for all kinds of plans
+add_executable( test_in_place test_in_place.c test_in_place_impl.h )
+pffft_test_precisions(test_in_place)
+target_link_libraries(test_in_place PFFFT ${ASANLIB} ${MATHLIB})
+if (EMSCRIPTEN)
+  # without a work array, transforms have up to 64 KB of arrays on the stack,
+  # which is 64 KB by default
+  target_link_options(test_in_place PRIVATE "-sSTACK_SIZE=1MB")
+endif()
+add_test(NAME test_in_place COMMAND test_in_place)
+
 # buffers aligned to 16 bytes, and to less where a variant takes less
 add_executable( test_pffft_align16 test_pffft_align16.c test_pffft_align16_impl.h )
 pffft_test_precisions(test_pffft_align16)
