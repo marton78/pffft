@@ -78,6 +78,12 @@ The steps alternate between two arrays, the output and the work array. Neighbour
 fused into one sweep over the data, because a sweep costs time out of the cache. The one-lane code
 has only the passes and the reordering.
 
+The driver chooses the array for the first step by the number of steps, so that the last step writes
+the output. In place, that array can be the input. Then one step works in place: the first pass of a
+complex transform, finalize or preprocess without the reordering, or with one lane the reordering.
+Some transforms have no such step and end with a copy: with four lanes the ordered real ones, with
+one lane the complex and the unordered real ones.
+
 The kernels and the code around them are in class templates, most with a file of their own:
 
 | Files in `src/fft/` | Content |
