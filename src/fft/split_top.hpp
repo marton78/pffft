@@ -206,7 +206,8 @@ template <class L> struct SplitTop
     }
   }
 
-  /* the pass for radix P and mode Mode with the flags pf: only P == 4 can store whole lines */
+  /* The pass for radix P and mode Mode with the flags pf. Only P == 4 can store whole lines, and
+     P == 5 does not prefetch. */
   template <int P, SplitTopMode Mode>
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
                                       Vec* tmp, size_t chunk, int pf)
@@ -215,9 +216,9 @@ template <class L> struct SplitTop
                                    Mode == SplitTopMode::none || backward),
                   "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
-    constexpr int Sign  = Mode == SplitTopMode::uninterleave ? -1 : +1;
-    constexpr int lines = P == 4 ? CplxPass<L, 4>::lines : 0;
-    with_flags<L, 0, lines | PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+    constexpr int Sign   = Mode == SplitTopMode::uninterleave ? -1 : +1;
+    constexpr int choice = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PF_ALL);
+    with_flags<L, 0, choice>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, flags);
     });
   }
