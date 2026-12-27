@@ -228,11 +228,13 @@ def named_copy(name: str, prefixes: dict):
 
 def obj_stem(path: str) -> str:
     """The object of a map or symbol table by the name of its source:
-    pffft.obj, MSVCRT:utility.obj, .../pffft.cpp.o and pffft.cpp all as pffft."""
+    pffft.obj, MSVCRT:utility.obj, .../pffft.cpp.o and pffft.cpp all as pffft.
+    The self-test of a copy, an object of its own (validate_pffft.cpp), counts as
+    a part of the copy's object: older revisions have one object for both."""
     stem = re.split(r"[/\\:]", path)[-1]
     for ext in (".obj", ".o", ".c", ".cpp", ".cc", ".S", ".s"):
         stem = stem.removesuffix(ext)
-    return stem
+    return stem.removeprefix("validate_")
 
 
 def one_copy(fns: list) -> list:

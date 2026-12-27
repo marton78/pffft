@@ -79,8 +79,10 @@ The comment at the top of `src/variants/x86_64.cmake` has the rules. The most im
   flags enable. A variant whose flags enable more warns when it is compiled, and runs only where the
   baseline has the same feature. `-march=znver4` is an example, as pffft does not detect all of its
   extensions.
-- A new id needs a source for each precision, `src/variants/<id>_f32.cpp` with the line `#include
-  "../pffft.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_double.cpp"`.
+- A new id needs two sources for each precision in `src/variants/`: `<id>_f32.cpp` with the line
+  `#include "../pffft.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_double.cpp"`, and its
+  self-test `validate_<id>_f32.cpp` or `validate_<id>_f64.cpp`. Copy the self-test of another variant
+  and change the name in it.
 - There can be up to four variants per precision besides the baseline.
 
 ### Several variants by hand
@@ -98,6 +100,11 @@ c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp
 c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp
 ar rcs libpffft.a *.o
 ```
+
+The self-test of the SIMD code is left out here. A program that calls it (`validate_pffft_simd_ex()`
+and its relatives) needs for each of these files, except `pffft_common.c`, the one with `validate_` at
+the start of its name, with the same flags: `src/validate_pffft.cpp`,
+`src/variants/validate_x86_64_v3_f32.cpp`, `src/validate_pffft_dispatch.c` and so on.
 
 Where the baseline is scalar code (32-bit Arm, RISC-V, PowerPC), all C++ sources also need
 `-DPFFFT_SCALVEC_ENABLED=1`. Otherwise the baseline has one lane and the variants have four.

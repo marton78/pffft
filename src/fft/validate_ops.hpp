@@ -4,10 +4,6 @@
    the pairs where the backend has them, but not the prefetch, which has no
    result.
 
-   The expected values are integers. There are no constants of type Scalar: the
-   compiler puts those of a file together, and the ones here would move those of
-   the transforms.
-
    Needs: SimdLayout and EightLayout (layout.hpp). */
 
 namespace {

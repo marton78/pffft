@@ -436,7 +436,7 @@ unsigned pffft_priv_cpu_features(void) {
 /* The functions of pffft.cpp and pffft_double.cpp that are called here are
    hidden: in an ELF shared library a call to an exported one goes through
    the PLT, and a new entry there would move all the code of the library.
-   pffft.cpp gives two exported functions hidden names (aliases) for that. */
+   pffft.cpp gives an exported function a hidden name (an alias) for that. */
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
 #  define PFFFT_PRIV_HIDDEN __attribute__((visibility("hidden")))
 #  define PFFFT_PRIV_ALIASES 1
@@ -458,11 +458,8 @@ PFFFT_PRIV_HIDDEN PFFFT_Setup *pffft_priv_new_setup_tuned(int N, pffft_transform
                                                          const pffft_tuning_t *tuning);
 #  ifdef PFFFT_PRIV_ALIASES
 PFFFT_PRIV_HIDDEN const char *pffft_priv_simd_arch(void);
-PFFFT_PRIV_HIDDEN int pffft_priv_validate_simd_ex(FILE *DbgOut);
 #  else
-PFFFT_EXPORT int validate_pffft_simd_ex(FILE *DbgOut);
 #    define pffft_priv_simd_arch pffft_simd_arch
-#    define pffft_priv_validate_simd_ex validate_pffft_simd_ex
 #  endif
 
 PFFFT_Setup *pffft_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
@@ -471,11 +468,6 @@ PFFFT_Setup *pffft_new_setup_tuned(int N, pffft_transform_t transform, const pff
 const char *pffft_default_variant(void) { return pffft_priv_simd_arch(); }
 const char *pffft_variant_in_use(const PFFFT_Setup *setup) { return setup ? pffft_priv_simd_arch() : NULL; }
 const char *pffft_variant_name(int k) { return k == 1 ? pffft_priv_simd_arch() : NULL; }
-/* for the tests: validate_pffft_simd_ex() of variant k; -1 if the build
-   lacks it, -2 if this CPU cannot run it */
-PFFFT_EXPORT int validate_pffft_simd_variant_ex(int k, FILE *DbgOut) {
-  return k == 1 ? pffft_priv_validate_simd_ex(DbgOut) : -1;
-}
 #endif
 
 #ifndef PFFFT_COMMON_NO_DOUBLE
@@ -483,11 +475,8 @@ PFFFT_PRIV_HIDDEN PFFFTD_Setup *pffftd_priv_new_setup_tuned(int N, pffft_transfo
                                                            const pffft_tuning_t *tuning);
 #  ifdef PFFFT_PRIV_ALIASES
 PFFFT_PRIV_HIDDEN const char *pffftd_priv_simd_arch(void);
-PFFFT_PRIV_HIDDEN int pffftd_priv_validate_simd_ex(FILE *DbgOut);
 #  else
-PFFFT_EXPORT int validate_pffftd_simd_ex(FILE *DbgOut);
 #    define pffftd_priv_simd_arch pffftd_simd_arch
-#    define pffftd_priv_validate_simd_ex validate_pffftd_simd_ex
 #  endif
 
 PFFFTD_Setup *pffftd_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
@@ -496,9 +485,6 @@ PFFFTD_Setup *pffftd_new_setup_tuned(int N, pffft_transform_t transform, const p
 const char *pffftd_default_variant(void) { return pffftd_priv_simd_arch(); }
 const char *pffftd_variant_in_use(const PFFFTD_Setup *setup) { return setup ? pffftd_priv_simd_arch() : NULL; }
 const char *pffftd_variant_name(int k) { return k == 1 ? pffftd_priv_simd_arch() : NULL; }
-PFFFT_EXPORT int validate_pffftd_simd_variant_ex(int k, FILE *DbgOut) {
-  return k == 1 ? pffftd_priv_validate_simd_ex(DbgOut) : -1;
-}
 #endif
 
 #endif /* PFFFT_DISPATCH */

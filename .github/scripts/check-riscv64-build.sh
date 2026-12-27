@@ -45,12 +45,16 @@ expected=${MARCH:+-march=$MARCH}
 echo "-march found: '$found', expected: '$expected'"
 [ "$found" = "$expected" ] || { echo "::error::unexpected -march"; exit 1; }
 # a build that dispatches compiles the variant's two sources (float and
-# double), each with the table's -march last, which the compiler takes
+# double) and those of their self-tests (validate_<id>_<precision>.cpp), each
+# with the table's -march last, which the compiler takes
 n=0
 if [ -n "$variant_cmds" ]; then n=$(wc -l <<< "$variant_cmds"); fi
 echo "sources of SIMD variants: $n"
 if $dispatch; then
-  [ "$n" -eq 2 ] || { echo "::error::expected the sources of rv64_v, float and double"; exit 1; }
+  for src in rv64_v_f32 rv64_v_f64 validate_rv64_v_f32 validate_rv64_v_f64; do
+    grep -q "src/variants/$src\.cpp" <<< "$variant_cmds" || { echo "::error::src/variants/$src.cpp is not compiled"; exit 1; }
+  done
+  [ "$n" -eq 4 ] || { echo "::error::expected the 4 sources of rv64_v"; exit 1; }
   while read -r cmd; do
     last=$({ grep -o -- '-march=[^ "]*' <<< "$cmd" || [ $? -eq 1 ]; } | tail -1)
     [ "$last" = "-march=rv64gcv" ] || { echo "::error::a variant's source with '$last'"; exit 1; }

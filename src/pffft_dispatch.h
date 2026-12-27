@@ -22,6 +22,14 @@
    setup with the best variant this CPU runs, the others call the setup's
    variant through its table.
 
+   The self-test of each copy (fft/validate_simd.hpp) is in an object of its
+   own, and the table does not mention it: a program that links the static
+   library gets the self-tests only if it calls one. src/validate_pffft.cpp,
+   src/validate_pffft_double.cpp, src/variants/validate_<id>_f32.cpp and
+   validate_<id>_f64.cpp are compiled like the sources of the same names
+   without validate_, and src/validate_pffft_dispatch.c has their public
+   functions.
+
    Between copies only pointers and scalars pass: the copies disagree on how
    a v4sf is passed by value. */
 
@@ -29,7 +37,6 @@
 #define PFFFT_DISPATCH_H
 
 #include <stddef.h>
-#include <stdio.h>
 
 #define PF_VCAT_(a, b) a##b
 #define PF_VCAT(a, b) PF_VCAT_(a, b)
@@ -61,8 +68,6 @@
     int (*min_fft_size)(pffft_transform_t transform);                                            \
     int (*is_valid_size)(int N, pffft_transform_t transform);                                    \
     int (*nearest_transform_size)(int N, pffft_transform_t transform, int higher);              \
-    void (*validate_simd)(void);                                                                 \
-    int (*validate_simd_ex)(FILE *out);                                                          \
     unsigned required;                                                                           \
     unsigned compiled;                                                                           \
     unsigned compiled_other;                                                                     \

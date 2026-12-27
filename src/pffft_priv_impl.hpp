@@ -56,6 +56,7 @@
 
 /* The implementation of one copy of pffft: one precision, one set of SIMD
    instructions. It is one translation unit, of the files below in this order.
+   The self-test of the copy is a second one, with PFFFT_VALIDATE_ONLY defined.
    None of them is a header of its own: each uses the macros and types of those
    before it. Before this file come pffft_precision_impl.hpp and what it includes:
    the names, the precision and the SIMD backend of the copy.
@@ -67,6 +68,8 @@
    setup is made. */
 
 /* clang-format off */
+#ifndef PFFFT_VALIDATE_ONLY
+
 #include "fft/sizes.hpp"
 #include "fft/pass_policy.hpp"
 #include "fft/butterflies.hpp"
@@ -98,7 +101,14 @@
 #include "fft/convolution.hpp"
 #include "fft/api.hpp"
 
-/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex */
+#else /* PFFFT_VALIDATE_ONLY: src/validate_pffft.cpp and the like */
+
+/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex,
+   after the files that it needs */
+#include "fft/pass_policy.hpp"
+#include "fft/layout.hpp"
 #include "fft/validate_ops.hpp"
 #include "fft/validate_simd.hpp"
+
+#endif /* PFFFT_VALIDATE_ONLY */
 /* clang-format on */

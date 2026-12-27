@@ -18,7 +18,10 @@
 # src/pf_cpu_features.h (try_compile). The library then holds pffft.cpp and
 # pffft_double.cpp, the baseline, each followed by the sources of the
 # variants of its precision with their flags, and src/pffft_dispatch.c, the
-# public functions, last. Universal macOS builds
+# public functions, last. The self-test of each copy (src/validate_pffft.cpp,
+# src/variants/validate_<id>_f32.cpp) is a source of its own right after the copy,
+# with the same flags, and src/validate_pffft_dispatch.c has the public functions
+# of the self-tests. Universal macOS builds
 # do not dispatch: each slice builds as without.
 # pffft decides with its options (TARGET_C_ARCH, TARGET_C_EXTRA, which set
 # its C and its C++ code alike) and with the compiler and flags of its
@@ -356,7 +359,8 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(${out_front} "" PARENT_SCOPE)
     set(${out_back} "" PARENT_SCOPE)
     _pffft_simd_read_table()
-    _pffft_simd_dispatch_select(PFFFT "${_pffft_table}" src/variants/<id>_<prec>.cpp)
+    _pffft_simd_dispatch_select(PFFFT "${_pffft_table}" src/variants/<id>_<prec>.cpp
+                                src/variants/validate_<id>_<prec>.cpp)
     # the variants of each precision built, in order
     set(_kept "")
     foreach (_p F32 F64)
@@ -392,23 +396,24 @@ function(pffft_simd_dispatch_sources out_front out_back)
         return()
     endif()
 
-    # per precision the baseline, then its variants; the dispatcher last
+    # per precision the baseline, then its variants, each with its self-test;
+    # the dispatcher and the public functions of the self-tests last
     set(_front "")
     foreach (_p f32 f64)
         if (_p STREQUAL "f32" AND PFFFT_USE_TYPE_FLOAT)
-            list(APPEND _front src/pffft.cpp)
+            list(APPEND _front src/pffft.cpp src/validate_pffft.cpp)
         elseif (_p STREQUAL "f64" AND PFFFT_USE_TYPE_DOUBLE)
-            list(APPEND _front src/pffft_double.cpp)
+            list(APPEND _front src/pffft_double.cpp src/validate_pffft_double.cpp)
         else()
             continue()
         endif()
         string(TOUPPER "${_p}" _up)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_up})
-            list(APPEND _front src/variants/${_id}_${_p}.cpp)
+            list(APPEND _front src/variants/${_id}_${_p}.cpp src/variants/validate_${_id}_${_p}.cpp)
         endforeach()
     endforeach()
     set(${out_front} "${_front}" PARENT_SCOPE)
-    set(${out_back} src/pffft_dispatch.c PARENT_SCOPE)
+    set(${out_back} src/pffft_dispatch.c src/validate_pffft_dispatch.c PARENT_SCOPE)
 endfunction()
 
 function(pffft_simd_dispatch_apply target)
@@ -418,9 +423,11 @@ function(pffft_simd_dispatch_apply target)
     if (NOT PFFFT_DISPATCH_IDS)
         return()
     endif()
-    # a variant's sources come with pffft.cpp or pffft_double.cpp, which unity
-    # builds must not merge
-    set(_all src/pffft.cpp src/pffft_double.cpp)
+    # a variant's sources and the self-tests include pffft.cpp or pffft_double.cpp,
+    # validate_pffft_dispatch.c includes pffft_dispatch.c: unity builds must not
+    # merge them
+    set(_all src/pffft.cpp src/pffft_double.cpp src/validate_pffft.cpp src/validate_pffft_double.cpp
+             src/pffft_dispatch.c src/validate_pffft_dispatch.c)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
         target_compile_definitions(${target} PRIVATE "PFFFT_REQUIRES_${_id}=${PFFFT_DISPATCH_REQUIRES_${_id}}")
     endforeach()
@@ -429,7 +436,8 @@ function(pffft_simd_dispatch_apply target)
         string(TOLOWER "${_p}" _lp)
         set(_k 0)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_p})
-            set(_src src/variants/${_id}_${_lp}.cpp)
+            # the variant and its self-test: the same flags
+            set(_src src/variants/${_id}_${_lp}.cpp src/variants/validate_${_id}_${_lp}.cpp)
             list(APPEND _all ${_src})
             # COMPILE_FLAGS, not COMPILE_OPTIONS: CMake 3.10 knows only that one
             set_property(SOURCE ${_src} APPEND_STRING PROPERTY COMPILE_FLAGS " ${PFFFT_DISPATCH_FLAGS_${_id}}")

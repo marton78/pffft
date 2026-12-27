@@ -109,6 +109,9 @@ how they are built.
 - Only pointers and scalars pass between the copies of the kernels. A vector would be passed in
   different ways.
 - `pffft_common.c` calls only hidden functions.
+- Nothing outside the files `validate_*` refers to the self-test, not even the table of a variant:
+  every program that links the static library would contain it. The test `check_no_self_test` looks
+  for that.
 - **A variant's object must not define a symbol that another object defines too,** and no weak one.
   An inline function that the compiler does not inline is such a symbol. The linker keeps one copy,
   perhaps the one with AVX2, and the program then crashes on a CPU without it. In a Debug build,

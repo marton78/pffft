@@ -46,6 +46,8 @@
 
 #include "pffft_priv_impl.hpp"
 
+#ifndef PFFFT_VALIDATE_ONLY /* the object of the self-test has no table */
+
 /* the table of this variant (pffft_dispatch.h), stored in every setup it
    makes, for pffft_dispatch.c */
 /* NOLINTNEXTLINE(readability-identifier-naming): C files use this name too */
@@ -71,9 +73,10 @@ const PFFFT_VARIANT_TABLE_T PF_VNAME(table) = {
     PF_VNAME(zconvert_zp),     PF_VNAME(zconvolve_zp),
     PF_VNAME(simd_size),       PF_VNAME(min_fft_size),
     PF_VNAME(is_valid_size),   PF_VNAME(nearest_transform_size),
-    PF_VALIDATE_NAME(simd),    PF_VALIDATE_NAME(simd_ex),
     PFFFT_VARIANT_REQUIRES,    PF_CPU_COMPILED,
     PF_CPU_COMPILED_OTHER,     PFFFT_VARIANT_NAME};
+
+#endif /* !PFFFT_VALIDATE_ONLY */
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 #  pragma GCC visibility pop

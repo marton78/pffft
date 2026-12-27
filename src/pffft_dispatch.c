@@ -2,12 +2,16 @@
    (pffft_dispatch.h): each calls the SIMD variant of its setup, and
    pffft_new_setup() makes the setup with the best variant this CPU runs.
    CMake compiles this file only in such a build, with the compiler's own
-   flags (the baseline's). In any other build the file is empty. */
+   flags (the baseline's). In any other build the file is empty.
+   validate_pffft_dispatch.c includes this file with PFFFT_VALIDATE_ONLY defined:
+   it then has the public functions of the self-tests, and no others. */
 
 #ifdef PFFFT_DISPATCH
 
 #include "pffft.h"
 #include "pffft_double.h"
+
+#include <stdio.h> /* FILE */
 
 #define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
 #include "pf_cpu_features.h"
@@ -40,7 +44,8 @@ PFFFT_TABLE_HIDDEN unsigned pffft_priv_cpu_features(void);
 /* a variant whose requirements the compiler's flags here, the baseline's,
    enable already never runs (pffft_dispatch_impl.h); a build by hand where
    that holds for all of them gains nothing (CMake does not dispatch then) */
-#if !((defined(PFFFT_F32_VARIANT_1) && !PFFFT_COVERED(PFFFT_F32_VARIANT_1)) || \
+#if !defined(PFFFT_VALIDATE_ONLY) && \
+    !((defined(PFFFT_F32_VARIANT_1) && !PFFFT_COVERED(PFFFT_F32_VARIANT_1)) || \
       (defined(PFFFT_F32_VARIANT_2) && !PFFFT_COVERED(PFFFT_F32_VARIANT_2)) || \
       (defined(PFFFT_F32_VARIANT_3) && !PFFFT_COVERED(PFFFT_F32_VARIANT_3)) || \
       (defined(PFFFT_F32_VARIANT_4) && !PFFFT_COVERED(PFFFT_F32_VARIANT_4)) || \
