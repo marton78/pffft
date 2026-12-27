@@ -551,7 +551,7 @@ _PCREL_DATA = {(62, 2), (62, 24), (3, 2), (183, 260), (183, 261), (40, 3), (20, 
                ("coff", 4)}
 # the relocations whose addend is the data word that they fill, or, in
 # WebAssembly, that fill a word that holds a provisional value: its bytes
-_REL_WIDTH = {**{(40, t): 4 for t in (2, 3)},  # ARM ABS32, REL32
+_REL_WIDTH = {**{(40, t): 4 for t in (2, 3, 25)},  # ARM ABS32, REL32, BASE_PREL
               **{(3, t): 4 for t in (1, 2, 3, 4, 9, 10, 43)},  # 386 32, PC32, GOT32, PLT32, GOTOFF, GOTPC, GOT32X
               ("coff", 1): 8, **{("coff", t): 4 for t in range(2, 10)},  # ADDR64, ADDR32, ADDR32NB, REL32, REL32_1 to _5
               **{("wasm", t): 4 for t in (2, 5, 8, 9, 13, 23)}, **{("wasm", t): 8 for t in (16, 19, 22)}}
@@ -698,22 +698,30 @@ class Resolver:
             a = struct.unpack_from(self.elf.end + ("i" if width == 4 else "q"), b, off)[0]
             if self.elf.machine == "coff" and typ >= 4:  # REL32, REL32_1, ...: from the end of the field, or later
                 a -= typ
-            if self.elf.machine == 40 and typ == 3 and self.elf.sections[sec]["flags"] & 4:
+            if self.elf.machine == 40 and typ in (3, 25) and self.elf.sections[sec]["flags"] & 4:
                 sym = self.elf.symbols[symidx] if 0 < symidx < len(self.elf.symbols) else None
                 if sym is not None and 0 < sym["shndx"] < len(self.elf.sections):
-                    a = self._thumb_pic(b, off, a, sym["value"], self.elf.sections[sym["shndx"]]["size"])
+                    target = self._thumb_pic(b, off, a, sym["value"], self.elf.sections[sym["shndx"]]["size"])
+                    a = a if target is None else target
+                elif sym is not None and sym["shndx"] == 0:
+                    # BASE_PREL: the global offset table itself. REL32: an
+                    # object of another file, whose size is not known
+                    target = self._thumb_pic(b, off, a, 0, 1 if typ == 25 else 1 << 16)
+                    # a target that is not located gets a number that no
+                    # offset has: the word alone can equal another's offset
+                    a = a + (1 << 32) if target is None else target
             return a
         return 0
 
-    def _thumb_pic(self, b: bytes, place: int, a: int, base: int, size: int) -> int:
-        """The offset of the target of Arm's PC-relative REL32 in a Thumb
+    def _thumb_pic(self, b: bytes, place: int, a: int, base: int, size: int) -> int | None:
+        """The offset of the target of Arm's PC-relative REL32 or BASE_PREL in a Thumb
         literal pool (code compiled as PIC or PIE: .word sym-(.LPIC0+4)),
         whose addend holds the distance from the literal to the add rN, pc
         that uses it: found from the ldr that loads the literal and the next
         add of the same register to pc, if that puts the target inside its
-        section (base: the symbol's address, size: its section's). Else the
-        addend as it is (the target is then not located; describe compares
-        the whole section)."""
+        section (base: the symbol's address, size: its section's; of a symbol
+        of another object, 0 and the largest offset). Else None: the target is
+        not located."""
         h = lambda o: struct.unpack_from(self.elf.end + "H", b, o)[0]  # noqa: E731
         # ldr (16-bit) reaches 1 KiB forward, ldr.w 4 KiB either way
         for at in [*range(place - 2, max(-2, place - 4096), -2), *range(place + 4, min(len(b) - 3, place + 4096), 2)]:
@@ -734,7 +742,7 @@ class Resolver:
                         return a + add + 4 - place
                     break
             # not this one (halfwords that only look like the ldr): go on
-        return a
+        return None
 
     def describe(self, symidx: int, add: int, depth: int, seen: dict, load=None, loose: bool = False) -> str:
         """What a relocation points to: add bytes after a symbol. load: the
@@ -1407,7 +1415,9 @@ def _normalise(i: Insn, func: Function, where: CodeMap) -> str:
     """The text of an instruction without relocations: an address that
     llvm-objdump names, the target of a branch or of an address relative to
     the instruction, as <SELF+OFFSET> inside the function, else by the
-    function and instruction there (CodeMap)."""
+    function and instruction there (CodeMap). Arm: without the distance to
+    the target of a branch (bl <f> @ imm = #-0x123c), which changes with every
+    function between the two."""
     text = _plain(i.text)
 
     def sub(m):
@@ -1416,7 +1426,7 @@ def _normalise(i: Insn, func: Function, where: CodeMap) -> str:
         if func.start <= addr < end:
             return "<SELF" + (f"+0x{addr - func.start:x}>" if addr > func.start else ">")
         return f"<{where.name(func.section, addr) or hex(addr)}>"
-    text = _TARGET.sub(sub, text)
+    text = re.sub(r"(?<=>) ?@ imm = #-?(0x)?[0-9a-f]+$", "", _TARGET.sub(sub, text))
     if "(%rip)" in text:  # x86: the target is in the comment
         m = _TARGET.search(i.text)
         text = re.sub(r"(-?0x[0-9a-f]+)?\(%rip\)", sub(m) + "(%rip)", text) if m else text
@@ -1464,8 +1474,8 @@ def unpadded(lines: list, addrs: list) -> list:
     """A function's normalised code without the no-ops inside it (with
     their relocations: RISC-V marks its alignment with one), a branch to
     the function itself by the number of the instruction it goes to, not
-    its offset, and without Arm's pc-relative immediates where the target
-    is named: what is left when only the padding differs."""
+    its offset, and without the distance to the literal that Arm's ldr loads:
+    what is left when only the padding differs."""
     if not lines:
         return lines
     keep, at = _kept(lines, addrs)
@@ -1477,7 +1487,6 @@ def unpadded(lines: list, addrs: list) -> list:
     for line, a in keep:
         if "<SELF" in line:
             line = _SELF_AT.sub(index, line)
-            line = re.sub(r" ?@ imm = #-?(0x)?[0-9a-f]+", "", line)
             line = re.sub(r"\[pc, #-?(0x)?[0-9a-f]+\]", "[pc]", line)
         out.append(line)
     return out
@@ -1525,7 +1534,7 @@ _FIELDS = [(re.compile(r"^(%s)$" % names), size, mask) for names, size, mask in 
     (r"R_AARCH64_(CALL26|JUMP26)", 4, 0x03FFFFFF),
     (r"R_AARCH64_(CONDBR19|LD_PREL_LO19)", 4, 0x00FFFFE0),
     (r"R_AARCH64_TSTBR14", 4, 0x0007FFE0),
-    (r"R_ARM_(ABS32|REL32)", 4, 2**32 - 1),
+    (r"R_ARM_(ABS32|REL32|BASE_PREL)", 4, 2**32 - 1),
     (r"R_ARM_(CALL|JUMP24|PC24|PLT32)", 4, 0x00FFFFFF),
     (r"R_ARM_(MOVW_ABS_NC|MOVT_ABS)", 4, 0x000F0FFF),
     (r"R_ARM_THM_(CALL|JUMP24)", 4, _THUMB2(0x07FF, 0x2FFF)),

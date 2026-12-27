@@ -137,7 +137,8 @@ struct HeliumF32x4
     r3                      = out.val[3];
   }
 
-  /* the 64-bit halves are moved as integer lanes */
+  /* This function moves a 64-bit half as an integer lane. GCC sets lane 0
+     correctly, but not lane 1: see reverse_pairs(). */
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b)
   {
     const uint64x2_t r = vsetq_lane_u64(vgetq_lane_u64(vreinterpretq_u64_f32(b), 0),
@@ -145,12 +146,16 @@ struct HeliumF32x4
     return vreinterpretq_f32_u64(r);
   }
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s) { return vsetq_lane_f32(s, a, 0); }
+  /* This function moves the four lanes one by one, because GCC compiles the
+     intrinsics for the halves wrongly: vsetq_lane_u64 takes the wrong
+     registers for lane 1 (GCC 10 to 14.1), and vcreateq_u64 exchanges its
+     arguments (GCC 10 to 12.2). */
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a)
   {
-    const uint64x2_t u = vreinterpretq_u64_f32(a);
-    const uint64x2_t r =
-        vsetq_lane_u64(vgetq_lane_u64(u, 1), vsetq_lane_u64(vgetq_lane_u64(u, 0), u, 1), 0);
-    return vreinterpretq_f32_u64(r);
+    Vec r = vsetq_lane_f32(vgetq_lane_f32(a, 2), a, 0);
+    r     = vsetq_lane_f32(vgetq_lane_f32(a, 3), r, 1);
+    r     = vsetq_lane_f32(vgetq_lane_f32(a, 0), r, 2);
+    return vsetq_lane_f32(vgetq_lane_f32(a, 1), r, 3);
   }
   static ALWAYS_INLINE(Vec) reverse(Vec a) { return reverse_pairs(vrev64q_f32(a)); }
 };

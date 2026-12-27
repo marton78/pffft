@@ -282,6 +282,34 @@ OTHER_ARRAY = ("extern int u[4], v[4];\nint f(int i) { return u[i]; }\n",
 # the changed constant
 LITERAL_POOL = ("double f(double x) { return x * 1.2345678; }\n",
                 "double f(double x) { return x / 1.2345679; }\n", "f: code differs")
+# 32-bit Arm, whose calls and jumps llvm-objdump prints with the distance too:
+# the function l between k and its callers grows, and no other function differs
+_DISTANCE = ("__attribute__((noinline, used)) static int k(int x) { return x * 3 + 1; }\n"
+             "__attribute__((noinline, used)) static int m(int x) { return (x ^ 5) - 2; }\n"
+             "__attribute__((noinline, used)) static int l(int x) {\n"
+             "  __asm__ volatile(\".rept %d\\nadds %%0, %%0, #1\\n.endr\" : \"+r\"(x) :: \"cc\");\n  return x;\n}\n"
+             "int f(int x) { return %s(x) + 8; }\nint g(int x) { return k(x + 1); }\n")
+CALL_DISTANCE = (_DISTANCE % (2, "k"), _DISTANCE % (40, "k"), "l: code differs")
+# the same, and f calls another function
+CALL_DISTANCE_OTHER = (_DISTANCE % (2, "k"), _DISTANCE % (40, "m"), "fix: f: ")
+# position-independent code of 32-bit Arm: the words of the literal pool hold
+# the distance from an instruction to the global offset table and to y, which
+# another file defines. A no-op moves the pool: only the padding differs
+_POOL = ("extern int y[8] __attribute__((visibility(\"hidden\")));\nextern int z;\n"
+         "int f(int x) {\n  __asm__ volatile(\"%s\");\n  return x * y[3] + z;\n}\n")
+POOL_PLACE = (_POOL % "", _POOL % "nop", None)
+# the same in assembly, where the word leads to another address besides
+_POOL_WORD = ("__asm__(\".text\\n.syntax unified\\n.thumb\\n.p2align 2\\n.global f\\n.type f, %%function\\n.thumb_func\\n\"\n"
+              "        \"f: ldr r0, 2f\\n1: add r0, pc\\n%s\\nbx lr\\n.p2align 2\\n\"\n"
+              "        \"2: .word %s-(1b+4)\\n.size f, .-f\");\n")
+POOL_WORD = {name: (_POOL_WORD % ("nop", a), _POOL_WORD % ("nop\\nnop\\nnop", b), want) for name, a, b, want in (
+    ("pool-word", "y+12", "y+12", None), ("pool-word-addend", "y+12", "y+16", "f: same code, other data"),
+    ("pool-word-symbol", "y+12", "x+12", "f: same code, other data"),
+    # before the symbol: the word of the second is the offset of the first
+    ("pool-word-before", "y+2", "y-4", "f: same code, other data"),
+    ("pool-word-got-before", "_GLOBAL_OFFSET_TABLE_", "_GLOBAL_OFFSET_TABLE_-6", "f: same code, other data"),
+    ("pool-word-got", "_GLOBAL_OFFSET_TABLE_", "_GLOBAL_OFFSET_TABLE_", None),
+    ("pool-word-got-addend", "_GLOBAL_OFFSET_TABLE_", "_GLOBAL_OFFSET_TABLE_+4", "f: same code, other data"))}
 # a static C function and its caller, against the same compiled as C++: the
 # helper in an unnamed namespace, the caller extern "C" (fix.c.o, fix.cpp.o)
 CXX_C = ("__attribute__((noinline)) static float k(float x) { return x * 3.0f + 1.0f; }\n"
@@ -465,6 +493,11 @@ def selftest(cc: str, objdump_args=()) -> int:
         cases["adrp-page"] = ADRP_PAGE + ("cpp", "cpp", [])
     if "__arm__" in probe.stdout and "__aarch64__" not in probe.stdout:
         cases["literal-pool"] = LITERAL_POOL + ("c", "c", ["-mfpu=vfpv3-d16"] if "__ARM_FP" not in probe.stdout else [])
+        cases["call-distance"] = CALL_DISTANCE + ("c", "c", [])
+        cases["call-distance-other"] = CALL_DISTANCE_OTHER + ("c", "c", [])
+        if "__thumb__" in probe.stdout:  # the code of Arm state is not searched for the add
+            cases["pool-place"] = POOL_PLACE + ("c", "c", ["-fPIC"])
+        cases.update((name, case + ("c", "c", [])) for name, case in POOL_WORD.items())
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
         # the format of the target's objects: in Mach-O, the code alone is
@@ -558,7 +591,9 @@ def selftest(cc: str, objdump_args=()) -> int:
                 # identical, or other data near the functions' own: no failure for a gate
                 n = SUMMARY.search(text)
                 ok = bool(n) and all(int(n.group(k)) == 0 for k in (3, 5, 6, 7, 8, 9))
-            if name == "padding":
+            if name == "call-distance-other":  # besides l, whose code is longer
+                ok = bool(mine) and all("fix: l: code differs" in l for l in other)
+            if name in ("padding", "pool-place", "pool-word", "pool-word-got"):
                 # the no-op must have moved the branches: the code differs
                 # but for it
                 ok = ok and "the same but for padding" in text

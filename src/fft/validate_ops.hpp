@@ -64,9 +64,16 @@ template <class L> struct OpsTest
   template <int N> void expect(const char* op, Vec v, const int (&want)[N])
   {
     static_assert(N == L::lanes, "one expected value for each lane");
+    expect_vector(op, v, want);
+  }
+  /* Out of line, so that the operation has to give a whole vector. In line, the
+     compiler takes the lanes from where they are before it puts them together,
+     and an error of that step stays hidden. */
+  NEVER_INLINE(void) expect_vector(const char* op, const Vec& v, const int* want)
+  {
     Union u;
     u.v = v;
-    expect(op, u.f, want, N);
+    expect(op, u.f, want, L::lanes);
   }
 
   void four_lanes()
@@ -76,6 +83,9 @@ template <class L> struct OpsTest
     expect("VLOAD_UNALIGNED", VLOAD_UNALIGNED(x + 1), {2, 3, 4, 5});
     expect("VNMADD", VNMADD(a, b, c), {4, -2, -10, -20});
     expect("VSET_LANE0", VSET_LANE0(a, x[8]), {9, 2, 3, 4});
+    expect("VSWAPHL", VSWAPHL(a, b), {5, 6, 3, 4});
+    expect("VREV_S", VREV_S(a), {4, 3, 2, 1});
+    expect("VREV_C", VREV_C(a), {3, 4, 1, 2});
 #ifndef PFFFT_PRECISION_DOUBLE
     VSTORE_UNALIGNED(out + 1, a);
     expect("VSTORE_UNALIGNED", out + 1, {1, 2, 3, 4});
