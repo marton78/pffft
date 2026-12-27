@@ -64,12 +64,14 @@ target_link_libraries(my_app PRIVATE PFFFT::PFFFT)
 
 ## Upgrading
 
-Older versions had their kernels in C. If you move from one of them:
+Version 2.0 is a rewrite of the library's internals in C++17. All functions of the C interface stay.
+If you move from an older version:
 
 - **Building needs a C++17 compiler,** of the same kind as the C compiler. Programs that use pffft
   can stay in C, and still link with the C compiler.
 - **On Windows, build with clang-cl or MinGW.** CMake refuses Microsoft's compiler (cl.exe).
   Programs that use an installed pffft may still be built with it ([Windows](#windows)).
+- **`find_package(pffft 1.3)` does not find version 2.** Ask for version 2.0, or for no version.
 - **If you build without CMake,** the list of sources and flags has changed ([Building by
   hand](#building-by-hand)). A program that calls the self-test of the SIMD code
   (`validate_pffft_simd()`, ...) also needs the files of the self-test.
@@ -80,6 +82,9 @@ Older versions had their kernels in C. If you move from one of them:
 - **Lengths above 2^26 are not valid.** `pffft_is_valid_size()` is false for them. For *N* above
   2^26, `pffft_nearest_transform_size()` returns 0 if you ask for the next higher length. Older
   versions gave longer lengths there, but no setup for them.
+- **Some targets need a stricter alignment:** 16 bytes for `float` on OpenBSD for 64-bit Arm and in
+  64-bit Arm builds with `-mstrict-align`. On 32-bit Arm with NEON, 8 bytes were always needed, and
+  16 on Android. The headers now say so.
 - **C++ programs that use `pffft.hpp`:** compile all objects with the new header, or functions that
   take a `pffft::Tuning` or `pffft::TransformType` do not link. Write the names of the C interface,
   such as `PFFFT_REAL`, without `pffft::detail::`.
@@ -283,10 +288,9 @@ two to four times slower without it. Do not add `-mstrict-align` to other builds
 
 pffft was faster than PocketFFT, KISS FFT, FFTPACK, Green FFT and Ooura's FFT at nearly every length
 on nine machines from phones to servers. FFTW and Apple's vDSP are faster in some cases and slower
-in others. Against Julien Pommier's original, it is on average 32 to 47% faster on three Arm
-devices, and 52 to 75% on two Intel machines. [docs/benchmarks.md](docs/benchmarks.md) has the
-results and how they were measured, [benchmarks/README.md](benchmarks/README.md) how to run the
-benchmarks yourself.
+in others. Compared with version 1.1.0, it is on average 34 to 49% faster on three Arm devices, and
+43 to 75% on three x86 machines. [docs/benchmarks.md](docs/benchmarks.md) has the results and how
+they were measured, [benchmarks/README.md](benchmarks/README.md) how to run the benchmarks yourself.
 
 ## More documents
 

@@ -454,15 +454,18 @@ def plot_compare(args, files, plt) -> None:
     keys = [Line2D([], [], color=INK2, lw=1.8, label="n a power of two")]
     if other_n:
         keys.append(Line2D([], [], color=INK2, lw=1.2, ls=(0, (3.5, 2)), label="n not a power of two"))
-    launches = files[0][1].get("launches", "?")
-    per = int(files[0][1].get("trials", 0)) // max(1, int(files[0][1].get("launches", 1) or 1))
-    keys.append(Patch(color=MUTED, alpha=0.25, lw=0, label=f"range over {launches} launches × {per} trials"))
+    # one file can hold more launches than the others
+    counts = [int(meta.get("launches", 1) or 1) for _, meta, _ in files]
+    each = {int(meta.get("trials", 0)) // max(1, n) for (_, meta, _), n in zip(files, counts)}
+    span = lambda v: f"{min(v)}" if min(v) == max(v) else f"{min(v)} to {max(v)}"
+    runs = f"{span(counts)} launches × {span(each)} trials"
+    keys.append(Patch(color=MUTED, alpha=0.25, lw=0, label=f"range over {runs}"))
     layout.key(keys, 3)
     unit = "CPU cycles" if all(r["cycles"] is not None for r in every) else "time"
     title = f"pffft {names['B']} vs {names['A']}: speed-up; higher is better"
     sub = (f"change in transforms per {'cycle' if unit == 'CPU cycles' else 'second'} "
            f"(pffft_transform_ordered), {names['B']} relative to {names['A']}, measured side by side in one "
-           f"process; median of {launches} launches × {per} trials")
+           f"process; median of {runs}")
     if len(files) == 1:
         sub = f"{machine(files[0][1])}  ·  " + sub
     layout.header(title, sub, handles if len(files) > 1 else [], max(1, len(files)))
