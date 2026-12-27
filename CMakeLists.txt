@@ -42,7 +42,7 @@ option(PFFFT_USE_SCALAR_VECT "use 4-element vector scalar operations (if no othe
 option(PFFFT_USE_HELIUM "use the experimental, unbenchmarked Arm Helium (MVE) backend on Armv8.1-M?" OFF)
 option(PFFFT_USE_WASM_RELAXED_SIMD "use WebAssembly Relaxed SIMD for higher performance? requires a browser/runtime with Relaxed SIMD support" OFF)
 option(PFFFT_DISABLE_PREFETCH "x86: leave the prefetching code out of the build (pffft turns the prefetches off at run time where they do not pay, see README)" OFF)
-option(PFFFT_DISABLE_WIDE "x86-64: single precision keeps its passes at 128 bits where the compiler targets AVX2 and FMA (no 256-bit kernels, see README), and neither precision has eight lanes" OFF)
+option(PFFFT_DISABLE_WIDE "x86-64: single precision keeps its passes at 128 bits where the compiler targets AVX2 and FMA (no 256-bit kernels, see README), and neither precision has eight lanes; 64-bit RISC-V: no eight lanes" OFF)
 option(PFFFT_DISABLE_SHORT_TRANSFORMS "leave the functions for the shortest transforms out of the build? The library is smaller then, but these transforms are slower (see README)" OFF)
 
 # what to install?

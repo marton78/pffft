@@ -170,8 +170,8 @@ template <class L> struct SplitTop
         for (int s = 0; s < ne; ++s) {
           for (int j = 0; j < p; ++j) {
             if (mode == SplitTopMode::uninterleave) {
-              UNINTERLEAVE2(in[i + 2 * s + j * ido], in[i + 2 * s + j * ido + 1],
-                            x[2 * p * s + 2 * j], x[2 * p * s + 2 * j + 1]);
+              UNINTERLEAVE2_AT(in, i + 2 * s + j * ido, x[2 * p * s + 2 * j],
+                               x[2 * p * s + 2 * j + 1]);
             } else {
               x[2 * p * s + 2 * j]     = in[i + 2 * s + j * ido];
               x[2 * p * s + 2 * j + 1] = in[i + 2 * s + j * ido + 1];

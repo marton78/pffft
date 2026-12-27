@@ -60,7 +60,7 @@ ALWAYS_INLINE(void) store_element(typename L::Vec* ch, int at, typename L::Reg r
 {
   using Ops = typename L::Ops;
   if constexpr (Interleaved) {
-    INTERLEAVE2(re, im, ch[at], ch[at + 1]);
+    INTERLEAVE2_AT(re, im, ch, at);
   } else {
     ch[at]     = re;
     ch[at + 1] = im;

@@ -38,9 +38,9 @@ for both precisions if it applies to both. A new source or header goes into the 
   pull request: a few minutes.
 - Do it once per instruction set whose code changed, and once with GCC, whose code differs most from
   Clang's. The CPU model does not matter. An Apple Mac does NEON, and x86 up to AVX2 under Rosetta.
-- On x86-64 with AVX2, run the check twice: with `--tune '*=eight=0'` for four lanes, and with
-  `--no-split --xform cplx` for eight lanes. Without these options it fails. Eight lanes of double
-  need a CPU with AVX-512.
+- On x86-64 with AVX2, and on RISC-V with 256-bit registers, run the check twice: with
+  `--tune '*=eight=0'` for four lanes, and with `--no-split --xform cplx` for eight lanes. Without
+  these options it fails. Eight lanes of double need a CPU with AVX-512.
 - Judge the forward and the backward error, not the round trip: there, the errors of the twiddles
   largely cancel.
 - Do not judge double precision against another library in double precision. Its errors are as large
@@ -94,8 +94,8 @@ cmake -B build_style -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 python3 .github/scripts/check_cxx_style.py build_style
 ```
 
-This checks only the code that the build compiles. The eight lanes are in a build for x86-64: on an
-Apple Mac, add `-DCMAKE_OSX_ARCHITECTURES=x86_64`.
+This checks only the code that the build compiles. The eight lanes are in builds for x86-64 and
+RISC-V: on an Apple Mac, add `-DCMAKE_OSX_ARCHITECTURES=x86_64`.
 
 **Comments and documents.** Write short sentences. Say what the code does not show: the contract,
 the reason, the unit. Measurements go into [docs/tuning.md](docs/tuning.md). Say each thing in one

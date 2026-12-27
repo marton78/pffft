@@ -84,25 +84,25 @@ template <class L> struct CplxBlock8
      blocks is the number of blocks of the transform. */
   ALWAYS_INLINE(void) load_ordered(const Vec* in, int k, int blocks)
   {
-    UNINTERLEAVE2(in[2 * (k + 0 * blocks)], in[2 * (k + 0 * blocks) + 1], r0, i0);
-    UNINTERLEAVE2(in[2 * (k + 1 * blocks)], in[2 * (k + 1 * blocks) + 1], r1, i1);
-    UNINTERLEAVE2(in[2 * (k + 2 * blocks)], in[2 * (k + 2 * blocks) + 1], r2, i2);
-    UNINTERLEAVE2(in[2 * (k + 3 * blocks)], in[2 * (k + 3 * blocks) + 1], r3, i3);
-    UNINTERLEAVE2(in[2 * (k + 4 * blocks)], in[2 * (k + 4 * blocks) + 1], r4, i4);
-    UNINTERLEAVE2(in[2 * (k + 5 * blocks)], in[2 * (k + 5 * blocks) + 1], r5, i5);
-    UNINTERLEAVE2(in[2 * (k + 6 * blocks)], in[2 * (k + 6 * blocks) + 1], r6, i6);
-    UNINTERLEAVE2(in[2 * (k + 7 * blocks)], in[2 * (k + 7 * blocks) + 1], r7, i7);
+    UNINTERLEAVE2_AT(in, 2 * (k + 0 * blocks), r0, i0);
+    UNINTERLEAVE2_AT(in, 2 * (k + 1 * blocks), r1, i1);
+    UNINTERLEAVE2_AT(in, 2 * (k + 2 * blocks), r2, i2);
+    UNINTERLEAVE2_AT(in, 2 * (k + 3 * blocks), r3, i3);
+    UNINTERLEAVE2_AT(in, 2 * (k + 4 * blocks), r4, i4);
+    UNINTERLEAVE2_AT(in, 2 * (k + 5 * blocks), r5, i5);
+    UNINTERLEAVE2_AT(in, 2 * (k + 6 * blocks), r6, i6);
+    UNINTERLEAVE2_AT(in, 2 * (k + 7 * blocks), r7, i7);
   }
   ALWAYS_INLINE(void) store_ordered(Vec* out, int k, int blocks) const
   {
-    INTERLEAVE2(r0, i0, out[2 * (k + 0 * blocks)], out[2 * (k + 0 * blocks) + 1]);
-    INTERLEAVE2(r1, i1, out[2 * (k + 1 * blocks)], out[2 * (k + 1 * blocks) + 1]);
-    INTERLEAVE2(r2, i2, out[2 * (k + 2 * blocks)], out[2 * (k + 2 * blocks) + 1]);
-    INTERLEAVE2(r3, i3, out[2 * (k + 3 * blocks)], out[2 * (k + 3 * blocks) + 1]);
-    INTERLEAVE2(r4, i4, out[2 * (k + 4 * blocks)], out[2 * (k + 4 * blocks) + 1]);
-    INTERLEAVE2(r5, i5, out[2 * (k + 5 * blocks)], out[2 * (k + 5 * blocks) + 1]);
-    INTERLEAVE2(r6, i6, out[2 * (k + 6 * blocks)], out[2 * (k + 6 * blocks) + 1]);
-    INTERLEAVE2(r7, i7, out[2 * (k + 7 * blocks)], out[2 * (k + 7 * blocks) + 1]);
+    INTERLEAVE2_AT(r0, i0, out, 2 * (k + 0 * blocks));
+    INTERLEAVE2_AT(r1, i1, out, 2 * (k + 1 * blocks));
+    INTERLEAVE2_AT(r2, i2, out, 2 * (k + 2 * blocks));
+    INTERLEAVE2_AT(r3, i3, out, 2 * (k + 3 * blocks));
+    INTERLEAVE2_AT(r4, i4, out, 2 * (k + 4 * blocks));
+    INTERLEAVE2_AT(r5, i5, out, 2 * (k + 5 * blocks));
+    INTERLEAVE2_AT(r6, i6, out, 2 * (k + 6 * blocks));
+    INTERLEAVE2_AT(r7, i7, out, 2 * (k + 7 * blocks));
   }
 
   /* the twiddles, then the forward DFT */

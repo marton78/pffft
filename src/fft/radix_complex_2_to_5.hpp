@@ -464,7 +464,7 @@ template <class L> struct CplxPass<L, 4>
       if constexpr (E == 1) {
         for (int j = 0; j < 4; ++j) {
           const Reg re = o[2 * j], im = o[2 * j + 1];
-          INTERLEAVE2(re, im, ch[j * l1ido], ch[j * l1ido + 1]);
+          INTERLEAVE2_AT(re, im, ch, j * l1ido);
         }
       } else {
         bfly2<+1>(cc + 8, q, 2);

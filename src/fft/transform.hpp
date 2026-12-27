@@ -65,7 +65,7 @@ template <class L> struct Transform
   static ALWAYS_INLINE(void) uninterleave(int Ncvec, const Vec* in, Vec* out)
   {
     for (int k = 0; k < Ncvec; ++k) {
-      UNINTERLEAVE2(in[k * 2], in[k * 2 + 1], out[k * 2], out[k * 2 + 1]);
+      UNINTERLEAVE2_AT(in, k * 2, out[k * 2], out[k * 2 + 1]);
     }
   }
 
@@ -302,7 +302,7 @@ template <class L> struct Transform
         cplx_prepare(setup, in, a, ordered);
         result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), a, out, work, +1);
         for (int k = 0; k < Ncvec; ++k) {
-          INTERLEAVE2(result[k * 2], result[k * 2 + 1], result[k * 2], result[k * 2 + 1]);
+          INTERLEAVE2_AT(result[k * 2], result[k * 2 + 1], result, k * 2);
         }
       }
     }

@@ -104,12 +104,14 @@ static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_t
     /* The steps around the passes work on blocks of lanes * lanes elements. So eight lanes take the
        complex transforms
        - whose length is a multiple of 64;
-       - whose arrays have at most eight_lanes_max_complex bytes;
-       - that are not split. */
+       - whose arrays have at most eight_lanes_max_complex bytes. If this has no limit (SIZE_MAX),
+         split_max_complex is the limit: longer transforms are split, with four lanes. */
     constexpr int lanes = EightLayout::lanes;
     if (transform == PFFFT_COMPLEX && N % (lanes * lanes) == 0) {
       size_t bytes = 2 * (size_t) N * sizeof(Scalar);
-      if (bytes <= t.eight_lanes_max_complex && bytes <= t.split_max_complex) {
+      size_t limit = t.eight_lanes_max_complex;
+      if (limit == (size_t) -1) limit = t.split_max_complex;
+      if (bytes <= limit) {
         return (SETUP_STRUCT*) EightSetup::new_setup(N, transform, t);
       }
     }

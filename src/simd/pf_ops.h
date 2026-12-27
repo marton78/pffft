@@ -2,10 +2,10 @@
 
    A backend's header defines a struct, named after the instruction set,
    the scalar and the lanes (AvxF64x4), and says which one it is in PF_OPS.
-   pf_float.h and pf_double.h include this file then. Two headers define a
-   struct with eight lanes (pf_avx_float.h, pf_avx512_double.h) and say its name
-   in PF_OPS_EIGHT. The translation unit then has two structs: PF_OPS_EIGHT,
-   and PF_OPS with four lanes, which another header defines.
+   pf_float.h and pf_double.h include this file then. Three headers define a
+   struct with eight lanes (pf_avx_float.h, pf_avx512_double.h, pf_rvv_float.h)
+   and say its name in PF_OPS_EIGHT. The translation unit then has two structs:
+   PF_OPS_EIGHT, and PF_OPS with four lanes.
 
    The struct is in an unnamed namespace: every file that is compiled with
    flags of its own has its own.
@@ -128,6 +128,15 @@
                             one more argument, true, keeps the order of the
                             stores in the source
 
+   where the backend has instructions for them, which its member
+   interleaved_access says (RISC-V with eight lanes). Such a backend does
+   not need swap_hl, interleave2 and uninterleave2
+
+     store_interleaved(p, a, b)
+                            interleave2 to the vectors p[0] and p[1]
+     load_interleaved(p, even, odd)
+                            uninterleave2 of p[0] and p[1]
+
    Where a register holds two vectors, the wide kernels (L::wide, see
    fft/butterflies.hpp) need the struct Wide in the backend's:
 
@@ -158,7 +167,8 @@
 
 static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
 #ifdef PF_OPS_EIGHT
-static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS,
+static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS ||
+                  PF_OPS_ARITHMETIC == PF_ARITHMETIC_OPERATORS,
               "the macros below do not suit the struct with eight lanes");
 #endif
 
@@ -216,8 +226,8 @@ using v4sf_union = PF_OPS::Union;
                              add, by the expression that they stand in, so
                              functions would give other results
 
-   The setting holds for both structs of a file. A struct with eight lanes has the
-   functions above, so it needs PF_ARITHMETIC_CALLS.
+   The setting holds for both structs of a file. The macros suit a struct with
+   eight lanes if they are calls or operators.
 
    A backend can also have a macro of its own for interleave2, uninterleave2
    or transpose4, where a call of the function alone makes a loop longer: its
@@ -328,6 +338,20 @@ template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
 #ifndef UNINTERLEAVE2
 #  define UNINTERLEAVE2(a, b, even, odd) Ops::uninterleave2(a, b, even, odd)
 #endif
+
+/* INTERLEAVE2 to v[i] and v[i + 1], and UNINTERLEAVE2 of these two. A backend with
+   store_interleaved and load_interleaved uses those. These macros also need the layout L in scope
+   (fft/layout.hpp). With functions instead, the kernels of the other backends get other code. */
+#define INTERLEAVE2_AT(a, b, v, i)                                                  \
+  do {                                                                              \
+    if constexpr (L::interleaved_access) Ops::store_interleaved(&(v)[i], a, b);     \
+    else INTERLEAVE2(a, b, (v)[i], (v)[(i) + 1]);                                   \
+  } while (0)
+#define UNINTERLEAVE2_AT(v, i, even, odd)                                           \
+  do {                                                                              \
+    if constexpr (L::interleaved_access) Ops::load_interleaved(&(v)[i], even, odd); \
+    else UNINTERLEAVE2((v)[i], (v)[(i) + 1], even, odd);                            \
+  } while (0)
 
 #define VLOAD_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
   Ops::load_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)

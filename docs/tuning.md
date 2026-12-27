@@ -36,7 +36,7 @@ the transform: N scalars if it is real, 2·N if it is complex. Sizes as fraction
 tried for the split thresholds, and fitted no better than fixed ones.
 
 Two build options leave code out: `PFFFT_DISABLE_PREFETCH` the prefetches, `PFFFT_DISABLE_WIDE` the
-256-bit kernels of single precision and the eight lanes of both precisions.
+256-bit kernels of single precision on x86-64 and the eight lanes.
 
 ## The machines
 
@@ -245,19 +245,32 @@ The last pass of a complex transform holds an element [re, im] in a 256-bit regi
 - On all CPUs, also where a 256-bit operation takes two halves. None of those was measured. On Zen
   1, llvm-mca expects 7% fewer to 14% more cycles than with four lanes.
 
-### Eight lanes: `eight_lanes_max_complex` (x86-64, f32 with AVX2 and FMA, f64 with AVX-512)
+### Eight lanes: `eight_lanes_max_complex`
 
-Complex transforms whose length is a multiple of 64 run with eight lanes, unless they are split.
-Against four lanes: f32 +24 to +48% on average per machine (i7-8700B to EPYC 9V74), f64 +10 to +37%
-(EPYC 9V74, 9V45).
+Complex transforms up to this size run with eight lanes, if their length is a multiple of 64. They
+are not split, whatever `split_max_complex` says. "Never" sets no limit of its own: then
+`split_max_complex` is the limit. With 0, no transform has eight lanes. f32 needs AVX2 and FMA, or
+RISC-V vector registers of 256 bits. f64 needs AVX-512.
 
-- No limit. In f64 the Xeons 6975P-C and 8573C lost 2 to 10% at 7 lengths from 32 KiB to 1 MiB,
-  mostly where eight lanes need as many passes as four. A lower limit would lose up to 15%
-  elsewhere, and it would apply to f32 too.
-- Never on Zen 1, Zen+, Hygon and Intel's E-cores (see the 256-bit rows). Not measured.
+Against four lanes on x86-64: f32 +24 to +48% on average per machine (i7-8700B to EPYC 9V74), f64
++10 to +37% (EPYC 9V74, 9V45).
+
+On RISC-V (X60, f32): +55% with GCC 14 and +107% with Clang 19 on average over 21 lengths from 64 to
+16384 points. All of these lengths gain. The gain is largest at 64 to 1024 points (GCC +65 to +120%,
+Clang +121 to +223%). From 2048 points on, the whole-line stores make four lanes faster too, and GCC
+gains less: 3 to 31% at 8192 and 16384 points. Segment instructions transpose the blocks, and
+separate or interleave the real and imaginary parts. With shuffles instead, GCC gained much less.
+
+- Never, on all CPUs not named here. In f64 the Xeons 6975P-C and 8573C lost 2 to 10% at 7 lengths
+  from 32 KiB to 1 MiB, mostly where eight lanes need as many passes as four. A lower limit would
+  lose up to 15% elsewhere, and it would apply to f32 too.
+- 0 on Zen 1, Zen+, Hygon and Intel's E-cores (see the 256-bit rows). Not measured.
+- 512 KiB − 1 on the X60. There, eight lanes without a split beat four lanes with one at each of
+  10 lengths from 25600 to 64000 points: by 37% on average with GCC 14, by 63% with Clang 19. At
+  65536 points GCC lost 19% and Clang gained 12%. At 98304 and 131072 points both lost, up to 52%.
 
 This threshold changes the order of the unordered spectrum and the last bits of the results. So does
-`split_max_complex` where it makes a transform of eight lanes a split one of four.
+`split_max_complex` where it is the limit of the eight lanes.
 
 ## Choices that are the same on all CPUs
 
@@ -270,6 +283,7 @@ These are constants in the sources. The measurements are here for someone who wa
 | `RealPass<L, 4>::block_loop_min_bytes` | 64 KiB on 64-bit Arm, else 0 | In the L1 cache these loops cost f32 1 to 3.4% with Clang (Neoverse N2, V3, a phone) and f64 1 to 5% on Apple. A few gained there: f64 up to 3.2% with GCC (Neoverse), f32 1.7% (M2) and 2.9% (the phone, below 256 points). Beyond it they gained 2 to 10% (Neoverse V3). On x86 they pay in the cache too, up to 11% (EPYC 7763, GCC) |
 | `SplitTop::chunk_bytes` (`split_top.hpp`) | 128 KiB | The backward pass at the top of a split preprocesses this much of each block at a time. 64 to 512 KiB were equally fast on the M2, 16 to 256 KiB on the MT6878. Without chunks it was up to 12% slower than two sweeps (M2). With chunks of 2 KiB it was also slower than two sweeps |
 | `Split::end_write_streaming` (`split.hpp`) | 128 stores to 16 lines, before each block of 256 KiB or more, from two split levels on | Without it, a Cortex-A78 (MT6878, Clang) ran complex f64 transforms of 196608, 262144, 393216, 552960 and 1048576 points 10 to 18% slower, and 98304 points about 5%. 96 stores were enough. 64 stores, or 128 to one line, had no effect. Before blocks of 96 and 128 KiB the stores cost 4 to 8% (f32 196608 and 262144, f64 98304), and with one split level up to 12% (f64 65536). A call takes 0.12 µs on the A78, 0.2 µs on the A55 and 0.05 µs on the M2. Cortex-A55, Neoverse N2 and EPYC 7763: no difference |
+| the limit for eight streams in `Reorder::zreorder` (`reorder.hpp`) | 32 KiB, RISC-V only | `pffft_zreorder()` backward with eight lanes reads one stream after the other if the array is larger. The loop over eight streams took 2.5 times as long at 8192 points (X60, GCC) and lost to four lanes there |
 | `Setup::top_il_min_length` (`setup.hpp`) | 48 points | From this length on, the first or last pass of a complex transform also separates or interleaves the real and imaginary parts. At 48 points that gained up to 22% (i7-8700B). At 32 it lost 3 to 8% (i7-8700B, Neoverse N2), but gained 6% on the Xeon 6975P-C and, in f64, on the Cobalt 100 (cl.exe) |
 
 - **One radix-8 pass, the last one** (`factors.hpp`). It needs no twiddles there. As 8, 8, 8, 8,
@@ -308,10 +322,9 @@ functions. In three cases, a setup runs the general code instead:
 
 - Its tuning asks for prefetches or whole-line stores in arrays of this size.
 - Its tuning leads to other factors: real 96 with a small `radix6_max`.
-- It has four lanes, but the function is for [eight
-  lanes](#eight-lanes-eight_lanes_max_complex-x86-64-f32-with-avx2-and-fma-f64-with-avx-512): complex
-  64, f32 with AVX2 and f64 with AVX-512. CPUs for which `eight_lanes_max_complex` is 0 by default
-  have no function there.
+- It has four lanes, but the function is for [eight lanes](#eight-lanes-eight_lanes_max_complex):
+  complex 64, f32 with AVX2 or with 256-bit RISC-V vectors, and f64 with AVX-512. CPUs for which
+  `eight_lanes_max_complex` is 0 by default have no function there.
 
 Time saved against the general code in percent, GCC 14 / Clang 21: the mean of forward and backward,
 ordered and unordered, in place and out of place. A negative number is a loss, "–" a length without
@@ -329,7 +342,7 @@ earlier version of the functions.
 | complex 16 | 37 / 39 | 37 / 39 | 25 / 23 | 44 | 35 / 34 |
 | complex 32 | 22 / 23 | 19 / 19 | 13 / 11 | 33 | 27 / 17 |
 | complex 48 | 21 / 23 | 17 / 17 | 8 / 4 | 30 | 12 / 13 |
-| complex 64 | 20 / 22 | 15 / 15 | 3 / −1 | 27 | 11 / 10 |
+| complex 64 | 20 / 22 | 15 / 15 | 3 / −1 | 27 | 16 / 19 |
 
 | f64 | EPYC 9V74 | EPYC 9V45 | Neoverse N2 | M2 | SpacemiT X60 |
 |---|---|---|---|---|---|
@@ -388,7 +401,7 @@ python3 benchmarks/compare_many.py base=HEAD x=HEAD --tune x=split=8m --sizes 10
   measures 1, 3, 5, 9 and 15 times a power of two. With such lengths only, losses of 5 to 15% once
   went unseen.
 - **Test the bits.** `radix6_max` and `eight_lanes_max_complex` change them, and so does
-  `split_max_complex` where it turns eight lanes into four. These need the accuracy run in
+  `split_max_complex` where it is the limit of the eight lanes. These need the accuracy run in
   [accuracy.md](accuracy.md). All other thresholds must leave the bits equal: `accuracy.py master .
   --bits`.
 

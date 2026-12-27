@@ -34,10 +34,11 @@ backward on a random spectrum. The round trip is shown, not judged: errors of
 the twiddles largely cancel in it. docs/accuracy.md has the calibration
 of the tolerances.
 
-On x86-64 with AVX2, some complex transforms run with eight lanes. Split ones
-always run with four, which give other bits, so the check of the split library
-fails. Check in two runs: the four lanes with --tune '*=eight=0', the eight
-lanes with --no-split --xform cplx (docs/accuracy.md, "Eight lanes").
+On x86-64 with AVX2, and on RISC-V with 256-bit registers, some complex
+transforms run with eight lanes. Split ones always run with four, which give
+other bits, so the check of the split library fails. Check in two runs: the
+four lanes with --tune '*=eight=0', the eight lanes with --no-split
+--xform cplx (docs/accuracy.md, "Eight lanes").
 
 --cmake A="ARGS" builds A's libraries with these CMake arguments added (B,
 or * for both, likewise): e.g. --cmake B="-DPFFFT_DISABLE_PREFETCH=ON" checks a

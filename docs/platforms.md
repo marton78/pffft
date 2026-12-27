@@ -18,7 +18,7 @@ variants than the default ones. [README.md](../README.md#building) has the gener
 | 32-bit Arm | NEON | scalar code | with VFPv4 |
 | 64-bit Arm | NEON | NEON | yes |
 | WebAssembly | WASM SIMD | WASM SIMD | with Relaxed SIMD |
-| 64-bit RISC-V | RVV 1.0 | RVV 1.0 | yes |
+| 64-bit RISC-V | RVV 1.0; eight lanes with 256-bit registers | RVV 1.0 | yes |
 | PowerPC | AltiVec | scalar code | yes |
 | Arm Cortex-M55, M85 | Helium, experimental | scalar code | yes |
 | others, such as ESP32 | scalar code | scalar code | if the compiler makes them |
@@ -144,10 +144,10 @@ for PFDSP. Without it, the inner loop of a convolution takes 20 operations inste
 gives, but do not rely on that.
 
 **Eight lanes** need no option: every source that is compiled for x86-64 with AVX2 and FMA (float) or
-AVX-512F and FMA (double) has them. They run the complex transforms whose length is a multiple of 64
-and that are not split, up to `eight_lanes_max_complex` in the tuning. To get the results and the
-order of four lanes, set this field to 0. `PFFFT_DISABLE_WIDE` does so too, but makes single precision
-slower, because it also leaves out the 256-bit passes.
+AVX-512F and FMA (double) has them. They run the complex transforms whose length is a multiple of
+64, up to `eight_lanes_max_complex` in the tuning, by default up to the split limit. To get the
+results and the order of four lanes, set this field to 0. `PFFFT_DISABLE_WIDE` does so too, but makes
+single precision slower, because it also leaves out the 256-bit passes.
 
 ## 32-bit Arm
 
@@ -197,11 +197,15 @@ access](../README.md#targets-without-unaligned-memory-access).
 - Some containers refuse `riscv_hwprobe` with the error `EPERM`. Then pffft takes V from `AT_HWCAP`,
   if the kernel has Linux's own support for vectors (6.5) and `vsetvli` behaves as in version 1.0. If
   the container answers with `ENOSYS`, pffft runs the baseline.
-- **Why two variants:** pffft has four lanes, so both have the same code in the source. But
+- **Eight lanes** need registers of 256 bits and GCC 14 or Clang 17. `rv64_v256` runs many complex
+  transforms of floats with them, and so does a build for one kind of CPU with
+  `-march=rv64gcv_zvl256b`. [tuning.md](tuning.md#eight-lanes-eight_lanes_max_complex) has the
+  conditions and the gains. `PFFFT_DISABLE_WIDE` leaves them out.
+- **Why two variants:** only `rv64_v256` has the eight lanes. The rest is the same source code. But
   `rv64_v` must work with registers of 128 bits, and for that GCC takes a detour through the stack
-  for some operations. On a SpacemiT K1 (X60 cores, 256 bits), `rv64_v256` took 23 to 27% less time
-  for float transforms with GCC 14, 18 to 22% less with GCC 15, and 10 to 11% less with Clang 19.
-  These are means over 16 to 16384 points, real and complex.
+  for some operations. On a SpacemiT K1 (X60 cores, 256 bits), with four lanes everywhere,
+  `rv64_v256` took 23 to 27% less time for float transforms with GCC 14, 18 to 22% less with GCC 15,
+  and 10 to 11% less with Clang 19. These are means over 16 to 16384 points, real and complex.
 - **Double with registers of 128 bits runs the baseline.** Each vector would take two registers. On
   the K1, such code was 38% slower than the scalar baseline with GCC 14, and only 4 and 2% faster
   with GCC 15 and Clang 19. A build whose compiler enables V, for example with `-march=rv64gcv`, has
