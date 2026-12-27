@@ -8,6 +8,7 @@
 #include "pffft/pffft_double.h"
 #endif
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -31,11 +32,14 @@ static int check_size(int N, int N_min, int valid, int has_setup)
 
 
 /* Checks nearest(), the library's nearest_transform_size(). 7 * N_min is not
-   valid; its neighbours are 6 * N_min and 8 * N_min. Returns 1 if all results
-   are right. Otherwise prints the wrong ones and returns 0. */
+   valid; its neighbours are 6 * N_min and 8 * N_min. The largest length is
+   2^26: above it, the function finds 2^26 as the lower length and 0 as the
+   higher one. Returns 1 if all results are right. Otherwise prints the wrong
+   ones and returns 0. */
 static int check_nearest(int (*nearest)(int, pffft_transform_t, int), pffft_transform_t cplx, int N_min)
 {
   const int N_max = 1 << 26;
+  const int N_2_3_5 = 67184640; /* 2^11 * 3^8 * 5, the first such number above N_max */
   /* N, the result with higher == 0, and with higher == 1 */
   const int cases[][3] = {
     { 6*N_min,     6*N_min, 6*N_min },
@@ -48,6 +52,12 @@ static int check_nearest(int (*nearest)(int, pffft_transform_t, int), pffft_tran
     { 0,           N_min,   N_min },
     { -1,          N_min,   N_min },
     { N_max,       N_max,   N_max },
+    { N_max + 1,     N_max, 0 },
+    { N_max + N_min, N_max, 0 },
+    { N_2_3_5,       N_max, 0 },
+    { 1 << 30,       N_max, 0 },
+    { INT_MAX - 1,   N_max, 0 },
+    { INT_MAX,       N_max, 0 },
   };
   int ok = 1;
   for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); ++i)
@@ -65,6 +75,38 @@ static int check_nearest(int (*nearest)(int, pffft_transform_t, int), pffft_tran
   {
     fprintf(stderr, "nearest_transform_size(%d, .., 1) returned another length than %d\n", N_max - 1, N_max);
     ok = 0;
+  }
+  return ok;
+}
+
+
+/* Checks valid(), the library's is_valid_size(), for lengths near the largest
+   one, 2^26, and above it. All of them but the last three are N_min times
+   factors of 2, 3 and 5. Returns 1 if all results are right. Otherwise prints
+   the wrong ones and returns 0. */
+static int check_valid_limit(int (*valid)(int, pffft_transform_t), pffft_transform_t cplx)
+{
+  const int cases[][2] = {
+    { 66355200,      1 }, /* 2^15 * 3^4 * 5^2, below 2^26 */
+    { 1 << 26,       1 },
+    { 67184640,      0 }, /* 2^11 * 3^8 * 5 */
+    { 1 << 27,       0 },
+    { 1 << 30,       0 },
+    { 2125764000,    0 }, /* 2^5 * 3^12 * 5^3 */
+    { (1 << 26) - 1, 0 },
+    { (1 << 26) + 1, 0 },
+    { INT_MAX,       0 },
+  };
+  int ok = 1;
+  for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); ++i)
+  {
+    const int got = valid(cases[i][0], cplx);
+    if (got != cases[i][1])
+    {
+      fprintf(stderr, "is_valid_size(%d, %s) returned %d, expected %d\n",
+          cases[i][0], (cplx == PFFFT_REAL) ? "REAL" : "COMPLEX", got, cases[i][1]);
+      ok = 0;
+    }
   }
   return ok;
 }
@@ -100,6 +142,8 @@ int test_float(int TL)
         if (!check_size(N, N_min, pffft_is_valid_size(N, cplx), has_setup))
           return 1;
       }
+      if (!check_valid_limit(pffft_is_valid_size, cplx))
+        return 1;
       if (!check_nearest(pffft_nearest_transform_size, cplx, N_min))
         return 1;
 
@@ -139,6 +183,8 @@ int test_double(int TL)
         if (!check_size(N, N_min, pffftd_is_valid_size(N, cplx), has_setup))
           return 1;
       }
+      if (!check_valid_limit(pffftd_is_valid_size, cplx))
+        return 1;
       if (!check_nearest(pffftd_nearest_transform_size, cplx, N_min))
         return 1;
 

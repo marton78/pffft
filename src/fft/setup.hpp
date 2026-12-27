@@ -1,9 +1,9 @@
 /* Setup, and how it is made: the thresholds of its tuning, the plan of the passes, the route of the
    transform.
 
-   Contract: new_setup takes a valid length (is_valid_size) of at most max_fft_size. It returns a
-   null pointer if there is no memory. `delete` frees a setup. No function changes a setup later,
-   except that a build that dispatches adds the variant (pffft_dispatch_variant.hpp).
+   Contract: new_setup takes a valid length (is_valid_size). It returns a null pointer if there is
+   no memory. `delete` frees a setup. No function changes a setup later, except that a build that
+   dispatches adds the variant (pffft_dispatch_variant.hpp).
 
    Needs: the layout (layout.hpp), pffft_setup_head.h, PassThresholds and the flags
    (pass_policy.hpp), the functions of factors.hpp, Plan (passes.hpp), Split (split.hpp),

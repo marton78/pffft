@@ -133,6 +133,23 @@ static int test_too_large(void) {
   return errors;
 }
 
+/* The largest length that pffft_nearest_transform_size() finds gets a setup:
+   pffft_new_setup() asks for memory, and the first allocation fails here. */
+static int test_largest_length(void) {
+  static const pffft_transform_t kinds[2] = { PFFFT_REAL, PFFFT_COMPLEX };
+  int errors = 0;
+  int k;
+  fail_at = 1;
+  for (k = 0; k < 2; ++k) {
+    const int largest = pffft_nearest_transform_size(INT_MAX, kinds[k], 0);
+    if (largest != 1 << 26) { printf("largest length: %d\n", largest); ++errors; continue; }
+    calls = 0;
+    pffft_new_setup(largest, kinds[k]);
+    if (calls != 1) { printf("pffft_new_setup: length %d rejected\n", largest); ++errors; }
+  }
+  return errors;
+}
+
 int main(void) {
   int errors = 0;
   errors += test("pffft_new_setup real", new_real, destroy_pffft);
@@ -140,6 +157,7 @@ int main(void) {
   errors += test("pffft_new_setup_tuned", new_tuned, destroy_pffft);
   errors += test("pffastconv_new_setup", new_conv, destroy_conv);
   errors += test_too_large();
+  errors += test_largest_length();
   printf("%s\n", errors ? "FAILED" : "passed");
   return errors ? 1 : 0;
 }

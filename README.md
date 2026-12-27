@@ -77,6 +77,9 @@ Older versions had their kernels in C. If you move from one of them:
   not store it or compare it. The ordered spectrum is as before.
 - **Results can differ in the last bits,** also between CPUs ([The same results
   everywhere](#the-same-results-everywhere)).
+- **Lengths above 2^26 are not valid.** `pffft_is_valid_size()` is false for them. For *N* above
+  2^26, `pffft_nearest_transform_size()` returns 0 if you ask for the next higher length. Older
+  versions gave longer lengths there, but no setup for them.
 - **C++ programs that use `pffft.hpp`:** compile all objects with the new header, or functions that
   take a `pffft::Tuning` or `pffft::TransformType` do not link. Write the names of the C interface,
   such as `PFFFT_REAL`, without `pffft::detail::`.

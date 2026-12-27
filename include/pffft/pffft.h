@@ -120,9 +120,8 @@ extern "C" {
 
   /*
     Makes a setup for transforms of length N. Returns NULL
-    - if N is not a valid length (pffft_is_valid_size());
-    - if N is larger than 2^26. The library checks this with an assert too,
-      so a debug build of it stops;
+    - if N is not a valid length (pffft_is_valid_size()). A debug build of
+      the library stops with an assert if N is larger than 2^26;
     - if there is no memory.
   */
   PFFFT_EXPORT PFFFT_Setup *pffft_new_setup(int N, pffft_transform_t transform);
@@ -286,13 +285,14 @@ extern "C" {
   /* the smallest length of a transform */
   PFFFT_EXPORT int pffft_min_fft_size(pffft_transform_t transform);
 
-  /* Whether N is pffft_min_fft_size() times factors of 2, 3 and 5: 1 or 0.
-     The function does not check the largest length, 2^26. */
+  /* Whether a transform can have the length N: 1 or 0. N must be
+     pffft_min_fft_size() times factors of 2, 3 and 5, and at most 2^26. */
   PFFFT_EXPORT int pffft_is_valid_size(int N, pffft_transform_t cplx);
 
   /* The valid length nearest to N: N itself if it is valid, else the next
      higher one if higher is not 0, or the next lower one. For N below
-     pffft_min_fft_size() that smallest length. For N up to 2^26. */
+     pffft_min_fft_size() that smallest length. For N above 2^26 there is no
+     higher one: the function returns 0 if higher is not 0, else 2^26. */
   PFFFT_EXPORT int pffft_nearest_transform_size(int N, pffft_transform_t cplx, int higher);
 
   /* pffft_next_power_of_two(), pffft_is_power_of_two(),

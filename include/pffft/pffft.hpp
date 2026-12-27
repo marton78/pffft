@@ -195,10 +195,12 @@ public:
   // a field of it for the constructor or for prepareLength().
   static Tuning defaultTuning() { Tuning t; Types<T>::defaultTuning(&t); return t; }
 
-  // Whether N is a multiple of the shortest length with factors 2, 3 and 5 only,
-  // and the nearest such length (pffft_is_valid_size(),
-  // pffft_nearest_transform_size()).
+  // Whether a transform can have the length N (pffft_is_valid_size()): the
+  // shortest length times factors of 2, 3 and 5, and at most 2^26.
   static bool isValidSize(int N) { return Types<T>::isValidSize(N); }
+  // The nearest such length (pffft_nearest_transform_size()): the next higher
+  // one, or the next lower one if higher is false. 0 if there is no higher one,
+  // which is the case for N above 2^26.
   static int nearestTransformSize(int N, bool higher=true) { return Types<T>::nearestTransformSize(N, higher); }
 
 

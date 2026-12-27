@@ -34,7 +34,7 @@ int min_fft_size(pffft_transform_t transform)
   return 1;
 }
 
-/* The largest length of a transform. new_setup in api.hpp checks it. */
+/* The largest length of a transform. It is a power of 2, so both kinds of transform can have it. */
 constexpr int max_fft_size = 1 << 26;
 
 /* Divides n by p as often as this leaves no remainder. Returns how often. */
@@ -45,12 +45,12 @@ int divide_out(int& n, int p)
   return count;
 }
 
-/* Whether a transform can have the length N: the smallest length times a product of 2, 3 and 5. A
-   setup has an upper limit too (max_fft_size). */
+/* Whether a transform can have the length N: the smallest length times a product of 2, 3 and 5, and
+   at most max_fft_size. */
 bool is_valid_size(int N, pffft_transform_t transform)
 {
   const int N_min = min_fft_size(transform);
-  if (N <= 0 || N % N_min != 0) return false;
+  if (N <= 0 || N > max_fft_size || N % N_min != 0) return false;
   int rest = N / N_min;
   divide_out(rest, 5);
   divide_out(rest, 3);
@@ -59,10 +59,12 @@ bool is_valid_size(int N, pffft_transform_t transform)
 }
 
 /* The valid length next to N, above N or below it. N itself if it is valid, and the smallest length
-   if N is below that. */
+   if N is below that. If N is above max_fft_size, no valid length is above N: the function returns
+   0 then, or max_fft_size as the length below N. */
 int nearest_transform_size(int N, pffft_transform_t transform, bool higher)
 {
   const int N_min = min_fft_size(transform);
+  if (N > max_fft_size) return higher ? 0 : max_fft_size;
   if (N < N_min) N = N_min;
   const int step = higher ? N_min : -N_min;
   N              = higher ? N_min * ((N + N_min - 1) / N_min) : N_min * (N / N_min);

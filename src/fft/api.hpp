@@ -99,7 +99,7 @@ static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_t
 {
   /* int indices would overflow for a longer transform */
   assert(N <= max_fft_size);
-  if (N > max_fft_size || !is_valid_size(N, transform)) return nullptr;
+  if (!is_valid_size(N, transform)) return nullptr;
   if constexpr (SimdBackend::has_eight) {
     /* The steps around the passes work on blocks of lanes * lanes elements. So eight lanes take the
        complex transforms
