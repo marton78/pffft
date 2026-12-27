@@ -92,6 +92,7 @@ The kernels and the code around them are in class templates, most with a file of
 | `setup.hpp`, `factors.hpp` | `Setup`: the twiddles, the plan and the route of a transform; the order of the factors |
 | `twiddles.hpp` | How the twiddles are computed: `Roots`, one octant of the roots of unity as the table for the others |
 | `transform.hpp` | `Transform`: which steps run, and in which array |
+| `short_lengths.hpp`, `short_transform.hpp` | the table of the shortest lengths; `ShortTransform`: a function for each of them |
 | `passes.hpp` | `Plan`, `Pass`; `Passes`: the loops over the passes of a plan |
 | `radix.hpp`, `radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
 | `pass_policy.hpp`, `butterflies.hpp` | the flags of a pass; what kernels share |
@@ -111,7 +112,8 @@ The kernels and the code around them are in class templates, most with a file of
 - the **factors** of *n* (`factors.hpp`), each 3, 4, 5, 6 or 8, and with one or eight lanes also
   2;
 - the **plan**: one `Pass` per factor, with its radix, `l1`, `ido`, twiddles and flags;
-- the **route**: which driver runs the transform, and in which array it ends.
+- the **route**: which driver runs the transform, and in which array it ends;
+- the **functions** of the shortest lengths, if there are any for the plan.
 
 No transform changes the setup.
 
@@ -132,6 +134,26 @@ A pass of radix *p* combines *p* inputs at a time. `l1` is the product of the fa
 `Setup::pf_flags()` compares the size of the array with the thresholds of the tuning. All kernels of
 a pass give the same bits. `with_flags()` makes the flags a template argument, so a kernel does not
 test them in its loops.
+
+### The shortest transforms
+
+A short transform spends much of its time around the arithmetic: in the calls of the kernels, at the
+start and the end of their loops, and in loads that wait for stores. So on some targets the shortest
+lengths have a function of their own per direction (`short_transform.hpp`). `ShortPlan` has the plan
+of such a length as constants, and the compiler inlines all steps and unrolls most loops.
+
+- The functions contain no arithmetic of their own. They call the `body` functions of the kernels and
+  of the steps, so the results have the bits of the general code
+  ([except](accuracy.md#contraction) with GCC's default `-ffp-contract=fast`).
+- The table in `short_lengths.hpp` says which lengths have functions on which target. The other
+  targets have none, and no code for them.
+- `find_short_functions()` compares the plan of a new setup with that of the function. So a setup
+  runs the general code if its tuning leads to other factors, to a split, to prefetches, to
+  whole-line stores, or to four lanes where the function has eight.
+- A function reads all of its input before it writes the output. So it also works in place. It has
+  its arrays on the stack and does not use the work array.
+
+`tests/test_short_transforms.c` compares the functions with the general code.
 
 ### Split transforms
 

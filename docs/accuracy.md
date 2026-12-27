@@ -149,7 +149,9 @@ fuses nothing, so its bits differ from those of newer versions.
   every case measured there (GCC 14, scalar code, under QEMU).
 - **Other build systems:** GCC compiles C++ with `-ffp-contract=fast` unless told otherwise. With
   this option or `-ffast-math`, the checks can fail. With GCC 14 for AArch64, those of the scalar
-  complex transforms did.
+  complex transforms did. The [shortest transforms](tuning.md#the-shortest-transforms) then have
+  other bits than the general code at some lengths, such as real 64 (GCC 14 for x86-64, GCC 15 for
+  AArch64).
 
 ## The twiddles
 
