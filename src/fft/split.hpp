@@ -5,7 +5,7 @@
    Contract: The result has the same bits as that of the transform that is not split. Only
    layouts with four lanes split. SplitTop::fused says whether SplitTop can do the first pass.
    The backward first pass needs a scratch array: split_top_ps gets it from the caller,
-   split_top_inplace_ps has it on the stack.
+   split_top_stack_ps has it on the stack.
 
    Needs: the layout (layout.hpp), Plan and Passes (passes.hpp), Factors (factors.hpp),
    SplitTop, the butterflies of the real radices 4 and 8 (radix_real_4.hpp, radix_real_5_8_6.hpp),
@@ -217,42 +217,44 @@ template <class L> struct Split
      blocks. This saves a sweep over the array for each level below the top one. The last step of
      the transform, split_cplx_last_composed, reads every element from its leaf block. */
 
-  /* The complex DFT of a. Returns the array with the result: a if the DFTs of the leaf blocks have
-     an even number of passes, else b. If it is composed and split, it returns what
-     cfft_split_blocks_ps returns, the blocks that are not interleaved. */
-  static NEVER_INLINE(Vec*) cfft_split_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b,
-                                          int isign, bool composed)
+  /* The complex DFT of in, which is a or b. The first pass writes b, and works in place if in is b.
+     This is only possible backward. Returns the array with the result: a if the DFTs of the leaf
+     blocks have an even number of passes, else b. If it is composed and split, it returns what
+     cfft_split_sub_ps returns, the blocks that are not interleaved. */
+  static NEVER_INLINE(Vec*) cfft_split_ps(const Plan& plan, const Pass* first, const Vec* in,
+                                          Vec* a, Vec* b, int isign, bool composed)
   {
-    if (first == plan.leaf()) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, isign);
-    Vec* res = cfft_split_blocks_ps(plan, first, a, b, isign, composed);
+    const bool leaf = first == plan.leaf();
+    if (in == b) {
+      assert(isign > 0);
+      SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, b, first->wa, first->pf);
+      if (leaf) return Passes<L>::cfftf1_ps(first + 1, plan.end(), b, b, a, isign);
+    } else {
+      if (leaf) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, isign);
+      Passes<L>::cfft_pass_ps(*first, a, b, isign);
+    }
+    Vec* res = cfft_split_sub_ps(plan, first, b, a, b, isign, composed);
     if (composed) return res;
     Vec* out = Passes<L>::other(res, a, b);
     split_interleave<2>(first->ip, first->ido, res, out);
     return out;
   }
 
-  /* The DFTs of the blocks in b, the output of the first pass. Returns the array with the results,
-     a or b. */
-  static Vec* cfft_split_sub_ps(const Plan& plan, const Pass* first, Vec* a, Vec* b, int isign,
-                                bool composed)
+  /* The DFTs of the blocks in top, the output of the first pass. top is b, or a if the first
+     pass could not write b. Returns the array with the results: b if the DFTs of the leaf blocks
+     have an even number of passes, else a. If the transform is composed, each level below this one
+     swaps the two, because it does not interleave. */
+  static Vec* cfft_split_sub_ps(const Plan& plan, const Pass* first, const Vec* top, Vec* a, Vec* b,
+                                int isign, bool composed)
   {
     const size_t size = 2 * (size_t) first->ido; /* the vectors of a block */
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
       end_write_streaming(plan, size);
-      res = cfft_split_ps(plan, first + 1, b + j * size, a + j * size, isign, composed);
+      res = cfft_split_ps(plan, first + 1, top + j * size, b + j * size, a + j * size, isign,
+                          composed);
     }
     return split_array_of(res, (first->ip - 1) * size, a, b);
-  }
-
-  /* The first pass, from a to b, and the DFTs of its blocks. Returns the array with the results: b
-     if the DFTs of the leaf blocks have an even number of passes, else a. If the transform is
-     composed, each level below this one swaps the two, because it does not interleave. */
-  static NEVER_INLINE(Vec*) cfft_split_blocks_ps(const Plan& plan, const Pass* first, Vec* a,
-                                                 Vec* b, int isign, bool composed)
-  {
-    Passes<L>::cfft_pass_ps(*first, a, b, isign);
-    return cfft_split_sub_ps(plan, first, a, b, isign, composed);
   }
 
   /*
@@ -434,27 +436,23 @@ template <class L> struct Split
   static NEVER_INLINE(void) split_top_ps(const Pass& pass, SplitTopMode mode, const Vec* in,
                                          Vec* ch, const Vec* e, Vec* tmp, size_t chunk)
   {
-    assert(SplitTop<L>::fused(pass.ip, pass.ido) && in != ch);
+    assert(SplitTop<L>::fused(pass.ip, pass.ido));
+    assert(in != ch || mode != SplitTopMode::reorder_preprocess);
     SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.pf);
   }
 
-  /* split_top_ps in place, for the backward transform. There is no third array for the chunks, so
-     they are on the stack. The pass reads a copy of x, which this function makes in y, and writes
-     x. So the same code runs as out of place. With other code the results could differ in place,
-     because a compiler may contract a*b + c into an FMA in one of the two and not in the other.
+  /* split_top_ps for a backward transform in place. There is no third array for the chunks, so they
+     are on the stack. in and ch are the two arrays of the transform. With the mode preprocess they
+     can be the same one.
 
      The function is out of line. Inline, the array on the stack would be in the frame of every
      transform, and each call would probe the stack. Short transforms are slower then
      (docs/tuning.md). */
-  static NEVER_INLINE(void) split_top_inplace_ps(const Pass& pass, SplitTopMode mode, Vec* x,
-                                                 Vec* y, const Vec* e)
+  static NEVER_INLINE(void) split_top_stack_ps(const Pass& pass, SplitTopMode mode, const Vec* in,
+                                               Vec* ch, const Vec* e)
   {
     alignas(Ops::stack_align) Vec stk[SplitTop<L>::stack_bytes / sizeof(Vec)];
-    /* The number is a constant. In the condition of the loop, the compiler would read ip and ido
-       again for each vector, because the vectors may alias them. */
-    const size_t vectors = 2 * (size_t) pass.ip * pass.ido;
-    for (size_t k = 0; k < vectors; ++k) y[k] = x[k];
-    split_top_ps(pass, mode, y, x, e, stk, SplitTop<L>::stack_bytes / SplitTop<L>::max_radix);
+    split_top_ps(pass, mode, in, ch, e, stk, SplitTop<L>::stack_bytes / SplitTop<L>::max_radix);
   }
 };
 

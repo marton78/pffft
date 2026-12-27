@@ -64,7 +64,7 @@ template <class L> struct SplitTop
   /* the radices that have kernels */
   static constexpr bool has_radix(int p) { return p == 3 || p == 4 || p == 5; }
   /* the largest of them: x in body() and the chunks that
-     split_top_inplace_ps() has on the stack are made for it */
+     split_top_stack_ps() has on the stack are made for it */
   static constexpr int max_radix = 5;
   /* whether a kernel can do the first pass of a transform of p*M elements, of radix p, together
      with the step before it */
