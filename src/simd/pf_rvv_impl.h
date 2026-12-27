@@ -103,10 +103,12 @@ struct PF_RVV_OPS
   {
     return __builtin_shufflevector(b, a, 0, 1, 6, 7);
   }
+  /* A shuffle, not a[0] = s: without zvl256b, GCC 14 runs out of registers
+     with the assignment in real_finalize for double, and then every address on
+     its stack needs a read of the vector length. */
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s)
   {
-    a[0] = s;
-    return a;
+    return __builtin_shufflevector(a, set1(s), 4, 1, 2, 3);
   }
   static ALWAYS_INLINE(Vec) reverse(Vec a) { return __builtin_shufflevector(a, a, 3, 2, 1, 0); }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a)
