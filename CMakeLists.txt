@@ -376,6 +376,11 @@ if (PFFFT_USE_TYPE_FLOAT)
   else()
       target_compile_definitions(PFDSP PRIVATE PFFFT_SIMD_DISABLE=1)
   endif()
+  # Without this, sqrtf() may set errno. Then GCC computes the four square roots of a vector one by
+  # one on RISC-V, each with a branch to the library's function. Nothing here reads errno.
+  if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
+    target_compile_options(PFDSP PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-math-errno>)
+  endif()
   pfdsp_simd_dispatch_apply(PFDSP)
   pfdsp_simd_dispatch_report()
   pffft_library_end(PFDSP PFDSP_STATIC_DEFINE

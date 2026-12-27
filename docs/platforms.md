@@ -115,7 +115,7 @@ Where the baseline is scalar code (32-bit Arm, RISC-V, PowerPC), all C++ sources
 PFDSP needs its three `src/pf_*.cpp` and `src/pfdsp_dispatch*.cpp`. For variants on x86-64, all of
 its sources get `-DPFDSP_DISPATCH -DPFDSP_VARIANT_X86V3 -DPFDSP_REQUIRES_X86V3=PF_X86_V3`, and
 `src/pfdsp_variant_x86v3_mixer.cpp` and `src/pfdsp_variant_x86v3_carrier.cpp` are added with the
-flags of the variant.
+flags of the variant. With GCC, `-fno-math-errno` makes three of its mixers faster on RISC-V.
 
 ## x86 and x86-64
 
