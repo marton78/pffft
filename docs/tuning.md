@@ -23,10 +23,12 @@ once per process and takes the first row of the table that matches:
 | Arm, Linux and Android | implementer and part number of the fastest core (`/proc/cpuinfo`) | `/sys/devices/system/cpu`, which Android often hides from apps |
 | Arm, Windows | the same (registry) | unknown |
 | Apple | the vendor | `sysctl` |
+| 64-bit RISC-V, Linux | `mvendorid` and the low 32 bits of `marchid` of the first core (`/proc/cpuinfo`, which containers show even if they refuse `riscv_hwprobe`) | `/sys/devices/system/cpu` |
 
 `pffft_cpu_describe()` tells what was found and which row matched. A CPU without a row gets the last
 one of its architecture. On Arm that is the values of the phones on Android, and of the servers
-elsewhere.
+elsewhere. RISC-V CPUs other than the SpacemiT X60 take the last row of the table, with thresholds
+that were not measured on RISC-V.
 
 A value is a number of bytes, a fraction of a cache, or never. Bytes are the size of one array of
 the transform: N scalars if it is real, 2·N if it is complex. Sizes as fractions of a cache were
@@ -51,6 +53,7 @@ Clang. "+5%" means 5% faster.
 | M2, A13 | Apple (MacBook, iPhone 11 Pro) | |
 | MT6878 | MediaTek phone: Cortex-A78 and Cortex-A55 | Android |
 | Pi 2 | Raspberry Pi 2, Cortex-A7 | 32 bits |
+| X60 | SpacemiT K1 (Banana Pi F3): RISC-V, 256-bit vectors, 32 KiB L1d, 512 KiB L2 for four cores | shared board, `-march=rv64gcv_zvl256b`, GCC 14 and Clang 19 |
 
 Some values rest on measurements with Microsoft's compiler (cl.exe), which pffft no longer supports.
 They are marked. Measure those again with clang-cl before you rely on them.
@@ -73,6 +76,7 @@ cache (M2). The best size differs a lot between CPUs, and not with the cache siz
 | Apple | 8 MiB | 8 MiB | M2: real +10.7%, complex +17.0% |
 | Arm Neoverse | never | 8 MiB | complex +1.3 to +4.3%. No size from 256 KiB to 16 MiB gained for real transforms |
 | Arm Cortex, C1 | 256 KiB | 256 KiB | MT6878: real +22.6%, complex +21.1% |
+| SpacemiT X60 | 192 KiB | 192 KiB | with 128 KiB, whole-line stores, and a sweep per level for complex transforms, from 16384 points on, GCC 14: real f32 +16%, f64 +22%; complex f32 +11%, f64 +20% |
 
 What a change has to beat:
 
@@ -87,6 +91,9 @@ What a change has to beat:
   the 9V45 and 9V74 lost 6 and 12 to 14% at f32 real 2764800. The 7763 alone did better with 12 MiB:
   0.52% (cl.exe).
 - Zen, complex transforms with 10 MiB: the 9V74 lost 0.4% on average, and 14% at f64 655360.
+- X60: 128, 192 and 256 KiB were within 3% on average, except for complex f64 with 256 KiB (GCC 14,
+  5% slower than 192 KiB). 128 KiB lost 15 to 20% at complex f64 10240, against not splitting it.
+  512 KiB was 6 to 16% slower than 128 KiB.
 - Apple, complex transforms with 4 MiB: +1% up to 10^6 points, −1 to −5% above.
 - Cortex, 1 MiB: about the same on average, up to −10% at single lengths. The Pi 2 gained 17.7%
   (real) and 7.7% (complex) at 256 KiB, and 1.3% more at 128 KiB.
@@ -113,6 +120,8 @@ always takes a sweep per level.
   gained 1 to 11%.
 - Cortex, complex transforms: always per level. One sweep lost 4.8 to 8.4% (f32) and 1 to 4.4%
   (f64), and 24.7% at f64 2097152.
+- X60, complex transforms: always per level. One sweep took 9% (f32) and 29% (f64) more time on
+  average, with splits from 128 KiB on. Real transforms: the default was 1 to 3% faster.
 
 ### Prefetches: `prefetch_min_real`, `prefetch_min_complex` (x86)
 
@@ -158,6 +167,7 @@ elements per step.
 | Neoverse N2 | 16 KiB | 32 KiB | real f32 +3.2 to +13.1%, f64 +1.2 to +17.9%; complex f32 +4.0 to +11.5%, f64 within 0.5% |
 | the same with clang-cl | 64 KiB | 1 MiB | Cobalt 100: real f32 +4.5%, f64 +4.2%; complex f32 +3.1%. At smaller sizes f32 lost up to 2.8% |
 | Cortex, C1 | 128 KiB | 128 KiB | MT6878: real f32 +6.8%, f64 +7.8%, complex f32 +13.1%, f64 0. From 64 KiB: real f64 −3.5% at 8192 and 12288 points |
+| SpacemiT X60 | 16 KiB | 16 KiB | GCC 14, 16384 points and less from 16 KiB on: real f32 up to +46%, f64 up to +38%, complex f32 up to +78%, complex f64 within the noise. From 8 KiB: real f32 −4% at 2048 to 3072 points |
 
 The other Neoverse cores never take them. A Neoverse V3 lost up to 18%, and the rest were not
 measured.
@@ -169,6 +179,14 @@ Cortex-A7 up to 12.9 points. Complex transforms take them from 1 MiB on with GCC
 A78 +0.9 to +7.3%), and never with Clang (up to −26.6%). With GCC, 512 KiB was as good as 1 MiB.
 From 128 KiB on the A78 lost up to 6.6%, while the A7 gained 2.3% on average. 32-bit x86 never takes
 them. That was not measured.
+
+**RISC-V builds.** Two kinds of code never store whole lines, whatever the thresholds say. On the X60
+they lost by them:
+
+- the scalar code: f32 took up to 45% more time from 16 KiB on, real f64 up to 15% more;
+- f64 from GCC where a vector takes two registers (`-march=rv64gcv` without `zvl256b`): real
+  transforms took 20 to 55% more time with GCC 14, and 7 to 25% more in the cache with GCC 15. Clang
+  19 gained.
 
 ### Radix 6 as the last pass: `radix6_max`
 

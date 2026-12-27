@@ -115,7 +115,7 @@ Where the baseline is scalar code (32-bit Arm, RISC-V, PowerPC), all C++ sources
 PFDSP needs its three `src/pf_*.cpp` and `src/pfdsp_dispatch*.cpp`. For variants on x86-64, all of
 its sources get `-DPFDSP_DISPATCH -DPFDSP_VARIANT_X86V3 -DPFDSP_REQUIRES_X86V3=PF_X86_V3`, and
 `src/pfdsp_variant_x86v3_mixer.cpp` and `src/pfdsp_variant_x86v3_carrier.cpp` are added with the
-flags of the variant.
+flags of the variant. With GCC, `-fno-math-errno` makes three of its mixers faster on RISC-V.
 
 ## x86 and x86-64
 
@@ -180,18 +180,33 @@ access](../README.md#targets-without-unaligned-memory-access).
 
 ## 64-bit RISC-V
 
-**Variants:** the baseline, which is scalar code for RV64GC, and `RVV/rv64_v` for the vector
-extension V 1.0.
+**Variants:**
 
-- Builds for Linux and Android have variants, if the compiler does not enable V already, as
-  toolchains for the RVA23 profile do. The RVV backend needs GCC 14 or Clang 16. Older ones compile
-  it to scalar code, so there are no variants with them, and `cmake` reports `RVV (scalar code)` for
-  a build with V.
-- The variant runs where the kernel reports V 1.0 (`riscv_hwprobe`, Linux 6.4) and allows it for the
+| Variant | Runs on |
+|---|---|
+| baseline, `4xScalar` | every CPU of the compiler's target: scalar code for RV64GC |
+| `RVV/rv64_v`, float only | the vector extension V 1.0 |
+| `RVV/rv64_v256` | V 1.0 with vector registers of 256 bits or more |
+
+- Builds for Linux and Android have variants. If the compiler enables V already, as toolchains for
+  the RVA23 profile do, the baseline is `RVV`, and `rv64_v256` is the only variant.
+- The RVV backend needs GCC 14 or Clang 16. Older ones compile it to scalar code, so there are no
+  variants with them, and `cmake` reports `RVV (scalar code)` for a build with V.
+- The variants run where the kernel reports V 1.0 (`riscv_hwprobe`, Linux 6.4) and allows it for the
   process (`AT_HWCAP`). The incompatible version 0.7.1 of T-Head cores does not count.
-- It works with every vector length from 128 bits on. A variant with `zvl256b` or the like never
-  runs, because pffft does not detect the vector length.
-- Its speed has not been measured on hardware.
+- Some containers refuse `riscv_hwprobe` with the error `EPERM`. Then pffft takes V from `AT_HWCAP`,
+  if the kernel has Linux's own support for vectors (6.5) and `vsetvli` behaves as in version 1.0. If
+  the container answers with `ENOSYS`, pffft runs the baseline.
+- **Why two variants:** pffft has four lanes, so both have the same code in the source. But
+  `rv64_v` must work with registers of 128 bits, and for that GCC takes a detour through the stack
+  for some operations. On a SpacemiT K1 (X60 cores, 256 bits), `rv64_v256` took 23 to 27% less time
+  for float transforms with GCC 14, 18 to 22% less with GCC 15, and 10 to 11% less with Clang 19.
+  These are means over 16 to 16384 points, real and complex.
+- **Double with registers of 128 bits runs the baseline.** Each vector would take two registers. On
+  the K1, such code was 38% slower than the scalar baseline with GCC 14, and only 4 and 2% faster
+  with GCC 15 and Clang 19. A build whose compiler enables V, for example with `-march=rv64gcv`, has
+  this code as its baseline. If your CPU has registers of 256 bits, add `_zvl256b`.
+- A variant with `zvl512b` or more never runs, because pffft does not detect longer registers.
 
 **`-DTARGET_C_ARCH=auto`** (and `TARGET_CXX_ARCH`) is the `native` of RISC-V: it enables V if the
 build machine has it, and `zvlNNNb` for longer vectors. It runs a small program for that. In a cross

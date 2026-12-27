@@ -36,14 +36,15 @@ jobs:
   # default, must leave -march to the toolchain, as on every other target, so
   # the build runs wherever the toolchain's code runs; where the toolchain
   # has no V (rv64gc), it dispatches at run time (cmake/simd_dispatch.cmake):
-  # the variant rv64_v of src/variants/rv64.cmake, with -march=rv64gcv on its
-  # own sources, runs where the CPU has V. TARGET_C_ARCH=auto
-  # enables the vector extension, V, if the build machine has it. qemu takes
-  # its CPU model from QEMU_CPU: build_cpu is the machine the configure-time
-  # probe runs on, test_cpu the one the tests run on, so a binary built on a
-  # machine with V can be run on one without it. The builds that dispatch run
-  # every test on each CPU of vlens instead: its numbers are the CPUs' VLEN,
-  # 0 is a CPU without V. That takes long, so jobs share the CPUs.
+  # the variants of src/variants/rv64.cmake, each with its -march on its own
+  # sources, run where the CPU has V: rv64_v (float only), and rv64_v256 from
+  # VLEN 256 on. TARGET_C_ARCH=auto enables the vector extension, V, if the build
+  # machine has it. qemu takes its CPU model from QEMU_CPU: build_cpu is the
+  # machine the configure-time probe runs on, test_cpu the one the tests run
+  # on, so a binary built on a machine with V can be run on one without it. The
+  # builds that dispatch run every test on each CPU of vlens instead: its
+  # numbers are the CPUs' VLEN, 0 is a CPU without V. That takes long, so jobs
+  # share the CPUs.
   build_riscv64_qemu:
     name: riscv64 (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -51,17 +52,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Ubuntu 26.04's gcc 15 targets the RVA23 profile, which has V
+          # Ubuntu 26.04's gcc 15 targets the RVA23 profile, which has V: the
+          # variant left is the one for VLEN 256.
           # dispatch: what cmake must report for it (check-riscv64-build.sh)
           - name: RVA23 toolchain, default
             os: ubuntu-26.04
             gcc: ""
             arch: none
             build_cpu: rva23u64,vlen=256
-            test_cpu: rva23u64,vlen=256
+            vlens: 128 256
+            cpu: rva23u64
             backend: RVV
             march: ""
-            dispatch: "off (rv64_v: the compiler's flags enable it already)"
+            dispatch: "float: RVV + rv64_v256, double: RVV + rv64_v256 (rv64_v256: -march=rv64gcv_zvl256b)"
           - name: RVA23 toolchain, auto
             os: ubuntu-26.04
             gcc: ""
@@ -81,7 +84,7 @@ jobs:
             vlens: 0 128
             backend: 4xScalar
             march: ""
-            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+            dispatch: "float: 4xScalar + rv64_v + rv64_v256, double: 4xScalar + rv64_v256 (rv64_v: -march=rv64gcv; rv64_v256: -march=rv64gcv_zvl256b)"
           - name: rv64gc toolchain, default, VLEN 256
             os: ubuntu-24.04
             gcc: "-14"
@@ -90,7 +93,7 @@ jobs:
             vlens: "256"
             backend: 4xScalar
             march: ""
-            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+            dispatch: "float: 4xScalar + rv64_v + rv64_v256, double: 4xScalar + rv64_v256 (rv64_v: -march=rv64gcv; rv64_v256: -march=rv64gcv_zvl256b)"
           - name: rv64gc toolchain, default, VLEN 1024
             os: ubuntu-24.04
             gcc: "-14"
@@ -99,7 +102,7 @@ jobs:
             vlens: "1024"
             backend: 4xScalar
             march: ""
-            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+            dispatch: "float: 4xScalar + rv64_v + rv64_v256, double: 4xScalar + rv64_v256 (rv64_v: -march=rv64gcv; rv64_v256: -march=rv64gcv_zvl256b)"
           # the same with Clang (Ubuntu 24.04's, 18; gcc 14's cross toolchain
           # for the C and C++ libraries)
           - name: rv64gc toolchain, Clang, default, no V and VLEN 1024
@@ -111,7 +114,7 @@ jobs:
             vlens: 0 1024
             backend: 4xScalar
             march: ""
-            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+            dispatch: "float: 4xScalar + rv64_v + rv64_v256, double: 4xScalar + rv64_v256 (rv64_v: -march=rv64gcv; rv64_v256: -march=rv64gcv_zvl256b)"
           - name: rv64gc toolchain, Clang, default, VLEN 128 and 256
             os: ubuntu-24.04
             gcc: "-14"
@@ -121,7 +124,7 @@ jobs:
             vlens: 128 256
             backend: 4xScalar
             march: ""
-            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+            dispatch: "float: 4xScalar + rv64_v + rv64_v256, double: 4xScalar + rv64_v256 (rv64_v: -march=rv64gcv; rv64_v256: -march=rv64gcv_zvl256b)"
           - name: rv64gc toolchain, auto, with V
             os: ubuntu-24.04
             gcc: "-14"
@@ -216,21 +219,28 @@ jobs:
       if: matrix.vlens != ''
       env:
         VLENS: ${{ matrix.vlens }}
+        CPU: ${{ matrix.cpu }} # the CPU model, if not rv64 with V 1.0
       run: |
         . .github/scripts/qemu-dispatch.sh
         QEMU="qemu-riscv64 -L /usr/riscv64-linux-gnu"
-        check() {  # <qemu CPU model> <variant expected>
+        check() {  # <qemu CPU model> <variant expected for float> <... for double>
           echo "::group::-cpu $1"
-          check_variants build_riscv64 "$1" --expect-count-f32=2 --expect-count-f64=2 \
-            --expect-default-f32="$2" --expect-default-f64="$2"
+          check_variants build_riscv64 "$1" --expect-count-f32=$count --expect-count-f64=2 \
+            --expect-default-f32="$2" --expect-default-f64="$3"
           ctest_on_cpu build_riscv64 "$1"
           echo "::endgroup::"
         }
+        # the variants for float, and those that VLEN 128 gets (float,
+        # double); from VLEN 256 on it is rv64_v256. If the compiler has V,
+        # the baseline takes the place of rv64_v.
+        if [ -n "$CPU" ]; then count=2 v128="RVV RVV"; else count=3 v128="RVV/rv64_v 4xScalar"; fi
         for vlen in $VLENS; do
+          # $variants is split into two words on purpose
+          if [ "$vlen" -ge 256 ]; then variants="RVV/rv64_v256 RVV/rv64_v256"; else variants=$v128; fi
           if [ "$vlen" = 0 ]; then
-            check rv64,v=false 4xScalar
+            check rv64,v=false 4xScalar 4xScalar
           else
-            check "rv64,v=true,vlen=$vlen,vext_spec=v1.0" RVV/rv64_v
+            check "${CPU:-rv64,v=true,vext_spec=v1.0},vlen=$vlen" $variants
           fi
         done
     # a build that does not dispatch has one variant per precision, the
@@ -354,7 +364,7 @@ jobs:
         report
         grep -qF "float: 4xScalar, double: 4xScalar (Debug configuration)" multi.log \
           || { echo "::error::the Debug report counted a Release-only -march"; exit 1; }
-        grep -qF "Runtime SIMD dispatch for PFFFT: off (rv64_v: the compiler's flags enable it already)" multi.log \
+        grep -qF "Runtime SIMD dispatch for PFFFT: left out rv64_v: the compiler's flags enable it already" multi.log \
           || { grep "Runtime SIMD dispatch for PFFFT" multi.log; echo "::error::dispatch missed the Release -march"; exit 1; }
         report -DCMAKE_TRY_COMPILE_CONFIGURATION=Release
         grep -qF "float: RVV, double: RVV (Release configuration)" multi.log \
@@ -380,7 +390,7 @@ jobs:
             test_cpu_v: rv64,v=true,vlen=128,vext_spec=v1.0
             backend: 4xScalar
             march: ""
-            dispatch: "float: 4xScalar + rv64_v, double: 4xScalar + rv64_v (rv64_v: -march=rv64gcv)"
+            dispatch: "float: 4xScalar + rv64_v + rv64_v256, double: 4xScalar + rv64_v256 (rv64_v: -march=rv64gcv; rv64_v256: -march=rv64gcv_zvl256b)"
           - name: auto, VLEN 256
             arch: auto
             build_cpu: rv64,v=true,vlen=256,vext_spec=v1.0
@@ -431,7 +441,8 @@ jobs:
             QEMU_CPU="$TEST_CPU" ctest --test-dir build_riscv64 --output-on-failure --parallel 4
             if [ -n "$TEST_CPU_V" ]; then
               QEMU_CPU="$TEST_CPU" build_riscv64/tests/test_simd_variants --expect-default-f32=4xScalar --expect-default-f64=4xScalar
-              QEMU_CPU="$TEST_CPU_V" build_riscv64/tests/test_simd_variants --expect-default-f32=RVV/rv64_v --expect-default-f64=RVV/rv64_v
+              QEMU_CPU="$TEST_CPU_V" build_riscv64/tests/test_simd_variants --expect-default-f32=RVV/rv64_v --expect-default-f64=4xScalar
+              QEMU_CPU="$BUILD_CPU" build_riscv64/tests/test_simd_variants --expect-default-f32=RVV/rv64_v256 --expect-default-f64=RVV/rv64_v256
               QEMU_CPU="$TEST_CPU_V" ctest --test-dir build_riscv64 --output-on-failure --parallel 4
             fi
             OBJDUMP=objdump bash .github/scripts/check-riscv64-build.sh build_riscv64 configure_riscv64.log

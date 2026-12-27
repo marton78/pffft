@@ -10,13 +10,23 @@
 # The baseline of a distribution's compiler for RV64GC (Debian, Ubuntu
 # before 25.10, Fedora) has no vector extension: pffft's 4xScalar code.
 # Toolchains for the RVA23 profile (Ubuntu 25.10 and later) enable V
-# already: their builds use the RVV backend without dispatch. GCC before
-# 14 compiles the RVV backend to scalar code: its builds leave the variant
-# out.
+# already: their baseline is the RVV backend, and rv64_v256 the only variant.
+# GCC before 14 compiles the RVV backend to scalar code: its builds leave the
+# variants out.
 #
-# -march replaces the baseline's: the variant has RV64GC and V, nothing of
-# the baseline beyond them (Zba, Zbb, ...), and no minimum vector length
-# above V's 128 bits (zvl256b would fail where VLEN is 128).
+# -march replaces the baseline's: the variants have RV64GC and V, nothing of
+# the baseline beyond them (Zba, Zbb, ...). rv64_v works with every vector
+# length (VLEN), from V's minimum of 128 bits on. rv64_v256 is the same code
+# for CPUs with VLEN 256 or more, and fails where VLEN is 128. There, four
+# doubles fit into one register, and four floats into half of one. On a
+# SpacemiT K1 (VLEN 256), rv64_v256 took 10 to 27% less time than rv64_v for
+# float transforms (docs/platforms.md). No variant assumes a VLEN above 256,
+# as pffft has four lanes.
+#
+# rv64_v has no code for double. Each vector would take two registers of 128
+# bits. On the K1 such code hardly beats the baseline: it is 38% slower with
+# GCC 14, 4% faster with GCC 15, and 2% faster with Clang 19.
 
-#             id      precisions requires             GCC/Clang
-pffft_variant(rv64_v  f32,f64    "PF_RV_GC|PF_RV_V"   "-march=rv64gcv")
+#             id         precisions requires                             GCC/Clang
+pffft_variant(rv64_v     f32        "PF_RV_GC|PF_RV_V"                   "-march=rv64gcv")
+pffft_variant(rv64_v256  f32,f64    "PF_RV_GC|PF_RV_V|PF_RV_VLEN256"     "-march=rv64gcv_zvl256b")

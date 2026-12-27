@@ -200,7 +200,8 @@ template <class L> struct Split
   {
     if (plan.levels == 1 || size * sizeof(Vec) < 256 * 1024) return;
     constexpr int line = 64, lines = 16, stores = 128;
-    volatile char stack[lines * line];
+    // GCC warns if nothing reads the array
+    [[maybe_unused]] volatile char stack[lines * line];
     for (int k = 0; k < stores; ++k) stack[k % lines * line] = 0;
   }
 

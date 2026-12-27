@@ -63,15 +63,18 @@ struct PF_RVV_OPS
      and unaligned addresses, as with SSE and AVX. */
   static constexpr int buffer_align = sizeof(Vec);
   static constexpr int stack_align  = alignof(Vec);
+#if defined(__GNUC__) && !defined(__clang__)
+  /* No whole-line stores where a vector takes two registers (double without
+     zvl256b). GCC 14 runs out of registers in these loops: real transforms
+     took 20 to 55% more time on a SpacemiT X60, and 7 to 25% more in the
+     cache with GCC 15. Clang 19 gains from them. */
+  static constexpr bool whole_lines = 8 * sizeof(Vec) <= __riscv_v_min_vlen;
+#endif
 
   static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
-  /* not Vec{s, s, s, s}: with it, GCC 14 makes some loops for double much
-     longer (radb4), though most get shorter */
-  static ALWAYS_INLINE(Vec) set1(Scalar s)
-  {
-    const Vec v = {s};
-    return __builtin_shufflevector(v, v, 0, 0, 0, 0);
-  }
+  /* A literal, not a shuffle of one lane: without zvl256b, GCC 14 and 15 make
+     longer code of the shuffle for double. */
+  static ALWAYS_INLINE(Vec) set1(Scalar s) { return Vec{s, s, s, s}; }
   /* no operator for the square root: lane by lane */
   static ALWAYS_INLINE(Vec) sqrt(Vec a)
   {
@@ -107,10 +110,12 @@ struct PF_RVV_OPS
   {
     return __builtin_shufflevector(b, a, 0, 1, 6, 7);
   }
+  /* A shuffle, not a[0] = s: without zvl256b, GCC 14 runs out of registers
+     with the assignment in real_finalize for double, and then every address on
+     its stack needs a read of the vector length. */
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s)
   {
-    a[0] = s;
-    return a;
+    return __builtin_shufflevector(a, set1(s), 4, 1, 2, 3);
   }
   static ALWAYS_INLINE(Vec) reverse(Vec a) { return __builtin_shufflevector(a, a, 3, 2, 1, 0); }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a)
