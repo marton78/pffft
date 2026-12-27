@@ -242,6 +242,34 @@ foreach (_prec float double)
   endif()
 endforeach()
 
+# the twiddles of the setups against exact values: a program per precision that
+# compiles the library's sources itself, with the baseline's flags
+foreach (_prec float double)
+  string(TOUPPER "${_prec}" _PREC)
+  if (PFFFT_USE_TYPE_${_PREC})
+    set(_t test_twiddles_${_prec})
+    add_executable(${_t} test_twiddles.cpp ${PFFFT_SOURCE_DIR}/src/pffft_common.c)
+    pffft_kernel_cxx_flags(${_t})
+    target_set_c_arch_flags(${_t})
+    target_include_directories(${_t} PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft
+                                             ${PFFFT_SOURCE_DIR}/benchmarks)
+    target_compile_definitions(${_t} PRIVATE _USE_MATH_DEFINES PFFFT_STATIC_DEFINE PFFFT_ENABLE_${_PREC})
+    if (_prec STREQUAL "float")
+      target_compile_definitions(${_t} PRIVATE PFFFT_COMMON_NO_DOUBLE)
+    else()
+      target_compile_definitions(${_t} PRIVATE PFFFT_COMMON_NO_FLOAT)
+    endif()
+    if (NOT PFFFT_USE_SIMD)
+      target_compile_definitions(${_t} PRIVATE PFFFT_SIMD_DISABLE=1)
+    endif()
+    if (PFFFT_USE_SCALAR_VECT)
+      target_compile_definitions(${_t} PRIVATE PFFFT_SCALVEC_ENABLED=1)
+    endif()
+    target_link_libraries(${_t} ${ASANLIB} ${MATHLIB})
+    add_test(NAME ${_t} COMMAND ${_t})
+  endif()
+endforeach()
+
 # one rounding of the multiply-adds, where the backend has FMA instructions
 # (test_fused_rounding.c): a program per precision with the flags of the
 # library's baseline, and one per SIMD variant of a build that dispatches at

@@ -84,6 +84,7 @@ The kernels and the code around them are in class templates, most with a file of
 |---|---|
 | `api.hpp` | The C functions of the copy. They choose four or eight lanes |
 | `setup.hpp`, `factors.hpp` | `Setup`: the twiddles, the plan and the route of a transform; the order of the factors |
+| `twiddles.hpp` | How the twiddles are computed: `Roots`, one octant of the roots of unity as the table for the others |
 | `transform.hpp` | `Transform`: which steps run, and in which array |
 | `passes.hpp` | `Plan`, `Pass`; `Passes`: the loops over the passes of a plan |
 | `radix.hpp`, `radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
@@ -172,8 +173,9 @@ measurements.
 3. Let `factorize_real()` and `factorize_complex()` in `factors.hpp` use it. For a new prime factor,
    also change `RadixCounts` there and `is_valid_size()` in `sizes.hpp`, and the lengths that
    `pffft.h` and `pffft_double.h` describe.
-4. `tests/test_fft_factors.c` tests the lengths. [accuracy.md](accuracy.md) says how to test the
-   results: a change of the factors changes their last bits.
+4. `tests/test_fft_factors.c` tests the lengths, `tests/test_twiddles.cpp` the twiddles.
+   [accuracy.md](accuracy.md) says how to test the results: a change of the factors changes their
+   last bits.
 
 Optional: `SplitTop` and `Split::SplitSweepRadices` list the radices of their fused sweeps. Other
 radices run without the fusion.

@@ -1,16 +1,16 @@
-/* The factors of the length of a transform, and the twiddles.
+/* The factors of the length of a transform.
 
    Contract: The functions run when a setup is made. The length has no prime factor above 5
    (is_valid_size).
 
-   Needs: the layout (layout.hpp), divide_out, max_fft_size and M_PI (sizes.hpp).
+   Needs: the layout (layout.hpp), divide_out and max_fft_size (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 /*
-  The factors of a transform and the twiddles of its passes. n is the length
-  in vectors: complex ones for a complex transform, real ones for a real
-  transform. It is the product of the factors.
+  The factors of a transform. n is the length in vectors: complex ones for a
+  complex transform, real ones for a real transform. It is the product of the
+  factors.
 
   The complex transforms and the backward real one run the passes in the
   order of the list, the forward real transform in the reverse order.
@@ -83,79 +83,6 @@ struct RadixCounts
 };
 
 /*
-  *c and *s are the cosine and the sine of 2*pi*m/n, for every twiddle table of the setup.
-
-  The function reduces the angle exactly, with integers, to one of at most
-  pi/4. Then it evaluates the reduced angle in double precision. So the
-  twiddles are within about an ulp of double precision, and as good as
-  rounded in single precision.
-
-  The shorter form cos(m*(2*pi/n)) rounds angles of up to 2*pi. The error
-  grows with the angle, to several ulps near 2*pi. Every transform of a setup
-  uses the same twiddles, so these errors do not average out: they add up over
-  the passes. They would be most of the error of the f64 transforms
-  (docs/accuracy.md).
-
-  The function stores the two values and does not return them: for a returned
-  struct, Clang on Arm replaces the branches of the switch by conditional
-  selects. The branches are faster, because the CPU predicts them well.
-  The function is always inlined: GCC does not do so by itself, and the calls
-  make a setup slower.
-
-  0 <= m, 0 < n, and 4*m must not overflow (n <= max_fft_size).
-*/
-ALWAYS_INLINE(void) cos_sin_2pi_ps(int m, int n, Scalar* c, Scalar* s)
-{
-  m           %= n;
-  const int q  = (4 * m) / n; /* the angle is (q + r/n)*pi/2, 0 <= r < n */
-  const int r  = 4 * m - q * n;
-  /* above pi/4: pi/2*r/n = pi/2 - pi/2*(n - r)/n */
-  const bool   swap = 2 * r > n;
-  const double x    = (0.5 * M_PI * (swap ? n - r : r)) / n; /* 0 <= x <= pi/4 */
-  const double cx = cos(x), sx = sin(x);
-  const Scalar cr = (Scalar) (swap ? sx : cx), sr = (Scalar) (swap ? cx : sx);
-  switch (q) {
-  case 0:
-    *c = cr;
-    *s = sr;
-    break;
-  case 1:
-    *c = -sr;
-    *s = cr;
-    break;
-  case 2:
-    *c = -cr;
-    *s = -sr;
-    break;
-  default:
-    *c = sr;
-    *s = -cr;
-  }
-}
-
-/* The twiddles that combine the lanes of a transform of length N, for the
-   reordering (finalize and preprocess): for k = 0 .. Ncvec-1 and
-   m = 1 .. lanes-1 the pair
-     cos, sin of -2*pi*m*k/N.
-   e holds a block of 2*(lanes-1) vectors for every `lanes` values of k: the
-   cosines of m = 1, one k per lane, then the sines of m = 1, the cosines of
-   m = 2 and so on. Ncvec is a multiple of lanes. One lane needs none. */
-template <class L>
-void lane_twiddles(int N, int Ncvec, Scalar* e)
-{
-  constexpr int lanes = L::lanes;
-  for (int k = 0; k < Ncvec; ++k) {
-    int i = k / lanes;
-    int j = k % lanes;
-    for (int m = 0; m < lanes - 1; ++m) {
-      Scalar *c = &e[2 * (i * (lanes - 1) + m) * lanes + j], *s = c + lanes;
-      cos_sin_2pi_ps((m + 1) * k, N, c, s);
-      *s = -*s;
-    }
-  }
-}
-
-/*
   The order of the factors, of a real transform and of a complex one.
 
   A radix-8 pass takes the place of a 2 and a 4, and a radix-6 pass that of a 2 and a 3. This saves
@@ -220,26 +147,6 @@ Factors factorize_complex(int n)
       {8,                eight}
   };
   return Factors(n, order);
-}
-
-/* The twiddles of the passes: pass after pass in the order of the factors, and for each pass the
-   legs j = 1 .. ip-1. The pairs of a leg are cos, sin of 2*pi*i*j*l1/n with i = 0 .. ido-1 in a
-   complex transform, and i = 1 .. (ido-1)/2 in a real one. A leg takes ido elements of vec_per_elem
-   scalars. So a real leg has one scalar at its end that is not used, or two if ido is even.
-
-   wa has room for (n-1)*vec_per_elem scalars: the sum of (ip-1)*ido over the passes is n-1. */
-void pass_twiddles(const Factors& factors, int vec_per_elem, Scalar* wa)
-{
-  const int  n    = factors.length;
-  const bool real = vec_per_elem == 1;
-  factors.for_each_pass([&](int ip, int l1, int ido) {
-    const int first = real ? 1 : 0, pairs = real ? (ido - 1) / 2 : ido;
-    for (int j = 1; j < ip; ++j) {
-      for (int i = 0; i < pairs; ++i)
-        cos_sin_2pi_ps((first + i) * j * l1, n, &wa[2 * i], &wa[2 * i + 1]);
-      wa += ido * vec_per_elem;
-    }
-  });
 }
 
 } /* namespace */

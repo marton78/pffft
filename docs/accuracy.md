@@ -153,10 +153,11 @@ fuses nothing, so its bits differ from those of newer versions.
 
 ## The twiddles
 
-`cos_sin_2pi_ps()` in `src/fft/factors.hpp` reduces each angle exactly, with integers, before it
-computes the cosine and the sine. The shorter form `cos(m*(2*pi/n))` has errors of several ulps, and
-they add up over the passes. The error of an f64 complex transform of 98304 points was 7.0e-16 with
-that form, and is 2.7e-16 with the exact one.
+`Roots` in `src/fft/twiddles.hpp` reduces each angle exactly, with integers, to one of at most pi/4,
+before it computes the cosine and the sine. Up to eight angles have the same reduced one, so most
+values are computed once for all of them. The shorter form `cos(m*(2*pi/n))` has errors of several
+ulps, and they add up over the passes. The error of an f64 complex transform of 98304 points was
+7.0e-16 with that form, and is 2.7e-16 with the exact one.
 
 ## The reference
 

@@ -7,6 +7,9 @@ Setup
 find_route
 factorize_*
 cos_sin_2pi_ps
+compute
+octant_of
+setup_twiddles
 pass_twiddles
 lane_twiddles
 kind_of
