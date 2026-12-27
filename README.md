@@ -64,12 +64,14 @@ target_link_libraries(my_app PRIVATE PFFFT::PFFFT)
 
 ## Upgrading
 
-Older versions had their kernels in C. If you move from one of them:
+Version 2.0 is a rewrite of the library's internals in C++17. All functions of the C interface stay.
+If you move from an older version:
 
 - **Building needs a C++17 compiler,** of the same kind as the C compiler. Programs that use pffft
   can stay in C, and still link with the C compiler.
 - **On Windows, build with clang-cl or MinGW.** CMake refuses Microsoft's compiler (cl.exe).
   Programs that use an installed pffft may still be built with it ([Windows](#windows)).
+- **`find_package(pffft 1.3)` does not find version 2.** Ask for version 2.0, or for no version.
 - **If you build without CMake,** the list of sources and flags has changed ([Building by
   hand](#building-by-hand)). A program that calls the self-test of the SIMD code
   (`validate_pffft_simd()`, ...) also needs the files of the self-test.

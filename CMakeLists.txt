@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(PRETTY_FAST_FFT VERSION 1.4.0)
+project(PRETTY_FAST_FFT VERSION 2.0.0)
 
 # A project that includes pffft may set pffft's options as ordinary
 # variables before add_subdirectory(). By the old policy, option() deletes
