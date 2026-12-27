@@ -78,8 +78,8 @@ PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 
 typedef struct cpu_info {
   int arch;          /* PFFFT_CPU_* */
-  unsigned vendor;   /* x86: X86_*, 0 for another; Arm: the implementer, 0 if unknown */
-  unsigned id;       /* x86: family << 8 | model; Arm: the part number; 0 if unknown */
+  unsigned vendor;   /* x86: X86_*, 0 for another; Arm: the implementer; RISC-V: mvendorid; 0 if unknown */
+  unsigned id;       /* x86: family << 8 | model; Arm: the part number; RISC-V: marchid's low 32 bits; 0 if unknown */
   size_t cache[3];   /* bytes of the L1 data cache, the L2 and the L3 of the
                         core (of its cluster or CCD where shared); 0 if unknown */
   char vendor_text[13]; /* x86: cpuid's vendor string */
@@ -88,6 +88,47 @@ typedef struct cpu_info {
                         a build that dispatches at run time: PF_ARM_*, PF_RV_*,
                         PF_PPC_* (pf_cpu_features.h); 0 if not detected */
 } cpu_info;
+
+/* ---- Arm and 64-bit RISC-V, Linux and Android: sysfs ---- */
+#if (defined(__aarch64__) || defined(__arm__) || (defined(__riscv) && __riscv_xlen == 64)) && defined(__linux__)
+
+/* a number from /sys/devices/system/cpu/cpu<cpu>/<leaf>, with a suffix K
+   or M multiplied in; -1 if there is none */
+static long sysfs_number(int cpu, const char *leaf, char *text, size_t n) {
+  char path[96];
+  FILE *f;
+  long v;
+  char *end;
+  text[0] = 0;
+  snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/%s", cpu, leaf);
+  f = fopen(path, "r");
+  if (!f) return -1;
+  if (!fgets(text, (int)n, f)) text[0] = 0;
+  fclose(f);
+  v = strtol(text, &end, 0);
+  if (end == text) return -1;
+  if (*end == 'K') v <<= 10;
+  if (*end == 'M') v <<= 20;
+  return v;
+}
+
+/* the cache sizes of a core */
+static void sysfs_caches(int cpu, cpu_info *c) {
+  int i;
+  for (i = 0; i < 10; i++) {
+    char leaf[48], text[32];
+    long level, bytes;
+    snprintf(leaf, sizeof leaf, "cache/index%d/level", i);
+    level = sysfs_number(cpu, leaf, text, sizeof text);
+    if (level < 1 || level > 3) continue;
+    snprintf(leaf, sizeof leaf, "cache/index%d/type", i);
+    if (sysfs_number(cpu, leaf, text, sizeof text) == -1 && !strncmp(text, "Instruction", 11)) continue;
+    snprintf(leaf, sizeof leaf, "cache/index%d/size", i);
+    bytes = sysfs_number(cpu, leaf, text, sizeof text);
+    if (bytes > 0) c->cache[level - 1] = (size_t)bytes;
+  }
+}
+#endif
 
 /* ---- x86: cpuid (pf_cpu_features.h) ---- */
 #if defined(PF_X86_CPUID)
@@ -168,30 +209,10 @@ static void cpu_detect(cpu_info *c) {
 /* ---- Arm, Linux and Android: /proc/cpuinfo and sysfs ---- */
 #elif (defined(__aarch64__) || defined(__arm__)) && defined(__linux__)
 
-/* a number from /sys/devices/system/cpu/cpu<cpu>/<leaf>, with a suffix K
-   or M multiplied in; -1 if there is none */
-static long sysfs_number(int cpu, const char *leaf, char *text, size_t n) {
-  char path[96];
-  FILE *f;
-  long v;
-  char *end;
-  text[0] = 0;
-  snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/%s", cpu, leaf);
-  f = fopen(path, "r");
-  if (!f) return -1;
-  if (!fgets(text, (int)n, f)) text[0] = 0;
-  fclose(f);
-  v = strtol(text, &end, 0);
-  if (end == text) return -1;
-  if (*end == 'K') v <<= 10;
-  if (*end == 'M') v <<= 20;
-  return v;
-}
-
 static void cpu_detect(cpu_info *c) {
   char line[256];
   FILE *f = fopen("/proc/cpuinfo", "r");
-  int proc = -1, best = -1, i;
+  int proc = -1, best = -1;
   long best_key = -2;
   unsigned imp = 0;
   c->arch = PFFFT_CPU_ARM;
@@ -220,18 +241,38 @@ static void cpu_detect(cpu_info *c) {
   }
   fclose(f);
   if (best < 0) return;
-  for (i = 0; i < 10; i++) {
-    char leaf[48], text[32];
-    long level, bytes;
-    snprintf(leaf, sizeof leaf, "cache/index%d/level", i);
-    level = sysfs_number(best, leaf, text, sizeof text);
-    if (level < 1 || level > 3) continue;
-    snprintf(leaf, sizeof leaf, "cache/index%d/type", i);
-    if (sysfs_number(best, leaf, text, sizeof text) == -1 && !strncmp(text, "Instruction", 11)) continue;
-    snprintf(leaf, sizeof leaf, "cache/index%d/size", i);
-    bytes = sysfs_number(best, leaf, text, sizeof text);
-    if (bytes > 0) c->cache[level - 1] = (size_t)bytes;
+  sysfs_caches(best, c);
+}
+
+/* ---- 64-bit RISC-V, Linux and Android: /proc/cpuinfo and sysfs ---- */
+#elif defined(__riscv) && __riscv_xlen == 64 && defined(__linux__)
+
+/* The first core that /proc/cpuinfo lists: its vendor (mvendorid) and the low
+   32 bits of its marchid. Bit 63 only says that the vendor chose the number.
+   The file can be read in containers that refuse riscv_hwprobe. A kernel that
+   does not write these two lines leaves vendor and id 0. */
+static void cpu_detect(cpu_info *c) {
+  char line[1024]; /* "isa" can be long */
+  FILE *f = fopen("/proc/cpuinfo", "r");
+  int proc = -1, whole = 1;
+  c->arch = PFFFT_CPU_RISCV;
+  if (!f) return;
+  while (fgets(line, sizeof line, f)) {
+    const char *colon = strchr(line, ':');
+    const int start = whole; /* of a line, not of the rest of a long one */
+    whole = strchr(line, '\n') != NULL;
+    if (!start || !colon) continue;
+    if (!strncmp(line, "processor", 9)) {
+      if (proc >= 0) break;
+      proc = atoi(colon + 1);
+    } else if (!strncmp(line, "mvendorid", 9)) {
+      c->vendor = (unsigned)strtoul(colon + 1, NULL, 0);
+    } else if (!strncmp(line, "marchid", 7)) {
+      c->id = (unsigned)strtoul(colon + 1, NULL, 0);
+    }
   }
+  fclose(f);
+  if (proc >= 0) sysfs_caches(proc, c);
 }
 
 /* ---- Apple's arm64 chips: sysctl ---- */
@@ -293,6 +334,8 @@ static void cpu_detect(cpu_info *c) {
 static void cpu_detect(cpu_info *c) {
 #  if defined(__aarch64__) || defined(__arm__) || defined(_M_ARM64) || defined(_M_ARM64EC) || defined(_M_ARM)
   c->arch = PFFFT_CPU_ARM;
+#  elif defined(__riscv) && __riscv_xlen == 64
+  c->arch = PFFFT_CPU_RISCV;
 #  else
   c->arch = PFFFT_CPU_OTHER;
 #  endif
@@ -397,6 +440,8 @@ static int cpu_describe(char *buf, int len) {
     snprintf(id, sizeof id, "x86 %s family 0x%x model 0x%x", c.vendor_text, c.id >> 8, c.id & 0xff);
   else if (c.arch == PFFFT_CPU_ARM)
     snprintf(id, sizeof id, "Arm implementer 0x%02x part 0x%03x", c.vendor, c.id);
+  else if (c.arch == PFFFT_CPU_RISCV)
+    snprintf(id, sizeof id, "RISC-V vendor 0x%x arch 0x%x", c.vendor, c.id);
   else
     snprintf(id, sizeof id, "unknown CPU");
   cache_text(l1, sizeof l1, "L1d", c.cache[0]);

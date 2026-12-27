@@ -30,4 +30,7 @@ namespace {
 enum class PairAccess { none, loads, loads_and_stores };
 } /* namespace */
 
+/* A backend whose passes must not store whole lines (fft/layout.hpp) says so with a member
+   whole_lines = false. The other backends have no such member, which means true. */
+
 #endif

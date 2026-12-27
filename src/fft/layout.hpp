@@ -76,6 +76,11 @@ template <class OpsT>
 constexpr PairAccess pair_access_of<OpsT, std::void_t<decltype(OpsT::pair_access)>> =
     OpsT::pair_access;
 
+/* the member whole_lines of a backend's struct (simd/pf_ops_settings.h) */
+template <class OpsT, class = void> constexpr bool whole_lines_of = true;
+template <class OpsT>
+constexpr bool whole_lines_of<OpsT, std::void_t<decltype(OpsT::whole_lines)>> = OpsT::whole_lines;
+
 template <class BackendT, int Lanes>
 struct Layout
 {
@@ -94,7 +99,7 @@ struct Layout
   static constexpr int block_twiddles = 2 * (Lanes - 1);
   /* the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
      vectors of 16 bytes or 2 of 32 */
-  static constexpr bool whole_lines = (Lanes == 4);
+  static constexpr bool whole_lines = Lanes == 4 && whole_lines_of<Ops>;
   /* they have kernels that prefetch their output (PF_ALL; pass_policy.hpp says
      where they do not) */
   static constexpr bool prefetch = prefetch_code && !zen_target && HasPrefetch<Ops>::value;

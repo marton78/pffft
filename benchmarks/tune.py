@@ -365,6 +365,7 @@ def table_row(meta, best) -> str:
     cpu = meta.get("pffft_cpu", "")
     m_x86 = re.match(r"x86 (.+?) family 0x([0-9a-f]+) model 0x([0-9a-f]+)", cpu)
     m_arm = re.match(r"Arm implementer 0x([0-9a-f]+) part 0x([0-9a-f]+)", cpu)
+    m_rv = re.match(r"RISC-V vendor 0x([0-9a-f]+) arch 0x([0-9a-f]+)", cpu)
     if m_x86:
         vendor = {"GenuineIntel": "X86_INTEL", "AuthenticAMD": "X86_AMD", "HygonGenuine": "X86_HYGON"}.get(
             m_x86.group(1).strip(), "0")
@@ -373,6 +374,11 @@ def table_row(meta, best) -> str:
     elif m_arm:
         part = f"0x{int(m_arm.group(2), 16):03x}"
         head = f'PFFFT_CPU_ARM, 0x{int(m_arm.group(1), 16):02x}, {part}, {part}'
+    elif m_rv and int(m_rv.group(1), 16):
+        ident = f"0x{int(m_rv.group(2), 16):x}"
+        head = f'PFFFT_CPU_RISCV, 0x{int(m_rv.group(1), 16):x}, {ident}, {ident}'
+    elif m_rv:  # /proc/cpuinfo does not tell the vendor: a row for every RISC-V CPU
+        head = "PFFFT_CPU_RISCV, 0, 0, 0xFFFFFFFF"
     else:
         head = "PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF"
     values = []
@@ -417,6 +423,15 @@ def selftest() -> int:
     check(printed == [default[f] for f in columns], "a row has the value of each threshold in its column")
     row = table_row({"tuning default": header}, {"split": {"real": MIB, "cplx": NEVER}})
     check("BYTES(1 * MIB), NEVER, BYTES(102)," in row, "a row has the values that a sweep found")
+    for cpu, head in (
+        ("x86 AuthenticAMD family 0x19 model 0x1, L1d 32 KiB", "PFFFT_CPU_X86, X86_AMD, 0x1901, 0x1901"),
+        ("Arm implementer 0x41 part 0xd49, L1d 64 KiB", "PFFFT_CPU_ARM, 0x41, 0xd49, 0xd49"),
+        ("RISC-V vendor 0x710 arch 0x58000001, L1d 32 KiB", "PFFFT_CPU_RISCV, 0x710, 0x58000001, 0x58000001"),
+        ("RISC-V vendor 0x0 arch 0x0, L1d unknown", "PFFFT_CPU_RISCV, 0, 0, 0xFFFFFFFF"),
+        ("unknown CPU, L1d unknown", "PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF"),
+    ):
+        row = table_row({"cpu": "a CPU", "pffft_cpu": cpu, "tuning default": header}, {})
+        check(f'{{"a CPU", {head},' in row, f"a row matches '{cpu.partition(',')[0]}'")
     return 1 if failed else 0
 
 

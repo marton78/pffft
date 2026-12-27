@@ -72,6 +72,11 @@ struct PF_SCALAR_OPS
   /* as with SSE and AVX; the loads need only the alignment of one scalar */
   static constexpr int buffer_align = sizeof(Vec);
   static constexpr int stack_align  = alignof(Vec);
+#if defined(__riscv)
+  /* No whole-line stores (pf_ops_settings.h): float took up to 45% more time
+     with them on a SpacemiT X60, double up to 15% more. */
+  static constexpr bool whole_lines = false;
+#endif
 
   static ALWAYS_INLINE(Vec) zero() { return {0, 0, 0, 0}; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return {s, s, s, s}; }

@@ -13,6 +13,9 @@
     sizes come from /sys/devices/system/cpu on Linux, which Android often
     hides from apps. Apple's chips match implementer 0x61 (sysctl gives
     their caches, no part number).
+  - 64-bit RISC-V: mvendorid and the low 32 bits of marchid of the first
+    core (Linux: /proc/cpuinfo), e.g. vendor 0x710 (SpacemiT) and 0x58000001
+    (X60). The cache sizes come from /sys/devices/system/cpu.
   pffft_cpu_describe() prints what it found, and which row matched.
 
   Each threshold is a size of one array of the transform. It is either a
@@ -40,8 +43,9 @@
 #define PFFFT_CPU_OTHER 0
 #define PFFFT_CPU_X86   1
 #define PFFFT_CPU_ARM   2
+#define PFFFT_CPU_RISCV 3
 
-/* x86 vendors; Arm's are the implementer codes of the MIDR */
+/* x86 vendors; Arm's are the implementer codes of the MIDR, RISC-V's the values of mvendorid */
 #define X86_INTEL 1
 #define X86_AMD   2
 #define X86_HYGON 3
@@ -269,6 +273,15 @@ static const tuning_row tuning_rows[] = {
 #else
   {"Arm, other", PFFFT_CPU_ARM, 0, 0, 0xFFFFFFFF, NEOVERSE_THRESHOLDS},
 #endif
+
+  /* ---- RISC-V ----
+     SpacemiT X60 (the K1 of the Banana Pi F3, and the M1): 32 KiB of L1 data
+     cache, and an L2 of 512 KiB for four cores. The memory is slow, so splits
+     pay from about a third of the L2 on. The whole-line stores pay from half the L1
+     on, more than on any other CPU measured. Complex transforms always sweep
+     level by level. Other RISC-V CPUs take the last row: none was measured. */
+  {"SpacemiT X60", PFFFT_CPU_RISCV, 0x710, 0x58000001, 0x58000001,
+   BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, EIGHT_LANES},
 
   /* ---- anything else ---- */
   {"other", PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF,

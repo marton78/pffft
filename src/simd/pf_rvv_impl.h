@@ -63,6 +63,13 @@ struct PF_RVV_OPS
      and unaligned addresses, as with SSE and AVX. */
   static constexpr int buffer_align = sizeof(Vec);
   static constexpr int stack_align  = alignof(Vec);
+#if defined(__GNUC__) && !defined(__clang__)
+  /* No whole-line stores where a vector takes two registers (double without
+     zvl256b). GCC 14 runs out of registers in these loops: real transforms
+     took 20 to 55% more time on a SpacemiT X60, and 7 to 25% more in the
+     cache with GCC 15. Clang 19 gains from them. */
+  static constexpr bool whole_lines = 8 * sizeof(Vec) <= __riscv_v_min_vlen;
+#endif
 
   static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
   /* A literal, not a shuffle of one lane: without zvl256b, GCC 14 and 15 make
