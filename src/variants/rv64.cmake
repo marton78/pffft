@@ -19,10 +19,14 @@
 # length (VLEN), from V's minimum of 128 bits on. rv64_v256 is the same code
 # for CPUs with VLEN 256 or more, and fails where VLEN is 128. There, four
 # doubles fit into one register, and four floats into half of one. On a
-# SpacemiT K1 (VLEN 256), rv64_v256 took 35 to 62% less time than rv64_v for
-# double transforms, and 10 to 27% less for float ones (docs/platforms.md).
-# No variant assumes a VLEN above 256, as pffft has four lanes.
+# SpacemiT K1 (VLEN 256), rv64_v256 took 10 to 27% less time than rv64_v for
+# float transforms (docs/platforms.md). No variant assumes a VLEN above 256,
+# as pffft has four lanes.
+#
+# rv64_v has no code for double. Each vector would take two registers of 128
+# bits. On the K1 such code hardly beats the baseline: it is 38% slower with
+# GCC 14, 4% faster with GCC 15, and 2% faster with Clang 19.
 
 #             id         precisions requires                             GCC/Clang
-pffft_variant(rv64_v     f32,f64    "PF_RV_GC|PF_RV_V"                   "-march=rv64gcv")
+pffft_variant(rv64_v     f32        "PF_RV_GC|PF_RV_V"                   "-march=rv64gcv")
 pffft_variant(rv64_v256  f32,f64    "PF_RV_GC|PF_RV_V|PF_RV_VLEN256"     "-march=rv64gcv_zvl256b")

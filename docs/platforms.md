@@ -185,7 +185,7 @@ access](../README.md#targets-without-unaligned-memory-access).
 | Variant | Runs on |
 |---|---|
 | baseline, `4xScalar` | every CPU of the compiler's target: scalar code for RV64GC |
-| `RVV/rv64_v` | the vector extension V 1.0 |
+| `RVV/rv64_v`, float only | the vector extension V 1.0 |
 | `RVV/rv64_v256` | V 1.0 with vector registers of 256 bits or more |
 
 - Builds for Linux and Android have variants. If the compiler enables V already, as toolchains for
@@ -198,11 +198,14 @@ access](../README.md#targets-without-unaligned-memory-access).
   if the kernel has Linux's own support for vectors (6.5) and `vsetvli` behaves as in version 1.0. If
   the container answers with `ENOSYS`, pffft runs the baseline.
 - **Why two variants:** pffft has four lanes, so both have the same code in the source. But
-  `rv64_v` must work with registers of 128 bits. It takes two for a vector of doubles, and GCC takes
-  a detour through the stack for some operations. On a SpacemiT K1 (X60 cores, 256 bits),
-  `rv64_v256` took 60 to 62% less time for double transforms with GCC 14, 35 to 40% less with GCC
-  15, and 37 to 44% less with Clang 19. For float it took 23 to 27%, 18 to 22% and 10 to 11% less.
+  `rv64_v` must work with registers of 128 bits, and for that GCC takes a detour through the stack
+  for some operations. On a SpacemiT K1 (X60 cores, 256 bits), `rv64_v256` took 23 to 27% less time
+  for float transforms with GCC 14, 18 to 22% less with GCC 15, and 10 to 11% less with Clang 19.
   These are means over 16 to 16384 points, real and complex.
+- **Double with registers of 128 bits runs the baseline.** Each vector would take two registers. On
+  the K1, such code was 38% slower than the scalar baseline with GCC 14, and only 4 and 2% faster
+  with GCC 15 and Clang 19. A build whose compiler enables V, for example with `-march=rv64gcv`, has
+  this code as its baseline. If your CPU has registers of 256 bits, add `_zvl256b`.
 - A variant with `zvl512b` or more never runs, because pffft does not detect longer registers.
 
 **`-DTARGET_C_ARCH=auto`** (and `TARGET_CXX_ARCH`) is the `native` of RISC-V: it enables V if the

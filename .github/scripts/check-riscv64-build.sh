@@ -38,14 +38,14 @@ db=$build/compile_commands.json
 # with 1 when nothing matches, which is fine here
 cmds=$({ grep '"command": ' "$db" || [ $? -eq 1 ]; })
 variant_cmds=$({ grep -E 'src/variants/[A-Za-z0-9_]+_f(32|64)\.c' <<< "$cmds" || [ $? -eq 1 ]; })
-other_cmds=$({ grep -vE 'src/variants/[A-Za-z0-9_]+_f(32|64)\.c|test_fused_rounding_(float|double)_rv64_v(256)?_ops\.dir' <<< "$cmds" \
+other_cmds=$({ grep -vE 'src/variants/[A-Za-z0-9_]+_f(32|64)\.c|test_fused_rounding_(float_rv64_v|(float|double)_rv64_v256)_ops\.dir' <<< "$cmds" \
   || [ $? -eq 1 ]; })
 found=$({ grep -o -- '-march=[^ "]*' <<< "$other_cmds" || [ $? -eq 1 ]; } | sort -u)
 expected=${MARCH:+-march=$MARCH}
 echo "-march found: '$found', expected: '$expected'"
 [ "$found" = "$expected" ] || { echo "::error::unexpected -march"; exit 1; }
-# a build that dispatches compiles the two sources of each variant that
-# cmake reports (float and double) and those of their self-tests
+# a build that dispatches compiles a source for each variant and precision that
+# cmake reports (rv64_v has float only), and those of their self-tests
 # (validate_<id>_<precision>.cpp), each with the table's -march last, which the
 # compiler takes
 n=0
@@ -53,11 +53,11 @@ if [ -n "$variant_cmds" ]; then n=$(wc -l <<< "$variant_cmds"); fi
 echo "sources of SIMD variants: $n"
 if $dispatch; then
   want=0
-  for variant in rv64_v:rv64gcv rv64_v256:rv64gcv_zvl256b; do
-    id=${variant%:*} variant_march=${variant#*:}
-    grep -qE " \+ $id(,| \(| \+)" <<< "$DISPATCH" || continue
-    want=$((want + 4))
-    for src in "${id}_f32" "${id}_f64" "validate_${id}_f32" "validate_${id}_f64"; do
+  for variant in rv64_v_f32:rv64gcv rv64_v256_f32:rv64gcv_zvl256b rv64_v256_f64:rv64gcv_zvl256b; do
+    copy=${variant%:*} variant_march=${variant#*:}
+    grep -qE " \+ ${copy%_f*}(,| \(| \+)" <<< "$DISPATCH" || continue
+    want=$((want + 2))
+    for src in "$copy" "validate_$copy"; do
       cmd=$(grep "src/variants/$src\.cpp" <<< "$variant_cmds") \
         || { echo "::error::src/variants/$src.cpp is not compiled"; exit 1; }
       last=$({ grep -o -- '-march=[^ "]*' <<< "$cmd" || [ $? -eq 1 ]; } | tail -1)
