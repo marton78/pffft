@@ -18,17 +18,20 @@
    defines a table of its functions, <prefix>table, and stores a pointer to
    it in the head of every setup it makes (pffft_setup_head.h).
 
-   pffft_dispatch.c holds the public functions: pffft_new_setup() makes the
-   setup with the best variant this CPU runs, the others call the setup's
-   variant through its table.
+   pffft_dispatch.c holds the public functions for float, pffft_dispatch_double.c
+   those for double (both include pffft_dispatch_impl.h): pffft_new_setup() makes
+   the setup with the best variant this CPU runs, the others call the setup's
+   variant through its table. No object refers to the functions or tables of
+   both precisions: a program that links the static library and uses one
+   precision gets no code of the other.
 
    The self-test of each copy (fft/validate_simd.hpp) is in an object of its
    own, and the table does not mention it: a program that links the static
    library gets the self-tests only if it calls one. src/validate_pffft.cpp,
    src/validate_pffft_double.cpp, src/variants/validate_<id>_f32.cpp and
    validate_<id>_f64.cpp are compiled like the sources of the same names
-   without validate_, and src/validate_pffft_dispatch.c has their public
-   functions.
+   without validate_, and src/validate_pffft_dispatch.c and
+   src/validate_pffft_dispatch_double.c have their public functions.
 
    Between copies only pointers and scalars pass: the copies disagree on how
    a v4sf is passed by value. */

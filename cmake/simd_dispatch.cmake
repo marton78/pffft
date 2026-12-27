@@ -17,12 +17,12 @@
 # better than the baseline). It checks both with a small source on
 # src/pf_cpu_features.h (try_compile). The library then holds pffft.cpp and
 # pffft_double.cpp, the baseline, each followed by the sources of the
-# variants of its precision with their flags, and src/pffft_dispatch.c, the
-# public functions, last. The self-test of each copy (src/validate_pffft.cpp,
-# src/variants/validate_<id>_f32.cpp) is a source of its own right after the copy,
-# with the same flags, and src/validate_pffft_dispatch.c has the public functions
-# of the self-tests. Universal macOS builds
-# do not dispatch: each slice builds as without.
+# variants of its precision with their flags, and src/pffft_dispatch.c and
+# src/pffft_dispatch_double.c, the public functions, after them. The self-test of each
+# copy (src/validate_pffft.cpp, src/variants/validate_<id>_f32.cpp) is a source of its
+# own right after the copy, with the same flags, and src/validate_pffft_dispatch.c and
+# src/validate_pffft_dispatch_double.c have the public functions of the self-tests.
+# Universal macOS builds do not dispatch: each slice builds as without.
 # pffft decides with its options (TARGET_C_ARCH, TARGET_C_EXTRA, which set
 # its C and its C++ code alike) and with the compiler and flags of its
 # kernels, which are C++ (CMAKE_CXX_FLAGS, those of each configuration, the
@@ -375,7 +375,7 @@ function(pffft_simd_dispatch_sources out_front out_back)
             endforeach()
             list(LENGTH PFFFT_DISPATCH_IDS_${_p} _n)
             if (_n GREATER 4)
-                message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: at most 4 SIMD variants per precision (src/pffft_dispatch.c)")
+                message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: at most 4 SIMD variants per precision (src/pffft_dispatch_impl.h)")
             endif()
         endif()
     endforeach()
@@ -397,13 +397,16 @@ function(pffft_simd_dispatch_sources out_front out_back)
     endif()
 
     # per precision the baseline, then its variants, each with its self-test;
-    # the dispatcher and the public functions of the self-tests last
+    # the public functions of the self-tests last
     set(_front "")
+    set(_back "")
     foreach (_p f32 f64)
         if (_p STREQUAL "f32" AND PFFFT_USE_TYPE_FLOAT)
             list(APPEND _front src/pffft.cpp src/validate_pffft.cpp)
+            list(APPEND _back src/validate_pffft_dispatch.c)
         elseif (_p STREQUAL "f64" AND PFFFT_USE_TYPE_DOUBLE)
             list(APPEND _front src/pffft_double.cpp src/validate_pffft_double.cpp)
+            list(APPEND _back src/validate_pffft_dispatch_double.c)
         else()
             continue()
         endif()
@@ -413,7 +416,7 @@ function(pffft_simd_dispatch_sources out_front out_back)
         endforeach()
     endforeach()
     set(${out_front} "${_front}" PARENT_SCOPE)
-    set(${out_back} src/pffft_dispatch.c src/validate_pffft_dispatch.c PARENT_SCOPE)
+    set(${out_back} "${_back}" PARENT_SCOPE)
 endfunction()
 
 function(pffft_simd_dispatch_apply target)
@@ -424,10 +427,11 @@ function(pffft_simd_dispatch_apply target)
         return()
     endif()
     # a variant's sources and the self-tests include pffft.cpp or pffft_double.cpp,
-    # validate_pffft_dispatch.c includes pffft_dispatch.c: unity builds must not
+    # the sources *pffft_dispatch*.c pffft_dispatch_impl.h: unity builds must not
     # merge them
     set(_all src/pffft.cpp src/pffft_double.cpp src/validate_pffft.cpp src/validate_pffft_double.cpp
-             src/pffft_dispatch.c src/validate_pffft_dispatch.c)
+             src/pffft_dispatch.c src/pffft_dispatch_double.c
+             src/validate_pffft_dispatch.c src/validate_pffft_dispatch_double.c)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
         target_compile_definitions(${target} PRIVATE "PFFFT_REQUIRES_${_id}=${PFFFT_DISPATCH_REQUIRES_${_id}}")
     endforeach()

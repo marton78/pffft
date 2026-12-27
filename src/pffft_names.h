@@ -4,7 +4,7 @@
    pffftd_ (pffft.cpp, pffft_double.cpp). A build that dispatches has one copy
    per SIMD variant, each with the prefix pffft_<tag>_ or pffftd_<tag>_
    (pffft_dispatch.h), so that the copies can be linked together and the
-   tools tell them apart; the public names are then pffft_dispatch.c's. */
+   tools tell them apart; the public names are then pffft_dispatch_impl.h's. */
 #ifndef PF_VCAT
 #  define PF_VCAT_(a, b) a##b
 #  define PF_VCAT(a, b) PF_VCAT_(a, b)

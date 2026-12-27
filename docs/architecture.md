@@ -25,18 +25,27 @@ unnamed namespace, so that the copies do not collide in the linker.
 Without runtime dispatch, a library has one copy per precision. With it, there is a **baseline**,
 compiled with the compiler's own flags, and one more copy per **variant** and precision:
 `src/variants/<architecture>.cmake` lists the variants, and `src/variants/<id>_f32.cpp` is the
-translation unit. `src/pffft_dispatch.c` has the public functions then. A setup starts with a
-pointer to the function table of its copy, through which these functions call it. Only pointers and
-scalars pass between copies.
+translation unit. A setup starts with a pointer to the function table of its copy, through which the
+public functions call it. Only pointers and scalars pass between copies.
+
+The public functions that deal with the variants are in `src/pffft_dispatch.c` (f32) and
+`src/pffft_dispatch_double.c` (f64). Both include `src/pffft_dispatch_impl.h`. With runtime
+dispatch, these are all functions that make a setup or use one. Without it, they are only
+`pffft_new_setup_tuned()`, `pffft_default_variant()`, `pffft_variant_in_use()` and
+`pffft_variant_name()`: the copy itself has the others.
+
+A static link takes whole objects. So no object refers to the copies of both precisions: a program
+that uses one precision gets no code of the other. The tests `check_one_precision_float` and
+`check_one_precision_double` make sure of that.
 
 The self-test checks the SIMD operations of its copy. It is compiled with the same flags, from the
 same files with `PFFFT_VALIDATE_ONLY` defined. A variant has `src/variants/validate_<id>_f32.cpp`, and
-`src/validate_pffft_dispatch.c` has the public functions of the self-tests. No other object refers
-to these: a program that links the static library gets the self-test only if it calls it. The test
-`check_no_self_test` makes sure of that.
+`src/validate_pffft_dispatch.c` and `src/validate_pffft_dispatch_double.c` have the public functions
+of the self-tests. No other object refers to these: a program that links the static library gets the
+self-test only if it calls it. The test `check_no_self_test` makes sure of that.
 
 `src/pffft_common.c` is compiled once. It detects the CPU, reads the table of thresholds
-(`src/pffft_tuning.h`) and has the functions that serve both precisions.
+(`src/pffft_tuning.h`) and has the functions that serve both precisions. It refers to no copy.
 
 ## Backend and layout
 

@@ -13,6 +13,9 @@
 # * check_no_self_test: a program that links the static library and does not call
 #   the self-test of the SIMD operations does not contain it. Fixture: the same
 #   program with calls of the self-test.
+# * check_one_precision_float and _double: a program that links the static
+#   library and uses one precision does not contain the transforms of the other.
+#   Fixture: a program that uses both.
 # * check_exports_pffft (a shared library, ELF or Mach-O): the library
 #   exports every function that the public headers of its precisions declare
 #   with PFFFT_EXPORT, and the self-tests of the SIMD macros, and nothing
@@ -199,6 +202,41 @@ if (NOT BUILD_SHARED_LIBS AND NOT _link_lto)
   # (CMake wraps the message: where depends on the length of the path)
   set_tests_properties(check_no_self_test_fixture PROPERTIES
     PASS_REGULAR_EXPRESSION "contains[ \r\n]+the[ \r\n]+self-test")
+
+  # one precision only in the programs that use one: link-time optimisation could
+  # hide an object that should not be there. The check looks for names. A program of
+  # clang-cl has none: there the linker writes a map file, and the check reads that
+  # (/map in lower case: CMake makes /MAP a setting of the project, which Visual
+  # Studio does not pass on to lld-link). With /opt:noref the linker keeps unused
+  # functions: without it the map would not show that an object brought them in
+  if (PFFFT_USE_TYPE_FLOAT AND PFFFT_USE_TYPE_DOUBLE)
+    set(_map "")
+    if (MSVC)
+      set(_map ".map")
+      target_link_options(pffft_static_program PRIVATE "/map:$<TARGET_FILE:pffft_static_program>.map" /opt:noref)
+    endif()
+    set(_one_precision_script "${CMAKE_CURRENT_SOURCE_DIR}/../check_one_precision.cmake")
+    foreach (_p float double)
+      string(TOUPPER "${_p}" _P)
+      set(_t pffft_static_program_${_p})
+      add_executable(${_t} static_program.c)
+      target_compile_definitions(${_t} PRIVATE PFFFT_ENABLE_${_P})
+      target_link_libraries(${_t} PFFFT ${ASANLIB} ${MATHLIB})
+      if (MSVC)
+        target_link_options(${_t} PRIVATE "/map:$<TARGET_FILE:${_t}>.map" /opt:noref)
+      endif()
+      add_test(NAME ${_t} COMMAND ${_t})
+      add_test(NAME check_one_precision_${_p}
+        COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:${_t}>${_map}" -DPRECISION=${_p} -P "${_one_precision_script}")
+      add_test(NAME check_one_precision_fixture_${_p}
+        COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:pffft_static_program>${_map}" -DPRECISION=${_p}
+                -P "${_one_precision_script}")
+      set_tests_properties(check_one_precision_${_p} check_one_precision_fixture_${_p} PROPERTIES
+        SKIP_REGULAR_EXPRESSION "SKIPPED:")
+      set_tests_properties(check_one_precision_fixture_${_p} PROPERTIES
+        PASS_REGULAR_EXPRESSION "contains[ \r\n]+the[ \r\n]+transforms[ \r\n]+for")
+    endforeach()
+  endif()
 endif()
 
 # --- a shared library exports what the public headers declare, no more, no less

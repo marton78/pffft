@@ -32,8 +32,8 @@ void test_free(void *p) {
 
 #define malloc test_malloc
 #define free test_free
-#define PFFFT_COMMON_NO_DOUBLE /* only pffft.cpp (test_alloc_fail_pffft.cpp) */
 #include "pffft_common.c"
+#include "pffft_dispatch.c"
 #include "pffastconv.c"
 #undef malloc
 #undef free

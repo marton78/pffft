@@ -1,14 +1,72 @@
-/* One precision of the dispatcher of a build that dispatches at run time
-   (pffft_dispatch.h): the public functions, which call the variant of the
-   setup. Included by pffft_dispatch.c with PD_PREFIX the public prefix
-   (pffft_ or pffftd_), PD_SETUP, PD_SCALAR and PD_T the type of a variant's
-   table, after PD_VARIANT_1 to _4, the ids of the precision's variants
-   above the baseline in order of preference. With PFFFT_VALIDATE_ONLY
-   (validate_pffft_dispatch.c), the public functions are those of the
-   self-test, otherwise all others. */
+/* One precision of the public functions that deal with the SIMD variants
+   (pffft_tuning_t.variant). Included by pffft_dispatch.c and
+   pffft_dispatch_double.c, once each, with PD_PREFIX the public prefix (pffft_ or
+   pffftd_), PD_SETUP and PD_SCALAR, and PD_VARIANT_1 to _4, the ids of the
+   precision's variants above the baseline in order of preference.
+
+   A build that dispatches at run time (PFFFT_DISPATCH, pffft_dispatch.h) has
+   several variants. All public functions but those of pffft_common.c are here,
+   and call the variant of the setup. With PFFFT_VALIDATE_ONLY
+   (validate_pffft_dispatch.c and validate_pffft_dispatch_double.c), the functions
+   are those of the self-test instead.
+
+   Any other build has one variant, the backend that its compiler targets. Only
+   four functions are here, the others are in pffft.cpp and pffft_double.cpp. */
+
+#include "pffft_dispatch.h"
 
 #define PD(name) PF_VCAT(PD_PREFIX, name)
 #define PD_VALIDATE(name) PF_VCAT3(validate_, PD_PREFIX, name)
+
+/* for the functions of other objects that the public headers do not declare */
+#if (defined(__ELF__) || defined(__MACH__)) && (defined(__GNUC__) || defined(__clang__))
+#  define PD_HIDDEN __attribute__((visibility("hidden")))
+#else
+#  define PD_HIDDEN
+#endif
+
+#ifdef PFFFT_DISPATCH
+
+#include <stdio.h> /* FILE */
+
+#define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
+#include "pf_cpu_features.h"
+#include "pffft_setup_head.h"
+
+/* the features of this CPU (PF_X86_*, PF_ARM_*, PF_RV_* or PF_PPC_*), from
+   pffft_common.c, which detects them once */
+PD_HIDDEN unsigned pffft_priv_cpu_features(void);
+
+/* The variants above the baseline of each precision, in order of
+   preference (those of the table, src/variants/<architecture>.cmake, that
+   the build compiles): PFFFT_F32_VARIANT_1 to _4 and PFFFT_F64_VARIANT_1 to
+   _4 their ids, PFFFT_REQUIRES_<id> their requirements. */
+#if defined(PFFFT_F32_VARIANT_5) || defined(PFFFT_F64_VARIANT_5)
+#  error "pffft_dispatch_impl.h: at most 4 SIMD variants above the baseline per precision"
+#endif
+#if defined(PFFFT_VARIANT_1)
+#  error "pffft_dispatch_impl.h: PFFFT_VARIANT_1... are now PFFFT_F32_VARIANT_1... and PFFFT_F64_VARIANT_1..., one list per precision"
+#endif
+#define PFFFT_REQUIRES_OF(id) (PF_VCAT(PFFFT_REQUIRES_, id)) /* A|B: in parentheses */
+#define PFFFT_COVERED(id) \
+  (((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & PFFFT_REQUIRES_OF(id)) == PFFFT_REQUIRES_OF(id))
+/* a variant whose requirements the compiler's flags here, the baseline's,
+   enable already never runs (dispatch_has below); a build by hand where
+   that holds for all of them gains nothing (CMake does not dispatch then) */
+#if !defined(PFFFT_VALIDATE_ONLY) && \
+    !((defined(PFFFT_F32_VARIANT_1) && !PFFFT_COVERED(PFFFT_F32_VARIANT_1)) || \
+      (defined(PFFFT_F32_VARIANT_2) && !PFFFT_COVERED(PFFFT_F32_VARIANT_2)) || \
+      (defined(PFFFT_F32_VARIANT_3) && !PFFFT_COVERED(PFFFT_F32_VARIANT_3)) || \
+      (defined(PFFFT_F32_VARIANT_4) && !PFFFT_COVERED(PFFFT_F32_VARIANT_4)) || \
+      (defined(PFFFT_F64_VARIANT_1) && !PFFFT_COVERED(PFFFT_F64_VARIANT_1)) || \
+      (defined(PFFFT_F64_VARIANT_2) && !PFFFT_COVERED(PFFFT_F64_VARIANT_2)) || \
+      (defined(PFFFT_F64_VARIANT_3) && !PFFFT_COVERED(PFFFT_F64_VARIANT_3)) || \
+      (defined(PFFFT_F64_VARIANT_4) && !PFFFT_COVERED(PFFFT_F64_VARIANT_4)))
+#  warning "runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_F32_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/"
+#endif
+
+#define PD_T PD(variant_t)
+PFFFT_VARIANT_TABLE_TYPE(PD_T, PD_SETUP, PD_SCALAR)
 #define PD_TABLE(id) PF_VCAT3(PD_PREFIX, id, _table)
 
 /* PD_EACH_VARIANT(X): X(id) for each variant, the baseline first */
@@ -35,7 +93,7 @@
 #define PD_EACH_VARIANT(X) X(baseline) PD_WITH_1(X) PD_WITH_2(X) PD_WITH_3(X) PD_WITH_4(X)
 
 /* the tables of the variants */
-#define PD_EXTERN(id) extern const PD_T PD_TABLE(id) PFFFT_TABLE_HIDDEN;
+#define PD_EXTERN(id) extern const PD_T PD_TABLE(id) PD_HIDDEN;
 PD_EACH_VARIANT(PD_EXTERN)
 #undef PD_EXTERN
 #define PD_ENTRY(id) &PD_TABLE(id),
@@ -89,7 +147,7 @@ static const PD_T *PD(dispatch_best)(void) {
   return PD_BASELINE;
 }
 
-#ifndef PFFFT_VALIDATE_ONLY /* pffft_dispatch.c */
+#ifndef PFFFT_VALIDATE_ONLY /* pffft_dispatch.c, pffft_dispatch_double.c */
 
 PD_SETUP *PD(new_setup)(int N, pffft_transform_t transform) {
   return PD(dispatch_best)()->new_setup_tuned(N, transform, NULL);
@@ -172,14 +230,14 @@ const char *PD(variant_name)(int k) {
   return v ? v->name : NULL;
 }
 
-#else /* PFFFT_VALIDATE_ONLY: validate_pffft_dispatch.c */
+#else /* PFFFT_VALIDATE_ONLY: validate_pffft_dispatch.c, validate_pffft_dispatch_double.c */
 
 /* the self-tests of the variants (fft/validate_simd.hpp), in the order of
    dispatch_tables */
 #define PD_VALIDATE_VARIANT(id, name) PF_VCAT(PF_VCAT3(validate_, PD_PREFIX, id), name)
-#define PD_EXTERN(id)                                                      \
-  PFFFT_TABLE_HIDDEN void PD_VALIDATE_VARIANT(id, _simd)(void);            \
-  PFFFT_TABLE_HIDDEN int PD_VALIDATE_VARIANT(id, _simd_ex)(FILE *DbgOut);
+#define PD_EXTERN(id)                                             \
+  PD_HIDDEN void PD_VALIDATE_VARIANT(id, _simd)(void);            \
+  PD_HIDDEN int PD_VALIDATE_VARIANT(id, _simd_ex)(FILE *DbgOut);
 PD_EACH_VARIANT(PD_EXTERN)
 #undef PD_EXTERN
 typedef struct PD(self_test) {
@@ -212,13 +270,37 @@ PFFFT_EXPORT int PD_VALIDATE(simd_variant_ex)(int k, FILE *DbgOut) {
 
 #endif /* PFFFT_VALIDATE_ONLY */
 
-#undef PD_N_TABLES
-#undef PD_BASELINE
-#undef PD_EACH_VARIANT
-#undef PD_WITH_1
-#undef PD_WITH_2
-#undef PD_WITH_3
-#undef PD_WITH_4
-#undef PD
-#undef PD_VALIDATE
-#undef PD_TABLE
+#elif !defined(PFFFT_VALIDATE_ONLY) /* one variant */
+
+/* The functions of pffft.cpp and pffft_double.cpp that are called here are
+   hidden: in an ELF shared library a call to an exported one goes through
+   the PLT, and a new entry there would move all the code of the library.
+   pffft.cpp gives an exported function a hidden name (an alias) for that. */
+PD_HIDDEN PD_SETUP *PD(priv_new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
+#if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
+PD_HIDDEN const char *PD(priv_simd_arch)(void);
+#  define PD_SIMD_ARCH PD(priv_simd_arch)
+#else
+#  define PD_SIMD_ARCH PD(simd_arch)
+#endif
+
+/* whether tuning asks for a variant this build has: 0, the best, or 1;
+   a caller that knows no field variant asks for none */
+static int PD(simd_variant_ok)(const pffft_tuning_t *tuning) {
+  if (!tuning || tuning->size < offsetof(pffft_tuning_t, variant) + sizeof tuning->variant) return 1;
+  return tuning->variant == 0 || tuning->variant == 1;
+}
+
+PD_SETUP *PD(new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
+  return PD(simd_variant_ok)(tuning) ? PD(priv_new_setup_tuned)(N, transform, tuning) : NULL;
+}
+const char *PD(default_variant)(void) { return PD_SIMD_ARCH(); }
+const char *PD(variant_in_use)(const PD_SETUP *setup) { return setup ? PD_SIMD_ARCH() : NULL; }
+const char *PD(variant_name)(int k) { return k == 1 ? PD_SIMD_ARCH() : NULL; }
+
+#endif
+
+/* for a source that includes the files of both precisions (a unity build) */
+#undef PD_PREFIX
+#undef PD_SETUP
+#undef PD_SCALAR

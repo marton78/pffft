@@ -410,81 +410,15 @@ PFFFT_EXPORT int pffft_cpu_describe(char *buf, int len) { return cpu_describe(bu
 PFFFT_EXPORT int pffftd_cpu_describe(char *buf, int len) { return cpu_describe(buf, len); }
 
 
-/* ------------------------------------------------------------------------
-   The SIMD variants (pffft_tuning_t.variant). A build that dispatches at run
-   time (PFFFT_DISPATCH) has several per precision: pffft_dispatch.c holds
-   its public functions, and asks here for the CPU's features. Any other
-   build has one, the backend its compiler targets, variant 1.
-   CMake leaves out a precision the build does not have
-   (PFFFT_COMMON_NO_FLOAT, PFFFT_COMMON_NO_DOUBLE); a build by hand of one
-   precision defines it too.
-   ------------------------------------------------------------------------ */
-
 #ifdef PFFFT_DISPATCH
-
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
+/* for pffft_dispatch_impl.h: the features of the CPU, by which the public
+   functions choose a SIMD variant */
+#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
 __attribute__((visibility("hidden")))
-#endif
+#  endif
 unsigned pffft_priv_cpu_features(void) {
   cpu_info c;
   cpu_get(&c);
   return c.features;
 }
-
-#else /* one variant per precision */
-
-/* The functions of pffft.cpp and pffft_double.cpp that are called here are
-   hidden: in an ELF shared library a call to an exported one goes through
-   the PLT, and a new entry there would move all the code of the library.
-   pffft.cpp gives an exported function a hidden name (an alias) for that. */
-#if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
-#  define PFFFT_PRIV_HIDDEN __attribute__((visibility("hidden")))
-#  define PFFFT_PRIV_ALIASES 1
-#else
-#  define PFFFT_PRIV_HIDDEN
 #endif
-
-#if !defined(PFFFT_COMMON_NO_FLOAT) || !defined(PFFFT_COMMON_NO_DOUBLE)
-/* whether tuning asks for a variant this build has: 0, the best, or 1;
-   a caller that knows no field variant asks for none */
-static int simd_variant_ok(const pffft_tuning_t *tuning) {
-  if (!tuning || tuning->size < offsetof(pffft_tuning_t, variant) + sizeof tuning->variant) return 1;
-  return tuning->variant == 0 || tuning->variant == 1;
-}
-#endif
-
-#ifndef PFFFT_COMMON_NO_FLOAT
-PFFFT_PRIV_HIDDEN PFFFT_Setup *pffft_priv_new_setup_tuned(int N, pffft_transform_t transform,
-                                                         const pffft_tuning_t *tuning);
-#  ifdef PFFFT_PRIV_ALIASES
-PFFFT_PRIV_HIDDEN const char *pffft_priv_simd_arch(void);
-#  else
-#    define pffft_priv_simd_arch pffft_simd_arch
-#  endif
-
-PFFFT_Setup *pffft_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
-  return simd_variant_ok(tuning) ? pffft_priv_new_setup_tuned(N, transform, tuning) : NULL;
-}
-const char *pffft_default_variant(void) { return pffft_priv_simd_arch(); }
-const char *pffft_variant_in_use(const PFFFT_Setup *setup) { return setup ? pffft_priv_simd_arch() : NULL; }
-const char *pffft_variant_name(int k) { return k == 1 ? pffft_priv_simd_arch() : NULL; }
-#endif
-
-#ifndef PFFFT_COMMON_NO_DOUBLE
-PFFFT_PRIV_HIDDEN PFFFTD_Setup *pffftd_priv_new_setup_tuned(int N, pffft_transform_t transform,
-                                                           const pffft_tuning_t *tuning);
-#  ifdef PFFFT_PRIV_ALIASES
-PFFFT_PRIV_HIDDEN const char *pffftd_priv_simd_arch(void);
-#  else
-#    define pffftd_priv_simd_arch pffftd_simd_arch
-#  endif
-
-PFFFTD_Setup *pffftd_new_setup_tuned(int N, pffft_transform_t transform, const pffft_tuning_t *tuning) {
-  return simd_variant_ok(tuning) ? pffftd_priv_new_setup_tuned(N, transform, tuning) : NULL;
-}
-const char *pffftd_default_variant(void) { return pffftd_priv_simd_arch(); }
-const char *pffftd_variant_in_use(const PFFFTD_Setup *setup) { return setup ? pffftd_priv_simd_arch() : NULL; }
-const char *pffftd_variant_name(int k) { return k == 1 ? pffftd_priv_simd_arch() : NULL; }
-#endif
-
-#endif /* PFFFT_DISPATCH */

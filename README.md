@@ -124,7 +124,7 @@ Give them to `cmake` as `-D<option>=<value>`; `ccmake` and `cmake-gui` list all 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `PFFFT_USE_TYPE_FLOAT`, `PFFFT_USE_TYPE_DOUBLE` | ON | the precisions to build. PFFASTCONV and PFDSP need float |
+| `PFFFT_USE_TYPE_FLOAT`, `PFFFT_USE_TYPE_DOUBLE` | ON | the precisions to build. PFFASTCONV and PFDSP need float. A program that links the static library contains only the precisions that it uses, also if both are built |
 | `BUILD_SHARED_LIBS` | OFF | shared libraries instead of static ones |
 | `TARGET_C_ARCH` | `none` | build pffft for one kind of CPU: `native`, `haswell`, `armv7-a`, `rv64gcv` ... This is a value of `-march`, on PowerPC of `-mcpu`, with clang-cl also of `/arch` (`AVX2`). `none`: for every CPU of the compiler's target, with [several variants](#one-library-for-all-cpus) where possible |
 | `TARGET_CXX_ARCH` | `none` | the same for PFDSP and the convolution benchmark |
@@ -193,10 +193,11 @@ or, with the sources in a folder or submodule, `add_subdirectory(pffft)`.
 Without CMake, compile the kernels, which are C++17, and the C files. For one kind of CPU:
 
 ```sh
-cc  -O3 -std=c99 -Iinclude -Iinclude/pffft -c src/pffft_common.c
+cc  -O3 -std=c99 -Iinclude -Iinclude/pffft \
+    -c src/pffft_common.c src/pffft_dispatch.c src/pffft_dispatch_double.c
 c++ -O3 -std=c++17 -fno-exceptions -fno-rtti -Iinclude -Iinclude/pffft \
     -c src/pffft.cpp src/pffft_double.cpp
-ar rcs libpffft.a pffft_common.o pffft.o pffft_double.o
+ar rcs libpffft.a pffft.o pffft_double.o pffft_common.o pffft_dispatch.o pffft_dispatch_double.o
 ```
 
 These are the flags for Clang. With GCC, add `-ffp-contract=on` to the C++ flags: GCC's default can
@@ -207,8 +208,8 @@ give a transform other bits in place than out of place. (Except on RISC-V, where
 - For scalar code, add `-DPFFFT_SIMD_DISABLE=1` to the C++ flags. For scalar code and on a CPU
   without SIMD, add `-DPFFFT_SCALVEC_ENABLED=1` too, as CMake does. The scalar code has one lane
   otherwise.
-- If you build only one precision, define `PFFFT_COMMON_NO_DOUBLE` or `PFFFT_COMMON_NO_FLOAT` for
-  all C files of pffft.
+- If you need only `float`, leave out `src/pffft_double.cpp` and `src/pffft_dispatch_double.c`. For
+  only `double`, leave out `src/pffft.cpp` and `src/pffft_dispatch.c`.
 - On Windows, the headers declare the functions of a DLL. For a static library, define
   `PFFFT_STATIC_DEFINE` for its sources and for the programs that use it (`PFFASTCONV_STATIC_DEFINE`
   for PFFASTCONV and `PFDSP_STATIC_DEFINE` for PFDSP). For a DLL, define `PFFFT_EXPORTS` for its
