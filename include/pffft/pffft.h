@@ -97,10 +97,11 @@
 
    - The unordered spectrum has the same values in an internal order, which
    saves the time for sorting them. The order depends on the build, the CPU
-   and the tuning. For example, x86-64 runs some complex transforms with eight
-   lanes, in another order than with four. Give an unordered spectrum only to
-   the setup that made it, or to a setup of the same library, precision,
-   length and kind that was made with the same tuning on the same kind of CPU.
+   and the tuning. For example, some CPUs run some complex transforms with
+   eight lanes, in another order than with four. Give an unordered spectrum
+   only to the setup that made it, or to a setup of the same library,
+   precision, length and kind that was made with the same tuning on the same
+   kind of CPU.
    Store, send or compare ordered spectra.
 */
 
@@ -254,8 +255,9 @@ extern "C" {
   /* The number of lanes behind the lengths that pffft_min_fft_size() and
      pffft_is_valid_size() give: 4 with a SIMD backend or the four-lane
      scalar code (4xScalar), 1 with the one-lane scalar code. It does not say
-     whether a setup runs with eight lanes. Some complex setups on x86-64 do:
-     32-bit floats with AVX2 and FMA, 64-bit ones with AVX-512. */
+     whether a setup runs with eight lanes. Some complex setups do: 32-bit
+     floats with AVX2 and FMA or with RISC-V vector registers of 256 bits,
+     64-bit floats with AVX-512. */
   PFFFT_EXPORT int pffft_simd_size(void);
 
   /* The SIMD backend of the variant that pffft_new_setup() takes on this CPU:

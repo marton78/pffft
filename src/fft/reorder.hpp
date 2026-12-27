@@ -129,7 +129,11 @@ template <class L> struct Reorder
         auto move_element = [&](ptrdiff_t k, int q) ALWAYS_INLINE_LAMBDA {
           const ptrdiff_t i = lanes * k + q, c = k + q * blocks; /* internal, canonical */
           Reg             a, b;
-          if (direction == PFFFT_FORWARD) {
+          if constexpr (L::interleaved_access) { /* one instruction, so there is no order */
+            if (direction == PFFFT_FORWARD)
+              Ops::store_interleaved(vout + 2 * c, vin[2 * i], vin[2 * i + 1]);
+            else Ops::load_interleaved(vin + 2 * c, vout[2 * i], vout[2 * i + 1]);
+          } else if (direction == PFFFT_FORWARD) {
             INTERLEAVE2(vin[2 * i], vin[2 * i + 1], a, b);
             vout[2 * c]     = a;
             vout[2 * c + 1] = b;
@@ -139,6 +143,15 @@ template <class L> struct Reorder
             vout[2 * i + 1] = b;
           }
         };
+        if constexpr (L::interleaved_access) {
+          /* The loop below reads eight streams at a time in the backward direction. For arrays of
+             more than 32 KiB, reading one stream after the other is faster (docs/tuning.md). */
+          if (direction == PFFFT_BACKWARD && L::block_vecs * blocks * sizeof(Vec) > 32768) {
+            for (int q = 0; q < lanes; ++q)
+              for (ptrdiff_t k = 0; k < blocks; ++k) move_element(k, q);
+            return;
+          }
+        }
         for (ptrdiff_t k = 0; k < blocks; ++k) {
 #pragma GCC unroll reorder_unroll
           for (int q = 0; q < lanes; ++q) move_element(k, q);

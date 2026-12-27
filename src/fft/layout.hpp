@@ -70,6 +70,14 @@ template <class OpsT>
 struct HasPrefetch<OpsT, std::void_t<decltype(&OpsT::prefetch)>> : std::true_type
 {};
 
+/* whether a backend's struct has the member interleaved_access, and so the functions
+   store_interleaved and load_interleaved */
+template <class OpsT, class = void> struct HasInterleavedAccess : std::false_type
+{};
+template <class OpsT>
+struct HasInterleavedAccess<OpsT, std::void_t<decltype(OpsT::interleaved_access)>> : std::true_type
+{};
+
 /* the member pair_access of a backend's struct (simd/pf_ops_settings.h) */
 template <class OpsT, class = void> constexpr PairAccess pair_access_of = PairAccess::none;
 template <class OpsT>
@@ -105,6 +113,8 @@ struct Layout
   static constexpr bool prefetch = prefetch_code && !zen_target && HasPrefetch<Ops>::value;
   /* they have kernels with two vectors per register (PF_ROWS and PF_RI*) */
   static constexpr bool wide = Wide::built;
+  /* INTERLEAVE2_AT and UNINTERLEAVE2_AT use functions of the backend */
+  static constexpr bool interleaved_access = HasInterleavedAccess<Ops>::value;
   /* the reorder kernels load, and store, pairs of scalars */
   static constexpr bool load_by_pairs  = pair_access_of<Ops> != PairAccess::none;
   static constexpr bool store_by_pairs = pair_access_of<Ops> == PairAccess::loads_and_stores;

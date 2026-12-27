@@ -418,17 +418,35 @@ foreach (_p COMPILE_DEFINITIONS COMPILE_OPTIONS)
   endif()
 endforeach()
 
+# whether the library's options tell the compiler that registers have 256 bits
+if (PFFFT_TARGET_PROCESSOR STREQUAL "riscv64")
+  include(CheckCXXSourceCompiles)
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" _cfg)
+  get_target_property(_v PFFFT COMPILE_OPTIONS)
+  _pffft_eval_compile_options(CXX "${_cfg}" "${_v}" _flags _unevaluated)
+  string(REPLACE ";" " " CMAKE_REQUIRED_FLAGS "${_flags}")
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+  unset(PFFFT_RISCV_VLEN256 CACHE) # the options can change
+  check_cxx_source_compiles("#if __riscv_v_min_vlen < 256\n#error\n#endif\nint i;" PFFFT_RISCV_VLEN256)
+  unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+  unset(CMAKE_REQUIRED_FLAGS)
+endif()
+
 # pffft_has_eight_lanes(<out> <F32|F64> [<id>])
 # Whether the kernels of a precision must have complex transforms with eight
 # lanes, in the variant <id> or in the baseline: 64-bit x86 code for AVX2 and
-# FMA (float) or for AVX-512F and FMA (double). For a variant, the CPU features
-# that it requires say so. For a baseline, only values of TARGET_C_ARCH that say
-# so count (not "native", and not flags given in another way).
+# FMA (float) or for AVX-512F and FMA (double), 64-bit RISC-V code for vector
+# registers of 256 bits or more (float). For a variant, the CPU features that it
+# requires say so. For a baseline, the compiler says so on RISC-V
+# (PFFFT_RISCV_VLEN256). On x86, only values of TARGET_C_ARCH that say so count
+# (not "native", and not flags given in another way).
 function(pffft_has_eight_lanes out prec)
   set(_has OFF)
   if (ARGC GREATER 2)
     set(_req "${PFFFT_DISPATCH_REQUIRES_${ARGV2}}")
-    if (_req MATCHES "PF_X86_V4")
+    if (_req MATCHES "PF_RV_VLEN256" AND prec STREQUAL "F32")
+      set(_has ON)
+    elseif (_req MATCHES "PF_X86_V4")
       set(_has ON)
     elseif (_req MATCHES "PF_X86_(V3|FMA)")
       if (prec STREQUAL "F32")
@@ -441,14 +459,21 @@ function(pffft_has_eight_lanes out prec)
       endif()
     endif()
   elseif ("${TARGET_C_ARCH}" MATCHES "^(x86-64-v4|AVX512F?)$"
-          OR (prec STREQUAL "F32" AND "${TARGET_C_ARCH}" MATCHES "^(haswell|x86-64-v3|AVX2)$"))
+          OR (prec STREQUAL "F32" AND "${TARGET_C_ARCH}" MATCHES "^(haswell|x86-64-v3|AVX2)$")
+          OR (prec STREQUAL "F32" AND PFFFT_RISCV_VLEN256))
     set(_has ON)
   endif()
   # a toolchain file may name the processor x86_64 for 32-bit code too
   # (mingw-w32-i686.cmake); CMake before 3.20 reports ARM64EC as x64
-  if (PFFFT_KERNEL_NO_WIDE OR NOT PFFFT_USE_SIMD OR NOT PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64)$"
+  if (PFFFT_KERNEL_NO_WIDE OR NOT PFFFT_USE_SIMD OR NOT PFFFT_TARGET_PROCESSOR MATCHES "^(x86_64|x64|amd64|riscv64)$"
       OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR "${CMAKE_GENERATOR_PLATFORM}" MATCHES "^[Aa][Rr][Mm]64[Ee][Cc]$"
       OR "${PFFFT_KERNEL_FLAGS}" MATCHES "-mno-(avx|fma)")
+    set(_has OFF)
+  endif()
+  # older compilers do not have the RISC-V struct (src/simd/pf_rvv_float.h)
+  if (PFFFT_TARGET_PROCESSOR STREQUAL "riscv64" AND
+      ((CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14) OR
+       (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 17)))
     set(_has OFF)
   endif()
   set(${out} ${_has} PARENT_SCOPE)

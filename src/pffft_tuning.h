@@ -132,13 +132,13 @@ typedef struct tuning_row {
    was measured. The [re | im] kernels run there too. */
 #define NO_WIDE_ROWS NEVER, NEVER, WIDE_ROWS_MAX
 
-/* Eight lanes on x86-64 (new_setup() in fft/api.hpp): complex transforms of
-   multiples of 64 points with eight floats (AVX2) or doubles (AVX-512) per
-   vector, at every length that is not split. Some Xeons lose with them at a
-   few lengths in double precision. A lower limit would lose more: at other
-   lengths, and in single precision, which has the same limit. The CPUs of
-   NO_WIDE_ROWS never take them: the 8x8 transposes need twice the shuffles
-   of two 4x4 ones there. */
+/* Eight lanes (new_setup() in fft/api.hpp): complex transforms of multiples of
+   64 points with eight floats (AVX2, or RISC-V with 256-bit registers) or
+   doubles (AVX-512) per vector, at every length up to the split limit. Some
+   Xeons lose with them at a few lengths in double precision. A lower limit
+   would lose more: at other lengths, and in single precision, which has the
+   same limit. The CPUs of NO_WIDE_ROWS never take them: the 8x8 transposes
+   need twice the shuffles of two 4x4 ones there. */
 #define EIGHT_LANES NEVER
 #define NO_EIGHT_LANES BYTES(0)
 
@@ -277,11 +277,13 @@ static const tuning_row tuning_rows[] = {
   /* ---- RISC-V ----
      SpacemiT X60 (the K1 of the Banana Pi F3, and the M1): 32 KiB of L1 data
      cache, and an L2 of 512 KiB for four cores. The memory is slow, so splits
-     pay from about a third of the L2 on. The whole-line stores pay from half the L1
-     on, more than on any other CPU measured. Complex transforms always sweep
-     level by level. Other RISC-V CPUs take the last row: none was measured. */
+     pay from about a third of the L2 on. The whole-line stores pay from half
+     the L1 on, more than on any other CPU measured. Complex transforms always
+     sweep level by level. Below 512 KiB, eight lanes without a split are
+     faster than four with one. Other RISC-V CPUs take the last row: none was
+     measured. */
   {"SpacemiT X60", PFFFT_CPU_RISCV, 0x710, 0x58000001, 0x58000001,
-   BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, BYTES(512 * KIB - 1)},
 
   /* ---- anything else ---- */
   {"other", PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF,

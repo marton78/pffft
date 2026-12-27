@@ -29,7 +29,8 @@ python3 benchmarks/accuracy.py master . --target rosetta --tune '*=eight=0'   # 
 python3 benchmarks/accuracy.py master . -v               # print every length, not only the bad ones
 ```
 
-**On x86-64 with AVX2, check four and eight lanes separately** ([Eight lanes](#eight-lanes)).
+**On x86-64 with AVX2, and on RISC-V with 256-bit registers, check four and eight lanes separately**
+([Eight lanes](#eight-lanes)).
 Without `--tune '*=eight=0'` or `--no-split`, the check fails there: the split library gives other
 bits.
 
@@ -108,10 +109,11 @@ to give the same bits.
 
 ## Eight lanes
 
-On x86-64, some complex transforms use eight lanes ([tuning.md](tuning.md) has the conditions). They
-compute in another order than four lanes, so their bits differ. Split transforms always use four
-lanes. So the split library gives other bits than the default library at these lengths, and the
-comparison between the two fails. Check the two kinds of code separately:
+On x86-64 and on RISC-V with 256-bit registers, some complex transforms use eight lanes
+([tuning.md](tuning.md) has the conditions). They compute in another order than four lanes, so their
+bits differ. Split transforms always use four lanes. So the split library gives other bits than the
+default library at these lengths, and the comparison between the two fails. Check the two kinds of
+code separately:
 
 ```sh
 # The four-lane code, split transforms included

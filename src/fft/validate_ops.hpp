@@ -102,15 +102,24 @@ template <class L> struct OpsTest
     expect("VMUL", VMUL(a, b), {9, 20, 33, 48, 65, 84, 105, 128});
     expect("VMADD", VMADD(a, b, c), {26, 38, 52, 68, 86, 106, 128, 152});
     expect("VNMADD", VNMADD(a, b, c), {8, -2, -14, -28, -44, -62, -82, -104});
-    expect("VSWAPHL", VSWAPHL(a, b), {9, 10, 11, 12, 5, 6, 7, 8});
 
     Vec p, q;
-    INTERLEAVE2(a, b, p, q);
-    expect("INTERLEAVE2 lo", p, {1, 9, 2, 10, 3, 11, 4, 12});
-    expect("INTERLEAVE2 hi", q, {5, 13, 6, 14, 7, 15, 8, 16});
-    UNINTERLEAVE2(a, b, p, q);
-    expect("UNINTERLEAVE2 even", p, {1, 3, 5, 7, 9, 11, 13, 15});
-    expect("UNINTERLEAVE2 odd", q, {2, 4, 6, 8, 10, 12, 14, 16});
+    if constexpr (!L::interleaved_access) { /* else the backend does not have these */
+      expect("VSWAPHL", VSWAPHL(a, b), {9, 10, 11, 12, 5, 6, 7, 8});
+      INTERLEAVE2(a, b, p, q);
+      expect("INTERLEAVE2 lo", p, {1, 9, 2, 10, 3, 11, 4, 12});
+      expect("INTERLEAVE2 hi", q, {5, 13, 6, 14, 7, 15, 8, 16});
+      UNINTERLEAVE2(a, b, p, q);
+      expect("UNINTERLEAVE2 even", p, {1, 3, 5, 7, 9, 11, 13, 15});
+      expect("UNINTERLEAVE2 odd", q, {2, 4, 6, 8, 10, 12, 14, 16});
+    }
+    Vec two[2];
+    INTERLEAVE2_AT(a, b, two, 0);
+    expect("INTERLEAVE2_AT lo", two[0], {1, 9, 2, 10, 3, 11, 4, 12});
+    expect("INTERLEAVE2_AT hi", two[1], {5, 13, 6, 14, 7, 15, 8, 16});
+    UNINTERLEAVE2_AT(two, 0, p, q);
+    expect("UNINTERLEAVE2_AT even", p, {1, 2, 3, 4, 5, 6, 7, 8});
+    expect("UNINTERLEAVE2_AT odd", q, {9, 10, 11, 12, 13, 14, 15, 16});
 
     Vec rows[16], back[16], r[8]; /* 8 rows, one vector apart */
     for (int s = 0; s < 8; ++s) rows[2 * s] = VLOAD_ALIGNED(x + 8 * s);

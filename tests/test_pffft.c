@@ -932,7 +932,8 @@ static int test_tuning(void)
 }
 
 /* Complex setups with and without eight lanes (eight_lanes_max_complex;
-   x86-64 builds for AVX2 and FMA, or AVX-512F and FMA for double): the same
+   x86-64 builds for AVX2 and FMA, or AVX-512F and FMA for double; float in
+   64-bit RISC-V builds for vector registers of 256 bits): the same
    ordered transform up to rounding, both directions, for lengths that are
    multiples of 64 (with the factors 3 and 5 of the radix-6 plan). The setup
    with eight lanes is consistent with itself: transform + zreorder gives the
@@ -940,10 +941,10 @@ static int test_tuning(void)
    the three convolutions agree with those of four lanes. Elsewhere both setups
    run four lanes and agree exactly.
    The order of the unordered output tells the two apart. With
-   --eight-lanes, a setup must run eight lanes up to the limits that the
-   tuning allows (eight_lanes_max_complex and split_max_complex). In every
-   build, a setup must run four lanes above split_max_complex. Returns 1 on
-   failure. */
+   --eight-lanes, a setup must run eight lanes up to eight_lanes_max_complex,
+   even if split_max_complex is smaller. In every build, a setup must run four
+   lanes above eight_lanes_max_complex, and above split_max_complex if
+   eight_lanes_max_complex is SIZE_MAX. Returns 1 on failure. */
 static int test_eight_lanes(void)
 {
   static const int sizes[] = {64, 128, 192, 320, 960, 1536, 1920, 4096, 15360, 65536};
@@ -958,7 +959,7 @@ static int test_eight_lanes(void)
     PF(default_tuning)(&eight, sizeof eight);
     if (g_tuning) eight.variant = g_tuning->variant;
     eight.eight_lanes_max_complex = bytes;
-    eight.split_max_complex = bytes;
+    eight.split_max_complex = i % 2 ? bytes : bytes - 1; /* no effect on eight lanes */
     four = eight;
     four.eight_lanes_max_complex = 0;
     s8 = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &eight);
@@ -1016,16 +1017,18 @@ static int test_eight_lanes(void)
         printf("complex %d: the setup does not run eight lanes\n", N);
         ret = 1;
       }
-      /* the same for arrays one byte too large for split_max_complex */
-      {
+      /* four lanes for arrays one byte too large for eight_lanes_max_complex,
+         or if this is SIZE_MAX for split_max_complex */
+      for (d = 0; d < 2; ++d) {
         setup_t *split8, *split4;
-        eight.split_max_complex = four.split_max_complex = bytes - 1;
+        eight.eight_lanes_max_complex = d ? (size_t)-1 : bytes - 1;
+        eight.split_max_complex = four.split_max_complex = d ? bytes - 1 : bytes;
         split8 = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &eight);
         split4 = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &four);
         if (split8) PF(transform)(split8, x, y8, w, PFFFT_FORWARD);
         if (split4) PF(transform)(split4, x, y4, w, PFFFT_FORWARD);
         if (!split8 || !split4 || memcmp(y8, y4, bytes)) {
-          printf("complex %d: the setup runs eight lanes above split_max_complex\n", N);
+          printf("complex %d: the setup runs eight lanes above %s\n", N, d ? "split_max_complex" : "eight_lanes_max_complex");
           ret = 1;
         }
         PF(destroy_setup)(split8);
