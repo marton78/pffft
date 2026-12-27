@@ -43,6 +43,17 @@ template <class L> struct CplxBlock8
     VSTORE_TRANSPOSE8_IN_ORDER(out, 2, r0, r1, r2, r3, r4, r5, r6, r7);
     VSTORE_TRANSPOSE8(out + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);
   }
+  /* The same, but each store writes a whole vector. Some backends write halves in
+     store_transposed(). That is faster, but not if the vectors are loaded right after: a load has
+     to wait until both halves are in the cache. */
+  ALWAYS_INLINE(void) store_transposed_whole(Vec* out) const
+  {
+    alignas(Ops::stack_align) Vec rows[L::block_vecs];
+    CplxBlock8                    transposed;
+    store(rows);
+    transposed.load_transposed(rows);
+    transposed.store(out);
+  }
 
   /* The other side of the steps: r_s and i_s have the elements 8k .. 8k+7 plus s * Ncvec of the
      whole transform. In the order of an unordered transform, they follow each other: */

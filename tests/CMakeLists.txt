@@ -382,6 +382,15 @@ if (EMSCRIPTEN)
 endif()
 add_test(NAME test_in_place COMMAND test_in_place)
 
+# the functions for single short lengths against the general code
+add_executable( test_short_transforms test_short_transforms.c test_short_transforms_impl.h )
+pffft_test_precisions(test_short_transforms)
+if (PFFFT_DISABLE_SHORT_TRANSFORMS)
+  target_compile_definitions(test_short_transforms PRIVATE PFFFT_DISABLE_SHORT_TRANSFORMS=1)
+endif()
+target_link_libraries(test_short_transforms PFFFT ${ASANLIB} ${MATHLIB})
+add_test(NAME test_short_transforms COMMAND test_short_transforms)
+
 # buffers aligned to 16 bytes, and to less where a variant takes less
 add_executable( test_pffft_align16 test_pffft_align16.c test_pffft_align16_impl.h )
 pffft_test_precisions(test_pffft_align16)

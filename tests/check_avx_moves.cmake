@@ -9,6 +9,10 @@
 # its own (validate_<id>_f64). Fails also if the object has no unaligned ymm
 # moves at all: then the check would pass for nothing. EIGHT_LANES says that
 # the object must have the code with eight lanes too (EightApi).
+# The functions of the short transforms (short_forward, short_backward) are not
+# checked: their arrays on the stack are aligned to 64 bytes, and the compiler
+# also uses other registers than rsp and rbp for them. test_pffft_align16
+# runs these functions on buffers aligned to 16 bytes.
 #   cmake -DOBJDUMP=<objdump> -DLIB=<libpffft.a> -DMEMBER=x86_64_v3_f64 -DEIGHT_LANES=OFF -P check_avx_moves.cmake
 if (NOT OBJDUMP)
   message("SKIPPED: no objdump found")
@@ -53,6 +57,7 @@ string(REGEX MATCHALL "\n[0-9a-f]+ <[^\n]*>:|movq?[ \t]+%rsp, ?%rbp|mov[ \t]+rbp
 set(bad "")
 set(rbp_indexed "") # this function's moves on rbp with an index register
 set(rbp_frame FALSE)
+set(skip FALSE)
 foreach (line IN LISTS lines ITEMS "\nend")
   if (line MATCHES "^\n")
     if (NOT rbp_frame)
@@ -60,6 +65,12 @@ foreach (line IN LISTS lines ITEMS "\nend")
     endif()
     set(rbp_indexed "")
     set(rbp_frame FALSE)
+    set(skip FALSE)
+    if (line MATCHES "short_(for|back)ward")
+      set(skip TRUE)
+    endif()
+  elseif (skip)
+    continue()
   elseif (line MATCHES "^mov")
     set(rbp_frame TRUE)
   # rbp with an index register: an array on the stack in a function that has

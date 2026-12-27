@@ -13,8 +13,11 @@
 
 namespace {
 /* The steps of the complex transforms. The fused functions save a sweep over the data: they reorder
-   each block right after its finalize step, or right before its preprocess step. */
-template <class L> struct CplxSteps
+   each block right after its finalize step, or right before its preprocess step.
+
+   Short: the steps for the short transforms, which load the vectors right after a step stores them.
+   Two places store them in another way then, with the same result. */
+template <class L, bool Short = false> struct CplxSteps
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
@@ -127,7 +130,20 @@ template <class L> struct CplxSteps
         for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
       } else {
         Vec* block = out + block_vecs * k;
-        for (int j = 0; j < 8; ++j) block[j] = x[0][j];
+        if constexpr (Short) {
+          /* GCC would make a memcpy of the loop. Its loads are wider than the stores before them,
+             so they would have to wait. */
+          block[0] = x[0][0];
+          block[1] = x[0][1];
+          block[2] = x[0][2];
+          block[3] = x[0][3];
+          block[4] = x[0][4];
+          block[5] = x[0][5];
+          block[6] = x[0][6];
+          block[7] = x[0][7];
+        } else {
+          for (int j = 0; j < 8; ++j) block[j] = x[0][j];
+        }
       }
     }
   }
@@ -146,8 +162,7 @@ template <class L> struct CplxSteps
 
   /* the step of the complex transforms after the forward passes: for each block of
      lanes x lanes complex numbers the twiddles and a DFT of length lanes */
-  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize(int Ncvec, const Vec* in, Vec* out,
-                                                         const Vec* e)
+  static ALWAYS_INLINE(void) cplx_finalize_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
@@ -163,13 +178,17 @@ template <class L> struct CplxSteps
       }
     }
   }
+  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize(int Ncvec, const Vec* in, Vec* out,
+                                                         const Vec* e)
+  {
+    cplx_finalize_body(Ncvec, in, out, e);
+  }
 
   /* cplx_finalize, then zreorder forward: element lanes*k+q + s*Ncvec to pair
      k + s*blocks (stream s). lines: see cplx_finalize_elements. With eight lanes
      each stream gets a pair of 32- or 64-byte vectors per block. */
-  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out,
-                                                                 const Vec*            e,
-                                                                 [[maybe_unused]] bool lines)
+  static ALWAYS_INLINE(void) cplx_finalize_reorder_body(int Ncvec, const Vec* in, Vec* out,
+                                                        const Vec* e, [[maybe_unused]] bool lines)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
@@ -185,11 +204,15 @@ template <class L> struct CplxSteps
       }
     }
   }
+  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out,
+                                                                 const Vec* e, bool lines)
+  {
+    cplx_finalize_reorder_body(Ncvec, in, out, e, lines);
+  }
 
   /* The inverse of cplx_finalize, but the results are larger by the factor `lanes`. It runs before
      the backward passes. In place too: it loads a whole block before it stores the block. */
-  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out,
-                                                           const Vec* e)
+  static ALWAYS_INLINE(void) cplx_preprocess_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     for (int k = 0; k < blocks; ++k) {
@@ -202,14 +225,20 @@ template <class L> struct CplxSteps
         CplxBlock8<L> block;
         block.load(in + block_vecs * k);
         block.preprocess(e + block_twiddles * k);
-        block.store_transposed(out + block_vecs * k);
+        if constexpr (Short) block.store_transposed_whole(out + block_vecs * k);
+        else block.store_transposed(out + block_vecs * k);
       }
     }
   }
+  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out,
+                                                           const Vec* e)
+  {
+    cplx_preprocess_body(Ncvec, in, out, e);
+  }
 
   /* zreorder backward, then cplx_preprocess */
-  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in,
-                                                                   Vec* out, const Vec* e)
+  static ALWAYS_INLINE(void) cplx_reorder_preprocess_body(int Ncvec, const Vec* in, Vec* out,
+                                                          const Vec* e)
   {
     const int blocks = Ncvec / lanes;
     assert(in != out);
@@ -229,9 +258,15 @@ template <class L> struct CplxSteps
         CplxBlock8<L> block;
         block.load_ordered(in, k, blocks);
         block.preprocess(e + block_twiddles * k);
-        block.store_transposed(out + block_vecs * k);
+        if constexpr (Short) block.store_transposed_whole(out + block_vecs * k);
+        else block.store_transposed(out + block_vecs * k);
       }
     }
+  }
+  static PF_ALIGN_STACK NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in,
+                                                                   Vec* out, const Vec* e)
+  {
+    cplx_reorder_preprocess_body(Ncvec, in, out, e);
   }
 
   /* The last step of a split complex transform (Transform::split_cplx): the interleave of its

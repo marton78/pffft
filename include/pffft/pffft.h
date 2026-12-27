@@ -173,7 +173,8 @@ extern "C" {
      transform takes that memory from the stack, on every call. A work array
      is faster, most of all for short transforms. And threads often have a
      small stack: a long transform without a work array can overflow it,
-     which usually crashes the program.
+     which usually crashes the program. On some CPUs, transforms of up to
+     256 points do not use work. They take a few KiB from the stack.
   */
   PFFFT_EXPORT void pffft_transform(const PFFFT_Setup *setup, const float *input, float *output, float *work, pffft_direction_t direction);
 

@@ -397,10 +397,14 @@ template <class L> struct RealPass<L, 8>
     leg0[7 * l1] = VADD(e3, o3);
   }
 
-  static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) bodyf(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     const Vec* RESTRICT cc_end = cc + l1;
     for (; cc < cc_end; cc += 1, ch += 8) firstf(cc, l1, ch);
+  }
+  static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    bodyf(l1, cc, ch);
   }
 
   template <int F>
@@ -465,7 +469,7 @@ template <class L> struct RealPass<L, 6>
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
-  static NEVER_INLINE(void) radf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) bodyf(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     static const Scalar taur   = (Scalar) -0.5;                   /* cos(2*pi/3) */
     static const Scalar taui   = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
@@ -487,6 +491,10 @@ template <class L> struct RealPass<L, 6>
       cc    += 1;
       ch    += 6;
     }
+  }
+  static NEVER_INLINE(void) radf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    bodyf(l1, cc, ch);
   }
 
   template <int F>
