@@ -39,7 +39,7 @@ static int next_power_of_two(int N) {
 
 static int is_power_of_two(int N) {
   /* https://graphics.stanford.edu/~seander/bithacks.html#DetermineIfPowerOf2 */
-  int f = N && !(N & (N - 1));
+  int f = N > 0 && !(N & (N - 1));
   return f;
 }
 
