@@ -10,7 +10,12 @@
    sysctl abi.riscv_v_default_allow); a vector instruction there faults.
    AT_HWCAP alone does not do: boards with T-Head cores set its V bit for
    their vector extension 0.7.1, whose instructions are not RVV 1.0's;
-   riscv_hwprobe reports V only for 1.0. */
+   riscv_hwprobe reports V only for 1.0.
+
+   The vector length VLEN is the CSR vlenb, in bytes. Only a CPU with V has
+   that CSR, so pf_rv_features() reads it after it has found V. Linux
+   gives the same VLEN to all CPUs of a machine: it does not start one that
+   has another. */
 
 #ifndef PF_CPU_FEATURES_H
 #  error "include pf_cpu_features.h, not cpu_features/rv64.h"
@@ -50,6 +55,7 @@ static long pf_rv_hwprobe(pf_rv_hwprobe_pair *pairs, unsigned long count) {
 #define PF_RV_D (1u << 3) /* double-precision floating point */
 #define PF_RV_C (1u << 4) /* compressed instructions */
 #define PF_RV_V (1u << 5) /* the vector extension, version 1.0 (VLEN 128 or more) */
+#define PF_RV_VLEN256 (1u << 6) /* vector registers of 256 bits or more (zvl256b) */
 /* RV64GC, what Linux distributions build for: -march=rv64gc (G is IMAFD,
    Zicsr and Zifencei; Linux's programs have the latter two always) */
 #define PF_RV_GC (PF_RV_M | PF_RV_A | PF_RV_F | PF_RV_D | PF_RV_C)
@@ -57,8 +63,8 @@ static long pf_rv_hwprobe(pf_rv_hwprobe_pair *pairs, unsigned long count) {
 /* The 64-bit RISC-V features that the compiler's flags let it use, as for
    x86: PF_RV_COMPILED, as PF_RV_* bits, and PF_RV_COMPILED_OTHER, those
    that pffft does not detect, one bit per group: a minimum vector length
-   above V's 128 bits (zvl256b ...: code that assumes it fails where VLEN is
-   128), vector code without V (Zve*), and extensions that add instructions
+   above 256 bits (zvl512b ...: code that assumes it fails where VLEN is
+   256), vector code without V (Zve*), and extensions that add instructions
    compilers use on their own (bit manipulation, half-precision and
    additional floating point, conditional operations, more compressed
    instructions, cache-block operations, more atomics, cryptography, vector
@@ -95,8 +101,13 @@ static long pf_rv_hwprobe(pf_rv_hwprobe_pair *pairs, unsigned long count) {
 #else
 #  define PF_RC_V 0u
 #endif
-#define PF_RV_COMPILED (PF_RC_M | PF_RC_A | PF_RC_F | PF_RC_D | PF_RC_C | PF_RC_V)
-#if defined(__riscv_v_min_vlen) && __riscv_v_min_vlen > 128
+#if defined(__riscv_v_min_vlen) && __riscv_v_min_vlen >= 256
+#  define PF_RC_VLEN256 PF_RV_VLEN256
+#else
+#  define PF_RC_VLEN256 0u
+#endif
+#define PF_RV_COMPILED (PF_RC_M | PF_RC_A | PF_RC_F | PF_RC_D | PF_RC_C | PF_RC_V | PF_RC_VLEN256)
+#if defined(__riscv_v_min_vlen) && __riscv_v_min_vlen > 256
 #  define PF_RO_ZVL (1u << 0)
 #else
 #  define PF_RO_ZVL 0u
@@ -167,6 +178,14 @@ static long pf_rv_hwprobe(pf_rv_hwprobe_pair *pairs, unsigned long count) {
     PF_RO_ZICBO | PF_RO_ZA | PF_RO_ZK | PF_RO_ZVK | PF_RO_ZVF | PF_RO_XTHEAD)
 
 #if defined(PF_RV_HWPROBE)
+/* the length of a vector register in bytes, on a CPU with V: the CSR vlenb
+   by its number, as an assembler without V does not know its name */
+static unsigned long pf_rv_vlenb(void) {
+  unsigned long bytes;
+  __asm__ __volatile__("csrr %0, 0xc22" : "=r"(bytes));
+  return bytes;
+}
+
 static unsigned pf_rv_features(void) {
   /* keys 3 (base behaviour: bit 0, IMA) and 4 (IMA_EXT_0: bit 0 F and D,
      bit 1 C, bit 2 V) */
@@ -185,6 +204,7 @@ static unsigned pf_rv_features(void) {
   }
   /* V that this process may use (above) */
   if ((f & PF_RV_V) && !(getauxval(AT_HWCAP) & (1ul << ('V' - 'A')))) f &= ~PF_RV_V;
+  if ((f & PF_RV_V) && pf_rv_vlenb() >= 32) f |= PF_RV_VLEN256;
   return f;
 }
 #endif

@@ -233,7 +233,7 @@ best **variant** for its CPU:
 |---|---|
 | x86-64 | SSE; x86-64-v3 (AVX2, FMA: Intel from 2013, AMD from 2015); for double also x86-64-v4 (AVX-512: Intel from Ice Lake, but not hybrid CPUs; AMD from Zen 4) |
 | 32-bit Arm (Linux, Android, FreeBSD) | scalar code, NEON, NEON with FMA; for float |
-| 64-bit RISC-V (Linux, Android) | scalar code, RVV 1.0 |
+| 64-bit RISC-V (Linux, Android) | scalar code, RVV 1.0, RVV 1.0 with registers of 256 bits |
 | big-endian PowerPC (Linux, FreeBSD) | scalar code, AltiVec; for float |
 
 64-bit Arm, WebAssembly and little-endian PowerPC need no variants: their baseline has SIMD. `cmake`

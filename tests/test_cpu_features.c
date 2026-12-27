@@ -5,7 +5,8 @@
    Linux kernel). 64-bit RISC-V: the same single-letter extensions as the
    kernel's AT_HWCAP, but V only where riscv_hwprobe reports it too
    (AT_HWCAP's V may mean T-Head's vector extension 0.7.1,
-   pf_cpu_features.h). PowerPC: AltiVec as the kernel's AT_HWCAP has it,
+   pf_cpu_features.h), and VLEN 256 only where vsetvli gives as much.
+   PowerPC: AltiVec as the kernel's AT_HWCAP has it,
    and as its /proc/cpuinfo says ("altivec supported"), where that is a
    PowerPC kernel's (under qemu-user it is the host's).
    Prints what it found. Elsewhere there is nothing to check. */
@@ -178,6 +179,14 @@ int main(void) {
   return failed;
 }
 #elif defined(PF_RV_HWPROBE)
+/* the bytes of a vector register, from vsetvli with e8, m1 (encoded: an
+   assembler without V does not know the instruction) */
+static unsigned long vlmax_e8m1(void) {
+  unsigned long n;
+  __asm__ __volatile__(".insn i 0x57, 7, %0, x0, 0xc0" : "=r"(n));
+  return n;
+}
+
 int main(void) {
   static const struct { unsigned bit; char letter; } letters[] = {
     {PF_RV_M, 'M'}, {PF_RV_A, 'A'}, {PF_RV_F, 'F'}, {PF_RV_D, 'D'}, {PF_RV_C, 'C'}, {PF_RV_V, 'V'},
@@ -199,8 +208,9 @@ int main(void) {
   printf("\npffft:");
   for (i = 0; i < sizeof letters / sizeof letters[0]; i++)
     if (f & letters[i].bit) printf(" %c", letters[i].letter);
+  if (f & PF_RV_VLEN256) printf(" VLEN>=256");
   printf("\n");
-  if (f & ~(PF_RV_GC | PF_RV_V)) {
+  if (f & ~(PF_RV_GC | PF_RV_V | PF_RV_VLEN256)) {
     printf("FAILED: unknown bits\n");
     failed = 1;
   }
@@ -215,6 +225,17 @@ int main(void) {
   }
   if ((f & PF_RV_V) && !(f & PF_RV_D)) {
     printf("FAILED: V without D\n");
+    failed = 1;
+  }
+  if (f & PF_RV_V) {
+    unsigned long bytes = vlmax_e8m1();
+    printf("vsetvli: VLEN %lu\n", 8 * bytes);
+    if ((bytes >= 32) != ((f & PF_RV_VLEN256) != 0)) {
+      printf("FAILED: pffft %s VLEN 256\n", (f & PF_RV_VLEN256) ? "sees" : "does not see");
+      failed = 1;
+    }
+  } else if (f & PF_RV_VLEN256) {
+    printf("FAILED: VLEN 256 without V\n");
     failed = 1;
   }
   for (i = 0; i < sizeof letters / sizeof letters[0]; i++) {

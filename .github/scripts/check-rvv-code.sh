@@ -3,10 +3,11 @@
 # written with GCC vector types, which a compiler may lower to scalar code;
 # vsetvli/vsetivli start every vector operation.
 #
-# usage: check-rvv-code.sh <libpffft.a> <some|none> [<some|none>]
+# usage: check-rvv-code.sh <libpffft.a> <some|none|kernels> [<some|none>]
 #   the second expectation, if given, is that of the objects of the SIMD
 #   variants (src/variants/*.cpp) of a build that dispatches at run time; the
-#   first is then that of every other object
+#   first is then that of every other object. kernels: vector code in
+#   pffft.cpp.o and pffft_double.cpp.o, nothing expected of the rest
 # environment:
 #   OBJDUMP  an objdump for riscv64, default riscv64-linux-gnu-objdump
 set -euo pipefail
@@ -20,11 +21,12 @@ disasm=$("$objdump" -d "$lib") \
 grep -q '<pffft_new_setup>:' <<< "$disasm" \
   || { echo "::error::no pffft code in the disassembly of $lib"; exit 1; }
 
-check() {  # <what> <count> <some|none>
+check() {  # <what> <count> <some|none|any>
   case $3 in
     some) [ "$2" -gt 0 ] || { echo "::error::expected vector instructions in $1, found none"; exit 1; } ;;
     none) [ "$2" -eq 0 ] || { echo "::error::expected no vector instructions in $1, found $2"; exit 1; } ;;
-    *) echo "usage: $0 <libpffft.a> <some|none> [<some|none>]" >&2; exit 2 ;;
+    any) ;;
+    *) echo "usage: $0 <libpffft.a> <some|none|kernels> [<some|none>]" >&2; exit 2 ;;
   esac
 }
 
@@ -45,7 +47,8 @@ while read -r obj n; do
   case $obj in
     # the variants' sources are src/variants/<id>_f32.cpp and <id>_f64.cpp
     *_f32.cpp.o | *_f64.cpp.o) check "$obj" "$n" "$expect_variants"; variants=$((variants + 1)) ;;
-    *) check "$obj" "$n" "$expect" ;;
+    pffft.cpp.o | pffft_double.cpp.o) check "$obj" "$n" "${expect/kernels/some}" ;;
+    *) check "$obj" "$n" "${expect/kernels/any}" ;;
   esac
 done <<< "$counts"
 [ "$variants" -gt 0 ] || { echo "::error::no object of a SIMD variant in $lib"; exit 1; }

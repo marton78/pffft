@@ -180,18 +180,27 @@ access](../README.md#targets-without-unaligned-memory-access).
 
 ## 64-bit RISC-V
 
-**Variants:** the baseline, which is scalar code for RV64GC, and `RVV/rv64_v` for the vector
-extension V 1.0.
+**Variants:**
 
-- Builds for Linux and Android have variants, if the compiler does not enable V already, as
-  toolchains for the RVA23 profile do. The RVV backend needs GCC 14 or Clang 16. Older ones compile
-  it to scalar code, so there are no variants with them, and `cmake` reports `RVV (scalar code)` for
-  a build with V.
-- The variant runs where the kernel reports V 1.0 (`riscv_hwprobe`, Linux 6.4) and allows it for the
+| Variant | Runs on |
+|---|---|
+| baseline, `4xScalar` | every CPU of the compiler's target: scalar code for RV64GC |
+| `RVV/rv64_v` | the vector extension V 1.0 |
+| `RVV/rv64_v256` | V 1.0 with vector registers of 256 bits or more |
+
+- Builds for Linux and Android have variants. If the compiler enables V already, as toolchains for
+  the RVA23 profile do, the baseline is `RVV`, and `rv64_v256` is the only variant.
+- The RVV backend needs GCC 14 or Clang 16. Older ones compile it to scalar code, so there are no
+  variants with them, and `cmake` reports `RVV (scalar code)` for a build with V.
+- The variants run where the kernel reports V 1.0 (`riscv_hwprobe`, Linux 6.4) and allows it for the
   process (`AT_HWCAP`). The incompatible version 0.7.1 of T-Head cores does not count.
-- It works with every vector length from 128 bits on. A variant with `zvl256b` or the like never
-  runs, because pffft does not detect the vector length.
-- Its speed has not been measured on hardware.
+- **Why two variants:** pffft has four lanes, so both have the same code in the source. But
+  `rv64_v` must work with registers of 128 bits. It takes two for a vector of doubles, and GCC takes
+  a detour through the stack for some operations. On a SpacemiT K1 (X60 cores, 256 bits),
+  `rv64_v256` took 60 to 62% less time for double transforms with GCC 14, 35 to 40% less with GCC
+  15, and 37 to 44% less with Clang 19. For float it took 23 to 27%, 18 to 22% and 10 to 11% less.
+  These are means over 16 to 16384 points, real and complex.
+- A variant with `zvl512b` or more never runs, because pffft does not detect longer registers.
 
 **`-DTARGET_C_ARCH=auto`** (and `TARGET_CXX_ARCH`) is the `native` of RISC-V: it enables V if the
 build machine has it, and `zvlNNNb` for longer vectors. It runs a small program for that. In a cross
