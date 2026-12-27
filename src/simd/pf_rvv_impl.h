@@ -65,13 +65,9 @@ struct PF_RVV_OPS
   static constexpr int stack_align  = alignof(Vec);
 
   static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
-  /* not Vec{s, s, s, s}: with it, GCC 14 makes some loops for double much
-     longer (radb4), though most get shorter */
-  static ALWAYS_INLINE(Vec) set1(Scalar s)
-  {
-    const Vec v = {s};
-    return __builtin_shufflevector(v, v, 0, 0, 0, 0);
-  }
+  /* A literal, not a shuffle of one lane: without zvl256b, GCC 14 and 15 make
+     longer code of the shuffle for double. */
+  static ALWAYS_INLINE(Vec) set1(Scalar s) { return Vec{s, s, s, s}; }
   /* no operator for the square root: lane by lane */
   static ALWAYS_INLINE(Vec) sqrt(Vec a)
   {
