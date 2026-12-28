@@ -310,6 +310,7 @@ simpler, but slower:
 | The sines of the complex radix-5 pass as static constants (`radix_complex_2_to_5.hpp`) | 4 to 8% backward at 400 to 12800 points (Cortex-A78, 32 bits, GCC 14) |
 | `interleave2` and `uninterleave2` write their first output first (`pf_neon_float.h`) | about 1% for f32 complex forward up to 2048 points (M2) |
 | `copy_vectors` as one loop over single vectors (`transform.hpp`) | up to 4% (Cortex-A78), 5% (Neoverse N2) and 6% (EPYC 7763) for f32 in place, Clang. `memcpy` lost 9% at f32 real 32768 (M2) |
+| The compiler orders the eight stores of a block in `cplx_reorder_preprocess` as it likes (`preprocess_block.hpp`) | up to 59% more time (median of 8 runs) for ordered backward f32 complex transforms of 4096 to 12288 points (M2). Apple's Clang stored the fifth and sixth vector first. The loss changes from run to run, and some runs have none. The functions for the shortest transforms do not fix the order: there, the fixed order costs up to 14% (f32, 64 points). It is only for Apple's CPUs: with Clang, it costs 1 to 3% for f32 on a Cobalt 100 and a Neoverse V3 |
 | GCC orders the half-vector stores of `store_transpose8` as it likes (`pf_avx_float.h`) | 8 to 11% for unordered backward f32 complex transforms from 4096 points (Xeon 8370C and 8573C). The fixed order costs about 1% at 512 to 1536 points (Xeon 8573C, 6975P-C). In order for both parts it would cost 2 to 3.5% there |
 
 ## The shortest transforms

@@ -8,6 +8,13 @@
    License: see pffft_priv_impl.hpp. */
 
 namespace {
+/* Whether the compiler targets an Apple CPU with the 64-bit Arm instructions */
+#if defined(__APPLE__) && defined(__aarch64__)
+constexpr bool apple_arm_target = true;
+#else
+constexpr bool apple_arm_target = false;
+#endif
+
 /* The eight vectors of a 4x4 block of the complex preprocess, the real and the imaginary parts of
    four elements. cplx_preprocess, cplx_reorder_preprocess and SplitTop::pre_group each load it in
    their own way. */
@@ -53,12 +60,16 @@ template <class L> struct PreprocessBlock
     VTRANSPOSE4(i0, i1, i2, i3);
   }
 
-  ALWAYS_INLINE(void) store(Vec* out) const
+  /* in_order: on Apple's CPUs, the compiler must keep the first four stores before the other four.
+     Otherwise Clang stores the fifth and sixth vector first, which is slow on an M2. On other Arm
+     CPUs, a fixed order is slower (docs/tuning.md). */
+  ALWAYS_INLINE(void) store(Vec* out, bool in_order = false) const
   {
     out[0] = r0;
     out[1] = i0;
     out[2] = r1;
     out[3] = i1;
+    if (in_order && apple_arm_target) __asm__ __volatile__("" ::: "memory");
     out[4] = r2;
     out[5] = i2;
     out[6] = r3;
