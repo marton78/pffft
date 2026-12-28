@@ -33,4 +33,7 @@ enum class PairAccess { none, loads, loads_and_stores };
 /* A backend whose passes must not store whole lines (fft/layout.hpp) says so with a member
    whole_lines = false. The other backends have no such member, which means true. */
 
+/* A backend for which zreorder moves single scalars (fft/reorder.hpp) says so with a member
+   zreorder_by_scalars = true. The other backends have no such member, which means false. */
+
 #endif

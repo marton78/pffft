@@ -70,6 +70,10 @@ struct PF_RVV_OPS
      cache with GCC 15. Clang 19 gains from them. */
   static constexpr bool whole_lines = 8 * sizeof(Vec) <= __riscv_v_min_vlen;
 #endif
+  /* Where a vector takes more than one register, single scalars are faster on
+     the X60 than the shuffles of zreorder (docs/tuning.md). In practice, this
+     is double without zvl256b. */
+  static constexpr bool zreorder_by_scalars = 8 * sizeof(Vec) > __riscv_v_min_vlen;
 
   static ALWAYS_INLINE(Vec) zero() { return Vec{0, 0, 0, 0}; }
   /* A literal, not a shuffle of one lane: without zvl256b, GCC 14 and 15 make
@@ -90,7 +94,7 @@ struct PF_RVV_OPS
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *(Vec*) p = v; }
 
   /* both results before the first output: with each written right away,
-     GCC 14 makes the loops of zreorder longer for double. In uninterleave2
+     GCC 14 makes zreorder longer for double with zvl256b. In uninterleave2
      it is the other way round: with both results first, the loop of
      real_reorder_preprocess gets longer at -O2. */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)

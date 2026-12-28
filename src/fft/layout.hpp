@@ -89,6 +89,12 @@ template <class OpsT, class = void> constexpr bool whole_lines_of = true;
 template <class OpsT>
 constexpr bool whole_lines_of<OpsT, std::void_t<decltype(OpsT::whole_lines)>> = OpsT::whole_lines;
 
+/* the member zreorder_by_scalars of a backend's struct (simd/pf_ops_settings.h) */
+template <class OpsT, class = void> constexpr bool zreorder_by_scalars_of = false;
+template <class OpsT>
+constexpr bool zreorder_by_scalars_of<OpsT, std::void_t<decltype(OpsT::zreorder_by_scalars)>> =
+    OpsT::zreorder_by_scalars;
+
 template <class BackendT, int Lanes>
 struct Layout
 {
@@ -115,6 +121,8 @@ struct Layout
   static constexpr bool wide = Wide::built;
   /* INTERLEAVE2_AT and UNINTERLEAVE2_AT use functions of the backend */
   static constexpr bool interleaved_access = HasInterleavedAccess<Ops>::value;
+  /* zreorder moves single scalars, not vectors */
+  static constexpr bool zreorder_by_scalars = zreorder_by_scalars_of<Ops>;
   /* the reorder kernels load, and store, pairs of scalars */
   static constexpr bool load_by_pairs  = pair_access_of<Ops> != PairAccess::none;
   static constexpr bool store_by_pairs = pair_access_of<Ops> == PairAccess::loads_and_stores;

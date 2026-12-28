@@ -307,6 +307,8 @@ simpler, but slower:
 | The loops of the complex passes also do the step before the first pass, instead of loops of their own (`split_top.hpp`) | up to 3.4% at f64 in the cache (M2) |
 | `pffft_zreorder` stores the two results of a complex element without variables between (`reorder.hpp`) | 17 to 22% for f64 backward up to 1024 points (M2, Clang) |
 | `pffft_zreorder` unrolls its loop over the lanes also where a vector is two registers (`reorder.hpp`) | 7 to 11% for f64 backward from 12288 points, about 40% at 6144 (M2) |
+| `pffft_zreorder` uses vectors also where a RISC-V vector is two registers: f64, `-march=rv64gcv` without `zvl256b` (`reorder.hpp`) | On the X60, up to 8.4 times as long with GCC, and up to 4.4 times with Clang. The vectors were faster only for complex 64 backward (3%, GCC 14). With `zvl256b`, `pffft_zreorder` still uses vectors: scalars lost up to 14% for complex forward, at many lengths from 2400 to 11520 |
+| The stores of these scalar loops are not `volatile` (`reorder.hpp`) | up to 3 times as long backward (X60, f64). GCC 14 and 15 make vectors of the stores again |
 | The sines of the complex radix-5 pass as static constants (`radix_complex_2_to_5.hpp`) | 4 to 8% backward at 400 to 12800 points (Cortex-A78, 32 bits, GCC 14) |
 | `interleave2` and `uninterleave2` write their first output first (`pf_neon_float.h`) | about 1% for f32 complex forward up to 2048 points (M2) |
 | `copy_vectors` as one loop over single vectors (`transform.hpp`) | up to 4% (Cortex-A78), 5% (Neoverse N2) and 6% (EPYC 7763) for f32 in place, Clang. `memcpy` lost 9% at f32 real 32768 (M2) |
