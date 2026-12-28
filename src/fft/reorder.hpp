@@ -67,6 +67,52 @@ template <class L> struct Reorder
     UNINTERLEAVE2(lo, before, out[0], out[1]);
   }
 
+  /* zreorder without vectors (L::zreorder_by_scalars). Both orders have four streams of groups. A
+     group is four complex numbers. In the internal order, a block has one group of each stream, and
+     a group is four real parts, then four imaginary parts. In the canonical order, one stream
+     follows the other, and a group is four pairs [re im].
+
+     move_stream moves one stream. The streams 1 and 3 of a real transform go down: the numbers
+     0 1 2 ... n-1 of the internal order are the numbers 0 n-1 ... 2 1 of the canonical order. So
+     number 0 of an output group comes from another input group than the numbers 1 to 3.
+
+     The stores are volatile, so that the compiler keeps them in the order of the addresses, and
+     does not make vectors of them. */
+  template <bool forward, bool down>
+  static ALWAYS_INLINE(void) move_stream(ptrdiff_t groups, const Scalar* in, Scalar* out)
+  {
+    constexpr int group = 2 * lanes, block = lanes * group;
+    /* in the input: from a number to the next one, and from a real part to its imaginary part */
+    constexpr int next = forward ? 1 : 2, imag = forward ? lanes : 1;
+
+    const Scalar* before = in; /* down: the input group that has number 0 of the output group */
+    for (ptrdiff_t k = 0; k < groups; ++k) {
+      const Scalar*    from = in + (down ? groups - 1 - k : k) * (forward ? block : group);
+      volatile Scalar* to   = out + k * (forward ? group : block);
+#pragma GCC unroll 8
+      for (int j = 0; j < group; ++j) {
+        const int     i  = forward ? j / 2 : j % lanes;
+        const bool    im = forward ? j % 2 == 1 : j >= lanes;
+        const Scalar* re = !down ? from + next * i : i == 0 ? before : from + next * (lanes - i);
+        to[j]            = re[im ? imag : 0];
+      }
+      before = from;
+    }
+  }
+  template <bool forward>
+  static ALWAYS_INLINE(void) move_streams(bool real, ptrdiff_t blocks, const Scalar* in,
+                                          Scalar* out)
+  {
+    static_assert(lanes == 4, "eight lanes have another internal order");
+    const ptrdiff_t group = 2 * lanes, stream = blocks * group;
+    for (int s = 0; s < 4; ++s) {
+      const Scalar* from = in + s * (forward ? group : stream);
+      Scalar*       to   = out + s * (forward ? stream : group);
+      if (real && s % 2 == 1) move_stream<forward, true>(blocks, from, to);
+      else move_stream<forward, false>(blocks, from, to);
+    }
+  }
+
   static ALWAYS_INLINE(void) zreorder(const Setup<L>* setup, const Scalar* in, Scalar* out,
                                       pffft_direction_t direction)
   {
@@ -94,6 +140,12 @@ template <class L> struct Reorder
       const Vec*      vin    = (const Vec*) in;
       Vec*            vout   = (Vec*) out;
       assert(in != out && VALIGNED(in) && VALIGNED(out));
+      if constexpr (L::zreorder_by_scalars) {
+        const bool real = setup->transform == PFFFT_REAL;
+        if (direction == PFFFT_FORWARD) move_streams<true>(real, blocks, in, out);
+        else move_streams<false>(real, blocks, in, out);
+        return;
+      }
       if (L::has_real && setup->transform == PFFFT_REAL) {
         if constexpr (L::has_real) {
           /* The canonical order has four streams of a quarter each. Two vectors of every block of
