@@ -96,8 +96,8 @@
 
    - The unordered spectrum has the same values in an internal order, which
    saves the time for sorting them. The order depends on the build, the CPU
-   and the tuning. For example, some CPUs run some complex transforms with
-   eight lanes, in another order than with four. Give an unordered spectrum
+   and the tuning. For example, some CPUs run some transforms with eight
+   lanes, in another order than with four. Give an unordered spectrum
    only to the setup that made it, or to a setup of the same library,
    precision, length and kind that was made with the same tuning on the same
    kind of CPU.
@@ -254,17 +254,19 @@ extern "C" {
   /* The number of lanes behind the lengths that pffftd_min_fft_size() and
      pffftd_is_valid_size() give: 4 with a SIMD backend or the four-lane
      scalar code (4xScalar), 1 with the one-lane scalar code. It does not say
-     whether a setup runs with eight lanes. Some complex setups do: 32-bit
-     floats with AVX2 and FMA or with RISC-V vector registers of 256 bits,
-     64-bit floats with AVX-512. */
+     whether a setup runs with eight lanes. Some do:
+     - complex setups of 32-bit floats with AVX2 and FMA;
+     - complex and real setups of 32-bit floats with RISC-V vector registers
+       of 256 bits;
+     - complex setups of 64-bit floats with AVX-512. */
   PFFFT_EXPORT int pffftd_simd_size(void);
 
   /* The SIMD backend of the variant that pffftd_new_setup() takes on this CPU:
      - for 32-bit floats SSE1, NEON, Helium, ALTIVEC, RVV or WASM-SIMD;
      - for 64-bit ones SSE2, AVX, NEON, RVV or WASM-SIMD;
      - for both, without SIMD, 4xScalar or Scalar (one lane).
-     A variant that runs some complex transforms with eight lanes has the name
-     of its four-lane backend. */
+     A variant that runs some transforms with eight lanes has the name of its
+     four-lane backend. */
   PFFFT_EXPORT const char * pffftd_simd_arch(void);
 
   /* The SIMD variant that pffftd_new_setup() takes on this CPU. In a build

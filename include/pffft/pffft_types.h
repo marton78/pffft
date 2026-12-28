@@ -65,7 +65,8 @@ extern "C" {
     Results. Most fields choose between ways that give the same bits. These
     can change the last bits: radix6_max, eight_lanes_max_complex,
     split_max_complex (if eight_lanes_max_complex is SIZE_MAX, only transforms
-    that are not split run with eight lanes) and variant.
+    that are not split run with eight lanes), on RISC-V also split_max_real
+    (for the same reason), and variant.
   */
   typedef struct pffft_tuning_t {
     /* The size of the struct in bytes, as far as both the caller and the
@@ -142,12 +143,16 @@ extern "C" {
     size_t wide_ri8_max_complex;
     /* builds or variants for AVX2 and FMA or for RISC-V vector registers of
        256 bits (single precision), or for AVX-512F and FMA (double
-       precision), 64-bit code only: complex transforms up to this size run
-       with eight lanes per vector instead of four, if their length is a
-       multiple of 64. They are not split, whatever split_max_complex says.
-       SIZE_MAX: all that are not longer than split_max_complex. Their
-       unordered spectrum has another order (pffft.h). Without effect in
-       other builds, and with PFFFT_DISABLE_WIDE. */
+       precision), 64-bit code only: transforms up to this size run with
+       eight lanes per vector instead of four:
+       - complex ones, if their length is a multiple of 64. They are not
+         split, whatever split_max_complex says. SIZE_MAX: all that are not
+         longer than split_max_complex.
+       - on RISC-V also real ones, if their length is a multiple of 128 and
+         they are not longer than split_max_real. SIZE_MAX: split_max_real
+         is the only limit.
+       Their unordered spectrum has another order (pffft.h). Without effect
+       in other builds, and with PFFFT_DISABLE_WIDE. */
     size_t eight_lanes_max_complex;
   } pffft_tuning_t;
 
