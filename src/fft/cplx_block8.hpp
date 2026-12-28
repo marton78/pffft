@@ -1,10 +1,10 @@
-/* The 8x8 block of the steps between the passes of a complex transform and its output, for eight
-   lanes.
+/* The 8x8 block of the steps between the passes of a transform and its output, for eight lanes.
 
    Contract: A block belongs to a layout with eight lanes. preprocess is the inverse of finalize,
    times 8.
 
-   Needs: the layout (layout.hpp), M_SQRT1_2 (sizes.hpp). steps_complex.hpp uses the block.
+   Needs: the layout (layout.hpp), M_SQRT1_2 (sizes.hpp). steps_complex.hpp and
+   steps_real8.hpp use the block.
 
    License: see pffft_priv_impl.hpp. */
 

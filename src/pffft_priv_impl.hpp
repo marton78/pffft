@@ -85,6 +85,7 @@
 #include "fft/radix_real_5_8_6.hpp"
 #include "fft/preprocess_block.hpp"
 #include "fft/cplx_block8.hpp"
+#include "fft/steps_real8.hpp"
 #include "fft/split_top.hpp"
 
 /* the setup of a transform, and the drivers, which run the passes */

@@ -9,6 +9,15 @@
 
 namespace {
 
+/* The size of the second table of Roots, only for the layout that needs one. The other layouts have
+   an empty struct, so their machine code stays the same. */
+template <bool Table> struct EvenRoots
+{
+  unsigned even_known = 0;
+};
+template <> struct EvenRoots<false>
+{};
+
 /*
   The roots of unity w(m) = exp(2*pi*i*m/N), 0 <= m < N, for a transform of length N.
 
@@ -21,6 +30,9 @@ namespace {
       w(0), and has the conjugates of the roots.
     - With one lane, the first leg of the first pass is the table (pass_twiddles).
   A root that the table lacks is computed. With several lanes, only the one at pi/4 can be missing.
+  Real transforms with eight lanes are an exception: their table ends at pi/8. But the lane twiddles
+  of m = 2 are the roots with an even number up to pi/4. As soon as they are complete, they are a
+  second table (even_roots_known).
   With one lane, the table can end below pi/4, or N is no multiple of 4 and the angles in the other
   quarters are not those of the first one.
 
@@ -33,9 +45,11 @@ namespace {
   average out: they add up over the passes. They would be most of the error of the f64 transforms
   (docs/accuracy.md).
 */
-template <class L> class Roots
+template <class L> class Roots : EvenRoots<(L::lanes == 8 && L::has_real)>
 {
 public:
+  static constexpr bool even_table = L::lanes == 8 && L::has_real;
+
   /* The table starts with w(first). It is empty at first. */
   Roots(int N, int first, Scalar* table) : N(N), first(first), table(table) {}
 
@@ -53,7 +67,11 @@ public:
     const Scalar*  root = computed;
     /* If x/4 < first, the unsigned difference is large. So this root is computed too. */
     if ((lanes != 1 || x % 4 == 0) && x / 4 - first < known) root = slot(x / 4);
-    else compute(x, computed);
+    else if constexpr (even_table) {
+      /* w(2k) is next to w(k) */
+      if (x % 8 == 0 && x / 8 < this->even_known) root = slot(x / 8) + 2 * lanes;
+      else compute(x, computed);
+    } else compute(x, computed);
     *c = octant.re_sign * root[octant.re];
     *s = octant.im_sign * root[octant.im];
   }
@@ -68,6 +86,9 @@ public:
     root[lanes]  = conjugate ? -s : s;
     ++known;
   }
+
+  /* The lane twiddles of m = 2 are complete. */
+  void even_roots_known() { this->even_known = known; }
 
   /* where the table has w(m): the real part, and `lanes` scalars after it the imaginary part */
   Scalar* slot(unsigned m) const
@@ -147,6 +168,8 @@ void lane_twiddles(Roots<L>& roots, int Ncvec)
       roots.get(m * k, c, s);
       *s = -*s;
     }
+    if constexpr (Roots<L>::even_table)
+      if (m == 2) roots.even_roots_known();
   }
 }
 

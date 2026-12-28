@@ -298,6 +298,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/reorder.hpp
   src/fft/steps_complex.hpp
   src/fft/steps_real.hpp
+  src/fft/steps_real8.hpp
   src/fft/transform.hpp
   src/fft/short_transform.hpp
   src/fft/convolution.hpp
