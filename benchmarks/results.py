@@ -53,6 +53,8 @@ def read_csv(source):
             columns = line.split(",")
             if "format" not in meta or columns[0] != "engine":
                 raise ValueError(f"line {number}: not a pffft-bench CSV")
+            # bench_fft --events adds floating-point counters to the header.
+            float_columns = FLOATS + tuple(key for key in columns if key.startswith("ev:"))
         elif line:
             fields = line.split(",")
             if len(fields) != len(columns):
@@ -60,11 +62,8 @@ def read_csv(source):
             row = dict(zip(columns, fields))
             for key in INTS:
                 row[key] = int(row[key])
-            for key in FLOATS:  # ghz and clock are missing from older files
+            for key in float_columns:  # ghz and clock are missing from older files
                 row[key] = float(row[key]) if row.get(key) else None
-            for key in columns:  # bench_fft --events: hardware events per transform
-                if key.startswith("ev:"):
-                    row[key] = float(row[key]) if row[key] else None
             row["simd"] = row.get("simd") or None
             rows.append(row)
     if columns is None:
