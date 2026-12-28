@@ -146,8 +146,8 @@ that it detected.
 
 ### Windows
 
-Visual Studio has clang-cl as the component "C++ Clang tools for Windows". For Visual Studio,
-Xcode and Ninja Multi-Config, pffft needs CMake 3.20:
+Visual Studio has clang-cl as the component "C++ Clang tools for Windows". For Visual Studio
+and Ninja Multi-Config, pffft needs CMake 3.20:
 
 ```
 cmake -B build -T ClangCL
