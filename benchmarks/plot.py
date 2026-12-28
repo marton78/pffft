@@ -67,7 +67,7 @@ def bytes_label(b: int) -> str:
 
 
 DEVICES = {"iPhone12,3": "iPhone 11 Pro (A13)", "iPhone12,1": "iPhone 11 (A13)", "MT6878": "MediaTek MT6878",
-           "Cobalt 100": "Microsoft Cobalt 100 (Arm Neoverse N2)"}
+           "Cobalt 100": "Microsoft Cobalt 100 (Arm Neoverse N2)", "Spacemit(R) X60": "SpacemiT X60"}
 
 
 def device(cpu):
@@ -265,7 +265,9 @@ def plot_engines(args, files, plt) -> None:
     layout = Layout(plt, precs, xforms, 0 if single else math.ceil(len(engines) / ncol), key_rows,
                     right=0.8 if labelled else None)
     fig, axes = layout.fig, layout.axes
-    trials = max(len(v) for cases, _ in costs for v in cases.values())
+    counts = [len(v) for cases, _ in costs for v in cases.values()]
+    trials = max(counts)  # a joined file can have more trials at some lengths
+    trials_label = f"{trials}" if min(counts) == trials else f"{min(counts)} to {trials}"
     same = len({tuple(m.get(key) for _, key in CACHES) for _, m, _ in files}) == 1
     caches = [(lv, int(files[0][1][key])) for lv, key in CACHES if same and files[0][1].get(key, "").isdigit()]
     cached = other_n = padded = False
@@ -354,7 +356,7 @@ def plot_engines(args, files, plt) -> None:
         keys.append(Line2D([], [], color=INK2, lw=1.2, ls=DOTTED,
                            label=f"n not a power of two, padded to the next one ({only})"))
     if trials > 1:
-        keys.append(Patch(color=MUTED, alpha=0.25, lw=0, label=f"range over {trials} trials"))
+        keys.append(Patch(color=MUTED, alpha=0.25, lw=0, label=f"range over {trials_label} trials"))
     if cached:
         keys.append(Line2D([], [], color=AXIS, lw=0.9, label="cache filled by 4 arrays of n samples"))
     if len(files) > 1:
@@ -378,7 +380,7 @@ def plot_engines(args, files, plt) -> None:
         sub = f"GFLOPS: {flops}, ÷ CPU cycles per transform at {clocks[0]:.2f} GHz, the median clock of the run"
     else:
         sub = f"GFLOPS: {flops}, ÷ CPU cycles per transform at the median clock of each run where counted, else time"
-    sub += f"; fastest batch{', median of %d trials' % trials if trials > 1 else ''}"
+    sub += f"; fastest batch{f', median of {trials_label} trials' if trials > 1 else ''}"
     os_name = files[0][1].get("os") or ""
     if len(files) == 1 and os_name != system(files[0][1]):  # the title has it, but not Linux's kernel
         sub = f"{os_name}  ·  " + sub

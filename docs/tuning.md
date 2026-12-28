@@ -77,7 +77,7 @@ cache (M2). The best size differs a lot between CPUs, and not with the cache siz
 | Apple | 8 MiB | 8 MiB | M2: real +10.7%, complex +17.0% |
 | Arm Neoverse | never | 8 MiB | complex +1.3 to +4.3%. No size from 256 KiB to 16 MiB gained for real transforms |
 | Arm Cortex, C1 | 256 KiB | 256 KiB | MT6878: real +22.6%, complex +21.1% |
-| SpacemiT X60 | 192 KiB | 192 KiB | with 128 KiB, whole-line stores, and a sweep per level for complex transforms, from 16384 points on, GCC 14: real f32 +16%, f64 +22%; complex f32 +11%, f64 +20% |
+| SpacemiT X60 | 192 KiB | 192 KiB | GCC 14, 20480 to 524288 points: real f32 +12%, f64 +20%; complex f32 +15%, f64 +14%. f32 had four lanes at all lengths |
 
 What a change has to beat:
 
@@ -345,32 +345,32 @@ functions. In three cases, a setup runs the general code instead:
 Time saved against the general code in percent, GCC 14 / Clang 21: the mean of forward and backward,
 ordered and unordered, in place and out of place. A negative number is a loss, "–" a length without
 a function. EPYC runs the variant with AVX2 for f32 and with AVX-512 for f64. The X60 (`-march`
-`rv64gcv_zvl256b`) has Clang 19. The numbers of the M2 (Apple Clang, out of place) are from an
-earlier version of the functions.
+`rv64gcv_zvl256b`) has Clang 19. The M2 has Apple Clang, and its mean leaves out the unordered
+transforms in place.
 
 | f32 | EPYC 9V74 | EPYC 9V45 | Neoverse N2 | M2 | SpacemiT X60 |
 |---|---|---|---|---|---|
-| real 32 | 19 / 27 | 17 / 23 | 8 / 9 | 26 | 22 / 23 |
-| real 64 | 37 / 43 | 26 / 33 | 13 / 11 | 42 | 31 / 36 |
+| real 32 | 19 / 27 | 17 / 23 | 8 / 9 | 27 | 22 / 23 |
+| real 64 | 37 / 43 | 26 / 33 | 13 / 11 | 40 | 31 / 36 |
 | real 96 | 28 / 31 | 18 / 23 | – | – | – |
 | real 128 | 21 / 23 | 14 / 20 | – | – | – |
 | real 256 | 15 / 15 | 11 / 14 | – | – | – |
-| complex 16 | 37 / 39 | 37 / 39 | 25 / 23 | 44 | 35 / 34 |
-| complex 32 | 22 / 23 | 19 / 19 | 13 / 11 | 33 | 27 / 17 |
-| complex 48 | 21 / 23 | 17 / 17 | 8 / 4 | 30 | 12 / 13 |
-| complex 64 | 20 / 22 | 15 / 15 | 3 / −1 | 27 | 16 / 19 |
+| complex 16 | 37 / 39 | 37 / 39 | 25 / 23 | 43 | 35 / 34 |
+| complex 32 | 22 / 23 | 19 / 19 | 13 / 11 | 32 | 27 / 17 |
+| complex 48 | 21 / 23 | 17 / 17 | 8 / 4 | 23 | 12 / 13 |
+| complex 64 | 20 / 22 | 15 / 15 | 3 / −1 | 18 | 16 / 19 |
 
 | f64 | EPYC 9V74 | EPYC 9V45 | Neoverse N2 | M2 | SpacemiT X60 |
 |---|---|---|---|---|---|
 | real 32 | 18 / 30 | 15 / 24 | 5 / 2 | 21 | 15 / 21 |
-| real 64 | 36 / 42 | 31 / 35 | 1 / −3 | 34 | 26 / 38 |
+| real 64 | 36 / 42 | 31 / 35 | 1 / −3 | 33 | 26 / 38 |
 | real 96 | 24 / 32 | 20 / 25 | – | – | – |
 | real 128 | 19 / 22 | 14 / 21 | – | – | – |
 | real 256 | 15 / 21 | 16 / 21 | – | – | – |
-| complex 16 | 30 / 35 | 29 / 34 | 10 / 16 | 35 | 25 / 35 |
-| complex 32 | 19 / 24 | 18 / 21 | 5 / 5 | 23 | 18 / 17 |
-| complex 48 | 15 / 23 | 12 / 17 | 2 / −1 | 14 | 8 / 11 |
-| complex 64 | 17 / 15 | 18 / 18 | 2 / 0 | 15 | 6 / 9 |
+| complex 16 | 30 / 35 | 29 / 34 | 10 / 16 | 36 | 25 / 35 |
+| complex 32 | 19 / 24 | 18 / 21 | 5 / 5 | 24 | 18 / 17 |
+| complex 48 | 15 / 23 | 12 / 17 | 2 / −1 | 7 | 8 / 11 |
+| complex 64 | 17 / 15 | 18 / 18 | 2 / 0 | 9 | 6 / 9 |
 
 - **64-bit Arm:** the list is for Apple's cores. The Neoverse N2 gains clearly only at the shortest
   lengths, and loses at f64 real 64: up to 10% in the slowest call, ordered backward. One stage of
