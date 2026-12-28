@@ -61,7 +61,7 @@ and constants for what the layout can do.
 | Layout | Lanes | Transforms |
 |---|---|---|
 | `SimdLayout` | 4, or 1 in the one-lane scalar code | all. Long ones are split with four lanes only |
-| `EightLayout` | 8: f32 with AVX2 and FMA or with 256-bit registers on RISC-V, f64 with AVX-512 | complex, length a multiple of 64, up to a limit; never split |
+| `EightLayout` | 8: f32 with AVX2 and FMA or with 256-bit registers on RISC-V, f64 with AVX-512 | complex, length a multiple of 64, up to a limit; f32 on RISC-V also real, length a multiple of 128; never split |
 
 ## What happens in a transform
 
@@ -81,8 +81,8 @@ has only the passes and the reordering.
 The driver chooses the array for the first step by the number of steps, so that the last step writes
 the output. In place, that array can be the input. Then one step works in place: the first pass of a
 complex transform, finalize or preprocess without the reordering, or with one lane the reordering.
-Some transforms have no such step and end with a copy: with four lanes the ordered real ones, with
-one lane the complex and the unordered real ones.
+Some transforms have no such step and end with a copy: with four or eight lanes the ordered real
+ones, with one lane the complex and the unordered real ones.
 
 The kernels and the code around them are in class templates, most with a file of their own:
 
@@ -97,8 +97,9 @@ The kernels and the code around them are in class templates, most with a file of
 | `radix.hpp`, `radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
 | `pass_policy.hpp`, `butterflies.hpp` | the flags of a pass; what kernels share |
 | `steps_complex.hpp`, `steps_real.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
+| `steps_real8.hpp` | `RealSteps8`: finalize, preprocess and zreorder of real transforms with eight lanes |
 | `preprocess_block.hpp` | `PreprocessBlock`: a block of the complex preprocess, with four lanes |
-| `cplx_block8.hpp` | `CplxBlock8`: a block of the complex finalize and preprocess, with eight lanes |
+| `cplx_block8.hpp` | `CplxBlock8`: a block of finalize and preprocess, with eight lanes |
 | `reorder.hpp` | `Reorder`: between the internal and the canonical order |
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |
@@ -127,7 +128,7 @@ A pass of radix *p* combines *p* inputs at a time. `l1` is the product of the fa
 |---|---|
 | `PF_ALL` | prefetches its output (x86) |
 | `PF_FIRST` | the same in the first pass of a backward real transform, which prefetches from half the threshold on |
-| `PF_LINES` | stores whole 64-byte lines |
+| `PF_LINES` | stores whole 64-byte lines. With eight lanes, the forward radix-8 pass of real transforms also loads them whole |
 | `PF_ROWS` | holds two rows of four lanes per 256-bit register |
 | `PF_RI4`, `PF_RI6`, `PF_RI8` | holds each element [re, im] in a 256-bit register, in the last complex pass of this radix |
 

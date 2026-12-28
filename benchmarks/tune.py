@@ -40,7 +40,9 @@ the same code side by side in one process:
             radix), single precision only: the [re | im] kernels of those
             builds.
 
-eight_lanes_max_complex is not swept: the row keeps the default.
+eight_lanes_max_complex is not swept: the row keeps the default. On RISC-V, it is
+a limit for real transforms too, together with split_max_real. So the sweep of
+split_max_real also changes which of them run with eight lanes there.
 
 Per threshold, kind (real, complex) and precision it prints the speed of each
 value against the default this CPU gets now (geometric mean over the lengths,

@@ -197,8 +197,8 @@ access](../README.md#targets-without-unaligned-memory-access).
 - Some containers refuse `riscv_hwprobe` with the error `EPERM`. Then pffft takes V from `AT_HWCAP`,
   if the kernel has Linux's own support for vectors (6.5) and `vsetvli` behaves as in version 1.0. If
   the container answers with `ENOSYS`, pffft runs the baseline.
-- **Eight lanes** need registers of 256 bits and GCC 14 or Clang 17. `rv64_v256` runs many complex
-  transforms of floats with them, and so does a build for one kind of CPU with
+- **Eight lanes** need registers of 256 bits and GCC 14 or Clang 17. `rv64_v256` runs many transforms
+  of floats with them, complex and real, and so does a build for one kind of CPU with
   `-march=rv64gcv_zvl256b`. [tuning.md](tuning.md#eight-lanes-eight_lanes_max_complex) has the
   conditions and the gains. `PFFFT_DISABLE_WIDE` leaves them out.
 - **Why two variants:** only `rv64_v256` has the eight lanes. The rest is the same source code. But

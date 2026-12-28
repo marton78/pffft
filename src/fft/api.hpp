@@ -105,12 +105,18 @@ static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_t
        complex transforms
        - whose length is a multiple of 64;
        - whose arrays have at most eight_lanes_max_complex bytes. If this has no limit (SIZE_MAX),
-         split_max_complex is the limit: longer transforms are split, with four lanes. */
+         split_max_complex is the limit: longer transforms are split, with four lanes.
+       If the layout has real transforms, it takes those
+       - whose length is a multiple of 128;
+       - whose arrays have at most eight_lanes_max_complex and at most split_max_real bytes. Longer
+         ones are faster with four lanes and a split. */
     constexpr int lanes = EightLayout::lanes;
-    if (transform == PFFFT_COMPLEX && N % (lanes * lanes) == 0) {
-      size_t bytes = 2 * (size_t) N * sizeof(Scalar);
+    const bool    real  = EightLayout::has_real && transform == PFFFT_REAL;
+    if ((real || transform == PFFFT_COMPLEX) && N % ((real ? 2 : 1) * lanes * lanes) == 0) {
+      size_t bytes = (real ? 1 : 2) * (size_t) N * sizeof(Scalar);
       size_t limit = t.eight_lanes_max_complex;
-      if (limit == (size_t) -1) limit = t.split_max_complex;
+      if (real) limit = limit < t.split_max_real ? limit : t.split_max_real;
+      else if (limit == (size_t) -1) limit = t.split_max_complex;
       if (bytes <= limit) {
         return (SETUP_STRUCT*) EightSetup::new_setup(N, transform, t);
       }
@@ -203,6 +209,16 @@ struct EightApi
   {
     Convolution<EightLayout>::zconvolve((const EightSetup*) s, a, b, ab);
   }
+  static NEVER_INLINE(int) zconvert_zp(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
+                                       Scalar scaling)
+  {
+    return Convolution<EightLayout>::zconvert_zp((const EightSetup*) s, in, out, scaling);
+  }
+  static NEVER_INLINE(int) zconvolve_zp(const SETUP_STRUCT* s, const Scalar* x, const Scalar* hzp,
+                                        Scalar* ab)
+  {
+    return Convolution<EightLayout>::zconvolve_zp((const EightSetup*) s, x, hzp, ab);
+  }
 };
 } /* namespace */
 
@@ -263,17 +279,24 @@ extern "C" void PF_VNAME(zconvolve)(const SETUP_STRUCT* s, const Scalar* a, cons
   Convolution<SimdLayout>::zconvolve(setup, a, b, ab);
 }
 
-/* real transforms only: -1 for the setups with eight lanes, which are complex */
+/* Real transforms only: -1 for the complex setups. EightApi has the functions if eight lanes run
+   real transforms. */
 extern "C" int PF_VNAME(zconvert_zp)(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
                                      Scalar scaling)
 {
-  if (eight_lanes(s)) return -1;
+  if (eight_lanes(s)) {
+    if constexpr (EightLayout::has_real) return EightApi::zconvert_zp(s, in, out, scaling);
+    return -1;
+  }
   return Convolution<SimdLayout>::zconvert_zp((const SimdSetup*) s, in, out, scaling);
 }
 
 extern "C" int PF_VNAME(zconvolve_zp)(const SETUP_STRUCT* s, const Scalar* x, const Scalar* hzp,
                                       Scalar* ab)
 {
-  if (eight_lanes(s)) return -1;
+  if (eight_lanes(s)) {
+    if constexpr (EightLayout::has_real) return EightApi::zconvolve_zp(s, x, hzp, ab);
+    return -1;
+  }
   return Convolution<SimdLayout>::zconvolve_zp((const SimdSetup*) s, x, hzp, ab);
 }

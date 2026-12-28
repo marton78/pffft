@@ -18,7 +18,7 @@
 # the baseline beyond them (Zba, Zbb, ...). rv64_v works with every vector
 # length (VLEN), from V's minimum of 128 bits on. rv64_v256 is for CPUs with
 # VLEN 256 or more, and fails where VLEN is 128. There, four doubles or eight
-# floats fit into one register: many complex transforms of floats run with eight
+# floats fit into one register: many transforms of floats run with eight
 # lanes. The other float transforms have the source code of rv64_v, but the
 # compiler makes better code. docs/platforms.md has the gains. No variant
 # assumes a VLEN above 256, as pffft has at most eight lanes of floats.

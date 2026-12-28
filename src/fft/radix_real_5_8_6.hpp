@@ -397,6 +397,12 @@ template <class L> struct RealPass<L, 8>
     leg0[7 * l1] = VADD(e3, o3);
   }
 
+  /* PF_LINES, only with eight lanes: the passes load or store both vectors of a line of a leg at
+     once. In long transforms with a power of 2 as the length, all eight legs fall into one set of
+     the L1 data cache, which has fewer ways. So a line would leave the cache before its second
+     vector is used. */
+  static constexpr int lines = L::lanes == 8 && L::whole_lines ? PF_LINES : 0;
+
   static ALWAYS_INLINE(void) bodyf(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     const Vec* RESTRICT cc_end = cc + l1;
@@ -405,6 +411,31 @@ template <class L> struct RealPass<L, 8>
   static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     bodyf(l1, cc, ch);
+  }
+  static NEVER_INLINE(void) radf8_lines(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    for (int k = 0; k < l1; k += 2) {
+      Vec even[8], odd[8];
+      for (int j = 0; j < 8; ++j) {
+        even[j] = cc[k + j * l1];
+        odd[j]  = cc[k + j * l1 + 1];
+        __asm__("" : : : "memory"); /* keeps the two loads together: GCC would separate them */
+      }
+      firstf(even, 1, ch + 8 * k);
+      firstf(odd, 1, ch + 8 * k + 8);
+    }
+  }
+  static NEVER_INLINE(void) radb8_lines(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  {
+    for (int k = 0; k < l1; k += 2) {
+      Vec even[8], odd[8];
+      firstb(cc + 8 * k, even, 1);
+      firstb(cc + 8 * k + 8, odd, 1);
+      for (int j = 0; j < 8; ++j) {
+        ch[k + j * l1]     = even[j];
+        ch[k + j * l1 + 1] = odd[j];
+      }
+    }
   }
 
   template <int F>
@@ -425,11 +456,13 @@ template <class L> struct RealPass<L, 8>
   }
 
   /* the kernel for the pass */
-  static ALWAYS_INLINE(void) forward(int /* pf */, [[maybe_unused]] int ido, int l1,
+  static ALWAYS_INLINE(void) forward([[maybe_unused]] int pf, [[maybe_unused]] int ido, int l1,
                                      const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                      const Scalar* /* wa */)
   {
     assert(ido == 1);
+    if constexpr (lines != 0)
+      if ((pf & lines) && l1 % 2 == 0) return radf8_lines(l1, cc, ch);
     radf8(l1, cc, ch);
   }
   /* the kernel for the flags pf of the pass */
@@ -438,6 +471,8 @@ template <class L> struct RealPass<L, 8>
                                       const Scalar* /* wa */)
   {
     assert(ido == 1);
+    if constexpr (lines != 0)
+      if ((pf & lines) && l1 % 2 == 0) return radb8_lines(l1, cc, ch);
     with_flags<L, 0, PF_ALL>(pf,
                              [&](auto flags) ALWAYS_INLINE_LAMBDA { radb8<flags>(l1, cc, ch); });
   }

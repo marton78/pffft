@@ -13,7 +13,8 @@
      - SimdLayout, of the struct PF_OPS, with four lanes, or with one in a
        build without SIMD: it takes every transform;
      - EightLayout, of the struct PF_OPS_EIGHT, where the compiler's flags
-       target a backend with eight lanes: it takes complex transforms.
+       target a backend with eight lanes: it takes complex transforms, and
+       real ones if the backend has real_transforms.
    Kernels take the layout, and reach the backend through it. The macros of
    the operations (VADD) use the Ops in scope, so each template of the
    layout that uses them has a member Ops (simd/pf_ops.h).
@@ -78,6 +79,14 @@ template <class OpsT>
 struct HasInterleavedAccess<OpsT, std::void_t<decltype(OpsT::interleaved_access)>> : std::true_type
 {};
 
+/* whether a backend's struct has the member real_transforms: then its eight lanes also run the real
+   transforms (steps_real8.hpp) */
+template <class OpsT, class = void> struct HasRealTransforms : std::false_type
+{};
+template <class OpsT>
+struct HasRealTransforms<OpsT, std::void_t<decltype(OpsT::real_transforms)>> : std::true_type
+{};
+
 /* the member pair_access of a backend's struct (simd/pf_ops_settings.h) */
 template <class OpsT, class = void> constexpr PairAccess pair_access_of = PairAccess::none;
 template <class OpsT>
@@ -113,7 +122,8 @@ struct Layout
   static constexpr int block_twiddles = 2 * (Lanes - 1);
   /* the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
      vectors of 16 bytes or 2 of 32 */
-  static constexpr bool whole_lines = Lanes == 4 && whole_lines_of<Ops>;
+  static constexpr bool whole_lines =
+      (Lanes == 4 || HasRealTransforms<Ops>::value) && whole_lines_of<Ops>;
   /* they have kernels that prefetch their output (PF_ALL; pass_policy.hpp says
      where they do not) */
   static constexpr bool prefetch = prefetch_code && !zen_target && HasPrefetch<Ops>::value;
@@ -130,7 +140,7 @@ struct Layout
      A function with a branch for real transforms tests has_real twice:
        if (L::has_real && transform == PFFFT_REAL) { if constexpr (L::has_real) ... } else ...
      Without real transforms, the first has_real removes the test, the second one the code. */
-  static constexpr bool has_real  = Lanes != 8;
+  static constexpr bool has_real  = Lanes != 8 || HasRealTransforms<Ops>::value;
   static constexpr bool has_split = Lanes == 4;
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");

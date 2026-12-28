@@ -29,11 +29,13 @@ static constexpr int    digits   = sizeof(Scalar) == sizeof(float) ? FLT_MANT_DI
 static int    errors = 0;
 static double worst  = 0; /* the largest error so far, in ulps */
 
-/* what the functions for the twiddles use of a layout */
-template <int Lanes> struct TestLayout
+/* what the functions for the twiddles use of a layout. HasReal: the layout has real transforms. With
+   eight lanes, Roots has a second table then. */
+template <int Lanes, bool HasReal> struct TestLayout
 {
-  static constexpr int lanes          = Lanes;
-  static constexpr int block_twiddles = 2 * (Lanes - 1);
+  static constexpr int  lanes          = Lanes;
+  static constexpr int  block_twiddles = 2 * (Lanes - 1);
+  static constexpr bool has_real       = HasReal;
   struct Vec
   {
     Scalar lane[Lanes];
@@ -122,9 +124,10 @@ static const Scalar* check_pass(const ExactRoots& roots, int lanes, bool real, i
 }
 
 /* setup_twiddles() for a layout that this build need not have */
-template <int Lanes> static void test_functions(const ExactRoots& roots, bool real, size_t six_max)
+template <int Lanes, bool HasReal = true>
+static void test_functions(const ExactRoots& roots, bool real, size_t six_max)
 {
-  using L         = TestLayout<Lanes>;
+  using L         = TestLayout<Lanes, HasReal>;
   const int N     = roots.N;
   const int n     = N / Lanes;
   const int elem  = real ? 1 : 2;
@@ -166,7 +169,7 @@ template <class L> static void test_setup(const ExactRoots& roots, const Setup<L
 static void test_setups(const ExactRoots& roots, pffft_transform_t transform)
 {
   if (!is_valid_size(roots.N, transform)) return;
-  /* bit 0: no radix 6 in real transforms, not eight lanes in complex ones; bit 1: split */
+  /* bit 0: no radix 6 in real transforms, no eight lanes; bit 1: split */
   for (int options = 0; options < 4; ++options) {
     pffft_tuning_t tuning;
     PF_VNAME(default_tuning)(&tuning, sizeof tuning);
@@ -194,7 +197,8 @@ static void test_length(int N)
       const size_t six_max = six ? (size_t) -1 : 0;
       test_functions<1>(roots, real != 0, six_max);
       test_functions<4>(roots, real != 0, six_max);
-      if (!real) test_functions<8>(roots, false, six_max); /* has no real transforms */
+      test_functions<8>(roots, real != 0, six_max);
+      if (!real) test_functions<8, false>(roots, false, six_max);
     }
     test_setups(roots, real ? PFFFT_REAL : PFFFT_COMPLEX);
   }

@@ -64,4 +64,10 @@ template <int... Radices> struct RadixList
 template <class L>
 using PassRadices =
     std::conditional_t<L::lanes == 4, RadixList<5, 8, 6, 4, 3>, RadixList<5, 8, 6, 4, 3, 2>>;
+
+/* The same for the real passes. With eight lanes, the number of vectors is a multiple of 16, so an
+   8 or a 6 takes the 2 there too. */
+template <class L>
+using RealPassRadices =
+    std::conditional_t<L::lanes == 1, RadixList<5, 8, 6, 4, 3, 2>, RadixList<5, 8, 6, 4, 3>>;
 } /* namespace */

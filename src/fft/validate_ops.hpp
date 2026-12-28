@@ -130,6 +130,61 @@ template <class L> struct OpsTest
     for (int s = 0; s < 8; ++s)
       for (int k = 0; k < 8; ++k)
         expect("VSTORE_TRANSPOSE8", k, lane(back[2 * s], k), 8 * s + k + 1);
+    if constexpr (L::has_real) eight_lanes_real();
+  }
+  /* what the steps of the real transforms with eight lanes need (steps_real8.hpp) */
+  void eight_lanes_real()
+  {
+    expect("shift_in", Ops::shift_in(VLOAD_ALIGNED(x), x[8]), {2, 3, 4, 5, 6, 7, 8, 9});
+    Vec p, q;
+    Ops::template load_pairs<false>(x + 2, p, q);
+    expect("load_pairs first", p, {3, 5, 7, 9, 11, 13, 15, 17});
+    expect("load_pairs second", q, {4, 6, 8, 10, 12, 14, 16, 18});
+    Ops::template load_pairs<true>(x + 2, p, q);
+    expect("load_pairs reversed, first", p, {17, 15, 13, 11, 9, 7, 5, 3});
+    expect("load_pairs reversed, second", q, {18, 16, 14, 12, 10, 8, 6, 4});
+    store_pairs<0>();
+    store_pairs<1>();
+    store_pairs<2>();
+    store_pairs<3>();
+    store_pairs<4>();
+    store_pairs<5>();
+    store_pairs<6>();
+    store_pairs<7>();
+    block8<false>();
+    block8<true>();
+  }
+  template <int Group> void store_pairs()
+  {
+    const Vec                        a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 8);
+    alignas(Ops::stack_align) Scalar y[18];
+    Ops::template store_pairs<Group, false>(y + 2, a, b);
+    expect("store_pairs", y + 2, {1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15, 8, 16});
+    Ops::template store_pairs<Group, true>(y + 2, a, b);
+    expect("store_pairs reversed", y + 2, {8, 16, 7, 15, 6, 14, 5, 13, 4, 12, 3, 11, 2, 10, 1, 9});
+  }
+  template <bool From1> void block8()
+  {
+    struct
+    {
+      Vec r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7;
+    } b;
+    Vec rows[16], back[16];
+    for (int s = 0; s < 16; ++s) {
+      rows[s] = VADD(VLOAD_ALIGNED(x + 8 * (s % 8)), LD_PS1((Scalar) (s / 8 * 64)));
+      back[s] = VZERO();
+    }
+    Ops::template load_block8<From1>(rows, b);
+    const Vec* column = &b.r0;
+    for (int s = 0; s < 16; ++s)
+      for (int k = 0; k < 8; ++k) {
+        const int row = 2 * k + s % 2;
+        expect("load_block8", k, lane(column[s], k), From1 && k == 0 ? 0 : 8 * row + s / 2 + 1);
+      }
+    Ops::template store_block8<From1>(back, b);
+    for (int s = 0; s < 16; ++s)
+      for (int k = 0; k < 8; ++k)
+        expect("store_block8", k, lane(back[s], k), From1 && s < 2 ? 0 : 8 * s + k + 1);
   }
   static Scalar lane(Vec v, int k)
   {

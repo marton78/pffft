@@ -269,8 +269,21 @@ separate or interleave the real and imaginary parts. With shuffles instead, GCC 
   10 lengths from 25600 to 64000 points: by 37% on average with GCC 14, by 63% with Clang 19. At
   65536 points GCC lost 19% and Clang gained 12%. At 98304 and 131072 points both lost, up to 52%.
 
+**Real transforms** use eight lanes on RISC-V only (f32), if their length is a multiple of 128 and
+they are not longer than this threshold and `split_max_real`. Longer ones are split, with four lanes.
+On the X60, against four lanes:
+
+- All 38 lengths from 128 to 16384 points gain. On average, up to 4096 points: 57 to 76% with GCC 14
+  and 86 to 116% with Clang 19, depending on the kind of transform. Above: 27 to 37% and 53 to 65%.
+- From 20480 to 49152 points (192 KiB, the split limit), Clang gains 11 to 85%. GCC gains up to 61%,
+  but in the forward direction it loses up to 14% at 49152 points, and up to 8% at 40960 (ordered,
+  out of place).
+- With a higher limit, GCC lost 12 to 37% at 98304 and 122880 points, and Clang up to 30%. At 65536
+  points it depended on the direction: −24 to +14% with GCC, −8 to +79% with Clang.
+- A setup takes 8 to 19% longer, because the table of the roots ends at pi/8 there.
+
 This threshold changes the order of the unordered spectrum and the last bits of the results. So does
-`split_max_complex` where it is the limit of the eight lanes.
+`split_max_complex` where it is the limit of the eight lanes, and on RISC-V `split_max_real`.
 
 ## Choices that are the same on all CPUs
 
@@ -283,7 +296,7 @@ These are constants in the sources. The measurements are here for someone who wa
 | `RealPass<L, 4>::block_loop_min_bytes` | 64 KiB on 64-bit Arm, else 0 | In the L1 cache these loops cost f32 1 to 3.4% with Clang (Neoverse N2, V3, a phone) and f64 1 to 5% on Apple. A few gained there: f64 up to 3.2% with GCC (Neoverse), f32 1.7% (M2) and 2.9% (the phone, below 256 points). Beyond it they gained 2 to 10% (Neoverse V3). On x86 they pay in the cache too, up to 11% (EPYC 7763, GCC) |
 | `SplitTop::chunk_bytes` (`split_top.hpp`) | 128 KiB | The backward pass at the top of a split preprocesses this much of each block at a time. 64 to 512 KiB were equally fast on the M2, 16 to 256 KiB on the MT6878. Without chunks it was up to 12% slower than two sweeps (M2). With chunks of 2 KiB it was also slower than two sweeps |
 | `Split::end_write_streaming` (`split.hpp`) | 128 stores to 16 lines, before each block of 256 KiB or more, from two split levels on | Without it, a Cortex-A78 (MT6878, Clang) ran complex f64 transforms of 196608, 262144, 393216, 552960 and 1048576 points 10 to 18% slower, and 98304 points about 5%. 96 stores were enough. 64 stores, or 128 to one line, had no effect. Before blocks of 96 and 128 KiB the stores cost 4 to 8% (f32 196608 and 262144, f64 98304), and with one split level up to 12% (f64 65536). A call takes 0.12 µs on the A78, 0.2 µs on the A55 and 0.05 µs on the M2. Cortex-A55, Neoverse N2 and EPYC 7763: no difference |
-| the limit for eight streams in `Reorder::zreorder` (`reorder.hpp`) | 32 KiB, RISC-V only | `pffft_zreorder()` backward with eight lanes reads one stream after the other if the array is larger. The loop over eight streams took 2.5 times as long at 8192 points (X60, GCC) and lost to four lanes there |
+| the limit for eight streams in `Reorder::zreorder` (`reorder.hpp`, and for real transforms `steps_real8.hpp`) | 32 KiB, RISC-V only | `pffft_zreorder()` backward with eight lanes reads one stream after the other if the array is larger. The loop over eight streams took 2.5 times as long at 8192 points (X60, GCC, complex) and lost to four lanes there. Real transforms lost 16% at 16384 points, and gain 48% now |
 | `Setup::top_il_min_length` (`setup.hpp`) | 48 points | From this length on, the first or last pass of a complex transform also separates or interleaves the real and imaginary parts. At 48 points that gained up to 22% (i7-8700B). At 32 it lost 3 to 8% (i7-8700B, Neoverse N2), but gained 6% on the Xeon 6975P-C and, in f64, on the Cobalt 100 (cl.exe) |
 
 - **One radix-8 pass, the last one** (`factors.hpp`). It needs no twiddles there. As 8, 8, 8, 8,
@@ -404,9 +417,9 @@ python3 benchmarks/compare_many.py base=HEAD x=HEAD --tune x=split=8m --sizes 10
   measures 1, 3, 5, 9 and 15 times a power of two. With such lengths only, losses of 5 to 15% once
   went unseen.
 - **Test the bits.** `radix6_max` and `eight_lanes_max_complex` change them, and so does
-  `split_max_complex` where it is the limit of the eight lanes. These need the accuracy run in
-  [accuracy.md](accuracy.md). All other thresholds must leave the bits equal: `accuracy.py master .
-  --bits`.
+  `split_max_complex` where it is the limit of the eight lanes, and on RISC-V `split_max_real`.
+  These need the accuracy run in [accuracy.md](accuracy.md). All other thresholds must leave the
+  bits equal: `accuracy.py master . --bits`.
 
 **To add a CPU,** run `tune.py` twice on it. Put the row that it prints above the rows that match
 the CPU now, and add to this page the machine, the compiler, the date and the numbers. Please send

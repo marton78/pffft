@@ -5,8 +5,8 @@
    the stack.
 
    Needs: the layout (layout.hpp), max_fft_size (sizes.hpp), Setup (setup.hpp), all drivers
-   (passes.hpp, split.hpp), all steps (reorder.hpp, steps_complex.hpp, steps_real.hpp), the modes of
-   SplitTop.
+   (passes.hpp, split.hpp), all steps (reorder.hpp, steps_complex.hpp, steps_real.hpp,
+   steps_real8.hpp), the modes of SplitTop.
 
    License: see pffft_priv_impl.hpp. */
 
@@ -20,9 +20,9 @@ call_transform(const Setup<SimdLayout>* setup, const Scalar* input, Scalar* outp
 
 /* The transforms of one layout. The functions of the API (api.hpp) call them.
 
-   They depend on the lanes. Four lanes have all of them. Eight lanes have the complex ones, and do
-   not split them. One lane (the build without SIMD) does not split either, and has simpler steps
-   around the passes. */
+   They depend on the lanes. Four lanes have all of them. Eight lanes have the complex ones and, if
+   the backend can, the real ones (L::has_real), and do not split them. One lane (the build without
+   SIMD) does not split either, and has simpler steps around the passes. */
 template <class L> struct Transform
 {
   using Ops    = typename L::Ops;
@@ -31,6 +31,9 @@ template <class L> struct Transform
   using Scalar = typename L::Scalar;
 
   static constexpr int lanes = L::lanes;
+
+  /* the steps around the real passes */
+  using RealStepsL = std::conditional_t<lanes == 8, RealSteps8<L>, RealSteps<L>>;
 
   /* The steps around the passes, each with the reordering of an ordered transform or without it:
      finalize after the forward passes, preprocess before the backward ones. */
@@ -45,8 +48,8 @@ template <class L> struct Transform
                                          bool ordered)
   {
     if (ordered)
-      RealSteps<L>::real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
-    else RealSteps<L>::real_finalize(setup->Ncvec, in, out, setup->e);
+      RealStepsL::real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
+    else RealStepsL::real_finalize(setup->Ncvec, in, out, setup->e);
   }
   static ALWAYS_INLINE(void) cplx_prepare(const Setup<L>* setup, const Vec* in, Vec* out,
                                           bool ordered)
@@ -57,8 +60,8 @@ template <class L> struct Transform
   static ALWAYS_INLINE(void) real_prepare(const Setup<L>* setup, const Vec* in, Vec* out,
                                           bool ordered)
   {
-    if (ordered) RealSteps<L>::real_reorder_preprocess(setup->Ncvec, in, out, setup->e);
-    else RealSteps<L>::real_preprocess(setup->Ncvec, in, out, setup->e);
+    if (ordered) RealStepsL::real_reorder_preprocess(setup->Ncvec, in, out, setup->e);
+    else RealStepsL::real_preprocess(setup->Ncvec, in, out, setup->e);
   }
 
   /* the interleaved input of a complex transform, for the passes; in place too */
