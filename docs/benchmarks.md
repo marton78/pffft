@@ -1,6 +1,6 @@
 # Benchmark results
 
-These are measurements from December 2026: pffft against other FFT libraries on nine machines, and
+These are measurements from December 2026: pffft against other FFT libraries on ten machines, and
 against pffft 1.1.0. The page [benchmarks/README.md](../benchmarks/README.md) says how to measure
 yourself.
 
@@ -26,10 +26,14 @@ that there is no such library on the machine.
 | Intel Xeon Platinum 8573C, Windows, clang-cl | 1.10 | 2.00 | - | 4.22 | 6.98 | 3.33 | - | 2.91 |
 | AMD EPYC 9V45, Linux | 0.97 | 1.87 | - | 2.15 | 9.53 | 3.94 | 7.27 | 4.05 |
 | Intel Core i7-8700B, macOS (VM) | 1.14 | 1.87 | 1.03 | 2.90 | 6.58 | 3.14 | 4.11 | 2.14 |
+| SpacemiT X60 (RISC-V), Linux | 1.23 | 2.44 | - | 2.27 | 5.66 | 3.04 | 4.16 | 1.89 |
 
 The means cover fewer cases for some libraries. KISS FFT and Green FFT were measured in single
 precision only. vDSP, Green FFT and Ooura's FFT can do powers of two only. `FFTW_MEASURE` ran up to
 n = 65536.
+
+The numbers in the following paragraphs cover the first nine machines. [RISC-V](#risc-v) has its own
+section below.
 
 **The portable libraries.** pffft was faster than PocketFFT, KISS FFT, FFTPACK, Green FFT and
 Ooura's FFT in 4759 of 4760 cases. In the other one, Ooura's FFT was 5.7% faster: double precision
@@ -65,6 +69,28 @@ for vDSP, are means as in the table. Single lengths can differ much from them.
 - Double precision: pffft was faster on Apple's chips (1.28 to 1.64). On the Intel Mac, pffft was
   faster in real transforms (1.25) and slower in complex ones (0.91).
 
+### RISC-V
+
+The SpacemiT X60 is the CPU core of the Banana Pi BPI-F3, a single-board computer with the SpacemiT
+K1 chip. Its vector registers have 256 bits, and it runs at 1.6 GHz.
+
+- The portable libraries: pffft was faster in 533 of 536 cases. The other three are in double
+  precision: Ooura's FFT was faster at complex n = 1024 (0.91) and 16384 (0.83), and equally fast at
+  real n = 131072 (0.99).
+- Real transforms: pffft was faster than `FFTW_MEASURE` on average (single precision 1.64, double
+  1.16). They were equally fast at n = 20480 in double precision. At all other lengths, pffft was
+  faster.
+- Complex transforms, single precision (1.15): `FFTW_MEASURE` was faster at eight of 36 lengths, by
+  far the most at n = 96 (0.56) and 160 (0.62). There, `FFTW_ESTIMATE` was faster too (0.63 and
+  0.74). pffft has eight lanes only at multiples of 64 below 65536, and four at the other lengths.
+- Complex transforms, double precision (1.03): `FFTW_MEASURE` was faster at 16 of 36 lengths. The
+  largest difference was at n = 15360 (0.72).
+- `FFTW_ESTIMATE` was faster only at complex n = 96 and 160 in single precision. On average, pffft
+  was 2.44 times as fast.
+- Above 16384 points, the times vary much: at real n = 131072 in double precision, the slowest trial
+  of pffft took three times as long as the fastest. So the results of single lengths are uncertain
+  there.
+
 ## Compared with Julien Pommier's original (pffft 1.1.0)
 
 The single-precision FFT of version 1.1.0 was still Julien Pommier's code, apart from small changes.
@@ -91,9 +117,14 @@ double. The last column is the smallest gain of a single case.
 | Intel Xeon 6975P-C, GCC | 81.1% | 75.5% | 19.2% (f32 real 1024) |
 | Intel Core i7-8700B, Clang | 80.9% | 57.5% | 18.6% (f64 real 1024) |
 | AMD EPYC 7763, GCC | 67.5% | 39.8% | 13.4% (f64 real 737280) |
+| SpacemiT X60, GCC (scalar code in 1.1.0) | 193.7% | 178.4% | 51.5% (f64 real 1024) |
 
 For single precision alone, these averages are 32 to 56% on the Arm devices and 43 to 90% on the x86
 machines. For double precision they are 35 to 49% and 36 to 91%.
+
+The SpacemiT X60 is a special case. Version 1.1.0 has no vector code for RISC-V, so its row compares
+vectors with scalar code. The charts, the averages for single and double precision and the largest
+gains below leave it out.
 
 The Core i7 and the EPYC are shared virtual machines, and their results at long lengths vary from
 run to run. In five earlier runs on the Core i7, all of the same code, the averages from n = 4096
@@ -122,6 +153,7 @@ What made the difference:
 - 256-bit and 512-bit vectors on x86-64, with eight lanes for many complex transforms;
 - prefetches and stores of whole cache lines, chosen for the CPU ([tuning.md](tuning.md));
 - NEON code for double precision, where 1.1.0 emulated AVX;
+- vector code for RISC-V, with eight lanes for many transforms in single precision;
 - work that moved from the transform to the setup.
 
 ## One chart per machine
@@ -133,7 +165,8 @@ The charts show the speed in GFLOPS on a logarithmic scale over the length n. Hi
 - **Dotted lines** are the other lengths for a library that can do powers of two only (vDSP, Green
   FFT, Ooura's FFT). The input is padded with zeros to the next power of two: the flops of n in the
   time of that power of two.
-- **Bands** around a line show the range over the 3 trials.
+- **Bands** around a line show the range over the trials: 3, and 9 on the SpacemiT X60 above 16384
+  points.
 - **Grey vertical lines** mark the lengths at which four arrays of n samples fill the L1, L2 and L3
   caches. That is about what a transform works on. They are missing where the cache sizes are not
   known.
@@ -172,12 +205,18 @@ Built with clang-cl and `/arch:AVX512`. FFTW has AVX2 only, because its CMake bu
 ### Intel Core i7-8700B, macOS (GitHub runner, VM)
 ![FFT speed on Intel Core i7-8700B](benchmarks/core-i7-8700b-macos.svg)
 
+### SpacemiT X60 (RISC-V), Linux (Banana Pi BPI-F3)
+The times at long lengths vary much from run to run, so the bands are wide.
+
+![FFT speed on SpacemiT X60](benchmarks/spacemit-x60-linux.svg)
+
 ## How it was measured
 
 - **Speed.** GFLOPS count 5·n·log2(n) operations per complex transform and 2.5·n·log2(n) per real
   one, as benchFFT does. The time is half of a forward and backward pair, with ordered output. It is
-  the fastest of many short batches, and the median of 3 trials. pffft, FFTW and KISS FFT ran out of
-  place, the other libraries in place.
+  the fastest of many short batches, and the median of 3 trials. The SpacemiT X60 has 9 trials from
+  three runs above 16384 points. pffft, FFTW and KISS FFT ran out of place, the other libraries in
+  place.
 - **Time.** On the M2, the iPhone, the MediaTek phone, the Neoverse N2 and the Xeon 6975P-C, the
   time is the number of CPU cycles at the median clock of the run. Elsewhere it is the measured
   time.
@@ -188,8 +227,14 @@ Built with clang-cl and `/arch:AVX512`. FFTW has AVX2 only, because its CMake bu
   on Linux and macOS, `/arch:AVX512` with clang-cl on the Xeon Platinum 8573C, and the defaults on
   the Cobalt 100 and the phones. FFTW is version 3.3.10 with its SIMD code. vDSP is part of the
   system.
-- **Machines.** The M2 and the phones are real devices. The others are runners of GitHub, which are
-  virtual machines on shared hosts.
+- **Builds for RISC-V.** GCC 14.2 with `-O3 -march=rv64gcv_zvl256b`. pffft also has
+  `-ffp-contract=fast`, which its CMake build sets for RISC-V. FFTW has no code for RISC-V vectors,
+  so it was built with its generic SIMD code of 128 and 256 bits. `FFTW_MEASURE` needs a timer, and
+  FFTW has none for RISC-V, so one was added (`rdtime`). PocketFFT also has `-fno-tree-vectorize`
+  for real transforms in single precision: GCC's automatic vector code stops with a bus error on
+  this CPU. For the same reason, pffft 1.1.0 was built for `rv64gc`, without vectors.
+- **Machines.** The M2 and the phones are real devices. So is the Banana Pi, but other users share
+  it. The others are runners of GitHub, which are virtual machines on shared hosts.
 
 The versions of pffft:
 
@@ -197,6 +242,8 @@ The versions of pffft:
 |---|---|
 | Apple M2 | 2a5d736 |
 | iPhone 11 Pro | 1eb2ab9 |
+| SpacemiT X60, real float transforms | ccadbef |
+| SpacemiT X60, the others | cba52fc |
 | the other machines | aea74f8 |
 
 aea74f8 is newer than 1eb2ab9. 2a5d736 adds one change to aea74f8, in ordered backward complex
@@ -204,7 +251,9 @@ transforms. The M2 ran a slightly older state of 2a5d736, which has the same mac
 CPUs. There, 2a5d736 was 40% faster than 1eb2ab9 up to n = 64 and 0.3% above. So the iPhone's
 results are probably too low for the shortest transforms. The history of the project has the
 transforms of 1eb2ab9 in commit c1f9c6d. The chart for the Arm devices calls all three versions
-"master".
+"master". cba52fc has the same code as aea74f8. ccadbef adds eight lanes for real transforms in
+single precision on RISC-V. The measured code was a slightly older state of it, which is as fast
+(0.2% difference on average).
 
 To repeat a measurement:
 
