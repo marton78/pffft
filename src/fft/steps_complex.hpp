@@ -16,7 +16,7 @@ namespace {
    each block right after its finalize step, or right before its preprocess step.
 
    Short: the steps for the short transforms, which load the vectors right after a step stores them.
-   Two places store them in another way then, with the same result. */
+   Four places store them in another way then, with the same result. */
 template <class L, bool Short = false> struct CplxSteps
 {
   using Ops    = typename L::Ops;
@@ -251,7 +251,7 @@ template <class L, bool Short = false> struct CplxSteps
         UNINTERLEAVE2_FROM(in2 + 2 * k, block.r2, block.i2);
         UNINTERLEAVE2_FROM(in3 + 2 * k, block.r3, block.i3);
         block.preprocess(e + block_twiddles * k);
-        block.store(out + block_vecs * k);
+        block.store(out + block_vecs * k, !Short);
       }
     } else { /* eight lanes */
       for (int k = 0; k < blocks; ++k) {
