@@ -153,7 +153,6 @@ src/selftest/selftest_dispatch_f32.c
 src/selftest/selftest_dispatch_f64.c
 src/selftest/selftest_ops.hpp
 src/selftest/selftest_simd.hpp
-src/simd/pf_rvv_f32.h
 src/simd/pf_scalar_f32.h
 src/simd/pf_scalar_f64.h
 src/simd/pf_scalar_impl.h
