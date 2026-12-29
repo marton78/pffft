@@ -15,7 +15,8 @@ Checks: >-
   readability-identifier-naming,
   modernize-avoid-c-style-cast,
   cppcoreguidelines-pro-type-cstyle-cast,
-  cppcoreguidelines-special-member-functions
+  cppcoreguidelines-special-member-functions,
+  clang-diagnostic-documentation*
 HeaderFilterRegex: '[/\\](src[/\\](.*\.hpp|simd[/\\].*\.h|pffft_names\.h|dsp[/\\]pfdsp_dispatch_names\.h)|include[/\\]pffft[/\\]pffft\.hpp)$'
 CheckOptions:
   readability-identifier-naming.ClassCase: CamelCase

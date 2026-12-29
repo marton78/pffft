@@ -21,8 +21,12 @@ Three tools check them:
   lanes. clang-tidy sees only the code that this build compiles.
 * Rules of our own, on the text of every C++ file (TEXT_RULES below). They
   hold for the C++ files of tests/, benchmarks/ and examples/ too (other_files
-  below), all but the rule on repeated types. The other tools do not check
-  those.
+  below), all but those of LIBRARY_RULES. The other tools do not check those.
+  The C headers and the C sources of src/ have only four of these rules (rules_of below).
+  The rules about documentation (DOCUMENTATION_RULES) do not hold yet for the
+  files of COMMENTS_TO_DO: --all checks these files too.
+* Clang's -Wdocumentation: the @param of a comment is a parameter, a function
+  with @returns returns something, HTML tags are closed.
 * clang-tidy's misc-include-cleaner, on each .hpp and .cpp file by itself: a
   file includes the headers of all that it uses, and no others. A header which
   is needed but not seen as used gets // IWYU pragma: keep.
@@ -66,6 +70,139 @@ C_HEADERS_OF_SRC = {
     "src/dsp/pfdsp_dispatch_carrier.h": "tests in C",
     "src/dsp/pfdsp_dispatch_mixer.h": "tests in C",
 }
+C_SOURCES_OF_SRC = """
+src/dispatch/pffft_dispatch_f32.c
+src/dispatch/pffft_dispatch_f64.c
+src/pffastconv.c
+src/pffft_common.c
+src/selftest/selftest_dispatch_f32.c
+src/selftest/selftest_dispatch_f64.c
+""".split()
+C_FILES_OF_SRC = [*C_HEADERS_OF_SRC, *C_SOURCES_OF_SRC]
+
+# Files whose comments do not have the new form yet: remove a line when its file
+# follows the DOCUMENTATION_RULES.
+COMMENTS_TO_DO = """
+include/pffft/pffft.hpp
+src/cpu_features/arm32.h
+src/cpu_features/pf_cpu_features.h
+src/cpu_features/ppc.h
+src/cpu_features/rv64.h
+src/cpu_features/x86.h
+src/dispatch/pffft_dispatch.h
+src/dispatch/pffft_dispatch_f32.c
+src/dispatch/pffft_dispatch_f64.c
+src/dispatch/pffft_dispatch_impl.h
+src/dispatch/pffft_dispatch_variant.hpp
+src/dsp/pf_carrier.cpp
+src/dsp/pf_cic.cpp
+src/dsp/pf_mixer.cpp
+src/dsp/pfdsp_dispatch.cpp
+src/dsp/pfdsp_dispatch.h
+src/dsp/pfdsp_dispatch_carrier.cpp
+src/dsp/pfdsp_dispatch_carrier.h
+src/dsp/pfdsp_dispatch_mixer.cpp
+src/dsp/pfdsp_dispatch_mixer.h
+src/dsp/pfdsp_dispatch_names.h
+src/dsp/pfdsp_variant_armv7neon_carrier.cpp
+src/dsp/pfdsp_variant_armv7neon_mixer.cpp
+src/dsp/pfdsp_variant_x86v3_carrier.cpp
+src/dsp/pfdsp_variant_x86v3_mixer.cpp
+src/fft/aligned_memory.hpp
+src/fft/api.hpp
+src/fft/convolution.hpp
+src/fft/direction.hpp
+src/fft/factors.hpp
+src/fft/layout.hpp
+src/fft/math_constants.hpp
+src/fft/passes/butterflies.hpp
+src/fft/passes/pass_policy.hpp
+src/fft/passes/passes.hpp
+src/fft/passes/radix.hpp
+src/fft/passes/radix_complex_2_to_5.hpp
+src/fft/passes/radix_complex_8_6.hpp
+src/fft/passes/radix_real_2_3.hpp
+src/fft/passes/radix_real_4.hpp
+src/fft/passes/radix_real_5_8_6.hpp
+src/fft/setup.hpp
+src/fft/short_lengths.hpp
+src/fft/short_transform.hpp
+src/fft/sizes.hpp
+src/fft/split.hpp
+src/fft/split_top.hpp
+src/fft/steps/cplx_block.hpp
+src/fft/steps/cplx_block4.hpp
+src/fft/steps/cplx_block8.hpp
+src/fft/steps/pair_access.hpp
+src/fft/steps/reorder.hpp
+src/fft/steps/steps_complex.hpp
+src/fft/steps/steps_real.hpp
+src/fft/steps/steps_real4.hpp
+src/fft/steps/steps_real8.hpp
+src/fft/transform.hpp
+src/fft/twiddles.hpp
+src/pf_concat.h
+src/pf_stack_array.hpp
+src/pffastconv.c
+src/pffft_common.c
+src/pffft_config.h
+src/pffft_f32.cpp
+src/pffft_f64.cpp
+src/pffft_names.h
+src/pffft_priv_impl.hpp
+src/pffft_setup_head.h
+src/pffft_tuning.h
+src/selftest/selftest_dispatch_f32.c
+src/selftest/selftest_dispatch_f64.c
+src/selftest/selftest_f32.cpp
+src/selftest/selftest_f64.cpp
+src/selftest/selftest_ops.hpp
+src/selftest/selftest_simd.hpp
+src/simd/pf_altivec_f32.h
+src/simd/pf_avx512_f64.h
+src/simd/pf_avx_f32.h
+src/simd/pf_avx_f64.h
+src/simd/pf_backend.h
+src/simd/pf_f32.h
+src/simd/pf_f64.h
+src/simd/pf_helium_f32.h
+src/simd/pf_may_alias.h
+src/simd/pf_neon_f32.h
+src/simd/pf_neon_f64.h
+src/simd/pf_ops.h
+src/simd/pf_ops_settings.h
+src/simd/pf_rvv_f32.h
+src/simd/pf_rvv_f64.h
+src/simd/pf_rvv_impl.h
+src/simd/pf_scalar_f32.h
+src/simd/pf_scalar_f64.h
+src/simd/pf_scalar_impl.h
+src/simd/pf_sse1_f32.h
+src/simd/pf_sse2_f64.h
+src/simd/pf_wasm_f32.h
+src/simd/pf_wasm_f64.h
+src/variants/armv7_neon_f32.cpp
+src/variants/armv7_neon_vfpv4_f32.cpp
+src/variants/ppc_altivec_f32.cpp
+src/variants/rv64_v256_f32.cpp
+src/variants/rv64_v256_f64.cpp
+src/variants/rv64_v_f32.cpp
+src/variants/selftest_armv7_neon_f32.cpp
+src/variants/selftest_armv7_neon_vfpv4_f32.cpp
+src/variants/selftest_ppc_altivec_f32.cpp
+src/variants/selftest_rv64_v256_f32.cpp
+src/variants/selftest_rv64_v256_f64.cpp
+src/variants/selftest_rv64_v_f32.cpp
+src/variants/selftest_x86_64_v3_f32.cpp
+src/variants/selftest_x86_64_v3_f64.cpp
+src/variants/selftest_x86_64_v4_f32.cpp
+src/variants/selftest_x86_64_v4_f64.cpp
+src/variants/x86_64_v3_f32.cpp
+src/variants/x86_64_v3_f64.cpp
+src/variants/x86_64_v4_f32.cpp
+src/variants/x86_64_v4_f64.cpp
+""".split()
+
 # the public C++ header, which works with C++98: typedef and its names stay
 PUBLIC_HPP = ROOT / "include" / "pffft" / "pffft.hpp"
 
@@ -79,6 +216,8 @@ NUMERIC = (r"(?:(?:(?:::\s*)?std\s*::\s*)?(?:u?int(?:8|16|32|64|ptr)_t|size_t|pt
 # clang-tidy's checks that hold only for src/**/*.hpp
 HPP_ONLY = {"modernize-use-using", "readability-identifier-naming"}
 C_CAST = "modernize-avoid-c-style-cast"
+# Clang does not know that @param a, b describes two parameters. The rule tags() does.
+PARAM_GROUP = re.compile(r"parameter '\w+,' not found in the function declaration")
 
 # headers about which misc-include-cleaner is wrong
 INCLUDES_IGNORED = [
@@ -135,8 +274,12 @@ class Source:
         return any(self.lines[i].endswith("\\") for i in (line - 1, line - 2) if i >= 0)
 
 
+# the lines of a long comment, which is a block /** */ or /* */ and not a run of // or ///
+LONG_COMMENT = 12
+
+
 def block_comments(source):
-    """C++ files have // comments"""
+    """C++ files have // comments, but documentation can be /** */, and a long comment /* */"""
     for offset, comment in source.comments:
         if not comment.startswith("/*") or source.in_macro(source.line(offset)):
             continue
@@ -149,7 +292,9 @@ def block_comments(source):
         # the licence at the top of a file
         if not source.code[:offset].strip() and re.search(r"Copyright|Redistribution", comment):
             continue
-        yield source.line(offset), "/* */ comment: write //"
+        if comment.startswith("/**") or comment.count("\n") >= 10:
+            continue
+        yield source.line(offset), "short /* */ comment: write //"
 
 
 def adjacent_conditions(source):
@@ -274,6 +419,304 @@ def repeated_types(source):
                 yield source.line(m.start()), f"typename {key} is spelled twice in a function or class: add a using"
 
 
+def long_line_comments(source):
+    """a long comment is a block"""
+    start = 0
+    for n, line in enumerate([*source.lines, ""]):
+        if re.match(r"\s*//", line) and not re.match(r"// (?:Copyright|SPDX)", line):
+            continue
+        if n - start > LONG_COMMENT:
+            yield start + 1, f"{n - start} lines of // or ///: write /** */ or /* */"
+        start = n + 1
+
+
+def file_top(source, licence=r"(?://[^\n]*\n)+", form="// Copyright and SPDX lines", tag="SPDX-License-Identifier:"):
+    """a file starts with its copyright, its licence and what it is for"""
+    top = re.match(licence + r"\n/\*\*\n(.*?)\*/", source.text, re.S)
+    if not top:
+        yield 1, f"the file does not start with {form}, an empty line and /**"
+        return
+    lines = source.text[:top.start(1)]
+    for tag, where in (("Copyright (c)", lines), (tag, lines), ("@file", top.group(1)), ("@brief", top.group(1))):
+        if tag not in where:
+            yield 1, f"the top of the file has no {tag}"
+
+
+def refilled(source):
+    """a table or a list keeps its lines, also when a comment is filled again to the width of the page"""
+    for offset, comment in source.comments:
+        for n, line in enumerate(comment.split("\n")):
+            text = re.sub(r"^\s*(?:/{2,}|/?\*+)?", "", line)
+            separator = re.search(r"\|\s*:?-{3,}:?\s*\|", text)
+            if separator and re.sub(r"[-:|\s]", "", text):
+                yield source.line(offset) + n, "a table in running text"
+            elif re.match(r"\s*- ", text) and re.search(r"[;:.,] - \S", text):
+                yield source.line(offset) + n, "two items of a list on one line"
+
+
+BLOCK = r"/\*(?:(?!\*/).)*\*/\n"
+
+
+def c_file_top(source):
+    """the same for a C file of src/"""
+    return file_top(source, BLOCK, "/* Copyright and SPDX lines */")
+
+
+def public_file_top(source):
+    """the same for the public C++ header, which has the text of its licence"""
+    return file_top(source, BLOCK, "/* Copyright and licence */", "Redistribution and use")
+
+
+def without_angles(text):
+    """text without the <...> of templates"""
+    while (shorter := re.sub(r"<[^<>()]*>", "", text)) != text:
+        text = shorter
+    return text
+
+
+class Definition:
+    """a function, class or constant: its declaration, and the comment before it.
+    The kind "declaration" is a member function that its class only declares."""
+
+    def __init__(self, source, kind, start, end, code, classes):
+        head = code[start:end]
+        head = re.sub(r"^(?:\s*(?:public|private|protected)\s*:(?!:))+", lambda m: blank(m.group()), head)
+        self.offset = start + len(head) - len(head.lstrip())
+        self.line = source.line(self.offset)
+        self.kind, self.head = kind, " ".join(head.split())
+        self.classes = classes  # the names of the classes around it
+        self.member = bool(classes)
+        self.specialisation = kind == "class" and re.search(r"\b(?:struct|class|union)\s+\w+\s*<", self.head)
+        self.comment = self.comment_before(source)
+
+    def comment_before(self, source):
+        """the comment which ends on the line above the definition"""
+        end, parts = self.offset, []
+        for offset, comment in reversed([c for c in source.comments if c[0] < self.offset]):
+            between = source.text[offset + len(comment):end]
+            if between.strip() or between.count("\n") > 1 or parts and comment[:2] == "/*":
+                break
+            parts.insert(0, comment)
+            end = offset
+            if comment[:2] == "/*":
+                break
+        return "\n".join(parts)
+
+    @staticmethod
+    def split(text):
+        """text at the commas outside brackets"""
+        parts, depth = [""], 0
+        for c in text:
+            depth += (c in "([{<") - (c in ")]}>")
+            if c == "," and not depth:
+                parts.append("")
+            else:
+                parts[-1] += c
+        return [p.strip() for p in parts if p.strip()]
+
+    @staticmethod
+    def closing(text, start):
+        """the end of the bracket at start"""
+        pair, depth = {"(": "()", "<": "<>"}[text[start]], 0
+        for n in range(start, len(text)):
+            depth += (text[n] == pair[0]) - (text[n] == pair[1])
+            if not depth:
+                return n + 1
+        return len(text)
+
+    def without_templates(self):
+        """(the parameters of template <...>, the declaration without this)"""
+        head, templates = self.head, []
+        while m := re.match(r"template\s*(?=<)", head):
+            end = self.closing(head, m.end())
+            templates += self.split(head[m.end() + 1:end - 1])
+            head = head[end:].lstrip()
+        return templates, head
+
+    @staticmethod
+    def parameter_list(head):
+        """(start, end) of the brackets with the parameters of a function"""
+        groups, n = [], 0
+        while n < len(head):
+            if head[n] == "(":
+                end = Definition.closing(head, n)
+                groups.append((n, end))
+                n = end
+            elif head[n] == ":" and head[n - 1:n + 1] != "::" and head[n:n + 2] != "::" and groups:
+                break  # the initialisers of a constructor
+            else:
+                n += 1
+        return groups[-1]
+
+    @staticmethod
+    def parameter_name(text):
+        """the name of a parameter, or None"""
+        text = re.sub(r"\[\[.*?\]\]|\[[^\[\]]*\]", " ", text.split("=")[0]).strip()
+        text = re.sub(r"\(\s*([*&])\s*(\w+)\s*\)\s*(?:\(.*\))?$", r"\1\2", text)  # int (&x)[N], int (*x)(int)
+        name = re.search(r"(?:[\s*&.]|^\W*)([A-Za-z_]\w*)$", text)
+        return name.group(1) if name and re.search(r"\w[\s\w:<>,*&.]*[\s*&.]", text[:name.start(1)]) else None
+
+    def signature(self):
+        """(class, name, types of the parameters) of a member function, which are the same
+        for its declaration in the class and for its definition outside; None for other functions"""
+        _, head = self.without_templates()
+        start, end = self.parameter_list(head)
+        path = re.search(r"((?:\w+\s*::\s*)*)(~?\s*\w+|operator\s*[^\w\s]+|operator\b.*)\s*$",
+                         without_angles(head[:start]))
+        if not path:
+            return None
+        around = re.findall(r"\w+", path.group(1)) or self.classes
+        if not around:
+            return None
+        types = []
+        for part in self.split(head[start + 1:end - 1]):
+            name, part = self.parameter_name(part), part.split("=")[0]
+            part = re.sub(rf"\b{name}\b(?!.*\b{name}\b)", "", part) if name else part
+            part = re.sub(rf"\btypename\b|\b{around[-1]}\s*(?:<[^<>]*>)?\s*::", "", part)
+            types.append(tuple(sorted(re.findall(r"\w+|[^\w\s]", part))))
+        const = bool(re.match(r"\s*const\b", head[end:]))
+        return around[-1], re.sub(r"\s+", "", path.group(2)), tuple(types), const
+
+    def parse(self):
+        """(names of the template parameters, names of the parameters, whether there is a result)"""
+        parts, head = self.without_templates()
+        templates = []
+        for part in parts:
+            name = re.search(r"(\w+)$", part.split("=")[0].strip())
+            # a name follows a type: not one of these alone
+            if name and part.split("=")[0].split()[:-1] or re.search(r"\.\.\.\s*\w+$", part):
+                templates.append(name.group(1))
+        if self.kind == "class":
+            # the comment of the template describes the parameters of a specialisation
+            return ([] if self.specialisation else templates), [], False
+        if self.kind == "constant":
+            return [], [], False
+        start, end = self.parameter_list(head)
+        parameters = [name for part in self.split(head[start + 1:end - 1]) if (name := self.parameter_name(part))]
+        before = head[:start]
+        constructor = re.fullmatch(r"(?:(?:explicit|constexpr|inline|virtual|(?:ALWAYS|NEVER)_INLINE\(\))\s+)*"
+                                   r"(?:\w+\s*::\s*)*~?\s*\w+\s*", without_angles(before))
+        result = not constructor and not re.search(r"\bvoid\b(?!\s*\*)", before)
+        return templates, parameters, result
+
+
+# int f(int a) const; but neither a variable (int a = f();) nor a deleted function
+MEMBER_DECLARATION = re.compile(r"^(?!.*\)\s*=)(?!typedef\b|using\b|friend\b)[^=]*?[\w>=\]]\s*\(.*\)"
+                                r"\s*(?:(?:const|noexcept|override|final)\s*)*$")
+
+
+def documented(source):
+    """the definitions of a file, outside of functions: classes, functions, and constants of
+    namespaces. And the member functions that their class only declares."""
+    code = re.sub(r"^[ \t]*#(?:.*\\\n)*.*", lambda m: blank(m.group()), source.code, flags=re.M)
+    scopes, classes, head = [], [], 0
+    for m in re.finditer(r"[{};]", code):
+        # without a line before that is only the call of a macro, such as PD_EACH_VARIANT(PD_EXTERN)
+        if call := re.match(r"\s*[A-Z][A-Z_]+\([A-Z_]+\)[ \t]*\n(?=\s*typedef\b)", code[head:m.start()]):
+            head += call.end()
+        text = code[head:m.start()]
+        plain = " ".join(text.split())
+        outside = all(s in ("namespace", "class") for s in scopes)
+        constant = (outside and "class" not in scopes
+                    and re.match(r"(?:template\s*<.*?>\s*)?(?:(?:static|inline)\s+)*(?:constexpr\b|using\s+\w+\s*=)", plain))
+        if m.group() == "{":
+            kind = "other"
+            if not outside:
+                pass
+            elif re.search(r"\bnamespace\b|\bextern\s*$", plain):
+                kind = "namespace"
+            elif "=" in re.sub(r"<.*>", "", re.sub(r"\(.*\)|operator\s*\S*", "", plain)):
+                kind = "constant" if constant else "other"
+            elif (re.search(r"\)\s*(?:(?:const|noexcept|override|final)\s*|->[\w:<>*& ]+)*$", plain)
+                  and not plain.startswith("typedef")):
+                kind = "function"
+            elif re.search(r"\b(?:struct|class|union|enum)\b", plain):
+                kind = "class"
+            if kind in ("function", "class", "constant"):
+                yield Definition(source, kind, head, m.start(), code, classes)
+            scopes.append(kind)
+            if kind == "class":
+                # not enum class, whose name follows both words
+                named = re.search(r"\b(?:struct|class|union|enum)\s+(?!class\b|struct\b)(\w+)[^()]*$", without_angles(plain))
+                classes = [*classes, named.group(1) if named else ""]
+        elif m.group() == "}":
+            if scopes and scopes.pop() == "class":
+                classes = classes[:-1]
+        elif constant and plain:
+            yield Definition(source, "constant", head, m.start(), code, classes)
+        elif scopes and scopes[-1] == "class" and outside and re.search(MEMBER_DECLARATION, plain):
+            yield Definition(source, "declaration", head, m.start(), code, classes)
+        head = m.end()
+
+
+def has_comment(definition):
+    return bool(re.match(r"///|/\*\*", definition.comment))
+
+
+def described_in_class(definitions):
+    """{signature: declaration} of the member functions with a comment at the declaration in
+    their class. Then the definition outside of the class needs none."""
+    return {s: d for d in definitions if d.kind == "declaration" and has_comment(d) and (s := d.signature())}
+
+
+def missing_comments(source):
+    """a /// or /** */ comment before every function, class, and constant of a namespace, but
+    a specialisation of a class can do without, and so can what #else declares once more, and
+    a member function outside of its class, if the declaration in the class has the comment"""
+    seen, definitions = set(), list(documented(source))
+    in_class = described_in_class(definitions)
+    for d in definitions:
+        if d.kind == "declaration" or d.kind == "function" and d.signature() in in_class:
+            continue
+        if d.member and d.kind == "function" or d.specialisation:
+            continue
+        declared = d.head.split("=")[0] if d.kind == "constant" else d.head
+        if has_comment(d):
+            seen.add(declared)
+        elif declared not in seen:
+            yield d.line, f"{d.kind} without a /// or /** */ comment: {d.head[:60]}"
+
+
+def operations(text):
+    """the words in the comments of OPERATIONS, whose text is this"""
+    return {word for _, comment in Source(text).comments for word in re.findall(r"\w+", comment)}
+
+
+def missing_member_comments(source, described=frozenset()):
+    """a /// or /** */ comment before every member function, except those which are described elsewhere"""
+    for d in documented(source):
+        if (d.member and d.kind == "function" and not has_comment(d)
+                and not described.intersection(re.findall(r"\b([a-z]\w*)\(", d.head)[:1])):
+            yield d.line, f"member function without a /// or /** */ comment: {d.head[:60]}"
+
+
+def tags(source):
+    """@tparam, @param and @returns describe what the function or class has, and all of that.
+    For a member function outside of its class, they can be at the declaration in the class."""
+    definitions = list(documented(source))
+    in_class = described_in_class(definitions)
+    for d in definitions:
+        if d.kind == "function" and not has_comment(d):
+            d = in_class.get(d.signature(), d)
+        elif d.kind == "declaration":
+            continue
+        if not has_comment(d):
+            continue
+        templates, parameters, result = d.parse()
+        for tag, wanted in ("tparam", templates), ("param", parameters):
+            found = [n for names in re.findall(rf"@{tag}\s+(\w+(?:,\s*\w+)*)", d.comment)
+                     for n in re.split(r",\s*", names)]
+            for n in wanted:
+                if n not in found:
+                    yield d.line, f"no @{tag} {n}"
+            if d.kind in ("function", "declaration"):
+                for n in found:
+                    if n not in wanted:
+                        yield d.line, f"@{tag} {n}: there is no such parameter"
+        if d.kind in ("function", "declaration") and result != ("@returns" in d.comment):
+            yield d.line, "no @returns" if result else "@returns, but the function returns nothing"
+
+
 TEXT_RULES = {
     "block-comment": block_comments,
     "adjacent-if": adjacent_conditions,
@@ -283,16 +726,45 @@ TEXT_RULES = {
     "c-header": c_headers,
     "numeric-static-cast": numeric_static_casts,
     "repeated-type": repeated_types,
+    "long-line-comment": long_line_comments,
+    "refilled": refilled,
+    "file-top": file_top,
+    "missing-comment": missing_comments,
+    "missing-member-comment": missing_member_comments,
+    "tags": tags,
 }
 
 
-def text_findings(text):
+# the rules which do not hold yet for the files of COMMENTS_TO_DO
+DOCUMENTATION_RULES = {"long-line-comment", "file-top", "missing-comment", "missing-member-comment", "tags"}
+# the SIMD backends: OPERATIONS describes the functions which several of them have, and a backend its own ones
+OPERATIONS = "src/simd/pf_ops.h"
+BACKENDS = re.compile(r"src/simd/pf_\w+_(f32|f64|impl)\.h")
+# the text rules which hold only for include/ and src/
+LIBRARY_RULES = {"repeated-type"} | DOCUMENTATION_RULES
+
+
+def rules_of(file, described):
+    """the TEXT_RULES in the form for this file. described: see missing_member_comments"""
+    if file in C_FILES_OF_SRC:
+        return {"refilled": refilled, "file-top": c_file_top, "missing-comment": missing_comments, "tags": tags}
+    if file == name(PUBLIC_HPP):
+        return TEXT_RULES | {"file-top": public_file_top}
+    if BACKENDS.fullmatch(file):
+        return TEXT_RULES | {"missing-member-comment": lambda source: missing_member_comments(source, described)}
+    return TEXT_RULES
+
+
+def text_findings(text, without=frozenset(), rules=TEXT_RULES):
     source = Source(text)
-    return sorted((line, rule, message) for rule, check in TEXT_RULES.items() for line, message in check(source))
+    return sorted((line, rule, message) for rule, check in rules.items() if rule not in without
+                  for line, message in check(source))
 
 
 # pieces of code, and the rules that must find something in them
 TEXT_FIXTURES = [
+    ("/** one */\nint a;\n/*\n" + 10 * "two\n" + "*/\n", []),
+    ("/*\n" + 4 * "two\n" + "*/\n", ["block-comment"]),
     ("int a; /* one */\n", ["block-comment"]),
     ("// Copyright\n#define A(x) \\\n  f(x) /* in a macro */ \\\n  g(x)\n\nf(/*size=*/1);\nvoid g(int /* n */);\nchar const *s = \"/*\";\n", []),
     ("/* Copyright (c) */\nint a; // /* no comment of its own */\n", []),
@@ -322,6 +794,57 @@ TEXT_FIXTURES = [
     ("template <class L> struct X\n{\n  typename L::Vec a;\n  typename L::Vec b;\n};\n", ["repeated-type"]),
     ("template <class L> void f(int a)\n{\n  using V = typename L::Vec;\n}\n"
      "template <class L> void g()\n{\n  typename L::Vec c;\n}\n", []),
+    ("/**\n| a | b |\n|---|:-:|\n| c | d |\n- e;\n- f - g, h-i\n*/\n/// |  A |  | |\nint a; // x; - y\n", []),
+    ("/**\n| a | b | |---|---| | c | d |\n*/\n", ["refilled"]),
+    ("/// - a; - b\n/// - a\n///   and - c. - d\n", ["refilled"]),
+]
+
+# the same for the DOCUMENTATION_RULES, which TEXT_FIXTURES does not test
+TOP = "// Copyright (c) 2026 A\n// SPDX-License-Identifier: NCL\n\n/**\n@file\n@brief A.\n*/\n\n"
+DOCUMENTATION_FIXTURES = [
+    (TOP + "int a;\n", []),
+    ("// Copyright (c) 2026 A\nint a;\n", ["file-top"]),
+    (TOP.replace("SPDX", "SPD").replace("@brief ", ""), 2 * ["file-top"]),
+    (TOP + 13 * "/// a\n", ["long-line-comment"]),
+    (TOP + 12 * "// a\n", []),
+    (TOP + "void f() {}\n", ["missing-comment"]),
+    (TOP + "// F\nvoid f() {}\n/// G\n\nvoid g() {}\n", 2 * ["missing-comment"]),
+    (TOP + "namespace {\nconstexpr int a = 1;\nusing B = int;\n\nstruct S {\n  void f() const {}\n};\n}\n",
+     3 * ["missing-comment"] + ["missing-member-comment"]),
+    (TOP + "#if A\n/// F\nvoid f() {}\n/// B\nconstexpr int b = 1;\n#else\nvoid f() {}\nconstexpr int b = 2;\n"
+     "constexpr int c = 2;\n#endif\n", ["missing-comment"]),
+    (TOP + "/// F\n#if A\nALWAYS_INLINE(void) f() { if (a) { g(); } }\n#endif\n", ["missing-comment"]),
+    (TOP + "/// F\n/// @param x  a\nALWAYS_INLINE(int) f(int x) { return x; }\n", ["tags"]),
+    (TOP + "/// F\n/// @returns a\nstatic void PF_VNAME(f)(void) {}\n", ["tags"]),
+    (TOP + "/// F\n/// @param x, z  a\ntemplate <class L, int N> void f(const T<L, N>* x, int y = 1) {}\n", 4 * ["tags"]),
+    (TOP + "/**\nF\n@tparam L  a\n@tparam N  b\n@param x, y  c\n@returns d\n*/\n"
+     "template <class L, class... N>\nNEVER_INLINE(const T<L, 1>*)\nf([[maybe_unused]] const A<B, C>& x, int (*)(), N... y) "
+     "noexcept\n{}\n", []),
+    (TOP + "/// S\n/// @tparam L  a\ntemplate <class L, class = void> struct S\n{\n"
+     "  /// X\n  /// @param a  b\n  S(int a) : a(a), b{} {}\n  int a;\n"
+     "  /// Y\n  /// @returns a\n  constexpr operator int() const { return a; }\n};\n\n"
+     "template <class L> struct S<L, int> {};\n", []),
+    (TOP + "/// S\ntemplate <class L> struct S {};\n", ["tags"]),
+    # constructors and destructors return nothing
+    (TOP + "/// S\nstruct S\n{\n  /// @param a  b\n  ALWAYS_INLINE() S(int a) : a(a) {}\n"
+     "  /// C\n  explicit NEVER_INLINE() S() {}\n  /// D\n  ALWAYS_INLINE() ~S() {}\n  /// F\n  ALWAYS_INLINE(int) f() {}\n};\n",
+     ["tags"]),
+    (TOP + "/// C\n/// @tparam T  a\n/// @param a  b\ntemplate <class T> inline S<T>::S(int a) : a(a) {}\n"
+     "/// D\n/// @tparam T  a\ntemplate <class T> inline a::S<T>::~S() {}\n"
+     "/// F\n/// @tparam T  a\ntemplate <class T> inline S<T> S<T>::f() {}\n", ["tags"]),
+    # references and pointers to arrays, pointers to functions
+    (TOP + "/// F\n/// @param a, b, c, d, e  f\nvoid f(const int (&a)[N], const Reg (&b)[Count][L::n], int (*c)[4], "
+     "int d[L::n], int (*e)(int, int)) {}\n", []),
+    (TOP + "/// F\n/// @param b  c\nvoid f(const int (&a)[N]) {}\n", 2 * ["tags"]),
+    # a function outside of its class: the comment is there or in the class
+    (TOP + "/// S\n/// @tparam T  a\ntemplate <class T> class S\n{\npublic:\n  using V = int;\n"
+     "  /// C\n  /// @param n  a\n  explicit S(int n = 4);\n"
+     "  /** F\n      @param x, y  a\n      @returns b */\n  V f(const V* x, int y = f(1, 2)) const;\n};\n\n"
+     "template <class T> S<T>::S(int n) : n(n) {}\n"
+     "template <class T>\ninline typename S<T>::V S<T>::f(const typename S<T>::V* x, int z) const\n{\n}\n", []),
+    (TOP + "/// S\nclass S\n{\n  /// F\n  int f(int x);\n  int g(int x);\n  /// H\n  void h(int x);\n};\n\n"
+     "int S::f(int x) {}\nint S::g(int x) {}\nvoid S::h(float x) {}\nvoid T::h(int x) {}\n",
+     2 * ["tags"] + 3 * ["missing-comment"]),
 ]
 
 
@@ -341,6 +864,8 @@ inline double fixture_casts_{n}(double x, void *p)
   float *q = FIXTURE_CAST_{n}(p);
   return (int)x + *FixturePointer{n}(p) + float(x) + int(x) + *q;
 }}
+/// @param fixture  no parameter
+inline void fixture_documentation_{n}() {{}}
 struct FixtureOwner{n}
 {{
   ~FixtureOwner{n}() {{}}
@@ -350,7 +875,7 @@ BAD_CODE_FINDINGS = sorted(
     ["modernize-use-using"] + 2 * ["readability-identifier-naming"]
     # the C cast, the functional cast to a pointer; the cast in the macro
     + 2 * [C_CAST] + ["cppcoreguidelines-pro-type-cstyle-cast"]
-    + ["cppcoreguidelines-special-member-functions"])
+    + ["cppcoreguidelines-special-member-functions", "clang-diagnostic-documentation"])
 BAD_FORMATS = ["struct  Fixture { } ;\n", "struct A {};\nstruct B {};\n"]
 
 FORMAT = ["clang-format", "--dry-run", "-Werror"]
@@ -384,9 +909,6 @@ def cxx_files():
 # the headers outside src/ which only C++ sources include
 OTHER_CXX_HEADERS = ["benchmarks/papi_perf_counter.h", "benchmarks/pf_conv.h",
                      "benchmarks/pf_conv_dispatcher.h"]
-# the text rules which hold only for include/ and src/
-LIBRARY_RULES = {"repeated-type"}
-
 
 def other_files():
     """the C++ files of the tests, the benchmarks and the examples"""
@@ -420,7 +942,7 @@ def included_sources(build):
 def tidy(build, sources, *options):
     """clang-tidy on each source, side by side: the results"""
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        return list(pool.map(lambda s: run(["clang-tidy", "--quiet", "-p", build, *options, s]), sources))
+        return list(pool.map(lambda s: run(["clang-tidy", "--quiet", "-p", build, "--extra-arg=-Wdocumentation", *options, s]), sources))
 
 
 def tidy_findings(output):
@@ -485,8 +1007,10 @@ def self_test_includes():
     return ok
 
 
-def is_finding(path, line, column, rule, text_lines):
+def is_finding(path, line, column, rule, message, text_lines):
     """whether a finding of clang-tidy breaks a rule of this project"""
+    if PARAM_GROUP.match(message):
+        return False
     if rule in HPP_ONLY:
         return path.suffix == ".hpp" and is_in_src(path)
     if rule == C_CAST:
@@ -500,7 +1024,7 @@ def tidy_public_header():
     return run(["clang-tidy", "--quiet", PUBLIC_HPP, "--", *header_flags(PUBLIC_HPP)])
 
 
-def check(build, sources, files):
+def check(build, sources, files, everything):
     headers = [f for f in files if f.suffix == ".hpp" and is_in_src(f)]
     result = run([*FORMAT, *headers])
     print(result.stdout, end="")
@@ -512,23 +1036,32 @@ def check(build, sources, files):
         findings |= tidy_findings(result.stdout)
         if result.returncode:
             broken.append(result.stdout)
-    texts, bad = {}, []
+    lines_of, bad = {}, []
     for path, line, column, rule, message in sorted(findings):
-        if path not in texts:
-            texts[path] = path.read_text(encoding="utf-8").split("\n")
-        if is_finding(path, line, column, rule, texts[path]):
+        if path not in lines_of:
+            lines_of[path] = path.read_text(encoding="utf-8").split("\n")
+        if is_finding(path, line, column, rule, message, lines_of[path]):
             bad.append(f"{name(path)}:{line}:{column}: {message} [{rule}]")
     print("".join(f"{b}\n" for b in [*broken, *bad]), end="")
     print(f"clang-tidy: {'FAILED' if bad or broken else 'nothing to report'}")
     ok = ok and not bad and not broken
 
     others = other_files()
-    bad = [f"{name(f)}:{line}: {message} [{rule}]"
-           for f in [*files, *others] for line, rule, message in text_findings(f.read_text(encoding="utf-8"))
-           if f in files or rule not in LIBRARY_RULES]
+    without = {f: LIBRARY_RULES for f in others}
+    if not everything:
+        without |= {ROOT / f: DOCUMENTATION_RULES for f in COMMENTS_TO_DO}
+    described = operations((ROOT / OPERATIONS).read_text(encoding="utf-8"))
+    texts = [*files, *(ROOT / f for f in C_FILES_OF_SRC), *others]
+    bad = [f"{name(f)}:{line}: {message} [{rule}]" for f in texts
+           for line, rule, message in text_findings(f.read_text(encoding="utf-8"), without.get(f, frozenset()),
+                                                    rules_of(name(f), described))]
     print("".join(f"{b}\n" for b in bad), end="")
-    print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(files) + len(others)} files)")
+    print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(texts)} files)")
     ok = ok and not bad
+    gone = [f for f in COMMENTS_TO_DO if ROOT / f not in texts]
+    if gone:
+        print(f"COMMENTS_TO_DO names files which are not checked: {gone}")
+        ok = False
 
     own = [f for f in files if f.suffix in (".hpp", ".cpp")]
     return check_includes(build, own) and ok
@@ -536,13 +1069,35 @@ def check(build, sources, files):
 
 def self_test(build, sources, files):
     ok = True
-    for code, rules in TEXT_FIXTURES:
-        found = [rule for _, rule, _ in text_findings(code)]
+    fixtures = [(code, rules, DOCUMENTATION_RULES) for code, rules in TEXT_FIXTURES]
+    fixtures += [(code, rules, LIBRARY_RULES - DOCUMENTATION_RULES) for code, rules in DOCUMENTATION_FIXTURES]
+    for code, rules, without in fixtures:
+        found = [rule for _, rule, _ in text_findings(code, without)]
         if found != rules:
             print(f"self-test: found {found}, not {rules}, in:\n{code}")
             ok = False
+    backend = TOP + "/// S\nstruct S\n{\n  ALWAYS_INLINE(int) add(int a) {}\n  ALWAYS_INLINE(int) idx(int a) {}\n};\n"
+    described = operations("// ALWAYS_INLINE, a\n//   add(a)  a sum\nint idx;\n")
+    found = [message for _, _, message in text_findings(backend, rules=rules_of("src/simd/pf_a_f32.h", described))]
+    if len(found) != 1 or "idx" not in found[0]:
+        print(f"self-test: a function that {OPERATIONS} does not describe: found {found}")
+        ok = False
+    c_top = TOP.replace("// C", "/* C").replace("// S", "   S").replace("NCL\n", "NCL */\n")
+    for text, rules in ((c_top + "/** F */\nvoid f(void) {}\n", []), (TOP + "p = (float *)q; /* a */\n", ["file-top"]),
+                        (c_top + "/* F */\nstatic int f(int a)\n{\n}\n/** S */\ntypedef struct M(s) {\n  int a;\n} M(s);\nvoid g(void)\n{\n}\n", 2 * ["missing-comment"]),
+                        (c_top + "/** F\n    @param a  b */\nint f(int a)\n{\n}\n", ["tags"])):
+        found = [rule for _, rule, _ in text_findings(text, rules=rules_of("src/pf_concat.h", frozenset()))]
+        if found != rules:
+            print(f"self-test: found {found}, not {rules}, in the C file:\n{text}")
+            ok = False
+    licence = c_top.replace("SPDX-License-Identifier: NCL", "Redistribution and use")
+    for text, rules in (licence, []), (c_top, ["file-top"]):
+        found = [rule for _, rule, _ in text_findings(text, rules=rules_of(name(PUBLIC_HPP), frozenset()))]
+        if found != rules:
+            print(f"self-test: found {found}, not {rules}, in the public header:\n{text}")
+            ok = False
     for rule in TEXT_RULES:
-        if not any(rule in rules for _, rules in TEXT_FIXTURES):
+        if not any(rule in rules for _, rules, _ in fixtures):
             print(f"self-test: no bad code for the rule {rule}")
             ok = False
 
@@ -566,12 +1121,12 @@ def self_test(build, sources, files):
         overlay_file.write_text(json.dumps({"version": 0, "use-external-names": False, "roots": overlay}))
         found = {}
         for source, result in zip(sources, tidy(build, sources, f"--vfsoverlay={overlay_file}")):
-            for path, line, column, rule, _ in tidy_findings(result.stdout):
+            for path, line, column, rule, message in tidy_findings(result.stdout):
                 if path in lengths and line > lengths[path]:
                     # the lines of the file as clang-tidy read it: here only the bad code counts
                     bad_lines = BAD_CODE.format(n=headers.index(path)).split("\n")
                     text_lines = [""] * lengths[path] + bad_lines
-                    if is_finding(path, line, column, rule, text_lines):
+                    if is_finding(path, line, column, rule, message, text_lines):
                         found.setdefault(path, {}).setdefault(source, []).append(rule)
 
     for header in headers:
@@ -591,6 +1146,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("build", metavar="BUILD", type=Path, help="build directory with a compile_commands.json")
     p.add_argument("--self-test", action="store_true", help="show that the check can fail")
+    p.add_argument("--all", action="store_true", help="check the comments of the files of COMMENTS_TO_DO too")
     args = p.parse_args()
 
     # Apple's compiler finds the SDK by itself, clang-tidy does not
@@ -600,7 +1156,8 @@ def main():
     check_versions()
     build = args.build.resolve()
     sources = included_sources(build)
-    ok = (self_test if args.self_test else check)(build, sources, cxx_files())
+    files = cxx_files()
+    ok = self_test(build, sources, files) if args.self_test else check(build, sources, files, args.all)
     sys.exit(0 if ok else 1)
 
 

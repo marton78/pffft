@@ -95,8 +95,15 @@ which C sources include, which are not C++ files in this sense):
   and around a `#define` of more than one line.
 - `<cmath>`, `<cstddef>` and so on, not the headers of C.
 - `//` comments. `/* */` stays in macros of more than one line, for `/*name=*/` and unused
-  parameters, and in the headers that C files include.
-- a `using` for a type such as `typename L::Vec` that a function or class spells twice.
+  parameters, and in the headers that C files include. In `src/`, a comment of more than 12 lines is
+  a `/** */` block.
+- each file of `src/` starts with its copyright and SPDX lines, then a `/** */` block with `@file`
+  and `@brief`.
+- each function, class and constant of `src/` has a `///` or `/** */` comment, a function with
+  `@tparam`, `@param` and `@returns`. Use the terms of [docs/glossary.md](docs/glossary.md).
+- a `using` for a type such as `typename L::Vec` that a function or class spells twice. For the
+  types of a layout, `src/fft/layout.hpp` has short names: `Vec_t<L>`, `Reg_t<L>` and so on. Only
+  these end in `_t`, like those of the standard library.
 - a `.hpp` or `.cpp` file includes the headers of all that it uses, and no others. A header that is
   needed but not seen as used gets `// IWYU pragma: keep`.
 
