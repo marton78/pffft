@@ -109,14 +109,10 @@ src/dsp/pfdsp_variant_armv7neon_mixer.cpp
 src/dsp/pfdsp_variant_x86v3_carrier.cpp
 src/dsp/pfdsp_variant_x86v3_mixer.cpp
 src/fft/aligned_memory.hpp
-src/fft/api.hpp
 src/fft/convolution.hpp
-src/fft/direction.hpp
 src/fft/factors.hpp
 src/fft/layout.hpp
 src/fft/math_constants.hpp
-src/fft/passes/butterflies.hpp
-src/fft/passes/pass_policy.hpp
 src/fft/passes/passes.hpp
 src/fft/passes/radix.hpp
 src/fft/passes/radix_complex_2_to_5.hpp
