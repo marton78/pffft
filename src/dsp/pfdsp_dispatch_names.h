@@ -1,31 +1,34 @@
 // Copyright (c) 2026 Marton Danoczy
 // SPDX-License-Identifier: NCL
 
-// Internal: the names of one copy of pf_mixer.cpp or pf_carrier.cpp in a
-// build that dispatches at run time (pfdsp_dispatch.h). Every exported
-// function of the two files takes the prefix PFDSP_VARIANT_PREFIX,
-// pfdsp_<tag>_ with the tag the variant's name in lower case and other
-// characters as '_' (pfdsp_x86_64_, pfdsp_x86_64_v3_; on 32-bit Arm
-// pfdsp_scalar_, pfdsp_neon_), so that the copies
-// can be linked together and the tools tell them apart. The public names
-// are those of the dispatcher (pfdsp_dispatch_mixer.cpp,
-// pfdsp_dispatch_carrier.cpp). pf_cic.cpp has one copy and keeps its
-// names.
-//
-// pf_mixer.cpp and pf_carrier.cpp include this file twice under
-// PFDSP_DISPATCH: first, before their header, for the prefixed names and a
-// PFDSP_EXPORT that exports nothing; then, after their functions, with
-// PFDSP_DISPATCH_TABLE_MIXER or PFDSP_DISPATCH_TABLE_CARRIER defined, for
-// the copy's table (pfdsp_dispatch_mixer.h, pfdsp_dispatch_carrier.h),
-// named PFDSP_VARIANT_PREFIX followed by mixer_table or carrier_table. The
-// second time drops the names, so that the table's members keep the
-// public names in every file.
+/**
+@file
+@brief The names of one copy of `pf_mixer.cpp` or `pf_carrier.cpp` in a build with runtime dispatch.
+
+Such a build compiles the two files several times, for several instruction sets
+(`pfdsp_dispatch.h`). Every exported function of the two files gets the prefix PFDSP_VARIANT_PREFIX,
+which is `pfdsp_<tag>_`. The tag is the name of the variant in lower case, with other characters
+replaced by '_': `pfdsp_x86_64_`, `pfdsp_x86_64_v3_`, and on 32-bit Arm `pfdsp_scalar_` and
+`pfdsp_neon_`. So the copies can be linked together, and tools can tell them apart. The public names
+are those of the dispatcher (`pfdsp_dispatch_mixer.cpp`, `pfdsp_dispatch_carrier.cpp`). `pf_cic.cpp`
+has one copy and keeps its names.
+
+With PFDSP_DISPATCH, `pf_mixer.cpp` and `pf_carrier.cpp` include this file twice:
+
+1. First, before their header: the file renames the functions, and defines a PFDSP_EXPORT that
+   exports nothing.
+2. Then, after their functions, with PFDSP_DISPATCH_TABLE_MIXER or PFDSP_DISPATCH_TABLE_CARRIER
+   defined: the file defines the table of the copy (`pfdsp_dispatch_mixer.h`,
+   `pfdsp_dispatch_carrier.h`), named PFDSP_VARIANT_PREFIX followed by mixer_table or carrier_table.
+   The second time also removes the renames, so that the members of the tables keep the public names
+   in every file.
+*/
 
 #ifndef PFDSP_DISPATCH_NAMES_H
 #define PFDSP_DISPATCH_NAMES_H
 
-// the baseline: the copy that pf_mixer.cpp and pf_carrier.cpp are
-// themselves; a variant's file defines the prefix and includes them
+// The prefix of the baseline, which is the copy that pf_mixer.cpp and pf_carrier.cpp are
+// themselves. The file of a variant defines the prefix itself and then includes them.
 #ifndef PFDSP_VARIANT_PREFIX
 #  if defined(__arm__) && !defined(__aarch64__)
 #    define PFDSP_VARIANT_PREFIX pfdsp_scalar_
@@ -38,8 +41,7 @@
 #define PFDSP_VCAT(a, b) PFDSP_VCAT_(a, b)
 #define PFDSP_VNAME(name) PFDSP_VCAT(PFDSP_VARIANT_PREFIX, name)
 
-// the copies export nothing: the shared library exports the dispatcher's
-// functions only
+// The copies export nothing: the shared library exports only the functions of the dispatcher.
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32) && !defined(__CYGWIN__)
 #  define PFDSP_EXPORT __attribute__((visibility("hidden")))
 #else
@@ -91,7 +93,7 @@
 #define generate_pos_neg_fs2_s16 PFDSP_VNAME(generate_pos_neg_fs2_s16)
 #define generate_dc_pos_neg_fs2_s16 PFDSP_VNAME(generate_dc_pos_neg_fs2_s16)
 
-#else  // the second time: the table of the copy
+#else  // the second time: the table of the copy, see the comment at the top
 
 #undef have_sse_shift_mixer_impl
 #undef shift_math_cc

@@ -1,11 +1,16 @@
 // Copyright (c) 2026 Marton Danoczy
 // SPDX-License-Identifier: NCL
 
-// The SIMD variants of pfdsp (pfdsp.h, pfdsp_dispatch.h): in a build that
-// dispatches at run time, "x86-64" and "x86-64-v3" (32-bit Arm: "scalar"
-// and "NEON"), and the choice between them; in any other, one, the
-// functions as it compiled them, named for the instruction set that it
-// targets.
+/**
+@file
+@brief The choice among the SIMD variants of pfdsp, and the functions of `pfdsp.h`.
+
+A build with PFDSP_DISPATCH has the variants "x86-64" and "x86-64-v3" (32-bit Arm: "scalar" and
+"NEON"). This file detects the CPU and chooses the best variant that the CPU runs
+(`pfdsp_dispatch.h`). Any other build has one variant: the functions as it compiled them, named for
+the instruction set that the build targets.
+*/
+
 #include "pfdsp.h"
 #include "pfdsp_dispatch.h"
 
@@ -17,19 +22,20 @@
 #include "../cpu_features/pf_cpu_features.h"
 
 namespace {
+/// A variant that is built in.
 struct candidate {
-  pfdsp_variant variant;
-  unsigned required;  // the CPU features that the variant needs (pf_cpu_features.h), from its line
-                      // in src/variants/
-  const pfdsp_flags *flags;
+  pfdsp_variant variant;  ///< its name and tables
+  unsigned required;  ///< the CPU features that it needs (pf_cpu_features.h), from its line in
+                      ///< src/variants/
+  const pfdsp_flags *flags;  ///< the features that its compiler flags enable
 };
 }
 
-// those of this file
+/// The features that the compiler flags of this file enable, which are those of the baseline.
 static const pfdsp_flags baseline_flags = {PF_CPU_COMPILED, PF_CPU_COMPILED_OTHER};
 
-// the variants built in, the baseline first; each needs the features of those
-// before it. Constant: initialised without code at load time
+/// The variants that are built in, the baseline first. Each needs the features of those before it.
+/// The array is constant, so no code runs at load time to initialise it.
 static const candidate candidates[] = {
     {{PFDSP_BASELINE_NAME, PFDSP_BASELINE_MIXER, PFDSP_BASELINE_CARRIER}, 0, &baseline_flags},
 #  ifdef PFDSP_VARIANT_X86V3
@@ -43,17 +49,23 @@ static const candidate candidates[] = {
 };
 #define PFDSP_VARIANT_COUNT int(sizeof(candidates) / sizeof(candidates[0]))
 
-// whether a CPU with the features runs candidate c: the CPU has what the
-// variant needs, and the variant's flags enable nothing beyond that and
-// the baseline's flags (a line of the table whose flags enable more than
-// its requirements never runs, as in pffft)
+/// Says whether a CPU with the given features runs a variant. The CPU needs the features that the
+/// variant needs. The flags of the variant also must not enable a feature beyond those and beyond
+/// the flags of the baseline. So a variant whose flags enable more than its requirements runs only
+/// where the flags of the baseline enable the extra features too, as in pffft.
+///
+/// @param c         the variant
+/// @param features  the features of the CPU (PF_X86_* or PF_ARM_* bits)
+/// @returns 1 if the CPU runs the variant, else 0
 static int pfdsp_runs(const candidate *c, unsigned features) {
   return !(c->required & ~features) &&
          !(c->flags->compiled & ~(c->required | baseline_flags.compiled)) &&
          !(c->flags->compiled_other & ~baseline_flags.compiled_other);
 }
 
-// the best variant this CPU runs (1, 2, ...)
+/// Detects the features of the CPU and finds the best variant that it runs.
+///
+/// @returns the number of the variant: 1, 2, ...
 static int pfdsp_detect(void) {
   unsigned features = 0;
   int k = PFDSP_VARIANT_COUNT;
@@ -64,12 +76,15 @@ static int pfdsp_detect(void) {
   return k;
 }
 
-// The best variant, found once per process where atomics allow it: the
-// number is all that threads share, so a thread that finds it first
-// stores it, and one that finds it at the same time stores the same
-// number. No C++ runtime: no function-local static, no std::atomic.
 #  if defined(__GNUC__) || defined(__clang__)
-static int pfdsp_best_k;  // 0: not found yet
+static int pfdsp_best_k;  // the number of the best variant; 0: not found yet
+
+/// Finds the number of the best variant, once per process where the atomic builtins allow it. The
+/// number is all that the threads share. A thread that finds it first stores it, and a thread that
+/// finds it at the same time stores the same number. The library links no C++ runtime, so there is
+/// no function-local static and no std::atomic here.
+///
+/// @returns the number of the variant: 1, 2, ...
 static int pfdsp_best(void) {
   int k = __atomic_load_n(&pfdsp_best_k, __ATOMIC_ACQUIRE);
   if (!k) {
@@ -82,24 +97,38 @@ static int pfdsp_best(void) {
 static int pfdsp_best(void) { return pfdsp_detect(); }
 #  endif
 
+/// Finds the variant that the public functions call (`pfdsp_dispatch.h`).
+///
+/// @returns the variant
 const struct pfdsp_variant *pfdsp_dispatch_variant(void) { return &candidates[pfdsp_best() - 1].variant; }
 
-// a CPU that runs a variant runs those before it
+/// Finds the variant with the number `k` (`pfdsp_dispatch.h`). A CPU that runs a variant also runs
+/// those before it, so the variants up to the best one are all that the CPU runs.
+///
+/// @param k  1, 2, ...
+/// @returns the variant, or NULL if `k` is out of range or if this CPU cannot run the variant
 const struct pfdsp_variant *pfdsp_variant_table(int k) {
   return k >= 1 && k <= pfdsp_best() ? &candidates[k - 1].variant : NULL;
 }
 
+/// Gives the name of the variant with the number `k` (`pfdsp.h`).
+///
+/// @param k  1, 2, ...
+/// @returns the name, or NULL past the last variant
 const char *pfdsp_variant_name(int k) {
   return k >= 1 && k <= PFDSP_VARIANT_COUNT ? candidates[k - 1].variant.name : NULL;
 }
 
+/// Says which variant this CPU runs (`pfdsp.h`).
+///
+/// @returns the name of the variant
 const char *pfdsp_default_variant(void) { return candidates[pfdsp_best() - 1].variant.name; }
 
 #else  // one variant
 
-// x86-64-v3 has more than AVX2 and FMA (BMI1, BMI2, LZCNT, MOVBE, F16C),
-// but those two are what the compiler can use in this code. ARM64EC defines
-// _M_X64, but is Arm code.
+// PFDSP_BUILD_NAME: the name of the one variant, for the instruction set that the build targets.
+// The level x86-64-v3 has more than AVX2 and FMA (BMI1, BMI2, LZCNT, MOVBE, F16C), but AVX2 and FMA
+// are what the compiler can use in this code. ARM64EC defines _M_X64, but its code is Arm code.
 #if defined(PFFFT_SIMD_DISABLE)
 #  define PFDSP_BUILD_NAME "scalar"
 #elif !defined(_M_ARM64EC) && (defined(__x86_64__) || defined(_M_X64))
@@ -110,8 +139,8 @@ const char *pfdsp_default_variant(void) { return candidates[pfdsp_best() - 1].va
 #  endif
 #elif defined(__i386__) || defined(_M_IX86)
 #  define PFDSP_BUILD_NAME "x86"
-// the SIMD backends of the mixers (simd/pf_f32.h), on the conditions of
-// their headers
+// The names below are those of the SIMD backends of the mixers (simd/pf_f32.h). The conditions are
+// those of the headers of the backends.
 #elif defined(__ARM_NEON) || defined(_M_ARM64)
 #  define PFDSP_BUILD_NAME "NEON"
 #elif (defined(__ppc__) || defined(__ppc64__) || defined(__powerpc__) || defined(__powerpc64__)) && \
@@ -127,7 +156,8 @@ const char *pfdsp_default_variant(void) { return candidates[pfdsp_best() - 1].va
 #  define PFDSP_BUILD_NAME "scalar"
 #endif
 
-// constant: initialised without code at load time
+/// The one variant of a build without runtime dispatch. The array is constant, so no code runs at
+/// load time to initialise it.
 static const struct pfdsp_variant pfdsp_variants[] = {
     {PFDSP_BUILD_NAME, &pfdsp_mixer_table_build, &pfdsp_carrier_table_build},
 };

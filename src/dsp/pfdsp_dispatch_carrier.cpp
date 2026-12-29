@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Marton Danoczy
 // SPDX-License-Identifier: NCL
 
-// The carrier generators' public functions (pfdsp_dispatch.h). In a build
-// that dispatches at run time each calls its namesake in the variant
-// chosen for this process; in any other this is the table of the
-// functions as the build compiled them, by their exported names.
+/**
+@file
+@brief The public functions of the carrier generators (`pf_carrier.h`), in a build with runtime
+dispatch.
+
+In a build with PFDSP_DISPATCH, each public function calls the function of the same name in the
+variant that is chosen for this process (`pfdsp_dispatch.h`). In any other build, this file has only
+the table of the functions as the build compiled them, by their exported names.
+*/
+
 #include "pfdsp_dispatch.h"  // PFDSP_DISPATCH_FILE
 #include "pfdsp_dispatch_carrier.h"
 
