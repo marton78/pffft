@@ -62,7 +62,7 @@ template <int... Radices> struct RadixList
    dispatch compares in this order. The order matters little: with the 8 first, the
    shortest real transforms are a bit slower. */
 template <class L>
-using PassRadices =
+using CplxPassRadices =
     std::conditional_t<L::lanes == 4, RadixList<5, 8, 6, 4, 3>, RadixList<5, 8, 6, 4, 3, 2>>;
 
 /* The same for the real passes. With eight lanes, the number of vectors is a multiple of 16, so an

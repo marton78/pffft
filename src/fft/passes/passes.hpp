@@ -5,7 +5,7 @@
    include the sweep that uninterleaves the input or interleaves the output.
 
    Needs: the layout (layout.hpp), Factors (factors.hpp), the templates of the passes,
-   PassRadices and RadixList (radix.hpp), SplitTop, the flags (pass_policy.hpp).
+   CplxPassRadices and RadixList (radix.hpp), SplitTop, the flags (pass_policy.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -119,7 +119,7 @@ template <class L> struct Passes
     /* The vectors per row. If each call computes them, Clang and GCC make the drivers longer. The
        variable must not be const: GCC 7 stops with an internal error if it is. */
     int row = 2 * pass.ido;
-    PassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
+    CplxPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       CplxPass<L, P>::call(pass.pf, row, pass.l1, in, out, pass.wa, isign);
     });
   }

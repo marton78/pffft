@@ -16,7 +16,7 @@ namespace {
   The complex radix-2 pass, forward (fsign = -1) and backward (+1), a
   template of the layout L (layout.hpp). passf2 is its only kernel,
   without flags (PF_ALL, ...). fsign is only a factor of the twiddles here, and
-  stays a variable. Transforms with four lanes have no such pass (PassRadices).
+  stays a variable. Transforms with four lanes have no such pass (CplxPassRadices).
 */
 template <class L> struct CplxPass<L, 2>
 {
