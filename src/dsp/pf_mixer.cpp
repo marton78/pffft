@@ -288,6 +288,7 @@ shift_addfast_data_t shift_addfast_init(float rate)
 #define SADF_L1(j) \
     cos_vals_ ## j = cos_start * dcos_ ## j - sin_start * dsin_ ## j; \
     sin_vals_ ## j = sin_start * dcos_ ## j + cos_start * dsin_ ## j;
+
 #define SADF_L2(j) \
     { \
         const int offset = 2*(4*i+j); \

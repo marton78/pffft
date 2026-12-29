@@ -31,6 +31,7 @@ static const candidate candidates[] = {
     {{"x86-64-v3", &pfdsp_x86_64_v3_mixer_table, &pfdsp_x86_64_v3_carrier_table},
      PFDSP_REQUIRES_X86V3, &pfdsp_x86_64_v3_flags},
 #  endif
+
 #  ifdef PFDSP_VARIANT_ARMV7NEON
     {{"NEON", &pfdsp_neon_mixer_table, &pfdsp_neon_carrier_table}, PFDSP_REQUIRES_ARMV7NEON, &pfdsp_neon_flags},
 #  endif

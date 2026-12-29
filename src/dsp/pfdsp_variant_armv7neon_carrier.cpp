@@ -11,6 +11,7 @@
 #  elif (PF_ARM_COMPILED & (PFDSP_REQUIRES_ARMV7NEON)) != (PFDSP_REQUIRES_ARMV7NEON)
 #    error "src/dsp/pfdsp_variant_armv7neon_carrier.cpp needs the flags of armv7_neon (src/variants/armv7.cmake)"
 #  endif
+
 #  if (PF_ARM_COMPILED & ~(PFDSP_REQUIRES_ARMV7NEON)) != 0 || PF_ARM_COMPILED_OTHER != 0
 /* the requirements must name every feature the flags enable, and the flags
    none that pf_cpu_features.h does not detect (src/variants/armv7.cmake) */

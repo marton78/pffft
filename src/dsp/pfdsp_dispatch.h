@@ -63,6 +63,7 @@ PFDSP_EXPORT const struct pfdsp_variant *pfdsp_variant_table(int k);
 #  if defined(PFDSP_VARIANT_X86V3) && !defined(PFDSP_REQUIRES_X86V3)
 #    error "PFDSP_VARIANT_X86V3 without PFDSP_REQUIRES_X86V3, its requirements (src/variants/x86_64.cmake)"
 #  endif
+
 /* PFDSP_REQUIRES_ARMV7NEON likewise, of the line armv7_neon of
    src/variants/armv7.cmake */
 #  if defined(PFDSP_VARIANT_ARMV7NEON) && !defined(PFDSP_REQUIRES_ARMV7NEON)
@@ -90,11 +91,13 @@ extern const struct pfdsp_carrier_table pfdsp_x86_64_carrier_table PFDSP_HIDDEN;
 #    define PFDSP_BASELINE_MIXER (&pfdsp_x86_64_mixer_table)
 #    define PFDSP_BASELINE_CARRIER (&pfdsp_x86_64_carrier_table)
 #  endif
+
 #  ifdef PFDSP_VARIANT_ARMV7NEON
 extern const struct pfdsp_mixer_table pfdsp_neon_mixer_table PFDSP_HIDDEN;
 extern const struct pfdsp_carrier_table pfdsp_neon_carrier_table PFDSP_HIDDEN;
 extern const struct pfdsp_flags pfdsp_neon_flags PFDSP_HIDDEN; /* pfdsp_variant_armv7neon_mixer.cpp */
 #  endif
+
 #  ifdef PFDSP_VARIANT_X86V3
 extern const struct pfdsp_mixer_table pfdsp_x86_64_v3_mixer_table PFDSP_HIDDEN;
 extern const struct pfdsp_carrier_table pfdsp_x86_64_v3_carrier_table PFDSP_HIDDEN;
@@ -123,6 +126,7 @@ const struct pfdsp_variant *pfdsp_dispatch_variant(void) PFDSP_HIDDEN;
 #    define PFDSP_DISPATCH_STORE(p, v) ((p) = (v))
 #    define PFDSP_DISPATCH_PTR(T) const T *volatile
 #  endif
+
 /* the public functions of FUNCTIONS (an X-macro of (ret, name, params,
    args), the order of the table T), calling member's table of the variant */
 #  define PFDSP_DISPATCH_FIRST_(T, member, ret, name, params, args) \
@@ -131,8 +135,10 @@ const struct pfdsp_variant *pfdsp_dispatch_variant(void) PFDSP_HIDDEN;
       PFDSP_DISPATCH_STORE(pfdsp_dispatch_##member, t);             \
       return t->name args;                                          \
     }
+
 #  define PFDSP_DISPATCH_FIRST_DECL(ret, name, params, args) static ret pfdsp_first_##name params;
 #  define PFDSP_DISPATCH_FIRST_ENTRY(ret, name, params, args) pfdsp_first_##name,
+
 #  define PFDSP_DISPATCH_FILE(T, member, FUNCTIONS, FIRST, CALL)                    \
     FUNCTIONS(PFDSP_DISPATCH_FIRST_DECL)                                            \
     static const T pfdsp_first_##member = {FUNCTIONS(PFDSP_DISPATCH_FIRST_ENTRY)}; \

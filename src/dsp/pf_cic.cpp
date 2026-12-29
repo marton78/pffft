@@ -57,6 +57,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    wrap), which only unsigned arithmetic defines; an output is converted to
    signed before it is converted to float */
 typedef uint64_t cic_dt;
+
 typedef struct {
     int factor;
     uint64_t phase;

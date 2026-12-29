@@ -45,6 +45,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    registers already. */
 #if defined(__arm__) && !defined(__aarch64__)
 #  define PF_CARRIER_PERIOD 1
+
 #  define PF_CARRIER_REPEAT8(out, n, p) \
     for (int i_ = 0; i_ < (n); i_ += 8) \
         for (int k_ = 0; k_ < 8; k_++) (out)[i_ + k_] = (p)[k_]

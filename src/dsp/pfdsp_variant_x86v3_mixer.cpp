@@ -16,6 +16,7 @@
 #  elif ((PF_X86_COMPILED | PF_X86_RUNTIME_ONLY) & (PFDSP_REQUIRES_X86V3)) != (PFDSP_REQUIRES_X86V3)
 #    error "src/dsp/pfdsp_variant_x86v3_mixer.cpp needs the flags of x86_64_v3 (src/variants/x86_64.cmake)"
 #  endif
+
 #  if (PF_X86_COMPILED & ~(PFDSP_REQUIRES_X86V3)) != 0 || PF_X86_COMPILED_OTHER != 0
 /* the requirements must name every feature the flags enable, and the flags
    none that pf_cpu_features.h does not detect (src/variants/x86_64.cmake) */
