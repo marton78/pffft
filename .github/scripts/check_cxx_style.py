@@ -98,7 +98,6 @@ src/dsp/pfdsp_variant_armv7neon_carrier.cpp
 src/dsp/pfdsp_variant_armv7neon_mixer.cpp
 src/dsp/pfdsp_variant_x86v3_carrier.cpp
 src/dsp/pfdsp_variant_x86v3_mixer.cpp
-src/pffastconv.c
 """.split()
 
 # the public C++ header, which works with C++98: typedef and its names stay
