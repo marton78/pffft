@@ -37,16 +37,20 @@
 */
 
 namespace {
+// the types of a layout L, also for the signatures below
+template <class L> using RegOf     = typename L::Reg;
+template <class L> using WideVecOf = typename L::WideVec;
+
 /* a + Sign*b and a - Sign*b as one addition or subtraction. Sign is the sign of the transform, -1
    (forward) or +1 (backward). */
 template <class L, int Sign>
-ALWAYS_INLINE(typename L::Reg) add_signed(typename L::Reg a, typename L::Reg b)
+ALWAYS_INLINE(RegOf<L>) add_signed(RegOf<L> a, RegOf<L> b)
 {
   using Ops [[maybe_unused]] = typename L::Ops;
   return Sign < 0 ? VSUB(a, b) : VADD(a, b);
 }
 template <class L, int Sign>
-ALWAYS_INLINE(typename L::Reg) sub_signed(typename L::Reg a, typename L::Reg b)
+ALWAYS_INLINE(RegOf<L>) sub_signed(RegOf<L> a, RegOf<L> b)
 {
   using Ops [[maybe_unused]] = typename L::Ops;
   return Sign < 0 ? VADD(a, b) : VSUB(a, b);
@@ -58,8 +62,7 @@ ALWAYS_INLINE(typename L::Reg) sub_signed(typename L::Reg a, typename L::Reg b)
    The parameter is an index and not a pointer to the row: with a pointer, Clang gives the loop of
    passb8_il for arm64 more stack accesses in double precision. */
 template <class L, bool Interleaved>
-ALWAYS_INLINE(void) store_element(typename L::Vec* ch, int at, typename L::Reg re,
-                                  typename L::Reg im)
+ALWAYS_INLINE(void) store_element(typename L::Vec* ch, int at, RegOf<L> re, RegOf<L> im)
 {
   using Ops = typename L::Ops;
   if constexpr (Interleaved) {
@@ -103,12 +106,12 @@ ALWAYS_INLINE(void) store_element(typename L::Vec* ch, int at, typename L::Reg r
 namespace {
 /* add_signed and sub_signed for two vectors in one register */
 template <class L, int Sign>
-ALWAYS_INLINE(typename L::WideVec) wide_add_signed(typename L::WideVec a, typename L::WideVec b)
+ALWAYS_INLINE(WideVecOf<L>) wide_add_signed(WideVecOf<L> a, WideVecOf<L> b)
 {
   return Sign < 0 ? L::Wide::sub(a, b) : L::Wide::add(a, b);
 }
 template <class L, int Sign>
-ALWAYS_INLINE(typename L::WideVec) wide_sub_signed(typename L::WideVec a, typename L::WideVec b)
+ALWAYS_INLINE(WideVecOf<L>) wide_sub_signed(WideVecOf<L> a, WideVecOf<L> b)
 {
   return Sign < 0 ? L::Wide::add(a, b) : L::Wide::sub(a, b);
 }
@@ -117,12 +120,11 @@ ALWAYS_INLINE(typename L::WideVec) wide_sub_signed(typename L::WideVec a, typena
    VCPLXMUL(ar, ai, LD_PS1(w[0]), LD_PS1(Sign*w[1])). For Sign == -1 the results are
    ar*w[0] + ai*w[1] and ai*w[0] - ar*w[1]. The products of ar are rounded, as there. */
 template <class L, int Sign>
-ALWAYS_INLINE(void) wide_cplxmul(typename L::WideVec& ar, typename L::WideVec& ai,
-                                 const typename L::Scalar* w)
+ALWAYS_INLINE(void) wide_cplxmul(WideVecOf<L>& ar, WideVecOf<L>& ai, const typename L::Scalar* w)
 {
-  using Wide                   = typename L::Wide;
-  const typename L::WideVec wr = Wide::load1(w), wi = Wide::load1(w + 1);
-  const typename L::WideVec ti = Wide::mul(ar, wi);
+  using Wide            = typename L::Wide;
+  const WideVecOf<L> wr = Wide::load1(w), wi = Wide::load1(w + 1);
+  const WideVecOf<L> ti = Wide::mul(ar, wi);
   if (Sign < 0) {
     ar = Wide::madd(ai, wi, Wide::mul(ar, wr));
     ai = Wide::msub(ai, wr, ti);
@@ -135,21 +137,21 @@ ALWAYS_INLINE(void) wide_cplxmul(typename L::WideVec& ar, typename L::WideVec& a
 /* ar + i*ai times w[0] - i*w[1], with the bits of
    VCPLXMULCONJ(ar, ai, LD_PS1(w[0]), LD_PS1(w[1])) */
 template <class L>
-ALWAYS_INLINE(void) wide_cplxmulconj(typename L::WideVec& ar, typename L::WideVec& ai,
+ALWAYS_INLINE(void) wide_cplxmulconj(WideVecOf<L>& ar, WideVecOf<L>& ai,
                                      const typename L::Scalar* w)
 {
-  using Wide                   = typename L::Wide;
-  const typename L::WideVec wr = Wide::load1(w), wi = Wide::load1(w + 1);
-  const typename L::WideVec tr = Wide::mul(ai, wi);
-  ai                           = Wide::nmadd(ar, wi, Wide::mul(ai, wr));
-  ar                           = Wide::madd(ar, wr, tr);
+  using Wide            = typename L::Wide;
+  const WideVecOf<L> wr = Wide::load1(w), wi = Wide::load1(w + 1);
+  const WideVecOf<L> tr = Wide::mul(ai, wi);
+  ai                    = Wide::nmadd(ar, wi, Wide::mul(ai, wr));
+  ar                    = Wide::madd(ar, wr, tr);
 }
 
 /* (x1 - x3)*i for two elements [re | im], as bfly2 of the complex radix 4 computes it:
    [x3i - x1i | x1r - x3r]. It takes the halves from both differences. Negating one difference would
    give -0 where the other one gives +0. */
 template <class L>
-ALWAYS_INLINE(typename L::WideVec) wide_sub_times_i(typename L::WideVec x1, typename L::WideVec x3)
+ALWAYS_INLINE(WideVecOf<L>) wide_sub_times_i(WideVecOf<L> x1, WideVecOf<L> x3)
 {
   using Wide = typename L::Wide;
   return Wide::hilo(Wide::sub(x3, x1), Wide::sub(x1, x3));
@@ -157,7 +159,7 @@ ALWAYS_INLINE(typename L::WideVec) wide_sub_times_i(typename L::WideVec x1, type
 
 /* store_element for an element in one register, v = [re | im] */
 template <class L, bool Interleaved>
-ALWAYS_INLINE(void) wide_store_element(typename L::Vec* ch, int at, typename L::WideVec v)
+ALWAYS_INLINE(void) wide_store_element(typename L::Vec* ch, int at, WideVecOf<L> v)
 {
   using Wide = typename L::Wide;
   if constexpr (Interleaved) Wide::store(ch + at, Wide::permute(v, Wide::interleave_index()));

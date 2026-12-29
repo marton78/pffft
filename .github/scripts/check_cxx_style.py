@@ -230,8 +230,8 @@ def numeric_static_casts(source):
         yield source.line(m.start()), f"static_cast<{m.group(1)}>(x): write {m.group(1)}(x)"
 
 
-def function_bodies(code):
-    """the (start, end) of the bodies of the functions"""
+def definitions(code):
+    """the (start, end) of the functions, with their signatures, and of the classes"""
     # without the preprocessor's lines: macros have braces of their own
     code = re.sub(r"^[ \t]*#(?:.*\\\n)*.*", lambda m: blank(m.group()), code, flags=re.M)
     depth, start, head = 0, None, 0
@@ -239,9 +239,10 @@ def function_bodies(code):
         if m.group() == "{":
             if start is None:
                 before = code[head:m.start()].rstrip()
-                if (re.search(r"\)\s*(?:(?:const|noexcept|override|final|mutable)\s*|->[\w:<>*& ]+)*$", before)
-                        and not re.match(r"\s*(?:if|for|while|switch|catch)\b", before)):
-                    start, depth = m.end(), 0
+                function = (re.search(r"\)\s*(?:(?:const|noexcept|override|final|mutable)\s*|->[\w:<>*& ]+)*$", before)
+                            and not re.match(r"\s*(?:if|for|while|switch|catch)\b", before))
+                if function or re.search(r"\b(?:struct|class|union)\b[^=()]*(?:<.*>)?[^=()]*$", before):
+                    start, depth = head, 0
             if start is not None:
                 depth += 1
         elif m.group() == "}" and start is not None:
@@ -253,16 +254,16 @@ def function_bodies(code):
 
 
 def repeated_types(source):
-    """a type of a template, spelled out twice in a function, gets a using"""
+    """a type of a template, spelled out twice in a function or class, gets a using"""
     name = r"[A-Za-z_]\w*(?:\s*<[^;{}()]*?>)?"
     spelled = re.compile(rf"\btypename\s+{name}(?:\s*::\s*(?:template\s+)?{name})+")
-    for start, end in function_bodies(source.code):
+    for start, end in definitions(source.code):
         seen = {}
         for m in spelled.finditer(source.code, start, end):
             key = re.sub(r"\s+", "", m.group()[len("typename"):])
             seen[key] = seen.get(key, 0) + 1
             if seen[key] == 2:
-                yield source.line(m.start()), f"typename {key} is spelled twice in a function: add a using"
+                yield source.line(m.start()), f"typename {key} is spelled twice in a function or class: add a using"
 
 
 TEXT_RULES = {
@@ -308,7 +309,9 @@ TEXT_FIXTURES = [
     ("p = static_cast<float *>(q); r = static_cast<Pointer>(q);\n", []),
     ("template <class L> void f()\n{\n  typename L::Vec a;\n  if (a) { typename L::Vec b; }\n}\n",
      ["repeated-type"]),
-    ("template <class L> void f(typename L::Vec a, typename L::Vec b)\n{\n  using V = typename L::Vec;\n}\n"
+    ("template <class L> void f(typename L::Vec a, typename L::Vec b) {}\n", ["repeated-type"]),
+    ("template <class L> struct X\n{\n  typename L::Vec a;\n  typename L::Vec b;\n};\n", ["repeated-type"]),
+    ("template <class L> void f(int a)\n{\n  using V = typename L::Vec;\n}\n"
      "template <class L> void g()\n{\n  typename L::Vec c;\n}\n", []),
 ]
 

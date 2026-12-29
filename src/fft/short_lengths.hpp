@@ -46,8 +46,9 @@ using ShortComplex = Lengths<16, 32, 48, 64>;
    the length has none. e: the twiddles of the setup. */
 template <class L> struct ShortFunctions
 {
-  using Function = void (*)(const typename L::Vec* e, const typename L::Scalar* input,
-                            typename L::Scalar* output, bool ordered);
+  using Scalar   = typename L::Scalar;
+  using Function = void (*)(const typename L::Vec* e, const Scalar* input, Scalar* output,
+                            bool ordered);
 
   Function forward, backward;
 };

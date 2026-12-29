@@ -285,14 +285,15 @@ template <class L> ShortFunctions<L> find_short_functions(const Plan&           
 
 #endif /* PF_SHORT_TRANSFORMS */
 
+template <class L> using ScalarOf = typename L::Scalar;
+
 /* The transform with the functions of the setup. False if the setup has none: then nothing
    happened. */
 template <class L>
-ALWAYS_INLINE(bool) run_short_transform([[maybe_unused]] const Setup<L>*           setup,
-                                        [[maybe_unused]] const typename L::Scalar* input,
-                                        [[maybe_unused]] typename L::Scalar*       output,
-                                        [[maybe_unused]] pffft_direction_t         direction,
-                                        [[maybe_unused]] bool                      ordered)
+ALWAYS_INLINE(bool)
+run_short_transform([[maybe_unused]] const Setup<L>*    setup,
+                    [[maybe_unused]] const ScalarOf<L>* input, [[maybe_unused]] ScalarOf<L>* output,
+                    [[maybe_unused]] pffft_direction_t direction, [[maybe_unused]] bool ordered)
 {
 #if PF_SHORT_TRANSFORMS
   const ShortFunctions<L>& functions = setup->short_functions;
