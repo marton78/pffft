@@ -18,7 +18,7 @@ that there is no such library on the machine.
 | Machine | FFTW (measure) | FFTW (estimate) | vDSP | PocketFFT | KISS FFT | FFTPACK | Green FFT | Ooura's FFT |
 |---|---|---|---|---|---|---|---|---|
 | Apple M2, macOS | 1.08 | 1.47 | 1.06 | 2.26 | 5.45 | 2.83 | 3.14 | 2.48 |
-| iPhone 11 Pro (A13), iOS | 1.11 | 1.50 | 1.14 | 2.33 | 5.29 | 2.60 | 3.17 | 2.53 |
+| iPhone 11 Pro (A13), iOS | 1.13 | 1.53 | 1.17 | 2.35 | 5.38 | 2.63 | 3.32 | 2.65 |
 | MediaTek MT6878, Android | 1.29 | 1.71 | - | 2.41 | 5.34 | 2.70 | 2.90 | 2.32 |
 | Arm Neoverse N2, Linux | 1.36 | 1.85 | - | 2.10 | 5.40 | 3.04 | 5.37 | 2.60 |
 | Microsoft Cobalt 100 (Neoverse N2), Windows, clang-cl | - | - | - | 2.71 | 5.19 | 2.87 | - | 2.56 |
@@ -40,7 +40,7 @@ Ooura's FFT in 4759 of 4760 cases. In the other one, Ooura's FFT was 5.7% faster
 on the Core i7, at complex n = 524288. Results at such lengths vary from run to run there.
 
 Three of the five have double precision. For long transforms (powers of two from 2^18), Ooura's FFT
-is the closest of these on eight of the nine machines: on average, pffft was 1.04 to 1.84 times as
+is the closest of these on eight of the nine machines: on average, pffft was 1.04 to 1.85 times as
 fast. On the EPYC 9V45, PocketFFT is the closest (1.50).
 
 **FFTW** can plan a transform in different ways. `FFTW_ESTIMATE` plans at once, as pffft does.
@@ -53,20 +53,20 @@ for vDSP, are means as in the table. Single lengths can differ much from them.
 - Real transforms: pffft was faster than `FFTW_MEASURE` on the Arm machines (1.22 to 1.55), on the
   Core i7 (1.29), on the Xeon Platinum 8573C (1.18) and on the EPYC 9V45 (1.04). `FFTW_MEASURE` was
   faster on the Xeon 6975P-C (0.98).
-- Complex transforms: `FFTW_MEASURE` was faster on Apple's chips (0.95 and 0.97), on the Xeon
-  6975P-C (0.79) and on the EPYC 9V45 (0.90). pffft was faster on the MediaTek phone (1.12), the
-  Neoverse N2 (1.19) and the Xeon Platinum 8573C (1.04). On the Core i7 (1.01) they were as fast as
+- Complex transforms: `FFTW_MEASURE` was faster on the M2 (0.95), on the Xeon 6975P-C (0.79) and on
+  the EPYC 9V45 (0.90). pffft was faster on the MediaTek phone (1.12), the Neoverse N2 (1.19) and
+  the Xeon Platinum 8573C (1.04). On the iPhone (0.99) and the Core i7 (1.01) they were as fast as
   each other.
 
 **vDSP** is Apple's FFT.
 
 - Single precision: vDSP was faster on Apple's chips (0.69 to 0.88), except for real transforms on
-  the iPhone (1.02). It uses their AMX matrix unit, which all cores of a cluster share. So one
+  the iPhone (1.04). It uses their AMX matrix unit, which all cores of a cluster share. So one
   thread at a time gains from AMX, while pffft runs on every core. AMX can also lower the clock of
-  the chip: by up to 8.0% on the M2 and by 25% on the iPhone. The results count that against vDSP
-  ([How it was measured](#how-it-was-measured)). On the Intel Mac, they were nearly as fast as each
-  other (0.98 and 0.99).
-- Double precision: pffft was faster on Apple's chips (1.28 to 1.64). On the Intel Mac, pffft was
+  the chip: by up to 8% on the M2 and on the iPhone. The results count that against vDSP ([How it
+  was measured](#how-it-was-measured)). On the Intel Mac, they were nearly as fast as each other
+  (0.98 and 0.99).
+- Double precision: pffft was faster on Apple's chips (1.28 to 1.70). On the Intel Mac, pffft was
   faster in real transforms (1.25) and slower in complex ones (0.91).
 
 ### RISC-V
@@ -112,7 +112,7 @@ double. The last column is the smallest gain of a single case.
 | Machine | n below 4096 | n from 4096 | Smallest gain |
 |---|---|---|---|
 | Apple M2 | 51.7% faster | 33.8% faster | 5.9% (f64 complex 524288) |
-| iPhone 11 Pro | 39.2% | 38.1% | 13.7% (f32 real 737280) |
+| iPhone 11 Pro | 46.6% | 36.2% | 13.8% (f32 real 737280) |
 | MediaTek MT6878 | 39.3% | 48.2% | 10.5% (f64 complex 65536) |
 | Intel Xeon 6975P-C, GCC | 81.1% | 75.5% | 19.2% (f32 real 1024) |
 | Intel Core i7-8700B, Clang | 80.9% | 57.5% | 18.6% (f64 real 1024) |
@@ -132,8 +132,6 @@ differed by up to 5 percentage points and the gains at single lengths by up to 3
 one run per machine. On the EPYC 7763, complex transforms in single precision from n = 48000 to 2^20
 were 6 to 17% slower in this run than in an earlier one with older code. Timed side by side on such
 a machine, both versions are equally fast, so the code is not the cause.
-
-The results of the iPhone are from an older version ([How it was measured](#how-it-was-measured)).
 
 Some of the largest gains:
 
@@ -241,19 +239,17 @@ The versions of pffft:
 | Machines | Commit |
 |---|---|
 | Apple M2 | 2a5d736 |
-| iPhone 11 Pro | 1eb2ab9 |
+| iPhone 11 Pro | 529a7aa |
 | SpacemiT X60, real float transforms | ccadbef |
 | SpacemiT X60, the others | cba52fc |
 | the other machines | aea74f8 |
 
-aea74f8 is newer than 1eb2ab9. 2a5d736 adds one change to aea74f8, in ordered backward complex
-transforms. The M2 ran a slightly older state of 2a5d736, which has the same machine code on Apple's
-CPUs. There, 2a5d736 was 40% faster than 1eb2ab9 up to n = 64 and 0.3% above. So the iPhone's
-results are probably too low for the shortest transforms. The history of the project has the
-transforms of 1eb2ab9 in commit c1f9c6d. The chart for the Arm devices calls all three versions
-"master". cba52fc has the same code as aea74f8. ccadbef adds eight lanes for real transforms in
-single precision on RISC-V. The measured code was a slightly older state of it, which is as fast
-(0.2% difference on average).
+2a5d736 adds one change to aea74f8, in ordered backward complex transforms. The M2 ran a slightly
+older state of 2a5d736, which has the same machine code on Apple's CPUs. 529a7aa adds only changes
+for RISC-V to 2a5d736. The chart for the Arm devices calls all three versions "master". cba52fc has
+the same code as aea74f8. ccadbef adds eight lanes for real transforms in single precision on
+RISC-V. The measured code was a slightly older state of it, which is as fast (0.2% difference on
+average).
 
 To repeat a measurement:
 
