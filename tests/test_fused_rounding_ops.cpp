@@ -42,9 +42,9 @@
 #endif
 
 #ifdef PFFFT_ENABLE_DOUBLE
-#  include "simd/pf_double.h"
+#  include "simd/pf_f64.h"
 #else
-#  include "simd/pf_float.h"
+#  include "simd/pf_f32.h"
 #endif
 
 namespace {

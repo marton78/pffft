@@ -75,7 +75,7 @@ endfunction()
 # pffft_strict_align_options(<out_var>): the option that tells the sources of
 # a build with -mstrict-align, or nothing. The float vectors of NEON on 64-bit
 # Arm are aligned to 16 bytes in such a build, to 4 in others
-# (src/simd/pf_neon_float.h). The sources see the difference by the macro
+# (src/simd/pf_neon_f32.h). The sources see the difference by the macro
 # __ARM_FEATURE_UNALIGNED: Clang defines it only without -mstrict-align, but
 # GCC always. The option is found in CMAKE_CXX_FLAGS, in the flags of the
 # configurations and in add_compile_options(), also of a parent project.

@@ -39,7 +39,7 @@
 #     PFFFT_REQUIRES_<id>=<requires> for every source of the library.
 
 # x86_64_v4, double precision only: complex transforms with eight lanes of
-# 512 bits (src/simd/pf_avx512_double.h), the rest four-lane with AVX-512's 32
+# 512 bits (src/simd/pf_avx512_f64.h), the rest four-lane with AVX-512's 32
 # registers. It requires AVX512-VBMI2 too, which its flags need not enable
 # (PF_X86_RUNTIME_ONLY): Intel from Ice Lake on and AMD from Zen 4 on have
 # it, not Skylake-SP and Cascade Lake, whose clock drops under 512-bit load.

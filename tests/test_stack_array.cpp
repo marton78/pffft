@@ -13,9 +13,9 @@
 #define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
 #include "pf_stack_array.hpp"
 #ifdef PFFFT_ENABLE_DOUBLE
-#  include "simd/pf_double.h"
+#  include "simd/pf_f64.h"
 #else
-#  include "simd/pf_float.h"
+#  include "simd/pf_f32.h"
 #endif
 
 /* the size is a constant where n is one, up to the largest array that the address space has */

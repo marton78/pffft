@@ -30,8 +30,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_NEON_FLT_H
-#define PF_NEON_FLT_H
+#ifndef PF_NEON_F32_H
+#define PF_NEON_F32_H
 
 /* NEON, float, 4 lanes: the operations as pf_ops.h describes them.
    The architecture alone does not imply NEON: it is optional on ARMv7 and can
@@ -184,5 +184,5 @@ struct NeonF32x4
 
 #endif
 
-#endif /* PF_NEON_FLT_H */
+#endif /* PF_NEON_F32_H */
 

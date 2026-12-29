@@ -1,5 +1,6 @@
 
 /* Copyright (c) 2013  Julien Pommier ( pommier@modartt.com )
+   Copyright (c) 2020  Hayati Ayguen ( h_ayguen@web.de )
 
    Redistribution and use of the Software in source and binary forms,
    with or without modification, is permitted provided that the
@@ -30,37 +31,14 @@
    SOFTWARE.
 */
 
-#ifndef PF_FLT_H
-#define PF_FLT_H
+#ifndef PF_SCALAR_F32_H
+#define PF_SCALAR_F32_H
 
-#include <assert.h>
-#include <string.h>
-#include <stdint.h>
+/* the scalar backends (4xScalar and Scalar) in float precision */
+#define PF_SCALAR_ZERO  0.f
+#define PF_SCALAR_SQRT  sqrtf
+#define PF_SCALAR_OPS   ScalarF32x4
+#define PF_SCALAR_OPS_1 ScalarF32x1
+#include "pf_scalar_impl.h"
 
-
-#include "pf_may_alias.h" /* PF_MAY_ALIAS, on every backend's Union */
-#include "pf_ops_settings.h"
-
-typedef float vsfscalar;
-
-#include "pf_avx_float.h"
-#include "pf_sse1_float.h"
-#include "pf_wasm_float.h"
-#include "pf_neon_float.h"
-#include "pf_altivec_float.h"
-#include "pf_rvv_float.h"
-#include "pf_helium_float.h"
-
-#ifndef SIMD_SZ
-#  if !defined(PFFFT_SIMD_DISABLE)
-#    pragma message( "building float with simd disabled !" )
-#    define PFFFT_SIMD_DISABLE /* fallback to scalar code */
-#  endif
-#endif
-
-#include "pf_scalar_float.h"
-
-#include "pf_ops.h" /* the macros of the operations, on the struct of the backend above */
-
-#endif /* PF_FLT_H */
-
+#endif /* PF_SCALAR_F32_H */

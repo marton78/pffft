@@ -30,8 +30,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_DBL_H
-#define PF_DBL_H
+#ifndef PF_F64_H
+#define PF_F64_H
 
 #include <assert.h>
 #include <string.h>
@@ -43,12 +43,12 @@
 
 typedef double vsfscalar;
 
-#include "pf_avx512_double.h"
-#include "pf_avx_double.h"
-#include "pf_sse2_double.h"
-#include "pf_wasm_double.h"
-#include "pf_neon_double.h"
-#include "pf_rvv_double.h"
+#include "pf_avx512_f64.h"
+#include "pf_avx_f64.h"
+#include "pf_sse2_f64.h"
+#include "pf_wasm_f64.h"
+#include "pf_neon_f64.h"
+#include "pf_rvv_f64.h"
 
 #ifndef SIMD_SZ
 #  if !defined(PFFFT_SIMD_DISABLE)
@@ -57,9 +57,9 @@ typedef double vsfscalar;
 #  endif
 #endif
 
-#include "pf_scalar_double.h"
+#include "pf_scalar_f64.h"
 
 #include "pf_ops.h" /* the macros of the operations, on the struct of the backend above */
 
-#endif /* PF_DBL_H */
+#endif /* PF_F64_H */
 

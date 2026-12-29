@@ -216,7 +216,7 @@ template <class L> struct Reorder
 
   /*
     Pair access (L::load_by_pairs and L::store_by_pairs: AVX double,
-    simd/pf_avx_double.h). INTERLEAVE2(a, b, ...) makes the
+    simd/pf_avx_f64.h). INTERLEAVE2(a, b, ...) makes the
     pairs [a[j], b[j]], j = 0..3, of which each vector holds two; the stores of
     a reordered stream put each pair at its place on its own, and the loads of
     the backward transforms gather them. Pair q of 4x4 block k goes to (comes

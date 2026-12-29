@@ -30,8 +30,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_SSE1_FLT_H
-#define PF_SSE1_FLT_H
+#ifndef PF_SSE1_F32_H
+#define PF_SSE1_F32_H
 
 /* SSE, float, 4 lanes */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__SSE__)
@@ -175,12 +175,12 @@ struct SseF32x4
 
 /* Four floats per vector. The 256-bit registers of AVX2 are used in two other ways:
    - SseF32x4::Wide holds two of these vectors in one register, for some passes;
-   - pf_avx_float.h is a backend of its own with eight lanes. */
+   - pf_avx_f32.h is a backend of its own with eight lanes. */
 #  define SIMD_SZ 4
 
 #  define VARCH "SSE1"
 
 #endif
 
-#endif /* PF_SSE1_FLT_H */
+#endif /* PF_SSE1_F32_H */
 

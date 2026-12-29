@@ -51,7 +51,7 @@ self-test only if it calls it. The test `check_no_self_test` makes sure of that.
 
 A **backend** is a struct with the operations of one instruction set, one scalar type and one number
 of lanes, such as `NeonF32x4`. `src/simd/pf_ops.h` lists the operations. The preprocessor picks the
-backend from the compiler's flags (`src/simd/pf_float.h`, `src/simd/pf_double.h`), and names it
+backend from the compiler's flags (`src/simd/pf_f32.h`, `src/simd/pf_f64.h`), and names it
 `PF_OPS`. Without SIMD instructions, the backend is scalar code with four lanes or one lane.
 
 A **layout** (`src/fft/layout.hpp`) is a backend with a number of lanes. All kernels and drivers
@@ -211,10 +211,10 @@ radices run without the fusion.
 ### a SIMD backend
 
 1. Write a header in `src/simd/` with a struct of the operations. Start from
-   `src/simd/pf_wasm_float.h`, a short one, and `src/simd/pf_ops.h`, the description. The header
+   `src/simd/pf_wasm_f32.h`, a short one, and `src/simd/pf_ops.h`, the description. The header
    defines `PF_OPS`, `SIMD_SZ` and `VARCH`, the name of the backend, if the compiler's flags have
    the instructions.
-2. Include it in `src/simd/pf_float.h` or `src/simd/pf_double.h`, and add it to the lists of headers
+2. Include it in `src/simd/pf_f32.h` or `src/simd/pf_f64.h`, and add it to the lists of headers
    in `CMakeLists.txt`.
 3. If the backend needs compiler flags, add them in `cmake/target_optimizations.cmake`. For runtime
    dispatch, add a line to `src/variants/<architecture>.cmake`, two sources per precision (the

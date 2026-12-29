@@ -3,7 +3,7 @@
 /* pf_conv.h/.cpp implements linear "slow" convolution.
  * this code is primarily for test/demonstration of runtime dispatching.
  * each "kernel" is compiled with different compiler/architecture options,
- * with pffft's own SIMD macros (src/simd/pf_float.h).
+ * with pffft's own SIMD macros (src/simd/pf_f32.h).
  *
  * the dispatcher library 'pf_conv_dispatcher' collects (links agains)
  * all the pf_conv_arch_<opt> libraries ..

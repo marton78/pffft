@@ -29,8 +29,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_HELIUM_FLT_H
-#define PF_HELIUM_FLT_H
+#ifndef PF_HELIUM_F32_H
+#define PF_HELIUM_F32_H
 
 /*
   Arm Helium (M-Profile Vector Extension, MVE), float, 4 lanes, for Armv8.1-M
@@ -168,4 +168,4 @@ struct HeliumF32x4
 
 #endif
 
-#endif /* PF_HELIUM_FLT_H */
+#endif /* PF_HELIUM_F32_H */

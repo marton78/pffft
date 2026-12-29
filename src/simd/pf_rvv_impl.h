@@ -35,7 +35,7 @@
   which the compiler lowers to RVV instructions (vfadd.vv/vfmul.vv/
   vfmadd.vv/...), and the operations on them as pf_ops.h describes them.
 
-  The body of pf_rvv_float.h and pf_rvv_double.h, which include it once.
+  The body of pf_rvv_f32.h and pf_rvv_f64.h, which include it once.
   They define, for their precision:
     PF_RVV_OPS     the name of the struct
     PF_RVV_SCALAR  the type of a lane (float, double)

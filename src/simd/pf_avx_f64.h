@@ -33,8 +33,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_AVX_DBL_H
-#define PF_AVX_DBL_H
+#ifndef PF_AVX_F64_H
+#define PF_AVX_F64_H
 
 /* AVX, double, 4 lanes: the operations as pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__AVX__)
@@ -179,5 +179,5 @@ struct AvxF64x4
 
 #endif
 
-#endif /* PF_AVX_DBL_H */
+#endif /* PF_AVX_F64_H */
 

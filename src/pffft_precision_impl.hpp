@@ -114,12 +114,12 @@
 #  if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
 /* a variant above the baseline of a build that dispatches at run time: its
    vectors aligned to 16 bytes, so that it takes the buffers of the SSE2
-   baseline (simd/pf_avx_double.h) */
+   baseline (simd/pf_avx_f64.h) */
 #    define PFFFT_AVX_DOUBLE_UNALIGNED 1
 #  endif
-#  include "simd/pf_double.h"
+#  include "simd/pf_f64.h"
 #else
-#  include "simd/pf_float.h"
+#  include "simd/pf_f32.h"
 #endif
 
 /* the names of this copy's C functions (pffft_names.h). fft/api.hpp and

@@ -2,7 +2,7 @@
    template of it: the kernels (CplxPass and RealPass in fft/) and the structs
    of the other files in fft/ (Setup, Passes, Transform and more).
 
-   A backend is the SIMD of the copy (simd/pf_float.h, simd/pf_double.h:
+   A backend is the SIMD of the copy (simd/pf_f32.h, simd/pf_f64.h:
    the preprocessor picked one) with its physical capabilities; a layout is
    the backend with a number of logical lanes, from which it takes its
    vector type and operations (BackendT::Ops<Lanes>; simd/pf_ops.h). Lanes
@@ -22,8 +22,8 @@
    The vector type comes only from the member types (L::Vec), never from
    a deduced template argument: deduction drops attributes of the type,
    such as the 16-byte alignment of the AVX vectors of the dispatched
-   double and of the eight-lane structs (simd/pf_avx_float.h,
-   simd/pf_avx_double.h), and the compilers would then load and store with
+   double and of the eight-lane structs (simd/pf_avx_f32.h,
+   simd/pf_avx_f64.h), and the compilers would then load and store with
    instructions that need 32 bytes. The float vectors of NEON on 64-bit Arm
    and of WebAssembly would be aligned to 16 bytes instead of 4, and their
    accesses to the buffers would be undefined behaviour.

@@ -33,8 +33,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_SSE2_DBL_H
-#define PF_SSE2_DBL_H
+#ifndef PF_SSE2_F64_H
+#define PF_SSE2_F64_H
 
 /* SSE2, double, 4 lanes in two registers: the operations as pf_ops.h
    describes them */
@@ -57,7 +57,7 @@ struct Sse2F64x4
     Vec    v;
     Scalar f[lanes];
   };
-  /* more than the SSE2 instructions need: see pf_avx_double.h */
+  /* more than the SSE2 instructions need: see pf_avx_f64.h */
   static constexpr int buffer_align = 32;
   static constexpr int stack_align  = alignof(Vec);
 

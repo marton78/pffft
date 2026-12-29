@@ -2,7 +2,7 @@
 #   - function: pffft_report_simd_backend(<target>)
 #       also sets PFFFT_SIMD_BACKEND_FLOAT and PFFFT_SIMD_BACKEND_DOUBLE
 #
-# The SIMD backend is chosen by the preprocessor in pf_float.h / pf_double.h.
+# The SIMD backend is chosen by the preprocessor in pf_f32.h / pf_f64.h.
 # To report it without guessing, compile a probe with the target's flags, as
 # C++ with the C++ compiler, as the kernels are:
 #   extern const char pffft_simd_probe[] = "PFFFT_SIMD_ARCH[" VARCH "]";
@@ -185,13 +185,13 @@ endfunction()
 function(pffft_report_simd_backend target)
     set(_parts "")
     if (PFFFT_USE_TYPE_FLOAT)
-        _pffft_probe_simd_arch(${target} pf_float.h FLOAT)
+        _pffft_probe_simd_arch(${target} pf_f32.h FLOAT)
         list(APPEND _parts "float: ${FLOAT}")
         set(PFFFT_SIMD_BACKEND_FLOAT "${FLOAT}" PARENT_SCOPE)
         set(_config "${FLOAT_CONFIG}")
     endif()
     if (PFFFT_USE_TYPE_DOUBLE)
-        _pffft_probe_simd_arch(${target} pf_double.h DOUBLE)
+        _pffft_probe_simd_arch(${target} pf_f64.h DOUBLE)
         list(APPEND _parts "double: ${DOUBLE}")
         set(PFFFT_SIMD_BACKEND_DOUBLE "${DOUBLE}" PARENT_SCOPE)
         set(_config "${DOUBLE_CONFIG}")

@@ -1,6 +1,5 @@
 
-/* Copyright (c) 2013  Julien Pommier ( pommier@modartt.com )
-   Copyright (c) 2020  Hayati Ayguen ( h_ayguen@web.de )
+/* Copyright (c) 2026  Michael Neuling ( mikey@neuling.org )
 
    Redistribution and use of the Software in source and binary forms,
    with or without modification, is permitted provided that the
@@ -31,14 +30,25 @@
    SOFTWARE.
 */
 
-#ifndef PF_SCAL_DBL_H
-#define PF_SCAL_DBL_H
+#ifndef PF_RVV_F64_H
+#define PF_RVV_F64_H
 
-/* the scalar backends (4xScalar and Scalar) in double precision */
-#define PF_SCALAR_ZERO  0.0
-#define PF_SCALAR_SQRT  sqrt
-#define PF_SCALAR_OPS   ScalarF64x4
-#define PF_SCALAR_OPS_1 ScalarF64x1
-#include "pf_scalar_impl.h"
+/*
+  RISC-V Vector (RVV 1.0), double precision (pf_rvv_impl.h).
 
-#endif /* PF_SCAL_DBL_H */
+  The backend has four lanes: vectors of 256 bits with a fixed length, made
+  with GCC's vector_size attribute. The compiler translates the operations into
+  RVV instructions. The compiler also chooses how many registers form a group
+  (LMUL) and how many instructions an operation takes, by the smallest VLEN that
+  its target promises. With VLEN=128, for example, GCC 14 adds two vectors with
+  two instructions, and Clang 18 with one, on groups of two registers. The lanes
+  need ELEN >= 64.
+*/
+#if defined(__riscv_vector) && (__riscv_v_elen >= 64)
+#  define PF_RVV_OPS    RvvF64x4
+#  define PF_RVV_SCALAR double
+#  define PF_RVV_SQRT   __builtin_sqrt
+#  include "pf_rvv_impl.h"
+#endif
+
+#endif /* PF_RVV_F64_H */

@@ -33,7 +33,7 @@ set(GCC_EXTRA_OPT_apple_m1      "-mcpu=apple-m1")
 # pffft is compiled with the toolchain's default target flags, plus
 # TARGET_C_ARCH / TARGET_C_EXTRA if set. On WebAssembly,
 # target_set_c_arch_flags() adds its own flags instead (see the list below).
-# pf_float.h / pf_double.h select the
+# pf_f32.h / pf_f64.h select the
 # SIMD backend from the compiler's predefined macros (__SSE__, __ARM_NEON,
 # __ALTIVEC__, ...), and pffft_report_simd_backend() prints which one. E.g.
 # the Android NDK enables NEON for armeabi-v7a by default, so pffft uses NEON

@@ -470,7 +470,7 @@ function(pffft_has_eight_lanes out prec)
       OR "${PFFFT_KERNEL_FLAGS}" MATCHES "-mno-(avx|fma)")
     set(_has OFF)
   endif()
-  # older compilers do not have the RISC-V struct (src/simd/pf_rvv_float.h)
+  # older compilers do not have the RISC-V struct (src/simd/pf_rvv_f32.h)
   if (PFFFT_TARGET_PROCESSOR STREQUAL "riscv64" AND
       ((CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14) OR
        (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 17)))

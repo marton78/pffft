@@ -29,12 +29,12 @@
    SOFTWARE.
 */
 
-#ifndef PF_AVX_FLT_H
-#define PF_AVX_FLT_H
+#ifndef PF_AVX_F32_H
+#define PF_AVX_F32_H
 
 /*
   Single precision with eight lanes (AVX2 and FMA, x86-64): the struct
-  PF_OPS_EIGHT, next to the four-lane struct of pf_sse1_float.h (PF_OPS).
+  PF_OPS_EIGHT, next to the four-lane struct of pf_sse1_f32.h (PF_OPS).
   new_setup() in src/fft/api.hpp decides which transforms run with it.
   PFFFT_DISABLE_WIDE leaves it out, with the other 256-bit kernels of float.
   32-bit x86, with 8 vector registers, does not get it.
@@ -45,7 +45,7 @@
 /* the vectors aligned to 16 bytes, as the four-lane struct's: the transforms
    take float buffers aligned to 16 bytes. GCC, Clang and clang-cl then load
    and store them with vmovups, which costs nothing on aligned data; with
-   32, they would emit vmovaps, which faults there. (pf_avx_double.h does
+   32, they would emit vmovaps, which faults there. (pf_avx_f64.h does
    the same.) */
 namespace {
 struct AvxF32x8
@@ -185,4 +185,4 @@ private:
 #  define PF_OPS_EIGHT AvxF32x8
 #endif
 
-#endif /* PF_AVX_FLT_H */
+#endif /* PF_AVX_F32_H */

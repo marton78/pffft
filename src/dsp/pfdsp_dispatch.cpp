@@ -104,7 +104,7 @@ const char *pfdsp_default_variant(void) { return candidates[pfdsp_best() - 1].va
 #  endif
 #elif defined(__i386__) || defined(_M_IX86)
 #  define PFDSP_BUILD_NAME "x86"
-/* the SIMD backends of the mixers (simd/pf_float.h), on the conditions of
+/* the SIMD backends of the mixers (simd/pf_f32.h), on the conditions of
    their headers */
 #elif defined(__ARM_NEON) || defined(_M_ARM64)
 #  define PFDSP_BUILD_NAME "NEON"

@@ -8,7 +8,7 @@
 
    Needs: the layout (layout.hpp), CplxBlock8 (cplx_block8.hpp), M_SQRT1_2 and M_SQRT2 (sizes.hpp).
    The backend must have load_block8, store_block8, load_pairs, store_pairs and shift_in
-   (simd/pf_rvv_float.h).
+   (simd/pf_rvv_f32.h).
 
    License: see pffft_priv_impl.hpp. */
 

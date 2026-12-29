@@ -31,7 +31,7 @@
 #    define ALWAYS_INLINE(return_type) inline return_type
 #  endif
 #endif
-#include "simd/pf_float.h"
+#include "simd/pf_f32.h"
 namespace {
 using Ops = PF_OPS; /* for the macros of the operations */
 }

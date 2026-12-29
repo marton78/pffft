@@ -119,7 +119,7 @@ static float next_phase(float p, int n, float w)
 #  define PF_MIXER_NO_SLP
 #endif
 
-/* The SIMD macros of pffft (simd/pf_float.h), for the _sse_ mixers. Their
+/* The SIMD macros of pffft (simd/pf_f32.h), for the _sse_ mixers. Their
    data have 4 lanes (PF_SHIFT_LIMITED_SIMD_SZ,
    PF_SHIFT_RECURSIVE_SIMD_SSE_SZ), as every SIMD backend of pffft has; and
    where there is none (PFFFT_SIMD_DISABLE, or no backend for the target),
@@ -128,9 +128,9 @@ static float next_phase(float p, int n, float w)
 #ifndef PFFFT_SCALVEC_ENABLED
 #  define PFFFT_SCALVEC_ENABLED 1
 #endif
-#include "../simd/pf_float.h"
+#include "../simd/pf_f32.h"
 #if SIMD_SZ != 4
-#  error "pf_mixer.cpp needs SIMD vectors of 4 floats (simd/pf_float.h)"
+#  error "pf_mixer.cpp needs SIMD vectors of 4 floats (simd/pf_f32.h)"
 #endif
 namespace {
 using Ops = PF_OPS; /* for the macros of the operations */

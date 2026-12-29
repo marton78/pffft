@@ -35,11 +35,11 @@
   Scalar code, for targets without a SIMD backend and builds with
   PFFFT_USE_SIMD=OFF.
 
-  The body of pf_scalar_float.h and pf_scalar_double.h, which include it
+  The body of pf_scalar_f32.h and pf_scalar_f64.h, which include it
   once. They define PF_SCALAR_ZERO, the zero literal of their precision,
   PF_SCALAR_SQRT, its square root function (math.h), and PF_SCALAR_OPS and
   PF_SCALAR_OPS_1, the names of the structs with the operations on four lanes
-  and on one; pf_float.h and pf_double.h define vsfscalar, the scalar type.
+  and on one; pf_f32.h and pf_f64.h define vsfscalar, the scalar type.
 */
 
 #include <math.h>

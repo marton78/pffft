@@ -30,8 +30,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_RVV_FLT_H
-#define PF_RVV_FLT_H
+#ifndef PF_RVV_F32_H
+#define PF_RVV_F32_H
 
 /*
   RISC-V Vector (RVV 1.0), single precision (pf_rvv_impl.h).
@@ -424,4 +424,4 @@ private:
 #  define PF_OPS_EIGHT RvvF32x8
 #endif
 
-#endif /* PF_RVV_FLT_H */
+#endif /* PF_RVV_F32_H */

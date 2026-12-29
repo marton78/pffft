@@ -30,8 +30,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_ALTIVEC_FLT_H
-#define PF_ALTIVEC_FLT_H
+#ifndef PF_ALTIVEC_F32_H
+#define PF_ALTIVEC_F32_H
 
 /* AltiVec, float, 4 lanes, big- and little-endian, with or without VSX: the
    operations as pf_ops.h describes them */
@@ -157,4 +157,4 @@ struct AltivecF32x4
 
 #endif
 
-#endif /* PF_ALTIVEC_FLT_H */
+#endif /* PF_ALTIVEC_F32_H */

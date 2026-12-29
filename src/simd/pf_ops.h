@@ -2,8 +2,8 @@
 
    A backend's header defines a struct, named after the instruction set,
    the scalar and the lanes (AvxF64x4), and says which one it is in PF_OPS.
-   pf_float.h and pf_double.h include this file then. Three headers define a
-   struct with eight lanes (pf_avx_float.h, pf_avx512_double.h, pf_rvv_float.h)
+   pf_f32.h and pf_f64.h include this file then. Three headers define a
+   struct with eight lanes (pf_avx_f32.h, pf_avx512_f64.h, pf_rvv_f32.h)
    and say its name in PF_OPS_EIGHT. The translation unit then has two structs:
    PF_OPS_EIGHT, and PF_OPS with four lanes.
 
@@ -22,7 +22,7 @@
    takes the scalar as the backend's compilers do best with, by value or, where
    it is a load that fills all lanes, by reference.
 
-   A backend may have functions besides these, as pf_avx_double.h has for pairs
+   A backend may have functions besides these, as pf_avx_f64.h has for pairs
    of doubles. Its member pair_access says where the kernels use them.
 
    The types and the constants

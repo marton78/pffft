@@ -1,5 +1,5 @@
-/* The settings of a backend. The headers of the backends use them, so pf_float.h
-   and pf_double.h include this file before those. */
+/* The settings of a backend. The headers of the backends use them, so pf_f32.h
+   and pf_f64.h include this file before those. */
 #ifndef PF_OPS_SETTINGS_H
 #define PF_OPS_SETTINGS_H
 
@@ -24,7 +24,7 @@
 /* How the kernels that also reorder (fft/reorder.hpp) access their
    streams: by whole vectors, or by pairs of scalars, each pair at its own place.
    A backend that has the functions for pairs says in its member pair_access where
-   the kernels use them (pf_avx_double.h). The other backends have no such
+   the kernels use them (pf_avx_f64.h). The other backends have no such
    member, which means none. */
 namespace {
 enum class PairAccess { none, loads, loads_and_stores };

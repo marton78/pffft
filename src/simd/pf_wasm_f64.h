@@ -1,5 +1,5 @@
 /*
-   Copyright (c) 2020  Dario Mambro ( dario.mambro@gmail.com )
+   Copyright (c) 2026  Marton Danoczy ( marton78@gmail.com )
 */
 
 /* Copyright (c) 2013  Julien Pommier ( pommier@modartt.com )
@@ -33,24 +33,23 @@
    SOFTWARE.
 */
 
-#ifndef PF_NEON_DBL_H
-#define PF_NEON_DBL_H
+#ifndef PF_WASM_F64_H
+#define PF_WASM_F64_H
 
-/* NEON of 64-bit Arm, double, 4 lanes in two registers: the operations as
-   pf_ops.h describes them */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && \
-    defined(__ARM_NEON) && defined(__aarch64__)
+/* WebAssembly SIMD, double, 4 lanes in two vectors of 128 bits: the
+   operations as pf_ops.h describes them */
+#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__wasm_simd128__)
 #  include "pf_may_alias.h"
-#  include <arm_neon.h>
+#  include <wasm_simd128.h>
 namespace {
-struct NeonF64x4
+struct WasmF64x4
 {
   static constexpr int lanes = 4;
 
   using Scalar = double;
   struct PF_MAY_ALIAS Vec
   {
-    float64x2_t lo, hi;
+    v128_t lo, hi;
   };
   using Reg = Vec;
   union PF_MAY_ALIAS Union
@@ -62,73 +61,74 @@ struct NeonF64x4
   static constexpr int stack_align  = alignof(Vec);
 
   /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
-  static ALWAYS_INLINE(float64x2_t) half_set1(Scalar s) { return vdupq_n_f64(s); }
-  static ALWAYS_INLINE(float64x2_t) half_add(float64x2_t a, float64x2_t b)
+  static ALWAYS_INLINE(v128_t) half_set1(Scalar s) { return wasm_f64x2_splat(s); }
+  static ALWAYS_INLINE(v128_t) half_add(v128_t a, v128_t b) { return wasm_f64x2_add(a, b); }
+  static ALWAYS_INLINE(v128_t) half_sub(v128_t a, v128_t b) { return wasm_f64x2_sub(a, b); }
+  static ALWAYS_INLINE(v128_t) half_mul(v128_t a, v128_t b) { return wasm_f64x2_mul(a, b); }
+/* Use relaxed FMA when available, otherwise emulate with mul+add/sub */
+#  ifdef __wasm_relaxed_simd__
+  static ALWAYS_INLINE(v128_t) half_madd(v128_t a, v128_t b, v128_t c)
   {
-    return vaddq_f64(a, b);
+    return wasm_f64x2_relaxed_madd(a, b, c);
   }
-  static ALWAYS_INLINE(float64x2_t) half_sub(float64x2_t a, float64x2_t b)
+  static ALWAYS_INLINE(v128_t) half_nmadd(v128_t a, v128_t b, v128_t c)
   {
-    return vsubq_f64(a, b);
+    return wasm_f64x2_relaxed_nmadd(a, b, c);
   }
-  static ALWAYS_INLINE(float64x2_t) half_mul(float64x2_t a, float64x2_t b)
+#  else
+  static ALWAYS_INLINE(v128_t) half_madd(v128_t a, v128_t b, v128_t c)
   {
-    return vmulq_f64(a, b);
+    return half_add(c, half_mul(a, b));
   }
-  static ALWAYS_INLINE(float64x2_t) half_madd(float64x2_t a, float64x2_t b, float64x2_t c)
+  static ALWAYS_INLINE(v128_t) half_nmadd(v128_t a, v128_t b, v128_t c)
   {
-    return vfmaq_f64(c, a, b);
+    return half_sub(c, half_mul(a, b));
   }
-  static ALWAYS_INLINE(float64x2_t) half_nmadd(float64x2_t a, float64x2_t b, float64x2_t c)
+#  endif
+  static ALWAYS_INLINE(Vec) load(const Scalar* p)
   {
-    return vfmsq_f64(c, a, b);
+    return {wasm_v128_load(p), wasm_v128_load(p + 2)};
   }
-  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return {vld1q_f64(p), vld1q_f64(p + 2)}; }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
-    const Vec l = {vtrn1q_f64(a.lo, b.lo), vtrn2q_f64(a.lo, b.lo)};
-    hi          = {vtrn1q_f64(a.hi, b.hi), vtrn2q_f64(a.hi, b.hi)};
-    lo          = l;
+    lo = {wasm_i64x2_shuffle(a.lo, b.lo, 0, 2), wasm_i64x2_shuffle(a.lo, b.lo, 1, 3)};
+    hi = {wasm_i64x2_shuffle(a.hi, b.hi, 0, 2), wasm_i64x2_shuffle(a.hi, b.hi, 1, 3)};
   }
   static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
   {
-    const Vec e = {vtrn1q_f64(a.lo, a.hi), vtrn1q_f64(b.lo, b.hi)};
-    odd         = {vtrn2q_f64(a.lo, a.hi), vtrn2q_f64(b.lo, b.hi)};
-    even        = e;
+    even = {wasm_i64x2_shuffle(a.lo, a.hi, 0, 2), wasm_i64x2_shuffle(b.lo, b.hi, 0, 2)};
+    odd  = {wasm_i64x2_shuffle(a.lo, a.hi, 1, 3), wasm_i64x2_shuffle(b.lo, b.hi, 1, 3)};
   }
   static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
   {
-    const float64x2_t t0lo = vtrn1q_f64(r0.lo, r1.lo), t2lo = vtrn2q_f64(r0.lo, r1.lo);
-    const float64x2_t t0hi = vtrn1q_f64(r0.hi, r1.hi), t2hi = vtrn2q_f64(r0.hi, r1.hi);
-    const float64x2_t t1lo = vtrn1q_f64(r2.lo, r3.lo), t3lo = vtrn2q_f64(r2.lo, r3.lo);
-    const float64x2_t t1hi = vtrn1q_f64(r2.hi, r3.hi), t3hi = vtrn2q_f64(r2.hi, r3.hi);
-    r0 = {t0lo, t1lo};
-    r1 = {t2lo, t3lo};
-    r2 = {t0hi, t1hi};
-    r3 = {t2hi, t3hi};
+    const Vec a = r0, b = r1, c = r2, d = r3;
+    r0 = {wasm_i64x2_shuffle(a.lo, b.lo, 0, 2), wasm_i64x2_shuffle(c.lo, d.lo, 0, 2)};
+    r1 = {wasm_i64x2_shuffle(a.lo, b.lo, 1, 3), wasm_i64x2_shuffle(c.lo, d.lo, 1, 3)};
+    r2 = {wasm_i64x2_shuffle(a.hi, b.hi, 0, 2), wasm_i64x2_shuffle(c.hi, d.hi, 0, 2)};
+    r3 = {wasm_i64x2_shuffle(a.hi, b.hi, 1, 3), wasm_i64x2_shuffle(c.hi, d.hi, 1, 3)};
   }
 
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return {b.lo, a.hi}; }
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s)
   {
-    return {vsetq_lane_f64(s, a.lo, 0), a.hi};
+    return {wasm_f64x2_replace_lane(a.lo, 0, s), a.hi};
   }
   static ALWAYS_INLINE(Vec) reverse(Vec a)
   {
-    return {vextq_f64(a.hi, a.hi, 1), vextq_f64(a.lo, a.lo, 1)};
+    return {wasm_i64x2_shuffle(a.hi, a.hi, 1, 0), wasm_i64x2_shuffle(a.lo, a.lo, 1, 0)};
   }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return {a.hi, a.lo}; }
 };
 } /* namespace */
-#  define PF_OPS NeonF64x4
+#  define PF_OPS WasmF64x4
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_HALVES
 
 #  define SIMD_SZ 4
 
-#  define VARCH "NEON"
+#  define VARCH "WASM-SIMD"
 
 #endif
 
-#endif /* PF_NEON_DBL_H */
+#endif /* PF_WASM_F64_H */

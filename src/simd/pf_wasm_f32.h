@@ -33,8 +33,8 @@
    SOFTWARE.
 */
 
-#ifndef PF_WASM_FLT_H
-#define PF_WASM_FLT_H
+#ifndef PF_WASM_F32_H
+#define PF_WASM_F32_H
 
 /* WebAssembly SIMD, float, 4 lanes: the operations as pf_ops.h describes them */
 #if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__wasm_simd128__)
@@ -118,4 +118,4 @@ struct WasmF32x4
 
 #endif
 
-#endif /* PF_WASM_FLT_H */
+#endif /* PF_WASM_F32_H */
