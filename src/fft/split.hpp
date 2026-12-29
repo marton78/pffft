@@ -14,6 +14,7 @@
 
 #include "../pffft_config.h"
 #include "factors.hpp"
+#include "layout.hpp"
 #include "passes/passes.hpp"
 #include "passes/radix.hpp"
 #include "passes/radix_real_4.hpp"
@@ -137,10 +138,10 @@ struct LeafGroups
 // the recursion, and transform_long would be several times as long.
 template <class L> struct Split
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   // The number of split levels of a DFT with these factors, whose elements have vec_per_elem
   // vectors. A block is split while it takes more than split_max bytes and its own blocks have two

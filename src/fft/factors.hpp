@@ -8,6 +8,7 @@
 #ifndef PFFFT_FFT_FACTORS_HPP
 #define PFFFT_FFT_FACTORS_HPP
 
+#include "layout.hpp"
 #include "sizes.hpp"
 
 #include <cassert>
@@ -107,10 +108,10 @@ struct RadixCounts
 template <class L>
 constexpr Factors factorize_real(int n, size_t radix6_max)
 {
-  const RadixCounts c(n);
-  const bool        merge = c.twos && c.fours;
-  const bool        six   = merge && c.threes && size_t(n) * sizeof(typename L::Vec) <= radix6_max;
-  const bool        eight = merge && !six;
+  const RadixCounts       c(n);
+  const bool              merge   = c.twos && c.fours;
+  const bool              six     = merge && c.threes && size_t(n) * sizeof(Vec_t<L>) <= radix6_max;
+  const bool              eight   = merge && !six;
   const Factors::Repeated order[] = {
       {2, c.twos - six - eight},
       {4,      c.fours - eight},

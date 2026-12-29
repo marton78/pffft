@@ -29,11 +29,11 @@ namespace {
 template <class Backend> struct RealSteps<Layout<Backend, 4>>
 {
   using L      = Layout<Backend, 4>;
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
-  using Union  = typename L::Union;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
+  using Union  = Union_t<L>;
 
   static constexpr int lanes          = L::lanes;
   static constexpr int block_vecs     = L::block_vecs;

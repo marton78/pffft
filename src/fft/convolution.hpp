@@ -25,10 +25,10 @@ namespace {
 // such a variable when the function is inlined.
 template <class L> struct Convolution
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   static constexpr int lanes = L::lanes;
 

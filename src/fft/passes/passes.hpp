@@ -69,7 +69,7 @@ struct Plan
 // The drivers, and the functions that call the kernel of one pass
 template <class L> struct Passes
 {
-  using Vec = typename L::Vec;
+  using Vec = Vec_t<L>;
 
   // The steps of a transform read one of two arrays, x and y, and write the other. p is one of
   // them, and this function returns the other one.

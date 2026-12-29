@@ -13,6 +13,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../layout.hpp"
 #include "../passes/passes.hpp"
 #include "../split.hpp"
 #include "cplx_block.hpp"
@@ -39,10 +40,10 @@ constexpr int reorder_unroll = PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES ? 1 : 8
 // Short: the steps for the short transforms, which load the vectors right after a step stores them.
 template <class L, bool Short = false> struct CplxSteps
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
   using Block  = CplxBlock<L>;
 
   static constexpr int lanes          = L::lanes;

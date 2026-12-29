@@ -88,9 +88,9 @@ template <class L, bool Real, int Length> struct ShortPlan
 // The functions of a layout
 template <class L> struct ShortTransform
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Scalar = Scalar_t<L>;
   using Steps  = CplxSteps<L, true>;
 
   // Returns p, but the compiler does not know that the result is p. In
@@ -279,7 +279,7 @@ private:
 template <class L> ShortFunctions<L> find_short_functions(const Plan&                    plan,
                                                           const typename Setup<L>::Kind& kind)
 {
-  const size_t bytes = size_t(plan.length()) * kind.vec_per_elem * sizeof(typename L::Vec);
+  const size_t bytes = size_t(plan.length()) * kind.vec_per_elem * sizeof(Vec_t<L>);
   // half of pf_min: from there on, the first pass prefetches (Setup::pf_flags)
   if (bytes >= kind.thresholds.pf_min / 2 || bytes >= kind.thresholds.ln_min) return {};
   using Short = ShortTransform<L>;
@@ -289,14 +289,12 @@ template <class L> ShortFunctions<L> find_short_functions(const Plan&           
 
 #endif  // PF_SHORT_TRANSFORMS
 
-template <class L> using ScalarOf = typename L::Scalar;
-
 // The transform with the functions of the setup. False if the setup has none: then nothing
 // happened.
 template <class L>
 ALWAYS_INLINE(bool)
 run_short_transform([[maybe_unused]] const Setup<L>*    setup,
-                    [[maybe_unused]] const ScalarOf<L>* input, [[maybe_unused]] ScalarOf<L>* output,
+                    [[maybe_unused]] const Scalar_t<L>* input, [[maybe_unused]] Scalar_t<L>* output,
                     [[maybe_unused]] pffft_direction_t direction, [[maybe_unused]] bool ordered)
 {
 #if PF_SHORT_TRANSFORMS

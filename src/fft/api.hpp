@@ -81,10 +81,7 @@ template <int Lanes> struct Api
   // must be aligned to Ops::buffer_align bytes. The work array on the stack (transform_on_stack) is
   // aligned to Ops::stack_align. This is less in some backends (SSE2 and four scalars for double,
   // RISC-V, ...).
-  static bool is_work_array(const Scalar* work)
-  {
-    return !work || is_aligned<typename L::Ops>(work);
-  }
+  static bool is_work_array(const Scalar* work) { return !work || is_aligned<Ops_t<L>>(work); }
 
   // work: the work array, or a null pointer for one on the stack
   static ALWAYS_INLINE(void) transform(const SETUP_STRUCT* s, const Scalar* input, Scalar* output,

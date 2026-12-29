@@ -12,6 +12,7 @@
 #define PFFFT_FFT_PASSES_PASS_POLICY_HPP
 
 #include "../../pffft_config.h"
+#include "../layout.hpp"
 
 #include <cassert>
 #include <cstddef>
@@ -65,7 +66,7 @@ template <class L, int Dir, class... P> ALWAYS_INLINE(void) prefetch([[maybe_unu
 // row0 + distance, ... It is a recursion because Clang reloads some of the addresses from the stack
 // if a loop computes them.
 template <class L, int N>
-ALWAYS_INLINE(void) prefetch_rows(const typename L::Vec* row0, int distance)
+ALWAYS_INLINE(void) prefetch_rows(const Vec_t<L>* row0, int distance)
 {
   if constexpr (N > 1) prefetch_rows<L, N - 1>(row0, distance);
   prefetch<L, +1>(row0 + (N - 1) * distance);
@@ -74,7 +75,7 @@ ALWAYS_INLINE(void) prefetch_rows(const typename L::Vec* row0, int distance)
 // Prefetches the lines at the start of N rows for writing. The rows are as in prefetch_rows(). Only
 // for L::wide.
 template <class L, int N>
-ALWAYS_INLINE(void) prefetch_rows_to_write(const typename L::Vec* row0, int distance)
+ALWAYS_INLINE(void) prefetch_rows_to_write(const Vec_t<L>* row0, int distance)
 {
   if constexpr (N > 1) prefetch_rows_to_write<L, N - 1>(row0, distance);
   L::Wide::prefetchw(row0 + (N - 1) * distance);

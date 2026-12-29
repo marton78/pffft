@@ -15,6 +15,7 @@
 #include "../pffft_setup_head.h"  // IWYU pragma: keep (the fields of SETUP_STRUCT)
 #include "aligned_memory.hpp"
 #include "factors.hpp"
+#include "layout.hpp"
 #include "passes/pass_policy.hpp"
 #include "passes/passes.hpp"
 #include "pffft_types.h"
@@ -63,8 +64,8 @@ template <class L> ShortFunctions<L> find_short_functions(const Plan&           
 // functions of the API find the layout that made the setup (eight_lanes() in api.hpp).
 template <class L> struct Setup : SETUP_STRUCT
 {
-  using Vec        = typename L::Vec;
-  using Scalar     = typename L::Scalar;
+  using Vec        = Vec_t<L>;
+  using Scalar     = Scalar_t<L>;
   using Thresholds = PassThresholds<L::wide>;
 
   // The smallest length N of the complex transforms of transform_top_il, whose first or last pass

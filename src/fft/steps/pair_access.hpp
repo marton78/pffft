@@ -12,6 +12,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../layout.hpp"
 
 namespace {
 
@@ -24,10 +25,10 @@ namespace {
 // and a carry from block to block.
 template <class L> struct PairMoves
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   // pair j to pj
   static ALWAYS_INLINE(void) store(Reg a, Reg b, Scalar* p0, Scalar* p1, Scalar* p2, Scalar* p3)

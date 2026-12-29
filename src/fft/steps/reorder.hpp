@@ -27,9 +27,9 @@ namespace {
 // zreorder for a layout
 template <class L> struct Reorder
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Scalar = Scalar_t<L>;
 
   static constexpr int lanes = L::lanes;
 

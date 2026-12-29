@@ -10,6 +10,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../layout.hpp"
 #include "../math_constants.hpp"
 #include "butterflies.hpp"
 #include "pass_policy.hpp"
@@ -43,12 +44,12 @@ namespace {
 // the outputs interleaved (store_element), for passb8_il.
 template <class L> struct CplxPass<L, 8>
 {
-  using Ops     = typename L::Ops;
-  using Vec     = typename L::Vec;
-  using Reg     = typename L::Reg;
-  using Scalar  = typename L::Scalar;
-  using Wide    = typename L::Wide;
-  using WideVec = typename L::WideVec;
+  using Ops     = Ops_t<L>;
+  using Vec     = Vec_t<L>;
+  using Reg     = Reg_t<L>;
+  using Scalar  = Scalar_t<L>;
+  using Wide    = Wide_t<L>;
+  using WideVec = WideVec_t<L>;
 
   // With eight lanes (whose backends have FMA) the K8 products are fused
   // into the additions of Step 4, as in cplx_block8.hpp: one rounding fewer per odd
@@ -264,12 +265,12 @@ private:
 // A template of the layout L, as CplxPass<L, 8>.
 template <class L> struct CplxPass<L, 6>
 {
-  using Ops     = typename L::Ops;
-  using Vec     = typename L::Vec;
-  using Reg     = typename L::Reg;
-  using Scalar  = typename L::Scalar;
-  using Wide    = typename L::Wide;
-  using WideVec = typename L::WideVec;
+  using Ops     = Ops_t<L>;
+  using Vec     = Vec_t<L>;
+  using Reg     = Reg_t<L>;
+  using Scalar  = Scalar_t<L>;
+  using Wide    = Wide_t<L>;
+  using WideVec = WideVec_t<L>;
 
   // a DFT-3 of x0, x1 and x2 (re, im: x0r, x0i, ..), its outputs 0, 1 and 2 stored as the outputs
   // m0, m1 and m2 of the pass. With c = x0 + taur*(x1 + x2) and u = taui*(x1 - x2):

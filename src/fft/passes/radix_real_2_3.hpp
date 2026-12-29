@@ -11,6 +11,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../layout.hpp"
 #include "pass_policy.hpp"
 #include "radix.hpp"
 
@@ -24,10 +25,10 @@ template <class L> struct RealPass<L, 2>
 {
   static_assert(L::lanes == 1, "with more lanes, an 8 or a 6 takes the 2");
 
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   static NEVER_INLINE(void) radf2(int ido, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1)
@@ -128,10 +129,10 @@ namespace {
 // radf4/radb4 do the same in their ido % 2 == 0 tails.
 template <class L> struct RealPass<L, 3>
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
   // the constants of the butterflies: cos(2*pi/3), sin(2*pi/3) = sqrt(3)/2 and
   // 2*sin(2*pi/3) = sqrt(3)
   static constexpr Scalar taur         = Scalar(-0.5);

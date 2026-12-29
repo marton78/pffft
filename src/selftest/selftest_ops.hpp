@@ -7,6 +7,7 @@
 #ifndef PFFFT_SELFTEST_SELFTEST_OPS_HPP
 #define PFFFT_SELFTEST_SELFTEST_OPS_HPP
 
+#include "../fft/layout.hpp"
 #include "../pffft_config.h"
 #include "../simd/pf_backend.h"
 
@@ -16,10 +17,10 @@ namespace {
 
 template <class L> struct OpsTest
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Union  = typename L::Union;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Union  = Union_t<L>;
+  using Scalar = Scalar_t<L>;
 
   // the number of lanes that are wrong; a line on stderr for each
   int errors()
@@ -225,7 +226,7 @@ template <class L> struct OpsTest
 
   void wide()
   {
-    using Wide = typename L::Wide;
+    using Wide = Wide_t<L>;
 
     const Scalar *const a = x, *const b = x + 8, *const c = x + 16;
     Wide::store(out + 1, Wide::load(x + 1));

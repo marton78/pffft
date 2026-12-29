@@ -48,10 +48,10 @@ namespace {
 template <class Backend> struct RealSteps<Layout<Backend, 8>>
 {
   using L      = Layout<Backend, 8>;
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
   using Block  = CplxBlock<L>;
 
   static constexpr int lanes          = L::lanes;

@@ -162,6 +162,15 @@ struct Layout
                 "a valid buffer can be aligned less than the vectors in it");
 };
 
+// The types of a layout L by a short name: Vec_t<L> is typename L::Vec.
+template <class L> using Ops_t     = typename L::Ops;
+template <class L> using Vec_t     = typename L::Vec;
+template <class L> using Union_t   = typename L::Union;
+template <class L> using Reg_t     = typename L::Reg;
+template <class L> using Scalar_t  = typename L::Scalar;
+template <class L> using Wide_t    = typename L::Wide;
+template <class L> using WideVec_t = typename L::WideVec;
+
 // The lanes of the layout that takes every transform: four, or one in a build without SIMD
 constexpr int main_lanes = PF_OPS::lanes;
 // The most lanes of a layout of this copy: eight if the backend has them, else main_lanes.
@@ -191,16 +200,14 @@ ALWAYS_INLINE(const Scalar*) as_scalars(const void* p) { return static_cast<cons
 
 // memory of scalars seen as the vectors of the layout L. (The layout is named, and the vector type
 // is not deduced: deduction would drop its alignment.)
-template <class L> using VecOf = typename L::Vec;
-
-template <class L> ALWAYS_INLINE(VecOf<L>*) as_vectors(typename L::Scalar* p)
+template <class L> ALWAYS_INLINE(Vec_t<L>*) as_vectors(Scalar_t<L>* p)
 {
-  return reinterpret_cast<VecOf<L>*>(p);
+  return reinterpret_cast<Vec_t<L>*>(p);
 }
 
-template <class L> ALWAYS_INLINE(const VecOf<L>*) as_vectors(const typename L::Scalar* p)
+template <class L> ALWAYS_INLINE(const Vec_t<L>*) as_vectors(const Scalar_t<L>* p)
 {
-  return reinterpret_cast<const VecOf<L>*>(p);
+  return reinterpret_cast<const Vec_t<L>*>(p);
 }
 
 }  // namespace

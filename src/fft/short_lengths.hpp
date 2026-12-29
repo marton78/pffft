@@ -11,6 +11,7 @@
 #define PFFFT_FFT_SHORT_LENGTHS_HPP
 
 #include "../simd/pf_backend.h"  // IWYU pragma: keep (it can define PFFFT_SIMD_DISABLE)
+#include "layout.hpp"
 
 namespace {
 
@@ -46,9 +47,8 @@ using ShortComplex = Lengths<16, 32, 48, 64>;
 // the length has none. e: the twiddles of the setup.
 template <class L> struct ShortFunctions
 {
-  using Scalar   = typename L::Scalar;
-  using Function = void (*)(const typename L::Vec* e, const Scalar* input, Scalar* output,
-                            bool ordered);
+  using Scalar   = Scalar_t<L>;
+  using Function = void (*)(const Vec_t<L>* e, const Scalar* input, Scalar* output, bool ordered);
 
   Function forward, backward;
 };

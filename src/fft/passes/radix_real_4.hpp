@@ -9,6 +9,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../layout.hpp"
 #include "../math_constants.hpp"
 #include "butterflies.hpp"
 #include "pass_policy.hpp"
@@ -56,12 +57,12 @@ namespace {
 // longer rows gets shorter.
 template <class L> struct RealPass<L, 4>
 {
-  using Ops     = typename L::Ops;
-  using Vec     = typename L::Vec;
-  using Reg     = typename L::Reg;
-  using Scalar  = typename L::Scalar;
-  using Wide    = typename L::Wide;
-  using WideVec = typename L::WideVec;
+  using Ops     = Ops_t<L>;
+  using Vec     = Vec_t<L>;
+  using Reg     = Reg_t<L>;
+  using Scalar  = Scalar_t<L>;
+  using Wide    = Wide_t<L>;
+  using WideVec = WideVec_t<L>;
   // the vectors of a 64-byte line, 4 or 2 where the layout has PF_LINES
   static constexpr int per_line = 64 / sizeof(Vec);
   // whether the row kernels are built

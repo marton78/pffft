@@ -17,10 +17,10 @@ namespace {
 template <class Backend> struct CplxBlock<Layout<Backend, 4>>
 {
   using L      = Layout<Backend, 4>;
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   Reg r0, i0, r1, i1, r2, i2, r3, i3;
 

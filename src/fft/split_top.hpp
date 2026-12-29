@@ -11,6 +11,7 @@
 
 #include "../pffft_config.h"
 #include "../simd/pf_backend.h"
+#include "layout.hpp"
 #include "passes/pass_policy.hpp"
 #include "passes/radix.hpp"
 #include "passes/radix_complex_2_to_5.hpp"
@@ -64,10 +65,10 @@ enum class SplitTopMode {
 
 template <class L> struct SplitTop
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   // the radices that have kernels
   static constexpr bool has_radix(int p) { return p == 3 || p == 4 || p == 5; }

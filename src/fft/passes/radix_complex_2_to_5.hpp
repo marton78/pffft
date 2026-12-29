@@ -13,6 +13,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../layout.hpp"
 #include "butterflies.hpp"
 #include "pass_policy.hpp"
 #include "radix.hpp"
@@ -28,10 +29,10 @@ template <class L> struct CplxPass<L, 2>
 {
   static_assert(L::lanes != 4, "with four lanes, an 8 or a 6 takes the 2");
 
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   static NEVER_INLINE(void) passf2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, Scalar fsign)
@@ -96,10 +97,10 @@ namespace {
 // apart.
 template <class L> struct CplxPass<L, 3>
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   // the radix-3 butterfly of body() and SplitTop::bfly3 for one element: its inputs
   // c[j*s], c[j*s + 1] (j = 0..2), its twiddles w1, w2 (re, im); output j to d[j*ds],
@@ -182,12 +183,12 @@ namespace {
 //                                (ido == 2; L::wide)
 template <class L> struct CplxPass<L, 4>
 {
-  using Ops     = typename L::Ops;
-  using Vec     = typename L::Vec;
-  using Reg     = typename L::Reg;
-  using Scalar  = typename L::Scalar;
-  using Wide    = typename L::Wide;
-  using WideVec = typename L::WideVec;
+  using Ops     = Ops_t<L>;
+  using Vec     = Vec_t<L>;
+  using Reg     = Reg_t<L>;
+  using Scalar  = Scalar_t<L>;
+  using Wide    = Wide_t<L>;
+  using WideVec = WideVec_t<L>;
 
   // The flag PF_LINES, if the pass has kernels with whole-line stores. These kernels write two
   // elements per stream at a time, which are four 16-byte vectors. One element of 32-byte vectors
@@ -545,10 +546,10 @@ namespace {
 // ido == 2 as for radix 3
 template <class L> struct CplxPass<L, 5>
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   static constexpr Scalar sin1 = Scalar(0.95105651629515357212);  // sin(2*pi/5)
   static constexpr Scalar sin2 = Scalar(0.58778525229247312917);  // sin(4*pi/5)

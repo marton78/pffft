@@ -10,6 +10,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../layout.hpp"
 #include "../math_constants.hpp"
 #include "pass_policy.hpp"
 #include "radix.hpp"
@@ -23,10 +24,10 @@ namespace {
 // which pick them.
 template <class L> struct RealPass<L, 5>
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
   // the constants of the butterflies: cos(2*pi/5) = (sqrt(5)-1)/4, sin(2*pi/5),
   // cos(4*pi/5) = -(sqrt(5)+1)/4 and sin(4*pi/5)
   static constexpr Scalar tr11       = Scalar(0.30901699437494742410);
@@ -341,10 +342,10 @@ template <class L> struct RealPass<L, 5>
 // prefetchers follow, so radf8 is its only kernel, without flags.
 template <class L> struct RealPass<L, 8>
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   // The butterflies: firstf from element 0 of the eight legs to a block, firstb from a block to the
   // legs. The legs are l1 vectors apart. l1 has the type of the caller's variable: with a
@@ -508,10 +509,10 @@ template <class L> struct RealPass<L, 8>
 // A template of the layout L, as RealPass<L, 8>.
 template <class L> struct RealPass<L, 6>
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   static ALWAYS_INLINE(void) bodyf(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {

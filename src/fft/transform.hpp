@@ -42,10 +42,10 @@ call_transform(const Setup<MainLayout>* setup, const Scalar* input, Scalar* outp
 // SIMD) does not split either, and has simpler steps around the passes.
 template <class L> struct Transform
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   static constexpr int lanes = L::lanes;
 
