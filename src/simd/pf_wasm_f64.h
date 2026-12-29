@@ -2,6 +2,15 @@
 // Copyright (c) 2013 Julien Pommier
 // SPDX-License-Identifier: NCL
 
+/**
+@file
+@brief The SIMD backend for double with WebAssembly SIMD: four lanes in two vectors of 128 bits.
+
+`pf_ops.h` describes the functions and members of the struct. The arithmetic works on one vector of
+128 bits at a time, by the functions whose names start with `half_`. `pf_ops.h` says why, at
+`PF_ARITHMETIC_HALVES`.
+*/
+
 #ifndef PF_WASM_F64_H
 #define PF_WASM_F64_H
 
@@ -9,37 +18,40 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-// WebAssembly SIMD, double, 4 lanes in two vectors of 128 bits: the
-// operations as pf_ops.h describes them
 #if defined(__wasm_simd128__)
 #  include <wasm_simd128.h>
 namespace {
+/// The operations for four doubles in two vectors of 128 bits.
 struct WasmF64x4
 {
   static constexpr int lanes = 4;
 
   using Scalar = double;
 
+  /// The lanes 0 and 1 are in `lo`, the lanes 2 and 3 in `hi`.
   struct PF_MAY_ALIAS Vec
   {
     v128_t lo, hi;
   };
   using Reg = Vec;
 
+  /// A vector and its lanes.
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Vec);
 
-  // the arithmetic of one half: see PF_ARITHMETIC_HALVES
+  // The comment at the top of `pf_ops.h` describes each of the functions below. Those that start
+  // with `half_` are the arithmetic for one vector of 128 bits.
   static ALWAYS_INLINE(v128_t) half_set1(Scalar s) { return wasm_f64x2_splat(s); }
   static ALWAYS_INLINE(v128_t) half_add(v128_t a, v128_t b) { return wasm_f64x2_add(a, b); }
   static ALWAYS_INLINE(v128_t) half_sub(v128_t a, v128_t b) { return wasm_f64x2_sub(a, b); }
   static ALWAYS_INLINE(v128_t) half_mul(v128_t a, v128_t b) { return wasm_f64x2_mul(a, b); }
-// Use relaxed FMA when available, otherwise emulate with mul+add/sub
+// with or without a multiply-add, as in pf_wasm_f32.h
 #  ifdef __wasm_relaxed_simd__
   static ALWAYS_INLINE(v128_t) half_madd(v128_t a, v128_t b, v128_t c)
   {

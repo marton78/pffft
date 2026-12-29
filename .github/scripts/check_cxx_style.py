@@ -159,8 +159,6 @@ src/simd/pf_rvv_impl.h
 src/simd/pf_scalar_f32.h
 src/simd/pf_scalar_f64.h
 src/simd/pf_scalar_impl.h
-src/simd/pf_wasm_f32.h
-src/simd/pf_wasm_f64.h
 """.split()
 
 # the public C++ header, which works with C++98: typedef and its names stay

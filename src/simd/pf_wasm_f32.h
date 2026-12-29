@@ -2,43 +2,56 @@
 // Copyright (c) 2013 Julien Pommier
 // SPDX-License-Identifier: NCL
 
+/**
+@file
+@brief The SIMD backend for float with WebAssembly SIMD: four lanes in one vector of 128 bits.
+
+`pf_ops.h` describes the functions and members of the struct. The comments here say only what is
+special about WebAssembly.
+
+`Vec` is aligned to 4 bytes, and so must be the arrays of a transform (`buffer_align`). The loads
+and stores of WebAssembly accept any address, so the transforms accept every array of floats. But
+the type `v128_t` of the compiler is aligned to 16 bytes, and a compiler may rely on the alignment
+of a type. So a pointer to `v128_t` must not point into such an array.
+*/
+
 #ifndef PF_WASM_F32_H
 #define PF_WASM_F32_H
 
 #include "../pffft_config.h"
 #include "pf_may_alias.h"
 
-// WebAssembly SIMD, float, 4 lanes: the operations as pf_ops.h describes them
 #if defined(__wasm_simd128__)
 #  include <wasm_simd128.h>
 namespace {
+/// The operations for four floats in one vector.
 struct WasmF32x4
 {
   static constexpr int lanes = 4;
 
   using Scalar = float;
   using Reg    = v128_t;
-  // Vec is aligned to 4 bytes, and so must the buffers be (buffer_align). The
-  // loads and stores of WebAssembly take any address, so the transforms
-  // accept every buffer of floats. The alignment of v128_t is 16 bytes. A
-  // compiler may rely on the alignment of a type, so a pointer to v128_t must
-  // not point into such a buffer.
   using Vec __attribute__((aligned(4))) = v128_t;
 
+  /// A vector and its lanes.
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Reg);
+
+  // The comment at the top of `pf_ops.h` describes each of the functions below.
 
   static ALWAYS_INLINE(Vec) zero() { return wasm_f32x4_splat(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return wasm_f32x4_splat(s); }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return wasm_f32x4_add(a, b); }
   static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return wasm_f32x4_sub(a, b); }
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return wasm_f32x4_mul(a, b); }
-// Use relaxed FMA when available, otherwise emulate with mul+add/sub
+// Relaxed SIMD has a multiply-add. The engine that runs the program chooses whether it rounds once
+// or twice. Without relaxed SIMD, these are two operations.
 #  ifdef __wasm_relaxed_simd__
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return wasm_f32x4_relaxed_madd(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return wasm_f32x4_relaxed_nmadd(a, b, c); }
@@ -75,8 +88,8 @@ struct WasmF32x4
     r3             = wasm_i32x4_shuffle(t0hi, t1hi, 2, 6, 3, 7);
   }
 
-  // not wasm_i32x4_shuffle, an intrinsic that Clang does not optimise: it
-  // then unrolls loops of zreorder, which get longer
+  // Clang does not optimise the intrinsic wasm_i32x4_shuffle. With this intrinsic here, Clang
+  // unrolls loops of zreorder(), and they become longer.
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return __builtin_shufflevector(b, a, 0, 1, 6, 7); }
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s) { return wasm_f32x4_replace_lane(a, 0, s); }
   static ALWAYS_INLINE(Vec) reverse(Vec a) { return wasm_i32x4_shuffle(a, a, 3, 2, 1, 0); }
