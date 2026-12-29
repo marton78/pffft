@@ -41,7 +41,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //are taken off a phase (the float PI is off by 8.7e-8, which grows with
 //every turn), and in float:
 #define PI_D 3.14159265358979323846
-#define PI ((float)PI_D)
+#define PI float(PI_D)
 
 /* The phase p + n*w brought into [-pi, pi], for the next call of a mixer
    that returns it. In double: n*w is many turns for a long block, and its
@@ -49,8 +49,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    of 2*PI_D, not 2*PI, as the error of the float PI grows with every turn. */
 static float next_phase(float p, int n, float w)
 {
-    double a = (double)p + (double)n * (double)w;
-    return (float)(a - rint(a * (1.0 / (2 * PI_D))) * (2 * PI_D));
+    double a = double(p) + double(n) * double(w);
+    return float(a - rint(a * (1.0 / (2 * PI_D))) * (2 * PI_D));
 }
 
 /*
@@ -202,11 +202,11 @@ float shift_math_cc(const complexf *input, complexf* output, int input_size, flo
 shift_table_data_t shift_table_init(int table_size)
 {
     shift_table_data_t output;
-    output.table=(float*)malloc(sizeof(float)*table_size);
+    output.table=static_cast<float*>(malloc(sizeof(float)*table_size));
     output.table_size=table_size;
     for(int i=0;i<table_size;i++)
     {
-        output.table[i]=sinf(((float)i/table_size)*(PI/2));
+        output.table[i]=sinf((float(i)/table_size)*(PI/2));
     }
     return output;
 }
@@ -224,16 +224,16 @@ float shift_table_cc(complexf* input, complexf* output, int input_size, float ra
     //the quadrant and index below need a phase in [0, 2*PI], as the loop
     //keeps it: whole turns off the starting phase, in double, which is exact
     //enough and quick for a large one
-    float phase=(float)(starting_phase-floor(starting_phase/(2*PI_D))*(2*PI_D));
+    float phase=float(starting_phase-floor(starting_phase/(2*PI_D))*(2*PI_D));
     float phase_increment=rate*PI;
     float cosval, sinval;
     for(int i=0;i<input_size; i++) //@shift_math_cc
     {
         int sin_index, cos_index, temp_index, sin_sign, cos_sign;
         //between 0 and 3; 4 at exactly 2*PI, where index 0 gives sin 0, cos 1
-        int quadrant=(int)(phase/(PI/2.0f));
+        int quadrant=int(phase/(PI/2.0f));
         float vphase=phase-quadrant*(PI/2.0f);
-        sin_index=(int)(vphase/(PI/2.0f)*table_data.table_size);
+        sin_index=int(vphase/(PI/2.0f)*table_data.table_size);
         //rounding at the edge of a quadrant can take vphase just outside [0, PI/2)
         if(sin_index<0) sin_index=0;
         if(sin_index>=table_data.table_size) sin_index=table_data.table_size-1;
@@ -379,8 +379,8 @@ shift_unroll_data_t shift_unroll_init(float rate, int size)
     shift_unroll_data_t output;
     output.phase_increment=2*rate*PI;
     output.size = size;
-    output.dsin=(float*)malloc(sizeof(float)*size);
-    output.dcos=(float*)malloc(sizeof(float)*size);
+    output.dsin=static_cast<float*>(malloc(sizeof(float)*size));
+    output.dcos=static_cast<float*>(malloc(sizeof(float)*size));
     float myphase = 0;
     for(int i=0;i<size;i++)
     {

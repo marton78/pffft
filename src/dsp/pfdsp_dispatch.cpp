@@ -35,7 +35,7 @@ static const candidate candidates[] = {
     {{"NEON", &pfdsp_neon_mixer_table, &pfdsp_neon_carrier_table}, PFDSP_REQUIRES_ARMV7NEON, &pfdsp_neon_flags},
 #  endif
 };
-#define PFDSP_VARIANT_COUNT ((int)(sizeof(candidates) / sizeof(candidates[0])))
+#define PFDSP_VARIANT_COUNT int(sizeof(candidates) / sizeof(candidates[0]))
 
 /* whether a CPU with the features runs candidate c: the CPU has what the
    variant needs, and the variant's flags enable nothing beyond that and
@@ -125,7 +125,7 @@ const char *pfdsp_default_variant(void) { return candidates[pfdsp_best() - 1].va
 static const struct pfdsp_variant pfdsp_variants[] = {
     {PFDSP_BUILD_NAME, &pfdsp_mixer_table_build, &pfdsp_carrier_table_build},
 };
-#define PFDSP_VARIANT_COUNT ((int)(sizeof(pfdsp_variants) / sizeof(pfdsp_variants[0])))
+#define PFDSP_VARIANT_COUNT int(sizeof(pfdsp_variants) / sizeof(pfdsp_variants[0]))
 
 const struct pfdsp_variant *pfdsp_variant_table(int k) {
   return k >= 1 && k <= PFDSP_VARIANT_COUNT ? &pfdsp_variants[k - 1] : NULL;
