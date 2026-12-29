@@ -13,12 +13,12 @@
 ^passf2_ps$=passf2
 ^passf5_ps$=passf5
 
-# complex radix 3: CplxPass<L, 3>::passf3<F>, F the flags (PF_ALL = 1)
+# complex radix 3: CplxPass<L, 3>::passf3<F>, F the flags (PASS_PREFETCH = 1)
 ^passf3_ps$=passf3<0>
 ^passf3_pf_ps$=passf3<1>
 
-# complex radix 4: CplxPass<L, 4>::passf4<F>, F the flags (PF_ALL = 1,
-# PF_LINES = 4, PF_ROWS = 8, PF_RI4 = 16)
+# complex radix 4: CplxPass<L, 4>::passf4<F>, F the flags (PASS_PREFETCH = 1,
+# PASS_WHOLE_LINES = 4, PASS_TWO_ROWS = 8, PASS_RE_IM_4 = 16)
 ^passf4_ps$=passf4<0>
 ^passf4_pf_ps$=passf4<1>
 ^passf4_ln_ps$=passf4<4>
@@ -31,7 +31,7 @@
 ^passf4_ri_pfln_ps$=passf4<21>
 
 # complex radix 8 and 6: CplxPass<L, 8>::passf8<F>, CplxPass<L, 6>::passf6<F>, F the
-# flags (PF_ALL = 1, PF_RI6 = 32, PF_RI8 = 64)
+# flags (PASS_PREFETCH = 1, PASS_RE_IM_6 = 32, PASS_RE_IM_8 = 64)
 ^passf8_ps$=passf8<0>
 ^passf8_pf_ps$=passf8<1>
 ^passf8_ri_ps$=passf8<64>
@@ -66,7 +66,7 @@
 ^radb2(_ps|<0>)$=radb2
 
 # real radix 3 and 5: RealPass<L, 3>::radf3<F>, radb3<F>, RealPass<L, 5>::radf5<F>,
-# radb5<F>, F the flags (PF_ALL = 1)
+# radb5<F>, F the flags (PASS_PREFETCH = 1)
 ^radf3_ps$=radf3<0>
 ^radf3_pf_ps$=radf3<1>
 ^radb3_ps$=radb3<0>
@@ -92,7 +92,8 @@
 ^radb4_pfrw_ps$=radb4<9>
 
 # real radix 8 and 6: forward RealPass<L, 8>::radf8, RealPass<L, 6>::radf6, without flags;
-# backward RealPass<L, 8>::radb8<F>, RealPass<L, 6>::radb6<F>, F the flags (PF_ALL = 1)
+# backward RealPass<L, 8>::radb8<F>, RealPass<L, 6>::radb6<F>, F the flags
+# (PASS_PREFETCH = 1)
 ^radf8_ps$=radf8
 ^radf6_ps$=radf6
 ^radb8_ps$=radb8<0>

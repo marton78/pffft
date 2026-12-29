@@ -134,14 +134,14 @@ struct Layout
   // has block_vecs vectors, and block_twiddles vectors of twiddles.
   static constexpr int block_vecs     = 2 * Lanes;
   static constexpr int block_twiddles = 2 * (Lanes - 1);
-  // the passes have kernels that store whole 64-byte lines (PF_LINES), of 4
+  // the passes have kernels that store whole 64-byte lines (PASS_WHOLE_LINES), of 4
   // vectors of 16 bytes or 2 of 32
   static constexpr bool whole_lines =
       (Lanes == 4 || HasRealTransforms<Ops>::value) && whole_lines_of<Ops>;
-  // they have kernels that prefetch their output (PF_ALL; pffft_config.h says
+  // they have kernels that prefetch their output (PASS_PREFETCH; pffft_config.h says
   // where they do not)
   static constexpr bool prefetch = prefetch_output_code && HasPrefetch<Ops>::value;
-  // they have kernels with two vectors per register (PF_ROWS and PF_RI*)
+  // they have kernels with two vectors per register (PASS_TWO_ROWS and PASS_RE_IM_*)
   static constexpr bool wide = Wide::built;
   // INTERLEAVE2_AT and UNINTERLEAVE2_AT use functions of the backend
   static constexpr bool interleaved_access = HasInterleavedAccess<Ops>::value;

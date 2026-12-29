@@ -138,8 +138,9 @@ template <class L, bool Short = false> struct CplxSteps
 
   // cplx_finalize_loop with the right number of blocks per iteration.
   //
-  // lines (PF_LINES): with reorder and vectors of 16 bytes, an iteration takes two blocks. Then
-  // each of the four output streams gets a whole 64-byte line at a time rather than half of one.
+  // lines (PASS_WHOLE_LINES): with reorder and vectors of 16 bytes, an iteration takes two blocks.
+  // Then each of the four output streams gets a whole 64-byte line at a time rather than half of
+  // one.
   template <class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_blocks(Cursor& cursor, int blocks, Vec* out,
                                                   const Vec* e, bool reorder, bool lines)

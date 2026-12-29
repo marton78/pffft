@@ -61,17 +61,17 @@ template <class L> struct CplxPass<L, 8>
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     const int l1ido = 2 * l1;
-    if constexpr ((F & PF_RI8) != 0) {
+    if constexpr ((F & PASS_RE_IM_8) != 0) {
       if (prefetch_code && size_t(l1ido) * sizeof(Vec) % Wide::l1_way_bytes == 0) {
         for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
-          if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
+          if (F & PASS_PREFETCH) prefetch_rows<L, 8>(ch, l1ido);
           prefetch_rows_to_write<L, 8>(ch + 4, l1ido);
           bfly_ri<Sign, Interleaved>(cc, ch, l1ido);
         }
         return;
       }
       for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
-        if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
+        if (F & PASS_PREFETCH) prefetch_rows<L, 8>(ch, l1ido);
         bfly_ri<Sign, Interleaved>(cc, ch, l1ido);
       }
       return;
@@ -79,7 +79,7 @@ template <class L> struct CplxPass<L, 8>
     static const Scalar           K8  = Scalar(M_SQRT1_2);  // cos(pi/4) = sin(pi/4) = 1/sqrt(2)
     [[maybe_unused]] const Scalar nK8 = -K8;
     for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
-      if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 8>(ch, l1ido);
       // Load 8 inputs: cc[2*j] = real part of row j, cc[2*j + 1] = imaginary part
       const Reg x0r = cc[0], x0i = cc[1];
       const Reg x1r = cc[2], x1i = cc[3];
@@ -180,7 +180,7 @@ template <class L> struct CplxPass<L, 8>
   static PF_ALIGN_STACK NEVER_INLINE(void) passb8_il(int l1, const Vec* RESTRICT cc,
                                                      Vec* RESTRICT ch, int pf)
   {
-    with_flags<L, 0, PF_RI8 | PF_ALL>(
+    with_flags<L, 0, PASS_RE_IM_8 | PASS_PREFETCH>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body<flags, +1, true>(l1, cc, ch); });
   }
 
@@ -189,7 +189,7 @@ template <class L> struct CplxPass<L, 8>
                                   Vec* RESTRICT ch, const Scalar* /* wa */, Scalar fsign)
   {
     assert(ido == 2);
-    with_flags<L, 0, PF_RI8 | PF_ALL>(
+    with_flags<L, 0, PASS_RE_IM_8 | PASS_PREFETCH>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf8<flags>(l1, cc, ch, fsign); });
   }
 
@@ -295,13 +295,13 @@ template <class L> struct CplxPass<L, 6>
   template <int F, int Sign, bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
-    if constexpr ((F & PF_RI6) != 0) {
+    if constexpr ((F & PASS_RE_IM_6) != 0) {
       body_ri<F, Sign, Interleaved>(l1, cc, ch);
       return;
     }
     const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
-      if (F & PF_ALL) prefetch_rows<L, 6>(ch, l1ido);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 6>(ch, l1ido);
       // Load 6 inputs: cc[2*j] = real part of row j, cc[2*j + 1] = imaginary part
       const Reg x0r = cc[0], x0i = cc[1];
       const Reg x1r = cc[2], x1i = cc[3];
@@ -337,7 +337,7 @@ template <class L> struct CplxPass<L, 6>
   // the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_il
   static NEVER_INLINE(void) passb6_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
-    with_flags<L, 0, PF_RI6 | PF_ALL>(
+    with_flags<L, 0, PASS_RE_IM_6 | PASS_PREFETCH>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body<flags, +1, true>(l1, cc, ch); });
   }
 
@@ -346,7 +346,7 @@ template <class L> struct CplxPass<L, 6>
                                   Vec* RESTRICT ch, const Scalar* /* wa */, Scalar fsign)
   {
     assert(ido == 2);
-    with_flags<L, 0, PF_RI6 | PF_ALL>(
+    with_flags<L, 0, PASS_RE_IM_6 | PASS_PREFETCH>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf6<flags>(l1, cc, ch, fsign); });
   }
 
@@ -381,7 +381,7 @@ private:
   {
     const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2, cc += 12, ch += 2) {
-      if (F & PF_ALL) prefetch_rows<L, 6>(ch, l1ido);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 6>(ch, l1ido);
       const WideVec x0 = Wide::load(cc), x1 = Wide::load(cc + 2), x2 = Wide::load(cc + 4);
       const WideVec x3 = Wide::load(cc + 6), x4 = Wide::load(cc + 8), x5 = Wide::load(cc + 10);
       const WideVec s0 = Wide::add(x0, x3), s1 = Wide::add(x2, x5), s2 = Wide::add(x4, x1);

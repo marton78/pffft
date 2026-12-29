@@ -68,7 +68,7 @@ template <class L> struct RealPass<L, 5>
         // the mirrored pair (ic-1, ic) of the rows 1 and 3 of the block
         Vec* y1 = ch1 + ic - 1;
         Vec* y3 = ch3 + ic - 1;
-        if (F & PF_ALL) {
+        if (F & PASS_PREFETCH) {
           prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1, ch4 + i - 1);
           prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
         }
@@ -190,7 +190,7 @@ template <class L> struct RealPass<L, 5>
         // the mirrored pair (ic-1, ic) of the rows 1 and 3 of the block
         const Vec* x1 = cc1 + ic - 1;
         const Vec* x3 = cc3 + ic - 1;
-        if (F & PF_ALL)
+        if (F & PASS_PREFETCH)
           prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1, ch3 + i - 1, ch4 + i - 1);
         const Reg ti4 = VADD(x2[1], x1[1]);
         const Reg ti1 = VSUB(x2[1], x1[1]);
@@ -309,7 +309,7 @@ template <class L> struct RealPass<L, 5>
   static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       radf5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
@@ -317,7 +317,7 @@ template <class L> struct RealPass<L, 5>
   static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                       Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       radb5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
@@ -405,11 +405,11 @@ template <class L> struct RealPass<L, 8>
     leg0[7 * l1] = VADD(e3, o3);
   }
 
-  // PF_LINES, only with eight lanes: the passes load or store both vectors of a line of a leg at
-  // once. In long transforms with a power of 2 as the length, all eight legs fall into one set of
-  // the L1 data cache, which has fewer ways. So a line would leave the cache before its second
-  // vector is used.
-  static constexpr int lines = L::lanes == 8 && L::whole_lines ? PF_LINES : 0;
+  // PASS_WHOLE_LINES, only with eight lanes: the passes load or store both vectors of a line of a
+  // leg at once. In long transforms with a power of 2 as the length, all eight legs fall into one
+  // set of the L1 data cache, which has fewer ways. So a line would leave the cache before its
+  // second vector is used.
+  static constexpr int lines = L::lanes == 8 && L::whole_lines ? PASS_WHOLE_LINES : 0;
 
   static ALWAYS_INLINE(void) bodyf(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
@@ -455,7 +455,7 @@ template <class L> struct RealPass<L, 8>
     // With a counter, not with pointers as in radf8. With those and one lane, Clang puts hundreds
     // of instructions before the loop, to test whether the outputs overlap.
     for (int k = 0; k < l1; ++k) {
-      if (F & PF_ALL) prefetch_rows<L, 8>(ch + k, l1);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 8>(ch + k, l1);
       firstb(cc + 8 * k, ch + k, l1);
     }
   }
@@ -485,8 +485,8 @@ template <class L> struct RealPass<L, 8>
     assert(ido == 1);
     if constexpr (lines != 0)
       if ((pf & lines) && l1 % 2 == 0) return radb8_lines(l1, cc, ch);
-    with_flags<L, 0, PF_ALL>(pf,
-                             [&](auto flags) ALWAYS_INLINE_LAMBDA { radb8<flags>(l1, cc, ch); });
+    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags)
+                                            ALWAYS_INLINE_LAMBDA { radb8<flags>(l1, cc, ch); });
   }
 };
 
@@ -550,7 +550,7 @@ template <class L> struct RealPass<L, 6>
     static const Scalar sqrt3  = Scalar(1.7320508075688772935);  // 2*sin(2*pi/3) = sqrt(3)
     Vec* RESTRICT       ch_end = ch + l1;
     while (ch < ch_end) {
-      if (F & PF_ALL) prefetch_rows<L, 6>(ch, l1);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 6>(ch, l1);
       const Reg x0 = cc[0], r1 = cc[1], i1 = cc[2];
       const Reg r2 = cc[3], i2 = cc[4], x3 = cc[5];
       // the inverse 3-point DFTs, of X0, X4, X2 into u and of X3, X1, X5
@@ -591,8 +591,8 @@ template <class L> struct RealPass<L, 6>
                                       const Scalar* /* wa */)
   {
     assert(ido == 1);
-    with_flags<L, 0, PF_ALL>(pf,
-                             [&](auto flags) ALWAYS_INLINE_LAMBDA { radb6<flags>(l1, cc, ch); });
+    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags)
+                                            ALWAYS_INLINE_LAMBDA { radb6<flags>(l1, cc, ch); });
   }
 };
 }  // namespace

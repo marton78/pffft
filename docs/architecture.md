@@ -130,11 +130,11 @@ A pass of radix *p* combines *p* inputs at a time. `l1` is the product of the fa
 
 | Flag | The kernel |
 |---|---|
-| `PF_ALL` | prefetches its output, with a SIMD backend that can (x86) |
-| `PF_FIRST` | the same in the first pass of a backward real transform, which prefetches from half the threshold on |
-| `PF_LINES` | stores whole 64-byte lines. With eight lanes, the forward radix-8 pass of real transforms also loads them whole |
-| `PF_ROWS` | holds two rows of four lanes per 256-bit register |
-| `PF_RI4`, `PF_RI6`, `PF_RI8` | holds each element [re, im] in a 256-bit register, in the last complex pass of this radix |
+| `PASS_PREFETCH` | prefetches its output, with a SIMD backend that can (x86) |
+| `PASS_PREFETCH_IF_FIRST` | the same in the first pass of a backward real transform, which prefetches from half the threshold on |
+| `PASS_WHOLE_LINES` | stores whole 64-byte lines. With eight lanes, the forward radix-8 pass of real transforms also loads them whole |
+| `PASS_TWO_ROWS` | holds two rows of four lanes per 256-bit register |
+| `PASS_RE_IM_4`, `PASS_RE_IM_6`, `PASS_RE_IM_8` | holds each element [re, im] in a 256-bit register, in the last complex pass of this radix |
 
 `Setup::pf_flags()` compares the size of the array with the thresholds of the tuning. All kernels of
 a pass give the same bits. `with_flags()` makes the flags a template argument, so a kernel does not

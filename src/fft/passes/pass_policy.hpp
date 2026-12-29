@@ -1,6 +1,6 @@
 // What the passes can do beyond their plain loops: the prefetches, the flags of a pass
-// (PF_ALL, PF_LINES, ...), their thresholds in a setup, and with_flags(), which finds the kernel
-// for the flags of a pass.
+// (PASS_PREFETCH, PASS_WHOLE_LINES, ...), their thresholds in a setup, and with_flags(), which
+// finds the kernel for the flags of a pass.
 //
 // Contract: A flag chooses how a pass uses the memory and the registers. The result has the
 // same bits with every flag, if the compiler contracts only within an expression
@@ -25,9 +25,9 @@
 //
 // - Passes over arrays of less than the setup's prefetch_min_real or prefetch_min_complex bytes
 //   (pffft_tuning_t) have no prefetches: in the L1 cache these only cost time. For the first pass
-//   of a backward real transform, half of that is the limit (PF_FIRST). The setup decides which
-//   kernel a pass runs, f<PF_ALL> or f<0>. A test in each kernel would make short transforms
-//   slower.
+//   of a backward real transform, half of that is the limit (PASS_PREFETCH_IF_FIRST). The setup
+//   decides which kernel a pass runs, f<PASS_PREFETCH> or f<0>. A test in each kernel would make
+//   short transforms slower.
 // - Not in the complex passes of radix 5 (see CplxPass<L, 5>).
 // - Not in a build whose prefetch_output_code is false (pffft_config.h).
 namespace {
@@ -36,9 +36,9 @@ namespace {
 constexpr int PF_PREFETCH_DIST = 128;
 
 // Prefetches the line PF_PREFETCH_DIST bytes after (Dir = +1) or before (Dir = -1) each of the
-// pointers. The passes call this function and prefetch_rows() if they have the flag PF_ALL:
+// pointers. The passes call this function and prefetch_rows() if they have the flag PASS_PREFETCH:
 //
-//   if (F & PF_ALL) prefetch<L, +1>(y0, y2);
+//   if (F & PASS_PREFETCH) prefetch<L, +1>(y0, y2);
 //
 // The comment above says where that pays, and which passes and builds leave it out. A layout
 // without prefetches never has the flag.
@@ -89,40 +89,46 @@ ALWAYS_INLINE(void) prefetch_rows_to_write(const Vec_t<L>* row0, int distance)
 // of a backward real transform runs with others (first_pass_flags()).
 namespace {
 // The pass prefetches its output. For arrays of at least pf_min bytes.
-constexpr int PF_ALL = 1;
+constexpr int PASS_PREFETCH = 1;
 // Only for first_pass_flags(): no pass reads this flag. For arrays of at least pf_min/2 bytes.
-constexpr int PF_FIRST = 2;
+constexpr int PASS_PREFETCH_IF_FIRST = 2;
 // A pass that can store whole 64-byte lines does so. For arrays of at least ln_min bytes.
-constexpr int PF_LINES = 4;
+constexpr int PASS_WHOLE_LINES = 4;
 // A radix-4 pass with twiddles holds two rows per 256-bit register, if it can and does not store
 // whole lines. For arrays of rows_min to rows_max bytes.
-constexpr int PF_ROWS = 8;
+constexpr int PASS_TWO_ROWS = 8;
 // The last complex pass holds each element [re | im] in one 256-bit register. There is a flag for
 // each radix of this pass: 4, 6 and 8. For arrays of ri_min to ri4_max, ri6_max or ri8_max
 // bytes.
-constexpr int PF_RI4 = 16;
-constexpr int PF_RI6 = 32;
-constexpr int PF_RI8 = 64;
+constexpr int PASS_RE_IM_4 = 16;
+constexpr int PASS_RE_IM_6 = 32;
+constexpr int PASS_RE_IM_8 = 64;
 
 // The flags of the first pass of a backward real transform, whose passes have the flags pf. This
 // pass writes to an array that the transform has not touched before, and that is often not in the
 // L1 cache. Without prefetches its stores stall already from half of the threshold on
-// (docs/tuning.md). PF_ROWS has no effect where l1 is 1. It is left out, because Clang makes a
-// longer driver with it.
-constexpr int first_pass_flags(int pf) { return (pf & PF_FIRST ? PF_ALL : 0) | (pf & PF_LINES); }
+// (docs/tuning.md). PASS_TWO_ROWS has no effect where l1 is 1. It is left out, because Clang makes
+// a longer driver with it.
+constexpr int first_pass_flags(int pf)
+{
+  return (pf & PASS_PREFETCH_IF_FIRST ? PASS_PREFETCH : 0) | (pf & PASS_WHOLE_LINES);
+}
 
 // The flags of a kernel are a template argument, F. So the compiler makes a function of its own for
 // each set of flags, without tests of flags in its loops. The flags pf of a pass are known only at
 // run time. with_flags() turns them into the template argument.
 //
 // Example:
-//   with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf3<flags>(l1); });
-// calls passf3<PF_ALL>(l1) if pf has PF_ALL and the layout L has prefetches, else passf3<0>(l1).
+//   with_flags<L, 0, PASS_PREFETCH>(
+//       pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf3<flags>(l1); });
+// calls passf3<PASS_PREFETCH>(l1) if pf has PASS_PREFETCH and the layout L has prefetches, else
+// passf3<0>(l1).
 
 // the flags whose kernels exist in the layout L
 template <class L>
-constexpr int layout_flags = (L::prefetch ? PF_ALL : 0) | (L::whole_lines ? PF_LINES : 0) |
-                             (L::wide ? PF_ROWS | PF_RI4 | PF_RI6 | PF_RI8 : 0);
+constexpr int layout_flags =
+    (L::prefetch ? PASS_PREFETCH : 0) | (L::whole_lines ? PASS_WHOLE_LINES : 0) |
+    (L::wide ? PASS_TWO_ROWS | PASS_RE_IM_4 | PASS_RE_IM_6 | PASS_RE_IM_8 : 0);
 
 // The flags F as a type. The value of an object of this type is a constant, so the object can be a
 // template argument.

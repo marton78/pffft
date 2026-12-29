@@ -116,20 +116,20 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) bfly3(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const int pf)
   {
-    if (pf & PF_ALL) prefetch_rows<L, 3>(ch + i, ido);
+    if (pf & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, ido);
     CplxPass<L, 3>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
   }
 
-  // the radix-4 butterfly for the element at i. With PF_LINES also the one for the next element,
-  // whose inputs are x[8] to x[15]: each output stream then gets the two elements, a whole 64-byte
-  // line, at a time.
+  // the radix-4 butterfly for the element at i. With PASS_WHOLE_LINES also the one for the next
+  // element, whose inputs are x[8] to x[15]: each output stream then gets the two elements, a whole
+  // 64-byte line, at a time.
   template <int Sign>
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
                                    const int pf)
   {
     Vec* y = ch + i;
-    if (pf & PF_ALL) prefetch_rows<L, 4>(y, ido);
-    if (!(pf & PF_LINES)) {
+    if (pf & PASS_PREFETCH) prefetch_rows<L, 4>(y, ido);
+    if (!(pf & PASS_WHOLE_LINES)) {
       CplxPass<L, 4>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
       return;
     }
@@ -174,9 +174,9 @@ template <class L> struct SplitTop
                                   const int pf)
   {
     const int ido = 2 * M;
-    // elements per step: 2 with PF_LINES (only in radix 4), so that each output stream gets a whole
-    // 64-byte line at a time (ido = 2M, a multiple of 8: fused())
-    const int ne = pf & PF_LINES ? 2 : 1;
+    // elements per step: 2 with PASS_WHOLE_LINES (only in radix 4), so that each output stream gets
+    // a whole 64-byte line at a time (ido = 2M, a multiple of 8: fused())
+    const int ne = pf & PASS_WHOLE_LINES ? 2 : 1;
     Reg       x[2 * max_radix * 2];
     if (mode == SplitTopMode::uninterleave || mode == SplitTopMode::none) {
       for (int i = 0; i < ido; i += 2 * ne) {
@@ -232,7 +232,7 @@ template <class L> struct SplitTop
                   "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
     constexpr int Sign   = Mode == SplitTopMode::uninterleave ? -1 : +1;
-    constexpr int choice = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PF_ALL);
+    constexpr int choice = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PASS_PREFETCH);
     with_flags<L, 0, choice>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, flags);
     });

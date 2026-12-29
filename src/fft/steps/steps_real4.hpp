@@ -223,9 +223,10 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     d[-1] = carry_d;
   }
 
-  // Two blocks per step, for PF_LINES with 16-byte vectors and an even number of blocks: each
-  // stream gets a whole 64-byte line at a time. The backward streams lie a vector off the lines, so
-  // a step writes the carried vector, those of its own block and the first of the next block.
+  // Two blocks per step, for PASS_WHOLE_LINES with 16-byte vectors and an even number of blocks:
+  // each stream gets a whole 64-byte line at a time. The backward streams lie a vector off the
+  // lines, so a step writes the carried vector, those of its own block and the first of the next
+  // block.
   static ALWAYS_INLINE(void) real_finalize_reorder_lines(int blocks, const Vec* in, Vec* out,
                                                          const Vec* e, Vec* o)
   {
@@ -290,7 +291,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
   // real_finalize, then zreorder forward. The finalize writes a
   // block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
   // forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
-  // and out + N, as reversed_copy does. lines (PF_LINES): each stream gets a
+  // and out + N, as reversed_copy does. lines (PASS_WHOLE_LINES): each stream gets a
   // whole 64-byte line at a time.
   static ALWAYS_INLINE(void) real_finalize_reorder_body(int Ncvec, const Vec* in, Vec* out,
                                                         const Vec* e, [[maybe_unused]] bool lines)

@@ -106,7 +106,7 @@ template <class L> struct RealPass<L, 2>
 
 namespace {
 // The real radix-3 passes, forward and backward, a template of the layout
-// L: bodyf and bodyb are their loops, templates of the flags F (PF_ALL: the
+// L: bodyf and bodyb are their loops, templates of the flags F (PASS_PREFETCH: the
 // prefetches). radf3<F> and radb3<F>, out of line, are the kernels that a
 // pass calls. forward() and backward() pick them. rowsf and rowsb
 // are the i-loops of bodyf and bodyb over all k; with Even (ido even),
@@ -162,7 +162,7 @@ template <class L> struct RealPass<L, 3>
         Vec*       y0 = ch0 + i - 1;
         Vec*       y1 = ch1 + ic - 1;
         Vec*       y2 = ch2 + i - 1;
-        if (F & PF_ALL) {
+        if (F & PASS_PREFETCH) {
           prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
           prefetch<L, -1>(ch1 + ic - 1);
         }
@@ -246,7 +246,7 @@ template <class L> struct RealPass<L, 3>
         Vec*       y0 = ch0 + i - 1;
         Vec*       y1 = ch1 + i - 1;
         Vec*       y2 = ch2 + i - 1;
-        if (F & PF_ALL) prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1);
+        if (F & PASS_PREFETCH) prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1);
         const Reg tr1 = VADD(x2[0], x1[0]);
         const Reg cr1 = SVMADD(taur, tr1, x0[0]);
         y0[0]         = VADD(x0[0], tr1);
@@ -326,14 +326,14 @@ template <class L> struct RealPass<L, 3>
   static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_flags<L, 0, PF_ALL>(
+    with_flags<L, 0, PASS_PREFETCH>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radf3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
 
   static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                       Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_flags<L, 0, PF_ALL>(
+    with_flags<L, 0, PASS_PREFETCH>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radb3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
 };

@@ -23,7 +23,7 @@
 namespace {
 // The complex radix-2 pass, forward (fsign = -1) and backward (+1), a
 // template of the layout L (layout.hpp). passf2 is its only kernel,
-// without flags (PF_ALL, ...). fsign is only a factor of the twiddles here, and
+// without flags (PASS_PREFETCH, ...). fsign is only a factor of the twiddles here, and
 // stays a variable. Transforms with four lanes have no such pass (CplxPassRadices).
 template <class L> struct CplxPass<L, 2>
 {
@@ -86,7 +86,7 @@ template <class L> struct CplxPass<L, 2>
 // writes for the first element of each leg.
 namespace {
 // The complex radix-3 pass, a template of the layout L (layout.hpp):
-// body is its loop, a template of the flags F of the pass (PF_ALL: the
+// body is its loop, a template of the flags F of the pass (PASS_PREFETCH: the
 // prefetches) and of Sign, the sign of the transform (-1 forward, +1 backward),
 // so that Sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out
 // of line, is the kernel that a pass calls. It takes the sign at run time, as
@@ -141,7 +141,7 @@ template <class L> struct CplxPass<L, 3>
     assert(ido >= 2);
     for (int k = 0; k < l1ido; k += ido, cc += 3 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
-        if (F & PF_ALL) prefetch_rows<L, 3>(ch + i, l1ido);
+        if (F & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, l1ido);
         bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, ch + i, l1ido);
       }
     }
@@ -162,7 +162,7 @@ template <class L> struct CplxPass<L, 3>
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa, Scalar fsign)
   {
-    with_flags<L, 0, PF_ALL>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
+    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
       passf3<flags>(ido, l1, cc, ch, wa, wa + ido, fsign);
     });
   }
@@ -174,13 +174,13 @@ namespace {
 // picks the loop for the flags F and the length of the pass, passf4<F> is
 // the out-of-line kernel, and call() picks the kernel for the pass. The kernels are:
 //
-//   passf4<0>                    the plain loop
-//   passf4<PF_ALL>               with the prefetches (L::prefetch)
-//   passf4<PF_LINES>, + PF_ALL   whole-line stores (16-byte vectors; lines)
-//   passf4<PF_ROWS>, + PF_ALL    the row kernels (L::wide)
-//   passf4<PF_RI4>, + PF_ALL, + PF_LINES, + both
-//                                the [re | im] kernels of the last pass
-//                                (ido == 2; L::wide)
+//   passf4<0>                                  the plain loop
+//   passf4<PASS_PREFETCH>                      with the prefetches (L::prefetch)
+//   passf4<PASS_WHOLE_LINES>, + PASS_PREFETCH  whole-line stores (16-byte vectors; lines)
+//   passf4<PASS_TWO_ROWS>, + PASS_PREFETCH     the row kernels (L::wide)
+//   passf4<PASS_RE_IM_4>, + PASS_PREFETCH, + PASS_WHOLE_LINES, + both
+//                                              the [re | im] kernels of the last pass
+//                                              (ido == 2; L::wide)
 template <class L> struct CplxPass<L, 4>
 {
   using Ops     = Ops_t<L>;
@@ -190,10 +190,10 @@ template <class L> struct CplxPass<L, 4>
   using Wide    = Wide_t<L>;
   using WideVec = WideVec_t<L>;
 
-  // The flag PF_LINES, if the pass has kernels with whole-line stores. These kernels write two
-  // elements per stream at a time, which are four 16-byte vectors. One element of 32-byte vectors
-  // is already a whole line, so there the other kernels store whole lines too.
-  static constexpr int lines = sizeof(Vec) == 16 ? PF_LINES : 0;
+  // The flag PASS_WHOLE_LINES, if the pass has kernels with whole-line stores. These kernels write
+  // two elements per stream at a time, which are four 16-byte vectors. One element of 32-byte
+  // vectors is already a whole line, so there the other kernels store whole lines too.
+  static constexpr int lines = sizeof(Vec) == 16 ? PASS_WHOLE_LINES : 0;
 
   // the radix-4 butterfly of body() (and SplitTop::bfly4) for one element:
   // its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
@@ -265,7 +265,7 @@ template <class L> struct CplxPass<L, 4>
     d[3 * ds + 1] = sub_signed<L, Sign>(ti1, ti4);
   }
 
-  // body() with E elements per step: 1, or 2 with PF_LINES
+  // body() with E elements per step: 1, or 2 with PASS_WHOLE_LINES
   // and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
   // a whole 64-byte line, at a time (with 32-byte vectors one element already
   // is one). With ido == 2 the elements are those of E consecutive k.
@@ -276,7 +276,7 @@ template <class L> struct CplxPass<L, 4>
     const int l1ido = l1 * ido;
     if (ido == 2) {
       for (int k = 0; k < l1ido; k += E * ido, ch += E * ido, cc += 4 * E * ido) {
-        if (F & PF_ALL) prefetch_rows<L, 4>(ch, l1ido);
+        if (F & PASS_PREFETCH) prefetch_rows<L, 4>(ch, l1ido);
         if constexpr (E == 1) {
           bfly2<Sign>(cc, ch, l1ido);
         } else {
@@ -297,7 +297,7 @@ template <class L> struct CplxPass<L, 4>
       for (int i = 0; i < ido - 1; i += 2 * E) {
         const Vec* x = cc + i;
         Vec*       y = ch + i;
-        if (F & PF_ALL) prefetch_rows<L, 4>(y, l1ido);
+        if (F & PASS_PREFETCH) prefetch_rows<L, 4>(y, l1ido);
         if constexpr (E == 1) {
           bfly<Sign>(x, ido, wa1 + i, wa2 + i, wa3 + i, y, l1ido);
         } else {
@@ -338,7 +338,8 @@ template <class L> struct CplxPass<L, 4>
       for (int i  = 0; i < ido - 1;
            i += 2, x0 += 2, x3 += 2, x6 += 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
-        if (F & PF_ALL) prefetch<L, +1>(y0, y0 + ido, y1, y1 + ido, y2, y2 + ido, y3, y3 + ido);
+        if (F & PASS_PREFETCH)
+          prefetch<L, +1>(y0, y0 + ido, y1, y1 + ido, y2, y2 + ido, y3, y3 + ido);
         const WideVec x0r = Wide::load2(x0, x0 + 4 * ido);
         const WideVec x0i = Wide::load2(x0 + 1, x0 + 4 * ido + 1);
         const WideVec x1r = Wide::load2(x0 + ido, x3 + 2 * ido);
@@ -395,7 +396,7 @@ template <class L> struct CplxPass<L, 4>
   }
 
   // body() for ido == 2 (no twiddles): each element as [re | im] in one
-  // register (see L::wide), E of them per step, 1 or 2. 2 is for PF_LINES: each
+  // register (see L::wide), E of them per step, 1 or 2. 2 is for PASS_WHOLE_LINES: each
   // output stream gets a whole 64-byte line, its two halves stored one after
   // the other, as steps() stores its four vectors.
   template <int F, int Sign, int E, bool Interleaved>
@@ -409,7 +410,7 @@ template <class L> struct CplxPass<L, 4>
       WideVec    y0, y1, y2, y3;
 
       [[maybe_unused]] WideVec z0, z1, z2, z3;  // the second element
-      if (F & PF_ALL) prefetch_rows<L, 4>(y, l1ido);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 4>(y, l1ido);
       bfly_ri<Sign>(x, y0, y1, y2, y3);
       if constexpr (E == 2) bfly_ri<Sign>(x + 8, z0, z1, z2, z3);
       wide_store_element<L, Interleaved>(y, 0, y0);
@@ -429,14 +430,14 @@ template <class L> struct CplxPass<L, 4>
                                   [[maybe_unused]] const Scalar* wa2,
                                   [[maybe_unused]] const Scalar* wa3)
   {
-    if constexpr ((F & PF_RI4) != 0) {
+    if constexpr ((F & PASS_RE_IM_4) != 0) {
       assume(ido == 2);
-      if ((F & PF_LINES) && l1 % 2 == 0) ri2<F, Sign, 2, false>(l1, cc, ch);
+      if ((F & PASS_WHOLE_LINES) && l1 % 2 == 0) ri2<F, Sign, 2, false>(l1, cc, ch);
       else ri2<F, Sign, 1, false>(l1, cc, ch);
-    } else if constexpr ((F & PF_ROWS) != 0) {
+    } else if constexpr ((F & PASS_TWO_ROWS) != 0) {
       assume(ido > 2 && l1 % 2 == 0);
       rows2<F, Sign>(ido, l1, cc, ch, wa1, wa2, wa3);
-    } else if ((F & PF_LINES) && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0)) {
+    } else if ((F & PASS_WHOLE_LINES) && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0)) {
       steps<F, Sign, 2>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else {
       steps<F, Sign, 1>(ido, l1, cc, ch, wa1, wa2, wa3);
@@ -444,15 +445,15 @@ template <class L> struct CplxPass<L, 4>
   }
 
   // The loop of passb4_il: body with ido == 2, Sign == +1 and the outputs
-  // interleaved. With PF_LINES (and 16-byte vectors) it takes two elements per
+  // interleaved. With PASS_WHOLE_LINES (and 16-byte vectors) it takes two elements per
   // step, so that each output stream gets a whole 64-byte line at a time, as
   // steps() stores them. l1 must then be even.
   template <int F>
   static ALWAYS_INLINE(void) body_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
-    constexpr int E = F & PF_LINES ? 2 : 1;
+    constexpr int E = F & PASS_WHOLE_LINES ? 2 : 1;
     assert(l1 % E == 0);
-    if constexpr ((F & PF_RI4) != 0) {
+    if constexpr ((F & PASS_RE_IM_4) != 0) {
       ri2<F, +1, E, true>(l1, cc, ch);
       return;
     }
@@ -460,7 +461,7 @@ template <class L> struct CplxPass<L, 4>
     for (int k = 0; k < l1ido; k += 2 * E, ch += 2 * E, cc += 8 * E) {
       Reg                  o[8];
       [[maybe_unused]] Reg q[8];  // the second element
-      if (F & PF_ALL) prefetch_rows<L, 4>(ch, l1ido);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 4>(ch, l1ido);
       bfly2<+1>(cc, o, 2);
       if constexpr (E == 1) {
         for (int j = 0; j < 4; ++j) {
@@ -502,14 +503,15 @@ template <class L> struct CplxPass<L, 4>
   static NEVER_INLINE(void) passb4_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
     // a step with whole lines takes two blocks
-    if (l1 % 2 == 1) pf &= ~PF_LINES;
-    with_flags<L, 0, PF_RI4 | lines | PF_ALL>(
+    if (l1 % 2 == 1) pf &= ~PASS_WHOLE_LINES;
+    with_flags<L, 0, PASS_RE_IM_4 | lines | PASS_PREFETCH>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body_il<flags>(l1, cc, ch); });
   }
 
   // the kernel for the flags pf of the pass:
-  // - the [re | im] kernel, if pf has PF_RI4 and ido == 2;
-  // - else the row kernel, if pf has PF_ROWS without PF_LINES and the pass has two blocks to pair
+  // - the [re | im] kernel, if pf has PASS_RE_IM_4 and ido == 2;
+  // - else the row kernel, if pf has PASS_TWO_ROWS without PASS_WHOLE_LINES and the pass has two
+  // blocks to pair
   //   (ido > 2, l1 even);
   // - else the ordinary loop.
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
@@ -518,12 +520,14 @@ template <class L> struct CplxPass<L, 4>
     const auto kernel = [&](auto flags) ALWAYS_INLINE_LAMBDA {
       passf4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, fsign);
     };
-    if (L::wide && ido == 2 && (pf & PF_RI4)) {
-      with_flags<L, PF_RI4, lines | PF_ALL>(pf, kernel);
-    } else if (L::wide && (pf & (PF_ROWS | PF_LINES)) == PF_ROWS && ido > 2 && l1 % 2 == 0) {
-      with_flags<L, PF_ROWS, PF_ALL>(pf, kernel);
+    if (L::wide && ido == 2 && (pf & PASS_RE_IM_4)) {
+      with_flags<L, PASS_RE_IM_4, lines | PASS_PREFETCH>(pf, kernel);
+    } else if (L::wide && (pf & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS && ido > 2 &&
+               l1 % 2 == 0)
+    {
+      with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(pf, kernel);
     } else {
-      with_flags<L, 0, lines | PF_ALL>(pf, kernel);
+      with_flags<L, 0, lines | PASS_PREFETCH>(pf, kernel);
     }
   }
 

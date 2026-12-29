@@ -126,7 +126,7 @@ template <class L> struct Setup : SETUP_STRUCT
 
   // Whether the steps after the passes store whole lines. Their arrays are as large as those of
   // the first pass.
-  bool whole_lines() const { return (plan.first()->pf & PF_LINES) != 0; }
+  bool whole_lines() const { return (plan.first()->pf & PASS_WHOLE_LINES) != 0; }
 
   // where the twiddles of the passes start in memory: after S - S/lanes scalars
   Scalar* pass_part() const
@@ -177,13 +177,15 @@ template <class L> struct Setup : SETUP_STRUCT
   static int pf_flags(size_t bytes, const Thresholds& t)
   {
     int f = 0;
-    if (L::prefetch) f |= (bytes >= t.pf_min ? PF_ALL : 0) | (bytes >= t.pf_min / 2 ? PF_FIRST : 0);
-    if (L::whole_lines && bytes >= t.ln_min) f |= PF_LINES;
+    if (L::prefetch)
+      f |= (bytes >= t.pf_min ? PASS_PREFETCH : 0) |
+           (bytes >= t.pf_min / 2 ? PASS_PREFETCH_IF_FIRST : 0);
+    if (L::whole_lines && bytes >= t.ln_min) f |= PASS_WHOLE_LINES;
     if constexpr (L::wide) {
-      if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PF_ROWS;
+      if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PASS_TWO_ROWS;
       if (bytes >= t.ri_min)
-        f |= (bytes <= t.ri4_max ? PF_RI4 : 0) | (bytes <= t.ri6_max ? PF_RI6 : 0) |
-             (bytes <= t.ri8_max ? PF_RI8 : 0);
+        f |= (bytes <= t.ri4_max ? PASS_RE_IM_4 : 0) | (bytes <= t.ri6_max ? PASS_RE_IM_6 : 0) |
+             (bytes <= t.ri8_max ? PASS_RE_IM_8 : 0);
     }
     return f;
   }
