@@ -19,7 +19,8 @@ double is f64) and one set of SIMD instructions.
 | The self-test of the copy, a translation unit of its own | `src/selftest/selftest_f32.cpp` or `src/selftest/selftest_f64.cpp` |
 
 Each header in `src/` includes what it uses and compiles alone, for float and the baseline if nothing
-else is defined, so that an editor can check it. The headers of `src/fft/` are nevertheless parts of
+else is defined, so that an editor can check it. The tests compile each of them so
+(`pffft_headers_alone` in `tests/CMakeLists.txt`). The headers of `src/fft/` are nevertheless parts of
 one translation unit per copy: their types follow from the precision and the SIMD instructions of
 the copy. Everything that depends on the copy is in an
 unnamed namespace, so that the copies do not collide in the linker.

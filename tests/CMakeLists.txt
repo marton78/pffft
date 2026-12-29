@@ -270,6 +270,41 @@ foreach (_prec float double)
   endif()
 endforeach()
 
+# Each header of src/ includes what it uses: the object library
+# pffft_headers_alone has one source file per header and precision, which
+# includes nothing but the header. A header that lacks an include, or a guard
+# in a cycle of includes, stops the build. The include path is that of a build by
+# hand (README.md), without src/. The headers get no definitions, as in an editor
+# that does not know the build. Most functions are unused here, and the code
+# does not matter.
+set(_glob_depends "")
+if (NOT CMAKE_VERSION VERSION_LESS 3.12)
+  set(_glob_depends CONFIGURE_DEPENDS) # a new header is found without a new run of cmake
+endif()
+file(GLOB_RECURSE _headers ${_glob_depends} "${PFFFT_SOURCE_DIR}/src/*.h" "${PFFFT_SOURCE_DIR}/src/*.hpp")
+set(_header_sources "")
+foreach (_header ${_headers})
+  file(RELATIVE_PATH _name "${PFFFT_SOURCE_DIR}/src" "${_header}")
+  foreach (_prec f32 f64)
+    set(_source "${CMAKE_CURRENT_BINARY_DIR}/headers_${_prec}/${_name}.cpp")
+    configure_file(header_alone.cpp.in "${_source}" @ONLY)
+    list(APPEND _header_sources "${_source}")
+    if (_prec STREQUAL "f64")
+      set_source_files_properties("${_source}" PROPERTIES COMPILE_DEFINITIONS PFFFT_PRECISION_DOUBLE)
+    endif()
+  endforeach()
+endforeach()
+add_library(pffft_headers_alone OBJECT ${_header_sources})
+pffft_kernel_cxx_flags(pffft_headers_alone)
+target_set_cxx_arch_flags(pffft_headers_alone)
+target_activate_cxx_compiler_warnings(pffft_headers_alone)
+target_include_directories(pffft_headers_alone PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
+if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+  target_compile_options(pffft_headers_alone PRIVATE -Wno-unused-function /Od)
+else()
+  target_compile_options(pffft_headers_alone PRIVATE -Wno-unused-function -O0)
+endif()
+
 # one rounding of the multiply-adds, where the backend has FMA instructions
 # (test_fused_rounding.c): a program per precision with the flags of the
 # library's baseline, and one per SIMD variant of a build that dispatches at
