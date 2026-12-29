@@ -5,35 +5,38 @@
    Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
    SPDX-License-Identifier: NCL */
 
-/* Internal: the head of a setup, the part of it that all sources of the library know.
+/**
+@file
+@brief The head of a setup: the fields of a setup that all sources of the library know.
 
-   The public headers declare the types PFFFT_Setup and PFFFTD_Setup without their fields. This file
-   defines them. The setup that a copy of pffft_priv_impl.hpp makes is a struct derived from one of
-   them (Setup<L>, in fft/setup.hpp), and only this copy knows its other fields. So a pointer to a
-   setup converts without a reinterpret_cast, and pffft_dispatch_impl.h, in C, finds the variant in
-   the setups of every copy.
+The public headers declare the types PFFFT_Setup and PFFFTD_Setup without their fields. This file
+defines the two types. The setup that a copy of pffft_priv_impl.hpp makes is a struct derived from
+one of them (Setup<L>, in fft/setup.hpp), and only this copy knows its other fields. So a pointer to
+a setup converts without a reinterpret_cast, and pffft_dispatch_impl.h, which is C, finds the
+variant in the setups of every copy. The library includes this file, programs do not.
 
-   Both types have the same fields:
-     - variant exists only in a build that dispatches at run time (PFFFT_DISPATCH), and
-       pffft_dispatch_impl.h reads it.
-     - lanes tells the setups with four lanes from those with eight in a copy that has both
-       (PF_OPS_EIGHT). The functions of the API read it before anything else of the setup.
-     - N is here so that the head has no padding after lanes. */
+The head has these fields. `variant` exists only in a build that dispatches at run time
+(PFFFT_DISPATCH). `lanes` tells the setups with four lanes from those with eight, in a copy that
+has both (PF_OPS_EIGHT in simd/pf_f32.h). The functions of the API read `lanes` before anything else
+of the setup. `N` is in the head so that the head has no padding after `lanes`.
+*/
 
 #ifndef PFFFT_SETUP_HEAD_H
 #define PFFFT_SETUP_HEAD_H
 
-/* for float (pffft.h) */
+/** The head of a setup for float (pffft.h). */
 struct PFFFT_Setup
 {
 #ifdef PFFFT_DISPATCH
-  const void* variant; /* the table of its variant (pffft_dispatch.h) */
+  /** The table of the variant that made the setup (pffft_dispatch.h). pffft_dispatch_impl.h reads
+      it. */
+  const void* variant;
 #endif
-  int lanes; /* the scalars per vector of its layout */
-  int N;     /* its length */
+  int lanes; /**< the number of lanes of the layout of the setup */
+  int N;     /**< the length of the transform */
 };
 
-/* for double (pffft_double.h) */
+/** The head of a setup for double (pffft_double.h). The fields are those of PFFFT_Setup. */
 struct PFFFTD_Setup
 {
 #ifdef PFFFT_DISPATCH

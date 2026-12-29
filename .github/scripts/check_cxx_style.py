@@ -103,10 +103,8 @@ src/dsp/pfdsp_variant_armv7neon_carrier.cpp
 src/dsp/pfdsp_variant_armv7neon_mixer.cpp
 src/dsp/pfdsp_variant_x86v3_carrier.cpp
 src/dsp/pfdsp_variant_x86v3_mixer.cpp
-src/pf_concat.h
 src/pf_stack_array.hpp
 src/pffastconv.c
-src/pffft_setup_head.h
 src/selftest/selftest_dispatch_f32.c
 src/selftest/selftest_dispatch_f64.c
 """.split()
