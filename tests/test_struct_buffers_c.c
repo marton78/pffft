@@ -1,4 +1,4 @@
-/* The cases of test_struct_buffers.cpp from callers in C, but those with
+/* The cases of test_struct_buffers_f32.cpp from callers in C, but those with
    std::complex: C code calls pffft's C++ kernels. Both precisions are in this
    file. CMake builds it only with GCC's link-time optimisation, which
    compiles the C callers and the C++ kernels together (a unity build cannot

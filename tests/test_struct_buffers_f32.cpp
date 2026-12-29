@@ -9,7 +9,7 @@
    The library's sources are compiled into the test, without SIMD or with
    the build's backend (tests/CMakeLists.txt): with
    TEST_STRUCT_BUFFERS_UNITY included in this file and in
-   test_struct_buffers_double.cpp (a unity build), otherwise as sources of
+   test_struct_buffers_f64.cpp (a unity build), otherwise as sources of
    their own, which CMake builds with GCC's link-time optimisation. Both
    are wrong only in an optimised build. Both are C++ (the test as well,
    in the unity build), with the C sources of the library on their own.
@@ -18,7 +18,7 @@
 #include <cmath>
 #include <complex> /* the outputs that are arrays of std::complex */
 #ifdef TEST_STRUCT_BUFFERS_UNITY
-#  include "pffft_f32.cpp" /* pffft_f64.cpp is in test_struct_buffers_double.cpp */
+#  include "pffft_f32.cpp" /* pffft_f64.cpp is in test_struct_buffers_f64.cpp */
 #else
 #  include "pffft.h"
 #endif
@@ -35,7 +35,7 @@
 #define SB_PREC_NAME "float"
 #include "test_struct_buffers_impl.h"
 
-int test_struct_buffers_double(void); /* test_struct_buffers_double.cpp */
+int test_struct_buffers_double(void); /* test_struct_buffers_f64.cpp */
 
 int main(void) {
   int errors = sb_run_f32() + test_struct_buffers_double();

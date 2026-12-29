@@ -155,7 +155,7 @@ if (PFFFT_USE_TYPE_FLOAT)
 endif()
 
 # pffft compiled together with callers whose buffers are members of their
-# own structs (test_struct_buffers.cpp): as a unity build (_unity), and, with
+# own structs (test_struct_buffers_f32.cpp): as a unity build (_unity), and, with
 # GCC, as sources of their own with link-time optimisation (_lto), also with
 # callers in C (_lto_c, test_struct_buffers_c.c). Not with
 # Clang: only GCC gets these cases wrong without may_alias, and Clang's LTO
@@ -172,7 +172,7 @@ endif()
 # the kernels and the tests, which include them in the unity build, are
 # C++ (cmake/kernel_cxx.cmake); the other sources of the library are C
 function(pffft_struct_buffers_test name arch_flags)
-  set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp)
+  set(_srcs test_struct_buffers_f32.cpp test_struct_buffers_f64.cpp)
   set(_lib_srcs ${PFFFT_SOURCE_DIR}/src/pffft_f32.cpp ${PFFFT_SOURCE_DIR}/src/pffft_f64.cpp)
   set(_c_srcs ${PFFFT_SOURCE_DIR}/src/pffft_common.c ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f32.c
               ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f64.c)

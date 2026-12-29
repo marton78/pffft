@@ -1,4 +1,4 @@
-/* test_struct_buffers.cpp for double precision */
+/* test_struct_buffers_f32.cpp for double precision */
 
 #include <cmath>
 #include <complex> /* the outputs that are arrays of std::complex */
