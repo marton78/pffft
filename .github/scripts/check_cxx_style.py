@@ -104,7 +104,6 @@ src/dsp/pfdsp_variant_armv7neon_carrier.cpp
 src/dsp/pfdsp_variant_armv7neon_mixer.cpp
 src/dsp/pfdsp_variant_x86v3_carrier.cpp
 src/dsp/pfdsp_variant_x86v3_mixer.cpp
-src/fft/convolution.hpp
 src/fft/steps/cplx_block4.hpp
 src/fft/steps/steps_complex.hpp
 src/pf_concat.h
