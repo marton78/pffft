@@ -1,9 +1,10 @@
-/* zreorder: from the internal order of a transform's output to the canonical order, and back.
+/* zreorder: from the internal order of a transform's output to the canonical order, and back. The
+   vector code for the real transforms is in RealSteps::zreorder.
 
    Contract: The input and the output of zreorder are different arrays. Only with one lane they can
    be the same.
 
-   Needs: the layout (layout.hpp), Setup (setup.hpp), RealSteps (steps_real8.hpp).
+   Needs: the layout (layout.hpp), Setup (setup.hpp), RealSteps (steps_real4.hpp, steps_real8.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -24,46 +25,6 @@ template <class L> struct Reorder
   using Scalar = typename L::Scalar;
 
   static constexpr int lanes = L::lanes;
-
-  /* Eight complex numbers in the order 0 1 2 3 4 5 6 7 become 0 7 6 5 4 3 2 1, any other count n of
-     them 0 n-1 ... 2 1. The input is N groups of four, in_stride vectors apart, each a vector of
-     real parts and one of imaginary parts. The output is pairs [re im], two per vector, and is
-     written from its end out down. */
-  static void reversed_copy(ptrdiff_t N, const Vec* in, int in_stride, Vec* out)
-  {
-    Reg first, before; /* the pairs 0 1 of the input; the last two pairs of the group before */
-    INTERLEAVE2(in[0], in[1], first, before);
-    *--out = VSWAPHL(first, before); /* VSWAPHL([a b], [c d]) is [c b] */
-    for (ptrdiff_t k = 1; k < N; ++k) {
-      Reg lo, hi;
-      in += in_stride;
-      INTERLEAVE2(in[0], in[1], lo, hi);
-      *--out = VSWAPHL(before, lo);
-      *--out = VSWAPHL(lo, hi);
-      before = hi;
-    }
-    *--out = VSWAPHL(before, first);
-  }
-
-  /* The inverse of reversed_copy: N groups of four complex numbers, read from in up and written
-     out_stride vectors apart. The first group written is the last one in the order of the numbers,
-     so out is its address and out_stride is negative. */
-  static void unreversed_copy(ptrdiff_t N, const Vec* in, Vec* out, int out_stride)
-  {
-    Reg first = *in++, before = first; /* before: the vector before the two of this group */
-    for (ptrdiff_t k = 1; k < N; ++k) {
-      Reg lo = *in++, hi = *in++;
-      before = VSWAPHL(before, lo);
-      lo     = VSWAPHL(lo, hi);
-      UNINTERLEAVE2(lo, before, out[0], out[1]);
-      out    += out_stride;
-      before  = hi;
-    }
-    Reg lo = *in;
-    before = VSWAPHL(before, lo);
-    lo     = VSWAPHL(lo, first);
-    UNINTERLEAVE2(lo, before, out[0], out[1]);
-  }
 
   /* zreorder without vectors (L::zreorder_by_scalars). Both orders have four streams of groups. A
      group is four complex numbers. In the internal order, a block has one group of each stream, and
@@ -145,35 +106,8 @@ template <class L> struct Reorder
         return;
       }
       if (L::has_real && setup->transform == PFFFT_REAL) {
-        if constexpr (L::has_real && lanes == 8) {
+        if constexpr (L::has_real)
           RealSteps<L>::zreorder(blocks, vin, vout, direction, setup->whole_lines());
-        } else if constexpr (L::has_real) {
-          /* The canonical order has four streams of a quarter each. Two vectors of every block of
-             eight belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down. */
-          const ptrdiff_t quarter = 2 * blocks;
-          if (direction == PFFFT_FORWARD) {
-            Vec *stream0 = vout, *stream2 = vout + 2 * quarter;
-            for (ptrdiff_t k = 0; k < blocks; ++k) {
-              const Vec* block = vin + L::block_vecs * k;
-              INTERLEAVE2(block[0], block[1], stream0[2 * k], stream0[2 * k + 1]);
-              INTERLEAVE2(block[4], block[5], stream2[2 * k], stream2[2 * k + 1]);
-            }
-            Vec *end1 = vout + 2 * quarter, *end3 = vout + 4 * quarter;
-            reversed_copy(blocks, vin + 2, L::block_vecs, end1);
-            reversed_copy(blocks, vin + 6, L::block_vecs, end3);
-          } else {
-            const Vec *stream0 = vin, *stream1 = vin + quarter;
-            const Vec *stream2 = vin + 2 * quarter, *stream3 = vin + 3 * quarter;
-            for (ptrdiff_t k = 0; k < blocks; ++k) {
-              Vec* block = vout + L::block_vecs * k;
-              UNINTERLEAVE2(stream0[2 * k], stream0[2 * k + 1], block[0], block[1]);
-              UNINTERLEAVE2(stream2[2 * k], stream2[2 * k + 1], block[4], block[5]);
-            }
-            Vec* last_block = vout + L::block_vecs * (blocks - 1);
-            unreversed_copy(blocks, stream1, last_block + 2, -L::block_vecs);
-            unreversed_copy(blocks, stream3, last_block + 6, -L::block_vecs);
-          }
-        }
       } else {
         /* Element q of block k in the internal order is element k + q * blocks in the canonical
            one. The results go through a and b, so that the compiler stores them in the order of the

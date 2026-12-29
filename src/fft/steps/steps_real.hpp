@@ -2,7 +2,7 @@
 //
 // real_finalize runs after the passes of the forward transform, real_preprocess before those of the
 // backward one. The ordered transforms have versions of the two that are fused with zreorder: they
-// save a sweep over the data.
+// save a sweep over the data. zreorder is here too.
 //
 // RealSteps<Layout<Backend, 4>> is in steps_real4.hpp, RealSteps<Layout<Backend, 8>> in
 // steps_real8.hpp. The two have the same functions. Ncvec is that of the setup (setup.hpp), and e
@@ -15,8 +15,9 @@
 //   real_preprocess(Ncvec, in, out, e)
 //   real_reorder_preprocess(Ncvec, in, out, e)
 //                                     zreorder backward, then real_preprocess
-//
-// With eight lanes there is zreorder too.
+//   zreorder(blocks, in, out, direction, lines)
+//                                     blocks is Ncvec / lanes. lines: store whole cache lines,
+//                                     which the version for four lanes ignores.
 //
 // Needs: nothing.
 //
