@@ -153,13 +153,13 @@ template <class L> struct Setup : SETUP_STRUCT
     if (kind.real) {
       kind.split_max        = tuning.split_max_real;
       kind.level_sweeps_min = tuning.split_level_sweeps_min_real;
-      thr.pf_min            = tuning.prefetch_min_real;
-      thr.ln_min            = tuning.whole_lines_min_real;
+      thr.prefetch_min      = tuning.prefetch_min_real;
+      thr.whole_lines_min   = tuning.whole_lines_min_real;
     } else {
       kind.split_max        = tuning.split_max_complex;
       kind.level_sweeps_min = tuning.split_level_sweeps_min_complex;
-      thr.pf_min            = tuning.prefetch_min_complex;
-      thr.ln_min            = tuning.whole_lines_min_complex;
+      thr.prefetch_min      = tuning.prefetch_min_complex;
+      thr.whole_lines_min   = tuning.whole_lines_min_complex;
     }
     if constexpr (L::wide) {
       thr.rows_min = kind.real ? tuning.wide_rows_min_real : tuning.wide_rows_min_complex;
@@ -178,9 +178,9 @@ template <class L> struct Setup : SETUP_STRUCT
   {
     int f = 0;
     if (L::prefetch)
-      f |= (bytes >= t.pf_min ? PASS_PREFETCH : 0) |
-           (bytes >= t.pf_min / 2 ? PASS_PREFETCH_IF_FIRST : 0);
-    if (L::whole_lines && bytes >= t.ln_min) f |= PASS_WHOLE_LINES;
+      f |= (bytes >= t.prefetch_min ? PASS_PREFETCH : 0) |
+           (bytes >= t.prefetch_min / 2 ? PASS_PREFETCH_IF_FIRST : 0);
+    if (L::whole_lines && bytes >= t.whole_lines_min) f |= PASS_WHOLE_LINES;
     if constexpr (L::wide) {
       if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PASS_TWO_ROWS;
       if (bytes >= t.ri_min)

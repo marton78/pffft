@@ -88,11 +88,12 @@ ALWAYS_INLINE(void) prefetch_rows_to_write(const Vec_t<L>* row0, int distance)
 // have the same flags, and so have all passes of a leaf block of a split one. Only the first pass
 // of a backward real transform runs with others (first_pass_flags()).
 namespace {
-// The pass prefetches its output. For arrays of at least pf_min bytes.
+// The pass prefetches its output. For arrays of at least prefetch_min bytes.
 constexpr int PASS_PREFETCH = 1;
-// Only for first_pass_flags(): no pass reads this flag. For arrays of at least pf_min/2 bytes.
+// Only for first_pass_flags(): no pass reads this flag. For arrays of at least prefetch_min/2
+// bytes.
 constexpr int PASS_PREFETCH_IF_FIRST = 2;
-// A pass that can store whole 64-byte lines does so. For arrays of at least ln_min bytes.
+// A pass that can store whole 64-byte lines does so. For arrays of at least whole_lines_min bytes.
 constexpr int PASS_WHOLE_LINES = 4;
 // A radix-4 pass with twiddles holds two rows per 256-bit register, if it can and does not store
 // whole lines. For arrays of rows_min to rows_max bytes.
@@ -162,8 +163,8 @@ ALWAYS_INLINE(void) assume(bool condition)
 }
 
 // The thresholds of the flags, in bytes. They come from the tuning of a setup (pffft_tuning_t):
-// - pf_min from prefetch_min_*;
-// - ln_min from whole_lines_min_*;
+// - prefetch_min from prefetch_min_*;
+// - whole_lines_min from whole_lines_min_*;
 // - rows_min and rows_max from wide_rows_min_* and wide_rows_max_*;
 // - ri_min and ri*_max from wide_ri_min_complex and wide_ri*_max_complex, only for complex
 //   transforms.
@@ -171,7 +172,7 @@ ALWAYS_INLINE(void) assume(bool condition)
 template <bool Wide>
 struct PassThresholds
 {
-  size_t pf_min, ln_min;
+  size_t prefetch_min, whole_lines_min;
 };
 
 template <>

@@ -280,8 +280,9 @@ template <class L> ShortFunctions<L> find_short_functions(const Plan&           
                                                           const typename Setup<L>::Kind& kind)
 {
   const size_t bytes = size_t(plan.length()) * kind.vec_per_elem * sizeof(Vec_t<L>);
-  // half of pf_min: from there on, the first pass prefetches (Setup::pass_flags)
-  if (bytes >= kind.thresholds.pf_min / 2 || bytes >= kind.thresholds.ln_min) return {};
+  // half of prefetch_min: from there on, the first pass prefetches (Setup::pass_flags)
+  if (bytes >= kind.thresholds.prefetch_min / 2 || bytes >= kind.thresholds.whole_lines_min)
+    return {};
   using Short = ShortTransform<L>;
   if (kind.real) return Short::template find<true>(ShortReal{}, plan);
   return Short::template find<false>(ShortComplex{}, plan);
