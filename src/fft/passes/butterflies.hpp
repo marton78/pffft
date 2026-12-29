@@ -22,11 +22,11 @@
 //
 // In the real passes, a pair is the elements i-1 and i of a row, and the mirrored pair is the
 // elements ic-1 and ic, with ic = ido - i. In the code, leg0 points to row k of leg 0 and block to
-// block k, so row k of leg j is at leg0 + j*l1ido and row j of the block at block + j*ido. cc0,
+// block k, so row k of leg j is at leg0 + j*leg_size and row j of the block at block + j*ido. cc0,
 // cc1, .. and ch0, ch1, .. point to such rows of the input and the output, x0, x1, .. and y0, y1,
-// .. to their pairs. l1ido is l1*ido. The variable k mostly counts in steps of ido, so that row k
-// of leg 0 is at cc + k. Where a butterfly gets values and not pointers, x0, x1, .. are its inputs
-// and y0, y1, .. its outputs.
+// .. to their pairs. leg_size is l1*ido. The variable k mostly counts in steps of ido, so that row
+// k of leg 0 is at cc + k. Where a butterfly gets values and not pointers, x0, x1, .. are its
+// inputs and y0, y1, .. its outputs.
 //
 // wa points to the twiddle block of a pass: ido scalars for leg 1, then ido for leg 2, and so on.
 // wa1, wa2, .. point to the parts of these legs. The pass gives wa to call(), forward() or

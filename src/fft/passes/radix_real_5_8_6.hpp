@@ -134,12 +134,12 @@ template <class L> struct RealPass<L, 5>
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                    const Scalar* wa4)
   {
-    const int l1ido = l1 * ido;
-    Vec*      block = ch;
-    for (int k = 0; k < l1ido; k += ido, block += 5 * ido) {
+    const int leg_size = l1 * ido;
+    Vec*      block    = ch;
+    for (int k = 0; k < leg_size; k += ido, block += 5 * ido) {
       const Vec* leg0 = cc + k;
-      const Reg  x0 = leg0[0], x1 = leg0[l1ido], x2 = leg0[2 * l1ido];
-      const Reg  x3 = leg0[3 * l1ido], x4 = leg0[4 * l1ido];
+      const Reg  x0 = leg0[0], x1 = leg0[leg_size], x2 = leg0[2 * leg_size];
+      const Reg  x3 = leg0[3 * leg_size], x4 = leg0[4 * leg_size];
       const Reg  cr1     = VADD(x4, x1);
       const Reg  ci4     = VSUB(x4, x1);
       const Reg  cr2     = VADD(x3, x2);
@@ -262,24 +262,24 @@ template <class L> struct RealPass<L, 5>
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                    const Scalar* wa4)
   {
-    const int  l1ido = l1 * ido;
-    const Vec* block = cc;
-    for (int k = 0; k < l1ido; k += ido, block += 5 * ido) {
-      Vec*      leg0  = ch + k;
-      const Reg x0    = block[0];
-      const Reg ti4   = VADD(block[2 * ido], block[2 * ido]);
-      const Reg ti3   = VADD(block[4 * ido], block[4 * ido]);
-      const Reg tr1   = VADD(block[2 * ido - 1], block[2 * ido - 1]);
-      const Reg tr2   = VADD(block[4 * ido - 1], block[4 * ido - 1]);
-      leg0[0]         = VADD(x0, VADD(tr1, tr2));
-      const Reg cr1   = VADD(x0, SVMADD(tr11, tr1, SVMUL(tr12, tr2)));
-      const Reg cr2   = VADD(x0, SVMADD(tr12, tr1, SVMUL(tr11, tr2)));
-      const Reg ci4   = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
-      const Reg ci3   = SVNMADD(ti11, ti3, SVMUL(ti12, ti4));
-      leg0[l1ido]     = VSUB(cr1, ci4);
-      leg0[2 * l1ido] = VSUB(cr2, ci3);
-      leg0[3 * l1ido] = VADD(cr2, ci3);
-      leg0[4 * l1ido] = VADD(cr1, ci4);
+    const int  leg_size = l1 * ido;
+    const Vec* block    = cc;
+    for (int k = 0; k < leg_size; k += ido, block += 5 * ido) {
+      Vec*      leg0     = ch + k;
+      const Reg x0       = block[0];
+      const Reg ti4      = VADD(block[2 * ido], block[2 * ido]);
+      const Reg ti3      = VADD(block[4 * ido], block[4 * ido]);
+      const Reg tr1      = VADD(block[2 * ido - 1], block[2 * ido - 1]);
+      const Reg tr2      = VADD(block[4 * ido - 1], block[4 * ido - 1]);
+      leg0[0]            = VADD(x0, VADD(tr1, tr2));
+      const Reg cr1      = VADD(x0, SVMADD(tr11, tr1, SVMUL(tr12, tr2)));
+      const Reg cr2      = VADD(x0, SVMADD(tr12, tr1, SVMUL(tr11, tr2)));
+      const Reg ci4      = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
+      const Reg ci3      = SVNMADD(ti11, ti3, SVMUL(ti12, ti4));
+      leg0[leg_size]     = VSUB(cr1, ci4);
+      leg0[2 * leg_size] = VSUB(cr2, ci3);
+      leg0[3 * leg_size] = VADD(cr2, ci3);
+      leg0[4 * leg_size] = VADD(cr1, ci4);
     }
     if (ido == 1) return;
     if (ido & 1) {

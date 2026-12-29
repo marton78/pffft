@@ -204,11 +204,11 @@ template <class L> struct RealPass<L, 3>
   static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2)
   {
-    const int l1ido = l1 * ido;
-    Vec*      block = ch;
-    for (int k = 0; k < l1ido; k += ido, block += 3 * ido) {
+    const int leg_size = l1 * ido;
+    Vec*      block    = ch;
+    for (int k = 0; k < leg_size; k += ido, block += 3 * ido) {
       const Vec* leg0 = cc + k;
-      const Reg  x0 = leg0[0], x1 = leg0[l1ido], x2 = leg0[2 * l1ido];
+      const Reg  x0 = leg0[0], x1 = leg0[leg_size], x2 = leg0[2 * leg_size];
       const Reg  cr1     = VADD(x1, x2);
       block[0]           = VADD(x0, cr1);
       block[2 * ido]     = SVMUL(taui, VSUB(x2, x1));
@@ -285,17 +285,17 @@ template <class L> struct RealPass<L, 3>
   static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2)
   {
-    const int  l1ido = l1 * ido;
-    const Vec* block = cc;
-    for (int k = 0; k < l1ido; k += ido, block += 3 * ido) {
-      Vec*      leg0  = ch + k;
-      const Reg x0    = block[0];
-      const Reg tr1   = VADD(block[2 * ido - 1], block[2 * ido - 1]);
-      const Reg cr1   = SVMADD(taur, tr1, x0);
-      const Reg ci2   = SVMUL(taui_2, block[2 * ido]);
-      leg0[0]         = VADD(x0, tr1);
-      leg0[l1ido]     = VSUB(cr1, ci2);
-      leg0[2 * l1ido] = VADD(cr1, ci2);
+    const int  leg_size = l1 * ido;
+    const Vec* block    = cc;
+    for (int k = 0; k < leg_size; k += ido, block += 3 * ido) {
+      Vec*      leg0     = ch + k;
+      const Reg x0       = block[0];
+      const Reg tr1      = VADD(block[2 * ido - 1], block[2 * ido - 1]);
+      const Reg cr1      = SVMADD(taur, tr1, x0);
+      const Reg ci2      = SVMUL(taui_2, block[2 * ido]);
+      leg0[0]            = VADD(x0, tr1);
+      leg0[leg_size]     = VSUB(cr1, ci2);
+      leg0[2 * leg_size] = VADD(cr1, ci2);
     }
     if (ido == 1) return;
     if (ido == 3) {

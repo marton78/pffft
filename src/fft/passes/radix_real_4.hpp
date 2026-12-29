@@ -81,7 +81,7 @@ template <class L> struct RealPass<L, 4>
   // stores too.
 
   // The four elements of the block: j = 0 and 2 are the first elements of the rows 0 and 2, j = 1
-  // and 3 the last elements of the rows 1 and 3. l1ido is a ptrdiff_t because split.hpp has this
+  // and 3 the last elements of the rows 1 and 3. leg_size is a ptrdiff_t because split.hpp has this
   // distance as a size_t.
   static ALWAYS_INLINE(void) firstf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                     Reg& y3)
@@ -94,10 +94,10 @@ template <class L> struct RealPass<L, 4>
     y3            = VSUB(tr2, tr1);
   }
 
-  static ALWAYS_INLINE(void) firstf(const Vec* leg0, ptrdiff_t l1ido, Vec* block, int ido)
+  static ALWAYS_INLINE(void) firstf(const Vec* leg0, ptrdiff_t leg_size, Vec* block, int ido)
   {
     Reg y0, y1, y2, y3;
-    firstf(leg0[0], leg0[l1ido], leg0[2 * l1ido], leg0[3 * l1ido], y0, y1, y2, y3);
+    firstf(leg0[0], leg0[leg_size], leg0[2 * leg_size], leg0[3 * leg_size], y0, y1, y2, y3);
     block[0]           = y0;
     block[2 * ido - 1] = y1;
     block[2 * ido]     = y2;
@@ -118,11 +118,11 @@ template <class L> struct RealPass<L, 4>
     y3                              = VADD(ti1, x2);
   }
 
-  static ALWAYS_INLINE(void) lastf(const Vec* leg0, int l1ido, Vec* block, int ido)
+  static ALWAYS_INLINE(void) lastf(const Vec* leg0, int leg_size, Vec* block, int ido)
   {
     Reg        y0, y1, y2, y3;
     const Vec* last = leg0 + ido - 1;
-    lastf(last[0], last[l1ido], last[2 * l1ido], last[3 * l1ido], y0, y1, y2, y3);
+    lastf(last[0], last[leg_size], last[2 * leg_size], last[3 * leg_size], y0, y1, y2, y3);
     block[ido - 1]     = y0;
     block[ido]         = y1;
     block[3 * ido - 1] = y2;
@@ -143,14 +143,14 @@ template <class L> struct RealPass<L, 4>
     y3                      = VADD(tr1, tr4);
   }
 
-  static ALWAYS_INLINE(void) firstb(const Vec* block, int ido, Vec* leg0, ptrdiff_t l1ido)
+  static ALWAYS_INLINE(void) firstb(const Vec* block, int ido, Vec* leg0, ptrdiff_t leg_size)
   {
     Reg y0, y1, y2, y3;
     firstb(block[0], block[2 * ido - 1], block[2 * ido], block[4 * ido - 1], y0, y1, y2, y3);
-    leg0[0]         = y0;
-    leg0[l1ido]     = y1;
-    leg0[2 * l1ido] = y2;
-    leg0[3 * l1ido] = y3;
+    leg0[0]            = y0;
+    leg0[leg_size]     = y1;
+    leg0[2 * leg_size] = y2;
+    leg0[3 * leg_size] = y3;
   }
 
   static ALWAYS_INLINE(void) lastb(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
@@ -167,15 +167,15 @@ template <class L> struct RealPass<L, 4>
     y3                              = SVMUL(minus_sqrt2, VADD(ti1, tr1));
   }
 
-  static ALWAYS_INLINE(void) lastb(const Vec* block, int ido, Vec* leg0, int l1ido)
+  static ALWAYS_INLINE(void) lastb(const Vec* block, int ido, Vec* leg0, int leg_size)
   {
     Reg y0, y1, y2, y3;
     lastb(block[ido - 1], block[ido], block[3 * ido - 1], block[3 * ido], y0, y1, y2, y3);
-    Vec* last       = leg0 + ido - 1;
-    last[0]         = y0;
-    last[l1ido]     = y1;
-    last[2 * l1ido] = y2;
-    last[3 * l1ido] = y3;
+    Vec* last          = leg0 + ido - 1;
+    last[0]            = y0;
+    last[leg_size]     = y1;
+    last[2 * leg_size] = y2;
+    last[3 * leg_size] = y3;
   }
 
   // the butterfly of radf4 for the pair at x of leg 0; the other legs follow at a distance of s.
@@ -239,8 +239,8 @@ template <class L> struct RealPass<L, 4>
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int flags, const bool lines)
   {
-    const int l1ido = l1 * ido;
-    for (int k = 0; k < l1ido; k += ido) {
+    const int leg_size = l1 * ido;
+    for (int k = 0; k < leg_size; k += ido) {
       const Vec* RESTRICT leg0 = cc + k;
       Vec* RESTRICT       ch0  = ch + 4 * k;
       Vec* RESTRICT       ch1  = ch0 + ido;
@@ -249,7 +249,7 @@ template <class L> struct RealPass<L, 4>
       Reg                 o[8], q[8], c0, c1, c2, c3, e0, e1, e2, e3;
       // The first and the last elements are read from cc: with leg0, Clang keeps more addresses on
       // the stack in the loops of whole lines.
-      firstf(cc[k], cc[k + l1ido], cc[k + 2 * l1ido], cc[k + 3 * l1ido], c0, c1, c2, c3);
+      firstf(cc[k], cc[k + leg_size], cc[k + 2 * leg_size], cc[k + 3 * leg_size], c0, c1, c2, c3);
       if (lines && per_line == 4) {
         // the lines ch0[i-2 .. i+1], ch2[i-2 .. i+1], ch1[ic-2 .. ic+1], ch3[ic-2 .. ic+1]
         // from the pairs i and i+2
@@ -259,8 +259,9 @@ template <class L> struct RealPass<L, 4>
             prefetch<L, +1>(ch0 + i - 2, ch2 + i - 2);
             prefetch<L, -1>(ch1 + ic - 2, ch3 + ic - 2);
           }
-          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4, o + 6);
-          bflyf(leg0 + i + 1, l1ido, wa1 + i, wa2 + i, wa3 + i, q, q + 2, q + 4, q + 6);
+          bflyf(leg0 + i - 1, leg_size, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4,
+                o + 6);
+          bflyf(leg0 + i + 1, leg_size, wa1 + i, wa2 + i, wa3 + i, q, q + 2, q + 4, q + 6);
           store_line(ch0 + i - 2, c0, o[0], o[1], q[0]);
           c0 = q[1];
           store_line(ch2 + i - 2, c2, o[4], o[5], q[4]);
@@ -271,8 +272,8 @@ template <class L> struct RealPass<L, 4>
           c3 = q[6];
         }
         // the pair i = ido-2 (ic = 2), with the last elements
-        bflyf(leg0 + ido - 3, l1ido, wa1 + ido - 4, wa2 + ido - 4, wa3 + ido - 4, o, o + 2, o + 4,
-              o + 6);
+        bflyf(leg0 + ido - 3, leg_size, wa1 + ido - 4, wa2 + ido - 4, wa3 + ido - 4, o, o + 2,
+              o + 4, o + 6);
       } else if (lines) {
         // the lines ch0[i-2 .. i-1], ch2[i-2 .. i-1], ch1[ic .. ic+1], ch3[ic .. ic+1]
         for (int i = 2; i < ido; i += 2) {
@@ -281,7 +282,8 @@ template <class L> struct RealPass<L, 4>
             prefetch<L, +1>(ch0 + i - 2, ch2 + i - 2);
             prefetch<L, -1>(ch1 + ic, ch3 + ic);
           }
-          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4, o + 6);
+          bflyf(leg0 + i - 1, leg_size, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4,
+                o + 6);
           store_line(ch0 + i - 2, c0, o[0]);
           c0 = o[1];
           store_line(ch2 + i - 2, c2, o[4]);
@@ -302,7 +304,8 @@ template <class L> struct RealPass<L, 4>
             prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
             prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
           }
-          bflyf(leg0 + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4, o + 6);
+          bflyf(leg0 + i - 1, leg_size, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, o, o + 2, o + 4,
+                o + 6);
           ch0[i - 1]  = o[0];
           ch3[ic - 1] = o[6];
           ch2[i - 1]  = o[4];
@@ -313,8 +316,8 @@ template <class L> struct RealPass<L, 4>
           ch1[ic]     = o[3];
         }
       }
-      lastf(cc[ido - 1 + k], cc[ido - 1 + k + l1ido], cc[ido - 1 + k + 2 * l1ido],
-            cc[ido - 1 + k + 3 * l1ido], e0, e1, e2, e3);
+      lastf(cc[ido - 1 + k], cc[ido - 1 + k + leg_size], cc[ido - 1 + k + 2 * leg_size],
+            cc[ido - 1 + k + 3 * leg_size], e0, e1, e2, e3);
       if (lines && per_line == 4) {
         store_line(ch0 + ido - 4, c0, o[0], o[1], e0);
         store_line(ch2 + ido - 4, c2, o[4], o[5], e2);
@@ -342,31 +345,31 @@ template <class L> struct RealPass<L, 4>
                                     const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                     const Scalar* RESTRICT wa3, const int flags)
   {
-    const int l1ido = l1 * ido;
-    for (int k = 0; k < l1ido; k += 2 * ido) {
+    const int leg_size = l1 * ido;
+    for (int k = 0; k < leg_size; k += 2 * ido) {
       const Vec*    leg0  = cc + k;
       Vec* RESTRICT block = ch + 4 * k;
-      // the pairs of the legs 0 and 2; those of the legs 1 and 3 are l1ido after them
-      const Vec *x0 = leg0 + 1, *x2 = x0 + 2 * l1ido;
+      // the pairs of the legs 0 and 2; those of the legs 1 and 3 are leg_size after them
+      const Vec *x0 = leg0 + 1, *x2 = x0 + 2 * leg_size;
       // the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3
       Vec *y0 = block + 1, *y2 = block + 2 * ido + 1;
       Vec *y1 = block + 2 * ido - 3, *y3 = block + 4 * ido - 3;
-      firstf(leg0, l1ido, block, ido);
-      firstf(leg0 + ido, l1ido, block + 4 * ido, ido);
+      firstf(leg0, leg_size, block, ido);
+      firstf(leg0 + ido, leg_size, block + 4 * ido, ido);
       for (int i = 2; i < ido; i += 2, x0 += 2, x2 += 2, y0 += 2, y2 += 2, y1 -= 2, y3 -= 2) {
         if (flags & PASS_PREFETCH) {
           prefetch<L, +1>(y0, y0 + 4 * ido, y2, y2 + 4 * ido);
           prefetch<L, -1>(y1, y1 + 4 * ido, y3, y3 + 4 * ido);
         }
         // bflyf
-        WideVec cr1 = Wide::load2(x0 + l1ido, x0 + l1ido + ido);
-        WideVec ci1 = Wide::load2(x0 + l1ido + 1, x0 + l1ido + ido + 1);
+        WideVec cr1 = Wide::load2(x0 + leg_size, x0 + leg_size + ido);
+        WideVec ci1 = Wide::load2(x0 + leg_size + 1, x0 + leg_size + ido + 1);
         wide_cplxmulconj<L>(cr1, ci1, wa1 + i - 2);
         WideVec cr2 = Wide::load2(x2, x2 + ido);
         WideVec ci2 = Wide::load2(x2 + 1, x2 + ido + 1);
         wide_cplxmulconj<L>(cr2, ci2, wa2 + i - 2);
-        WideVec cr3 = Wide::load2(x2 + l1ido, x2 + l1ido + ido);
-        WideVec ci3 = Wide::load2(x2 + l1ido + 1, x2 + l1ido + ido + 1);
+        WideVec cr3 = Wide::load2(x2 + leg_size, x2 + leg_size + ido);
+        WideVec ci3 = Wide::load2(x2 + leg_size + 1, x2 + leg_size + ido + 1);
         wide_cplxmulconj<L>(cr3, ci3, wa3 + i - 2);
         const WideVec xr0 = Wide::load2(x0, x0 + ido);
         const WideVec xi0 = Wide::load2(x0 + 1, x0 + ido + 1);
@@ -388,8 +391,8 @@ template <class L> struct RealPass<L, 4>
         Wide::store2(y1 + 1, y1 + 4 * ido + 1, Wide::sub(tr4, ti3));
         keep_pointers(x0, x2, y0, y2, y1, y3);
       }
-      lastf(leg0, l1ido, block, ido);
-      lastf(leg0 + ido, l1ido, block + 4 * ido, ido);
+      lastf(leg0, leg_size, block, ido);
+      lastf(leg0 + ido, leg_size, block + 4 * ido, ido);
     }
   }
 
@@ -397,7 +400,7 @@ template <class L> struct RealPass<L, 4>
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int flags)
   {
-    const int l1ido = l1 * ido;
+    const int leg_size = l1 * ido;
     if constexpr (wide_rows) {
       if (flags & PASS_TWO_ROWS) {
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
@@ -417,18 +420,18 @@ template <class L> struct RealPass<L, 4>
       return;
     }
     Vec* block = ch;
-    for (int k = 0; k < l1ido; k += ido, block += 4 * ido) firstf(cc + k, l1ido, block, ido);
+    for (int k = 0; k < leg_size; k += ido, block += 4 * ido) firstf(cc + k, leg_size, block, ido);
     if (ido < 2) return;
     if (ido == 3) {
       // one pair per row: i = 2, ic = 1
-      for (int k = 0; k < l1ido; k += 3) {
-        bflyf(cc + k + 1, l1ido, wa1, wa2, wa3, ch + 4 * k + 1, ch + 4 * k + 3, ch + 4 * k + 7,
+      for (int k = 0; k < leg_size; k += 3) {
+        bflyf(cc + k + 1, leg_size, wa1, wa2, wa3, ch + 4 * k + 1, ch + 4 * k + 3, ch + 4 * k + 7,
               ch + 4 * k + 9);
       }
       return;
     }
     if (ido != 2) {
-      for (int k = 0; k < l1ido; k += ido) {
+      for (int k = 0; k < leg_size; k += ido) {
         // the rows 0 to 3 of the block
         Vec* ch0 = ch + 4 * k;
         Vec* ch1 = ch + 4 * k + ido;
@@ -440,13 +443,13 @@ template <class L> struct RealPass<L, 4>
             prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
             prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
           }
-          bflyf(cc + k + i - 1, l1ido, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, ch0 + i - 1,
+          bflyf(cc + k + i - 1, leg_size, wa1 + i - 2, wa2 + i - 2, wa3 + i - 2, ch0 + i - 1,
                 ch1 + ic - 1, ch2 + i - 1, ch3 + ic - 1);
         }
       }
       if (ido % 2 == 1) return;
     }
-    for (int k = 0; k < l1ido; k += ido) lastf(cc + k, l1ido, ch + 4 * k, ido);
+    for (int k = 0; k < leg_size; k += ido) lastf(cc + k, leg_size, ch + 4 * k, ido);
   }
 
   // the butterfly of radb4 for the pair (i-1, i) of the legs: the pair of leg j goes to d[j*ds],
@@ -500,13 +503,13 @@ template <class L> struct RealPass<L, 4>
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int flags, const bool lines)
   {
-    const int l1ido = l1 * ido;
-    for (int k = 0; k < l1ido; k += ido) {
+    const int leg_size = l1 * ido;
+    for (int k = 0; k < leg_size; k += ido) {
       const Vec* RESTRICT block = cc + 4 * k;
       Vec* RESTRICT       ch0   = ch + k;
-      Vec* RESTRICT       ch1   = ch0 + l1ido;
-      Vec* RESTRICT       ch2   = ch0 + 2 * l1ido;
-      Vec* RESTRICT       ch3   = ch0 + 3 * l1ido;
+      Vec* RESTRICT       ch1   = ch0 + leg_size;
+      Vec* RESTRICT       ch2   = ch0 + 2 * leg_size;
+      Vec* RESTRICT       ch3   = ch0 + 3 * leg_size;
       Reg                 o[8], q[8], c0, c1, c2, c3, e0, e1, e2, e3;
       firstb(block[0], block[2 * ido - 1], block[2 * ido], block[4 * ido - 1], c0, c1, c2, c3);
       if (lines && per_line == 4) {
@@ -587,17 +590,17 @@ template <class L> struct RealPass<L, 4>
                                     const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                     const Scalar* RESTRICT wa3, const int flags)
   {
-    const int l1ido = l1 * ido;
-    for (int k = 0; k < l1ido; k += 2 * ido) {
+    const int leg_size = l1 * ido;
+    for (int k = 0; k < leg_size; k += 2 * ido) {
       const Vec* block = cc + 4 * k;
       Vec*       leg0  = ch + k;
       // the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3
       const Vec *x0 = block + 1, *x2 = block + 2 * ido + 1;
       const Vec *x3 = block + 4 * ido - 3, *x1 = block + 2 * ido - 3;
       // the pairs of the legs
-      Vec *y0 = leg0 + 1, *y1 = y0 + l1ido, *y2 = y0 + 2 * l1ido, *y3 = y0 + 3 * l1ido;
-      firstb(block, ido, leg0, l1ido);
-      firstb(block + 4 * ido, ido, leg0 + ido, l1ido);
+      Vec *y0 = leg0 + 1, *y1 = y0 + leg_size, *y2 = y0 + 2 * leg_size, *y3 = y0 + 3 * leg_size;
+      firstb(block, ido, leg0, leg_size);
+      firstb(block + 4 * ido, ido, leg0 + ido, leg_size);
       for (int i  = 2; i < ido;
            i += 2, x0 += 2, x2 += 2, x3 -= 2, x1 -= 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
@@ -639,8 +642,8 @@ template <class L> struct RealPass<L, 4>
         Wide::store2(y3 + 1, y3 + ido + 1, ci3);
         keep_pointers(x0, x2, x3, x1, y0, y1, y2, y3);
       }
-      lastb(block, ido, leg0, l1ido);
-      lastb(block + 4 * ido, ido, leg0 + ido, l1ido);
+      lastb(block, ido, leg0, leg_size);
+      lastb(block + 4 * ido, ido, leg0 + ido, leg_size);
     }
   }
 
@@ -648,7 +651,7 @@ template <class L> struct RealPass<L, 4>
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int flags)
   {
-    const int l1ido = l1 * ido;
+    const int leg_size = l1 * ido;
     if constexpr (wide_rows) {
       if (flags & PASS_TWO_ROWS) {
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
@@ -670,12 +673,12 @@ template <class L> struct RealPass<L, 4>
     // This loop has a counter and does not advance pointers. With pointers, GCC would make no
     // separate loop for ido == 1, and Clang would unroll the loop for x86. Both make short
     // transforms slower.
-    for (ptrdiff_t k = 0; k < l1; ++k) firstb(cc + 4 * ido * k, ido, ch + ido * k, l1ido);
+    for (ptrdiff_t k = 0; k < l1; ++k) firstb(cc + 4 * ido * k, ido, ch + ido * k, leg_size);
     if (ido < 2) return;
     if (ido == 3) {
       // one pair per row: i = 2, ic = 1
-      for (int k = 0; k < l1ido; k += 3) {
-        bflyb(cc + 4 * k, 3, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
+      for (int k = 0; k < leg_size; k += 3) {
+        bflyb(cc + 4 * k, 3, 2, wa1, wa2, wa3, ch + k + 1, leg_size);
       }
       return;
     }
@@ -683,20 +686,20 @@ template <class L> struct RealPass<L, 4>
       // One pair per row here too. The nested loops below are slower, because they compute the
       // addresses for the loop over i again for each row. Without block_loop_min_bytes, rowsb
       // takes every pass with ido == 4.
-      for (int k = 0; k < l1ido; k += 4) {
-        bflyb(cc + 4 * k, 4, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
+      for (int k = 0; k < leg_size; k += 4) {
+        bflyb(cc + 4 * k, 4, 2, wa1, wa2, wa3, ch + k + 1, leg_size);
       }
     } else if (ido != 2) {
-      for (int k = 0; k < l1ido; k += ido) {
+      for (int k = 0; k < leg_size; k += ido) {
         Vec* RESTRICT y0 = ch + k + 1;  // the pair of leg 0
         for (int i = 2; i < ido; i += 2, y0 += 2) {
-          if (flags & PASS_PREFETCH) prefetch_rows<L, 4>(y0, l1ido);
-          bflyb(cc + 4 * k, ido, i, wa1, wa2, wa3, y0, l1ido);
+          if (flags & PASS_PREFETCH) prefetch_rows<L, 4>(y0, leg_size);
+          bflyb(cc + 4 * k, ido, i, wa1, wa2, wa3, y0, leg_size);
         }
       }
       if (ido % 2 == 1) return;
     }
-    for (int k = 0; k < l1ido; k += ido) lastb(cc + 4 * k, ido, ch + k, l1ido);
+    for (int k = 0; k < leg_size; k += ido) lastb(cc + 4 * k, ido, ch + k, leg_size);
   }
 
   template <int F>

@@ -37,20 +37,20 @@ template <class L> struct CplxPass<L, 2>
   static NEVER_INLINE(void) passf2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, Scalar fsign)
   {
-    const int l1ido = l1 * ido;
+    const int leg_size = l1 * ido;
     if (ido <= 2) {
-      for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 2 * ido) {
+      for (int k = 0; k < leg_size; k += ido, ch += ido, cc += 2 * ido) {
         const Vec* cc1 = cc + ido;
-        Vec*       ch1 = ch + l1ido;
+        Vec*       ch1 = ch + leg_size;
         ch[0]          = VADD(cc[0], cc1[0]);
         ch1[0]         = VSUB(cc[0], cc1[0]);
         ch[1]          = VADD(cc[1], cc1[1]);
         ch1[1]         = VSUB(cc[1], cc1[1]);
       }
     } else {
-      for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 2 * ido) {
+      for (int k = 0; k < leg_size; k += ido, ch += ido, cc += 2 * ido) {
         const Vec* cc1 = cc + ido;
-        Vec*       ch1 = ch + l1ido;
+        Vec*       ch1 = ch + leg_size;
         for (int i = 0; i < ido - 1; i += 2) {
           Reg       dr1 = VSUB(cc[i], cc1[i]);
           Reg       di1 = VSUB(cc[i + 1], cc1[i + 1]);
@@ -137,12 +137,12 @@ template <class L> struct CplxPass<L, 3>
   static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2)
   {
-    const int l1ido = l1 * ido;
+    const int leg_size = l1 * ido;
     assert(ido >= 2);
-    for (int k = 0; k < l1ido; k += ido, cc += 3 * ido, ch += ido) {
+    for (int k = 0; k < leg_size; k += ido, cc += 3 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
-        if (F & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, l1ido);
-        bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, ch + i, l1ido);
+        if (F & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, leg_size);
+        bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, ch + i, leg_size);
       }
     }
   }
@@ -273,42 +273,42 @@ template <class L> struct CplxPass<L, 4>
   static ALWAYS_INLINE(void) steps(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
   {
-    const int l1ido = l1 * ido;
+    const int leg_size = l1 * ido;
     if (ido == 2) {
-      for (int k = 0; k < l1ido; k += E * ido, ch += E * ido, cc += 4 * E * ido) {
-        if (F & PASS_PREFETCH) prefetch_rows<L, 4>(ch, l1ido);
+      for (int k = 0; k < leg_size; k += E * ido, ch += E * ido, cc += 4 * E * ido) {
+        if (F & PASS_PREFETCH) prefetch_rows<L, 4>(ch, leg_size);
         if constexpr (E == 1) {
-          bfly2<Sign>(cc, ch, l1ido);
+          bfly2<Sign>(cc, ch, leg_size);
         } else {
           Reg o[8], q[8];  // the outputs of the two elements
           bfly2<Sign>(cc, o, 2);
           bfly2<Sign>(cc + 4 * ido, q, 2);
           for (int j = 0; j < 4; ++j) {
-            ch[j * l1ido]     = o[2 * j];
-            ch[j * l1ido + 1] = o[2 * j + 1];
-            ch[j * l1ido + 2] = q[2 * j];
-            ch[j * l1ido + 3] = q[2 * j + 1];
+            ch[j * leg_size]     = o[2 * j];
+            ch[j * leg_size + 1] = o[2 * j + 1];
+            ch[j * leg_size + 2] = q[2 * j];
+            ch[j * leg_size + 3] = q[2 * j + 1];
           }
         }
       }
       return;
     }
-    for (int k = 0; k < l1ido; k += ido, ch += ido, cc += 4 * ido) {
+    for (int k = 0; k < leg_size; k += ido, ch += ido, cc += 4 * ido) {
       for (int i = 0; i < ido - 1; i += 2 * E) {
         const Vec* x = cc + i;
         Vec*       y = ch + i;
-        if (F & PASS_PREFETCH) prefetch_rows<L, 4>(y, l1ido);
+        if (F & PASS_PREFETCH) prefetch_rows<L, 4>(y, leg_size);
         if constexpr (E == 1) {
-          bfly<Sign>(x, ido, wa1 + i, wa2 + i, wa3 + i, y, l1ido);
+          bfly<Sign>(x, ido, wa1 + i, wa2 + i, wa3 + i, y, leg_size);
         } else {
           Reg o[8], q[8];
           bfly<Sign>(x, ido, wa1 + i, wa2 + i, wa3 + i, o, 2);
           bfly<Sign>(x + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, q, 2);
           for (int j = 0; j < 4; ++j) {
-            y[j * l1ido]     = o[2 * j];
-            y[j * l1ido + 1] = o[2 * j + 1];
-            y[j * l1ido + 2] = q[2 * j];
-            y[j * l1ido + 3] = q[2 * j + 1];
+            y[j * leg_size]     = o[2 * j];
+            y[j * leg_size + 1] = o[2 * j + 1];
+            y[j * leg_size + 2] = q[2 * j];
+            y[j * leg_size + 3] = q[2 * j + 1];
           }
         }
       }
@@ -318,23 +318,23 @@ template <class L> struct CplxPass<L, 4>
   // body() for ido > 2 and an even l1: the same row of the blocks k and
   // k+1 in each register (see L::wide). Input j of element i/2 of block k is
   // cc[i + j*ido], of block k+1 cc[i + (j+4)*ido]; output j goes to
-  // ch[i + j*l1ido], of block k+1 to ch[i + j*l1ido + ido]. The loop steps
+  // ch[i + j*leg_size], of block k+1 to ch[i + j*leg_size + ido]. The loop steps
   // only three input and four output pointers and addresses all sixteen
   // streams from them, so that no address has to be reloaded from the stack.
   template <int F, int Sign>
   static ALWAYS_INLINE(void) rows2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
   {
-    const int l1ido = l1 * ido;
-    for (int k = 0; k < l1ido; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
+    const int leg_size = l1 * ido;
+    for (int k = 0; k < leg_size; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
       // the rows 0, 3 and 6 of the eight of the blocks k and k+1
       const Vec* x0 = cc;
       const Vec* x3 = cc + 3 * ido;
       const Vec* x6 = cc + 6 * ido;
       Vec*       y0 = ch;
-      Vec*       y1 = ch + l1ido;
-      Vec*       y2 = ch + 2 * l1ido;
-      Vec*       y3 = ch + 3 * l1ido;
+      Vec*       y1 = ch + leg_size;
+      Vec*       y2 = ch + 2 * leg_size;
+      Vec*       y3 = ch + 3 * leg_size;
       for (int i  = 0; i < ido - 1;
            i += 2, x0 += 2, x3 += 2, x6 += 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
@@ -402,25 +402,25 @@ template <class L> struct CplxPass<L, 4>
   template <int F, int Sign, int E, bool Interleaved>
   static ALWAYS_INLINE(void) ri2(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
-    const int l1ido = 2 * l1;
-    for (int k = 0; k < l1ido; k += 2 * E) {
+    const int leg_size = 2 * l1;
+    for (int k = 0; k < leg_size; k += 2 * E) {
       // With pointers that step instead, Clang needs one more instruction in the loop.
       const Vec* x = cc + 4 * k;
       Vec*       y = ch + k;
       WideVec    y0, y1, y2, y3;
 
       [[maybe_unused]] WideVec z0, z1, z2, z3;  // the second element
-      if (F & PASS_PREFETCH) prefetch_rows<L, 4>(y, l1ido);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 4>(y, leg_size);
       bfly_ri<Sign>(x, y0, y1, y2, y3);
       if constexpr (E == 2) bfly_ri<Sign>(x + 8, z0, z1, z2, z3);
       wide_store_element<L, Interleaved>(y, 0, y0);
       if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 2, z0);
-      wide_store_element<L, Interleaved>(y, l1ido, y1);
-      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, l1ido + 2, z1);
-      wide_store_element<L, Interleaved>(y, 2 * l1ido, y2);
-      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 2 * l1ido + 2, z2);
-      wide_store_element<L, Interleaved>(y, 3 * l1ido, y3);
-      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 3 * l1ido + 2, z3);
+      wide_store_element<L, Interleaved>(y, leg_size, y1);
+      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, leg_size + 2, z1);
+      wide_store_element<L, Interleaved>(y, 2 * leg_size, y2);
+      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 2 * leg_size + 2, z2);
+      wide_store_element<L, Interleaved>(y, 3 * leg_size, y3);
+      if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 3 * leg_size + 2, z3);
     }
   }
 
@@ -457,16 +457,16 @@ template <class L> struct CplxPass<L, 4>
       ri2<F, +1, E, true>(l1, cc, ch);
       return;
     }
-    const int l1ido = 2 * l1;
-    for (int k = 0; k < l1ido; k += 2 * E, ch += 2 * E, cc += 8 * E) {
+    const int leg_size = 2 * l1;
+    for (int k = 0; k < leg_size; k += 2 * E, ch += 2 * E, cc += 8 * E) {
       Reg                  o[8];
       [[maybe_unused]] Reg q[8];  // the second element
-      if (F & PASS_PREFETCH) prefetch_rows<L, 4>(ch, l1ido);
+      if (F & PASS_PREFETCH) prefetch_rows<L, 4>(ch, leg_size);
       bfly2<+1>(cc, o, 2);
       if constexpr (E == 1) {
         for (int j = 0; j < 4; ++j) {
           const Reg re = o[2 * j], im = o[2 * j + 1];
-          INTERLEAVE2_AT(re, im, ch, j * l1ido);
+          INTERLEAVE2_AT(re, im, ch, j * leg_size);
         }
       } else {
         bfly2<+1>(cc + 8, q, 2);
@@ -474,10 +474,10 @@ template <class L> struct CplxPass<L, 4>
           Reg a0, a1, a2, a3;
           INTERLEAVE2(o[2 * j], o[2 * j + 1], a0, a1);
           INTERLEAVE2(q[2 * j], q[2 * j + 1], a2, a3);
-          ch[j * l1ido]     = a0;
-          ch[j * l1ido + 1] = a1;
-          ch[j * l1ido + 2] = a2;
-          ch[j * l1ido + 3] = a3;
+          ch[j * leg_size]     = a0;
+          ch[j * leg_size + 1] = a1;
+          ch[j * leg_size + 2] = a2;
+          ch[j * leg_size + 3] = a3;
         }
       }
     }
@@ -621,11 +621,11 @@ template <class L> struct CplxPass<L, 5>
                                   const Scalar* wa4)
   {
     const Scalar ti11 = sin1 * Sign, ti12 = sin2 * Sign;
-    const int    l1ido = l1 * ido;
+    const int    leg_size = l1 * ido;
     assert(ido >= 2);
-    for (int k = 0; k < l1ido; k += ido, cc += 5 * ido, ch += ido) {
+    for (int k = 0; k < leg_size; k += ido, cc += 5 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
-        bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ti11, ti12, ch + i, l1ido);
+        bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ti11, ti12, ch + i, leg_size);
       }
     }
   }
