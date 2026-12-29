@@ -42,6 +42,7 @@ struct Factors
   {
     int radix, copies;
   };
+
   // the factors of n in the order of `parts`. Their product is n.
   template <int Parts> constexpr Factors(int n, const Repeated (&parts)[Parts]) : length(n)
   {

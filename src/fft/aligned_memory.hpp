@@ -21,6 +21,7 @@ namespace {
 
 // Allocates aligned memory. The result is a null pointer if there is no memory.
 void* aligned_malloc(size_t bytes) { return PF_PUBLIC_NAME(aligned_malloc)(bytes); }
+
 // Frees the memory of aligned_malloc. A null pointer is allowed.
 void aligned_free(void* memory) { PF_PUBLIC_NAME(aligned_free)(memory); }
 
@@ -29,14 +30,19 @@ class AlignedMemory
 public:
   // If there is no memory, the object is empty, and the conversion to bool gives false.
   explicit AlignedMemory(size_t bytes) : memory(aligned_malloc(bytes)) {}
+
   AlignedMemory(const AlignedMemory&)            = delete;
   AlignedMemory& operator=(const AlignedMemory&) = delete;
+
   // `other` is empty after a move.
   AlignedMemory(AlignedMemory&& other) noexcept : memory(other.memory) { other.memory = nullptr; }
+
   AlignedMemory& operator=(AlignedMemory&&) = delete;
+
   ~AlignedMemory() { aligned_free(memory); }
 
   explicit operator bool() const { return memory != nullptr; }
+
   // The block, without a type. The caller casts it to the type of its elements.
   void* get() const { return memory; }
 

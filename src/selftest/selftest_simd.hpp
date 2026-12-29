@@ -121,6 +121,7 @@ static void interleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout::
   lo->v = l;
   hi->v = h;
 }
+
 static void uninterleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout::Union* even,
                             MainLayout::Union* odd)
 {
@@ -130,6 +131,7 @@ static void uninterleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout
   even->v = e;
   odd->v  = o;
 }
+
 static void transpose4_u(MainLayout::Union* a, MainLayout::Union* b, MainLayout::Union* c,
                          MainLayout::Union* d)
 {

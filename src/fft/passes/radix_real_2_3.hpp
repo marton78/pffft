@@ -93,6 +93,7 @@ template <class L> struct RealPass<L, 2>
     assert(l1 == 1 && ido % 2 == 1);
     radf2(ido, cc, ch, wa);
   }
+
   static ALWAYS_INLINE(void) backward(int /* pf */, int ido, [[maybe_unused]] int l1,
                                       const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa)
   {
@@ -312,6 +313,7 @@ template <class L> struct RealPass<L, 3>
   {
     bodyf<F>(ido, l1, cc, ch, wa1, wa2);
   }
+
   template <int F>
   static NEVER_INLINE(void) radb3(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2)
@@ -326,6 +328,7 @@ template <class L> struct RealPass<L, 3>
     with_flags<L, 0, PF_ALL>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radf3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
+
   static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                       Vec* RESTRICT ch, const Scalar* wa)
   {

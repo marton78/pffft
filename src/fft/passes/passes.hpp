@@ -46,7 +46,9 @@ struct Plan
   Pass pass[Factors::max_count];
 
   const Pass* first() const { return pass; }
+
   const Pass* leaf() const { return pass + levels; }  // the first pass of the leaf blocks
+
   const Pass* end() const { return pass + count; }
 
   // Only length 1 has no pass. Then there is no last pass, and no pass that knows the length.
@@ -55,6 +57,7 @@ struct Plan
     assert(count > 0);
     return pass + count - 1;
   }
+
   // the number of elements of the transform
   int length() const
   {
@@ -90,6 +93,7 @@ template <class L> struct Passes
     {
       assert(work1 != work2);
     }
+
     // Not `in = out`: with that, Clang's drivers for 64-bit Arm execute a few instructions more.
     ALWAYS_INLINE(void) swap()
     {
@@ -101,6 +105,7 @@ template <class L> struct Passes
         in  = work1;
       }
     }
+
     // The output of the last pass, to be called after swap(). `in` is then one of the work arrays
     // and not the input of the transform, so the cast may remove const.
     // Without the cast, as in `in == work1 ? work1 : work2`, the compilers make other code.

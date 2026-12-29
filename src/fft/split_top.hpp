@@ -71,12 +71,15 @@ template <class L> struct SplitTop
 
   // the radices that have kernels
   static constexpr bool has_radix(int p) { return p == 3 || p == 4 || p == 5; }
+
   // the largest of them: x in body() and the chunks that
   // split_top_stack_ps() has on the stack are made for it
   static constexpr int max_radix = 5;
+
   // whether a kernel can do the first pass of a transform of p*M elements, of radix p, together
   // with the step before it
   static constexpr bool fused(int p, int M) { return has_radix(p) && M % 4 == 0; }
+
   // the backward modes preprocess this many bytes of each block at a time
   static constexpr size_t chunk_bytes = 131072;
   // in place they have an array of this size on the stack, for the chunks of

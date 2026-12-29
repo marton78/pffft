@@ -92,6 +92,7 @@ template <class L> struct RealPass<L, 4>
     y0            = VADD(tr1, tr2);
     y3            = VSUB(tr2, tr1);
   }
+
   static ALWAYS_INLINE(void) firstf(const Vec* leg0, ptrdiff_t l1ido, Vec* block, int ido)
   {
     Reg y0, y1, y2, y3;
@@ -101,6 +102,7 @@ template <class L> struct RealPass<L, 4>
     block[2 * ido]     = y2;
     block[4 * ido - 1] = y3;
   }
+
   // The four elements of the block: j = 0 and 2 are the last elements of the rows 0 and 2, j = 1
   // and 3 the first elements of the rows 1 and 3.
   static ALWAYS_INLINE(void) lastf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
@@ -114,6 +116,7 @@ template <class L> struct RealPass<L, 4>
     y1                              = VSUB(ti1, x2);
     y3                              = VADD(ti1, x2);
   }
+
   static ALWAYS_INLINE(void) lastf(const Vec* leg0, int l1ido, Vec* block, int ido)
   {
     Reg        y0, y1, y2, y3;
@@ -124,6 +127,7 @@ template <class L> struct RealPass<L, 4>
     block[3 * ido - 1] = y2;
     block[3 * ido]     = y3;
   }
+
   static ALWAYS_INLINE(void) firstb(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                     Reg& y3)
   {
@@ -137,6 +141,7 @@ template <class L> struct RealPass<L, 4>
     y1                      = VSUB(tr1, tr4);
     y3                      = VADD(tr1, tr4);
   }
+
   static ALWAYS_INLINE(void) firstb(const Vec* block, int ido, Vec* leg0, ptrdiff_t l1ido)
   {
     Reg y0, y1, y2, y3;
@@ -146,6 +151,7 @@ template <class L> struct RealPass<L, 4>
     leg0[2 * l1ido] = y2;
     leg0[3 * l1ido] = y3;
   }
+
   static ALWAYS_INLINE(void) lastb(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                    Reg& y3)
   {
@@ -159,6 +165,7 @@ template <class L> struct RealPass<L, 4>
     y2                              = VADD(ti2, ti2);
     y3                              = SVMUL(minus_sqrt2, VADD(ti1, tr1));
   }
+
   static ALWAYS_INLINE(void) lastb(const Vec* block, int ido, Vec* leg0, int l1ido)
   {
     Reg y0, y1, y2, y3;
@@ -211,6 +218,7 @@ template <class L> struct RealPass<L, 4>
     line[2] = v2;
     line[3] = v3;
   }
+
   static ALWAYS_INLINE(void) store_line(Vec* line, Reg v0, Reg v1)
   {
     line[0] = v0;
@@ -693,6 +701,7 @@ template <class L> struct RealPass<L, 4>
   {
     bodyf(ido, l1, cc, ch, wa1, wa2, wa3, F);
   }
+
   template <int F>
   static NEVER_INLINE(void) radb4(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
@@ -709,6 +718,7 @@ template <class L> struct RealPass<L, 4>
       radf4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
     });
   }
+
   static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                       Vec* RESTRICT ch, const Scalar* wa)
   {

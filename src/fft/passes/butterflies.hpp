@@ -47,6 +47,7 @@ ALWAYS_INLINE(RegOf<L>) add_signed(RegOf<L> a, RegOf<L> b)
   using Ops [[maybe_unused]] = typename L::Ops;
   return Sign < 0 ? VSUB(a, b) : VADD(a, b);
 }
+
 template <class L, int Sign>
 ALWAYS_INLINE(RegOf<L>) sub_signed(RegOf<L> a, RegOf<L> b)
 {
@@ -106,6 +107,7 @@ ALWAYS_INLINE(WideVecOf<L>) wide_add_signed(WideVecOf<L> a, WideVecOf<L> b)
 {
   return Sign < 0 ? L::Wide::sub(a, b) : L::Wide::add(a, b);
 }
+
 template <class L, int Sign>
 ALWAYS_INLINE(WideVecOf<L>) wide_sub_signed(WideVecOf<L> a, WideVecOf<L> b)
 {
@@ -176,6 +178,7 @@ template <class P> ALWAYS_INLINE(void) keep_pointer([[maybe_unused]] P*& p)
   __asm__("" : "+r"(p));
 #endif
 }
+
 template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointer(p), ...); }
 }  // namespace
 

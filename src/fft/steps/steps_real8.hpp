@@ -107,6 +107,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         im[7] = ai + bi;
       }
     }
+
     // the inverse of finalize, times 8
     ALWAYS_INLINE(void) preprocess(Scalar* first, Scalar* last) const
     {
@@ -154,6 +155,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         x[lanes]  = im[S];
       });
     }
+
     ALWAYS_INLINE(void) load(const Vec* block0)
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
@@ -162,6 +164,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         im[S]           = x[lanes];
       });
     }
+
     // In the canonical order. Two pairs next to each other are half = n / 2 pairs apart, and that
     // is 16 * blocks scalars. The pairs s >= 4 are conjugated and in the falling order.
     ALWAYS_INLINE(void) store_ordered(Vec* out, ptrdiff_t blocks) const
@@ -172,6 +175,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         x[1]      = S < 4 ? im[S] : -im[S];
       });
     }
+
     ALWAYS_INLINE(void) load_ordered(const Vec* in, ptrdiff_t blocks)
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
@@ -190,6 +194,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     {
       call_with<0, 1, 2, 3, 4, 5, 6, 7>(call);
     }
+
     template <int... S, class Call> static ALWAYS_INLINE(void) call_with(const Call& call)
     {
       (call(std::integral_constant<int, S>{}), ...);
@@ -205,10 +210,12 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   {
     return as_scalars(x) + 32 * (8 - s) * blocks;
   }
+
   static ALWAYS_INLINE(const Scalar*) row_end(const Vec* x, int s, ptrdiff_t blocks)
   {
     return as_scalars(x) + 32 * (8 - s) * blocks;
   }
+
   static ALWAYS_INLINE(void) store_rows_up(const Block& b, Vec* out, ptrdiff_t k, ptrdiff_t blocks)
   {
     Scalar* row = as_scalars(out + 2 * k);  // in row 0. Row 2 is 32 * blocks scalars after it.
@@ -217,6 +224,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     Ops::template store_pairs<2, false>(row + 64 * blocks, b.r2, b.i2);
     Ops::template store_pairs<3, false>(row + 96 * blocks, b.r3, b.i3);
   }
+
   template <bool First>
   static ALWAYS_INLINE(void) store_ordered(const Block& b, Vec* out, ptrdiff_t k, ptrdiff_t blocks)
   {
@@ -245,6 +253,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   {
     Scalar re[4], im[4];
   };
+
   template <int S>
   static ALWAYS_INLINE(void) store_line_down(Scalar* line, Vec re, Vec im, Carry& carry)
   {
@@ -254,6 +263,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     carry.re[S - 4] = re0;
     carry.im[S - 4] = im0;
   }
+
   static ALWAYS_INLINE(void) store_ordered_lines(const Block& b, Vec* out, ptrdiff_t k,
                                                  ptrdiff_t blocks, Carry& carry)
   {
@@ -265,6 +275,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     store_line_down<6>(row_end(out, 6, blocks) + first, b.r6, VSUB(zero, b.i6), carry);
     store_line_down<7>(row_end(out, 7, blocks) + first, b.r7, VSUB(zero, b.i7), carry);
   }
+
   template <bool First>
   static ALWAYS_INLINE(void) load_ordered(Block& b, const Vec* in, ptrdiff_t k, ptrdiff_t blocks)
   {
@@ -312,6 +323,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   {
     return reinterpret_cast<const Vec*>(reinterpret_cast<uintptr_t>(p) - sizeof(Vec));
   }
+
   static ALWAYS_INLINE(Vec*) vector_before(Vec* p)
   {
     return reinterpret_cast<Vec*>(reinterpret_cast<uintptr_t>(p) - sizeof(Vec));
@@ -326,6 +338,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     Ops::template load_block8<First>(vector_before(in), b);
     b.finalize(e + block_twiddles * k);
   }
+
   // preprocess, and block k to the array out of the passes
   template <bool First>
   static ALWAYS_INLINE(void) preprocess_block(Block& b, Vec* out, ptrdiff_t k, const Vec* e)

@@ -65,6 +65,7 @@ template <class L> struct Reorder
       before = from;
     }
   }
+
   template <bool forward>
   static ALWAYS_INLINE(void) move_streams(bool real, ptrdiff_t blocks, const Scalar* in,
                                           Scalar* out)

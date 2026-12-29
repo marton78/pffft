@@ -78,6 +78,7 @@ template <class OpsT> struct WideOf<OpsT, std::void_t<typename OpsT::Wide>> : Op
 // whether a backend's struct has the function prefetch
 template <class OpsT, class = void> struct HasPrefetch : std::false_type
 {};
+
 template <class OpsT>
 struct HasPrefetch<OpsT, std::void_t<decltype(&OpsT::prefetch)>> : std::true_type
 {};
@@ -86,6 +87,7 @@ struct HasPrefetch<OpsT, std::void_t<decltype(&OpsT::prefetch)>> : std::true_typ
 // store_interleaved and load_interleaved
 template <class OpsT, class = void> struct HasInterleavedAccess : std::false_type
 {};
+
 template <class OpsT>
 struct HasInterleavedAccess<OpsT, std::void_t<decltype(OpsT::interleaved_access)>> : std::true_type
 {};
@@ -94,6 +96,7 @@ struct HasInterleavedAccess<OpsT, std::void_t<decltype(OpsT::interleaved_access)
 // transforms (steps_real8.hpp)
 template <class OpsT, class = void> struct HasRealTransforms : std::false_type
 {};
+
 template <class OpsT>
 struct HasRealTransforms<OpsT, std::void_t<decltype(OpsT::real_transforms)>> : std::true_type
 {};
@@ -180,16 +183,19 @@ using Scalar = SimdBackend::Scalar;
 // buffers have the alignment that the vectors need (Ops::buffer_align).
 
 // memory of vectors seen as scalars
-ALWAYS_INLINE(Scalar*)       as_scalars(void* p) { return static_cast<Scalar*>(p); }
+ALWAYS_INLINE(Scalar*) as_scalars(void* p) { return static_cast<Scalar*>(p); }
+
 ALWAYS_INLINE(const Scalar*) as_scalars(const void* p) { return static_cast<const Scalar*>(p); }
 
 // memory of scalars seen as the vectors of the layout L. (The layout is named, and the vector type
 // is not deduced: deduction would drop its alignment.)
 template <class L> using VecOf = typename L::Vec;
+
 template <class L> ALWAYS_INLINE(VecOf<L>*) as_vectors(typename L::Scalar* p)
 {
   return reinterpret_cast<VecOf<L>*>(p);
 }
+
 template <class L> ALWAYS_INLINE(const VecOf<L>*) as_vectors(const typename L::Scalar* p)
 {
   return reinterpret_cast<const VecOf<L>*>(p);

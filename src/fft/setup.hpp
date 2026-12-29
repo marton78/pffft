@@ -138,7 +138,8 @@ template <class L> struct Setup
   // The library uses the C library only. The global operators new and delete are in the runtime
   // of C++. `new` gives a null pointer if there is no memory.
   static ALWAYS_INLINE(void*) operator new(std::size_t size) noexcept { return malloc(size); }
-  static ALWAYS_INLINE(void)  operator delete(void* memory) { free(memory); }
+
+  static ALWAYS_INLINE(void) operator delete(void* memory) { free(memory); }
 
   // the thresholds of the tuning for a real or a complex transform
   static Kind kind_of(pffft_transform_t transform, const pffft_tuning_t& tuning)

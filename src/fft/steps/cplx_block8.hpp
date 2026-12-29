@@ -83,7 +83,8 @@ template <class Backend> struct CplxBlock<Layout<Backend, 8>>
 
   // The pointer to the array itself. With a struct that has blocks too, GCC makes longer loops.
   static ALWAYS_INLINE(const Vec*) ordered_input(const Vec* in, int /* blocks */) { return in; }
-  static ALWAYS_INLINE(Vec*)       ordered_output(Vec* out, int /* blocks */) { return out; }
+
+  static ALWAYS_INLINE(Vec*) ordered_output(Vec* out, int /* blocks */) { return out; }
 
   ALWAYS_INLINE(void) load_ordered(const Vec* in, int k, int blocks)
   {

@@ -166,6 +166,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     real_finalize_first_block(Ncvec, in, e, out);
     for (int k = 1; k < blocks; ++k) real_finalize_block(k, in, e, out + block_vecs * k);
   }
+
   static NEVER_INLINE(void) real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     real_finalize_body(Ncvec, in, out, e);
@@ -322,6 +323,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
       else real_finalize_reorder_blocks(blocks, in, out, e, o);
     }
   }
+
   static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
                                                   bool lines)
   {
@@ -431,6 +433,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     for (int k = 1; k < blocks; ++k) real_preprocess_block(k, in + block_vecs * k, e, out);
     real_preprocess_edges(Xr, Xi, Ncvec, out);
   }
+
   static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     real_preprocess_body(Ncvec, in, out, e);
@@ -483,6 +486,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     }
     real_preprocess_edges(Xr, Xi, Ncvec, out);
   }
+
   static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                     const Vec* e)
   {

@@ -66,10 +66,12 @@ template <class Backend> struct CplxBlock<Layout<Backend, 4>>
   {
     Vec *s0, *s1, *s2, *s3;
   };
+
   static ALWAYS_INLINE(OrderedInput) ordered_input(const Vec* in, int blocks)
   {
     return {in, in + 2 * blocks, in + 4 * blocks, in + 6 * blocks};
   }
+
   static ALWAYS_INLINE(OrderedOutput) ordered_output(Vec* out, int blocks)
   {
     return {out, out + 2 * blocks, out + 4 * blocks, out + 6 * blocks};

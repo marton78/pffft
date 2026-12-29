@@ -58,7 +58,8 @@ template <class L, bool Short = false> struct CplxSteps
     const Vec* src;
 
     ALWAYS_INLINE(const Vec*) get() const { return src; }
-    ALWAYS_INLINE(void)       advance(int elements = 1) { src += 2 * elements; }
+
+    ALWAYS_INLINE(void) advance(int elements = 1) { src += 2 * elements; }
   };
 
   // The elements in p blocks of M, as one level of a split transform leaves them. Element K is
@@ -70,7 +71,8 @@ template <class L, bool Short = false> struct CplxSteps
     int        j = 0;
 
     ALWAYS_INLINE(const Vec*) get() const { return src; }
-    ALWAYS_INLINE(void)       advance()
+
+    ALWAYS_INLINE(void) advance()
     {
       if (++j < p) src += 2 * size_t(M);
       else {
@@ -88,7 +90,8 @@ template <class L, bool Short = false> struct CplxSteps
     SplitPos&  pos;
 
     ALWAYS_INLINE(const Vec*) get() const { return src + 2 * pos.off; }
-    ALWAYS_INLINE(void)       advance() { pos.next(); }
+
+    ALWAYS_INLINE(void) advance() { pos.next(); }
   };
 
   // The complex finalize, and with reorder also zreorder forward. The cursor gives the elements of
@@ -152,6 +155,7 @@ template <class L, bool Short = false> struct CplxSteps
     ArrayCursor cursor{in};
     cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, false, false);
   }
+
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize(int Ncvec, const Vec* in, Vec* out,
                                                          const Vec* e)
   {
@@ -166,6 +170,7 @@ template <class L, bool Short = false> struct CplxSteps
     ArrayCursor cursor{in};
     cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, true, lines);
   }
+
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out,
                                                                  const Vec* e, bool lines)
   {
@@ -185,6 +190,7 @@ template <class L, bool Short = false> struct CplxSteps
       block.template store_transposed<way>(out + block_vecs * k);
     }
   }
+
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                            const Vec* e)
   {
@@ -214,6 +220,7 @@ template <class L, bool Short = false> struct CplxSteps
       block.template store_transposed<way>(out + block_vecs * k);
     }
   }
+
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in,
                                                                    Vec* out, const Vec* e)
   {

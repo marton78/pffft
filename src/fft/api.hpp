@@ -68,14 +68,17 @@ template <int Lanes> struct Api
 
   // the setup of this layout behind the public type, and the public type of a setup
   static ALWAYS_INLINE(Setup*) as_setup(SETUP_STRUCT* s) { return reinterpret_cast<Setup*>(s); }
+
   static ALWAYS_INLINE(const Setup*) as_setup(const SETUP_STRUCT* s)
   {
     return reinterpret_cast<const Setup*>(s);
   }
+
   static ALWAYS_INLINE(SETUP_STRUCT*) as_public(Setup* s)
   {
     return reinterpret_cast<SETUP_STRUCT*>(s);
   }
+
   static ALWAYS_INLINE(const SETUP_STRUCT*) as_public(const Setup* s)
   {
     return reinterpret_cast<const SETUP_STRUCT*>(s);

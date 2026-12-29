@@ -72,6 +72,7 @@ struct SplitPos
     int    p, j;
     size_t M;
   };
+
   Level  level[Factors::max_count];
   int    levels;
   size_t off;
@@ -118,10 +119,13 @@ struct LeafGroups
     count = 1;
     for (int l = 1; l < levels; ++l) count *= passes[l].ip;
   }
+
   // the first vector of the row in the first block of the group
   ALWAYS_INLINE(size_t) offset() const { return lower.off; }
+
   // only for a transform with several levels
   ALWAYS_INLINE(void) next_group() { lower.next(); }
+
   // To be called after the last group. With several levels, next_group() has then gone on to the
   // next vector of the first group, one of the eight.
   ALWAYS_INLINE(void) next_row(int levels) { lower.off += levels > 1 ? 7 : 8; }

@@ -63,6 +63,7 @@ template <class L, bool Real, int Length> struct ShortPlan
   {
     int ip, l1, ido, twiddles;
   };
+
   static constexpr ConstPass pass(int number)
   {
     ConstPass result{};
@@ -113,6 +114,7 @@ template <class L> struct ShortTransform
       Kernel::bodyf(pass.ido, pass.l1, in, out, wa, wa + pass.ido, wa + 2 * pass.ido, 0);
     else Kernel::bodyf(pass.l1, in, out);  // 6 and 8
   }
+
   template <class P, int K>
   static ALWAYS_INLINE(void) real_backward(const Vec* e, const Vec* in, Vec* out)
   {
@@ -123,6 +125,7 @@ template <class L> struct ShortTransform
       Kernel::bodyb(pass.ido, pass.l1, in, out, wa, wa + pass.ido, wa + 2 * pass.ido, 0);
     else Kernel::template bodyb<0>(pass.l1, in, out);  // 6 and 8
   }
+
   template <class P, int K, int Sign>
   static ALWAYS_INLINE(void) cplx(const Vec* e, const Vec* in, Vec* out)
   {
@@ -135,6 +138,7 @@ template <class L> struct ShortTransform
       Kernel::template body<0, Sign>(row, pass.l1, in, out, wa, wa + row, wa + 2 * row);
     else Kernel::template body<0, Sign, false>(pass.l1, in, out);  // 6 and 8
   }
+
   // the last backward pass, with its output interleaved
   template <class P, int K> static ALWAYS_INLINE(void) cplx_last_il(const Vec* in, Vec* out)
   {

@@ -295,6 +295,7 @@ template <class L> struct RealPass<L, 5>
   {
     bodyf<F>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
   }
+
   template <int F>
   static NEVER_INLINE(void) radb5(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
@@ -311,6 +312,7 @@ template <class L> struct RealPass<L, 5>
       radf5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
+
   static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                       Vec* RESTRICT ch, const Scalar* wa)
   {
@@ -369,6 +371,7 @@ template <class L> struct RealPass<L, 8>
     block[6]     = VADD(b2, t2);    // Im X3
     block[7]     = VSUB(s02, s13);  // X4
   }
+
   template <class Int>
   static ALWAYS_INLINE(void) firstb(const Vec* block, Vec* leg0, Int l1)
   {
@@ -412,10 +415,12 @@ template <class L> struct RealPass<L, 8>
     const Vec* RESTRICT cc_end = cc + l1;
     for (; cc < cc_end; cc += 1, ch += 8) firstf(cc, l1, ch);
   }
+
   static NEVER_INLINE(void) radf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     bodyf(l1, cc, ch);
   }
+
   static NEVER_INLINE(void) radf8_lines(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     for (int k = 0; k < l1; k += 2) {
@@ -429,6 +434,7 @@ template <class L> struct RealPass<L, 8>
       firstf(odd, 1, ch + 8 * k + 8);
     }
   }
+
   static NEVER_INLINE(void) radb8_lines(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     for (int k = 0; k < l1; k += 2) {
@@ -469,6 +475,7 @@ template <class L> struct RealPass<L, 8>
       if ((pf & lines) && l1 % 2 == 0) return radf8_lines(l1, cc, ch);
     radf8(l1, cc, ch);
   }
+
   // the kernel for the flags pf of the pass
   static ALWAYS_INLINE(void) backward(int pf, [[maybe_unused]] int ido, int l1,
                                       const Vec* RESTRICT cc, Vec* RESTRICT ch,
@@ -529,6 +536,7 @@ template <class L> struct RealPass<L, 6>
       ch    += 6;
     }
   }
+
   static NEVER_INLINE(void) radf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     bodyf(l1, cc, ch);
@@ -575,6 +583,7 @@ template <class L> struct RealPass<L, 6>
     assert(ido == 1);
     radf6(l1, cc, ch);
   }
+
   // the kernel for the flags pf of the pass
   static ALWAYS_INLINE(void) backward(int pf, [[maybe_unused]] int ido, int l1,
                                       const Vec* RESTRICT cc, Vec* RESTRICT ch,

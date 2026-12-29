@@ -55,20 +55,24 @@ template <class L> struct OpsTest
       ++numErrs;
     }
   }
+
   // the first n lanes of op's result
   NEVER_INLINE(void) expect(const char* op, const Scalar* got, const int* want, int n)
   {
     for (int k = 0; k < n; ++k) expect(op, k, got[k], want[k]);
   }
+
   template <int N> void expect(const char* op, const Scalar* got, const int (&want)[N])
   {
     expect(op, got, want, N);
   }
+
   template <int N> void expect(const char* op, Vec v, const int (&want)[N])
   {
     static_assert(N == L::lanes, "one expected value for each lane");
     expect_vector(op, v, want);
   }
+
   // Out of line, so that the operation has to give a whole vector. In line, the
   // compiler takes the lanes from where they are before it puts them together,
   // and an error of that step stays hidden.
@@ -139,6 +143,7 @@ template <class L> struct OpsTest
         expect("VSTORE_TRANSPOSE8", k, lane(back[2 * s], k), 8 * s + k + 1);
     if constexpr (L::has_real) eight_lanes_real();
   }
+
   // what the steps of the real transforms with eight lanes need (steps_real8.hpp)
   void eight_lanes_real()
   {
@@ -161,6 +166,7 @@ template <class L> struct OpsTest
     block8<false>();
     block8<true>();
   }
+
   template <int Group> void store_pairs()
   {
     const Vec                        a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 8);
@@ -170,12 +176,14 @@ template <class L> struct OpsTest
     Ops::template store_pairs<Group, true>(y + 2, a, b);
     expect("store_pairs reversed", y + 2, {8, 16, 7, 15, 6, 14, 5, 13, 4, 12, 3, 11, 2, 10, 1, 9});
   }
+
   template <bool From1> void block8()
   {
     struct
     {
       Vec r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7;
     } b;
+
     Vec rows[16], back[16];
     for (int s = 0; s < 16; ++s) {
       rows[s] = VADD(VLOAD_ALIGNED(x + 8 * (s % 8)), LD_PS1(Scalar(s / 8 * 64)));
@@ -193,6 +201,7 @@ template <class L> struct OpsTest
       for (int k = 0; k < 8; ++k)
         expect("store_block8", k, lane(back[s], k), From1 && s < 2 ? 0 : 8 * s + k + 1);
   }
+
   static Scalar lane(Vec v, int k)
   {
     Union u;

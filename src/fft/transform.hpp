@@ -58,6 +58,7 @@ template <class L> struct Transform
       CplxSteps<L>::cplx_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
     else CplxSteps<L>::cplx_finalize(setup->Ncvec, in, out, setup->e);
   }
+
   static ALWAYS_INLINE(void) real_finish(const Setup<L>* setup, const Vec* in, Vec* out,
                                          bool ordered)
   {
@@ -65,12 +66,14 @@ template <class L> struct Transform
       RealSteps<L>::real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
     else RealSteps<L>::real_finalize(setup->Ncvec, in, out, setup->e);
   }
+
   static ALWAYS_INLINE(void) cplx_prepare(const Setup<L>* setup, const Vec* in, Vec* out,
                                           bool ordered)
   {
     if (ordered) CplxSteps<L>::cplx_reorder_preprocess(setup->Ncvec, in, out, setup->e);
     else CplxSteps<L>::cplx_preprocess(setup->Ncvec, in, out, setup->e);
   }
+
   static ALWAYS_INLINE(void) real_prepare(const Setup<L>* setup, const Vec* in, Vec* out,
                                           bool ordered)
   {
