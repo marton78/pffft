@@ -6,7 +6,7 @@
    Contract: All functions are always inlined. A butterfly that several loops share is such a
    function too, in the struct of its pass (CplxPass<L, 3>::bfly).
 
-   Needs: nothing from the files before it. The functions are templates of the layout L, which
+   Needs: ALWAYS_INLINE (pffft_config.h). The functions are templates of the layout L, which
    comes later (layout.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -177,15 +177,3 @@ template <class P> ALWAYS_INLINE(void) keep_pointer([[maybe_unused]] P*& p)
 }
 template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointer(p), ...); }
 } /* namespace */
-
-/* The real row kernels (radf4, radb4) are left out with GCC: its code for them is slower than its
-   four-lane loops, but Clang's is faster (docs/tuning.md). GCC's complex row kernels are faster
-   too, and stay. PFFFT_WIDE_REAL_ROWS 0 leaves out only the real row kernels: radf4 and radb4 then
-   have no row variants, and wide_rows_min_real and wide_rows_max_real do nothing. */
-#ifndef PFFFT_WIDE_REAL_ROWS
-#  if defined(__GNUC__) && !defined(__clang__)
-#    define PFFFT_WIDE_REAL_ROWS 0
-#  else
-#    define PFFFT_WIDE_REAL_ROWS 1
-#  endif
-#endif

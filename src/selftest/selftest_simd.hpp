@@ -65,8 +65,8 @@
 /* The name of the backend that the transforms of this copy have. The function is
    in their object. In a build without SIMD variants it is exported, and an ELF
    shared library calls it by its hidden name (pffft_f32.cpp). */
-#if !defined(PFFFT_DISPATCH) && defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
-extern "C" __attribute__((visibility("hidden"))) const char* PF_VNAME(priv_simd_arch)(void);
+#if !defined(PFFFT_DISPATCH) && PFFFT_HIDDEN_ALIASES
+extern "C" PFFFT_HIDDEN const char* PF_VNAME(priv_simd_arch)(void);
 
 static const char* transforms_arch() { return PF_VNAME(priv_simd_arch)(); }
 #else

@@ -2,18 +2,12 @@
 //
 // Contract: see cplx_block.hpp.
 //
-// Needs: the layout (layout.hpp), CplxBlock (cplx_block.hpp).
+// Needs: the layout (layout.hpp), CplxBlock (cplx_block.hpp),
+// apple_arm_target (pffft_config.h).
 //
 // License: see pffft_priv_impl.hpp.
 
 namespace {
-
-// Whether the compiler targets an Apple CPU with the 64-bit Arm instructions
-#if defined(__APPLE__) && defined(__aarch64__)
-constexpr bool apple_arm_target = true;
-#else
-constexpr bool apple_arm_target = false;
-#endif
 
 template <class Backend> struct CplxBlock<Layout<Backend, 4>>
 {

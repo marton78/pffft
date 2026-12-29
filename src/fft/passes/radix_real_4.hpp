@@ -4,7 +4,7 @@
 
    Needs: the layout (layout.hpp), RealPass (radix.hpp), the flags and the prefetches
    (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp), M_SQRT2 and
-   M_SQRT1_2 (sizes.hpp).
+   M_SQRT1_2 (sizes.hpp), arm64_target and wide_real_rows (pffft_config.h).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -42,7 +42,7 @@ namespace {
     <PF_ALL>               with the prefetches (L::prefetch)
     <PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
     <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; L::wide
-                           and PFFFT_WIDE_REAL_ROWS)
+                           and wide_real_rows)
 
   In the always-inline functions here, pf and lines are arguments, not template
   parameters as in the other passes. Their callers pass constants. With
@@ -61,18 +61,14 @@ template <class L> struct RealPass<L, 4>
   /* the vectors of a 64-byte line, 4 or 2 where the layout has PF_LINES */
   static constexpr int per_line = 64 / sizeof(Vec);
   /* whether the row kernels are built */
-  static constexpr bool wide_rows = L::wide && PFFFT_WIDE_REAL_ROWS;
+  static constexpr bool wide_rows = L::wide && wide_real_rows;
   /* bodyf and bodyb take the loop block by block for an even ido, if a row has at
      most row_max_bytes and the input of the pass at least block_loop_min_bytes
      (the comment above says why). Each of them has this test in its own `if`:
      Clang compiles the passes to larger code if an inline function returns the
      answer. */
-  static constexpr size_t row_max_bytes = 2048;
-#if defined(__aarch64__) || defined(_M_ARM64)
-  static constexpr size_t block_loop_min_bytes = 64 * 1024;
-#else
-  static constexpr size_t block_loop_min_bytes = 0;
-#endif
+  static constexpr size_t row_max_bytes        = 2048;
+  static constexpr size_t block_loop_min_bytes = arm64_target ? 64 * 1024 : 0;
 
   /* The butterflies of the elements at the ends of the rows, which are not in a pair. firstf and
      firstb are for element 0 of the legs, lastf and lastb for element ido-1, with ido even. The
@@ -454,15 +450,10 @@ template <class L> struct RealPass<L, 4>
        makes long transforms much faster on a Cortex-A55. On x86 it would make the loop that stores
        whole lines use the stack more. */
     const Vec* x0 = block + i - 1;
-#if defined(__aarch64__) || defined(_M_ARM64)
-    const Vec* x1 = block + (2 * ido - i) - 1;
-    const Vec* x2 = block + (2 * ido + i) - 1;
-    const Vec* x3 = block + (4 * ido - i) - 1;
-#else
-    const Vec* x1 = block + 2 * ido - (i + 1);
-    const Vec* x2 = block + 2 * ido + i - 1;
-    const Vec* x3 = block + 4 * ido - (i + 1);
-#endif
+    const Vec* x1 = arm64_target ? block + (2 * ido - i) - 1 : block + 2 * ido - (i + 1);
+    const Vec* x2 = arm64_target ? block + (2 * ido + i) - 1 : block + 2 * ido + i - 1;
+    const Vec* x3 = arm64_target ? block + (4 * ido - i) - 1 : block + 4 * ido - (i + 1);
+
     const Reg tr1 = VSUB(x0[0], x3[0]);
     const Reg tr2 = VADD(x0[0], x3[0]);
     const Reg ti4 = VSUB(x2[0], x1[0]);

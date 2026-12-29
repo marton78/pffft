@@ -6,48 +6,25 @@
    same bits with every flag, if the compiler contracts only within an expression
    (butterflies.hpp).
 
-   Needs: nothing from the files before it.
+   Needs: ALWAYS_INLINE (pffft_config.h).
 
    License: see pffft_priv_impl.hpp. */
 
 /*
-  Prefetching the output of the passes (x86).
+  Prefetching the output of the passes, with a SIMD backend that has the function prefetch().
 
   Out of the L1 cache, the passes wait for their stores: each iteration writes to 2 to 8 output
   streams. So the passes prefetch each output stream PF_PREFETCH_DIST bytes ahead. docs/tuning.md
-  has the measurements. The prefetch is one for reading. One for writing (PREFETCHW) is not faster,
-  and not every x86 CPU has it.
+  has the measurements. The prefetch is one for reading, because one for writing is not faster.
 
   - Passes over arrays of less than the setup's prefetch_min_real or prefetch_min_complex bytes
     (pffft_tuning_t) have no prefetches: in the L1 cache these only cost time. For the first pass of
     a backward real transform, half of that is the limit (PF_FIRST). The setup decides which kernel
     a pass runs, f<PF_ALL> or f<0>. A test in each kernel would make short transforms slower.
   - Not in the complex passes of radix 5 (see CplxPass<L, 5>).
-  - Not on AMD Zen, which does not gain: the thresholds are "never" there (pffft_tuning.h). A build
-    whose compiler targets Zen (-march=znverN, or -march=native on such a CPU) has no kernels with
-    these prefetches. PFFFT_DISABLE_PREFETCH leaves out all prefetches, also those of
-    prefetch_rows_to_write().
-  - Not on WebAssembly, where Emscripten's _mm_prefetch does nothing.
-  - Not with eight lanes in double precision. A vector fills a cache line there, and the prefetches
-    make the transforms slower. So the struct of that backend (Avx512F64x8) has no prefetch().
-    Single precision with eight lanes (32-byte vectors) gains from them, as four lanes do.
+  - Not in a build whose prefetch_output_code is false (pffft_config.h).
 */
 namespace {
-/* Whether the build has prefetches at all. The option PFFFT_DISABLE_PREFETCH
-   leaves them out. */
-#if defined(PFFFT_DISABLE_PREFETCH) || defined(__EMSCRIPTEN__) || defined(__wasm__)
-constexpr bool prefetch_code = false;
-#else
-constexpr bool prefetch_code = true;
-#endif
-/* Whether the compiler targets AMD Zen. The passes then do not prefetch their
-   output. Extend the list when compilers add later Zen targets. */
-#if defined(__znver1__) || defined(__znver2__) || defined(__znver3__) || defined(__znver4__) || \
-    defined(__znver5__) || defined(__znver6__)
-constexpr bool zen_target = true;
-#else
-constexpr bool zen_target = false;
-#endif
 /* the distance in bytes: a constant, which the compiler folds into the
    instruction */
 constexpr int PF_PREFETCH_DIST = 128;

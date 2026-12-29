@@ -13,17 +13,11 @@
    Any other build has one variant, the backend that its compiler targets. Only
    four functions are here, the others are in pffft_f32.cpp and pffft_f64.cpp. */
 
+#include "../pffft_config.h"
 #include "pffft_dispatch.h"
 
 #define PD(name) PF_VCAT(PD_PREFIX, name)
 #define PD_VALIDATE(name) PF_VCAT3(validate_, PD_PREFIX, name)
-
-/* for the functions of other objects that the public headers do not declare */
-#if (defined(__ELF__) || defined(__MACH__)) && (defined(__GNUC__) || defined(__clang__))
-#  define PD_HIDDEN __attribute__((visibility("hidden")))
-#else
-#  define PD_HIDDEN
-#endif
 
 #ifdef PFFFT_DISPATCH
 
@@ -35,7 +29,7 @@
 
 /* the features of this CPU (PF_X86_*, PF_ARM_*, PF_RV_* or PF_PPC_*), from
    pffft_common.c, which detects them once */
-PD_HIDDEN unsigned pffft_priv_cpu_features(void);
+PFFFT_HIDDEN unsigned pffft_priv_cpu_features(void);
 
 /* The variants above the baseline of each precision, in order of
    preference (those of the table, src/variants/<architecture>.cmake, that
@@ -93,7 +87,7 @@ PFFFT_VARIANT_TABLE_TYPE(PD_T, PD_SETUP, PD_SCALAR)
 #define PD_EACH_VARIANT(X) X(baseline) PD_WITH_1(X) PD_WITH_2(X) PD_WITH_3(X) PD_WITH_4(X)
 
 /* the tables of the variants */
-#define PD_EXTERN(id) extern const PD_T PD_TABLE(id) PD_HIDDEN;
+#define PD_EXTERN(id) extern const PD_T PD_TABLE(id) PFFFT_HIDDEN;
 PD_EACH_VARIANT(PD_EXTERN)
 #undef PD_EXTERN
 #define PD_ENTRY(id) &PD_TABLE(id),
@@ -236,8 +230,8 @@ const char *PD(variant_name)(int k) {
    dispatch_tables */
 #define PD_VALIDATE_VARIANT(id, name) PF_VCAT(PF_VCAT3(validate_, PD_PREFIX, id), name)
 #define PD_EXTERN(id)                                             \
-  PD_HIDDEN void PD_VALIDATE_VARIANT(id, _simd)(void);            \
-  PD_HIDDEN int PD_VALIDATE_VARIANT(id, _simd_ex)(FILE *DbgOut);
+  PFFFT_HIDDEN void PD_VALIDATE_VARIANT(id, _simd)(void);            \
+  PFFFT_HIDDEN int PD_VALIDATE_VARIANT(id, _simd_ex)(FILE *DbgOut);
 PD_EACH_VARIANT(PD_EXTERN)
 #undef PD_EXTERN
 typedef struct PD(self_test) {
@@ -276,9 +270,9 @@ PFFFT_EXPORT int PD_VALIDATE(simd_variant_ex)(int k, FILE *DbgOut) {
    hidden: in an ELF shared library a call to an exported one goes through
    the PLT, and a new entry there would move all the code of the library.
    pffft_f32.cpp gives an exported function a hidden name (an alias) for that. */
-PD_HIDDEN PD_SETUP *PD(priv_new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
-#if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
-PD_HIDDEN const char *PD(priv_simd_arch)(void);
+PFFFT_HIDDEN PD_SETUP *PD(priv_new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
+#if PFFFT_HIDDEN_ALIASES
+PFFFT_HIDDEN const char *PD(priv_simd_arch)(void);
 #  define PD_SIMD_ARCH PD(priv_simd_arch)
 #else
 #  define PD_SIMD_ARCH PD(simd_arch)

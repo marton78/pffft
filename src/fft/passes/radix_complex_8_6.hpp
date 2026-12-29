@@ -25,8 +25,8 @@
    line for writing, one line ahead (docs/tuning.md).
 
    PFFFT_DISABLE_PREFETCH leaves these prefetches out too (prefetch_code). A build that targets Zen
-   keeps them: zen_target is about the output prefetches of the other passes, and Zen 4 is where
-   these ones pay. */
+   keeps them: prefetch_output_code is about the output prefetches of the other passes, and Zen 4 is
+   where these ones pay. */
 namespace {
 /*
   The complex radix-8 pass (above), a template of the layout L, as CplxPass<L, 3>:

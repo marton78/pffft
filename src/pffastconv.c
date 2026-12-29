@@ -2,6 +2,7 @@
   Copyright (c) 2019  Hayati Ayguen ( h_ayguen@web.de )
  */
 
+#include "pffft_config.h"
 #include "pffastconv.h"
 #include "pffft.h"
 
@@ -9,12 +10,8 @@
 #include <string.h>
 
 
-/* detect compiler flavour */
 #if defined(_MSC_VER)
-#  define RESTRICT __restrict
-#pragma warning( disable : 4244 4305 4204 4456 )
-#elif defined(__GNUC__)
-#  define RESTRICT __restrict
+#  pragma warning( disable : 4244 4305 4204 4456 )
 #endif
 
 

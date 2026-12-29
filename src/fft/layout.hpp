@@ -31,8 +31,8 @@
    Everything here depends on the copy (precision, SIMD), so it is in an unnamed namespace, as the
    copy's other types are.
 
-   Needs: the SIMD backend, which pffft_precision_impl.hpp includes, prefetch_code and zen_target
-   (pass_policy.hpp). */
+   Needs: the SIMD backend, which pffft_precision_impl.hpp includes, prefetch_output_code
+   (pffft_config.h). */
 
 #include <type_traits>
 
@@ -124,9 +124,9 @@ struct Layout
      vectors of 16 bytes or 2 of 32 */
   static constexpr bool whole_lines =
       (Lanes == 4 || HasRealTransforms<Ops>::value) && whole_lines_of<Ops>;
-  /* they have kernels that prefetch their output (PF_ALL; pass_policy.hpp says
+  /* they have kernels that prefetch their output (PF_ALL; pffft_config.h says
      where they do not) */
-  static constexpr bool prefetch = prefetch_code && !zen_target && HasPrefetch<Ops>::value;
+  static constexpr bool prefetch = prefetch_output_code && HasPrefetch<Ops>::value;
   /* they have kernels with two vectors per register (PF_ROWS and PF_RI*) */
   static constexpr bool wide = Wide::built;
   /* INTERLEAVE2_AT and UNINTERLEAVE2_AT use functions of the backend */

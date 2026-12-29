@@ -68,7 +68,7 @@
 /* for pffft_dispatch_f32.c and the self-test: one of the functions above under a hidden
    name (an alias: no code). In an ELF shared library their calls to the exported
    name would go through the PLT, whose new entries would move all the code. */
-#if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
+#if PFFFT_HIDDEN_ALIASES
 extern "C" {
 const char *pffft_priv_simd_arch(void) __attribute__((alias("pffft_simd_arch"), visibility("hidden")));
 }

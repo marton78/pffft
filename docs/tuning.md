@@ -222,8 +222,7 @@ streams going instead of 8. Where whole-line stores apply, those run instead.
   Intel's E-cores. Zen 2 takes the 256-bit rows, and was not measured either: llvm-mca expects 11.9
   to 12.6 cycles against 13.3 to 14.6.
 - Real transforms built with GCC never take them: its code lost 4% (Xeon 6975P-C) and 12% (EPYC
-  7763) at 256 points. `PFFFT_WIDE_REAL_ROWS` in `src/fft/passes/butterflies.hpp` switches them, for
-  experiments.
+  7763) at 256 points. `PFFFT_WIDE_REAL_ROWS` (`src/pffft_config.h`) switches them, for experiments.
 
 Two rows per register need no shuffles between registers. Two elements of one row would need blended
 twiddles. Clang also joins their half stores into 256-bit ones, and such stores cost f32 complex

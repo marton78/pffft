@@ -55,7 +55,7 @@
 */
 
 /* The body of pffft_f32.cpp and pffft_f64.cpp, the copies f32 and f64 of pffft
-   (docs/architecture.md): the compiler macros, the SIMD macros of the
+   (docs/architecture.md): the configuration (pffft_config.h), the SIMD macros of the
    precision, the names of the copy's functions, then the implementation,
    pffft_priv_impl.hpp. Each of the two files includes it once, after
    defining
@@ -70,13 +70,7 @@
    its own. A program that links the static library gets this object only if it
    calls the self-test. */
 
-/* a SIMD variant above the baseline of a build that dispatches at run time
-   (src/variants/), with Microsoft's C runtime (clang-cl): its inline stdio functions,
-   compiled with the variant's flags, could be the copy the linker keeps for
-   every caller */
-#if defined(PFFFT_VARIANT_ID) && defined(_MSC_VER) && !defined(_NO_CRT_STDIO_INLINE)
-#  define _NO_CRT_STDIO_INLINE
-#endif
+#include "pffft_config.h" /* before the headers of the system */
 
 #ifdef PFFFT_PRECISION_DOUBLE
 #  include "pffft_double.h"
@@ -91,15 +85,6 @@
 #include <stdlib.h>
 #include <cstddef>     /* std::max_align_t */
 #include <type_traits> /* the properties of the setups (fft/setup.hpp) */
-
-/* GCC, Clang and clang-cl have these attributes */
-#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
-#define NEVER_INLINE(return_type)  return_type __attribute__((noinline))
-/* not __restrict: compiled as C++, macOS's <sys/cdefs.h> defines it away */
-#define RESTRICT __restrict__
-
-/* ALWAYS_INLINE for a lambda. It stands between the parameters and the body. */
-#define ALWAYS_INLINE_LAMBDA __attribute__((always_inline))
 
 #include "pf_stack_array.hpp"
 

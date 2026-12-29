@@ -64,6 +64,7 @@ PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 #include <stdio.h>
 #include <string.h>
 
+#include "pffft_config.h"
 #include "pffft_tuning.h"
 #ifdef PFFFT_DISPATCH
 /* 32-bit Arm: the SIMD variants need the CPU's features (getauxval()); a
@@ -458,10 +459,7 @@ PFFFT_EXPORT int pffftd_cpu_describe(char *buf, int len) { return cpu_describe(b
 #ifdef PFFFT_DISPATCH
 /* for pffft_dispatch_impl.h: the features of the CPU, by which the public
    functions choose a SIMD variant */
-#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
-__attribute__((visibility("hidden")))
-#  endif
-unsigned pffft_priv_cpu_features(void) {
+PFFFT_HIDDEN unsigned pffft_priv_cpu_features(void) {
   cpu_info c;
   cpu_get(&c);
   return c.features;

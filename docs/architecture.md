@@ -14,7 +14,8 @@ double is f64) and one set of SIMD instructions.
 | Step | File |
 |---|---|
 | The translation unit of a copy | `src/pffft_f32.cpp` (f32) or `src/pffft_f64.cpp` (f64) |
-| Compiler macros, the SIMD backend, the names of the C functions | `src/pffft_precision_impl.hpp` |
+| The switches of a build, and what follows from the compiler and the target | `src/pffft_config.h` |
+| The SIMD backend, the names of the C functions | `src/pffft_precision_impl.hpp` |
 | The implementation: includes the files below in order | `src/pffft_priv_impl.hpp` |
 | The self-test of the copy, a translation unit of its own | `src/selftest/selftest_f32.cpp` or `src/selftest/selftest_f64.cpp` |
 
@@ -127,7 +128,7 @@ A pass of radix *p* combines *p* inputs at a time. `l1` is the product of the fa
 
 | Flag | The kernel |
 |---|---|
-| `PF_ALL` | prefetches its output (x86) |
+| `PF_ALL` | prefetches its output, with a SIMD backend that can (x86) |
 | `PF_FIRST` | the same in the first pass of a backward real transform, which prefetches from half the threshold on |
 | `PF_LINES` | stores whole 64-byte lines. With eight lanes, the forward radix-8 pass of real transforms also loads them whole |
 | `PF_ROWS` | holds two rows of four lanes per 256-bit register |
