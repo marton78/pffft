@@ -5,8 +5,8 @@
    other. The input and the output can be the same array, except in the mode reorder_preprocess.
 
    Needs: the layout (layout.hpp), the flags and the prefetches (pass_policy.hpp), the
-   butterflies of the complex radices 3, 4 and 5 (radix_complex_2_to_5.hpp), PreprocessBlock
-   (preprocess_block.hpp).
+   butterflies of the complex radices 3, 4 and 5 (radix_complex_2_to_5.hpp), CplxBlock
+   (cplx_block4.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -83,10 +83,11 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) pre_group(SplitTopMode mode, const Vec* in, size_t G, size_t groups,
                                        const Vec* e, Vec* x)
   {
-    PreprocessBlock<L> block;
+    CplxBlock<L> block;
     if (mode == SplitTopMode::preprocess) {
       block.load(in + L::block_vecs * G);
     } else {
+      // Not through the four pointers of ordered_input: with them, the loops get longer.
       const Vec* g = in + 2 * G;
       UNINTERLEAVE2(g[0], g[1], block.r0, block.i0);
       UNINTERLEAVE2(g[2 * groups], g[2 * groups + 1], block.r1, block.i1);
@@ -94,7 +95,7 @@ template <class L> struct SplitTop
       UNINTERLEAVE2(g[6 * groups], g[6 * groups + 1], block.r3, block.i3);
     }
     block.preprocess(e + L::block_twiddles * G);
-    block.store(x);
+    block.template store_transposed<BlockStore::plain>(x);
   }
 
   /* the butterflies of the passes of radix 3, 4 and 5 for element i/2: input j is x[2j],

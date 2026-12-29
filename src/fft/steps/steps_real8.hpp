@@ -6,7 +6,7 @@
    finalize and preprocess work in place too. Only a layout with eight lanes whose has_real is true
    uses these steps.
 
-   Needs: the layout (layout.hpp), CplxBlock8 (cplx_block8.hpp), M_SQRT1_2 and M_SQRT2 (sizes.hpp).
+   Needs: the layout (layout.hpp), CplxBlock (cplx_block8.hpp), M_SQRT1_2 and M_SQRT2 (sizes.hpp).
    The backend must have load_block8, store_block8, load_pairs, store_pairs and shift_in
    (simd/pf_rvv_f32.h).
 
@@ -23,7 +23,7 @@ namespace {
      X[k + s*n] = sum over q of w8^(q*s) * (w^(q*k) * F_q[k]),  w = exp(-2 pi i/N), w8 = w^n
 
    with s = 0..7 and k = 0..n/2-1. This is the step of a complex transform of length N/2 (twiddles,
-   then a DFT of length 8), so CplxBlock8 does it. A block has k = 8b .. 8b+7. Its pair of vectors s
+   then a DFT of length 8), so CplxBlock does it. A block has k = 8b .. 8b+7. Its pair of vectors s
    has X[k + s*n], also for s >= 4, the upper half of the spectrum. In the canonical order, these
    are the conjugates X[(8-s)*n - k].
 
@@ -37,7 +37,7 @@ template <class L> struct RealSteps8
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  using Block  = CplxBlock8<L>;
+  using Block  = CplxBlock<L>;
 
   static constexpr int lanes          = L::lanes;
   static constexpr int block_vecs     = L::block_vecs;

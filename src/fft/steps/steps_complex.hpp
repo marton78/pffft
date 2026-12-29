@@ -6,40 +6,43 @@
    Contract: The input and the output are different arrays. Only cplx_preprocess works in place too.
    A fused function computes what its steps compute one after the other.
 
-   Needs: the layout (layout.hpp), PreprocessBlock (preprocess_block.hpp), CplxBlock8
-   (cplx_block8.hpp), SplitPos (split.hpp), Plan (passes.hpp), the macros of pair_access.hpp.
+   Needs: the layout (layout.hpp), CplxBlock (cplx_block.hpp, cplx_block4.hpp, cplx_block8.hpp),
+   the macros of pair_access.hpp, SplitPos (split.hpp), Plan (passes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 namespace {
-/* The steps of the complex transforms. The fused functions save a sweep over the data: they reorder
-   each block right after its finalize step, or right before its preprocess step.
-
-   Short: the steps for the short transforms, which load the vectors right after a step stores them.
-   Four places store them in another way then, with the same result. */
+// The steps of the complex transforms: loops over the blocks (CplxBlock). The fused functions save
+// a sweep over the data: they reorder each block right after its finalize step, or right before its
+// preprocess step.
+//
+// Short: the steps for the short transforms, which load the vectors right after a step stores them.
 template <class L, bool Short = false> struct CplxSteps
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
+  using Block  = CplxBlock<L>;
 
   static constexpr int lanes          = L::lanes;
   static constexpr int block_vecs     = L::block_vecs;
   static constexpr int block_twiddles = L::block_twiddles;
 
-  /* Three cursors over the elements of a complex transform, in the order of the elements. get()
-     gives the two vectors of the current element, advance() goes to the next one. */
-  /* the elements one after the other in an array */
+  // Three cursors over the elements of a complex transform, in the order of the elements. get()
+  // gives the two vectors of the current element, advance() goes to the next one.
+
+  // The elements one after the other in an array
   struct ArrayCursor
   {
     const Vec* src;
 
     ALWAYS_INLINE(const Vec*) get() const { return src; }
-    ALWAYS_INLINE(void)       advance() { src += 2; }
+    ALWAYS_INLINE(void)       advance(int elements = 1) { src += 2 * elements; }
   };
-  /* The elements in p blocks of M, as one level of a split transform leaves them. Element K is
-     element K / p of block K % p. src points to the current element, which is in block j. */
+
+  // The elements in p blocks of M, as one level of a split transform leaves them. Element K is
+  // element K / p of block K % p. src points to the current element, which is in block j.
   struct BlockCursor
   {
     const Vec* src;
@@ -49,15 +52,16 @@ template <class L, bool Short = false> struct CplxSteps
     ALWAYS_INLINE(const Vec*) get() const { return src; }
     ALWAYS_INLINE(void)       advance()
     {
-      if (++j < p) src += 2 * (size_t) M;
+      if (++j < p) src += 2 * size_t(M);
       else {
-        /* from the last block back to the first one, to its next element */
+        // from the last block back to the first one, to its next element
         j    = 0;
-        src -= 2 * ((size_t) (p - 1) * M - 1);
+        src -= 2 * (size_t(p - 1) * M - 1);
       }
     }
   };
-  /* the elements in the leaf blocks of a composed split transform */
+
+  // The elements in the leaf blocks of a composed split transform
   struct LeafCursor
   {
     const Vec* src;
@@ -67,116 +71,66 @@ template <class L, bool Short = false> struct CplxSteps
     ALWAYS_INLINE(void)       advance() { pos.next(); }
   };
 
-  /* A 4x4 block of the complex finalize, with its six twiddles e. The cursor gives its four
-     elements and ends at the next block. Element q of the block goes to x[2q], x[2q+1]. After the
-     transposition and the twiddles, each column is the forward DFT of length 4:
-
-        [1   1   1   1   0   0   0   0]   [r0]
-        [1   0  -1   0   0   1   0  -1]   [r1]
-        [1  -1   1  -1   0   0   0   0]   [r2]
-        [1   0  -1   0   0  -1   0   1]   [r3]
-        [0   0   0   0   1   1   1   1] * [i0]
-        [0  -1   0   1   1   0  -1   0]   [i1]
-        [0   0   0   0   1  -1   1  -1]   [i2]
-        [0   1   0  -1   1   0  -1   0]   [i3] */
-  template <class Cursor>
-  static ALWAYS_INLINE(void) cplx_finalize_block(Cursor& cursor, const Vec* e, Vec* x)
-  {
-    Reg r[4], i[4];
-    for (int q = 0; q < 4; ++q) {
-      const Vec* element = cursor.get();
-      r[q]               = element[0];
-      i[q]               = element[1];
-      cursor.advance();
-    }
-    VTRANSPOSE4(r[0], r[1], r[2], r[3]);
-    VTRANSPOSE4(i[0], i[1], i[2], i[3]);
-    VCPLXMUL(r[1], i[1], e[0], e[1]);
-    VCPLXMUL(r[2], i[2], e[2], e[3]);
-    VCPLXMUL(r[3], i[3], e[4], e[5]);
-    Reg sr0 = VADD(r[0], r[2]), dr0 = VSUB(r[0], r[2]);
-    Reg sr1 = VADD(r[1], r[3]), dr1 = VSUB(r[1], r[3]);
-    Reg si0 = VADD(i[0], i[2]), di0 = VSUB(i[0], i[2]);
-    Reg si1 = VADD(i[1], i[3]), di1 = VSUB(i[1], i[3]);
-    x[0] = VADD(sr0, sr1);
-    x[1] = VADD(si0, si1);
-    x[2] = VADD(dr0, di1);
-    x[3] = VSUB(di0, dr1);
-    x[4] = VSUB(sr0, sr1);
-    x[5] = VSUB(si0, si1);
-    x[6] = VSUB(dr0, di1);
-    x[7] = VADD(di0, dr1);
-  }
-
-  /* The complex finalize. The cursor gives the elements of the blocks. An iteration takes Step
-     blocks (more than one only with reorder). With reorder it is fused with zreorder forward:
-     element 4k + q goes to pair k + q * blocks, so there are four output streams. */
+  // The complex finalize, and with reorder also zreorder forward. The cursor gives the elements of
+  // the blocks. An iteration takes Step blocks (more than one only with reorder).
   template <int Step, class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int blocks, Vec* out, const Vec* e,
                                                 bool reorder)
   {
     assert(Step == 1 || reorder);
-    /* one pointer per stream: GCC stores in pairs through them, but not through
-       out + 2 * (q * blocks + k) */
-    Vec *out0 = out, *out1 = out + 2 * blocks, *out2 = out + 4 * blocks, *out3 = out + 6 * blocks;
+    const auto ordered = Block::ordered_output(out, blocks);
     for (int k = 0; k < blocks; k += Step) {
-      Reg x[Step][8];
-      for (int s = 0; s < Step; ++s)
-        cplx_finalize_block(cursor, e + block_twiddles * (k + s), x[s]);
+      // The compilers keep x in registers, although it is an array: its indices are constants once
+      // the inner loops are unrolled.
+      Reg x[Step][block_vecs];
+      for (int s = 0; s < Step; ++s) {
+        Block block;
+        block.load_finalized(cursor, e + block_twiddles * (k + s));
+        block.store(x[s]);
+      }
       if (reorder) {
-        for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][0], x[s][1], out0 + 2 * (k + s));
-        for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][2], x[s][3], out1 + 2 * (k + s));
-        for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][4], x[s][5], out2 + 2 * (k + s));
-        for (int s = 0; s < Step; ++s) INTERLEAVE2_TO(x[s][6], x[s][7], out3 + 2 * (k + s));
+        if constexpr (lanes == 4) {
+          // One stream after the other. The stores are here for the same reason as the loads in
+          // cplx_reorder_preprocess_body.
+          for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][0], x[j][1], ordered.s0 + 2 * (k + j));
+          for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][2], x[j][3], ordered.s1 + 2 * (k + j));
+          for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][4], x[j][5], ordered.s2 + 2 * (k + j));
+          for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][6], x[j][7], ordered.s3 + 2 * (k + j));
+        } else Block::store_ordered(x, ordered, k, blocks);
       } else {
-        Vec* block = out + block_vecs * k;
+        Vec* to = out + block_vecs * k;
         if constexpr (Short) {
-          /* GCC would make a memcpy of the loop. Its loads are wider than the stores before them,
-             so they would have to wait. */
-          block[0] = x[0][0];
-          block[1] = x[0][1];
-          block[2] = x[0][2];
-          block[3] = x[0][3];
-          block[4] = x[0][4];
-          block[5] = x[0][5];
-          block[6] = x[0][6];
-          block[7] = x[0][7];
+          // GCC would make a memcpy of a loop. The loads of the memcpy are wider than the stores
+          // before them, so they would have to wait.
+          Block block;
+          block.load(x[0]);
+          block.store(to);
         } else {
-          for (int j = 0; j < 8; ++j) block[j] = x[0][j];
+          for (int j = 0; j < block_vecs; ++j) to[j] = x[0][j];
         }
       }
     }
   }
 
-  /* cplx_finalize_loop with the right number of blocks per step. lines (PF_LINES): with reorder and
-     16-byte vectors it is two, so that each of the four streams gets a whole 64-byte line (4
-     vectors) at a time rather than half of one. */
+  // cplx_finalize_loop with the right number of blocks per iteration.
+  //
+  // lines (PF_LINES): with reorder and vectors of 16 bytes, an iteration takes two blocks. Then
+  // each of the four output streams gets a whole 64-byte line at a time rather than half of one.
   template <class Cursor>
-  static ALWAYS_INLINE(void) cplx_finalize_elements(Cursor& cursor, int blocks, Vec* out,
-                                                    const Vec* e, bool reorder, bool lines)
+  static ALWAYS_INLINE(void) cplx_finalize_blocks(Cursor& cursor, int blocks, Vec* out,
+                                                  const Vec* e, bool reorder, bool lines)
   {
     if (reorder && lines && sizeof(Vec) == 16 && blocks % 2 == 0)
       cplx_finalize_loop<2>(cursor, blocks, out, e, true);
     else cplx_finalize_loop<1>(cursor, blocks, out, e, reorder);
   }
 
-  /* the step of the complex transforms after the forward passes: for each block of
-     lanes x lanes complex numbers the twiddles and a DFT of length lanes */
+  // The step of the complex transforms after the forward passes
   static ALWAYS_INLINE(void) cplx_finalize_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
-    const int blocks = Ncvec / lanes;
     assert(in != out);
-    if constexpr (lanes == 4) {
-      ArrayCursor cursor{in};
-      cplx_finalize_elements(cursor, blocks, out, e, false, false);
-    } else { /* eight lanes */
-      for (int k = 0; k < blocks; ++k) {
-        CplxBlock8<L> block;
-        block.load_transposed(in + block_vecs * k);
-        block.finalize(e + block_twiddles * k);
-        block.store(out + block_vecs * k);
-      }
-    }
+    ArrayCursor cursor{in};
+    cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, false, false);
   }
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize(int Ncvec, const Vec* in, Vec* out,
                                                          const Vec* e)
@@ -184,25 +138,13 @@ template <class L, bool Short = false> struct CplxSteps
     cplx_finalize_body(Ncvec, in, out, e);
   }
 
-  /* cplx_finalize, then zreorder forward: element lanes*k+q + s*Ncvec to pair
-     k + s*blocks (stream s). lines: see cplx_finalize_elements. With eight lanes
-     each stream gets a pair of 32- or 64-byte vectors per block. */
+  // cplx_finalize, then zreorder forward. lines: see cplx_finalize_blocks.
   static ALWAYS_INLINE(void) cplx_finalize_reorder_body(int Ncvec, const Vec* in, Vec* out,
-                                                        const Vec* e, [[maybe_unused]] bool lines)
+                                                        const Vec* e, bool lines)
   {
-    const int blocks = Ncvec / lanes;
     assert(in != out);
-    if constexpr (lanes == 4) {
-      ArrayCursor cursor{in};
-      cplx_finalize_elements(cursor, blocks, out, e, true, lines);
-    } else { /* eight lanes */
-      for (int k = 0; k < blocks; ++k) {
-        CplxBlock8<L> block;
-        block.load_transposed(in + block_vecs * k);
-        block.finalize(e + block_twiddles * k);
-        block.store_ordered(out, k, blocks);
-      }
-    }
+    ArrayCursor cursor{in};
+    cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, true, lines);
   }
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out,
                                                                  const Vec* e, bool lines)
@@ -210,24 +152,17 @@ template <class L, bool Short = false> struct CplxSteps
     cplx_finalize_reorder_body(Ncvec, in, out, e, lines);
   }
 
-  /* The inverse of cplx_finalize, but the results are larger by the factor `lanes`. It runs before
-     the backward passes. In place too: it loads a whole block before it stores the block. */
+  // The inverse of cplx_finalize, but the results are larger by the factor `lanes`. It runs before
+  // the backward passes. In place too: it loads a whole block before it stores the block.
   static ALWAYS_INLINE(void) cplx_preprocess_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
-    const int blocks = Ncvec / lanes;
+    constexpr BlockStore way    = Short ? BlockStore::whole : BlockStore::plain;
+    const int            blocks = Ncvec / lanes;
     for (int k = 0; k < blocks; ++k) {
-      if constexpr (lanes == 4) {
-        PreprocessBlock<L> block;
-        block.load(in + block_vecs * k);
-        block.preprocess(e + block_twiddles * k);
-        block.store(out + block_vecs * k);
-      } else { /* eight lanes */
-        CplxBlock8<L> block;
-        block.load(in + block_vecs * k);
-        block.preprocess(e + block_twiddles * k);
-        if constexpr (Short) block.store_transposed_whole(out + block_vecs * k);
-        else block.store_transposed(out + block_vecs * k);
-      }
+      Block block;
+      block.load(in + block_vecs * k);
+      block.preprocess(e + block_twiddles * k);
+      block.template store_transposed<way>(out + block_vecs * k);
     }
   }
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out,
@@ -236,31 +171,27 @@ template <class L, bool Short = false> struct CplxSteps
     cplx_preprocess_body(Ncvec, in, out, e);
   }
 
-  /* zreorder backward, then cplx_preprocess */
+  // zreorder backward, then cplx_preprocess
   static ALWAYS_INLINE(void) cplx_reorder_preprocess_body(int Ncvec, const Vec* in, Vec* out,
                                                           const Vec* e)
   {
-    const int blocks = Ncvec / lanes;
+    constexpr BlockStore way    = Short ? BlockStore::whole : BlockStore::ordered;
+    const int            blocks = Ncvec / lanes;
     assert(in != out);
-    if constexpr (lanes == 4) {
-      const Vec *in0 = in, *in1 = in + 2 * blocks, *in2 = in + 4 * blocks, *in3 = in + 6 * blocks;
-      for (int k = 0; k < blocks; ++k) {
-        PreprocessBlock<L> block;
-        UNINTERLEAVE2_FROM(in0 + 2 * k, block.r0, block.i0);
-        UNINTERLEAVE2_FROM(in1 + 2 * k, block.r1, block.i1);
-        UNINTERLEAVE2_FROM(in2 + 2 * k, block.r2, block.i2);
-        UNINTERLEAVE2_FROM(in3 + 2 * k, block.r3, block.i3);
-        block.preprocess(e + block_twiddles * k);
-        block.store(out + block_vecs * k, !Short);
-      }
-    } else { /* eight lanes */
-      for (int k = 0; k < blocks; ++k) {
-        CplxBlock8<L> block;
-        block.load_ordered(in, k, blocks);
-        block.preprocess(e + block_twiddles * k);
-        if constexpr (Short) block.store_transposed_whole(out + block_vecs * k);
-        else block.store_transposed(out + block_vecs * k);
-      }
+    // not const: GCC would keep the pointers in memory and load them for each block
+    auto ordered = Block::ordered_input(in, blocks);
+    for (int k = 0; k < blocks; ++k) {
+      Block block;
+      if constexpr (lanes == 4) {
+        // The loads are not in a function of the block. With one, Apple's Clang computes the
+        // addresses in another way, and the loop is slower on an M2 (docs/tuning.md).
+        UNINTERLEAVE2_FROM(ordered.s0 + 2 * k, block.r0, block.i0);
+        UNINTERLEAVE2_FROM(ordered.s1 + 2 * k, block.r1, block.i1);
+        UNINTERLEAVE2_FROM(ordered.s2 + 2 * k, block.r2, block.i2);
+        UNINTERLEAVE2_FROM(ordered.s3 + 2 * k, block.r3, block.i3);
+      } else block.load_ordered(ordered, k, blocks);
+      block.preprocess(e + block_twiddles * k);
+      block.template store_transposed<way>(out + block_vecs * k);
     }
   }
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in,
@@ -285,7 +216,7 @@ template <class L, bool Short = false> struct CplxSteps
         INTERLEAVE2(element[0], element[1], out[2 * k], out[2 * k + 1]);
         cursor.advance();
       }
-    } else cplx_finalize_elements(cursor, Ncvec / lanes, out, e, reorder, lines);
+    } else cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, reorder, lines);
   }
 
   /* split_cplx_last_sweep for the blocks of the top level */

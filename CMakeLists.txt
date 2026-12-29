@@ -288,7 +288,8 @@ set(PFFFT_FFT_HEADERS
   src/fft/passes/radix_real_4.hpp
   src/fft/passes/radix_real_5_8_6.hpp
   src/fft/steps/pair_access.hpp
-  src/fft/steps/preprocess_block.hpp
+  src/fft/steps/cplx_block.hpp
+  src/fft/steps/cplx_block4.hpp
   src/fft/steps/cplx_block8.hpp
   src/fft/split_top.hpp
   src/fft/factors.hpp
