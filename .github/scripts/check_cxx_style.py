@@ -124,7 +124,6 @@ src/pffft_f64.cpp
 src/pffft_names.h
 src/pffft_priv_impl.hpp
 src/pffft_setup_head.h
-src/pffft_tuning.h
 src/selftest/selftest_dispatch_f32.c
 src/selftest/selftest_dispatch_f64.c
 """.split()

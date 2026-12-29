@@ -5,40 +5,51 @@
    Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
    SPDX-License-Identifier: NCL */
 
-/*
-  The thresholds that pffft_new_setup() takes on each kind of CPU
-  (pffft_tuning_t in pffft_types.h), as pffft_default_tuning() picks them.
+/**
+@file
+@brief The table of the thresholds: which kind of CPU gets which.
 
-  pffft_common.c includes this file, identifies the CPU at run time and
-  takes the first row of the table below that matches it:
-  - x86: the vendor of cpuid leaf 0 and family << 8 | model of leaf 1,
-    e.g. 0x1901 for an AMD Zen 3 EPYC (family 0x19, model 0x01). The cache
-    sizes come from cpuid (leaf 4, or 0x8000001D on AMD and Hygon).
-  - Arm: the implementer and the part number of the MIDR register of the
-    fastest core (Linux and Android: /proc/cpuinfo, Windows: the registry),
-    e.g. implementer 0x41 (Arm) and part 0xd49 (Neoverse N2). The cache
-    sizes come from /sys/devices/system/cpu on Linux, which Android often
-    hides from apps. Apple's chips match implementer 0x61 (sysctl gives
-    their caches, no part number).
-  - 64-bit RISC-V: mvendorid and the low 32 bits of marchid of the first
-    core (Linux: /proc/cpuinfo), e.g. vendor 0x710 (SpacemiT) and 0x58000001
-    (X60). The cache sizes come from /sys/devices/system/cpu.
-  pffft_cpu_describe() prints what it found, and which row matched.
+A transform can do some of its work in several ways. Which way is the fastest depends on the size of
+the arrays and on the CPU. A threshold is the size where the transform changes from one way to
+another. `pffft_tuning_t` in `pffft_types.h` says what each threshold does. The table at the end of
+this file has a row of thresholds for each kind of CPU.
 
-  Each threshold is a size of one array of the transform. It is either a
-  number of bytes, BYTES(b), or a fraction of a cache,
-  CACHE(level, num, den, b): num/den of the L1 data cache (level 1), the L2
-  (2) or the L3 (3) of a core (of its cluster or CCD where they share one),
-  and b where that size is unknown.
-  split_level_sweeps_min_real and split_level_sweeps_min_complex are the
-  exceptions: they count leaf blocks of a split transform, BLOCKS(n).
-  NEVER is (size_t)-1: never split, never prefetch, never sweep level by
-  level. KIB (1024 bytes) and MIB (1048576 bytes) make sizes readable:
-  BYTES(8 * MIB), CACHE(1, 1, 2, 24 * KIB).
+`pffft_common.c` is the only file that includes this one. It identifies the CPU at run time and
+takes the first row that matches. So a row for certain models stands above the row for all CPUs of
+the vendor. `pffft_default_tuning()` returns the thresholds of the row, and `pffft_new_setup()` uses
+them. `pffft_cpu_describe()` tells what was found, and which row matched.
 
-  To add a CPU, see "How to measure and choose" in docs/tuning.md, which
-  also has the measurements behind the values. A new row goes above the
-  rows that match the CPU now.
+**How a CPU is identified.** By its architecture, a vendor and an id:
+
+- x86: the vendor is the one that the instruction cpuid reports in leaf 0. The id is family << 8 |
+  model from leaf 1. For example, 0x1901 is an AMD EPYC with Zen 3 (family 0x19, model 0x01). The
+  cache sizes come from cpuid too (leaf 4, or 0x8000001D on AMD and Hygon).
+- Arm: the vendor is the implementer and the id the part number in the register MIDR, which
+  identifies a core. For example, implementer 0x41 (Arm) and part 0xd49 are a Neoverse N2. If the
+  cores differ, the fastest one counts. Linux and Android have the numbers in /proc/cpuinfo, Windows
+  has them in the registry. The cache sizes come from /sys/devices/system/cpu on Linux. Android
+  often hides this directory from apps. On Windows, the sizes are unknown.
+- Apple: the vendor is the implementer 0x61. The id is 0, because sysctl gives the cache sizes, but
+  no part number.
+- 64-bit RISC-V: the vendor is `mvendorid`, and the id the low 32 bits of `marchid`, both of the
+  first core in /proc/cpuinfo (Linux). For example, vendor 0x710 (SpacemiT) and id 0x58000001 are an
+  X60. The cache sizes come from /sys/devices/system/cpu.
+
+**How a threshold is written.** Most thresholds are sizes of one array of the transform, in bytes:
+
+    BYTES(8 * MIB)              8 MiB. KIB and MIB are 1024 and 1048576 bytes.
+    CACHE(1, 1, 2, 24 * KIB)    1/2 of the L1 data cache, or 24 KiB if its size is unknown
+    NEVER                       the largest size_t, so no array is larger
+    BLOCKS(25)                  25 leaf blocks, not bytes
+
+The first argument of `CACHE` is the level: 1 is the L1 data cache, 2 the L2 and 3 the L3. Where
+several cores share a cache, its whole size counts. `BLOCKS` is only for
+`split_level_sweeps_min_real` and `split_level_sweeps_min_complex`, which count the leaf blocks of a
+split transform. With `NEVER`, a transform is never split, never prefetches, and so on. As an upper
+limit, such as `wide_ri4_max_complex`, `NEVER` means that there is no limit.
+
+docs/tuning.md has the measurements behind the values. Its section "How to measure and choose" says
+how to add a CPU. A new row must stand above the rows that match the CPU without it.
 */
 
 #ifndef PFFFT_TUNING_H
@@ -46,34 +57,48 @@
 
 #include <stddef.h> /* for size_t */
 
-/* the kind of CPU (cpu_info.arch, tuning_row.arch) */
+/** The architectures, for the field `arch` of `cpu_info` and `tuning_row`. */
 #define PFFFT_CPU_OTHER 0
 #define PFFFT_CPU_X86   1
 #define PFFFT_CPU_ARM   2
 #define PFFFT_CPU_RISCV 3
 
-/* x86 vendors; Arm's are the implementer codes of the MIDR, RISC-V's the values of mvendorid */
+/** The vendors of x86 CPUs. The numbers are our own. The vendor of an Arm CPU is the implementer in
+    its MIDR, and the vendor of a RISC-V CPU is its mvendorid. */
 #define X86_INTEL 1
 #define X86_AMD   2
 #define X86_HYGON 3
 
-/* A threshold: bytes, or num/den of the cache of a level (1 to 3), bytes
-   where that size is unknown */
+/**
+A threshold: a number of bytes, or a fraction of a cache. The macros below write one.
+
+`level` is the level of the cache, from 1 to 3, or 0 for a number of bytes. The threshold is
+`num`/`den` of the size of this cache. It is `bytes` if `level` is 0 or if the size is unknown.
+*/
 typedef struct tuning_rule {
   unsigned char level, num, den;
   size_t bytes;
 } tuning_rule;
 
+/** The ways to write a threshold. The top of the file explains them. */
 #define BYTES(b)          {0, 0, 1, (size_t)(b)}
 #define CACHE(l, n, d, b) {(l), (n), (d), (size_t)(b)}
 #define NEVER             BYTES((size_t)-1)
-#define BLOCKS(n)         BYTES(n) /* a number of blocks (split_level_sweeps_min_*), not bytes */
+#define BLOCKS(n)         BYTES(n) /* leaf blocks, not bytes */
 
-/* sizes for BYTES and CACHE: BYTES(8 * MIB) */
+/** Units for sizes in bytes: `BYTES(8 * MIB)`. */
 #define KIB ((size_t)1 << 10)
 #define MIB ((size_t)1 << 20)
 
-/* vendor 0 matches any; id_min and id_max are the first and last id that match */
+/**
+A row of the table: the CPUs that it matches, and their thresholds.
+
+A row matches a CPU of the architecture `arch` if the vendor is `vendor`, or if `vendor` is 0, and
+if the id is from `id_min` to `id_max`. `pffft_cpu_describe()` prints the `name`.
+
+The other fields are the thresholds of the same names in `pffft_tuning_t`, in the order in which the
+rows of the table list them.
+*/
 typedef struct tuning_row {
   const char *name;
   int arch;
@@ -84,15 +109,20 @@ typedef struct tuning_row {
       wide_ri4_max_complex, wide_ri6_max_complex, wide_ri8_max_complex, eight_lanes_max_complex;
 } tuning_row;
 
-/* Whole-line stores in 32-bit builds. The loops that store two elements per
-   step hold twice the vectors of the plain ones. 32-bit Arm has 16 vector
-   registers and 32-bit x86 has 8, so the loops spill to the stack.
-   - 32-bit Arm: real transforms never take them. Complex ones take them from
-     1 MiB on with GCC. With Clang they never do: its loop takes more
-     instructions than two steps of the plain loop.
-   - 32-bit x86: never (not measured).
-   The rows that take whole-line stores give their thresholds through these
-   macros. */
+/**
+The thresholds for whole-line stores, `whole_lines_min_real` and `whole_lines_min_complex`, for a
+row whose CPUs can also run 32-bit code.
+
+`real` and `complex` are the thresholds of the 64-bit build. A 32-bit build has others, because
+there the loops for whole lines have too few registers. Such a loop computes two elements per step,
+so it holds twice as many vectors as the plain loop. But 32-bit Arm has only 16 vector registers and
+32-bit x86 only 8, so the loop spills vectors to the stack.
+
+- 32-bit Arm: real transforms never store whole lines. Complex transforms do so from 1 MiB on if GCC
+  compiled them. With Clang they never do: a step of the loop that Clang makes has more instructions
+  than two steps of the plain loop.
+- 32-bit x86: never. This was not measured.
+*/
 #if (defined(__arm__) || defined(_M_ARM)) && !defined(__aarch64__)
 #  if defined(__GNUC__) && !defined(__clang__)
 #    define ARM_WHOLE_LINES(real, complex) NEVER, BYTES(1 * MIB)
@@ -108,51 +138,70 @@ typedef struct tuning_row {
 #  define X86_WHOLE_LINES(real, complex) real, complex
 #endif
 
-/* The row kernels of single precision at 256 bits on x86-64 (L::has_wide in
-   fft/layout.hpp; wide_rows_min_* and wide_rows_max_*). They hold two
-   rows of four lanes in a register, and so keep 16 streams going (8 in, 8
-   out), twice as many as the four-lane loop. Beyond the L1 cache, that many
-   streams fill the store buffer. So the limit is 32 KiB. Where whole-line
-   stores start at 32 KiB, those run at that size instead. */
+/**
+The limits of the row kernels: `wide_rows_min_real`, `wide_rows_min_complex`, `wide_rows_max_real`
+and `wide_rows_max_complex`. `WIDE_ROWS_MAX` has only the last two.
+
+The row kernels are for float on x86-64 with AVX2 and FMA (`L::has_wide` in `fft/layout.hpp`).
+Elsewhere these four thresholds have no effect. A row kernel holds two rows of four lanes in one
+256-bit register. So it works on 16 streams at the same time, 8 inputs and 8 outputs. The loop with
+four lanes has half as many. If the arrays are larger than the L1 cache, the stores to so many
+streams have to wait for each other. So the upper limit is 32 KiB. On CPUs that store whole lines
+from 32 KiB on, an array of exactly 32 KiB gets whole-line stores and not the row kernels.
+*/
 #define WIDE_ROWS_MAX BYTES(32 * KIB), BYTES(32 * KIB)
 #define WIDE_ROWS BYTES(0), BYTES(0), WIDE_ROWS_MAX
 
-/* The [re | im] kernels of single precision at 256 bits on x86-64 (the last
-   pass of complex transforms, radix 4, 6 or 8; L::has_wide in
-   fft/layout.hpp): from 640 bytes on (complex N = 80, the smallest
-   array above 512 bytes), without an upper limit. In smaller arrays their
-   256-bit loads read what the pass before has just written with 128-bit
-   stores, and the CPU cannot forward that from the store buffer. */
+/**
+The limits of the [re | im] kernels: `wide_ri_min_complex`, `wide_ri4_max_complex`,
+`wide_ri6_max_complex` and `wide_ri8_max_complex`.
+
+These kernels are for the last pass of complex transforms, with radix 4, 6 or 8, in the same builds
+as the row kernels. They hold one complex element in a 256-bit register. They start at 640 bytes,
+which is a transform of length 80, the shortest one above 512 bytes. In smaller arrays, a kernel
+loads data that the pass before it has just stored. The loads have 256 bits and the stores had 128,
+so store forwarding fails and the loads wait. There is no upper limit.
+*/
 #define WIDE_RI BYTES(640), NEVER, NEVER, NEVER
 
-/* AMD Zen 3 and Intel's Ice Lake server cores: real transforms take the row
-   kernels from 4 KiB (1024 points) on, as shorter ones lose with them.
-   Complex transforms have no lower limit. */
+/** The limits of the row kernels on AMD Zen 3 and Intel's Ice Lake server cores. Real transforms
+    start at 4 KiB (length 1024), because shorter ones are slower with these kernels. Complex
+    transforms have no lower limit. */
 #define ZEN3_WIDE_ROWS BYTES(4 * KIB), BYTES(0), WIDE_ROWS_MAX
 
-/* No row kernels, on CPUs whose cores execute a 256-bit vector operation as
-   two 128-bit halves: AMD Zen 1 and Zen+ (family 0x17, models 0x00-0x2F),
-   Hygon (Zen 1) and Intel's chips with E-cores only (the Xeons Sierra
-   Forest 0xaf, Grand Ridge 0xb6 and Clearwater Forest 0xdd, and Alder
-   Lake-N 0xbe, e.g. N100). There, two rows per register are no faster than
-   two four-lane loops, and keep twice the streams going. None of these CPUs
-   was measured. The [re | im] kernels run there too. */
+/**
+The limits of the row kernels for CPUs that never use them, because their cores execute a 256-bit
+operation as two halves of 128 bits. There, a loop with two rows per register is no faster than two
+loops with four lanes, and it has twice as many streams as one of them.
+
+These CPUs are AMD Zen 1 and Zen+ (family 0x17, models 0x00 to 0x2F), Hygon (Zen 1), and Intel's
+CPUs that have only E-cores: the Xeons Sierra Forest (0xaf), Grand Ridge (0xb6) and Clearwater
+Forest (0xdd), and Alder Lake-N (0xbe), such as the N100. None of them was measured. The [re | im]
+kernels run on them too.
+*/
 #define NO_WIDE_ROWS NEVER, NEVER, WIDE_ROWS_MAX
 
-/* Eight lanes (make_setup() in fft/api.hpp): complex transforms of multiples of
-   64 points with eight floats (AVX2, or RISC-V with 256-bit registers) or
-   doubles (AVX-512) per vector, at every length up to the split limit. Some
-   Xeons lose with them at a few lengths in double precision. A lower limit
-   would lose more: at other lengths, and in single precision, which has the
-   same limit. The CPUs of NO_WIDE_ROWS never take them: the 8x8 transposes
-   need twice the shuffles of two 4x4 ones there.
-   On RISC-V, real transforms of multiples of 128 points take them too, up to
-   the smaller of this limit and split_max_real. */
+/**
+The threshold for eight lanes, `eight_lanes_max_complex`. `make_setup()` in `fft/api.hpp` chooses
+the number of lanes.
+
+Complex transforms can have eight lanes if their length is a multiple of 64: with float on CPUs with
+AVX2 or with RISC-V vector registers of 256 bits, with double on CPUs with AVX-512. `EIGHT_LANES`
+sets no limit of its own, so all of them up to `split_max_complex` have eight lanes. In double
+precision, some Xeons are slower with eight lanes at a few lengths. A lower limit would cost more
+than it gains: other lengths would become slower, and float too, which has the same threshold.
+
+`NO_EIGHT_LANES` is for the CPUs of `NO_WIDE_ROWS`. There, the transpose of 8x8 numbers takes twice
+as many shuffles as two transposes of 4x4 numbers.
+
+On RISC-V, real transforms can have eight lanes too, if their length is a multiple of 128 and their
+arrays are not larger than this threshold and `split_max_real`.
+*/
 #define EIGHT_LANES NEVER
 #define NO_EIGHT_LANES BYTES(0)
 
-/* The thresholds that several rows share. Two values in a line are for real
-   and for complex transforms. */
+/** The thresholds that several rows share. Where a line has two values, the first is for real and
+    the second for complex transforms. */
 #define XEON_THRESHOLDS(split_max_complex) \
   BYTES(1 * MIB), split_max_complex,                   /* split_max */ \
   CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB),  /* prefetch_min */ \
@@ -181,8 +230,8 @@ typedef struct tuning_row {
   ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)),  /* whole_lines_min */ \
   BLOCKS(25), BLOCKS(0),                                /* split_level_sweeps_min */ \
   WIDE_ROWS, WIDE_RI, EIGHT_LANES
-/* Without the row kernels and the eight lanes, in which the rows of AMD Zen
-   differ */
+/* Without the thresholds for the row kernels, the [re | im] kernels and eight lanes. The rows for
+   AMD and Hygon add these thresholds, because they are not the same in all of these rows. */
 #define ZEN_THRESHOLDS \
   BYTES(10 * MIB), BYTES(8 * MIB),  /* split_max */ \
   NEVER, NEVER,                     /* prefetch_min */ \
@@ -190,57 +239,61 @@ typedef struct tuning_row {
   NEVER, NEVER,                     /* whole_lines_min */ \
   NEVER, BLOCKS(25)                 /* split_level_sweeps_min */
 
+/** The table. The first row that matches a CPU counts. A CPU that no row matches gets the last
+    one. */
 static const tuning_row tuning_rows[] = {
-  /* ---- x86 ----
-     AMD Zen 1 to 5 (families 0x17 to 0x1A) and Hygon (Zen 1) split late, as
-     their L3 is fast. Prefetches and whole-line stores cost them time. Complex
-     transforms sweep level by level from 25 leaf blocks on: with so many, one
-     sweep over all the levels of a split is slower. Zen 3 has rows of its own
-     for the row kernels (ZEN3_WIDE_ROWS), and Zen 1 and Hygon have neither row
-     kernels nor eight lanes (NO_WIDE_ROWS, NO_EIGHT_LANES). */
+  /* ---- x86 ---- */
+
+  /* AMD Zen 1 to 5 (families 0x17 to 0x1A) and Hygon (Zen 1). Their L3 cache is fast, so only large
+     arrays are split. Prefetches and whole-line stores make them slower. Complex transforms with 25
+     or more leaf blocks sweep over the array once per level: a single sweep for all levels is
+     slower with so many blocks. Zen 3 has two rows of its own because of the row kernels
+     (ZEN3_WIDE_ROWS). Zen 1 and Hygon have neither row kernels nor eight lanes (NO_WIDE_ROWS,
+     NO_EIGHT_LANES). */
   {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1900, 0x190F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
   {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1920, 0x195F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
   {"AMD Zen 1", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x172F, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
   {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
   {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
-  /* Intel Ice Lake server cores (Xeon 8370C, model 0x6a; and 0x6c). Unlike
-     the later Xeons below, complex transforms prefetch only from 1 MiB on, and
-     take whole-line stores. The row kernels as on Zen 3. */
+  /* Intel's Ice Lake server cores: the Xeon 8370C has model 0x6a, others have 0x6c. They differ
+     from the later Xeons below in complex transforms, which prefetch only from 1 MiB on and store
+     whole lines. The limits of the row kernels are those of Zen 3. */
   {"Intel Ice Lake server", PFFFT_CPU_X86, X86_INTEL, 0x066a, 0x066c,
    BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
-  /* Intel's server cores from Sapphire Rapids on (models 0x8f, 0xad, 0xae and
-     0xcf). Prefetches pay from half the L1 data cache on. Only real transforms
-     gain from whole-line stores. The threshold of 1 MiB - 1 splits complex
-     arrays of exactly 1 MiB too, which gains on model 0xad (Xeon 6975P-C) and
-     loses on 0xcf. Model 0xae was not measured. */
+  /* Intel's server cores from Sapphire Rapids on (models 0x8f, 0xad, 0xae and 0xcf). Prefetches
+     make them faster from half of the L1 data cache on. Whole-line stores help only real
+     transforms. Arrays larger than split_max_complex are split. So with 1 MiB - 1, a complex
+     transform with arrays of exactly 1 MiB is split too. That is faster on model 0xad (Xeon
+     6975P-C) and slower on 0xcf. Model 0xae was not measured. */
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x068f, 0x068f, XEON_THRESHOLDS(BYTES(1 * MIB))},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06ad, 0x06ae, XEON_THRESHOLDS(BYTES(1 * MIB - 1))},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06cf, 0x06cf, XEON_THRESHOLDS(BYTES(1 * MIB))},
-  /* Intel's chips with E-cores only: the last row's thresholds, without the
-     row kernels and eight lanes */
+  /* Intel's CPUs that have only E-cores. They have the thresholds of the row "x86" below, but no
+     row kernels and no eight lanes. */
   {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06af, 0x06af, E_CORE_THRESHOLDS},
   {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06b6, 0x06b6, E_CORE_THRESHOLDS},
   {"Intel E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06be, 0x06be, E_CORE_THRESHOLDS},
   {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06dd, 0x06dd, E_CORE_THRESHOLDS},
-  /* Every other x86. A Core i7 did better when it split from 3 MiB on. But
-     server Xeons without a row of their own take this row too, and the Xeons
-     that were measured lost with 2 MiB and more. So it splits from 1 MiB on. */
+  /* All other x86 CPUs. A Core i7 was faster if only arrays from 3 MiB on were split. But this row
+     is also for server Xeons that have no row of their own, and the Xeons that were measured were
+     slower with a limit of 2 MiB or more. So the limit is 1 MiB. */
   {"x86", PFFFT_CPU_X86, 0, 0, 0xFFFFFFFF,
    BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
 
-  /* ---- Arm ----
-     Apple: real transforms take whole-line stores from the size of the L1 data
-     cache on (128 KiB). Complex ones do not gain from them, and sweep level by
-     level from 25 leaf blocks on, as on AMD Zen. */
+  /* ---- Arm ---- */
+
+  /* Apple. Real transforms store whole lines from the size of the L1 data cache on (128 KiB).
+     Complex transforms are not faster with whole lines. With 25 or more leaf blocks, they sweep
+     once per level, as on AMD Zen. */
   {"Apple", PFFFT_CPU_ARM, 0x61, 0, 0xFFFFFFFF,
    BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(128 * KIB), NEVER, NEVER, BLOCKS(25), WIDE_ROWS, WIDE_RI, EIGHT_LANES},
-  /* Arm Neoverse servers (N1 0xd0c, V1 0xd40, N2 0xd49, V2 0xd4f, V3AE and V3
-     0xd83-0xd84, N3 0xd8e; the Cobalt 100 is an N2 by Microsoft) have a large,
-     fast system cache: real transforms never split, complex ones from 8 MiB.
-     Only the N2 takes whole-line stores: a V3 lost with them, and the other
-     cores were not measured. The level sweeps were measured on the N2 alone.
-     The best thresholds of the N2 depend on the compiler, so Windows
-     (clang-cl) has its own. */
+  /* Arm's Neoverse cores for servers: N1 (0xd0c), V1 (0xd40), N2 (0xd49), V2 (0xd4f), V3AE and V3
+     (0xd83 and 0xd84) and N3 (0xd8e). Microsoft's Cobalt 100 is an N2. These servers have a large
+     and fast system cache. So real transforms are never split, and complex ones only above 8 MiB.
+
+     Only the N2 stores whole lines. A V3 was slower with them, and the other cores were not
+     measured. The N2 is also the only one where the sweeps of a split transform were measured. Its
+     best thresholds depend on the compiler, so a build with clang-cl for Windows has others. */
 #if defined(_MSC_VER) /* clang-cl */
 #  define NEOVERSE_N2_WHOLE_LINES ARM_WHOLE_LINES(BYTES(64 * KIB), BYTES(1 * MIB))
 #  define NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX NEVER
@@ -262,13 +315,12 @@ static const tuning_row tuning_rows[] = {
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd83, 0xd84, NEOVERSE_THRESHOLDS},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd8e, 0xd8e, NEOVERSE_THRESHOLDS},
   {"Microsoft Cobalt 100", PFFFT_CPU_ARM, 0x6d, 0xd49, 0xd49, NEOVERSE_N2_THRESHOLDS},
-  /* Arm's Cortex-A, Cortex-X and C1 cores (part numbers from Linux's cputype.h),
-     as in phones. Only the Cortex-A78 was measured in full. The whole-line
-     stores avoid its reads of partly written lines. In 32-bit builds, the only
-     ones that 32-bit cores such as the Cortex-A7 run, ARM_WHOLE_LINES (above)
-     applies. Real transforms sweep level by level from 25 leaf blocks on, and
-     complex ones always: there, one sweep over all the levels of a split is
-     slower. */
+  /* Arm's Cortex-A, Cortex-X and C1 cores, as in phones. The part numbers are from cputype.h in
+     Linux. Only the Cortex-A78 was measured in full. With whole-line stores, it does not have to
+     read a line from memory before it writes a part of it. Real transforms with 25 or more leaf
+     blocks sweep once per level, and complex transforms always do so, because a single sweep for
+     all levels is slower there. Cores that can only run 32-bit code, such as the Cortex-A7, get
+     these rows too. In 32-bit builds, ARM_WHOLE_LINES above has other values. */
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xc00, 0xd0b, CORTEX_THRESHOLDS},
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd0d, 0xd3f, CORTEX_THRESHOLDS},
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd41, 0xd48, CORTEX_THRESHOLDS},
@@ -276,26 +328,30 @@ static const tuning_row tuning_rows[] = {
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd80, 0xd82, CORTEX_THRESHOLDS},
   {"Arm Cortex", PFFFT_CPU_ARM, 0x41, 0xd85, 0xd8d, CORTEX_THRESHOLDS},
   {"Arm C1", PFFFT_CPU_ARM, 0x41, 0xd90, 0xd90, CORTEX_THRESHOLDS},
-  /* other Arm CPUs: on Android as the phones, elsewhere as the servers */
+  /* All other Arm CPUs. On Android they get the thresholds of the phones, elsewhere those of the
+     servers. */
 #if defined(__ANDROID__)
   {"Arm, other (Android)", PFFFT_CPU_ARM, 0, 0, 0xFFFFFFFF, CORTEX_THRESHOLDS},
 #else
   {"Arm, other", PFFFT_CPU_ARM, 0, 0, 0xFFFFFFFF, NEOVERSE_THRESHOLDS},
 #endif
 
-  /* ---- RISC-V ----
-     SpacemiT X60 (the K1 of the Banana Pi F3, and the M1): 32 KiB of L1 data
-     cache, and an L2 of 512 KiB for four cores. The memory is slow, so splits
-     pay from about a third of the L2 on. The whole-line stores pay from half
-     the L1 on, more than on any other CPU measured. Complex transforms always
-     sweep level by level. Below 512 KiB, complex transforms with eight lanes
-     and no split are faster than those with four lanes and a split. Real ones
-     are not, so they take eight lanes up to the split limit only. Other
-     RISC-V CPUs take the last row: none was measured. */
+  /* ---- RISC-V ---- */
+
+  /* The SpacemiT X60, the core of the K1 (Banana Pi F3) and of the M1. It has 32 KiB of L1 data
+     cache, and four cores share an L2 of 512 KiB. The memory is slow. So a split makes transforms
+     faster already from about a third of the L2 on. Whole-line stores do so from half of the L1 on,
+     and more than on any other CPU that was measured. Split complex transforms always sweep once
+     per level.
+
+     Complex transforms below 512 KiB are faster with eight lanes and no split than with four lanes
+     and a split. Real transforms are not. So they have eight lanes only up to the split limit.
+
+     Other RISC-V CPUs get the last row of the table. None of them was measured. */
   {"SpacemiT X60", PFFFT_CPU_RISCV, 0x710, 0x58000001, 0x58000001,
    BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, BYTES(512 * KIB - 1)},
 
-  /* ---- anything else ---- */
+  /* ---- All other CPUs ---- */
   {"other", PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF,
    BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
 };
