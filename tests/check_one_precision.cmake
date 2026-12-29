@@ -1,7 +1,7 @@
 # check_one_precision.cmake: a program that links the static library, and
 # calls the functions of one precision, must not contain the transforms of the
 # other. A static link takes whole objects, so no object may refer to both
-# precisions (src/pffft_dispatch.c and src/pffft_dispatch_double.c are two sources for
+# precisions (src/dispatch/pffft_dispatch_f32.c and src/dispatch/pffft_dispatch_f64.c are two sources for
 # that reason).
 #
 # Looks for the name of a function that every copy of the transforms has,

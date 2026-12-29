@@ -195,10 +195,10 @@ Without CMake, compile the kernels, which are C++17, and the C files. For one ki
 
 ```sh
 cc  -O3 -std=c99 -Iinclude -Iinclude/pffft \
-    -c src/pffft_common.c src/pffft_dispatch.c src/pffft_dispatch_double.c
+    -c src/pffft_common.c src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
 c++ -O3 -std=c++17 -fno-exceptions -fno-rtti -Iinclude -Iinclude/pffft \
     -c src/pffft.cpp src/pffft_double.cpp
-ar rcs libpffft.a pffft.o pffft_double.o pffft_common.o pffft_dispatch.o pffft_dispatch_double.o
+ar rcs libpffft.a pffft.o pffft_double.o pffft_common.o pffft_dispatch_f32.o pffft_dispatch_f64.o
 ```
 
 These are the flags for Clang. With GCC, add `-ffp-contract=on` to the C++ flags: GCC's default can
@@ -211,8 +211,8 @@ give a transform other bits in place than out of place. (Except on RISC-V, where
   otherwise.
 - For a smaller library, add `-DPFFFT_DISABLE_SHORT_TRANSFORMS` to the C++ flags (see
   [Options](#options)).
-- If you need only `float`, leave out `src/pffft_double.cpp` and `src/pffft_dispatch_double.c`. For
-  only `double`, leave out `src/pffft.cpp` and `src/pffft_dispatch.c`.
+- If you need only `float`, leave out `src/pffft_double.cpp` and `src/dispatch/pffft_dispatch_f64.c`. For
+  only `double`, leave out `src/pffft.cpp` and `src/dispatch/pffft_dispatch_f32.c`.
 - On Windows, the headers declare the functions of a DLL. For a static library, define
   `PFFFT_STATIC_DEFINE` for its sources and for the programs that use it (`PFFASTCONV_STATIC_DEFINE`
   for PFFASTCONV and `PFDSP_STATIC_DEFINE` for PFDSP). For a DLL, define `PFFFT_EXPORTS` for its

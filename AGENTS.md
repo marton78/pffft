@@ -103,12 +103,12 @@ place and link to it.
 
 ## Rules for SIMD variants
 
-[docs/platforms.md](docs/platforms.md#simd-variants) says what variants are, `src/pffft_dispatch.h`
+[docs/platforms.md](docs/platforms.md#simd-variants) says what variants are, `src/dispatch/pffft_dispatch.h`
 how they are built.
 
 - Only pointers and scalars pass between the copies of the kernels. A vector would be passed in
   different ways.
-- In an ELF library, `pffft_dispatch.c` and `pffft_dispatch_double.c` call only hidden functions of the
+- In an ELF library, `pffft_dispatch_f32.c` and `pffft_dispatch_f64.c` call only hidden functions of the
   kernels.
 - No object refers to the kernels of both precisions, and `pffft_common.c` to none: a program that
   links the static library would contain both. The tests `check_one_precision_*` look for that.

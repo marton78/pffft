@@ -28,8 +28,8 @@ compiled with the compiler's own flags, and one more copy per **variant** and pr
 translation unit. A setup starts with a pointer to the function table of its copy, through which the
 public functions call it. Only pointers and scalars pass between copies.
 
-The public functions that deal with the variants are in `src/pffft_dispatch.c` (f32) and
-`src/pffft_dispatch_double.c` (f64). Both include `src/pffft_dispatch_impl.h`. With runtime
+The public functions that deal with the variants are in `src/dispatch/pffft_dispatch_f32.c` (f32) and
+`src/dispatch/pffft_dispatch_f64.c` (f64). Both include `src/dispatch/pffft_dispatch_impl.h`. With runtime
 dispatch, these are all functions that make a setup or use one. Without it, they are only
 `pffft_new_setup_tuned()`, `pffft_default_variant()`, `pffft_variant_in_use()` and
 `pffft_variant_name()`: the copy itself has the others.

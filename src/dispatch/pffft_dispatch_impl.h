@@ -1,6 +1,6 @@
 /* One precision of the public functions that deal with the SIMD variants
-   (pffft_tuning_t.variant). Included by pffft_dispatch.c and
-   pffft_dispatch_double.c, once each, with PD_PREFIX the public prefix (pffft_ or
+   (pffft_tuning_t.variant). Included by pffft_dispatch_f32.c and
+   pffft_dispatch_f64.c, once each, with PD_PREFIX the public prefix (pffft_ or
    pffftd_), PD_SETUP and PD_SCALAR, and PD_VARIANT_1 to _4, the ids of the
    precision's variants above the baseline in order of preference.
 
@@ -30,8 +30,8 @@
 #include <stdio.h> /* FILE */
 
 #define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
-#include "pf_cpu_features.h"
-#include "pffft_setup_head.h"
+#include "../pf_cpu_features.h"
+#include "../pffft_setup_head.h"
 
 /* the features of this CPU (PF_X86_*, PF_ARM_*, PF_RV_* or PF_PPC_*), from
    pffft_common.c, which detects them once */
@@ -147,7 +147,7 @@ static const PD_T *PD(dispatch_best)(void) {
   return PD_BASELINE;
 }
 
-#ifndef PFFFT_VALIDATE_ONLY /* pffft_dispatch.c, pffft_dispatch_double.c */
+#ifndef PFFFT_VALIDATE_ONLY /* pffft_dispatch_f32.c, pffft_dispatch_f64.c */
 
 PD_SETUP *PD(new_setup)(int N, pffft_transform_t transform) {
   return PD(dispatch_best)()->new_setup_tuned(N, transform, NULL);

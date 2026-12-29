@@ -33,7 +33,7 @@ void test_free(void *p) {
 #define malloc test_malloc
 #define free test_free
 #include "pffft_common.c"
-#include "pffft_dispatch.c"
+#include "dispatch/pffft_dispatch_f32.c"
 #include "pffastconv.c"
 #undef malloc
 #undef free

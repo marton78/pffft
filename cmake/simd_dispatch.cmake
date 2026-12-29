@@ -1,4 +1,4 @@
-# Runtime SIMD dispatch (src/pffft_dispatch.h): one library that runs the
+# Runtime SIMD dispatch (src/dispatch/pffft_dispatch.h): one library that runs the
 # best SIMD variant the CPU has.
 #
 # The variants come from the table PFFFT_SIMD_VARIANTS_FILE (default: the
@@ -17,8 +17,8 @@
 # better than the baseline). It checks both with a small source on
 # src/pf_cpu_features.h (try_compile). The library then holds pffft.cpp and
 # pffft_double.cpp, the baseline, each followed by the sources of the
-# variants of its precision with their flags, and src/pffft_dispatch.c and
-# src/pffft_dispatch_double.c, the public functions, after them. The self-test of each
+# variants of its precision with their flags, and src/dispatch/pffft_dispatch_f32.c and
+# src/dispatch/pffft_dispatch_f64.c, the public functions, after them. The self-test of each
 # copy (src/validate_pffft.cpp, src/variants/validate_<id>_f32.cpp) is a source of its
 # own right after the copy, with the same flags, and src/validate_pffft_dispatch.c and
 # src/validate_pffft_dispatch_double.c have the public functions of the self-tests.
@@ -375,7 +375,7 @@ function(pffft_simd_dispatch_sources out_front out_back)
             endforeach()
             list(LENGTH PFFFT_DISPATCH_IDS_${_p} _n)
             if (_n GREATER 4)
-                message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: at most 4 SIMD variants per precision (src/pffft_dispatch_impl.h)")
+                message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: at most 4 SIMD variants per precision (src/dispatch/pffft_dispatch_impl.h)")
             endif()
         endif()
     endforeach()
@@ -430,7 +430,7 @@ function(pffft_simd_dispatch_apply target)
     # the sources *pffft_dispatch*.c pffft_dispatch_impl.h: unity builds must not
     # merge them
     set(_all src/pffft.cpp src/pffft_double.cpp src/validate_pffft.cpp src/validate_pffft_double.cpp
-             src/pffft_dispatch.c src/pffft_dispatch_double.c
+             src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
              src/validate_pffft_dispatch.c src/validate_pffft_dispatch_double.c)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
         target_compile_definitions(${target} PRIVATE "PFFFT_REQUIRES_${_id}=${PFFFT_DISPATCH_REQUIRES_${_id}}")

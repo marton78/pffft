@@ -174,8 +174,8 @@ endif()
 function(pffft_struct_buffers_test name arch_flags)
   set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp)
   set(_lib_srcs ${PFFFT_SOURCE_DIR}/src/pffft.cpp ${PFFFT_SOURCE_DIR}/src/pffft_double.cpp)
-  set(_c_srcs ${PFFFT_SOURCE_DIR}/src/pffft_common.c ${PFFFT_SOURCE_DIR}/src/pffft_dispatch.c
-              ${PFFFT_SOURCE_DIR}/src/pffft_dispatch_double.c)
+  set(_c_srcs ${PFFFT_SOURCE_DIR}/src/pffft_common.c ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f32.c
+              ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f64.c)
   foreach (_kind unity lto lto_c)
     if (NOT _kind STREQUAL "unity" AND NOT _struct_buffers_ipo)
       continue()

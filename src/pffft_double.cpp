@@ -89,7 +89,7 @@
 
 /* the public functions' companions (not in the object of the self-test) */
 #if !defined(PFFFT_DISPATCH) && !defined(PFFFT_VALIDATE_ONLY)
-/* for pffft_dispatch_double.c and the self-test: one of the functions above under a
+/* for pffft_dispatch_f64.c and the self-test: one of the functions above under a
    hidden name (an alias: no code). In an ELF shared library their calls to the exported
    name would go through the PLT, whose new entries would move all the code. */
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))

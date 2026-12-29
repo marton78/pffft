@@ -18,7 +18,7 @@
    defines a table of its functions, <prefix>table, and stores a pointer to
    it in the head of every setup it makes (pffft_setup_head.h).
 
-   pffft_dispatch.c holds the public functions for float, pffft_dispatch_double.c
+   pffft_dispatch_f32.c holds the public functions for float, pffft_dispatch_f64.c
    those for double (both include pffft_dispatch_impl.h): pffft_new_setup() makes
    the setup with the best variant this CPU runs, the others call the setup's
    variant through its table. No object refers to the functions or tables of

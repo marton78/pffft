@@ -948,7 +948,7 @@ jobs:
       run: |
         # tables with x86_64_v3 broken on purpose, on a CPU that runs
         # x86-64-v3: compiling it warns, and the dispatcher must refuse the
-        # variant (src/pffft_dispatch_impl.h)
+        # variant (src/dispatch/pffft_dispatch_impl.h)
         gate() {  # <name> <variant expected for float> <for double> <sed -E edit of the table> <CMAKE_C_FLAGS and CMAKE_CXX_FLAGS>
           sed -E "$4" src/variants/x86_64.cmake > "$1.cmake"
           cmp -s "$1.cmake" src/variants/x86_64.cmake && { echo "::error::$1: the table was not edited"; exit 1; }

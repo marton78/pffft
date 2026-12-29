@@ -66,7 +66,7 @@ function(_pffft_check_machine_options)
     string(REPLACE ";" " " _c "${_c}")
     string(REPLACE ";" " " _cxx "${_cxx}")
     message(WARNING "pffft: its kernels are C++ and take CMAKE_CXX_FLAGS, whose machine options ('${_cxx}') "
-                    "choose its SIMD backend and variants; its C sources (pffft_common.c, pffft_dispatch.c, ...) "
+                    "choose its SIMD backend and variants; its C sources (pffft_common.c, pffft_dispatch_f32.c, ...) "
                     "take CMAKE_C_FLAGS, whose machine options ('${_c}') differ: the library then needs what "
                     "both enable. Give both the same.")
   endif()

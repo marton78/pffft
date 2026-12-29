@@ -1,5 +1,5 @@
 # The SIMD variants of x86-64 builds that dispatch at run time
-# (src/pffft_dispatch.h), in order of preference: each CPU runs the last one
+# (src/dispatch/pffft_dispatch.h), in order of preference: each CPU runs the last one
 # it can. cmake/simd_dispatch.cmake reads the table of the target's
 # architecture (src/variants/<architecture>.cmake), or the one
 # PFFFT_SIMD_VARIANTS_FILE names (empty: no dispatch); a build by hand

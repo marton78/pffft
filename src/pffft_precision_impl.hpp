@@ -130,7 +130,7 @@
    src/variants/<id>_f32.cpp (_f64.cpp), compiled with PFFFT_VARIANT_ID=<id>,
    includes pffft.cpp (pffft_double.cpp); without PFFFT_VARIANT_ID, that file is
    the baseline */
-#  include "pffft_dispatch.h"
+#  include "dispatch/pffft_dispatch.h"
 #  ifdef PFFFT_VARIANT_ID
 #    define PFFFT_VARIANT_NAMED 1
 #    define PFFFT_VARIANT_REQUIRES \
@@ -151,7 +151,7 @@
 #ifdef PFFFT_DISPATCH
 #  define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
 #  include "pf_cpu_features.h"      /* for pffft_dispatch_variant.hpp, with its system headers */
-#  include "pffft_dispatch_variant.hpp" /* pffft_priv_impl.hpp as a variant: hidden, with its table */
+#  include "dispatch/pffft_dispatch_variant.hpp" /* pffft_priv_impl.hpp as a variant: hidden, with its table */
 #else
 #  include "pffft_priv_impl.hpp"
 #endif

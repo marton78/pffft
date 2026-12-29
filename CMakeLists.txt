@@ -174,7 +174,7 @@ set( SIMD_DOUBLE_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_double.h ${PFFFT_SOURCE_DI
 set( PUBLIC_SOURCES )
 if (PFFFT_USE_TYPE_FLOAT)
   set( FLOAT_SOURCES src/pffft.cpp src/validate_pffft.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
-  list(APPEND PUBLIC_SOURCES src/pffft_dispatch.c)
+  list(APPEND PUBLIC_SOURCES src/dispatch/pffft_dispatch_f32.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.h)
   endif()
@@ -185,7 +185,7 @@ endif()
 
 if (PFFFT_USE_TYPE_DOUBLE)
   set( DOUBLE_SOURCES src/pffft_double.cpp src/validate_pffft_double.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
-  list(APPEND PUBLIC_SOURCES src/pffft_dispatch_double.c)
+  list(APPEND PUBLIC_SOURCES src/dispatch/pffft_dispatch_f64.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft_double.h)
   endif()
@@ -305,7 +305,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/api.hpp
   src/fft/validate_ops.hpp
   src/fft/validate_simd.hpp)
-add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.hpp src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.hpp src/pf_stack_array.hpp src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} include/pffft/pffft_types.h include/pffft/pffft.hpp )
+add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/dispatch/pffft_dispatch.h src/dispatch/pffft_dispatch_impl.h src/dispatch/pffft_dispatch_variant.hpp src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.hpp src/pf_stack_array.hpp src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)
   add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})

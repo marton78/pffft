@@ -1,5 +1,5 @@
 /* The public functions for double that deal with the SIMD variants
-   (pffft_dispatch_impl.h). pffft_dispatch.c has those for float, and says more. */
+   (pffft_dispatch_impl.h). pffft_dispatch_f32.c has those for float, and says more. */
 
 #include "pffft_double.h"
 
