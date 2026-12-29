@@ -1,11 +1,16 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // Setup, and how it is made: the thresholds of its tuning, the plan of the passes, the route of the
 // transform.
 //
 // Contract: make_setup takes a valid length (is_valid_size). It returns a null pointer if there is
 // no memory. `delete` frees a setup. No function changes a setup later, except that a build that
 // dispatches adds the variant (pffft_dispatch_variant.hpp).
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_SETUP_HPP
 #define PFFFT_FFT_SETUP_HPP

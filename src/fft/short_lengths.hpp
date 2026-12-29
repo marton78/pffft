@@ -1,11 +1,16 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The shortest transforms that have functions of their own: the table of their lengths, and what
 // the other files need for these functions.
 //
 // Contract: The table is the only place that has to change if a target gets other lengths. On a
 // target without such lengths, and with PFFFT_DISABLE_SHORT_TRANSFORMS, PF_SHORT_TRANSFORMS is 0.
 // Then the build has no code for them, no test for them, and no field in a setup.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_SHORT_LENGTHS_HPP
 #define PFFFT_FFT_SHORT_LENGTHS_HPP

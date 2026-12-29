@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* Internal: runtime SIMD dispatch (a build with PFFFT_DISPATCH, set up by
    cmake/simd_dispatch.cmake).
 

@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* PowerPC, 32- and 64-bit, for pf_cpu_features.h, which includes this
    file there. Other code includes that one.
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Marton Danoczy
+// SPDX-License-Identifier: NCL
+
 // The SIMD variants of pfdsp (pfdsp.h, pfdsp_dispatch.h): in a build that
 // dispatches at run time, "x86-64" and "x86-64-v3" (32-bit Arm: "scalar"
 // and "NEON"), and the choice between them; in any other, one, the

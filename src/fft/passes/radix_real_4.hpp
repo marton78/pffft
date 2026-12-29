@@ -1,8 +1,13 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The real pass of radix 4: RealPass<L, 4>.
 //
 // Contract: As for RealPass<L, 3> (radix_real_2_3.hpp).
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_REAL_4_HPP
 #define PFFFT_FFT_PASSES_RADIX_REAL_4_HPP

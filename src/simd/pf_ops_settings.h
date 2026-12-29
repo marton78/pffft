@@ -1,3 +1,8 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// SPDX-License-Identifier: NCL
+
 // The settings that several SIMD backends share.
 #ifndef PF_OPS_SETTINGS_H
 #define PF_OPS_SETTINGS_H

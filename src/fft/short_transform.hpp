@@ -1,3 +1,10 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The shortest transforms, each length and direction in a function of its own.
 //
 // In a short transform, much of the time goes into the calls of the kernels, into the start and the
@@ -8,8 +15,6 @@
 //
 // Contract: A function reads all of its input before it writes the output, so it works in place. It
 // has its two work arrays on the stack.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_SHORT_TRANSFORM_HPP
 #define PFFFT_FFT_SHORT_TRANSFORM_HPP

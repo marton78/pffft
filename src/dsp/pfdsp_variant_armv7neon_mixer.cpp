@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Marton Danoczy
+// SPDX-License-Identifier: NCL
+
 // The NEON variant of pf_mixer.cpp in a 32-bit Arm build that dispatches at
 // run time (pfdsp_dispatch.h): the same code, compiled with the flags of
 // the line armv7_neon of src/variants/armv7.cmake (CMake sets them), its

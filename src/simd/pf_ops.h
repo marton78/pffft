@@ -1,3 +1,8 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// SPDX-License-Identifier: NCL
+
 // The operations of a SIMD backend as functions of a struct.
 //
 // A backend's header defines a struct, named after the instruction set,

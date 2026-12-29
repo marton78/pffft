@@ -1,3 +1,10 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // AlignedMemory: owns a block of the library's aligned memory.
 //
 // Such a block is aligned for the vectors of every backend. An AlignedMemory allocates it, and
@@ -7,8 +14,6 @@
 // the copies of a build that dispatches must not have any (tests/check_variant_comdat.cmake). For
 // the same reason, code that moves an AlignedMemory uses a cast instead of std::move:
 //   AlignedMemory b(static_cast<AlignedMemory&&>(a));
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_ALIGNED_MEMORY_HPP
 #define PFFFT_FFT_ALIGNED_MEMORY_HPP

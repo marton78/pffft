@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Marton Danoczy
+// SPDX-License-Identifier: NCL
+
 // Internal: the operations of the SIMD backend (VNMADD, Wide::add, ...) that the
 // self-test in selftest_simd.hpp does not cover otherwise, on numbered
 // lanes: with four lanes the rest of them, with eight all; the wide ones and

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Marton Danoczy
+// SPDX-License-Identifier: NCL
+
 // Internal: the names of one copy of pf_mixer.cpp or pf_carrier.cpp in a
 // build that dispatches at run time (pfdsp_dispatch.h). Every exported
 // function of the two files takes the prefix PFDSP_VARIANT_PREFIX,

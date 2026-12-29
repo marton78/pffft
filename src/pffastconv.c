@@ -1,6 +1,5 @@
-/*
-  Copyright (c) 2019  Hayati Ayguen ( h_ayguen@web.de )
- */
+/* Copyright (c) 2019 Hayati Ayguen
+   SPDX-License-Identifier: NCL */
 
 #include "pffft_config.h"
 #include "pffastconv.h"

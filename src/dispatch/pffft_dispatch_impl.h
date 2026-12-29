@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* One precision of the public functions that deal with the SIMD variants
    (pffft_tuning_t.variant). Included by pffft_dispatch_f32.c and
    pffft_dispatch_f64.c, once each, with PD_PREFIX the public prefix (pffft_ or

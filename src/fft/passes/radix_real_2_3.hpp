@@ -1,10 +1,15 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The real passes of radix 2 and 3: RealPass<L, 2> and RealPass<L, 3>.
 //
 // Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
 // The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
 // even.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP
 #define PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP

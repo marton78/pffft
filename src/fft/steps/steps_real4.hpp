@@ -1,3 +1,10 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The steps between the passes of a real transform and its output, for four lanes: real_finalize
 // after the passes of the forward transform, real_preprocess before those of the backward one. The
 // ordered transforms have versions of the two that are fused with zreorder. zreorder is here too.
@@ -5,8 +12,6 @@
 // Contract: The input and the output of the ordered versions and of zreorder are different arrays.
 // The other two work in place too. A fused function computes what its steps compute one after the
 // other.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_STEPS_REAL4_HPP
 #define PFFFT_FFT_STEPS_STEPS_REAL4_HPP

@@ -1,9 +1,14 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The real passes of radix 5, 8 and 6: RealPass<L, 5>, RealPass<L, 8> and RealPass<L, 6>.
 //
 // Contract: As for RealPass<L, 3> (radix_real_2_3.hpp). The passes of radix 8 and 6 have no
 // twiddles: they run only where ido is 1.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_REAL_5_8_6_HPP
 #define PFFFT_FFT_PASSES_RADIX_REAL_5_8_6_HPP

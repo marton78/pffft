@@ -1,9 +1,14 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The products of two spectra in the internal order: zconvolve and its variants, and
 // zconvert_zp.
 //
 // Contract: All arrays can be the same one. The functions ..._zp are for real transforms only.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_CONVOLUTION_HPP
 #define PFFFT_FFT_CONVOLUTION_HPP

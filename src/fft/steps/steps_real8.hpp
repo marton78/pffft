@@ -1,3 +1,10 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The steps between the passes of a real transform and its output, for eight lanes: finalize after
 // the passes of the forward transform, preprocess before those of the backward one, both with and
 // without the reordering, and zreorder.
@@ -8,8 +15,6 @@
 //
 // The backend must have load_block8, store_block8, load_pairs, store_pairs and shift_in
 // (simd/pf_rvv_f32.h).
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_STEPS_REAL8_HPP
 #define PFFFT_FFT_STEPS_STEPS_REAL8_HPP

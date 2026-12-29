@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Marton Danoczy
+// SPDX-License-Identifier: NCL
+
 // The mixers' public functions (pfdsp_dispatch.h). In a build that
 // dispatches at run time each calls its namesake in the variant chosen for
 // this process; in any other this is the table of the functions as the

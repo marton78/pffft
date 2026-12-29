@@ -1,3 +1,8 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// SPDX-License-Identifier: NCL
+
 // The SIMD backend for the precision of the source that includes this file: double with
 // PFFFT_PRECISION_DOUBLE, otherwise float.
 #ifndef PF_BACKEND_H

@@ -1,3 +1,10 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // RealSteps: the steps between the passes of a real transform and its output.
 //
 // real_finalize runs after the passes of the forward transform, real_preprocess before those of the
@@ -19,8 +26,6 @@
 //   zreorder(blocks, in, out, direction, lines)
 //                                     blocks is Ncvec / lanes. lines: store whole cache lines,
 //                                     which the version for four lanes ignores.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_STEPS_REAL_HPP
 #define PFFFT_FFT_STEPS_STEPS_REAL_HPP

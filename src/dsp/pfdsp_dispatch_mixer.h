@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* Internal: the table of pfdsp's mixers (pf_mixer.h), one pointer per
    exported function of pf_mixer.cpp, for a SIMD variant (pfdsp_dispatch.h). */
 

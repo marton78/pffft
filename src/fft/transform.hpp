@@ -1,10 +1,15 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // A transform from its input to its output: the choice of the drivers and of the steps before
 // and after them.
 //
 // Contract: The input and the output can be the same array. The work array is a third one, or
 // the stack.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_TRANSFORM_HPP
 #define PFFFT_FFT_TRANSFORM_HPP

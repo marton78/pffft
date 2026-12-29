@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* Internal: the table of pfdsp's carrier generators (pf_carrier.h), one
    pointer per exported function of pf_carrier.cpp, for a SIMD variant
    (pfdsp_dispatch.h). */

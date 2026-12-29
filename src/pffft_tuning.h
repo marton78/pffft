@@ -1,3 +1,10 @@
+/* Copyright (c) 2013 Julien Pommier
+   Copyright (c) 2020 Hayati Ayguen
+   Copyright (c) 2020 Dario Mambro
+   Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+   Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+   SPDX-License-Identifier: NCL */
+
 /*
   The thresholds that pffft_new_setup() takes on each kind of CPU
   (pffft_tuning_t in pffft_types.h), as pffft_default_tuning() picks them.

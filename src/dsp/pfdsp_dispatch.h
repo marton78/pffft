@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* Internal: the SIMD variants of pfdsp (include/pffft/pfdsp.h). A variant
    is a table of every exported function of pf_mixer.cpp and one of every
    exported function of pf_carrier.cpp, compiled for one instruction set;

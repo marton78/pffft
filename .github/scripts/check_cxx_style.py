@@ -151,8 +151,6 @@ src/pffft_setup_head.h
 src/pffft_tuning.h
 src/selftest/selftest_dispatch_f32.c
 src/selftest/selftest_dispatch_f64.c
-src/selftest/selftest_f32.cpp
-src/selftest/selftest_f64.cpp
 src/selftest/selftest_ops.hpp
 src/selftest/selftest_simd.hpp
 src/simd/pf_altivec_f32.h
@@ -178,26 +176,6 @@ src/simd/pf_sse1_f32.h
 src/simd/pf_sse2_f64.h
 src/simd/pf_wasm_f32.h
 src/simd/pf_wasm_f64.h
-src/variants/armv7_neon_f32.cpp
-src/variants/armv7_neon_vfpv4_f32.cpp
-src/variants/ppc_altivec_f32.cpp
-src/variants/rv64_v256_f32.cpp
-src/variants/rv64_v256_f64.cpp
-src/variants/rv64_v_f32.cpp
-src/variants/selftest_armv7_neon_f32.cpp
-src/variants/selftest_armv7_neon_vfpv4_f32.cpp
-src/variants/selftest_ppc_altivec_f32.cpp
-src/variants/selftest_rv64_v256_f32.cpp
-src/variants/selftest_rv64_v256_f64.cpp
-src/variants/selftest_rv64_v_f32.cpp
-src/variants/selftest_x86_64_v3_f32.cpp
-src/variants/selftest_x86_64_v3_f64.cpp
-src/variants/selftest_x86_64_v4_f32.cpp
-src/variants/selftest_x86_64_v4_f64.cpp
-src/variants/x86_64_v3_f32.cpp
-src/variants/x86_64_v3_f64.cpp
-src/variants/x86_64_v4_f32.cpp
-src/variants/x86_64_v4_f64.cpp
 """.split()
 
 # the public C++ header, which works with C++98: typedef and its names stay

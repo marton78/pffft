@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Marton Danoczy
+// SPDX-License-Identifier: NCL
+
 // The x86-64-v3 variant of pf_carrier.cpp in a build that dispatches at run
 // time (pfdsp_dispatch.h): the same code, compiled with the flags of the
 // line x86_64_v3 of src/variants/x86_64.cmake (CMake sets them), its

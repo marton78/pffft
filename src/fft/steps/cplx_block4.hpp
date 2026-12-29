@@ -1,8 +1,13 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The block of cplx_block.hpp for four lanes.
 //
 // Contract: see cplx_block.hpp.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_CPLX_BLOCK4_HPP
 #define PFFFT_FFT_STEPS_CPLX_BLOCK4_HPP

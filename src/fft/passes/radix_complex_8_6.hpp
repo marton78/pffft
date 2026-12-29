@@ -1,9 +1,14 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The complex passes of radix 8 and 6: CplxPass<L, 8> and CplxPass<L, 6>.
 //
 // Contract: As for CplxPass<L, 3> (radix_complex_2_to_5.hpp), but these are always last passes and
 // have no twiddles. passb8_interleaved and passb6_interleaved write their output interleaved.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_COMPLEX_8_6_HPP
 #define PFFFT_FFT_PASSES_RADIX_COMPLEX_8_6_HPP

@@ -1,3 +1,8 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// SPDX-License-Identifier: NCL
+
 // PF_MAY_ALIAS: GCC's and Clang's may_alias attribute, for the vector
 // types of the backends that are structs (the four-lane scalar code, and
 // double precision with SSE2, NEON and WebAssembly SIMD) and for every

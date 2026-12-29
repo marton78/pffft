@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* 32-bit Arm (not AArch64), for pf_cpu_features.h, which includes this
    file there. Other code includes that one.
 

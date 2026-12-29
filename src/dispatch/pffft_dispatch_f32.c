@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* The public functions for float that deal with the SIMD variants
    (pffft_dispatch_impl.h): almost all in a build that dispatches at run time,
    a few in any other. Both builds compile this file, with the compiler's own

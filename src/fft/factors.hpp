@@ -1,9 +1,14 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The factors of the length of a transform.
 //
 // Contract: The functions run when a setup is made. The length has no prime factor above 5
 // (is_valid_size).
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_FACTORS_HPP
 #define PFFFT_FFT_FACTORS_HPP

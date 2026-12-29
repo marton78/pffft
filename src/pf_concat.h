@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* Names and strings of parts that can be macros. The preprocessor replaces the arguments first:
      PF_VCAT(a, b)      the name ab
      PF_VCAT3(a, b, c)  the name abc

@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
+
 /* Internal: the instruction sets that the CPU and the operating system
    give a program, for choosing among the SIMD variants built in. Static
    functions and macros only, valid C99 and C++, so that other sources of

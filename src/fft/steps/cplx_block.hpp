@@ -1,3 +1,10 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // CplxBlock: one block of the steps between the passes of a complex transform and its output.
 //
 // With v lanes, the passes compute v transforms at a time, transform m in lane m. The steps
@@ -37,8 +44,6 @@
 //     preprocess(e)               the backward DFT of length v, then the conjugate twiddles
 //     finalize(e)                 the step finalize for a block that is loaded already, for the
 //                                 real transforms with eight lanes (steps_real8.hpp)
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_CPLX_BLOCK_HPP
 #define PFFFT_FFT_STEPS_CPLX_BLOCK_HPP

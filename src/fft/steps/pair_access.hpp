@@ -1,11 +1,16 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The canonical order of a spectrum by pairs: how the steps that are fused with zreorder load and
 // store the pairs [re im] of the canonical order.
 //
 // Contract: PairMoves moves pairs of scalars and belongs to a backend with such instructions:
 // L::load_by_pairs, L::store_by_pairs (AVX double, simd/pf_avx_f64.h). The two macros below take
 // PairMoves where the layout has it, and whole vectors elsewhere.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_PAIR_ACCESS_HPP
 #define PFFFT_FFT_STEPS_PAIR_ACCESS_HPP

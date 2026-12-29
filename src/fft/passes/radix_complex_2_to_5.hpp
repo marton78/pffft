@@ -1,3 +1,10 @@
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
 // The complex passes of radix 2, 3, 4 and 5, which have twiddles: CplxPass<L, 2> to
 // CplxPass<L, 5>, with their four-lane kernels. The comment of CplxPass<L, 3> explains the
 // structure of all pass templates.
@@ -5,8 +12,6 @@
 // Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
 // The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
 // number of complex ones. passb4_interleaved is a last pass that writes its output interleaved.
-//
-// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP
 #define PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP

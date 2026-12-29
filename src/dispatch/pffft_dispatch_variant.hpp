@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Marton Danoczy
+// SPDX-License-Identifier: NCL
+
 // What a copy of pffft has besides the implementation in a build that dispatches at run time
 // (pffft_dispatch.h): the check of its compiler flags, and its table. The table has the functions
 // of the copy, by which pffft_dispatch_impl.h calls them. The head of each setup that the copy
