@@ -11,7 +11,7 @@
 #ifdef PFDSP_DISPATCH
 
 #define PF_CPU_FEATURES_ARM_DETECT /* 32-bit Arm: getauxval() */
-#include "pf_cpu_features.h"
+#include "../pf_cpu_features.h"
 
 namespace {
 struct candidate {

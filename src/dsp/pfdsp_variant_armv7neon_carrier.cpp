@@ -5,11 +5,11 @@
    In other builds the file is empty. */
 #if defined(PFDSP_DISPATCH) && defined(PFDSP_VARIANT_ARMV7NEON)
 #  define PF_CPU_FEATURES_NO_DETECT /* the bits only */
-#  include "pf_cpu_features.h"
+#  include "../pf_cpu_features.h"
 #  if !defined(PFDSP_REQUIRES_ARMV7NEON)
-#    error "src/pfdsp_variant_armv7neon_carrier.cpp needs PFDSP_REQUIRES_ARMV7NEON, its requirements (src/variants/armv7.cmake)"
+#    error "src/dsp/pfdsp_variant_armv7neon_carrier.cpp needs PFDSP_REQUIRES_ARMV7NEON, its requirements (src/variants/armv7.cmake)"
 #  elif (PF_ARM_COMPILED & (PFDSP_REQUIRES_ARMV7NEON)) != (PFDSP_REQUIRES_ARMV7NEON)
-#    error "src/pfdsp_variant_armv7neon_carrier.cpp needs the flags of armv7_neon (src/variants/armv7.cmake)"
+#    error "src/dsp/pfdsp_variant_armv7neon_carrier.cpp needs the flags of armv7_neon (src/variants/armv7.cmake)"
 #  endif
 #  if (PF_ARM_COMPILED & ~(PFDSP_REQUIRES_ARMV7NEON)) != 0 || PF_ARM_COMPILED_OTHER != 0
 /* the requirements must name every feature the flags enable, and the flags

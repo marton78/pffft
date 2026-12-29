@@ -67,7 +67,7 @@
 #  pragma clang diagnostic ignored "-Wstrict-prototypes"
 #endif
 #include "pffft/pf_mixer.h"
-#include "pfdsp_dispatch_mixer.h" /* struct pfdsp_mixer_table */
+#include "dsp/pfdsp_dispatch_mixer.h" /* struct pfdsp_mixer_table */
 #if defined(__clang__)
 #  pragma clang diagnostic pop
 #endif

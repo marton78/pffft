@@ -10,11 +10,11 @@
 #    define _NO_CRT_STDIO_INLINE
 #  endif
 #  define PF_CPU_FEATURES_NO_DETECT /* the bits only */
-#  include "pf_cpu_features.h"
+#  include "../pf_cpu_features.h"
 #  if !defined(PFDSP_REQUIRES_X86V3)
-#    error "src/pfdsp_variant_x86v3_mixer.cpp needs PFDSP_REQUIRES_X86V3, its requirements (src/variants/x86_64.cmake)"
+#    error "src/dsp/pfdsp_variant_x86v3_mixer.cpp needs PFDSP_REQUIRES_X86V3, its requirements (src/variants/x86_64.cmake)"
 #  elif ((PF_X86_COMPILED | PF_X86_RUNTIME_ONLY) & (PFDSP_REQUIRES_X86V3)) != (PFDSP_REQUIRES_X86V3)
-#    error "src/pfdsp_variant_x86v3_mixer.cpp needs the flags of x86_64_v3 (src/variants/x86_64.cmake)"
+#    error "src/dsp/pfdsp_variant_x86v3_mixer.cpp needs the flags of x86_64_v3 (src/variants/x86_64.cmake)"
 #  endif
 #  if (PF_X86_COMPILED & ~(PFDSP_REQUIRES_X86V3)) != 0 || PF_X86_COMPILED_OTHER != 0
 /* the requirements must name every feature the flags enable, and the flags

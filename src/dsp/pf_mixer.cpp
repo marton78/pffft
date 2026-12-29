@@ -128,7 +128,7 @@ static float next_phase(float p, int n, float w)
 #ifndef PFFFT_SCALVEC_ENABLED
 #  define PFFFT_SCALVEC_ENABLED 1
 #endif
-#include "simd/pf_float.h"
+#include "../simd/pf_float.h"
 #if SIMD_SZ != 4
 #  error "pf_mixer.cpp needs SIMD vectors of 4 floats (simd/pf_float.h)"
 #endif

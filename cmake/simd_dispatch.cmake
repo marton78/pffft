@@ -30,8 +30,8 @@
 # applies the same rules to pfdsp, with C++'s options (TARGET_CXX_ARCH,
 # TARGET_CXX_EXTRA): its mixers and carrier generators, which PFDSP then
 # compiles twice, pf_mixer.cpp and pf_carrier.cpp for the baseline,
-# src/pfdsp_variant_x86v3_mixer.cpp and src/pfdsp_variant_x86v3_carrier.cpp
-# for the table's x86_64_v3 (32-bit Arm: src/pfdsp_variant_armv7neon_*.cpp
+# src/dsp/pfdsp_variant_x86v3_mixer.cpp and src/dsp/pfdsp_variant_x86v3_carrier.cpp
+# for the table's x86_64_v3 (32-bit Arm: src/dsp/pfdsp_variant_armv7neon_*.cpp
 # for armv7_neon). At run time pffft_common.c (pffft) and pfdsp_dispatch.cpp
 # (pfdsp) detect the CPU's features (src/pf_cpu_features.h).
 #
@@ -47,7 +47,7 @@
 #       (those of each precision built, in order)
 #   - function: pffft_simd_dispatch_report()                          after the backend report
 #   - functions: pfdsp_simd_dispatch_sources(<out_var>), pfdsp_simd_dispatch_apply(<target>),
-#       pfdsp_simd_dispatch_report(): the same for PFDSP (src/pfdsp_dispatch.h),
+#       pfdsp_simd_dispatch_report(): the same for PFDSP (src/dsp/pfdsp_dispatch.h),
 #       by the rules of C++, with the table's x86_64_v3 only; apply sets
 #       PFDSP_SIMD_VARIANT_COUNT
 
@@ -539,7 +539,7 @@ function(pfdsp_simd_dispatch_sources out_var)
     if (NOT PFDSP_DISPATCH_IDS)
         return()
     endif()
-    set(${out_var} src/pfdsp_variant_${_file}_mixer.cpp src/pfdsp_variant_${_file}_carrier.cpp PARENT_SCOPE)
+    set(${out_var} src/dsp/pfdsp_variant_${_file}_mixer.cpp src/dsp/pfdsp_variant_${_file}_carrier.cpp PARENT_SCOPE)
     set(PFDSP_DISPATCH_TAG ${_tag} PARENT_SCOPE)
     set(PFDSP_DISPATCH_NAMES "${_names}" PARENT_SCOPE)
     set(PFDSP_DISPATCH_PREFIX ${_prefix} PARENT_SCOPE)
@@ -557,8 +557,8 @@ function(pfdsp_simd_dispatch_apply target)
     set_property(SOURCE ${PFDSP_DISPATCH_SOURCES} APPEND_STRING PROPERTY COMPILE_FLAGS " ${PFDSP_DISPATCH_FLAG}")
     # the copies rename the public functions with macros, and the
     # dispatcher defines them: each needs a translation unit of its own
-    set_source_files_properties(${PFDSP_DISPATCH_SOURCES} src/pf_mixer.cpp src/pf_carrier.cpp
-        src/pfdsp_dispatch_mixer.cpp src/pfdsp_dispatch_carrier.cpp
+    set_source_files_properties(${PFDSP_DISPATCH_SOURCES} src/dsp/pf_mixer.cpp src/dsp/pf_carrier.cpp
+        src/dsp/pfdsp_dispatch_mixer.cpp src/dsp/pfdsp_dispatch_carrier.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
     target_compile_definitions(${target} PRIVATE PFDSP_DISPATCH=1 PFDSP_VARIANT_${PFDSP_DISPATCH_TAG}=1
                                "PFDSP_REQUIRES_${PFDSP_DISPATCH_TAG}=${PFDSP_DISPATCH_REQUIRES}")

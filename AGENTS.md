@@ -123,8 +123,8 @@ how they are built.
 - CPU features and their detection are in `src/cpu_features/`. Builds without variants must not
   detect anything on Arm, RISC-V and PowerPC.
 - PFDSP: a function added to `pf_mixer.cpp` or `pf_carrier.cpp` also goes into the list in
-  `src/pfdsp_dispatch_mixer.h` or `src/pfdsp_dispatch_carrier.h`, and into
-  `src/pfdsp_dispatch_names.h`.
+  `src/dsp/pfdsp_dispatch_mixer.h` or `src/dsp/pfdsp_dispatch_carrier.h`, and into
+  `src/dsp/pfdsp_dispatch_names.h`.
 
 To test and measure them:
 
