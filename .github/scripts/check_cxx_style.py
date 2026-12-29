@@ -28,7 +28,7 @@ the others.
 
 --self-test shows that each check can fail. The text rules run on small pieces
 of bad code. clang-tidy gets every one of the src/**/*.hpp with bad code at
-its end, and must find it in each. So it also shows that BUILD's sources
+its end, before the #endif of its guard, and must find it in each. So it also shows that BUILD's sources
 include every file. The bad code is only in a temporary file that clang-tidy
 reads instead of the real one. misc-include-cleaner gets a small file with an
 unused and a missing include.
@@ -525,8 +525,10 @@ def self_test(build, sources, files, _all_clean):
         for n, header in enumerate(headers):
             bad = Path(tmp, f"{n}.hpp")
             text = header.read_text(encoding="utf-8")
-            lengths[header] = text.count("\n")
-            bad.write_text(text + BAD_CODE.format(n=n), encoding="utf-8")
+            # before the #endif of the guard, so that the bad code is read once
+            end = text.rfind("\n#endif") + 1 or len(text)
+            lengths[header] = text.count("\n", 0, end)
+            bad.write_text(text[:end] + BAD_CODE.format(n=n) + text[end:], encoding="utf-8")
             overlay.append({"type": "file", "name": str(header), "external-contents": str(bad)})
         overlay_file = Path(tmp, "overlay.json")
         overlay_file.write_text(json.dumps({"version": 0, "use-external-names": False, "roots": overlay}))
