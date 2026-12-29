@@ -2,6 +2,15 @@
 // Copyright (c) 2013 Julien Pommier
 // SPDX-License-Identifier: NCL
 
+/**
+@file
+@brief The SIMD backend for double with NEON on 64-bit Arm: four lanes in two registers of 128 bits.
+
+`pf_ops.h` describes the functions and members of the struct. The arithmetic works on one register
+at a time, by the functions whose names start with `half_`. `pf_ops.h` says why, at
+`PF_ARITHMETIC_HALVES`.
+*/
+
 #ifndef PF_NEON_F64_H
 #define PF_NEON_F64_H
 
@@ -9,32 +18,35 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-// NEON of 64-bit Arm, double, 4 lanes in two registers: the operations as
-// pf_ops.h describes them
 #if defined(__ARM_NEON) && defined(__aarch64__)
 #  include <arm_neon.h>
 namespace {
+/// The operations for four doubles in two registers.
 struct NeonF64x4
 {
   static constexpr int lanes = 4;
 
   using Scalar = double;
 
+  /// The lanes 0 and 1 are in `lo`, the lanes 2 and 3 in `hi`.
   struct PF_MAY_ALIAS Vec
   {
     float64x2_t lo, hi;
   };
   using Reg = Vec;
 
+  /// A vector and its lanes.
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Vec);
 
-  // the arithmetic of one half: see PF_ARITHMETIC_HALVES
+  // The comment at the top of `pf_ops.h` describes each of the functions below. Those that start
+  // with `half_` are the arithmetic for one register.
   static ALWAYS_INLINE(float64x2_t) half_set1(Scalar s) { return vdupq_n_f64(s); }
   static ALWAYS_INLINE(float64x2_t) half_add(float64x2_t a, float64x2_t b)
   {

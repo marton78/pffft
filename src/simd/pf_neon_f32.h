@@ -1,67 +1,81 @@
 // Copyright (c) 2013 Julien Pommier
 // SPDX-License-Identifier: NCL
 
+/**
+@file
+@brief The SIMD backend for float with NEON: four lanes in one register of 128 bits, for 32-bit and
+for 64-bit Arm.
+
+`pf_ops.h` describes the functions and members of the struct. The comments here say only what is
+special about NEON.
+
+**When this file has code.** Not every Arm CPU has NEON: it is optional on ARMv7, and a flag can
+disable it on 64-bit Arm (`+nosimd`). The compiler defines `__ARM_NEON` if it may use NEON. There is
+an older macro `__ARM_NEON__`, but Apple Clang defines it even with `+nosimd`. The macro `__arm__`
+means 32-bit Arm only.
+
+**The alignment of the vectors.** The alignment of `Vec` is also the alignment that the arrays of a
+transform must have (`buffer_align`). It depends on the target:
+
+- 64-bit Arm: 4 bytes. The instructions ldr and str accept any address, so the transforms accept
+  every array of floats. But the type `float32x4_t` of the compiler is aligned to 16 bytes, and a
+  compiler may rely on the alignment of a type. So a pointer to `float32x4_t` must not point into
+  such an array.
+- 64-bit Arm with `-mstrict-align`: 16 bytes, the alignment of `float32x4_t`. With this option, the
+  compiler may not use ldr and str if the address can be aligned less than the register. For a type
+  that is aligned to 4 bytes, it would load each vector in pieces, and the kernels would be two to
+  four times as long. In this case, Clang does not define `__ARM_FEATURE_UNALIGNED`. GCC always
+  defines this macro, so `cmake/kernel_cxx.cmake` undefines it.
+- 32-bit Arm: the alignment of `float32x4_t`, which is 8 bytes, or 16 bytes with Clang for Android.
+  GCC and Clang load and store the vectors with vld1.64 and vst1.64, and promise the CPU that the
+  address has this alignment. If an array is aligned less, these instructions fault.
+*/
+
 #ifndef PF_NEON_F32_H
 #define PF_NEON_F32_H
 
 #include "../pffft_config.h"
 #include "pf_may_alias.h"
 
-// NEON, float, 4 lanes: the operations as pf_ops.h describes them.
-// The architecture alone does not imply NEON: it is optional on ARMv7 and can
-// be disabled on AArch64 (+nosimd). The compiler defines __ARM_NEON when it may
-// emit NEON; not the legacy __ARM_NEON__, which Apple clang keeps defining with
-// +nosimd. The compiler defines __arm__ for 32-bit Arm only.
 #if defined(__ARM_NEON)
 #  include <arm_neon.h>
 namespace {
+/// The operations for four floats in one register.
 struct NeonF32x4
 {
   static constexpr int lanes = 4;
 
   using Scalar = float;
   using Reg    = float32x4_t;
-  // The alignment of Vec is also the one that the buffers must have
-  // (buffer_align):
-  // - 64-bit Arm: 4 bytes. The instructions ldr and str take any address, so
-  //   the transforms accept every buffer of floats. The alignment of
-  //   float32x4_t is 16 bytes. A compiler may rely on the alignment of a type,
-  //   so a pointer to float32x4_t must not point into such a buffer.
-  // - 64-bit Arm with -mstrict-align: 16 bytes, the alignment of float32x4_t.
-  //   The compiler may not use ldr and str on an address that can be aligned
-  //   less than the register. For a type that is aligned to 4 bytes, it loads
-  //   each vector in pieces, and the kernels get two to four times as long.
-  //   Clang does not define __ARM_FEATURE_UNALIGNED then. GCC defines it
-  //   always, so cmake/kernel_cxx.cmake undefines it.
-  // - 32-bit Arm: the alignment of float32x4_t, which is 8 bytes. With Clang
-  //   for Android, it is 16 bytes. GCC and Clang load and store the vectors
-  //   with vld1.64 and vst1.64 and a hint that the address has this alignment.
-  //   These instructions fault on a buffer that is aligned less.
 #  if !defined(__arm__) && defined(__ARM_FEATURE_UNALIGNED)
   using Vec __attribute__((aligned(4))) = float32x4_t;
 #  else
   using Vec = float32x4_t;
 #  endif
-  // The union has the alignment of Vec. The attribute "packed" is there for
-  // clang-cl, which follows Microsoft's ABI. Without the attribute, this ABI
-  // gives the union the 16 bytes of float32x4_t.
+
+  /// A vector and its lanes. The union has the alignment of `Vec`. The attribute "packed" is there
+  /// for clang-cl, which follows the ABI of Microsoft. Without the attribute, this ABI aligns the
+  /// union to 16 bytes, like `float32x4_t`.
   union __attribute__((packed, aligned(alignof(Vec)))) PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Reg);
 
+  // The comment at the top of `pf_ops.h` describes each of the functions below.
+
   static ALWAYS_INLINE(Vec) zero() { return vdupq_n_f32(0); }
-  // a load that fills all lanes, so by reference: GCC for 32-bit Arm moves a
-  // value through a core register instead
+  // The instruction loads the scalar into all lanes, so the parameter is a reference. With a value,
+  // GCC for 32-bit Arm would move the scalar through a core register.
   static ALWAYS_INLINE(Vec) set1(const Scalar& s) { return vld1q_dup_f32(&s); }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return vaddq_f32(a, b); }
   static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return vsubq_f32(a, b); }
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return vmulq_f32(a, b); }
-// the fused multiply-add where there is one: on 64-bit Arm always, on 32-bit
-// Arm with VFPv4
+// FMA rounds once. All 64-bit Arm CPUs have it, and 32-bit ones with VFPv4. The other functions
+// round the product and the sum.
 #  if !defined(__arm__) || defined(__ARM_FEATURE_FMA)
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return vfmaq_f32(c, a, b); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vfmsq_f32(c, a, b); }
@@ -74,11 +88,12 @@ struct NeonF32x4
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b) { return vdivq_f32(a, b); }
   static ALWAYS_INLINE(Vec) sqrt(Vec a) { return vsqrtq_f32(a); }
 #  else
-  // 32-bit Arm has no vector division or square root, only estimates of the
-  // reciprocal (vrecpeq_f32) and of the reciprocal square root (vrsqrteq_f32)
-  // of about 8 bits. Two Newton steps each give nearly float precision (one
-  // step, as sse2neon's _mm_div_ps, about 16 bits). sqrt needs a > 0: at 0
-  // the estimate is infinite and the result NaN.
+  // 32-bit Arm has no division and no square root for vectors. It has only instructions that
+  // estimate 1/b (vrecpeq_f32) and 1/sqrt(a) (vrsqrteq_f32) to about 8 bits. Each Newton step
+  // doubles the number of correct bits. One step, as in `_mm_div_ps` of sse2neon, gives about 16
+  // bits. Two steps give nearly the precision of float.
+  //
+  // sqrt() needs a > 0: for 0, the estimate is infinite and the result is NaN.
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b)
   {
     Vec r = vrecpeq_f32(b);
@@ -99,8 +114,9 @@ struct NeonF32x4
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return vld1q_f32(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vst1q_f32(p, v); }
 
-  // The second output is written first, here and in uninterleave2: in the other
-  // order Clang's loops of passb8_interleaved and passb6_interleaved are longer.
+  // Here and in uninterleave2(), the function writes its second result first. In the other order,
+  // the loops that Clang makes of passb8_interleaved() and passb6_interleaved() are longer
+  // (docs/tuning.md).
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const float32x4x2_t t = vzipq_f32(a, b);
@@ -114,18 +130,19 @@ struct NeonF32x4
     even                  = t.val[0];
   }
 #  ifdef __arm__
-  // inline asm (vtrn, vswp), which is faster than intrinsics
+  // inline assembly (vtrn, vswp), because it is faster than the intrinsics
   static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
   {
     __asm__("vtrn.32 %q0, %q1;\n vtrn.32 %q2,%q3\n vswp %f0,%e2\n vswp %f1,%e3"
             : "+w"(r0), "+w"(r1), "+w"(r2), "+w"(r3));
   }
 #  else
-  // trn1/trn2 at 32-bit and 64-bit granularity.
-  // This avoids float32x4x2_t struct intermediates from vzipq, giving
-  // the compiler single-vector results and better register allocation.
-  // Step 1: trn1/trn2.4s transpose pairs of 32-bit elements.
-  // Step 2: trn1/trn2.2d (via f64 reinterpret) swap 64-bit halves.
+  // Two steps, both with the instructions trn1 and trn2:
+  // 1. on lanes of 32 bits: transposes the 2x2 matrices in each pair of rows
+  // 2. on lanes of 64 bits, with a cast to double: exchanges the halves of the rows
+  //
+  // The intrinsic vzipq would return a struct of two vectors (float32x4x2_t). With single vectors
+  // as results, the compiler makes better use of the registers.
   static ALWAYS_INLINE(void) transpose4(Vec& r0, Vec& r1, Vec& r2, Vec& r3)
   {
     const float64x2_t t0 = vreinterpretq_f64_f32(vtrn1q_f32(r0, r1));
