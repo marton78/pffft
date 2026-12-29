@@ -28,7 +28,7 @@ for: a mismatch fails the build. ORDER:
     file:PATH      the names in PATH (one per line, # comments) in that order,
                    the others after them in the compiler's order, or where a
                    line "*" alone stands; a name may be a pattern
-                   (*transform_internal: the function of every copy). A
+                   (*transform_main_lanes: the function of every copy). A
                    function for eight lanes has its own name (passf8<0>/8).
                    Without a line for that name it comes after all others, in
                    the order of the lines for four lanes. A pattern sees names
@@ -185,7 +185,7 @@ def order_keys(names, spec: str, eight: bool = False):
                 if line:
                     want.append(line)
         # a name as it is first (GCC's clones: rfftf1_ps.isra.0), else by its
-        # base, else by a pattern (*transform_internal: every copy's); a line
+        # base, else by a pattern (*transform_main_lanes: every copy's); a line
         # "*" alone is where the functions not named go (default: the end)
         exact, base, globs = {}, {}, []
         rest = len(want)
@@ -328,8 +328,9 @@ def selftest() -> int:
     """The functions of two revisions get the same order, also where a kernel
     of C became a template instance with another name."""
     renames = {"radf4_ps": "radf4<0>", "passf4_ln_ps": "passf4<4>", "radf8_ps": "radf8",
-               "split_top3_il_ps": "split_top<3, 0>", "pffftd_real_finalize": "real_finalize"}
-    old = ["rfftf1_ps", "zreorder_x", *renames, "transform_internal"]
+               "split_top3_il_ps": "split_top<3, 0>", "pffftd_real_finalize": "real_finalize",
+               "transform_internal": "transform_main_lanes"}
+    old = ["rfftf1_ps", "zreorder_x", *renames]
     new = [renames.get(n, n) for n in old]
     # four and eight lanes of C, from a file each, and the same from one file.
     # The one file has the functions in the order of the two, one after the other

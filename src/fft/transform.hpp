@@ -30,7 +30,7 @@
 namespace {
 
 // A transform with the work array scratch, by a call of the one function that has the code of these
-// transforms (transform_internal in api.hpp). For callers that must not have a copy of the code.
+// transforms (transform_main_lanes in api.hpp). For callers that must not have a copy of the code.
 ALWAYS_INLINE(void)
 call_transform(const Setup<MainLayout>* setup, const Scalar* input, Scalar* output,
                MainLayout::Vec* scratch, Direction direction, bool ordered);
@@ -233,11 +233,12 @@ template <class L> struct Transform
   }
 
   // A transform with a work array, which is not NULL. There are two functions: this one for one
-  // lane, and transform_body_n for more. They share little. With one lane there is nothing
+  // lane, and transform_many_lanes for more. They share little. With one lane there is nothing
   // to interleave and no step before or after the passes, and the reordering is a step of its
   // own.
-  static ALWAYS_INLINE(void) transform_body_1(const Setup<L>* setup, const Scalar* in, Scalar* out,
-                                              Vec* work, Direction direction, bool ordered)
+  static ALWAYS_INLINE(void) transform_one_lane(const Setup<L>* setup, const Scalar* in,
+                                                Scalar* out, Vec* work, Direction direction,
+                                                bool ordered)
   {
     const Plan& plan = setup->plan;
 
@@ -281,9 +282,9 @@ template <class L> struct Transform
     }
   }
 
-  static ALWAYS_INLINE(void) transform_body_n(const Setup<L>* setup, const Scalar* finput,
-                                              Scalar* foutput, Vec* work, Direction direction,
-                                              bool ordered)
+  static ALWAYS_INLINE(void) transform_many_lanes(const Setup<L>* setup, const Scalar* finput,
+                                                  Scalar* foutput, Vec* work, Direction direction,
+                                                  bool ordered)
   {
     const int   Ncvec = setup->Ncvec;
     const Plan& plan  = setup->plan;
@@ -335,9 +336,9 @@ template <class L> struct Transform
     }
   }
 
-  static ALWAYS_INLINE(void) transform_body(const Setup<L>* setup, const Scalar* finput,
-                                            Scalar* foutput, Vec* scratch, Direction direction,
-                                            bool ordered)
+  static ALWAYS_INLINE(void) transform_with_work(const Setup<L>* setup, const Scalar* finput,
+                                                 Scalar* foutput, Vec* scratch, Direction direction,
+                                                 bool ordered)
   {
     // On x86, the prefetches of the passes compute pointers that lie outside the
     // three arrays (input, output and work array), a little before the start or
@@ -358,8 +359,9 @@ template <class L> struct Transform
       __asm__("" : "+r"(finput), "+r"(scratch));
       __asm__("" : "+r"(foutput));
     }
-    if constexpr (lanes == 1) transform_body_1(setup, finput, foutput, scratch, direction, ordered);
-    else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
+    if constexpr (lanes == 1)
+      transform_one_lane(setup, finput, foutput, scratch, direction, ordered);
+    else transform_many_lanes(setup, finput, foutput, scratch, direction, ordered);
   }
 
   // A transform for which the caller gives no work array, for Api::transform.
@@ -369,15 +371,15 @@ template <class L> struct Transform
   // in its frame. Even an array of one vector costs every call a frame pointer and a check of the
   // stack: ___chkstk_darwin on Apple's platforms, __chkstk on Windows, probes with Ubuntu's GCC.
   //
-  // The function has its own copy of transform_body. With a call instead, short transforms without
-  // a work array are slower (docs/tuning.md). With one lane there is a call, because GCC would
-  // compile the complex passes twice.
+  // The function has its own copy of transform_with_work. With a call instead, short transforms
+  // without a work array are slower (docs/tuning.md). With one lane there is a call, because GCC
+  // would compile the complex passes twice.
   static NEVER_INLINE(void) transform_on_stack(const Setup<L>* setup, const Scalar* finput,
                                                Scalar* foutput, Direction direction, bool ordered)
   {
     PF_STACK_ARRAY(Vec, scratch, setup->Ncvec * 2, max_fft_size / lanes * 2, Ops::stack_align);
     if constexpr (lanes == 1) call_transform(setup, finput, foutput, scratch, direction, ordered);
-    else transform_body(setup, finput, foutput, scratch, direction, ordered);
+    else transform_with_work(setup, finput, foutput, scratch, direction, ordered);
   }
 };
 

@@ -2,6 +2,7 @@
 *transform_ordered
 *transform
 *transform_internal
+*transform_main_lanes
 rfftf1_plan_ps
 rfftf1_ps
 radf4_ps

@@ -91,7 +91,8 @@ template <int Lanes> struct Api
     if (run_short_transform(setup, input, output, direction, ordered)) return;
     if (!work) Transform<L>::transform_on_stack(setup, input, output, direction, ordered);
     else
-      Transform<L>::transform_body(setup, input, output, as_vectors<L>(work), direction, ordered);
+      Transform<L>::transform_with_work(setup, input, output, as_vectors<L>(work), direction,
+                                        ordered);
   }
 
   static ALWAYS_INLINE(void) zreorder(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
@@ -253,8 +254,8 @@ PF_EXTERN_C void PF_VNAME(destroy_setup)(SETUP_STRUCT* s)
 // that GCC makes of the split transforms. NEVER_INLINE: GCC would inline the code up to the short
 // transforms in each caller.
 PF_EXTERN_C NEVER_INLINE(void)
-PF_VNAME(transform_internal)(const SETUP_STRUCT* s, const Scalar* input, Scalar* output,
-                             Scalar* work, pffft_direction_t direction, bool ordered)
+PF_VNAME(transform_main_lanes)(const SETUP_STRUCT* s, const Scalar* input, Scalar* output,
+                               Scalar* work, pffft_direction_t direction, bool ordered)
 {
   MainApi::transform(s, input, output, work, direction, ordered);
 }
@@ -265,7 +266,7 @@ namespace {
 void call_transform(const Setup<MainLayout>* setup, const Scalar* input, Scalar* output,
                     MainLayout::Vec* scratch, Direction direction, bool ordered)
 {
-  PF_VNAME(transform_internal)(setup, input, output, as_scalars(scratch), direction, ordered);
+  PF_VNAME(transform_main_lanes)(setup, input, output, as_scalars(scratch), direction, ordered);
 }
 
 }  // namespace
@@ -278,7 +279,7 @@ PF_EXTERN_C void PF_VNAME(transform)(const SETUP_STRUCT* s, const Scalar* input,
     return out_of_line<EightApi::transform>(s, input, output, work, direction, false);
   }
   assert(MainApi::is_work_array(work));
-  PF_VNAME(transform_internal)(s, input, output, work, direction, false);
+  PF_VNAME(transform_main_lanes)(s, input, output, work, direction, false);
 }
 
 PF_EXTERN_C void PF_VNAME(transform_ordered)(const SETUP_STRUCT* s, const Scalar* input,
@@ -290,7 +291,7 @@ PF_EXTERN_C void PF_VNAME(transform_ordered)(const SETUP_STRUCT* s, const Scalar
     return out_of_line<EightApi::transform>(s, input, output, work, direction, true);
   }
   assert(MainApi::is_work_array(work));
-  PF_VNAME(transform_internal)(s, input, output, work, direction, true);
+  PF_VNAME(transform_main_lanes)(s, input, output, work, direction, true);
 }
 
 PF_EXTERN_C void PF_VNAME(zreorder)(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,

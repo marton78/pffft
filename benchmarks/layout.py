@@ -44,7 +44,7 @@ SIMD variants every copy's external functions have the prefix
 pffft_TAG_ or pffftd_TAG_, where TAG is the variant's id (x86_64_v3:
 pffft_x86_64_v3_, the copy f32 x86_64_v3; the baseline's is baseline; in
 libraries from before the variants were checked in, the variant's name in
-lower case with every other character turned into _: SSE1+FMA, sse1_fma). The object that holds a copy's *_transform_internal is
+lower case with every other character turned into _: SSE1+FMA, sse1_fma). The object that holds a copy's *_transform_main_lanes is
 that copy, and every function of the object, static ones included, is part
 of it. Older revisions compiled the functions for eight lanes in a file of
 their own (pffft_eight.cpp): a copy then has two objects.
@@ -116,7 +116,7 @@ class Fn(NamedTuple):
     no copy, e.g. pffft_common.c's; UNKNOWN for a function whose object the
     library does not tell and whose name does not either); and its base (kernel_base(), and
     without the copy's prefix for the C functions of pffft_priv_impl.hpp:
-    transform_internal)."""
+    transform_main_lanes)."""
     addr: int
     name: str
     obj: str | None
@@ -128,17 +128,19 @@ UNKNOWN = "?"
 
 # the names after the prefix of the functions that each copy of pffft_priv_impl.hpp
 # defines with external linkage (fft/api.hpp), and pffft[d]_zconvolve_no_accu.
-# Only older revisions have new_setup_tuned (now priv_new_setup_tuned), and the
+# Only older revisions have new_setup_tuned (now priv_new_setup_tuned),
+# transform_internal (now transform_main_lanes), and the
 # real_* and cplx_* ones with the prefix: these are static
 FUNC_BASES = {
     "new_setup", "new_setup_tuned", "priv_new_setup_tuned", "default_tuning", "destroy_setup", "transform", "transform_ordered",
-    "transform_internal", "zreorder", "zconvolve_accumulate", "zconvolve", "zconvert_zp", "zconvolve_zp",
+    "transform_main_lanes", "transform_internal", "zreorder", "zconvolve_accumulate", "zconvolve", "zconvert_zp", "zconvolve_zp",
     "zconvolve_scale", "zconvolve_no_accu", "simd_size", "min_fft_size", "is_valid_size",
     "nearest_transform_size", "simd_arch", "cplx_finalize", "cplx_preprocess", "real_preprocess_4x4",
     "real_preprocess", "real_finalize_4x4", "real_finalize"}
 
-# pffft_transform_internal, pffftd_x86_64_v3_transform_internal: one per copy
-COPY_ANCHOR = re.compile(r"^(pffftd?)(?:_(\w+?))?_transform_internal$")
+# pffft_transform_main_lanes, pffftd_x86_64_v3_transform_main_lanes: one per copy.
+# In older revisions pffft_transform_internal, ...
+COPY_ANCHOR = re.compile(r"^(pffftd?)(?:_(\w+?))?_transform_(?:main_lanes|internal)$")
 
 
 def kernel_base(name: str) -> str:
@@ -200,7 +202,7 @@ def copy_name(prec: str, tag: str) -> str:
 
 
 def copy_prefixes(names) -> dict:
-    """{prefix: copy} of the copies whose *_transform_internal is among
+    """{prefix: copy} of the copies whose *_transform_main_lanes is among
     names: pffft_ -> f32, pffftd_x86_64_v3_ -> f64 x86_64_v3."""
     out = {}
     for name in names:
@@ -310,7 +312,7 @@ def library_functions(lib: Path):
 
 def with_copies(found) -> list:
     """[Fn] from [(address, name, object or None)]: an object is the copy
-    whose *_transform_internal it holds. A function without an object (one
+    whose *_transform_main_lanes it holds. A function without an object (one
     that Apple's linker folded into another of the same code) goes by its
     name, or is of an unknown copy."""
     prefixes = copy_prefixes(n for _, n, _ in found)
@@ -393,7 +395,7 @@ def elf_functions(lib: Path) -> list:
     file (nm -a -p, GNU nm and llvm-nm alike): each object's local symbols
     follow an entry with the name of its source (a pffft_f32.cpp). Static functions
     so carry their object. The linker puts the hidden functions (a
-    pffft_transform_internal) after an entry without a name (GNU ld; lld
+    pffft_transform_main_lanes) after an entry without a name (GNU ld; lld
     keeps them in their object's group), and the exported ones come last:
     their names put them into their copy (named_copy()). An object is the
     copy whose named functions are mostly in its group, or lie after one
@@ -811,13 +813,13 @@ def selftest() -> int:
     two = with_copies([(1, "passf8_ps", "pffft"), (2, "passf8_ps", "pffft_eight"), (3, "pffft_transform_internal", "pffft"),
                        (4, "pffft_eight_transform_internal", "pffft_eight"), (5, "pffft_eight_cplx_finalize", "pffft_eight"),
                        (6, "pffft_x_eight_zreorder", "x_eight"), (7, "pffft_x_eight_transform_internal", "x_eight")])
-    one = with_copies([(1, cplx8 % 4, "pffft"), (2, cplx8 % 8, "pffft"), (3, "pffft_transform_internal", "pffft"),
+    one = with_copies([(1, cplx8 % 4, "pffft"), (2, cplx8 % 8, "pffft"), (3, "pffft_transform_main_lanes", "pffft"),
                        (4, api8 % "9transform", "pffft"),
                        (5, "_ZN12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE13cplx_finalizeEv", "pffft"),
                        (6, api8 % "8zreorder", "x"), (7, api8 % "9transform", "x"),
-                       (8, "pffft_x_transform_internal", "x")])
+                       (8, "pffft_x_transform_main_lanes", "x")])
     names = [[current(f"{plain_name(f)} [{f.copy}]") for f in one_copy(fns)] for fns in (two, one)]
-    ok = names[0] == names[1][:7] == ["passf8<0> [f32]", "passf8<0>/8 [f32]", "pffft_transform_internal [f32]",
+    ok = names[0] == names[1][:7] == ["passf8<0> [f32]", "passf8<0>/8 [f32]", "pffft_transform_main_lanes [f32]",
                                       "Api<8>::transform [f32]", "cplx_finalize/8 [f32]", "Api<8>::zreorder [f32 x]",
                                       "Api<8>::transform [f32 x]"]
     ok = ok and list(copies(one_copy(two))) == list(copies(one_copy(one))) == ["f32", "f32 x"]

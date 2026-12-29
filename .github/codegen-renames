@@ -110,6 +110,10 @@
 # make_setup() of api.hpp, and Setup<L>::make_setup()
 ^new_setup$=make_setup
 
+# the transforms with main_lanes: one function per copy. Without the prefix it is the
+# name that benchmarks/layout.py gives a function of any copy
+^(pffftd?_(?:\w+_)?)?transform_internal$=\1transform_main_lanes
+
 # makes a setup for a tuning: the copies of a build that dispatches at run time
 # now use the name that the copy of any other build has
 ^(pffftd?_\w+_)(?<!priv_)new_setup_tuned$=\1priv_new_setup_tuned

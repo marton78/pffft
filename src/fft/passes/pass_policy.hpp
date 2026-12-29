@@ -44,10 +44,10 @@ constexpr int PF_PREFETCH_DIST = 128;
 // without prefetches never has the flag.
 //
 // Near the ends of a pass the address lies outside the array. A prefetch never faults there. C++
-// does not allow computing such a pointer, so transform_body hides the arrays from the compiler
-// (the comment there says how). An address computed with integers would be allowed everywhere. But
-// Clang does not fold the offset into the instruction then, and each prefetch costs one instruction
-// more.
+// does not allow computing such a pointer, so transform_with_work hides the arrays from the
+// compiler (the comment there says how). An address computed with integers would be allowed
+// everywhere. But Clang does not fold the offset into the instruction then, and each prefetch costs
+// one instruction more.
 //
 // The test of the flag stands at the call, not in the function. The function would get its
 // arguments without the flag too. They are not used then, but Clang makes other loops: some of
