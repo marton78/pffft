@@ -1,33 +1,33 @@
-/* The operations of test_fused_rounding.c, on inputs where one rounding and two give different
-   results.
-
-   With the machine epsilon e and a small integer k, the inputs are a = 1 + k*e and b = 1 - k*e.
-   Their product is 1 - k*k*e*e, which rounds to 1:
-   - a*b - 1 with one rounding is -k*k*e*e.
-   - a*b - 1 with a rounding of the product first is 0. */
+// The operations of test_fused_rounding.c, on inputs where one rounding and two give different
+// results.
+//
+// With the machine epsilon e and a small integer k, the inputs are a = 1 + k*e and b = 1 - k*e.
+// Their product is 1 - k*k*e*e, which rounds to 1:
+// - a*b - 1 with one rounding is -k*k*e*e.
+// - a*b - 1 with a rounding of the product first is 0.
 
 #include <cfloat>
 #include <cstdio>
 #include <type_traits>
 
-/* Where the backend must round once: in the builds that target an FMA instruction for vectors of
-   this precision. The macros of the compiler decide this, not those of the backend, so that the
-   test fails if a backend stops using the instruction.
-
-   Elsewhere, both results are right:
-   - SSE, AVX and 32-bit NEON without FMA, and WebAssembly, round twice.
-   - Relaxed SIMD of WebAssembly leaves the choice to the engine.
-   - The scalar and the RISC-V backend write a*b + c as an expression. The compiler and its mode of
-     contraction (-ffp-contract) decide there. */
+// Where the backend must round once: in the builds that target an FMA instruction for vectors of
+// this precision. The macros of the compiler decide this, not those of the backend, so that the
+// test fails if a backend stops using the instruction.
+//
+// Elsewhere, both results are right:
+// - SSE, AVX and 32-bit NEON without FMA, and WebAssembly, round twice.
+// - Relaxed SIMD of WebAssembly leaves the choice to the engine.
+// - The scalar and the RISC-V backend write a*b + c as an expression. The compiler and its mode of
+//   contraction (-ffp-contract) decide there.
 #if defined(PFFFT_SIMD_DISABLE)
 #  define ONE_ROUNDING 0
-#elif defined(__FMA__) /* x86 */
+#elif defined(__FMA__)  // x86
 #  define ONE_ROUNDING 1
 #elif (defined(__aarch64__) && defined(__ARM_NEON)) || defined(_M_ARM64)
 #  define ONE_ROUNDING 1
-#elif defined(PFFFT_ENABLE_DOUBLE) /* none of the backends below has double precision */
+#elif defined(PFFFT_ENABLE_DOUBLE)  // none of the backends below has double precision
 #  define ONE_ROUNDING 0
-#elif defined(__ARM_NEON) && defined(__ARM_FEATURE_FMA) /* 32-bit Arm */
+#elif defined(__ARM_NEON) && defined(__ARM_FEATURE_FMA)  // 32-bit Arm
 #  define ONE_ROUNDING 1
 #elif defined(PFFFT_ENABLE_HELIUM) && defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 2)
 #  define ONE_ROUNDING 1
@@ -53,10 +53,10 @@ constexpr int max_lanes = 8;
 struct Inputs
 {
   Scalar a[max_lanes], b[max_lanes], one[max_lanes], minus_one[max_lanes];
-  Scalar want[max_lanes]; /* k*k*e*e */
+  Scalar want[max_lanes];  // k*k*e*e
 };
 
-/* The number of lanes that are wrong. sign is that of the expected result. */
+// The number of lanes that are wrong. sign is that of the expected result.
 NEVER_INLINE(int) check(const char* op, const Scalar* got, const Inputs& in, int sign, int lanes)
 {
   int once = 0, twice = 0;
@@ -83,7 +83,7 @@ template <class Ops> int check(const char* op, typename Ops::Reg got, const Inpu
   return check(op, u.f, in, sign, Ops::lanes);
 }
 
-/* The 256-bit operations of the backends that have them (the struct Wide). They round once. */
+// The 256-bit operations of the backends that have them (the struct Wide). They round once.
 template <class Ops, class = void> struct WideTest
 {
   static int errors(const Inputs&) { return 0; }
@@ -108,10 +108,10 @@ template <class Ops> struct WideTest<Ops, std::void_t<typename Ops::Wide>>
   }
 };
 
-/* the operations of one struct of the backend */
+// the operations of one struct of the backend
 template <class Ops> int errors(const char* name)
 {
-  /* volatile: the compiler would calculate with constants itself */
+  // volatile: the compiler would calculate with constants itself
   const volatile Scalar one = 1;
   const Scalar          e   = one * Scalar(sizeof(Scalar) == 4 ? FLT_EPSILON : DBL_EPSILON);
 
@@ -130,7 +130,7 @@ template <class Ops> int errors(const char* name)
          check<Ops>("VNMADD", VNMADD(a, b, load<Ops>(in.one)), in, 1) + WideTest<Ops>::errors(in);
 }
 
-} /* namespace */
+}  // namespace
 
 extern "C" int fused_rounding_errors(void)
 {

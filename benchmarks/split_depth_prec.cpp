@@ -1,6 +1,6 @@
-/* One precision of split_depth (split_depth.c): the library's own sources
- * with the setup's fields in sight, as C++ as they are. Compiled once per
- * precision, with SPLIT_DEPTH_F64 for double. */
+// One precision of split_depth (split_depth.c): the library's own sources
+// with the setup's fields in sight, as C++ as they are. Compiled once per
+// precision, with SPLIT_DEPTH_F64 for double.
 #ifdef SPLIT_DEPTH_F64
 #  include "../src/pffft_f64.cpp"
 #  define SPLIT_DEPTH_FN split_depth_f64
@@ -15,8 +15,8 @@
 #  define SPLIT_DESTROY pffft_destroy_setup
 #endif
 
-/* the split levels of a setup of n points, -1 if n is not valid; C++, as
-   the library's sources, for split_depth.c, which is C */
+// the split levels of a setup of n points, -1 if n is not valid; C++, as
+// the library's sources, for split_depth.c, which is C
 extern "C" int SPLIT_DEPTH_FN(int n, int cplx, size_t split_max_real, size_t split_max_complex);
 int SPLIT_DEPTH_FN(int n, int cplx, size_t split_max_real, size_t split_max_complex) {
   pffft_tuning_t t;

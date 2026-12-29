@@ -28,15 +28,15 @@
 #include <utility>
 #endif
 
-/* math.h of strict C++ need not have M_PI */
+// math.h of strict C++ need not have M_PI
 #ifndef M_PI
-  #define M_PI    3.14159265358979323846  /* pi */
+  #define M_PI    3.14159265358979323846  // pi
 #endif
 
-/* maximum allowed phase error in degree */
+// maximum allowed phase error in degree
 #define DEG_ERR_LIMIT 1E-4
 
-/* maximum allowed magnitude error in amplitude (of 1.0 or 1.1) */
+// maximum allowed magnitude error in amplitude (of 1.0 or 1.1)
 #define MAG_ERR_LIMIT 1E-6
 
 #define PRINT_SPEC 0
@@ -153,41 +153,41 @@ Ttest(int N, bool useOrdered)
       if (iter)
         printf("bin %d: dphi = %f for freq %f\n", k, dPhi, freq);
 
-      /* generate cosine carrier as time signal - start at defined phase phi0 */
+      // generate cosine carrier as time signal - start at defined phase phi0
       phi = phi0 =
-        (m % 4) * 0.125 * M_PI; /* have phi0 < 90 deg to be normalized */
+        (m % 4) * 0.125 * M_PI;  // have phi0 < 90 deg to be normalized
       for (j = 0; j < N; ++j) {
         if (cplx) {
-          Xs[2 * j] = FftScalar(amp * cos(phi));     /* real part */
-          Xs[2 * j + 1] = FftScalar(amp * sin(phi)); /* imag part */
+          Xs[2 * j] = FftScalar(amp * cos(phi));  // real part
+          Xs[2 * j + 1] = FftScalar(amp * sin(phi));  // imag part
         } else
-          Xs[j] = FftScalar(amp * cos(phi)); /* only real part */
+          Xs[j] = FftScalar(amp * cos(phi));  // only real part
 
-        /* phase increment .. stay normalized - cos()/sin() might degrade! */
+        // phase increment .. stay normalized - cos()/sin() might degrade!
         phi += dPhi;
         if (phi >= M_PI)
           phi -= 2.0 * M_PI;
       }
 
-      /* forward transform from X --> Y  .. using work buffer W */
+      // forward transform from X --> Y  .. using work buffer W
       if (useOrdered)
         fft.forward(X, Y);
       else {
-        fft.forwardToInternalLayout(X, R); /* use R for reordering */
-        fft.reorderSpectrum(R, Y); /* have canonical order in Y[] for power calculations */
+        fft.forwardToInternalLayout(X, R);  // use R for reordering
+        fft.reorderSpectrum(R, Y);  // have canonical order in Y[] for power calculations
       }
 
       pwrOther = -1.0;
       pwrCar = 0;
 
-      /* for positive frequencies: 0 to 0.5 * samplerate */
-      /* and also for negative frequencies: -0.5 * samplerate to 0 */
+      // for positive frequencies: 0 to 0.5 * samplerate
+      // and also for negative frequencies: -0.5 * samplerate to 0
       for (j = 0; j < (cplx ? N : (1 + N / 2)); ++j) {
-        if (!cplx && !j) /* special treatment for DC for real input */
+        if (!cplx && !j)  // special treatment for DC for real input
           pwr = Ys[j] * Ys[j];
-        else if (!cplx && j == N / 2) /* treat 0.5 * samplerate */
+        else if (!cplx && j == N / 2)  // treat 0.5 * samplerate
           pwr = Ys[1] *
-                Ys[1]; /* despite j (for freq calculation) we have index 1 */
+                Ys[1];  // despite j (for freq calculation) we have index 1
         else
           pwr = Ys[2 * j] * Ys[2 * j] + Ys[2 * j + 1] * Ys[2 * j + 1];
         if (iter || PRINT_SPEC)
@@ -205,7 +205,7 @@ Ttest(int N, bool useOrdered)
         }
       }
 
-      /* !(a >= b), here and below, is also true for NaN, a < b is not */
+      // !(a >= b), here and below, is also true for NaN, a < b is not
       if (!(PWR2LOG(pwrCar) - PWR2LOG(pwrOther) >= EXPECTED_DYN_RANGE)) {
         printf("%s fft %d amp %f iter %d:\n",
                (cplx ? "cplx" : "real"),
@@ -256,17 +256,17 @@ Ttest(int N, bool useOrdered)
                expextedMag);
       }
 
-      /* now convert spectrum back */
+      // now convert spectrum back
       if (useOrdered)
         fft.inverse(Y, Z);
       else
-        fft.inverseFromInternalLayout(R, Z); /* inverse() from internal Layout */
+        fft.inverseFromInternalLayout(R, Z);  // inverse() from internal Layout
 
       errSum = 0.0;
       for (j = 0; j < (cplx ? (2 * N) : N); ++j) {
-        /* scale back */
+        // scale back
         Zs[j] /= N;
-        /* square sum errors over real (and imag parts) */
+        // square sum errors over real (and imag parts)
         err = (Xs[j] - Zs[j]) * (Xs[j] - Zs[j]);
         errSum += err;
       }
@@ -707,19 +707,19 @@ main(int argc, char** argv)
 
   resFFT = 0;
   for (N = 32; N <= 65536; N *= 2) {
-    result = test(N, 1 /* cplx fft */, 1 /* useOrdered */);
+    result = test(N, /*useComplex=*/1, /*useOrdered=*/1);
     resN = result;
     resFFT |= result;
 
-    result = test(N, 0 /* cplx fft */, 1 /* useOrdered */);
+    result = test(N, /*useComplex=*/0, /*useOrdered=*/1);
     resN |= result;
     resFFT |= result;
 
-    result = test(N, 1 /* cplx fft */, 0 /* useOrdered */);
+    result = test(N, /*useComplex=*/1, /*useOrdered=*/0);
     resN |= result;
     resFFT |= result;
 
-    result = test(N, 0 /* cplx fft */, 0 /* useOrdered */);
+    result = test(N, /*useComplex=*/0, /*useOrdered=*/0);
     resN |= result;
     resFFT |= result;
 

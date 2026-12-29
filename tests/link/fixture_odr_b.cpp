@@ -1,4 +1,4 @@
-/* The other definition of the setup (fixture_odr_a.cpp). */
+// The other definition of the setup (fixture_odr_a.cpp).
 struct PFFFT_Setup
 {
   int     N;

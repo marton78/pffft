@@ -1,6 +1,6 @@
-/* pffft_f32.cpp, which is C++, for test_alloc_fail.c: with its allocator */
+// pffft_f32.cpp, which is C++, for test_alloc_fail.c: with its allocator
 
-/* before the #defines below, which must rename only the library's calls */
+// before the #defines below, which must rename only the library's calls
 #include "test_alloc_fail.h"
 #include <cstdio>
 #include <cstdlib>

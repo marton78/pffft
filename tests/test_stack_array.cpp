@@ -1,10 +1,10 @@
-/* Tests PF_STACK_ARRAY (src/pf_stack_array.hpp), which makes the work array of a transform that gets
-   none. The test checks that
-   - the array has the alignment that was asked for;
-   - the array overlaps neither a local variable nor the arrays of nested calls;
-   - the memory is free again when the function returns.
-   It does so for the vectors of the build's backend, for a vector that is aligned less than its
-   size, as some AVX vectors are, and for bytes. */
+// Tests PF_STACK_ARRAY (src/pf_stack_array.hpp), which makes the work array of a transform that
+// gets none. The test checks that
+// - the array has the alignment that was asked for;
+// - the array overlaps neither a local variable nor the arrays of nested calls;
+// - the memory is free again when the function returns.
+// It does so for the vectors of the build's backend, for a vector that is aligned less than its
+// size, as some AVX vectors are, and for bytes.
 
 #include <cstdio>
 #include <cstring>
@@ -17,7 +17,7 @@
 #  include "simd/pf_f32.h"
 #endif
 
-/* the size is a constant where n is one, up to the largest array that the address space has */
+// the size is a constant where n is one, up to the largest array that the address space has
 static_assert(stack_array_bytes<16, 100>(0) == 0, "none");
 static_assert(stack_array_bytes<16, 100>(100) == 1600, "the largest n");
 static_assert(stack_array_bytes<PTRDIFF_MAX, 1>(1) == PTRDIFF_MAX, "the largest array");
@@ -46,11 +46,11 @@ struct Byte
   static constexpr const char name[] = "bytes, the array aligned to 16";
 };
 
-static constexpr int max_bytes = 40000; /* Emscripten's stack has 64 KB */
+static constexpr int max_bytes = 40000;  // Emscripten's stack has 64 KB
 static bool          failed    = false;
 
-/* Out of line and with volatile arguments: the compiler knows what the alignment and the contents
-   should be and would leave out the checks. */
+// Out of line and with volatile arguments: the compiler knows what the alignment and the contents
+// should be and would leave out the checks.
 static NEVER_INLINE(void) fill(void* volatile p, int value, size_t bytes)
 {
   memset(p, value, bytes);
@@ -67,7 +67,7 @@ static NEVER_INLINE(bool) aligned(void* volatile p, int align)
   return reinterpret_cast<uintptr_t>(p) % unsigned(align) == 0;
 }
 
-/* an array of n vectors next to a local variable, and depth more in calls of itself */
+// an array of n vectors next to a local variable, and depth more in calls of itself
 template <class T> static NEVER_INLINE(void) nested(int n, int depth)
 {
   using Vec = typename T::Vec;
@@ -92,7 +92,7 @@ template <class T> static void test()
   const int size = sizeof(typename T::Vec);
   for (int n = 0; n <= 70; ++n) nested<T>(n, 3);
   nested<T>(max_bytes / size, 0);
-  /* 40 MB if the arrays stayed */
+  // 40 MB if the arrays stayed
   for (int k = 0; k < 1000; ++k) nested<T>(max_bytes / size, 0);
   printf("%s: %d bytes, aligned to %d\n", T::name, size, T::align);
 }

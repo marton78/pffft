@@ -1,9 +1,9 @@
-/* A function template that two objects instantiate, as a C++ copy of a
-   kernel would: the compiler keeps the instance out of line in each object
-   as a weak (ELF, Mach-O) or COMDAT (COFF) definition, and the linker keeps
-   one of them for both. Compiled with other instructions in the variant's
-   object, whichever copy the linker takes runs in both, so the check of the
-   variant's objects (check_variant_comdat.cmake) must fail on it. */
+// A function template that two objects instantiate, as a C++ copy of a
+// kernel would: the compiler keeps the instance out of line in each object
+// as a weak (ELF, Mach-O) or COMDAT (COFF) definition, and the linker keeps
+// one of them for both. Compiled with other instructions in the variant's
+// object, whichever copy the linker takes runs in both, so the check of the
+// variant's objects (check_variant_comdat.cmake) must fail on it.
 #ifndef PFFFT_FIXTURE_TEMPLATE_HPP
 #define PFFFT_FIXTURE_TEMPLATE_HPP
 

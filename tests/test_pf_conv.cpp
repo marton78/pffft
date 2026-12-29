@@ -1,13 +1,11 @@
-/*
-  test_pf_conv: the "slow" convolution kernels of benchmarks/pf_conv.cpp, of
-  every architecture variant the dispatcher provides (those the CPU can run),
-  against a plain convolution in double precision.
-
-  The kernels compute y[n] = sum_k s[n+k] * h[k], for every n where the
-  filter fits into the signal. Each is called on the whole signal at once,
-  from a start offset, and in blocks the way bench_pf_conv_float streams the
-  signal through a buffer with conv_*_move_rest().
-*/
+// test_pf_conv: the "slow" convolution kernels of benchmarks/pf_conv.cpp, of
+// every architecture variant the dispatcher provides (those the CPU can run),
+// against a plain convolution in double precision.
+//
+// The kernels compute y[n] = sum_k s[n+k] * h[k], for every n where the
+// filter fits into the signal. Each is called on the whole signal at once,
+// from a start offset, and in blocks the way bench_pf_conv_float streams the
+// signal through a buffer with conv_*_move_rest().
 
 #include "pf_conv_dispatcher.h"
 #include "pf_conv.h"
@@ -35,8 +33,8 @@ static void fail(const char * arch, const char * kernel, const char * what, int 
     ++n_failures;
 }
 
-/* y[n] == sum_k s[n+k] * h[k], within the rounding error of any order of
-   summation in single precision */
+// y[n] == sum_k s[n+k] * h[k], within the rounding error of any order of
+// summation in single precision
 static bool close_to_ref(float y, const float * s, int stride, const float * h, int L)
 {
     double ref = 0.0, abs_sum = 0.0;
