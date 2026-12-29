@@ -43,10 +43,6 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define PI_D 3.14159265358979323846
 #define PI ((float)PI_D)
 
-//apply to pointers:
-#define iof(complexf_input_p,i) (*(((float*)complexf_input_p)+2*(i)))
-#define qof(complexf_input_p,i) (*(((float*)complexf_input_p)+2*(i)+1))
-
 /* The phase p + n*w brought into [-pi, pi], for the next call of a mixer
    that returns it. In double: n*w is many turns for a long block, and its
    rounding in float would be an error of the phase. The turns taken off are
@@ -186,8 +182,10 @@ float shift_math_cc(const complexf *input, complexf* output, int input_size, flo
         //we multiply two complex numbers.
         //how? enter this to maxima (software) for explanation:
         //   (a+b*%i)*(c+d*%i), rectform;
-        iof(output,i)=cosval*iof(input,i)-sinval*qof(input,i);
-        qof(output,i)=sinval*iof(input,i)+cosval*qof(input,i);
+        const complexf& in = input[i];
+        complexf& out = output[i];
+        out.i=cosval*in.i-sinval*in.q;
+        out.q=sinval*in.i+cosval*in.q;
         phase+=phase_increment;
         while(phase>2*PI) phase-=2*PI; //@shift_math_cc: normalize phase
         while(phase<0) phase+=2*PI;
@@ -253,8 +251,10 @@ float shift_table_cc(complexf* input, complexf* output, int input_size, float ra
         //we multiply two complex numbers.
         //how? enter this to maxima (software) for explanation:
         //   (a+b*%i)*(c+d*%i), rectform;
-        iof(output,i)=cosval*iof(input,i)-sinval*qof(input,i);
-        qof(output,i)=sinval*iof(input,i)+cosval*qof(input,i);
+        const complexf& in = input[i];
+        complexf& out = output[i];
+        out.i=cosval*in.i-sinval*in.q;
+        out.q=sinval*in.i+cosval*in.q;
         phase+=phase_increment;
         while(phase>2*PI) phase-=2*PI; //@shift_math_cc: normalize phase
         while(phase<0) phase+=2*PI;
@@ -280,16 +280,27 @@ shift_addfast_data_t shift_addfast_init(float rate)
     return output;
 }
 
+// shift_addfast_cc, shift_addfast_inp_c, shift_limited_unroll_inp_c and
+// shift_recursive_osc_cc reach samples through a float* to their parts, which
+// alternate (i, q, i, q, ...), and the other mixers through the members .i and
+// .q. With the members, these four are slower code on some CPUs or compilers,
+// up to 19 % on a Cortex-A55.
+
 #define SADF_L1(j) \
     cos_vals_ ## j = cos_start * dcos_ ## j - sin_start * dsin_ ## j; \
     sin_vals_ ## j = sin_start * dcos_ ## j + cos_start * dsin_ ## j;
 #define SADF_L2(j) \
-    iof(output,4*i+j)=(cos_vals_ ## j)*iof(input,4*i+j)-(sin_vals_ ## j)*qof(input,4*i+j); \
-    qof(output,4*i+j)=(sin_vals_ ## j)*iof(input,4*i+j)+(cos_vals_ ## j)*qof(input,4*i+j);
+    { \
+        const int offset = 2*(4*i+j); \
+        out[offset]=(cos_vals_ ## j)*in[offset]-(sin_vals_ ## j)*in[offset+1]; \
+        out[offset+1]=(sin_vals_ ## j)*in[offset]+(cos_vals_ ## j)*in[offset+1]; \
+    }
 
 float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_addfast_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
+    const float* in = &input->i;
+    float* out = &output->i;
     float cos_start=cosf(starting_phase);
     float sin_start=sinf(starting_phase);
     float cos_vals_0, cos_vals_1, cos_vals_2, cos_vals_3,
@@ -317,14 +328,18 @@ float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_
 
 
 #define SADF_L2(j) \
-    tmp_inp_cos = iof(in_out,4*i+j); \
-    tmp_inp_sin = qof(in_out,4*i+j); \
-    iof(in_out,4*i+j)=(cos_vals_ ## j)*tmp_inp_cos - (sin_vals_ ## j)*tmp_inp_sin; \
-    qof(in_out,4*i+j)=(sin_vals_ ## j)*tmp_inp_cos + (cos_vals_ ## j)*tmp_inp_sin;
+    { \
+        float* x = samples + 2*(4*i+j); \
+        tmp_inp_cos = x[0]; \
+        tmp_inp_sin = x[1]; \
+        x[0]=(cos_vals_ ## j)*tmp_inp_cos - (sin_vals_ ## j)*tmp_inp_sin; \
+        x[1]=(sin_vals_ ## j)*tmp_inp_cos + (cos_vals_ ## j)*tmp_inp_sin; \
+    }
 
 PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase)
 {
     //input_size should be multiple of 4
+    float* samples = &in_out->i;
     float cos_start=cosf(starting_phase);
     float sin_start=sinf(starting_phase);
     float tmp_inp_cos, tmp_inp_sin,
@@ -396,8 +411,10 @@ float shift_unroll_cc(complexf *input, complexf* output, int input_size, shift_u
     float cos_val = cos_start, sin_val = sin_start;
     for(int i=0;i<input_size; i++)
     {
-        iof(output,i) = cos_val*iof(input,i) - sin_val*qof(input,i);
-        qof(output,i) = sin_val*iof(input,i) + cos_val*qof(input,i);
+        const complexf& in = input[i];
+        complexf& out = output[i];
+        out.i = cos_val*in.i - sin_val*in.q;
+        out.q = sin_val*in.i + cos_val*in.q;
         // calculate complex phasor for next iteration
         cos_val = cos_start * d->dcos[i] - sin_start * d->dsin[i];
         sin_val = sin_start * d->dcos[i] + cos_start * d->dsin[i];
@@ -412,10 +429,10 @@ float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, flo
     float cos_val = cos_start, sin_val = sin_start;
     for(int i=0;i<size; i++)
     {
-        float inp_i = iof(in_out,i);
-        float inp_q = qof(in_out,i);
-        iof(in_out,i) = cos_val*inp_i - sin_val*inp_q;
-        qof(in_out,i) = sin_val*inp_i + cos_val*inp_q;
+        float inp_i = in_out[i].i;
+        float inp_q = in_out[i].q;
+        in_out[i].i = cos_val*inp_i - sin_val*inp_q;
+        in_out[i].q = sin_val*inp_i + cos_val*inp_q;
         // calculate complex phasor for next iteration
         cos_val = cos_start * d->dcos[i] - sin_start * d->dsin[i];
         sin_val = sin_start * d->dcos[i] + cos_start * d->dsin[i];
@@ -460,11 +477,14 @@ void shift_limited_unroll_cc(const complexf *input, complexf* output, int size, 
         {
             for(int j=0; j<PF_SHIFT_LIMITED_SIMD_SZ; j++)
             {
-                iof(output,PF_SHIFT_LIMITED_SIMD_SZ*i+j) = cos_val*iof(input,PF_SHIFT_LIMITED_SIMD_SZ*i+j) - sin_val*qof(input,PF_SHIFT_LIMITED_SIMD_SZ*i+j);
-                qof(output,PF_SHIFT_LIMITED_SIMD_SZ*i+j) = sin_val*iof(input,PF_SHIFT_LIMITED_SIMD_SZ*i+j) + cos_val*qof(input,PF_SHIFT_LIMITED_SIMD_SZ*i+j);
+                const int k = PF_SHIFT_LIMITED_SIMD_SZ*i+j;
+                const complexf& in = input[k];
+                complexf& out = output[k];
+                out.i = cos_val*in.i - sin_val*in.q;
+                out.q = sin_val*in.i + cos_val*in.q;
                 // calculate complex phasor for next iteration
-                cos_val = cos_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] - sin_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
-                sin_val = sin_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] + cos_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
+                cos_val = cos_start * d->dcos[k] - sin_start * d->dsin[k];
+                sin_val = sin_start * d->dcos[k] + cos_start * d->dsin[k];
             }
         }
         // "starts := vals := vals / |vals|"
@@ -493,6 +513,7 @@ void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unro
     while (N_cplx)
     {
         int N = (N_cplx >= PF_SHIFT_LIMITED_UNROLL_SIZE) ? PF_SHIFT_LIMITED_UNROLL_SIZE : N_cplx;
+        float* samples = &in_out->i;
         for(int i=0;i<N/PF_SHIFT_LIMITED_SIMD_SZ; i++ )
         {
             for(int j=0; j<PF_SHIFT_LIMITED_SIMD_SZ; j++)
@@ -501,13 +522,15 @@ void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unro
                 inp_q[j] = in_out[PF_SHIFT_LIMITED_SIMD_SZ*i+j].q;
             for(int j=0; j<PF_SHIFT_LIMITED_SIMD_SZ; j++)
             {
+                const int k = PF_SHIFT_LIMITED_SIMD_SZ*i+j;
                 // "out[] = inp[] * vals"
-                iof(in_out,PF_SHIFT_LIMITED_SIMD_SZ*i+j) = cos_val*inp_i[j] - sin_val*inp_q[j];
-                qof(in_out,PF_SHIFT_LIMITED_SIMD_SZ*i+j) = sin_val*inp_i[j] + cos_val*inp_q[j];
+                float* y = samples + 2*k;
+                y[0] = cos_val*inp_i[j] - sin_val*inp_q[j];
+                y[1] = sin_val*inp_i[j] + cos_val*inp_q[j];
                 // calculate complex phasor for next iteration
                 // "vals :=  d[] * starts"
-                cos_val = cos_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] - sin_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
-                sin_val = sin_start * d->dcos[PF_SHIFT_LIMITED_SIMD_SZ*i+j] + cos_start * d->dsin[PF_SHIFT_LIMITED_SIMD_SZ*i+j];
+                cos_val = cos_start * d->dcos[k] - sin_start * d->dsin[k];
+                sin_val = sin_start * d->dcos[k] + cos_start * d->dsin[k];
             }
         }
         // "starts := vals := vals / |vals|"
@@ -621,7 +644,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out,
     v4sf sin_vals = sin_starts;
     float * RESTRICT p_trig_cos_tab;
     float * RESTRICT p_trig_sin_tab;
-    float * RESTRICT u = (float*)in_out;
+    float * RESTRICT u = &in_out->i;
 
     while (N_cplx)
     {
@@ -706,7 +729,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out,
     v4sf cos_vals = cos_starts;
     v4sf sin_vals = sin_starts;
     float * RESTRICT p_trig_tab;
-    float * RESTRICT u = (float*)in_out;
+    float * RESTRICT u = &in_out->i;
 
     while (N_cplx)
     {
@@ -795,7 +818,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out,
     v4sf cos_vals = cos_starts;
     v4sf sin_vals = sin_starts;
     float * RESTRICT p_trig_tab;
-    float * RESTRICT u = (float*)in_out;
+    float * RESTRICT u = &in_out->i;
 
     while (N_cplx)
     {
@@ -878,6 +901,7 @@ void shift_recursive_osc_init(float rate, float starting_phase, shift_recursive_
 PF_MIXER_FPU_D16 void shift_recursive_osc_cc(const complexf *input, complexf* output,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
+    float* out = &output->i;
     float tmp[PF_SHIFT_RECURSIVE_SIMD_SZ];
     float inp_i[PF_SHIFT_RECURSIVE_SIMD_SZ];
     float inp_q[PF_SHIFT_RECURSIVE_SIMD_SZ];
@@ -889,13 +913,15 @@ PF_MIXER_FPU_D16 void shift_recursive_osc_cc(const complexf *input, complexf* ou
         //we multiply two complex numbers - similar to shift_math_cc
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
-            inp_i[j] = input[PF_SHIFT_RECURSIVE_SIMD_SZ*i+j].i;
-            inp_q[j] = input[PF_SHIFT_RECURSIVE_SIMD_SZ*i+j].q;
+            const int k = PF_SHIFT_RECURSIVE_SIMD_SZ*i+j;
+            inp_i[j] = input[k].i;
+            inp_q[j] = input[k].q;
         }
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
-            iof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.u_cos[j] * inp_i[j] - state.v_sin[j] * inp_q[j];
-            qof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.v_sin[j] * inp_i[j] + state.u_cos[j] * inp_q[j];
+            const int k = PF_SHIFT_RECURSIVE_SIMD_SZ*i+j;
+            out[2*k] = state.u_cos[j] * inp_i[j] - state.v_sin[j] * inp_q[j];
+            out[2*k+1] = state.v_sin[j] * inp_i[j] + state.u_cos[j] * inp_q[j];
         }
         // update complex phasor - like incrementing phase
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
@@ -921,14 +947,16 @@ PF_MIXER_FPU_D16 void shift_recursive_osc_inp_c(complexf* in_out,
     {
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
-            inp_i[j] = in_out[PF_SHIFT_RECURSIVE_SIMD_SZ*i+j].i;
-            inp_q[j] = in_out[PF_SHIFT_RECURSIVE_SIMD_SZ*i+j].q;
+            const int k = PF_SHIFT_RECURSIVE_SIMD_SZ*i+j;
+            inp_i[j] = in_out[k].i;
+            inp_q[j] = in_out[k].q;
         }
         //we multiply two complex numbers - similar to shift_math_cc
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
-            iof(in_out,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.u_cos[j] * inp_i[j] - state.v_sin[j] * inp_q[j];
-            qof(in_out,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.v_sin[j] * inp_i[j] + state.u_cos[j] * inp_q[j];
+            const int k = PF_SHIFT_RECURSIVE_SIMD_SZ*i+j;
+            in_out[k].i = state.u_cos[j] * inp_i[j] - state.v_sin[j] * inp_q[j];
+            in_out[k].q = state.v_sin[j] * inp_i[j] + state.u_cos[j] * inp_q[j];
         }
         // update complex phasor - like incrementing phase
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
@@ -960,13 +988,14 @@ void gen_recursive_osc_c(complexf* output,
             float32x4x2_t c;
             c.val[0] = vld1q_f32(state.u_cos + j);
             c.val[1] = vld1q_f32(state.v_sin + j);
-            vst2q_f32(&iof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j), c);
+            vst2q_f32(&output[PF_SHIFT_RECURSIVE_SIMD_SZ*i+j].i, c);
         }
 #else
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
-            iof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.u_cos[j];
-            qof(output,PF_SHIFT_RECURSIVE_SIMD_SZ*i+j) = state.v_sin[j];
+            const int k = PF_SHIFT_RECURSIVE_SIMD_SZ*i+j;
+            output[k].i = state.u_cos[j];
+            output[k].q = state.v_sin[j];
         }
 #endif
         // update complex phasor - like incrementing phase
@@ -1036,7 +1065,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_recursive_osc_sse_inp_c(complexf* in_out,
     const v4sf k2 = LD_PS1( conf->k2 );
     v4sf u_cos = VLOAD( &state_ext->u_cos[0] );
     v4sf v_sin = VLOAD( &state_ext->v_sin[0] );
-    float * RESTRICT u = (float*)in_out;
+    float * RESTRICT u = &in_out->i;
 
     while (N_cplx)
     {
