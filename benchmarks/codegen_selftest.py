@@ -419,7 +419,7 @@ NAMES = {
     # the functions of a file for eight lanes, called by the one for four
     "pffft_x86_64_v3_eight_zconvolve_scale": "Api<8>::zconvolve_scale",
     "pffftd_eight_transform_internal": "Api<8>::transform",
-    "pffft_eight_new_setup_tuned": "new_setup/8",
+    "pffft_eight_new_setup_tuned": "make_setup/8",
     "pffft_transform_internal": "pffft_transform_internal",
     # a static variable of an instance's function, by its own name
     "_ZZN12_GLOBAL__N_15Cplx3INS_6LayoutINS_11SimdBackendELi4EEEE4bodyEiiPK19__simd128_float32_tPS5_PKfSA_fiE4taur":

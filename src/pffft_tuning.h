@@ -132,7 +132,7 @@ typedef struct tuning_row {
    was measured. The [re | im] kernels run there too. */
 #define NO_WIDE_ROWS NEVER, NEVER, WIDE_ROWS_MAX
 
-/* Eight lanes (new_setup() in fft/api.hpp): complex transforms of multiples of
+/* Eight lanes (make_setup() in fft/api.hpp): complex transforms of multiples of
    64 points with eight floats (AVX2, or RISC-V with 256-bit registers) or
    doubles (AVX-512) per vector, at every length up to the split limit. Some
    Xeons lose with them at a few lengths in double precision. A lower limit

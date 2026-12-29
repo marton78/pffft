@@ -2,6 +2,7 @@
 *
 *new_setup*
 new_setup
+make_setup
 variant_new_setup_tuned
 Setup
 find_route

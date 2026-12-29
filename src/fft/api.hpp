@@ -69,10 +69,10 @@ template <int Lanes> struct Api
     return static_cast<const Setup*>(s);
   }
 
-  static ALWAYS_INLINE(SETUP_STRUCT*) new_setup(int N, pffft_transform_t transform,
-                                                const pffft_tuning_t& tuning)
+  static ALWAYS_INLINE(SETUP_STRUCT*) make_setup(int N, pffft_transform_t transform,
+                                                 const pffft_tuning_t& tuning)
   {
-    return Setup::new_setup(N, transform, tuning);
+    return Setup::make_setup(N, transform, tuning);
   }
 
   static ALWAYS_INLINE(void) destroy_setup(SETUP_STRUCT* s) { delete as_setup(s); }
@@ -196,7 +196,7 @@ PF_EXTERN_C void PF_VNAME(default_tuning)(pffft_tuning_t* tuning, size_t size)
 
 // A setup with eight lanes or with main_lanes, for the thresholds t. A null pointer if the
 // length is not valid or if there is no memory.
-static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& t)
+static SETUP_STRUCT* make_setup(int N, pffft_transform_t transform, const pffft_tuning_t& t)
 {
   // int indices would overflow for a longer transform
   assert(N <= max_fft_size);
@@ -218,15 +218,15 @@ static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_t
       size_t limit = t.eight_lanes_max_complex;
       if (real) limit = limit < t.split_max_real ? limit : t.split_max_real;
       else if (limit == size_t(-1)) limit = t.split_max_complex;
-      if (bytes <= limit) return EightApi::new_setup(N, transform, t);
+      if (bytes <= limit) return EightApi::make_setup(N, transform, t);
     }
   }
-  return MainApi::new_setup(N, transform, t);
+  return MainApi::make_setup(N, transform, t);
 }
 
 PF_EXTERN_C SETUP_STRUCT* PF_VNAME(new_setup)(int N, pffft_transform_t transform)
 {
-  return new_setup(N, transform, cpu_tuning());
+  return make_setup(N, transform, cpu_tuning());
 }
 
 // Private: the public function new_setup_tuned looks at the SIMD variant that the tuning asks for,
@@ -234,9 +234,9 @@ PF_EXTERN_C SETUP_STRUCT* PF_VNAME(new_setup)(int N, pffft_transform_t transform
 PF_EXTERN_C SETUP_STRUCT* PF_VNAME(priv_new_setup_tuned)(int N, pffft_transform_t transform,
                                                          const pffft_tuning_t* tuning)
 {
-  if (!tuning) return new_setup(N, transform, cpu_tuning());
+  if (!tuning) return make_setup(N, transform, cpu_tuning());
   if (!tuning->size) return nullptr;
-  return new_setup(N, transform, complete_tuning(tuning));
+  return make_setup(N, transform, complete_tuning(tuning));
 }
 
 PF_EXTERN_C void PF_VNAME(destroy_setup)(SETUP_STRUCT* s)

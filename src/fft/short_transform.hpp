@@ -266,7 +266,7 @@ private:
   static ALWAYS_INLINE(bool) take([[maybe_unused]] const Plan&        plan,
                                   [[maybe_unused]] ShortFunctions<L>& found)
   {
-    // the layout whose setups take this length, see new_setup() in api.hpp
+    // the layout whose setups take this length, see make_setup() in api.hpp
     using Taker = SimdLayout<!Real && N % (8 * 8) == 0 ? most_lanes : main_lanes>;
     if constexpr (std::is_same_v<L, Taker>) {
       if (ShortPlan<L, Real, N>::matches(plan)) {

@@ -1,7 +1,7 @@
 // Setup, and how it is made: the thresholds of its tuning, the plan of the passes, the route of the
 // transform.
 //
-// Contract: new_setup takes a valid length (is_valid_size). It returns a null pointer if there is
+// Contract: make_setup takes a valid length (is_valid_size). It returns a null pointer if there is
 // no memory. `delete` frees a setup. No function changes a setup later, except that a build that
 // dispatches adds the variant (pffft_dispatch_variant.hpp).
 //
@@ -259,7 +259,7 @@ template <class L> struct Setup : SETUP_STRUCT
     return route;
   }
 
-  static Setup* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& tuning)
+  static Setup* make_setup(int N, pffft_transform_t transform, const pffft_tuning_t& tuning)
   {
     const Kind    kind = kind_of(transform, tuning);
     const int     n    = N / L::lanes;

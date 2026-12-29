@@ -90,7 +90,7 @@ _EIGHT_CALLED = (
     (re.compile(r"^pffftd?_(?:\w+_)?eight_(zreorder|zconvolve|zconvolve_accumulate|zconvolve_scale)$"),
      r"Api<8>::\1"),
     (re.compile(r"^pffftd?_(?:\w+_)?eight_transform_internal$"), "Api<8>::transform"),
-    (re.compile(r"^pffftd?_(?:\w+_)?eight_new_setup_tuned$"), "new_setup" + EIGHT))
+    (re.compile(r"^pffftd?_(?:\w+_)?eight_new_setup_tuned$"), "make_setup" + EIGHT))
 
 
 def whole_object(name):

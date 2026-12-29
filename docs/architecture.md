@@ -113,7 +113,7 @@ The kernels and the code around them are in class templates, most with a file of
 
 ### Setup, plan and route
 
-`Setup::new_setup()` decides everything that does not depend on the data:
+`Setup::make_setup()` decides everything that does not depend on the data:
 
 - the **factors** of *n* (`factors.hpp`), each 3, 4, 5, 6 or 8, and with one or eight lanes also
   2;

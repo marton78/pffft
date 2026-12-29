@@ -178,7 +178,7 @@ static void test_setups(const ExactRoots& roots, pffft_transform_t transform)
     tuning.split_max_real          = options & 2 ? 1024 : size_t(-1);
     tuning.split_max_complex       = tuning.split_max_real;
     tuning.eight_lanes_max_complex = options & 1 ? 0 : size_t(-1);
-    SETUP_STRUCT* setup            = new_setup(roots.N, transform, tuning);
+    SETUP_STRUCT* setup            = make_setup(roots.N, transform, tuning);
     if (!setup) {
       printf("N %d: no setup\n", roots.N);
       ++errors;

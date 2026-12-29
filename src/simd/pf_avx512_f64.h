@@ -38,7 +38,7 @@
 
 // Double precision with eight lanes (AVX-512F and FMA, x86-64): the struct
 // PF_OPS_EIGHT, next to the four-lane struct of pf_avx_f64.h (PF_OPS).
-// new_setup() in src/fft/api.hpp decides which transforms run with it.
+// make_setup() in src/fft/api.hpp decides which transforms run with it.
 // PFFFT_DISABLE_WIDE leaves it out, as it does the wider kernels of float.
 // It needs AVX-512F and FMA, no other extension of AVX-512.
 #if defined(__AVX512F__) && defined(__FMA__) && defined(__x86_64__)

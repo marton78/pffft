@@ -51,7 +51,7 @@
 #endif
 
 // Single precision with eight lanes: the struct PF_OPS_EIGHT, next to the struct with four lanes
-// (PF_OPS). new_setup() in src/fft/api.hpp decides which transforms run with it. The struct is in
+// (PF_OPS). make_setup() in src/fft/api.hpp decides which transforms run with it. The struct is in
 // 64-bit code only, and only if the compiler knows that a register has at least 256 bits.
 // PFFFT_DISABLE_WIDE leaves the struct out.
 //
