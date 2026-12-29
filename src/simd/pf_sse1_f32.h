@@ -1,6 +1,20 @@
 // Copyright (c) 2013 Julien Pommier
 // SPDX-License-Identifier: NCL
 
+/**
+@file
+@brief The SIMD backend for float on x86: four lanes in one SSE register of 128 bits.
+
+`pf_ops.h` describes the functions and members of the struct. The comments here say only what is
+special about SSE.
+
+If the compiler may use AVX2 and FMA, float also uses the 256-bit registers of AVX2, in two ways:
+
+- The struct `SseF32x4::Wide` in this file holds two vectors of four lanes in one register. Some
+  passes use `Wide`, see `src/fft/passes/butterflies.hpp`.
+- `pf_avx_f32.h` is another backend, with eight lanes.
+*/
+
 #ifndef PF_SSE1_F32_H
 #define PF_SSE1_F32_H
 
@@ -8,7 +22,6 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-// SSE, float, 4 lanes
 #if defined(__SSE__)
 #  include <cstddef>
 #  include <xmmintrin.h>
@@ -17,6 +30,7 @@
 #  endif
 
 namespace {
+/// The operations for four floats in one register.
 struct SseF32x4
 {
   static constexpr int lanes = 4;
@@ -25,13 +39,17 @@ struct SseF32x4
   using Vec    = __m128;
   using Reg    = Vec;
 
+  /// A vector and its lanes.
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
+
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Vec);
+
+  // The comment at the top of `pf_ops.h` describes each of the functions below.
 
   static ALWAYS_INLINE(Vec) zero() { return _mm_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm_set1_ps(s); }
@@ -49,9 +67,9 @@ struct SseF32x4
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { _mm_storeu_ps(p, v); }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0); }
 
-  // The upper half is computed and written first, and uninterleave2 writes the
-  // odd lanes first. In the other order Clang's loops get longer, with FMA
-  // that of cplx_finalize_reorder.
+  // The function computes and writes the upper half first, and uninterleave2() writes the odd lanes
+  // first. In the other order, some loops that Clang makes are longer, such as the loop of
+  // cplx_finalize_reorder() with FMA.
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const Vec h = _mm_unpackhi_ps(a, b), l = _mm_unpacklo_ps(a, b);
@@ -81,12 +99,14 @@ struct SseF32x4
   }
 
 #  ifdef PF_X86_F32_WIDE
-  // two four-lane vectors in one 256-bit register (L::has_wide in fft/layout.hpp)
+  /// The operations for two vectors of four lanes in one 256-bit register (`L::has_wide` in
+  /// `src/fft/layout.hpp`). `pf_ops.h` describes its functions, in the section on the struct
+  /// `Wide`.
   struct Wide
   {
     using Vec   = __m256;
     using Index = __m256i;
-    using Half  = SseF32x4::Vec;
+    using Half  = SseF32x4::Vec;  // one of the two vectors
 
     static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return _mm256_add_ps(a, b); }
     static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return _mm256_sub_ps(a, b); }
@@ -94,14 +114,14 @@ struct SseF32x4
     static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm256_fmadd_ps(a, b, c); }
     static ALWAYS_INLINE(Vec) msub(Vec a, Vec b, Vec c) { return _mm256_fmsub_ps(a, b, c); }
     static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_ps(a, b, c); }
-    // a load, no shuffle
+    // This is a load, and needs no shuffle.
     static ALWAYS_INLINE(Vec) load1(const Scalar* p) { return _mm256_broadcast_ss(p); }
     static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_ps(s); }
     static ALWAYS_INLINE(Vec) load(const void* p) { return _mm256_loadu_ps(static_cast<const Scalar*>(p)); }
     static ALWAYS_INLINE(void) store(void* p, Vec v) { _mm256_storeu_ps(static_cast<Scalar*>(p), v); }
 
-    // from memory a load and a vinsertf128, and to memory a store and a
-    // vextractf128: no shuffles between registers
+    // These are a load and a vinsertf128 from memory, and a store and a vextractf128 to memory. So
+    // there are no shuffles between registers.
     static ALWAYS_INLINE(Vec) load2(const Half* lo, const Half* hi)
     {
       return _mm256_insertf128_ps(_mm256_castps128_ps256(*lo), *hi, 1);
@@ -121,14 +141,15 @@ struct SseF32x4
     }
     static ALWAYS_INLINE(Vec) permute(Vec v, Index i) { return _mm256_permutevar8x32_ps(v, i); }
 
-    // PREFETCHW (a no-op on cores without it), as an instruction of its own:
-    // gcc and clang make __builtin_prefetch(p, 1) a read prefetch unless the
-    // target has PRFCHW, which x86-64-v3 does not include.
+    // This is the instruction PREFETCHW, which does nothing on CPUs that do not have it. It is
+    // inline assembly, because `__builtin_prefetch` cannot replace it: if the target does not have
+    // PRFCHW, GCC and Clang only make a prefetch for reading. The target x86-64-v3 does not include
+    // PRFCHW.
     static ALWAYS_INLINE(void) prefetchw(const void* p)
     {
       __asm__ __volatile__("prefetchw %0" : : "m"(*static_cast<const char*>(p)));
     }
-    // 32 KiB, 8 ways: AMD Zen 3 and Zen 4, Intel Skylake
+    // 32 KiB with 8 ways: AMD Zen 3 and Zen 4, Intel Skylake
     static constexpr size_t l1_way_bytes = 4096;
   };
 #  endif
@@ -139,9 +160,6 @@ struct SseF32x4
 #    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
 
-// Four floats per vector. The 256-bit registers of AVX2 are used in two other ways:
-// - SseF32x4::Wide holds two of these vectors in one register, for some passes;
-// - pf_avx_f32.h is a backend of its own with eight lanes.
 #  define SIMD_SZ 4
 
 #  define VARCH "SSE1"

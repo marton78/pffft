@@ -2,6 +2,14 @@
 // Copyright (c) 2013 Julien Pommier
 // SPDX-License-Identifier: NCL
 
+/**
+@file
+@brief The SIMD backend for double with SSE2: four lanes in two registers of 128 bits.
+
+`pf_ops.h` describes the functions and members of the struct. The comments here say only what is
+special about SSE2.
+*/
+
 #ifndef PF_SSE2_F64_H
 #define PF_SSE2_F64_H
 
@@ -9,34 +17,38 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-// SSE2, double, 4 lanes in two registers: the operations as pf_ops.h
-// describes them
 #if defined(__SSE2__)
 #  include <emmintrin.h>
 namespace {
+/// The operations for four doubles in two registers.
 struct Sse2F64x4
 {
   static constexpr int lanes = 4;
 
   using Scalar = double;
 
+  /// The lanes 0 and 1 are in `lo`, the lanes 2 and 3 in `hi`.
   struct PF_MAY_ALIAS Vec
   {
     __m128d lo, hi;
   };
   using Reg = Vec;
 
+  /// A vector and its lanes.
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
-  // more than the SSE2 instructions need: see pf_avx_f64.h
+
+  // more than the instructions of SSE2 need: pf_avx_f64.h says why
   static constexpr int buffer_align = 32;
   static constexpr int stack_align  = alignof(Vec);
 
-  // The vectors by value: by reference, with their halves loaded one by one,
-  // Clang's loops of the real radix 3 and 5 get longer.
+  // The comment at the top of `pf_ops.h` describes each of the functions below.
+
+  // The functions for arithmetic take vectors by value. With references, and loads of single
+  // halves, some loops that Clang makes for the real radices 3 and 5 are longer.
   static ALWAYS_INLINE(Vec) zero() { return {_mm_setzero_pd(), _mm_setzero_pd()}; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return {_mm_set1_pd(s), _mm_set1_pd(s)}; }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b)
@@ -58,11 +70,11 @@ struct Sse2F64x4
   }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0); }
 
-  // The shuffles are _mm_shuffle_pd throughout: with _mm_unpacklo_pd and
-  // _mm_unpackhi_pd, the same instructions, GCC copies more registers,
-  // which makes the loops of split_top<4, 1> longer.
-  // interleave2 and uninterleave2 take references, to load the lower halves of
-  // both inputs before the upper halves.
+  // All shuffles are _mm_shuffle_pd. _mm_unpacklo_pd and _mm_unpackhi_pd do the same, but with them
+  // GCC copies more registers, and the loops of split_top<4, 1> are longer.
+  //
+  // interleave2() and uninterleave2() take references. So they can load the lower halves of both
+  // inputs before the upper halves.
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
   {
     const __m128d al = a.lo, bl = b.lo, ah = a.hi, bh = b.hi;
