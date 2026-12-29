@@ -1,25 +1,36 @@
 #!/usr/bin/env python3
-"""Check the format and the types of the C++ files of the kernels.
+"""Check the style of the C++ files in src/.
 
     pip install -r .github/clang-tools.txt        (in a virtual environment)
     cmake -S . -B build_style -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     python3 .github/scripts/check_cxx_style.py build_style
 
-The files are all src/**/*.hpp. clang-format must leave them as they are
-(.clang-format), and clang-tidy must find nothing in them (.clang-tidy). They
-are parts of one translation unit and do not compile alone, so clang-tidy
-reads them through the sources that include them. BUILD, the build directory,
-says how CMake compiles those sources. On x86-64 they include the variants
-for AVX2 and AVX-512, with the kernels for eight lanes.
+The C++ files are src/**/*.hpp, src/**/*.cpp, the headers in src/simd and
+src/dsp/pfdsp_dispatch_names.h. Three tools check them:
 
---self-test shows that the check can fail: clang-tidy gets every one of the
-files with a typedef and two types in lower case at its end, and must find
-these three in each. So it also shows that BUILD's sources include every file.
-The bad code is only in a temporary file that clang-tidy reads instead of the
-real one.
+* clang-format: src/**/*.hpp must stay as .clang-format leaves them. The
+  older files keep their layout.
+* clang-tidy (.clang-tidy), through the sources that include a file: no C
+  cast in any C++ file; typedef and the names of types only in src/**/*.hpp. The files in
+  src/**/*.hpp are parts of one translation unit and do not compile alone.
+  BUILD, the build directory, says how CMake compiles the sources. On x86-64
+  they include the variants for AVX2 and AVX-512, with the kernels for eight
+  lanes. clang-tidy sees only the code that this build compiles.
+* Rules of our own, on the text of every C++ file (TEXT_RULES below).
+
+The files in the directories of NOT_CLEAN are still to be cleaned: for them
+only the format, typedef and the names are checked. --all checks them like
+the others.
+
+--self-test shows that each check can fail. The text rules run on small pieces
+of bad code. clang-tidy gets every one of the src/**/*.hpp with bad code at
+its end, and must find it in each. So it also shows that BUILD's sources
+include every file. The bad code is only in a temporary file that clang-tidy
+reads instead of the real one.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -31,22 +42,140 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 VERSIONS = ROOT / ".github" / "clang-tools.txt"
 
-# the sources that include the kernels, and those that include their self-test
-KERNEL_SOURCE = re.compile(r"src/(pffft_f(32|64)|selftest/selftest_f(32|64)|variants/\w+)\.cpp")
+# directories whose files do not follow the newer rules yet (not their
+# subdirectories): remove a line when its files are clean
+NOT_CLEAN = [
+    "src",
+    "src/cpu_features",
+    "src/dispatch",
+    "src/fft",
+    "src/fft/passes",
+    "src/fft/steps",
+    "src/selftest",
+    "src/simd",
+    "src/variants",
+]
+
+# the sources that include the C++ files
+SOURCE = re.compile(r"src/(pffft_f(32|64)|selftest/selftest_f(32|64)|variants/\w+|dsp/\w+)\.cpp")
+
+# the types that a conversion writes as T(x)
+NUMERIC = (r"(?:(?:std\s*::\s*)?(?:u?int(?:8|16|32|64|ptr)_t|size_t|ptrdiff_t)|(?:\w+\s*::\s*)*Scalar"
+           r"|float|double|int|unsigned|long|short|char|bool)(?![\w:])")
+
+# clang-tidy's checks that hold only for src/**/*.hpp
+HPP_ONLY = {"modernize-use-using", "readability-identifier-naming"}
+C_CAST = "modernize-avoid-c-style-cast"
+
+
+# --- the rules of our own -------------------------------------------------
+
+LEXEME = re.compile(
+    r"""(?P<line>//(?:\\\n|[^\n])*)
+      | (?P<block>/\*.*?\*/)
+      | (?P<raw>R"(?P<delimiter>[^(\s]*)\(.*?\)(?P=delimiter)")
+      | (?P<string>"(?:\\.|[^"\\\n])*")
+      | (?P<number>\b\d(?:'?[\w.])*)
+      | (?P<char>'(?:\\.|[^'\\\n])+')""",
+    re.S | re.X)
+
+
+def blank(text):
+    return re.sub(r"[^\n]", " ", text)
+
+
+class Source:
+    """A C++ file: its text, and the code, which is the text with blanks for
+    the comments and the strings."""
+
+    def __init__(self, text):
+        self.text = text
+        self.comments = []  # (offset, comment)
+        parts, end = [], 0
+        for m in LEXEME.finditer(text):
+            if m.lastgroup == "number":
+                continue
+            if m.lastgroup in ("line", "block"):
+                self.comments.append((m.start(), m.group()))
+            parts += [text[end:m.start()], blank(m.group())]
+            end = m.end()
+        self.code = "".join(parts) + text[end:]
+        self.lines = text.split("\n")
+        self.code_lines = self.code.split("\n")
+
+    def line(self, offset):
+        return self.text.count("\n", 0, offset) + 1
+
+    def in_macro(self, line):
+        """whether line (from 1) is part of a macro of more than one line"""
+        return any(self.lines[i].endswith("\\") for i in (line - 1, line - 2) if i >= 0)
+
+
+def c_casts(source):
+    """no C casts, also in macros and in code that no build of the check compiles"""
+    cast = re.compile(
+        rf"\(\s*(?:(?:const|volatile)\s+)*"
+        rf"(?:(?:[A-Za-z_][\w:]*)(?:\s+const)?\s*(?:\*\s*(?:const\s*)?)+|{NUMERIC}(?:\s+const)?\s*)"
+        rf"\)(?=\s*[\w(&*~!+\-.])")
+    for m in cast.finditer(source.code):
+        before = source.code[:m.start()].rstrip()
+        if not before or before[-1] in "=(,;{}+-*/%<>&|^?:!~[" or re.search(r"\breturn$", before):
+            yield source.line(m.start()), f"C cast {m.group()}: write T(x), static_cast or reinterpret_cast"
+
+
+def numeric_static_casts(source):
+    """numeric conversions as T(x)"""
+    for m in re.finditer(rf"\bstatic_cast\s*<\s*({NUMERIC})\s*>", source.code):
+        yield source.line(m.start()), f"static_cast<{m.group(1)}>(x): write {m.group(1)}(x)"
+
+
+TEXT_RULES = {
+    "c-cast": c_casts,
+    "numeric-static-cast": numeric_static_casts,
+}
+
+
+def text_findings(text):
+    source = Source(text)
+    return sorted((line, rule, message) for rule, check in TEXT_RULES.items() for line, message in check(source))
+
+
+# pieces of code, and the rules that must find something in them
+TEXT_FIXTURES = [
+    ("p = (float *)q;\n", ["c-cast"]),
+    ("#define N ((int)sizeof(a))\n", ["c-cast"]),
+    ("return (Scalar)x;\n", ["c-cast"]),
+    ("n = sizeof(float) * n; (void)n; void f(int) const; g(float(x), sizeof(T *));\n", []),
+    ("x = static_cast<size_t>(n) + static_cast<L::Scalar>(y);\n", 2 * ["numeric-static-cast"]),
+    ("p = static_cast<float *>(q); r = static_cast<Pointer>(q);\n", []),
+]
+
+
+# --- clang-format and clang-tidy -------------------------------------------
 
 # what --self-test adds to file N, and the findings that it must cause
-BAD_TYPES = """
+BAD_CODE = """
 typedef int FixtureTypedef{n};
 struct fixture_struct_{n}
 {{
   using fixture_member = int;
 }};
+#define FIXTURE_CAST_{n}(p) ((float *)(p))
+using FixturePointer{n} = int *;
+inline double fixture_casts_{n}(double x, void *p)
+{{
+  float *q = FIXTURE_CAST_{n}(p);
+  return (int)x + *FixturePointer{n}(p) + float(x) + int(x) + *q;
+}}
 """
-BAD_TYPES_FINDINGS = ["modernize-use-using"] + 2 * ["readability-identifier-naming"]
-BAD_FORMAT = "struct  Fixture { } ;\n"
+BAD_CODE_FINDINGS = sorted(
+    ["modernize-use-using"] + 2 * ["readability-identifier-naming"]
+    # the C cast, the functional cast to a pointer; the cast in the macro
+    + 2 * [C_CAST] + ["cppcoreguidelines-pro-type-cstyle-cast"])
+BAD_FORMATS = ["struct  Fixture { } ;\n"]
 
 FORMAT = ["clang-format", "--dry-run", "-Werror"]
-FINDING = re.compile(r"^(.+?):\d+:\d+: (?:warning|error): .*\[([\w.-]+)[^\]]*\]$", re.M)
+FINDING = re.compile(r"^(.+?):(\d+):(\d+): (?:warning|error): (.*) \[([\w.-]+)[^\]]*\]$", re.M)
 
 
 def run(cmd, **kwargs):
@@ -57,6 +186,16 @@ def run(cmd, **kwargs):
 def name(path):
     """the path below the repository, for messages"""
     return Path(os.path.relpath(path, ROOT)).as_posix()
+
+
+def is_clean(path):
+    return name(path.parent) not in NOT_CLEAN
+
+
+def cxx_files():
+    src = ROOT / "src"
+    return sorted([*src.rglob("*.hpp"), *src.rglob("*.cpp"), *src.glob("simd/*.h"),
+                   src / "dsp" / "pfdsp_dispatch_names.h"])
 
 
 def check_versions():
@@ -70,61 +209,118 @@ def check_versions():
             sys.exit(f"{tool} {want} is needed ({name(VERSIONS)}), this is {out.strip()}")
 
 
-def kernel_sources(build):
+def included_sources(build):
     database = build / "compile_commands.json"
     if not database.exists():
         sys.exit(f"no {database}: configure with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
     files = {Path(e["directory"], e["file"]).resolve() for e in json.loads(database.read_text())}
-    files = sorted(f for f in files if KERNEL_SOURCE.fullmatch(name(f)))
+    files = sorted(f for f in files if SOURCE.fullmatch(name(f)))
     if not files:
-        sys.exit(f"{database} has no source of the kernels")
+        sys.exit(f"{database} has no C++ source of src/")
     return files
 
 
 def tidy(build, sources, *options):
-    return run(["clang-tidy", "--quiet", "-p", build, "--warnings-as-errors=*", *options, *sources])
+    """clang-tidy on each source, side by side: the results"""
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        return list(pool.map(lambda s: run(["clang-tidy", "--quiet", "-p", build, *options, s]), sources))
 
 
-def check(build, sources, headers):
+def tidy_findings(output):
+    """{(path, line, column, rule, message)}"""
+    return {(Path(os.path.normpath(path)), int(line), int(column), rule, message)
+            for path, line, column, message, rule in FINDING.findall(output)}
+
+
+def is_finding(path, line, column, rule, text_lines):
+    """whether a finding of clang-tidy breaks a rule of this project"""
+    if rule in HPP_ONLY:
+        return path.suffix == ".hpp"
+    if rule == C_CAST:
+        # clang-tidy calls float(x) a C cast too, which is the form that we want
+        return not re.match(rf"{NUMERIC}\s*[({{]", text_lines[line - 1][column - 1:])
+    return True
+
+
+def check(build, sources, files, all_clean):
+    clean = [f for f in files if all_clean or is_clean(f)]
+    headers = [f for f in files if f.suffix == ".hpp"]
     ok = True
-    for tool, result in (("clang-format", run([*FORMAT, *headers])), ("clang-tidy", tidy(build, sources))):
+
+    result = run([*FORMAT, *headers])
+    failed = result.stdout if result.returncode else ""
+    print(failed, end="")
+    print(f"clang-format: {'FAILED' if failed else 'nothing to report'}")
+    ok = ok and not failed
+
+    findings, broken = set(), []
+    for result in tidy(build, sources):
+        findings |= tidy_findings(result.stdout)
         if result.returncode:
-            print(result.stdout)
-            ok = False
-        print(f"{tool}: {'FAILED' if result.returncode else 'nothing to report'}")
-    return ok
+            broken.append(result.stdout)
+    texts, bad = {}, []
+    for path, line, column, rule, message in sorted(findings):
+        if rule not in HPP_ONLY and not rule.startswith("clang-diagnostic") and path in files and path not in clean:
+            continue
+        if path not in texts:
+            texts[path] = path.read_text(encoding="utf-8").split("\n")
+        if is_finding(path, line, column, rule, texts[path]):
+            bad.append(f"{name(path)}:{line}:{column}: {message} [{rule}]")
+    print("".join(f"{b}\n" for b in [*broken, *bad]), end="")
+    print(f"clang-tidy: {'FAILED' if bad or broken else 'nothing to report'}")
+    ok = ok and not bad and not broken
+
+    bad = [f"{name(f)}:{line}: {message} [{rule}]"
+           for f in clean for line, rule, message in text_findings(f.read_text(encoding="utf-8"))]
+    print("".join(f"{b}\n" for b in bad), end="")
+    print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(clean)} of {len(files)} files)")
+    return ok and not bad
 
 
-def self_test(build, sources, headers):
+def self_test(build, sources, files, _all_clean):
     ok = True
-    if run([*FORMAT, f"--assume-filename={headers[0]}"], input=BAD_FORMAT).returncode == 0:
-        print("self-test: clang-format accepted a badly formatted line")
-        ok = False
+    for code, rules in TEXT_FIXTURES:
+        found = [rule for _, rule, _ in text_findings(code)]
+        if found != rules:
+            print(f"self-test: found {found}, not {rules}, in:\n{code}")
+            ok = False
+    for rule in TEXT_RULES:
+        if not any(rule in rules for _, rules in TEXT_FIXTURES):
+            print(f"self-test: no bad code for the rule {rule}")
+            ok = False
+
+    headers = [f for f in files if f.suffix == ".hpp"]
+    for code in BAD_FORMATS:
+        if run([*FORMAT, f"--assume-filename={headers[0]}"], input=code).returncode == 0:
+            print(f"self-test: clang-format accepted:\n{code}")
+            ok = False
 
     with tempfile.TemporaryDirectory() as tmp:
-        overlay = []
+        overlay, lengths = [], {}
         for n, header in enumerate(headers):
             bad = Path(tmp, f"{n}.hpp")
-            bad.write_text(header.read_text(encoding="utf-8") + BAD_TYPES.format(n=n), encoding="utf-8")
+            text = header.read_text(encoding="utf-8")
+            lengths[header] = text.count("\n")
+            bad.write_text(text + BAD_CODE.format(n=n), encoding="utf-8")
             overlay.append({"type": "file", "name": str(header), "external-contents": str(bad)})
         overlay_file = Path(tmp, "overlay.json")
         overlay_file.write_text(json.dumps({"version": 0, "use-external-names": False, "roots": overlay}))
-        # one source at a time: most of them include the same files
         found = {}
-        for source in sources:
-            result = tidy(build, [source], f"--vfsoverlay={overlay_file}")
-            if result.returncode == 0:
-                print(f"self-test: clang-tidy accepted the bad types through {name(source)}")
-                ok = False
-            for path, rule in FINDING.findall(result.stdout):
-                found.setdefault(Path(os.path.normpath(path)), {}).setdefault(source, []).append(rule)
+        for source, result in zip(sources, tidy(build, sources, f"--vfsoverlay={overlay_file}")):
+            for path, line, column, rule, _ in tidy_findings(result.stdout):
+                if path in lengths and line > lengths[path]:
+                    # the lines of the file as clang-tidy read it: here only the bad code counts
+                    bad_lines = BAD_CODE.format(n=headers.index(path)).split("\n")
+                    text_lines = [""] * lengths[path] + bad_lines
+                    if is_finding(path, line, column, rule, text_lines):
+                        found.setdefault(path, {}).setdefault(source, []).append(rule)
 
     for header in headers:
         if header not in found:
             print(f"self-test: {name(header)}: nothing found, no source of this build includes it")
             ok = False
         for source, rules in found.get(header, {}).items():
-            if sorted(rules) != BAD_TYPES_FINDINGS:
+            if sorted(rules) != BAD_CODE_FINDINGS:
                 print(f"self-test: {name(header)}: found {sorted(rules)} through {name(source)}")
                 ok = False
     print(f"self-test: {'passed' if ok else 'FAILED'} ({len(headers)} files, {len(sources)} sources)")
@@ -135,6 +331,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("build", metavar="BUILD", type=Path, help="build directory with a compile_commands.json")
     p.add_argument("--self-test", action="store_true", help="show that the check can fail")
+    p.add_argument("--all", action="store_true", help="check the files of NOT_CLEAN like the others")
     args = p.parse_args()
 
     # Apple's compiler finds the SDK by itself, clang-tidy does not
@@ -143,9 +340,8 @@ def main():
 
     check_versions()
     build = args.build.resolve()
-    sources = kernel_sources(build)
-    headers = sorted((ROOT / "src").rglob("*.hpp"))
-    ok = (self_test if args.self_test else check)(build, sources, headers)
+    sources = included_sources(build)
+    ok = (self_test if args.self_test else check)(build, sources, cxx_files(), args.all)
     sys.exit(0 if ok else 1)
 
 

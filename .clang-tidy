@@ -6,8 +6,13 @@
 # The older sources and headers (*.h, *.c) are left out: they have the names
 # of the C interface, such as PFFFT_Setup and pffft_transform_t.
 ---
-Checks: '-*,modernize-use-using,readability-identifier-naming'
-HeaderFilterRegex: '[/\\]src[/\\].*\.hpp$'
+Checks: >-
+  -*,
+  modernize-use-using,
+  readability-identifier-naming,
+  modernize-avoid-c-style-cast,
+  cppcoreguidelines-pro-type-cstyle-cast
+HeaderFilterRegex: '[/\\]src[/\\](.*\.hpp|simd[/\\].*\.h|dsp[/\\]pfdsp_dispatch_names\.h)$'
 CheckOptions:
   readability-identifier-naming.ClassCase: CamelCase
   readability-identifier-naming.StructCase: CamelCase

@@ -83,8 +83,14 @@ Never let a template deduce the vector type. `src/fft/layout.hpp` says why.
 (`-ffp-contract=on`). Two ways to compute the same result must have the same expressions, so that
 they have the same bits.
 
-**Style.** `.clang-format` and `.clang-tidy` have the rules for the C++ files of the kernels: types
-in CamelCase, `using` instead of `typedef`, 100 columns. Older files keep their format. To run the
+**Style.** `.clang-format`, `.clang-tidy` and `.github/scripts/check_cxx_style.py` have the rules
+for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of types in CamelCase,
+`using` instead of `typedef`, 100 columns. Older files keep their format. In all C++ files:
+
+- no C casts. Numbers are converted as `T(x)`, pointers with `static_cast`, `reinterpret_cast` or
+  `const_cast`.
+
+The script's `NOT_CLEAN` lists the directories that do not follow these rules yet. To run the
 check of the CI:
 
 ```sh
