@@ -39,14 +39,9 @@
 #ifndef PFFFT_DISPATCH_H
 #define PFFFT_DISPATCH_H
 
-#include <stddef.h>
+#include "pffft_types.h"
 
-#define PF_VCAT_(a, b) a##b
-#define PF_VCAT(a, b) PF_VCAT_(a, b)
-#define PF_VCAT3_(a, b, c) a##b##c
-#define PF_VCAT3(a, b, c) PF_VCAT3_(a, b, c)
-#define PF_VSTR_(a) #a
-#define PF_VSTR(a) PF_VSTR_(a)
+#include <stddef.h>
 
 /* the table of a variant: T the type, S the setup, R the scalar. simd_arch
    names its SIMD backend (SSE2, AVX); the last four fields: the CPU

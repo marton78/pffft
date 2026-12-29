@@ -58,14 +58,28 @@
    instructions. It is one translation unit, of the files below in this order.
    The self-test of the copy is a second one, with PFFFT_VALIDATE_ONLY defined.
    None of them is a header of its own: each uses the macros and types of those
-   before it. Before this file come pffft_precision_impl.hpp and what it includes:
-   the names, the precision and the SIMD backend of the copy.
+   before it, and the names, the precision and the SIMD backend of the copy.
 
    A function that is defined in a struct is implicitly inline, and GCC then
    inlines it more often. So the functions of the structs have the mark
    ALWAYS_INLINE or NEVER_INLINE. A function has no mark if it does not matter
    what the compiler does: it runs a few times per transform, or only when a
    setup is made. */
+
+#include "pffft_config.h"  // IWYU pragma: keep (before the headers of the system)
+#include "pffft_names.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstddef> /* std::max_align_t */
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <type_traits> /* the properties of the setups (fft/setup.hpp) */
+
+#include "pf_stack_array.hpp"
+#include "simd/pf_backend.h"
 
 /* clang-format off */
 #ifndef PFFFT_VALIDATE_ONLY
@@ -120,3 +134,7 @@
 
 #endif /* PFFFT_VALIDATE_ONLY */
 /* clang-format on */
+
+#ifdef PFFFT_DISPATCH
+#  include "dispatch/pffft_dispatch_variant.hpp"
+#endif

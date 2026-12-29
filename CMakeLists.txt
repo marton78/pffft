@@ -309,7 +309,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/api.hpp
   src/selftest/selftest_ops.hpp
   src/selftest/selftest_simd.hpp)
-add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/dispatch/pffft_dispatch.h src/dispatch/pffft_dispatch_impl.h src/dispatch/pffft_dispatch_variant.hpp src/pffft_config.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.hpp src/pf_stack_array.hpp src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} include/pffft/pffft_types.h include/pffft/pffft.hpp )
+add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/dispatch/pffft_dispatch.h src/dispatch/pffft_dispatch_impl.h src/dispatch/pffft_dispatch_variant.hpp src/pffft_config.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pf_concat.h src/pf_stack_array.hpp src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)
   add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})

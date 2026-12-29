@@ -13,6 +13,7 @@
    Any other build has one variant, the backend that its compiler targets. Only
    four functions are here, the others are in pffft_f32.cpp and pffft_f64.cpp. */
 
+#include "../pf_concat.h"
 #include "../pffft_config.h"
 #include "pffft_dispatch.h"
 

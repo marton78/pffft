@@ -15,8 +15,8 @@ double is f64) and one set of SIMD instructions.
 |---|---|
 | The translation unit of a copy | `src/pffft_f32.cpp` (f32) or `src/pffft_f64.cpp` (f64) |
 | The switches of a build, and what follows from the compiler and the target | `src/pffft_config.h` |
-| The SIMD backend, the names of the C functions | `src/pffft_precision_impl.hpp` |
-| The implementation: includes the files below in order | `src/pffft_priv_impl.hpp` |
+| The names of the C functions of the copy | `src/pffft_names.h` |
+| The implementation, of the files below | `src/pffft_priv_impl.hpp` |
 | The self-test of the copy, a translation unit of its own | `src/selftest/selftest_f32.cpp` or `src/selftest/selftest_f64.cpp` |
 
 The files in `src/fft/` are not headers of their own. They are parts of one translation unit, and

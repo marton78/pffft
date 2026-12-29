@@ -62,6 +62,14 @@
 
 #include <string.h>
 
+/* SELF_TEST_API stands before the functions of the self-test. With one copy per precision, a shared
+   library exports them. With several, it exports those of dispatch/pffft_dispatch_impl.h. */
+#ifdef PFFFT_DISPATCH
+#  define SELF_TEST_API PF_EXTERN_C
+#else
+#  define SELF_TEST_API extern "C" PFFFT_EXPORT
+#endif
+
 /* The name of the backend that the transforms of this copy have. The function is
    in their object. In a build without SIMD variants it is exported, and an ELF
    shared library calls it by its hidden name (pffft_f32.cpp). */
@@ -70,7 +78,7 @@ extern "C" PFFFT_HIDDEN const char* PF_VNAME(priv_simd_arch)(void);
 
 static const char* transforms_arch() { return PF_VNAME(priv_simd_arch)(); }
 #else
-extern "C" const char* PF_VNAME(simd_arch)(void);
+PF_EXTERN_C const char* PF_VNAME(simd_arch)(void);
 
 static const char* transforms_arch() { return PF_VNAME(simd_arch)(); }
 #endif
@@ -127,7 +135,7 @@ static void transpose4_u(MainLayout::Union* a, MainLayout::Union* b, MainLayout:
     assert(v.f[0] == (f0) && v.f[1] == (f1) && v.f[2] == (f2) && v.f[3] == (f3))
 
 /* detect bugs with the vector support macros */
-extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)(void)
+SELF_TEST_API void PF_VALIDATE_NAME(simd)(void)
 {
   using Ops               = MainLayout::Ops;
   Scalar            f[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
@@ -548,7 +556,7 @@ static int count_errors(FILE* DbgOut)
 
 #else /* if ( SIMD_SZ == 4 ) */
 
-extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)() {}
+SELF_TEST_API void PF_VALIDATE_NAME(simd)() {}
 
 static int count_errors(FILE*) { return -1; }
 
@@ -558,12 +566,12 @@ static int count_errors(FILE*) { return -1; }
    exported function, as another one calls it too: that call would go through the PLT. */
 static int simd_errors(FILE* DbgOut) { return same_backend() ? count_errors(DbgOut) : 1; }
 
-extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut) { return simd_errors(DbgOut); }
+SELF_TEST_API int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut) { return simd_errors(DbgOut); }
 
 #ifndef PFFFT_DISPATCH
 /* The self-test of variant k. A build without SIMD variants has one: -1 for the others.
    pffft_dispatch_impl.h has this function for builds with SIMD variants. */
-extern "C" PFFFT_EXPORT int PF_VALIDATE_NAME(simd_variant_ex)(int k, FILE* DbgOut)
+SELF_TEST_API int PF_VALIDATE_NAME(simd_variant_ex)(int k, FILE* DbgOut)
 {
   return k == 1 ? simd_errors(DbgOut) : -1;
 }

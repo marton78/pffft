@@ -59,14 +59,8 @@
    PFFFT, which has single precision, to double precision.
 */
 
-/* the copy f64 of pffft (pffft_precision_impl.hpp) */
+/* pffft for double: the copies for this precision (docs/architecture.md) */
 #define PFFFT_PRECISION_DOUBLE
-
-/* the prefix of this copy's functions (in a build that dispatches at run
-   time, pffft_precision_impl.hpp adds the variant's id), and its names of types */
-#define PFFFT_NAME_STEM            pffftd_
-#define SETUP_STRUCT               PFFFTD_Setup
-#define PFFFT_VARIANT_TABLE_T      pffftd_variant_t
 
 /* the code of both precisions writes its scalar type as Scalar. A float in
    its place compiles here too and loses digits, and the tests do not notice
@@ -79,7 +73,7 @@
 #  pragma GCC diagnostic warning "-Wfloat-conversion"
 #endif
 
-#include "pffft_precision_impl.hpp"
+#include "pffft_priv_impl.hpp"  // IWYU pragma: keep
 
 #if defined(__clang__)
 #  pragma clang diagnostic pop
