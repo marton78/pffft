@@ -1,9 +1,9 @@
-/* The products of two spectra in the internal order: zconvolve and its variants, and
-   zconvert_zp.
-
-   Contract: All arrays can be the same one. The functions ..._zp are for real transforms only.
-
-   License: see pffft_priv_impl.hpp. */
+// The products of two spectra in the internal order: zconvolve and its variants, and
+// zconvert_zp.
+//
+// Contract: All arrays can be the same one. The functions ..._zp are for real transforms only.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_CONVOLUTION_HPP
 #define PFFFT_FFT_CONVOLUTION_HPP
@@ -19,10 +19,10 @@
 
 namespace {
 
-/* The products of two transforms. zconvolve_accumulate and zconvolve_scale take the factor by
-   reference: the NEON backend reads the factor through a pointer, and GCC's stack protector
-   guards a function that takes the address of a local variable. A parameter by value would become
-   such a variable when the function is inlined. */
+// The products of two transforms. zconvolve_accumulate and zconvolve_scale take the factor by
+// reference: the NEON backend reads the factor through a pointer, and GCC's stack protector
+// guards a function that takes the address of a local variable. A parameter by value would become
+// such a variable when the function is inlined.
 template <class L> struct Convolution
 {
   using Ops    = typename L::Ops;
@@ -32,23 +32,23 @@ template <class L> struct Convolution
 
   static constexpr int lanes = L::lanes;
 
-  /* what a convolution writes */
+  // what a convolution writes
   enum class Product {
-    plain,      /* ab = a * b */
-    scaled,     /* ab = a * b * scaling */
-    accumulated /* ab = ab + a * b * scaling */
+    plain,       // ab = a * b
+    scaled,      // ab = a * b * scaling
+    accumulated  // ab = ab + a * b * scaling
   };
 
-  /* X(0) and X(N/2) of a real transform are real. This is the index of X(N/2) in the internal
-     order. With one lane, X(0) is the first scalar and X(N/2) the last one. With more lanes, the
-     two share a complex coefficient: X(0) is in lane 0 of the first vector, X(N/2) in lane 0 of the
-     second. */
+  // X(0) and X(N/2) of a real transform are real. This is the index of X(N/2) in the internal
+  // order. With one lane, X(0) is the first scalar and X(N/2) the last one. With more lanes, the
+  // two share a complex coefficient: X(0) is in lane 0 of the first vector, X(N/2) in lane 0 of the
+  // second.
   static ALWAYS_INLINE(int) nyquist_index(const Setup<L>* s)
   {
     return lanes == 1 ? 2 * s->Ncvec - 1 : lanes;
   }
 
-  /* The product of two real coefficients */
+  // The product of two real coefficients
   template <Product P>
   static ALWAYS_INLINE(Scalar) multiply_real(Scalar a, Scalar b, const Scalar& ab, Scalar scaling)
   {
@@ -57,8 +57,8 @@ template <class L> struct Convolution
     else return a * b;
   }
 
-  /* The products of the complex coefficients in one pair of vectors, the real parts and the
-     imaginary parts */
+  // The products of the complex coefficients in one pair of vectors, the real parts and the
+  // imaginary parts
   template <Product P>
   static ALWAYS_INLINE(void) multiply_pair(const Vec* a, const Vec* b, Vec* ab, Reg scaling)
   {
@@ -76,18 +76,18 @@ template <class L> struct Convolution
     }
   }
 
-  /* The code of zconvolve, zconvolve_scale and zconvolve_accumulate */
+  // The code of zconvolve, zconvolve_scale and zconvolve_accumulate
   template <Product P>
   static ALWAYS_INLINE(void) multiply_spectra(const Setup<L>* s, const Scalar* a, const Scalar* b,
                                               Scalar* ab, const Scalar& scaling)
   {
     assert(VALIGNED(a) && VALIGNED(b) && VALIGNED(ab));
-    const int  count = 2 * s->Ncvec; /* the vectors of a spectrum */
+    const int  count = 2 * s->Ncvec;  // the vectors of a spectrum
     const bool real  = s->transform == PFFFT_REAL;
 
-    /* The products of X(0) and X(N/2), for a real transform. With more than one lane, the loop
-       below multiplies the two as if they were one complex coefficient, and these products replace
-       the result. They are computed before the loop, because the loop can write over a and b. */
+    // The products of X(0) and X(N/2), for a real transform. With more than one lane, the loop
+    // below multiplies the two as if they were one complex coefficient, and these products replace
+    // the result. They are computed before the loop, because the loop can write over a and b.
     const int    nyquist    = nyquist_index(s);
     const Scalar ab_dc      = multiply_real<P>(a[0], b[0], ab[0], scaling);
     const Scalar ab_nyquist = multiply_real<P>(a[nyquist], b[nyquist], ab[nyquist], scaling);
@@ -128,19 +128,19 @@ template <class L> struct Convolution
   static ALWAYS_INLINE(void) zconvolve(const Setup<L>* s, const Scalar* a, const Scalar* b,
                                        Scalar* ab)
   {
-    static const Scalar one = 1; /* not used, but a temporary 1 would be on the stack */
+    static const Scalar one = 1;  // not used, but a temporary 1 would be on the stack
     multiply_spectra<Product::plain>(s, a, b, ab, one);
   }
 
-  /* zconvert_zp and zconvolve_zp are for real transforms only. For the setups of complex ones they
-     return -1.
+  // zconvert_zp and zconvolve_zp are for real transforms only. For the setups of complex ones they
+  // return -1.
+  //
+  // The spectrum H of a zero-phase filter is real. The zero-phase form is H in the internal order,
+  // with zeros for the imaginary parts. H(N/2) stays at nyquist_index().
 
-     The spectrum H of a zero-phase filter is real. The zero-phase form is H in the internal order,
-     with zeros for the imaginary parts. H(N/2) stays at nyquist_index(). */
-
-  /* Converts a spectrum to the zero-phase form, and multiplies it by scaling / N. With scaling ==
-     1, transform(x, FORWARD), zconvolve_zp and transform(.., BACKWARD) give the circular
-     convolution of x with the filter, at unit gain. */
+  // Converts a spectrum to the zero-phase form, and multiplies it by scaling / N. With scaling ==
+  // 1, transform(x, FORWARD), zconvolve_zp and transform(.., BACKWARD) give the circular
+  // convolution of x with the filter, at unit gain.
   static ALWAYS_INLINE(int) zconvert_zp(const Setup<L>* s, const Scalar* in, Scalar* out,
                                         Scalar scaling)
   {
@@ -148,12 +148,12 @@ template <class L> struct Convolution
     assert(VALIGNED(in) && VALIGNED(out));
     const Scalar factor = scaling / Scalar(s->head.N);
 
-    /* computed before the loop, because the loop can write over in */
+    // computed before the loop, because the loop can write over in
     const int    nyquist     = nyquist_index(s);
     const Scalar out_dc      = in[0] * factor;
     const Scalar out_nyquist = in[nyquist] * factor;
 
-    /* with one lane, the pairs start after X(0) */
+    // with one lane, the pairs start after X(0)
     const int    first   = lanes == 1 ? 1 : 0;
     const size_t pairs   = s->Ncvec - first;
     const Vec*   vin     = as_vectors<L>(in) + first;
@@ -168,19 +168,19 @@ template <class L> struct Convolution
     return 0;
   }
 
-  /* ab = x * h, with h in the zero-phase form. The real part of h multiplies both parts of x. */
+  // ab = x * h, with h in the zero-phase form. The real part of h multiplies both parts of x.
   static ALWAYS_INLINE(int) zconvolve_zp(const Setup<L>* s, const Scalar* x, const Scalar* hzp,
                                          Scalar* ab)
   {
     if (s->transform != PFFFT_REAL) return -1;
     assert(VALIGNED(x) && VALIGNED(hzp) && VALIGNED(ab));
 
-    /* computed before the loop, because the loop can write over x and hzp */
+    // computed before the loop, because the loop can write over x and hzp
     const int    nyquist    = nyquist_index(s);
     const Scalar ab_dc      = x[0] * hzp[0];
     const Scalar ab_nyquist = x[nyquist] * hzp[nyquist];
 
-    /* with one lane, the pairs start after X(0) */
+    // with one lane, the pairs start after X(0)
     const int    first = lanes == 1 ? 1 : 0;
     const size_t pairs = s->Ncvec - first;
     const Vec*   vx    = as_vectors<L>(x) + first;
@@ -197,6 +197,6 @@ template <class L> struct Convolution
   }
 };
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_CONVOLUTION_HPP */
+#endif  // PFFFT_FFT_CONVOLUTION_HPP

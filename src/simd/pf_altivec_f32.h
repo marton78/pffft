@@ -36,8 +36,8 @@
 #include "../pffft_config.h"
 #include "pf_may_alias.h"
 
-/* AltiVec, float, 4 lanes, big- and little-endian, with or without VSX: the
-   operations as pf_ops.h describes them */
+// AltiVec, float, 4 lanes, big- and little-endian, with or without VSX: the
+// operations as pf_ops.h describes them
 #if (defined(__ppc__) || defined(__ppc64__) || defined(__powerpc__) || defined(__powerpc64__)) && \
     (defined(__VEC__) || defined(__ALTIVEC__))
 #  include <altivec.h>
@@ -50,14 +50,14 @@ struct AltivecF32x4
   using Scalar = float;
   using Vec    = __vector float;
   using Reg    = Vec;
-  using Perm   = __vector unsigned char; /* the control of vec_perm */
+  using Perm   = __vector unsigned char;  // the control of vec_perm
 
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
-  /* vec_ld and vec_st ignore the low four bits of an address */
+  // vec_ld and vec_st ignore the low four bits of an address
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Vec);
 
@@ -69,11 +69,11 @@ struct AltivecF32x4
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vec_nmsub(a, b, c); }
 
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return vec_ld(0, p); }
-/* VSX (POWER7 and later, so every ppc64le) loads from any address; there,
-   vec_lvsl is deprecated for little endian. AltiVec alone (G4, G5) loads
-   aligned vectors only, so an unaligned load is two aligned ones and a
-   permute. Its set1 loads the scalar, hence the reference: by value, every
-   twiddle would be copied to the stack first. */
+// VSX (POWER7 and later, so every ppc64le) loads from any address; there,
+// vec_lvsl is deprecated for little endian. AltiVec alone (G4, G5) loads
+// aligned vectors only, so an unaligned load is two aligned ones and a
+// permute. Its set1 loads the scalar, hence the reference: by value, every
+// twiddle would be copied to the stack first.
 #  if defined(__VSX__)
   static ALWAYS_INLINE(Vec) set1(const Scalar& s) { return vec_splats(s); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return vec_xl(0, p); }
@@ -90,11 +90,11 @@ struct AltivecF32x4
   {
     return vec_perm(vec_ld(0, p), vec_ld(15, p), vec_lvsl(0, p));
   }
-  /* AltiVec has no unaligned store (vec_st ignores the low bits of the
-     address), no vector division and no square root, only estimates of the
-     reciprocal (vec_re) and of the reciprocal square root (vec_rsqrte) of
-     about 12 bits. Two Newton steps each give nearly float precision. sqrt
-     needs a > 0: at 0 the estimate is infinite and the result NaN. */
+  // AltiVec has no unaligned store (vec_st ignores the low bits of the
+  // address), no vector division and no square root, only estimates of the
+  // reciprocal (vec_re) and of the reciprocal square root (vec_rsqrte) of
+  // about 12 bits. Two Newton steps each give nearly float precision. sqrt
+  // needs a > 0: at 0 the estimate is infinite and the result NaN.
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { memcpy(p, &v, sizeof v); }
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b)
   {
@@ -114,8 +114,8 @@ struct AltivecF32x4
   }
 #  endif
 
-  /* The lanes I, J, K and L of a and b: 0 to 3 are the lanes of a, 4 to 7 the
-     lanes of b. vec_perm counts in bytes. */
+  // The lanes I, J, K and L of a and b: 0 to 3 are the lanes of a, 4 to 7 the
+  // lanes of b. vec_perm counts in bytes.
   template <int I, int J, int K, int L>
   static ALWAYS_INLINE(Vec) permute(Vec a, Vec b)
   {
@@ -153,7 +153,7 @@ struct AltivecF32x4
   static ALWAYS_INLINE(Vec) reverse(Vec a) { return permute<3, 2, 1, 0>(a, a); }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return permute<2, 3, 0, 1>(a, a); }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS AltivecF32x4
 
 #  define SIMD_SZ 4
@@ -162,4 +162,4 @@ struct AltivecF32x4
 
 #endif
 
-#endif /* PF_ALTIVEC_F32_H */
+#endif  // PF_ALTIVEC_F32_H

@@ -36,20 +36,18 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-/*
-  Single precision with eight lanes (AVX2 and FMA, x86-64): the struct
-  PF_OPS_EIGHT, next to the four-lane struct of pf_sse1_f32.h (PF_OPS).
-  new_setup() in src/fft/api.hpp decides which transforms run with it.
-  PFFFT_DISABLE_WIDE leaves it out, with the other 256-bit kernels of float.
-  32-bit x86, with 8 vector registers, does not get it.
-*/
+// Single precision with eight lanes (AVX2 and FMA, x86-64): the struct
+// PF_OPS_EIGHT, next to the four-lane struct of pf_sse1_f32.h (PF_OPS).
+// new_setup() in src/fft/api.hpp decides which transforms run with it.
+// PFFFT_DISABLE_WIDE leaves it out, with the other 256-bit kernels of float.
+// 32-bit x86, with 8 vector registers, does not get it.
 #if defined(PF_X86_F32_WIDE)
 #  include <immintrin.h>
-/* the vectors aligned to 16 bytes, as the four-lane struct's: the transforms
-   take float buffers aligned to 16 bytes. GCC, Clang and clang-cl then load
-   and store them with vmovups, which costs nothing on aligned data; with
-   32, they would emit vmovaps, which faults there. (pf_avx_f64.h does
-   the same.) */
+// the vectors aligned to 16 bytes, as the four-lane struct's: the transforms
+// take float buffers aligned to 16 bytes. GCC, Clang and clang-cl then load
+// and store them with vmovups, which costs nothing on aligned data; with
+// 32, they would emit vmovaps, which faults there. (pf_avx_f64.h does
+// the same.)
 namespace {
 struct AvxF32x8
 {
@@ -64,7 +62,7 @@ struct AvxF32x8
     Scalar f[lanes];
   };
   static constexpr int buffer_align = alignof(Vec);
-  static constexpr int stack_align  = 64; /* the type aligns an array less than its registers */
+  static constexpr int stack_align  = 64;  // the type aligns an array less than its registers
 
   static ALWAYS_INLINE(Vec) zero() { return _mm256_setzero_ps(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_ps(s); }
@@ -79,8 +77,8 @@ struct AvxF32x8
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
-    const Vec t0 = _mm256_unpacklo_ps(a, b); /* a0 b0 a1 b1 | a4 b4 a5 b5 */
-    const Vec t1 = _mm256_unpackhi_ps(a, b); /* a2 b2 a3 b3 | a6 b6 a7 b7 */
+    const Vec t0 = _mm256_unpacklo_ps(a, b);  // a0 b0 a1 b1 | a4 b4 a5 b5
+    const Vec t1 = _mm256_unpackhi_ps(a, b);  // a2 b2 a3 b3 | a6 b6 a7 b7
     lo           = _mm256_permute2f128_ps(t0, t1, 0x20);
     hi           = _mm256_permute2f128_ps(t0, t1, 0x31);
   }
@@ -92,10 +90,10 @@ struct AvxF32x8
     odd          = _mm256_shuffle_ps(lo, hi, _MM_SHUFFLE(3, 1, 3, 1));
   }
 
-  /* The halves of rows l and l + 4 meet in the load (vinsertf128 from
-     memory, which takes no shuffle port), then 4x4 transposes within the
-     128-bit lanes: 16 shuffles where a transpose of the loaded rows takes
-     24, all on the one shuffle port of Intel's cores. */
+  // The halves of rows l and l + 4 meet in the load (vinsertf128 from
+  // memory, which takes no shuffle port), then 4x4 transposes within the
+  // 128-bit lanes: 16 shuffles where a transpose of the loaded rows takes
+  // 24, all on the one shuffle port of Intel's cores.
   static ALWAYS_INLINE(void) load_transpose8(const Vec* v, int st, Vec& r0, Vec& r1, Vec& r2,
                                              Vec& r3, Vec& r4, Vec& r5, Vec& r6, Vec& r7)
   {
@@ -111,13 +109,13 @@ struct AvxF32x8
     r7              = load_halves(p + 3 * s + 4, p + 7 * s + 4);
     transpose4_in_lanes(r0, r1, r2, r3, r4, r5, r6, r7);
   }
-  /* The inverse: the transposes within the lanes, then each half stored where it belongs, with no
-     shuffle across the lanes. The two halves of a vector in memory are stored one after the other,
-     because Clang joins neighbouring stores. In another order, it also joins the halves of two
-     vectors. The next pass loads whole vectors, and a load that needs two stores has to wait for
-     both.
-
-     With in_order, GCC keeps this order, too. */
+  // The inverse: the transposes within the lanes, then each half stored where it belongs, with no
+  // shuffle across the lanes. The two halves of a vector in memory are stored one after the other,
+  // because Clang joins neighbouring stores. In another order, it also joins the halves of two
+  // vectors. The next pass loads whole vectors, and a load that needs two stores has to wait for
+  // both.
+  //
+  // With in_order, GCC keeps this order, too.
   static ALWAYS_INLINE(void) store_transpose8(Vec* v, int st, Vec r0, Vec r1, Vec r2, Vec r3,
                                               Vec r4, Vec r5, Vec r6, Vec r7, bool in_order = false)
   {
@@ -132,23 +130,23 @@ struct AvxF32x8
     store_upper_halves(v + 7 * st, r3, r7, in_order);
   }
 
-  /* a blend, which runs on more ports than a shuffle */
+  // a blend, which runs on more ports than a shuffle
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return _mm256_blend_ps(a, b, 0x0F); }
 
 private:
-  /* the 4 floats at lo and the 4 at hi */
+  // the 4 floats at lo and the 4 at hi
   static ALWAYS_INLINE(Vec) load_halves(const Scalar* lo, const Scalar* hi)
   {
     return _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(lo)), _mm_loadu_ps(hi), 1);
   }
-  /* GCC moves no store across this statement, which is no instruction. Clang needs no such help. */
+  // GCC moves no store across this statement, which is no instruction. Clang needs no such help.
   static ALWAYS_INLINE(void) keep_store_order()
   {
 #if defined(__GNUC__) && !defined(__clang__)
     __asm__ __volatile__("" ::: "memory");
 #endif
   }
-  /* a vector in memory from the lower halves of a and b, or from the upper ones */
+  // a vector in memory from the lower halves of a and b, or from the upper ones
   static ALWAYS_INLINE(void) store_lower_halves(Vec* v, Vec a, Vec b, bool in_order)
   {
     Scalar* p = reinterpret_cast<Scalar*>(v);
@@ -163,10 +161,10 @@ private:
     _mm_storeu_ps(p + 4, _mm256_extractf128_ps(b, 1));
     if (in_order) keep_store_order();
   }
-  /* 4x4 transposes in place, of r0..r3 and of r4..r7: each group has one matrix
-     in its lower and one in its upper 128-bit lanes. Both groups are in one
-     function: a call per group makes GCC's loop of cplx_finalize_reorder
-     longer. */
+  // 4x4 transposes in place, of r0..r3 and of r4..r7: each group has one matrix
+  // in its lower and one in its upper 128-bit lanes. Both groups are in one
+  // function: a call per group makes GCC's loop of cplx_finalize_reorder
+  // longer.
   static ALWAYS_INLINE(void) transpose4_in_lanes(Vec& r0, Vec& r1, Vec& r2, Vec& r3, Vec& r4,
                                                  Vec& r5, Vec& r6, Vec& r7)
   {
@@ -184,8 +182,8 @@ private:
     r7           = _mm256_shuffle_ps(t5, t7, _MM_SHUFFLE(3, 2, 3, 2));
   }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS_EIGHT AvxF32x8
 #endif
 
-#endif /* PF_AVX_F32_H */
+#endif  // PF_AVX_F32_H

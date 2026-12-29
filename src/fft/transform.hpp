@@ -1,10 +1,10 @@
-/* A transform from its input to its output: the choice of the drivers and of the steps before
-   and after them.
-
-   Contract: The input and the output can be the same array. The work array is a third one, or
-   the stack.
-
-   License: see pffft_priv_impl.hpp. */
+// A transform from its input to its output: the choice of the drivers and of the steps before
+// and after them.
+//
+// Contract: The input and the output can be the same array. The work array is a third one, or
+// the stack.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_TRANSFORM_HPP
 #define PFFFT_FFT_TRANSFORM_HPP
@@ -29,17 +29,17 @@
 
 namespace {
 
-/* A transform with the work array scratch, by a call of the one function that has the code of these
-   transforms (transform_internal in api.hpp). For callers that must not have a copy of the code. */
+// A transform with the work array scratch, by a call of the one function that has the code of these
+// transforms (transform_internal in api.hpp). For callers that must not have a copy of the code.
 ALWAYS_INLINE(void)
 call_transform(const Setup<SimdLayout<main_lanes>>* setup, const Scalar* input, Scalar* output,
                SimdLayout<main_lanes>::Vec* scratch, pffft_direction_t direction, bool ordered);
 
-/* The transforms of one layout. The functions of the API (api.hpp) call them.
-
-   They depend on the lanes. Four lanes have all of them. Eight lanes have the complex ones and, if
-   the backend can, the real ones (L::has_real), and do not split them. One lane (the build without
-   SIMD) does not split either, and has simpler steps around the passes. */
+// The transforms of one layout. The functions of the API (api.hpp) call them.
+//
+// They depend on the lanes. Four lanes have all of them. Eight lanes have the complex ones and, if
+// the backend can, the real ones (L::has_real), and do not split them. One lane (the build without
+// SIMD) does not split either, and has simpler steps around the passes.
 template <class L> struct Transform
 {
   using Ops    = typename L::Ops;
@@ -49,8 +49,8 @@ template <class L> struct Transform
 
   static constexpr int lanes = L::lanes;
 
-  /* The steps around the passes, each with the reordering of an ordered transform or without it:
-     finalize after the forward passes, preprocess before the backward ones. */
+  // The steps around the passes, each with the reordering of an ordered transform or without it:
+  // finalize after the forward passes, preprocess before the backward ones.
   static ALWAYS_INLINE(void) cplx_finish(const Setup<L>* setup, const Vec* in, Vec* out,
                                          bool ordered)
   {
@@ -78,7 +78,7 @@ template <class L> struct Transform
     else RealSteps<L>::real_preprocess(setup->Ncvec, in, out, setup->e);
   }
 
-  /* the interleaved input of a complex transform, for the passes; in place too */
+  // the interleaved input of a complex transform, for the passes; in place too
   static ALWAYS_INLINE(void) uninterleave(int Ncvec, const Vec* in, Vec* out)
   {
     for (int k = 0; k < Ncvec; ++k) {
@@ -86,9 +86,9 @@ template <class L> struct Transform
     }
   }
 
-  /* Copies 2 * Ncvec vectors. For vectors of 16 bytes it reads two before it writes, so that Clang
-     can copy both with one AVX register. Longer vectors get no variables: if a vector has two
-     registers (double on Arm), the compilers also write such variables to the stack. */
+  // Copies 2 * Ncvec vectors. For vectors of 16 bytes it reads two before it writes, so that Clang
+  // can copy both with one AVX register. Longer vectors get no variables: if a vector has two
+  // registers (double on Arm), the compilers also write such variables to the stack.
   static ALWAYS_INLINE(void) copy_vectors(int Ncvec, const Vec* in, Vec* out)
   {
     for (int k = 0; k < Ncvec; ++k) {
@@ -103,23 +103,23 @@ template <class L> struct Transform
     }
   }
 
-  /* The drivers below take the output out and the work array work, and return the one of the two
-     with the result.
+  // The drivers below take the output out and the work array work, and return the one of the two
+  // with the result.
+  //
+  // Each step reads one array and writes the other. The steps are the passes, and finalize after
+  // the forward passes or preprocess before the backward ones. The first step writes a. The last
+  // step has to write out, so a is work if the number of passes is odd. (The sweep that
+  // uninterleaves the input comes before the first step, and writes b.)
+  //
+  // In place, a is the input if the number of passes is even. Then one step has to work in place:
+  // - complex forward: the first pass;
+  // - complex backward: preprocess, or if the transform is ordered the first pass;
+  // - real, not ordered: finalize or preprocess.
+  // An ordered real transform has no such step, because the reordering and the real passes cannot
+  // work in place. Its first step writes b, and the result needs a copy at the end.
 
-     Each step reads one array and writes the other. The steps are the passes, and finalize after
-     the forward passes or preprocess before the backward ones. The first step writes a. The last
-     step has to write out, so a is work if the number of passes is odd. (The sweep that
-     uninterleaves the input comes before the first step, and writes b.)
-
-     In place, a is the input if the number of passes is even. Then one step has to work in place:
-     - complex forward: the first pass;
-     - complex backward: preprocess, or if the transform is ordered the first pass;
-     - real, not ordered: finalize or preprocess.
-     An ordered real transform has no such step, because the reordering and the real passes cannot
-     work in place. Its first step writes b, and the result needs a copy at the end. */
-
-  /* The complex transforms that transform_long does not split: the forward one with cfftf_il_ps
-     where that is possible, the backward one with cfftb_il_ps. The result is always in out. */
+  // The complex transforms that transform_long does not split: the forward one with cfftf_il_ps
+  // where that is possible, the backward one with cfftb_il_ps. The result is always in out.
   static NEVER_INLINE(Vec*) transform_top_il(const Setup<L>* setup, const Vec* in, Vec* out,
                                              Vec* work, pffft_direction_t direction, bool ordered)
   {
@@ -149,9 +149,9 @@ template <class L> struct Transform
     return Passes<L>::cfftb_il_ps(first, plan.end(), a, out, work);
   }
 
-  /* The transforms with setup->route.long_path: the split ones, and those of transform_top_il. A
-     function of its own, out of line, because the driver of the other transforms has to stay small:
-     that driver takes a large part of the time of a short transform. */
+  // The transforms with setup->route.long_path: the split ones, and those of transform_top_il. A
+  // function of its own, out of line, because the driver of the other transforms has to stay small:
+  // that driver takes a large part of the time of a short transform.
   static NEVER_INLINE(Vec*) transform_long(const Setup<L>* setup, const Vec* in, Vec* out,
                                            Vec* work, pffft_direction_t direction, bool ordered)
   {
@@ -159,8 +159,8 @@ template <class L> struct Transform
     const Plan&  plan  = setup->plan;
     if (!plan.levels) return transform_top_il(setup, in, out, work, direction, ordered);
 
-    /* An ordered real transform in place sweeps per level if only the composed one would need a
-       copy at the end (find_route). */
+    // An ordered real transform in place sweeps per level if only the composed one would need a
+    // copy at the end (find_route).
     const bool forward = direction == PFFFT_FORWARD;
     const bool cplx    = setup->transform == PFFFT_COMPLEX;
     const bool composed =
@@ -169,8 +169,8 @@ template <class L> struct Transform
     Vec* b = Passes<L>::other(a, out, work);
     if (cplx) return split_cplx(setup, in, a, b, forward, ordered, composed);
 
-    /* In place, a can be the input. Only real_preprocess can write over it. The passes can end in
-       out then, and real_finalize works in place. */
+    // In place, a can be the input. Only real_preprocess can write over it. The passes can end in
+    // out then, and real_finalize works in place.
     if (in == a && (forward || ordered)) {
       a = b;
       b = out;
@@ -185,19 +185,18 @@ template <class L> struct Transform
     return Split<L>::rfftb_split_ps(plan, plan.first(), a, b, composed);
   }
 
-  /* The split complex transforms of transform_long. a and b are the output and the work array, in
-     the order in which the transform ends in the output. The input can be one of the two. Returns
-     the output. The steps are:
-     1. The step before the passes and the first pass, in one sweep from the input to b.
-        SplitTop can always do this: a split transform has three passes or more, so the radix of
-        the first one is 3, 4 or 5, and its ido is a multiple of 4.
-     2. The transforms of the blocks. All end in a, or all in b.
-     3. The last sweep, into the other array: it interleaves the blocks and does the step after the
-        passes.
-
-     In place, step 1 can write over its input, except in an ordered backward transform. If that one
-     would have to, it writes a instead of b, and the first pass of each block then works in place.
-   */
+  // The split complex transforms of transform_long. a and b are the output and the work array, in
+  // the order in which the transform ends in the output. The input can be one of the two. Returns
+  // the output. The steps are:
+  // 1. The step before the passes and the first pass, in one sweep from the input to b.
+  //    SplitTop can always do this: a split transform has three passes or more, so the radix of
+  //    the first one is 3, 4 or 5, and its ido is a multiple of 4.
+  // 2. The transforms of the blocks. All end in a, or all in b.
+  // 3. The last sweep, into the other array: it interleaves the blocks and does the step after the
+  //    passes.
+  //
+  // In place, step 1 can write over its input, except in an ordered backward transform. If that one
+  // would have to, it writes a instead of b, and the first pass of each block then works in place.
   static Vec* split_cplx(const Setup<L>* setup, const Vec* in, Vec* a, Vec* b, bool forward,
                          bool ordered, bool composed)
   {
@@ -205,7 +204,7 @@ template <class L> struct Transform
     const Pass* first = plan.first();
     const int   isign = forward ? -1 : +1;
 
-    /* the array with the output of the first pass */
+    // the array with the output of the first pass
     Vec* top = b;
     if (forward) {
       Split<L>::split_top_ps(*first, SplitTopMode::uninterleave, in, b, nullptr, nullptr, 0);
@@ -213,7 +212,7 @@ template <class L> struct Transform
       const SplitTopMode mode =
           ordered ? SplitTopMode::reorder_preprocess : SplitTopMode::preprocess;
       if (in == b && ordered) top = a;
-      /* the sweep needs scratch data: in a, if the input is a third array */
+      // the sweep needs scratch data: in a, if the input is a third array
       if (in == a || in == b) Split<L>::split_top_stack_ps(*first, mode, in, top, setup->e);
       else Split<L>::split_top_ps(*first, mode, in, b, setup->e, a, SplitTop<L>::chunk_bytes);
     }
@@ -228,17 +227,17 @@ template <class L> struct Transform
     return result;
   }
 
-  /* A transform with a work array, which is not NULL. There are two functions: this one for one
-     lane, and transform_body_n for more. They share little. With one lane there is nothing
-     to interleave and no step before or after the passes, and the reordering is a step of its
-     own. */
+  // A transform with a work array, which is not NULL. There are two functions: this one for one
+  // lane, and transform_body_n for more. They share little. With one lane there is nothing
+  // to interleave and no step before or after the passes, and the reordering is a step of its
+  // own.
   static ALWAYS_INLINE(void) transform_body_1(const Setup<L>* setup, const Scalar* in, Scalar* out,
                                               Vec* work, pffft_direction_t direction, bool ordered)
   {
     const Plan& plan = setup->plan;
 
-    /* Length 1: no pass writes the output. Without the hint, GCC compiles this function a second
-       time, into transform_on_stack. */
+    // Length 1: no pass writes the output. Without the hint, GCC compiles this function a second
+    // time, into transform_on_stack.
     if (__builtin_expect(plan.count == 0, 0)) {
       Scalar re = in[0], im = in[1];
       out[0] = re;
@@ -246,10 +245,10 @@ template <class L> struct Transform
       return;
     }
 
-    if (setup->transform == PFFFT_COMPLEX) ordered = false; /* both orders are the same */
-    /* The first step writes a, as in the drivers above. The steps are the passes, and zreorder if
-       the transform is ordered. In place, a can be the input. Then zreorder works in place. If the
-       transform has no such step, the first pass writes b, and the transform ends with a copy. */
+    if (setup->transform == PFFFT_COMPLEX) ordered = false;  // both orders are the same
+    // The first step writes a, as in the drivers above. The steps are the passes, and zreorder if
+    // the transform is ordered. In place, a can be the input. Then zreorder works in place. If the
+    // transform has no such step, the first pass writes b, and the transform ends with a copy.
     Vec* a = setup->route.odd_passes != ordered ? out : work;
     Vec* b = Passes<L>::other(a, out, work);
     Vec* result;
@@ -271,7 +270,7 @@ template <class L> struct Transform
       else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, +1);
     }
     if (result != out) {
-      /* only possible in place */
+      // only possible in place
       assert(in == out);
       copy_vectors(setup->Ncvec, result, out);
     }
@@ -285,7 +284,7 @@ template <class L> struct Transform
     const Plan& plan  = setup->plan;
     const Vec*  in    = as_vectors<L>(finput);
     Vec*        out   = as_vectors<L>(foutput);
-    Vec*        a     = setup->route.odd_passes ? work : out; /* see transform_top_il */
+    Vec*        a     = setup->route.odd_passes ? work : out;  // see transform_top_il
     Vec*        result;
 
     assert(VALIGNED(finput) && VALIGNED(foutput));
@@ -325,7 +324,7 @@ template <class L> struct Transform
     }
 
     if (L::has_real && result != out) {
-      /* only an ordered real transform in place */
+      // only an ordered real transform in place
       assert(in == out && ordered && setup->transform == PFFFT_REAL);
       copy_vectors(Ncvec, result, out);
     }
@@ -335,21 +334,21 @@ template <class L> struct Transform
                                             Scalar* foutput, Vec* scratch,
                                             pffft_direction_t direction, bool ordered)
   {
-    /* On x86, the prefetches of the passes compute pointers that lie outside the
-       three arrays (input, output and work array), a little before the start or
-       past the end. The CPU ignores such a prefetch, but C++ does not even allow
-       computing the pointer. A compiler that can see the arrays may assume that
-       no such pointer exists, and generate wrong code.
-
-       The empty asm statements below prevent that. The compiler has to assume
-       that they change the three pointers, so it does not know which arrays the
-       pointers belong to.
-
-       Without prefetches, all pointers stay inside the arrays or point just past
-       the end, and no asm is needed.
-
-       There are two statements because a single one makes a loop longer with
-       Clang, and three add instructions with GCC. */
+    // On x86, the prefetches of the passes compute pointers that lie outside the
+    // three arrays (input, output and work array), a little before the start or
+    // past the end. The CPU ignores such a prefetch, but C++ does not even allow
+    // computing the pointer. A compiler that can see the arrays may assume that
+    // no such pointer exists, and generate wrong code.
+    //
+    // The empty asm statements below prevent that. The compiler has to assume
+    // that they change the three pointers, so it does not know which arrays the
+    // pointers belong to.
+    //
+    // Without prefetches, all pointers stay inside the arrays or point just past
+    // the end, and no asm is needed.
+    //
+    // There are two statements because a single one makes a loop longer with
+    // Clang, and three add instructions with GCC.
     if constexpr (L::prefetch || (prefetch_code && L::wide)) {
       __asm__("" : "+r"(finput), "+r"(scratch));
       __asm__("" : "+r"(foutput));
@@ -358,16 +357,16 @@ template <class L> struct Transform
     else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
   }
 
-  /* A transform for which the caller gives no work array, for Api::transform.
-     The work array is on the stack.
-
-     The function is out of line, so that a transform with a work array of the caller has no array
-     in its frame. Even an array of one vector costs every call a frame pointer and a check of the
-     stack: ___chkstk_darwin on Apple's platforms, __chkstk on Windows, probes with Ubuntu's GCC.
-
-     The function has its own copy of transform_body. With a call instead, short transforms without
-     a work array are slower (docs/tuning.md). With one lane there is a call, because GCC would
-     compile the complex passes twice. */
+  // A transform for which the caller gives no work array, for Api::transform.
+  // The work array is on the stack.
+  //
+  // The function is out of line, so that a transform with a work array of the caller has no array
+  // in its frame. Even an array of one vector costs every call a frame pointer and a check of the
+  // stack: ___chkstk_darwin on Apple's platforms, __chkstk on Windows, probes with Ubuntu's GCC.
+  //
+  // The function has its own copy of transform_body. With a call instead, short transforms without
+  // a work array are slower (docs/tuning.md). With one lane there is a call, because GCC would
+  // compile the complex passes twice.
   static NEVER_INLINE(void) transform_on_stack(const Setup<L>* setup, const Scalar* finput,
                                                Scalar* foutput, pffft_direction_t direction,
                                                bool ordered)
@@ -378,6 +377,6 @@ template <class L> struct Transform
   }
 };
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_TRANSFORM_HPP */
+#endif  // PFFFT_FFT_TRANSFORM_HPP

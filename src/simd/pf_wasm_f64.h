@@ -40,8 +40,8 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-/* WebAssembly SIMD, double, 4 lanes in two vectors of 128 bits: the
-   operations as pf_ops.h describes them */
+// WebAssembly SIMD, double, 4 lanes in two vectors of 128 bits: the
+// operations as pf_ops.h describes them
 #if defined(__wasm_simd128__)
 #  include <wasm_simd128.h>
 namespace {
@@ -65,12 +65,12 @@ struct WasmF64x4
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Vec);
 
-  /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
+  // the arithmetic of one half: see PF_ARITHMETIC_HALVES
   static ALWAYS_INLINE(v128_t) half_set1(Scalar s) { return wasm_f64x2_splat(s); }
   static ALWAYS_INLINE(v128_t) half_add(v128_t a, v128_t b) { return wasm_f64x2_add(a, b); }
   static ALWAYS_INLINE(v128_t) half_sub(v128_t a, v128_t b) { return wasm_f64x2_sub(a, b); }
   static ALWAYS_INLINE(v128_t) half_mul(v128_t a, v128_t b) { return wasm_f64x2_mul(a, b); }
-/* Use relaxed FMA when available, otherwise emulate with mul+add/sub */
+// Use relaxed FMA when available, otherwise emulate with mul+add/sub
 #  ifdef __wasm_relaxed_simd__
   static ALWAYS_INLINE(v128_t) half_madd(v128_t a, v128_t b, v128_t c)
   {
@@ -126,7 +126,7 @@ struct WasmF64x4
   }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return {a.hi, a.lo}; }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS WasmF64x4
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_HALVES
 
@@ -136,4 +136,4 @@ struct WasmF64x4
 
 #endif
 
-#endif /* PF_WASM_F64_H */
+#endif  // PF_WASM_F64_H

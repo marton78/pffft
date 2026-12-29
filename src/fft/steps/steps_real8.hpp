@@ -1,15 +1,15 @@
-/* The steps between the passes of a real transform and its output, for eight lanes: finalize after
-   the passes of the forward transform, preprocess before those of the backward one, both with and
-   without the reordering, and zreorder.
-
-   Contract: The input and the output of the ordered versions and of zreorder are different arrays.
-   finalize and preprocess work in place too. Only a layout with eight lanes whose has_real is true
-   uses these steps.
-
-   The backend must have load_block8, store_block8, load_pairs, store_pairs and shift_in
-   (simd/pf_rvv_f32.h).
-
-   License: see pffft_priv_impl.hpp. */
+// The steps between the passes of a real transform and its output, for eight lanes: finalize after
+// the passes of the forward transform, preprocess before those of the backward one, both with and
+// without the reordering, and zreorder.
+//
+// Contract: The input and the output of the ordered versions and of zreorder are different arrays.
+// finalize and preprocess work in place too. Only a layout with eight lanes whose has_real is true
+// uses these steps.
+//
+// The backend must have load_block8, store_block8, load_pairs, store_pairs and shift_in
+// (simd/pf_rvv_f32.h).
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_STEPS_REAL8_HPP
 #define PFFFT_FFT_STEPS_STEPS_REAL8_HPP
@@ -30,21 +30,21 @@
 
 namespace {
 
-/* The steps with eight lanes.
-
-   A transform of length N is 8 real transforms of length n = N/8. Lane q runs the one of the
-   values x[q + 8m]. The passes leave the first half of its spectrum F_q in the order of FFTPACK:
-   f0r f1r f1i f2r f2i ... f(n/2)r. The spectrum X of the whole transform is
-
-     X[k + s*n] = sum over q of w8^(q*s) * (w^(q*k) * F_q[k]),  w = exp(-2 pi i/N), w8 = w^n
-
-   with s = 0..7 and k = 0..n/2-1. This is the step of a complex transform of length N/2 (twiddles,
-   then a DFT of length 8), so CplxBlock does it. A block has k = 8b .. 8b+7. Its pair of vectors s
-   has X[k + s*n], also for s >= 4, the upper half of the spectrum. In the canonical order, these
-   are the conjugates X[(8-s)*n - k].
-
-   Only k = 0 is different: F_q[0] and F_q[n/2] are real and share a place, lane 0 of block 0. The
-   struct Edges has the 8 pairs of this lane. */
+// The steps with eight lanes.
+//
+// A transform of length N is 8 real transforms of length n = N/8. Lane q runs the one of the
+// values x[q + 8m]. The passes leave the first half of its spectrum F_q in the order of FFTPACK:
+// f0r f1r f1i f2r f2i ... f(n/2)r. The spectrum X of the whole transform is
+//
+//   X[k + s*n] = sum over q of w8^(q*s) * (w^(q*k) * F_q[k]),  w = exp(-2 pi i/N), w8 = w^n
+//
+// with s = 0..7 and k = 0..n/2-1. This is the step of a complex transform of length N/2 (twiddles,
+// then a DFT of length 8), so CplxBlock does it. A block has k = 8b .. 8b+7. Its pair of vectors s
+// has X[k + s*n], also for s >= 4, the upper half of the spectrum. In the canonical order, these
+// are the conjugates X[(8-s)*n - k].
+//
+// Only k = 0 is different: F_q[0] and F_q[n/2] are real and share a place, lane 0 of block 0. The
+// struct Edges has the 8 pairs of this lane.
 template <class Backend> struct RealSteps<Layout<Backend, 8>>
 {
   using L      = Layout<Backend, 8>;
@@ -58,23 +58,23 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   static constexpr int block_vecs     = L::block_vecs;
   static constexpr int block_twiddles = L::block_twiddles;
 
-  /* Lane 0 of block 0: the pair s is
-     - X[0] and X[N/2], both real, for s = 0;
-     - X[s*n] for s = 1..3;
-     - X[s*n + n/2] for s = 4..7. The canonical order has the conjugate X[(8-s)*n - n/2]. */
+  // Lane 0 of block 0: the pair s is
+  // - X[0] and X[N/2], both real, for s = 0;
+  // - X[s*n] for s = 1..3;
+  // - X[s*n + n/2] for s = 4..7. The canonical order has the conjugate X[(8-s)*n - n/2].
   struct Edges
   {
     Scalar re[8], im[8];
 
     static constexpr Scalar h = Scalar(M_SQRT1_2);
-    static constexpr Scalar c = Scalar(0.92387953251128675613); /* cos(pi/8) */
-    static constexpr Scalar s = Scalar(0.38268343236508977173); /* sin(pi/8) */
+    static constexpr Scalar c = Scalar(0.92387953251128675613);  // cos(pi/8)
+    static constexpr Scalar s = Scalar(0.38268343236508977173);  // sin(pi/8)
 
-    /* from the first and the last vector of the passes, F_q[0] and F_q[n/2] */
+    // from the first and the last vector of the passes, F_q[0] and F_q[n/2]
     ALWAYS_INLINE(void) finalize(const Scalar* first, const Scalar* last)
     {
       {
-        /* the DFT of length 8 of real numbers */
+        // the DFT of length 8 of real numbers
         const Scalar* x  = first;
         const Scalar  a0 = x[0] + x[4], a1 = x[0] - x[4], b0 = x[2] + x[6], b1 = x[2] - x[6];
         const Scalar  d0 = x[1] + x[5], d1 = x[1] - x[5], g0 = x[3] + x[7], g1 = x[3] - x[7];
@@ -89,8 +89,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         im[3] = b1 - v;
       }
       {
-        /* The same for the odd multiples of half a step. y is x times the root of unity of its
-           index. Its imaginary part has the other sign here. */
+        // The same for the odd multiples of half a step. y is x times the root of unity of its
+        // index. Its imaginary part has the other sign here.
         const Scalar* x   = last;
         const Scalar  y2r = h * (x[2] - x[6]), y2i = h * (x[2] + x[6]);
         const Scalar  y1r = c * x[1] - s * x[5], y1i = c * x[5] + s * x[1];
@@ -107,7 +107,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         im[7] = ai + bi;
       }
     }
-    /* the inverse of finalize, times 8 */
+    // the inverse of finalize, times 8
     ALWAYS_INLINE(void) preprocess(Scalar* first, Scalar* last) const
     {
       {
@@ -144,8 +144,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
       }
     }
 
-    /* In the internal order, block 0. These four functions have no loops, but fold expressions: GCC
-       would vectorize a loop, with a scatter store and through the stack. */
+    // In the internal order, block 0. These four functions have no loops, but fold expressions: GCC
+    // would vectorize a loop, with a scatter store and through the stack.
     ALWAYS_INLINE(void) store(Vec* block0) const
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
@@ -162,8 +162,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         im[S]           = x[lanes];
       });
     }
-    /* In the canonical order. Two pairs next to each other are half = n / 2 pairs apart, and that
-       is 16 * blocks scalars. The pairs s >= 4 are conjugated and in the falling order. */
+    // In the canonical order. Two pairs next to each other are half = n / 2 pairs apart, and that
+    // is 16 * blocks scalars. The pairs s >= 4 are conjugated and in the falling order.
     ALWAYS_INLINE(void) store_ordered(Vec* out, ptrdiff_t blocks) const
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
@@ -182,10 +182,10 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     }
 
   private:
-    /* the place of pair S in the canonical order */
+    // the place of pair S in the canonical order
     template <int S> static constexpr int place = S < 4 ? 2 * S : 15 - 2 * S;
 
-    /* calls call(S) for the pairs S = 0..7, each a std::integral_constant */
+    // calls call(S) for the pairs S = 0..7, each a std::integral_constant
     template <class Call> static ALWAYS_INLINE(void) for_pairs(const Call& call)
     {
       call_with<0, 1, 2, 3, 4, 5, 6, 7>(call);
@@ -196,11 +196,11 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     }
   };
 
-  /* The canonical order has 8 rows of half a transform of a lane. Pair s < 4 of the blocks makes
-     the row 2s, upwards. Pair s >= 4 makes the row 15 - 2s, downwards and conjugated: element j of
-     block k is j + 8k before the end of the row. For j = k = 0 this is the first element of the
-     next row, which has another value. The edges come last and correct it. After the last row there
-     is no element, so block 0 has a function of its own for this row. */
+  // The canonical order has 8 rows of half a transform of a lane. Pair s < 4 of the blocks makes
+  // the row 2s, upwards. Pair s >= 4 makes the row 15 - 2s, downwards and conjugated: element j of
+  // block k is j + 8k before the end of the row. For j = k = 0 this is the first element of the
+  // next row, which has another value. The edges come last and correct it. After the last row there
+  // is no element, so block 0 has a function of its own for this row.
   static ALWAYS_INLINE(Scalar*) row_end(Vec* x, int s, ptrdiff_t blocks)
   {
     return as_scalars(x) + 32 * (8 - s) * blocks;
@@ -211,7 +211,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   }
   static ALWAYS_INLINE(void) store_rows_up(const Block& b, Vec* out, ptrdiff_t k, ptrdiff_t blocks)
   {
-    Scalar* row = as_scalars(out + 2 * k); /* in row 0. Row 2 is 32 * blocks scalars after it. */
+    Scalar* row = as_scalars(out + 2 * k);  // in row 0. Row 2 is 32 * blocks scalars after it.
     Ops::template store_pairs<0, false>(row, b.r0, b.i0);
     Ops::template store_pairs<1, false>(row + 32 * blocks, b.r1, b.i1);
     Ops::template store_pairs<2, false>(row + 64 * blocks, b.r2, b.i2);
@@ -236,11 +236,11 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     Ops::template store_pairs<7, true>(row_end(out, 7, blocks) + first, b.r7, VSUB(zero, b.i7));
   }
 
-  /* The same with whole cache lines, for arrays larger than the L1 data cache. The blocks run from
-     the last one to the first one. A line of a row downwards has the lanes 1 to 7 of block k and
-     lane 0 of block k + 1, which the carry has. In store_ordered, two blocks write every line, and
-     the line can leave the cache between them. The carry of the last block has the first elements
-     of the rows. The edges correct them. */
+  // The same with whole cache lines, for arrays larger than the L1 data cache. The blocks run from
+  // the last one to the first one. A line of a row downwards has the lanes 1 to 7 of block k and
+  // lane 0 of block k + 1, which the carry has. In store_ordered, two blocks write every line, and
+  // the line can leave the cache between them. The carry of the last block has the first elements
+  // of the rows. The edges correct them.
   struct Carry
   {
     Scalar re[4], im[4];
@@ -279,7 +279,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
       alignas(2 * sizeof(Scalar)) Scalar last_row[16];
       const Scalar*                      end = row_end(in, 4, blocks);
       for (int j = 0; j < 14; ++j) last_row[j] = end[j - 14];
-      last_row[14] = last_row[15] = 0; /* lane 0, which the edges replace */
+      last_row[14] = last_row[15] = 0;  // lane 0, which the edges replace
       Ops::template load_pairs<true>(last_row, b.r4, b.i4);
     } else {
       Ops::template load_pairs<true>(row_end(in, 4, blocks) + first, b.r4, b.i4);
@@ -293,7 +293,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     b.i7 = VSUB(zero, b.i7);
   }
 
-  /* pair S of all blocks but the first one, from the canonical to the internal order */
+  // pair S of all blocks but the first one, from the canonical to the internal order
   template <int S> static ALWAYS_INLINE(void) load_row(const Vec* in, Vec* out, ptrdiff_t blocks)
   {
     constexpr bool down = S >= 4;
@@ -306,9 +306,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     }
   }
 
-  /* p - 1, computed on the address: p can be the start of an array, and a pointer before an array
-     is undefined behaviour. load_block8<true> and store_block8<true> do not access what is there.
-   */
+  // p - 1, computed on the address: p can be the start of an array, and a pointer before an array
+  // is undefined behaviour. load_block8<true> and store_block8<true> do not access what is there.
   static ALWAYS_INLINE(const Vec*) vector_before(const Vec* p)
   {
     return reinterpret_cast<const Vec*>(reinterpret_cast<uintptr_t>(p) - sizeof(Vec));
@@ -318,8 +317,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     return reinterpret_cast<Vec*>(reinterpret_cast<uintptr_t>(p) - sizeof(Vec));
   }
 
-  /* Block k from the array in of the passes, and finalize. In block 0, the edges are in the places
-     of its row 0, so that row is left out. (The pointer to it would be before the array.) */
+  // Block k from the array in of the passes, and finalize. In block 0, the edges are in the places
+  // of its row 0, so that row is left out. (The pointer to it would be before the array.)
   template <bool First>
   static ALWAYS_INLINE(void) finalize_block(Block& b, const Vec* in, ptrdiff_t k, const Vec* e)
   {
@@ -327,7 +326,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     Ops::template load_block8<First>(vector_before(in), b);
     b.finalize(e + block_twiddles * k);
   }
-  /* preprocess, and block k to the array out of the passes */
+  // preprocess, and block k to the array out of the passes
   template <bool First>
   static ALWAYS_INLINE(void) preprocess_block(Block& b, Vec* out, ptrdiff_t k, const Vec* e)
   {
@@ -336,8 +335,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     Ops::template store_block8<First>(vector_before(out), b);
   }
 
-  /* A block writes over the first vector of the block after it. So in place, the blocks run from
-     the last one to the first one. */
+  // A block writes over the first vector of the block after it. So in place, the blocks run from
+  // the last one to the first one.
   static NEVER_INLINE(void) real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const ptrdiff_t blocks = Ncvec / lanes;
@@ -359,7 +358,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     edges.store(out);
   }
 
-  /* lines: store whole cache lines (store_ordered_lines) */
+  // lines: store whole cache lines (store_ordered_lines)
   static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
                                                   bool lines)
   {
@@ -389,8 +388,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     edges.store_ordered(out, blocks);
   }
 
-  /* In place, block k writes over the last vector of block k - 1, which was read before. The edges
-     come last, because one of them is the last vector of the input. */
+  // In place, block k writes over the last vector of block k - 1, which was read before. The edges
+  // come last, because one of them is the last vector of the input.
   static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const ptrdiff_t blocks = Ncvec / lanes;
@@ -429,7 +428,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     edges.preprocess(as_scalars(out), as_scalars(out + 2 * Ncvec - 1));
   }
 
-  /* lines: as for real_finalize_reorder */
+  // lines: as for real_finalize_reorder
   static ALWAYS_INLINE(void) zreorder(ptrdiff_t blocks, const Vec* in, Vec* out,
                                       pffft_direction_t direction, bool lines)
   {
@@ -458,7 +457,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
       load_ordered<true>(b, in, 0, blocks);
       b.store(out);
       if (block_vecs * blocks * sizeof(Vec) > 32768) {
-        /* one row after the other, as in Reorder::zreorder */
+        // one row after the other, as in Reorder::zreorder
         load_row<0>(in, out, blocks);
         load_row<1>(in, out, blocks);
         load_row<2>(in, out, blocks);
@@ -478,6 +477,6 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   }
 };
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_STEPS_STEPS_REAL8_HPP */
+#endif  // PFFFT_FFT_STEPS_STEPS_REAL8_HPP

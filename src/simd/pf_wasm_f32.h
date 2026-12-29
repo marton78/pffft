@@ -39,7 +39,7 @@
 #include "../pffft_config.h"
 #include "pf_may_alias.h"
 
-/* WebAssembly SIMD, float, 4 lanes: the operations as pf_ops.h describes them */
+// WebAssembly SIMD, float, 4 lanes: the operations as pf_ops.h describes them
 #if defined(__wasm_simd128__)
 #  include <wasm_simd128.h>
 namespace {
@@ -49,11 +49,11 @@ struct WasmF32x4
 
   using Scalar = float;
   using Reg    = v128_t;
-  /* Vec is aligned to 4 bytes, and so must the buffers be (buffer_align). The
-     loads and stores of WebAssembly take any address, so the transforms
-     accept every buffer of floats. The alignment of v128_t is 16 bytes. A
-     compiler may rely on the alignment of a type, so a pointer to v128_t must
-     not point into such a buffer. */
+  // Vec is aligned to 4 bytes, and so must the buffers be (buffer_align). The
+  // loads and stores of WebAssembly take any address, so the transforms
+  // accept every buffer of floats. The alignment of v128_t is 16 bytes. A
+  // compiler may rely on the alignment of a type, so a pointer to v128_t must
+  // not point into such a buffer.
   using Vec __attribute__((aligned(4))) = v128_t;
 
   union PF_MAY_ALIAS Union
@@ -69,7 +69,7 @@ struct WasmF32x4
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return wasm_f32x4_add(a, b); }
   static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return wasm_f32x4_sub(a, b); }
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return wasm_f32x4_mul(a, b); }
-/* Use relaxed FMA when available, otherwise emulate with mul+add/sub */
+// Use relaxed FMA when available, otherwise emulate with mul+add/sub
 #  ifdef __wasm_relaxed_simd__
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return wasm_f32x4_relaxed_madd(a, b, c); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return wasm_f32x4_relaxed_nmadd(a, b, c); }
@@ -106,14 +106,14 @@ struct WasmF32x4
     r3             = wasm_i32x4_shuffle(t0hi, t1hi, 2, 6, 3, 7);
   }
 
-  /* not wasm_i32x4_shuffle, an intrinsic that Clang does not optimise: it
-     then unrolls loops of zreorder, which get longer */
+  // not wasm_i32x4_shuffle, an intrinsic that Clang does not optimise: it
+  // then unrolls loops of zreorder, which get longer
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return __builtin_shufflevector(b, a, 0, 1, 6, 7); }
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s) { return wasm_f32x4_replace_lane(a, 0, s); }
   static ALWAYS_INLINE(Vec) reverse(Vec a) { return wasm_i32x4_shuffle(a, a, 3, 2, 1, 0); }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return wasm_i64x2_shuffle(a, a, 1, 0); }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS WasmF32x4
 
 #  define SIMD_SZ 4
@@ -122,4 +122,4 @@ struct WasmF32x4
 
 #endif
 
-#endif /* PF_WASM_F32_H */
+#endif  // PF_WASM_F32_H

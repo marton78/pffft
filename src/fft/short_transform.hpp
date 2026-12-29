@@ -1,15 +1,15 @@
-/* The shortest transforms, each length and direction in a function of its own.
-
-   In a short transform, much of the time goes into the calls of the kernels, into the start and the
-   end of their loops, and into loads that wait for stores. Here the plan is a constant. The
-   compiler inlines all steps, unrolls most loops, and keeps many vectors in registers between two
-   steps. The steps and the kernels are those of the longer transforms, so the results have the same
-   bits.
-
-   Contract: A function reads all of its input before it writes the output, so it works in place. It
-   has its two work arrays on the stack.
-
-   License: see pffft_priv_impl.hpp. */
+// The shortest transforms, each length and direction in a function of its own.
+//
+// In a short transform, much of the time goes into the calls of the kernels, into the start and the
+// end of their loops, and into loads that wait for stores. Here the plan is a constant. The
+// compiler inlines all steps, unrolls most loops, and keeps many vectors in registers between two
+// steps. The steps and the kernels are those of the longer transforms, so the results have the same
+// bits.
+//
+// Contract: A function reads all of its input before it writes the output, so it works in place. It
+// has its two work arrays on the stack.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_SHORT_TRANSFORM_HPP
 #define PFFFT_FFT_SHORT_TRANSFORM_HPP
@@ -44,21 +44,21 @@ namespace {
 
 #if PF_SHORT_TRANSFORMS
 
-/* The plan of a transform as constants */
+// The plan of a transform as constants
 template <class L, bool Real, int Length> struct ShortPlan
 {
   static constexpr int elements     = Length / L::lanes;
   static constexpr int vec_per_elem = Real ? 1 : 2;
-  static constexpr int vectors      = elements * vec_per_elem; /* of an array */
+  static constexpr int vectors      = elements * vec_per_elem;  // of an array
   static constexpr int Ncvec        = vectors / 2;
 
-  /* radix6_max does not limit the radix 6 here. A setup with a lower limit has other factors, and
-     then matches() is false. */
+  // radix6_max does not limit the radix 6 here. A setup with a lower limit has other factors, and
+  // then matches() is false.
   static constexpr Factors factors =
       Real ? factorize_real<L>(elements, size_t(-1)) : factorize_complex<L>(elements);
   static constexpr int count = factors.count;
 
-  /* A pass. twiddles: where they start, in scalars after the first twiddle of the setup. */
+  // A pass. twiddles: where they start, in scalars after the first twiddle of the setup.
   struct ConstPass
   {
     int ip, l1, ido, twiddles;
@@ -66,7 +66,7 @@ template <class L, bool Real, int Length> struct ShortPlan
   static constexpr ConstPass pass(int number)
   {
     ConstPass result{};
-    int       k = 0, twiddles = vectors * (L::lanes - 1); /* as Setup::pass_part() */
+    int       k = 0, twiddles = vectors * (L::lanes - 1);  // as Setup::pass_part()
     factors.for_each_pass([&](int ip, int l1, int ido) {
       if (k++ == number) result = {ip, l1, ido, twiddles};
       twiddles += (ip - 1) * ido * vec_per_elem;
@@ -74,7 +74,7 @@ template <class L, bool Real, int Length> struct ShortPlan
     return result;
   }
 
-  /* whether the plan of a setup has the same passes */
+  // whether the plan of a setup has the same passes
   static bool matches(const Plan& plan)
   {
     if (plan.levels || plan.count != count) return false;
@@ -84,7 +84,7 @@ template <class L, bool Real, int Length> struct ShortPlan
   }
 };
 
-/* The functions of a layout */
+// The functions of a layout
 template <class L> struct ShortTransform
 {
   using Ops    = typename L::Ops;
@@ -92,17 +92,17 @@ template <class L> struct ShortTransform
   using Scalar = typename L::Scalar;
   using Steps  = CplxSteps<L, true>;
 
-  /* Returns p, but the compiler does not know that the result is p. In
-       if (ordered) f(p); else g(p);
-     GCC does the loads that f and g have in common before the test, and has to save up to 28
-     vectors on the stack. In f(hidden(p)) it sees no common loads. */
+  // Returns p, but the compiler does not know that the result is p. In
+  //   if (ordered) f(p); else g(p);
+  // GCC does the loads that f and g have in common before the test, and has to save up to 28
+  // vectors on the stack. In f(hidden(p)) it sees no common loads.
   static ALWAYS_INLINE(const Vec*) hidden(const Vec* p)
   {
     __asm__("" : "+r"(p));
     return p;
   }
 
-  /* The kernels of pass K without flags. They are inline. */
+  // The kernels of pass K without flags. They are inline.
   template <class P, int K>
   static ALWAYS_INLINE(void) real_forward(const Vec* e, const Vec* in, Vec* out)
   {
@@ -111,7 +111,7 @@ template <class L> struct ShortTransform
     const Scalar* wa    = as_scalars(e) + pass.twiddles;
     if constexpr (pass.ip == 4)
       Kernel::bodyf(pass.ido, pass.l1, in, out, wa, wa + pass.ido, wa + 2 * pass.ido, 0);
-    else Kernel::bodyf(pass.l1, in, out); /* 6 and 8 */
+    else Kernel::bodyf(pass.l1, in, out);  // 6 and 8
   }
   template <class P, int K>
   static ALWAYS_INLINE(void) real_backward(const Vec* e, const Vec* in, Vec* out)
@@ -121,7 +121,7 @@ template <class L> struct ShortTransform
     const Scalar* wa    = as_scalars(e) + pass.twiddles;
     if constexpr (pass.ip == 4)
       Kernel::bodyb(pass.ido, pass.l1, in, out, wa, wa + pass.ido, wa + 2 * pass.ido, 0);
-    else Kernel::template bodyb<0>(pass.l1, in, out); /* 6 and 8 */
+    else Kernel::template bodyb<0>(pass.l1, in, out);  // 6 and 8
   }
   template <class P, int K, int Sign>
   static ALWAYS_INLINE(void) cplx(const Vec* e, const Vec* in, Vec* out)
@@ -133,21 +133,21 @@ template <class L> struct ShortTransform
     if constexpr (pass.ip == 3) Kernel::template body<0, Sign>(row, pass.l1, in, out, wa, wa + row);
     else if constexpr (pass.ip == 4)
       Kernel::template body<0, Sign>(row, pass.l1, in, out, wa, wa + row, wa + 2 * row);
-    else Kernel::template body<0, Sign, false>(pass.l1, in, out); /* 6 and 8 */
+    else Kernel::template body<0, Sign, false>(pass.l1, in, out);  // 6 and 8
   }
-  /* the last backward pass, with its output interleaved */
+  // the last backward pass, with its output interleaved
   template <class P, int K> static ALWAYS_INLINE(void) cplx_last_il(const Vec* in, Vec* out)
   {
     constexpr auto pass = P::pass(K);
     using Kernel        = CplxPass<L, pass.ip>;
     if constexpr (pass.ip == 4) Kernel::template body_il<0>(pass.l1, in, out);
-    else Kernel::template body<0, +1, true>(pass.l1, in, out); /* 6 and 8 */
+    else Kernel::template body<0, +1, true>(pass.l1, in, out);  // 6 and 8
   }
 
-  /* Makes the compiler store the whole array, also if it has the vectors in registers for the next
-     step. Only GCC for RISC-V needs this. It may fuse any product with any sum (-ffp-contract=fast,
-     see CMakeLists.txt). It would fuse a product at the end of a step with a sum of the next step,
-     which the general code cannot do. A product that is also stored stays a product. */
+  // Makes the compiler store the whole array, also if it has the vectors in registers for the next
+  // step. Only GCC for RISC-V needs this. It may fuse any product with any sum (-ffp-contract=fast,
+  // see CMakeLists.txt). It would fuse a product at the end of a step with a sum of the next step,
+  // which the general code cannot do. A product that is also stored stays a product.
   template <int Vectors> static ALWAYS_INLINE(void) keep_stores([[maybe_unused]] const Vec* array)
   {
 #  if defined(__riscv) && !defined(__clang__)
@@ -155,8 +155,8 @@ template <class L> struct ShortTransform
 #  endif
   }
 
-  /* Runs the passes of the plan P: run(k, in, out) for k = K, K + 1, ... They write a and b in
-     turn, and the last one writes `last`. */
+  // Runs the passes of the plan P: run(k, in, out) for k = K, K + 1, ... They write a and b in
+  // turn, and the last one writes `last`.
   template <class P, int K = 0, class Run>
   static ALWAYS_INLINE(void) run_passes(const Vec* in, Vec* a, [[maybe_unused]] Vec* b, Vec* last,
                                         const Run& run)
@@ -168,13 +168,13 @@ template <class L> struct ShortTransform
     if constexpr (K < P::count - 1) run_passes<P, K + 1>(a, b, a, last, run);
   }
 
-  /* The transforms. A function for each direction: in one function for both, GCC loads all twiddles
-     before the test of the direction, and saves them on the stack.
-
-     alignas: some vector types, such as those of AVX, are aligned less than their registers.
-     Without it, loads and stores would cross cache lines. On RISC-V, stack_align is only the
-     alignment of a lane. Arrays aligned to 64 bytes were up to 5% slower there (GCC 14, SpacemiT
-     X60). */
+  // The transforms. A function for each direction: in one function for both, GCC loads all twiddles
+  // before the test of the direction, and saves them on the stack.
+  //
+  // alignas: some vector types, such as those of AVX, are aligned less than their registers.
+  // Without it, loads and stores would cross cache lines. On RISC-V, stack_align is only the
+  // alignment of a lane. Arrays aligned to 64 bytes were up to 5% slower there (GCC 14, SpacemiT
+  // X60).
   template <bool Real, int Length>
   static NEVER_INLINE(void) short_forward(const Vec* e, const Scalar* input, Scalar* output,
                                           bool ordered)
@@ -194,7 +194,7 @@ template <class L> struct ShortTransform
       });
       if (ordered) RealSteps<L>::real_finalize_reorder_body(Ncvec, passed, out, hidden(e), false);
       else {
-        assume(passed != out); /* so the step has no code for the case in place */
+        assume(passed != out);  // so the step has no code for the case in place
         RealSteps<L>::real_finalize_body(Ncvec, passed, out, e);
       }
     } else {
@@ -245,8 +245,8 @@ template <class L> struct ShortTransform
     }
   }
 
-  /* The functions for a setup with this plan, if one of the lengths N has it. Else the pointers are
-     null. */
+  // The functions for a setup with this plan, if one of the lengths N has it. Else the pointers are
+  // null.
   template <bool Real, int... N>
   static ShortFunctions<L> find(Lengths<N...>, [[maybe_unused]] const Plan& plan)
   {
@@ -260,7 +260,7 @@ private:
   static ALWAYS_INLINE(bool) take([[maybe_unused]] const Plan&        plan,
                                   [[maybe_unused]] ShortFunctions<L>& found)
   {
-    /* the layout whose setups take this length, see new_setup() in api.hpp */
+    // the layout whose setups take this length, see new_setup() in api.hpp
     using Taker = SimdLayout<!Real && N % (8 * 8) == 0 ? most_lanes : main_lanes>;
     if constexpr (std::is_same_v<L, Taker>) {
       if (ShortPlan<L, Real, N>::matches(plan)) {
@@ -276,19 +276,19 @@ template <class L> ShortFunctions<L> find_short_functions(const Plan&           
                                                           const typename Setup<L>::Kind& kind)
 {
   const size_t bytes = size_t(plan.length()) * kind.vec_per_elem * sizeof(typename L::Vec);
-  /* half of pf_min: from there on, the first pass prefetches (Setup::pf_flags) */
+  // half of pf_min: from there on, the first pass prefetches (Setup::pf_flags)
   if (bytes >= kind.thresholds.pf_min / 2 || bytes >= kind.thresholds.ln_min) return {};
   using Short = ShortTransform<L>;
   if (kind.real) return Short::template find<true>(ShortReal{}, plan);
   return Short::template find<false>(ShortComplex{}, plan);
 }
 
-#endif /* PF_SHORT_TRANSFORMS */
+#endif  // PF_SHORT_TRANSFORMS
 
 template <class L> using ScalarOf = typename L::Scalar;
 
-/* The transform with the functions of the setup. False if the setup has none: then nothing
-   happened. */
+// The transform with the functions of the setup. False if the setup has none: then nothing
+// happened.
 template <class L>
 ALWAYS_INLINE(bool)
 run_short_transform([[maybe_unused]] const Setup<L>*    setup,
@@ -306,6 +306,6 @@ run_short_transform([[maybe_unused]] const Setup<L>*    setup,
   return false;
 }
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_SHORT_TRANSFORM_HPP */
+#endif  // PFFFT_FFT_SHORT_TRANSFORM_HPP

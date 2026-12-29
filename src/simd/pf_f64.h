@@ -30,19 +30,19 @@
    SOFTWARE.
 */
 
-/* The SIMD backend for double: the preprocessor chooses one by the compiler's flags, and only its
-   header is included. pf_f32.h, the same for float, says more. */
+// The SIMD backend for double: the preprocessor chooses one by the compiler's flags, and only its
+// header is included. pf_f32.h, the same for float, says more.
 #ifndef PF_F64_H
 #define PF_F64_H
 
 #include "../pffft_config.h"
 
-/* IWYU pragma: begin_exports */
+// IWYU pragma: begin_exports
 #if defined(PFFFT_SIMD_DISABLE)
 #  include "pf_scalar_f64.h"
 #elif defined(__AVX__)
 #  if defined(__AVX512F__) && defined(__FMA__) && defined(__x86_64__) && !defined(PFFFT_DISABLE_WIDE)
-#    include "pf_avx512_f64.h" /* eight lanes */
+#    include "pf_avx512_f64.h"  // eight lanes
 #  endif
 #  include "pf_avx_f64.h"
 #elif defined(__SSE2__)
@@ -59,7 +59,7 @@
 #  include "pf_scalar_f64.h"
 #endif
 
-#include "pf_ops.h" /* the macros for the operations of the backend */
-/* IWYU pragma: end_exports */
+#include "pf_ops.h"  // the macros for the operations of the backend
+// IWYU pragma: end_exports
 
-#endif /* PF_F64_H */
+#endif  // PF_F64_H

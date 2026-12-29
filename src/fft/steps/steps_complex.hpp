@@ -1,12 +1,12 @@
-/* The steps between the passes of a complex transform and its output: cplx_finalize after the
-   passes of the forward transform, cplx_preprocess before those of the backward one. The ordered
-   transforms have versions of the two that are fused with zreorder. zreorder is here too, and the
-   last step of the split complex transforms (split_cplx_last...).
-
-   Contract: The input and the output are different arrays. Only cplx_preprocess works in place too.
-   A fused function computes what its steps compute one after the other.
-
-   License: see pffft_priv_impl.hpp. */
+// The steps between the passes of a complex transform and its output: cplx_finalize after the
+// passes of the forward transform, cplx_preprocess before those of the backward one. The ordered
+// transforms have versions of the two that are fused with zreorder. zreorder is here too, and the
+// last step of the split complex transforms (split_cplx_last...).
+//
+// Contract: The input and the output are different arrays. Only cplx_preprocess works in place too.
+// A fused function computes what its steps compute one after the other.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP
 #define PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP
@@ -26,10 +26,10 @@
 
 namespace {
 
-/* How often the compiler unrolls the loop over the lanes in zreorder. 8 unrolls the loop
-   completely. For double with NEON and WebAssembly a vector is two registers, and the loop must
-   not be unrolled: long transforms would be slower (docs/tuning.md). GCC does not accept a constant
-   of the template in the pragma, so this one is outside. */
+// How often the compiler unrolls the loop over the lanes in zreorder. 8 unrolls the loop
+// completely. For double with NEON and WebAssembly a vector is two registers, and the loop must
+// not be unrolled: long transforms would be slower (docs/tuning.md). GCC does not accept a constant
+// of the template in the pragma, so this one is outside.
 constexpr int reorder_unroll = PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES ? 1 : 8;
 
 // The steps of the complex transforms: loops over the blocks (CplxBlock). The fused functions save
@@ -220,11 +220,11 @@ template <class L, bool Short = false> struct CplxSteps
     cplx_reorder_preprocess_body(Ncvec, in, out, e);
   }
 
-  /* The last step of a split complex transform (Transform::split_cplx): the interleave of its
-     blocks, fused with the step after it. The cursor gives the elements in their final order. That
-     step is
-     - for a forward transform cplx_finalize, or with reorder cplx_finalize_reorder;
-     - for a backward transform the INTERLEAVE2 of the real and the imaginary parts. */
+  // The last step of a split complex transform (Transform::split_cplx): the interleave of its
+  // blocks, fused with the step after it. The cursor gives the elements in their final order. That
+  // step is
+  // - for a forward transform cplx_finalize, or with reorder cplx_finalize_reorder;
+  // - for a backward transform the INTERLEAVE2 of the real and the imaginary parts.
   template <class Cursor>
   static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
                                                    const Vec* e, bool backward, bool reorder,
@@ -239,7 +239,7 @@ template <class L, bool Short = false> struct CplxSteps
     } else cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, reorder, lines);
   }
 
-  /* split_cplx_last_sweep for the blocks of the top level */
+  // split_cplx_last_sweep for the blocks of the top level
   static NEVER_INLINE(void) split_cplx_last(const Plan& plan, const Vec* src, Vec* out,
                                             const Vec* e, bool backward, bool reorder, bool lines)
   {
@@ -249,7 +249,7 @@ template <class L, bool Short = false> struct CplxSteps
     split_cplx_last_sweep(cursor, p * M, out, e, backward, reorder, lines);
   }
 
-  /* The same for the leaf blocks of a composed transform, which has two levels or more */
+  // The same for the leaf blocks of a composed transform, which has two levels or more
   static NEVER_INLINE(void) split_cplx_last_composed(const Plan& plan, const Vec* src, Vec* out,
                                                      const Vec* e, bool backward, bool reorder,
                                                      bool lines)
@@ -266,13 +266,13 @@ template <class L, bool Short = false> struct CplxSteps
   static ALWAYS_INLINE(void) zreorder(ptrdiff_t blocks, const Vec* in, Vec* out,
                                       pffft_direction_t direction)
   {
-    /* Element q of block k in the internal order is element k + q * blocks in the canonical
-       one. The results go through a and b, so that the compiler stores them in the order of the
-       addresses, which is faster (docs/tuning.md). */
+    // Element q of block k in the internal order is element k + q * blocks in the canonical
+    // one. The results go through a and b, so that the compiler stores them in the order of the
+    // addresses, which is faster (docs/tuning.md).
     auto move_element = [&](ptrdiff_t k, int q) ALWAYS_INLINE_LAMBDA {
-      const ptrdiff_t i = lanes * k + q, c = k + q * blocks; /* internal, canonical */
+      const ptrdiff_t i = lanes * k + q, c = k + q * blocks;  // internal, canonical
       Reg             a, b;
-      if constexpr (L::interleaved_access) { /* one instruction, so there is no order */
+      if constexpr (L::interleaved_access) {  // one instruction, so there is no order
         if (direction == PFFFT_FORWARD)
           Ops::store_interleaved(out + 2 * c, in[2 * i], in[2 * i + 1]);
         else Ops::load_interleaved(in + 2 * c, out[2 * i], out[2 * i + 1]);
@@ -287,8 +287,8 @@ template <class L, bool Short = false> struct CplxSteps
       }
     };
     if constexpr (L::interleaved_access) {
-      /* The loop below reads eight streams at a time in the backward direction. For arrays of
-         more than 32 KiB, reading one stream after the other is faster (docs/tuning.md). */
+      // The loop below reads eight streams at a time in the backward direction. For arrays of
+      // more than 32 KiB, reading one stream after the other is faster (docs/tuning.md).
       if (direction == PFFFT_BACKWARD && L::block_vecs * blocks * sizeof(Vec) > 32768) {
         for (int q = 0; q < lanes; ++q)
           for (ptrdiff_t k = 0; k < blocks; ++k) move_element(k, q);
@@ -302,6 +302,6 @@ template <class L, bool Short = false> struct CplxSteps
   }
 };
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP */
+#endif  // PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP

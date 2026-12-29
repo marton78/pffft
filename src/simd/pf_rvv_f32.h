@@ -36,36 +36,33 @@
 #include "../pffft_config.h"
 #include "pf_may_alias.h"
 
-/*
-  RISC-V Vector (RVV 1.0), single precision (pf_rvv_impl.h).
-
-  The backend has four lanes: vectors of 128 bits with a fixed length, made
-  with GCC's vector_size attribute. The compiler translates the operations into
-  RVV instructions (vfadd.vv, vfmul.vv, vfmadd.vv, ...). The compiler also chooses
-  how many registers form a group (LMUL) and how many instructions an operation
-  takes, by the smallest VLEN that its target promises.
-*/
+// RISC-V Vector (RVV 1.0), single precision (pf_rvv_impl.h).
+//
+// The backend has four lanes: vectors of 128 bits with a fixed length, made
+// with GCC's vector_size attribute. The compiler translates the operations into
+// RVV instructions (vfadd.vv, vfmul.vv, vfmadd.vv, ...). The compiler also chooses
+// how many registers form a group (LMUL) and how many instructions an operation
+// takes, by the smallest VLEN that its target promises.
 #if defined(__riscv_vector)
 #  define PF_RVV_OPS    RvvF32x4
 #  define PF_RVV_SCALAR float
 #  define PF_RVV_SQRT   __builtin_sqrtf
-#  include "pf_rvv_impl.h" /* IWYU pragma: export */
+#  include "pf_rvv_impl.h"  // IWYU pragma: export
 #endif
 
-/*
-  Single precision with eight lanes: the struct PF_OPS_EIGHT, next to the struct with four lanes
-  (PF_OPS). new_setup() in src/fft/api.hpp decides which transforms run with it. The struct is in
-  64-bit code only, and only if the compiler knows that a register has at least 256 bits.
-  PFFFT_DISABLE_WIDE leaves the struct out.
-
-  Shuffles between registers are slow on RISC-V, and an 8x8 transpose needs 24 of them. A strided
-  segment load transposes while it loads, and takes less time than the shuffles (docs/tuning.md). So
-  the functions that move whole blocks between registers and memory use the segment instructions.
-*/
+// Single precision with eight lanes: the struct PF_OPS_EIGHT, next to the struct with four lanes
+// (PF_OPS). new_setup() in src/fft/api.hpp decides which transforms run with it. The struct is in
+// 64-bit code only, and only if the compiler knows that a register has at least 256 bits.
+// PFFFT_DISABLE_WIDE leaves the struct out.
+//
+// Shuffles between registers are slow on RISC-V, and an 8x8 transpose needs 24 of them. A strided
+// segment load transposes while it loads, and takes less time than the shuffles (docs/tuning.md).
+// So the functions that move whole blocks between registers and memory use the segment
+// instructions.
 #if defined(__riscv_vector) && __riscv_xlen == 64 && __riscv_v_min_vlen >= 256 && \
     !defined(PFFFT_DISABLE_WIDE) &&                                               \
     ((defined(__clang__) && __clang_major__ >= 17) || (!defined(__clang__) && __GNUC__ >= 14))
-#  include <cstddef> /* ptrdiff_t */
+#  include <cstddef>  // ptrdiff_t
 #  if defined(__clang__)
 #    include <riscv_vector.h>
 #  endif
@@ -75,7 +72,7 @@ struct RvvF32x8
   static constexpr int lanes = 8;
 
   using Scalar = float;
-  /* the attribute as in pf_rvv_impl.h */
+  // the attribute as in pf_rvv_impl.h
   using Vec __attribute__((vector_size(8 * sizeof(Scalar)), aligned(alignof(Scalar)))) = Scalar;
   static_assert(alignof(Vec) == alignof(Scalar), "the vector type has another alignment");
   using Reg = Vec;
@@ -85,14 +82,14 @@ struct RvvF32x8
     Vec    v;
     Scalar f[lanes];
   };
-  /* The transforms take float buffers that are aligned to 16 bytes. On the X60, such loads and stores
-     cost nothing extra, also across two cache lines. */
+  // The transforms take float buffers that are aligned to 16 bytes. On the X60, such loads and
+  // stores cost nothing extra, also across two cache lines.
   static constexpr int buffer_align = 16;
   static constexpr int stack_align  = 16;
 
-  static constexpr bool interleaved_access = true; /* store_interleaved, load_interleaved */
-  /* The real transforms run with eight lanes too (steps_real8.hpp). They use load_block8,
-     store_block8, load_pairs, store_pairs and shift_in. */
+  static constexpr bool interleaved_access = true;  // store_interleaved, load_interleaved
+  // The real transforms run with eight lanes too (steps_real8.hpp). They use load_block8,
+  // store_block8, load_pairs, store_pairs and shift_in.
   static constexpr bool real_transforms = true;
 
   static ALWAYS_INLINE(Vec) zero() { return set1(0); }
@@ -116,9 +113,9 @@ struct RvvF32x8
     store_columns(p, stride, r0, r1, r2, r3);
     store_columns(p + 4, stride, r4, r5, r6, r7);
   }
-  /* The complex 8x8 matrix whose rows are the pairs of vectors at p: the real parts of row k at
-     p[2k], the imaginary ones at p[2k + 1]. The columns are r[0..7] and i[0..7]. From1: row 0 is
-     not touched. Lane 0 of the results is 0 then, and lane 0 of the inputs is ignored. */
+  // The complex 8x8 matrix whose rows are the pairs of vectors at p: the real parts of row k at
+  // p[2k], the imaginary ones at p[2k + 1]. The columns are r[0..7] and i[0..7]. From1: row 0 is
+  // not touched. Lane 0 of the results is 0 then, and lane 0 of the inputs is ignored.
   template <bool From1, class Block> static ALWAYS_INLINE(void) load_block8(const Vec* v, Block& b)
   {
     constexpr ptrdiff_t stride = 2 * sizeof(Vec);
@@ -138,7 +135,7 @@ struct RvvF32x8
     store_columns_in<3, From1>(p + 12, stride, b.i4, b.i5, b.i6, b.i7);
   }
 
-  /* the lanes 1 to 7 of a, then s */
+  // the lanes 1 to 7 of a, then s
   static ALWAYS_INLINE(Vec) shift_in(Vec a, Scalar s)
   {
 #  ifdef __clang__
@@ -153,10 +150,10 @@ struct RvvF32x8
 #  endif
   }
 
-  /* The functions with segment instructions. load_columns loads four columns of a matrix with eight
-     rows. Row k is at p + k * stride (stride in bytes). store_columns is the inverse. */
+  // The functions with segment instructions. load_columns loads four columns of a matrix with eight
+  // rows. Row k is at p + k * stride (stride in bytes). store_columns is the inverse.
 #  if defined(__clang__)
-  /* Clang makes the segment instructions of these shuffles. */
+  // Clang makes the segment instructions of these shuffles.
   using Pair __attribute__((vector_size(16 * sizeof(Scalar)), aligned(alignof(Scalar)))) = Scalar;
 
   static ALWAYS_INLINE(void) store_interleaved(Vec* p, Vec a, Vec b)
@@ -170,9 +167,9 @@ struct RvvF32x8
     even         = __builtin_shufflevector(x, x, 0, 2, 4, 6, 8, 10, 12, 14);
     odd          = __builtin_shufflevector(x, x, 1, 3, 5, 7, 9, 11, 13, 15);
   }
-  /* store_interleaved and load_interleaved for the real transforms. p is aligned as a pair of
-     scalars. Reversed: pair j is at p + 2 * (7 - j). Group is for GCC. The X60 loads 16 floats and
-     separates them with two shifts faster than with vlseg2e32, which Clang makes of shuffles. */
+  // store_interleaved and load_interleaved for the real transforms. p is aligned as a pair of
+  // scalars. Reversed: pair j is at p + 2 * (7 - j). Group is for GCC. The X60 loads 16 floats and
+  // separates them with two shifts faster than with vlseg2e32, which Clang makes of shuffles.
   template <int Group, bool Reversed> static ALWAYS_INLINE(void) store_pairs(Scalar* p, Vec a,
                                                                              Vec b)
   {
@@ -194,9 +191,9 @@ private:
   {
     return __builtin_shufflevector(a, a, 7, 6, 5, 4, 3, 2, 1, 0);
   }
-  /* The strided instructions need the intrinsics. Clang converts between Vec and the type of the
-     intrinsics only through memory. This is still faster than shuffles. The variables are aligned
-     to 16 bytes. Vec needs only 4, and the X60 is slower if the address is no multiple of 16. */
+  // The strided instructions need the intrinsics. Clang converts between Vec and the type of the
+  // intrinsics only through memory. This is still faster than shuffles. The variables are aligned
+  // to 16 bytes. Vec needs only 4, and the X60 is slower if the address is no multiple of 16.
   static ALWAYS_INLINE(Vec) to_vec(vfloat32m1_t x)
   {
     alignas(stack_align) Vec v;
@@ -253,9 +250,9 @@ private:
     } else store_columns(p, stride, c0, c1, c2, c3);
   }
 #  else
-  /* GCC makes vrgather of the shuffles. A segment instruction needs consecutive registers. With the
-     intrinsics, GCC 14 and 15 move the vectors there one by one, and the real transforms take 5 to
-     17% more time on the X60. So these are asm statements, whose variables name the registers. */
+  // GCC makes vrgather of the shuffles. A segment instruction needs consecutive registers. With the
+  // intrinsics, GCC 14 and 15 move the vectors there one by one, and the real transforms take 5 to
+  // 17% more time on the X60. So these are asm statements, whose variables name the registers.
 #    define PF_RVV_ASM(instruction) "vsetivli zero, 8, e32, m1, ta, ma\n\t" instruction
 
   static ALWAYS_INLINE(void) store_interleaved(Vec* p, Vec a, Vec b)
@@ -273,13 +270,12 @@ private:
     even = v8;
     odd  = v9;
   }
-  /* store_interleaved and load_interleaved for the real transforms. p is aligned as a pair of
-     scalars, because load_pairs loads the pairs as elements of 64 bits. A CPU may refuse such a
-     load at another address. Reversed: pair j is at p + 2 * (7 - j). Group, 0 to 7, is the pair of
-     registers of a store: v8 and v9 to v22 and v23. If the stores of a block have different groups,
-     GCC needs fewer register moves. The X60 loads 16 floats and separates them with two shifts
-     faster than with vlseg2e32.
-   */
+  // store_interleaved and load_interleaved for the real transforms. p is aligned as a pair of
+  // scalars, because load_pairs loads the pairs as elements of 64 bits. A CPU may refuse such a
+  // load at another address. Reversed: pair j is at p + 2 * (7 - j). Group, 0 to 7, is the pair of
+  // registers of a store: v8 and v9 to v22 and v23. If the stores of a block have different groups,
+  // GCC needs fewer register moves. The X60 loads 16 floats and separates them with two shifts
+  // faster than with vlseg2e32.
   template <int Group, bool Reversed> static ALWAYS_INLINE(void) store_pairs(Scalar* p, Vec a,
                                                                              Vec b)
   {
@@ -320,12 +316,12 @@ private:
     store_columns_0<false>(p, stride, c0, c1, c2, c3);
   }
 
-  /* load_columns and store_columns with a choice of the registers: Group 0 to 3 has v8 to v11, v12
-     to v15, v16 to v19 or v20 to v23. If the calls of a block have different groups, GCC needs
-     fewer register moves. From1: without row 0. The mask is 254 then: all lanes but 0.
-
-     The clobber of all memory in the stores, instead of an output, keeps the blocks of a loop
-     apart. GCC would mix the instructions of two blocks and need more register moves. */
+  // load_columns and store_columns with a choice of the registers: Group 0 to 3 has v8 to v11, v12
+  // to v15, v16 to v19 or v20 to v23. If the calls of a block have different groups, GCC needs
+  // fewer register moves. From1: without row 0. The mask is 254 then: all lanes but 0.
+  //
+  // The clobber of all memory in the stores, instead of an output, keeps the blocks of a loop
+  // apart. GCC would mix the instructions of two blocks and need more register moves.
 #    define PF_RVV_COLUMNS(group, a, b, c, d)                                                     \
       template <bool From1>                                                                       \
       static ALWAYS_INLINE(void) load_columns_##group(const Scalar* p, ptrdiff_t stride, Vec& c0, \
@@ -428,8 +424,8 @@ private:
 #    undef PF_RVV_ASM
 #  endif
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS_EIGHT RvvF32x8
 #endif
 
-#endif /* PF_RVV_F32_H */
+#endif  // PF_RVV_F32_H

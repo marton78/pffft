@@ -40,8 +40,8 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-/* NEON of 64-bit Arm, double, 4 lanes in two registers: the operations as
-   pf_ops.h describes them */
+// NEON of 64-bit Arm, double, 4 lanes in two registers: the operations as
+// pf_ops.h describes them
 #if defined(__ARM_NEON) && defined(__aarch64__)
 #  include <arm_neon.h>
 namespace {
@@ -65,7 +65,7 @@ struct NeonF64x4
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Vec);
 
-  /* the arithmetic of one half: see PF_ARITHMETIC_HALVES */
+  // the arithmetic of one half: see PF_ARITHMETIC_HALVES
   static ALWAYS_INLINE(float64x2_t) half_set1(Scalar s) { return vdupq_n_f64(s); }
   static ALWAYS_INLINE(float64x2_t) half_add(float64x2_t a, float64x2_t b)
   {
@@ -125,7 +125,7 @@ struct NeonF64x4
   }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return {a.hi, a.lo}; }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS NeonF64x4
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_HALVES
 
@@ -135,4 +135,4 @@ struct NeonF64x4
 
 #endif
 
-#endif /* PF_NEON_F64_H */
+#endif  // PF_NEON_F64_H

@@ -1,10 +1,10 @@
-/* zreorder: from the internal order of a transform's output to the canonical order, and back. The
-   vector code is in RealSteps::zreorder and CplxSteps::zreorder.
-
-   Contract: The input and the output of zreorder are different arrays. Only with one lane they can
-   be the same.
-
-   License: see pffft_priv_impl.hpp. */
+// zreorder: from the internal order of a transform's output to the canonical order, and back. The
+// vector code is in RealSteps::zreorder and CplxSteps::zreorder.
+//
+// Contract: The input and the output of zreorder are different arrays. Only with one lane they can
+// be the same.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_REORDER_HPP
 #define PFFFT_FFT_STEPS_REORDER_HPP
@@ -24,7 +24,7 @@
 
 namespace {
 
-/* zreorder for a layout */
+// zreorder for a layout
 template <class L> struct Reorder
 {
   using Ops    = typename L::Ops;
@@ -33,25 +33,25 @@ template <class L> struct Reorder
 
   static constexpr int lanes = L::lanes;
 
-  /* zreorder without vectors (L::zreorder_by_scalars). Both orders have four streams of groups. A
-     group is four complex numbers. In the internal order, a block has one group of each stream, and
-     a group is four real parts, then four imaginary parts. In the canonical order, one stream
-     follows the other, and a group is four pairs [re im].
-
-     move_stream moves one stream. The streams 1 and 3 of a real transform go down: the numbers
-     0 1 2 ... n-1 of the internal order are the numbers 0 n-1 ... 2 1 of the canonical order. So
-     number 0 of an output group comes from another input group than the numbers 1 to 3.
-
-     The stores are volatile, so that the compiler keeps them in the order of the addresses, and
-     does not make vectors of them. */
+  // zreorder without vectors (L::zreorder_by_scalars). Both orders have four streams of groups. A
+  // group is four complex numbers. In the internal order, a block has one group of each stream, and
+  // a group is four real parts, then four imaginary parts. In the canonical order, one stream
+  // follows the other, and a group is four pairs [re im].
+  //
+  // move_stream moves one stream. The streams 1 and 3 of a real transform go down: the numbers
+  // 0 1 2 ... n-1 of the internal order are the numbers 0 n-1 ... 2 1 of the canonical order. So
+  // number 0 of an output group comes from another input group than the numbers 1 to 3.
+  //
+  // The stores are volatile, so that the compiler keeps them in the order of the addresses, and
+  // does not make vectors of them.
   template <bool forward, bool down>
   static ALWAYS_INLINE(void) move_stream(ptrdiff_t groups, const Scalar* in, Scalar* out)
   {
     constexpr int group = 2 * lanes, block = lanes * group;
-    /* in the input: from a number to the next one, and from a real part to its imaginary part */
+    // in the input: from a number to the next one, and from a real part to its imaginary part
     constexpr int next = forward ? 1 : 2, imag = forward ? lanes : 1;
 
-    const Scalar* before = in; /* down: the input group that has number 0 of the output group */
+    const Scalar* before = in;  // down: the input group that has number 0 of the output group
     for (ptrdiff_t k = 0; k < groups; ++k) {
       const Scalar*    from = in + (down ? groups - 1 - k : k) * (forward ? block : group);
       volatile Scalar* to   = out + k * (forward ? group : block);
@@ -99,9 +99,9 @@ template <class L> struct Reorder
         out[N - 1] = x_N;
       }
     } else {
-      /* The blocks of the internal order. The division is unsigned, and the count has the size of a
-         pointer: so the compiler needs fewer instructions before the loops. For short transforms
-         this matters. */
+      // The blocks of the internal order. The division is unsigned, and the count has the size of a
+      // pointer: so the compiler needs fewer instructions before the loops. For short transforms
+      // this matters.
       const ptrdiff_t blocks = unsigned(setup->Ncvec) / lanes;
       const Vec*      vin    = as_vectors<L>(in);
       Vec*            vout   = as_vectors<L>(out);
@@ -122,6 +122,6 @@ template <class L> struct Reorder
   }
 };
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_STEPS_REORDER_HPP */
+#endif  // PFFFT_FFT_STEPS_REORDER_HPP

@@ -1,9 +1,9 @@
-/* The lengths that a transform can have.
-
-   Contract: The functions answer for the layout that takes every transform, never for eight
-   lanes.
-
-   License: see pffft_priv_impl.hpp. */
+// The lengths that a transform can have.
+//
+// Contract: The functions answer for the layout that takes every transform, never for eight
+// lanes.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_SIZES_HPP
 #define PFFFT_FFT_SIZES_HPP
@@ -13,9 +13,9 @@
 
 namespace {
 
-/* The smallest length of a transform. All lengths are multiples of it: the steps before and after
-   the passes work on blocks of lanes * lanes complex elements, and a real transform of length N
-   has N/2 complex elements. */
+// The smallest length of a transform. All lengths are multiples of it: the steps before and after
+// the passes work on blocks of lanes * lanes complex elements, and a real transform of length N
+// has N/2 complex elements.
 int min_fft_size(pffft_transform_t transform)
 {
   constexpr int lanes = PF_OPS::lanes;
@@ -24,10 +24,10 @@ int min_fft_size(pffft_transform_t transform)
   return 1;
 }
 
-/* The largest length of a transform. It is a power of 2, so both kinds of transform can have it. */
+// The largest length of a transform. It is a power of 2, so both kinds of transform can have it.
 constexpr int max_fft_size = 1 << 26;
 
-/* Divides n by p as often as this leaves no remainder. Returns how often. */
+// Divides n by p as often as this leaves no remainder. Returns how often.
 constexpr int divide_out(int& n, int p)
 {
   int count = 0;
@@ -35,8 +35,8 @@ constexpr int divide_out(int& n, int p)
   return count;
 }
 
-/* Whether a transform can have the length N: the smallest length times a product of 2, 3 and 5, and
-   at most max_fft_size. */
+// Whether a transform can have the length N: the smallest length times a product of 2, 3 and 5, and
+// at most max_fft_size.
 bool is_valid_size(int N, pffft_transform_t transform)
 {
   const int N_min = min_fft_size(transform);
@@ -48,9 +48,9 @@ bool is_valid_size(int N, pffft_transform_t transform)
   return rest == 1;
 }
 
-/* The valid length next to N, above N or below it. N itself if it is valid, and the smallest length
-   if N is below that. If N is above max_fft_size, no valid length is above N: the function returns
-   0 then, or max_fft_size as the length below N. */
+// The valid length next to N, above N or below it. N itself if it is valid, and the smallest length
+// if N is below that. If N is above max_fft_size, no valid length is above N: the function returns
+// 0 then, or max_fft_size as the length below N.
 int nearest_transform_size(int N, pffft_transform_t transform, bool higher)
 {
   const int N_min = min_fft_size(transform);
@@ -62,6 +62,6 @@ int nearest_transform_size(int N, pffft_transform_t transform, bool higher)
   return N;
 }
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_SIZES_HPP */
+#endif  // PFFFT_FFT_SIZES_HPP

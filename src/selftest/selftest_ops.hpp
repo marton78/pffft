@@ -1,8 +1,8 @@
-/* Internal: the operations of the SIMD backend (VNMADD, Wide::add, ...) that the
-   self-test in selftest_simd.hpp does not cover otherwise, on numbered
-   lanes: with four lanes the rest of them, with eight all; the wide ones and
-   the pairs where the backend has them, but not the prefetch, which has no
-   result. */
+// Internal: the operations of the SIMD backend (VNMADD, Wide::add, ...) that the
+// self-test in selftest_simd.hpp does not cover otherwise, on numbered
+// lanes: with four lanes the rest of them, with eight all; the wide ones and
+// the pairs where the backend has them, but not the prefetch, which has no
+// result.
 
 #ifndef PFFFT_SELFTEST_SELFTEST_OPS_HPP
 #define PFFFT_SELFTEST_SELFTEST_OPS_HPP
@@ -21,15 +21,15 @@ template <class L> struct OpsTest
   using Union  = typename L::Union;
   using Scalar = typename L::Scalar;
 
-  /* the number of lanes that are wrong; a line on stderr for each */
+  // the number of lanes that are wrong; a line on stderr for each
   int errors()
   {
-    /* volatile, so that the operations run: the compiler would compute the
-       results of constants itself */
+    // volatile, so that the operations run: the compiler would compute the
+    // results of constants itself
     const volatile Scalar one = 1;
     x[0]                      = one;
     for (int k = 1; k < 8 * L::lanes; ++k) x[k] = x[k - 1] + one;
-    /* x is aligned to 64 bytes */
+    // x is aligned to 64 bytes
     bool wrong = false;
     for (int k = 0; k <= 64; ++k)
       wrong =
@@ -45,8 +45,8 @@ template <class L> struct OpsTest
     return numErrs;
   }
 
-  /* lane k of op's result; some backends' division and square root are not
-     exact */
+  // lane k of op's result; some backends' division and square root are not
+  // exact
   NEVER_INLINE(void) expect(const char* op, int k, Scalar got, int want)
   {
     const Scalar d = got - Scalar(want);
@@ -55,7 +55,7 @@ template <class L> struct OpsTest
       ++numErrs;
     }
   }
-  /* the first n lanes of op's result */
+  // the first n lanes of op's result
   NEVER_INLINE(void) expect(const char* op, const Scalar* got, const int* want, int n)
   {
     for (int k = 0; k < n; ++k) expect(op, k, got[k], want[k]);
@@ -69,9 +69,9 @@ template <class L> struct OpsTest
     static_assert(N == L::lanes, "one expected value for each lane");
     expect_vector(op, v, want);
   }
-  /* Out of line, so that the operation has to give a whole vector. In line, the
-     compiler takes the lanes from where they are before it puts them together,
-     and an error of that step stays hidden. */
+  // Out of line, so that the operation has to give a whole vector. In line, the
+  // compiler takes the lanes from where they are before it puts them together,
+  // and an error of that step stays hidden.
   NEVER_INLINE(void) expect_vector(const char* op, const Vec& v, const int* want)
   {
     Union u;
@@ -111,7 +111,7 @@ template <class L> struct OpsTest
     expect("VNMADD", VNMADD(a, b, c), {8, -2, -14, -28, -44, -62, -82, -104});
 
     Vec p, q;
-    if constexpr (!L::interleaved_access) { /* else the backend does not have these */
+    if constexpr (!L::interleaved_access) {  // else the backend does not have these
       expect("VSWAPHL", VSWAPHL(a, b), {9, 10, 11, 12, 5, 6, 7, 8});
       INTERLEAVE2(a, b, p, q);
       expect("INTERLEAVE2 lo", p, {1, 9, 2, 10, 3, 11, 4, 12});
@@ -128,7 +128,7 @@ template <class L> struct OpsTest
     expect("UNINTERLEAVE2_AT even", p, {1, 2, 3, 4, 5, 6, 7, 8});
     expect("UNINTERLEAVE2_AT odd", q, {9, 10, 11, 12, 13, 14, 15, 16});
 
-    Vec rows[16], back[16], r[8]; /* 8 rows, one vector apart */
+    Vec rows[16], back[16], r[8];  // 8 rows, one vector apart
     for (int s = 0; s < 8; ++s) rows[2 * s] = VLOAD_ALIGNED(x + 8 * s);
     VLOAD_TRANSPOSE8(rows, 2, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
     for (int s = 0; s < 8; ++s)
@@ -139,7 +139,7 @@ template <class L> struct OpsTest
         expect("VSTORE_TRANSPOSE8", k, lane(back[2 * s], k), 8 * s + k + 1);
     if constexpr (L::has_real) eight_lanes_real();
   }
-  /* what the steps of the real transforms with eight lanes need (steps_real8.hpp) */
+  // what the steps of the real transforms with eight lanes need (steps_real8.hpp)
   void eight_lanes_real()
   {
     expect("shift_in", Ops::shift_in(VLOAD_ALIGNED(x), x[8]), {2, 3, 4, 5, 6, 7, 8, 9});
@@ -256,10 +256,10 @@ template <class L> struct OpsTest
   }
 
   int numErrs = 0;
-  alignas(64) Scalar x[8 * L::lanes]; /* 1, 2, 3, .. */
+  alignas(64) Scalar x[8 * L::lanes];  // 1, 2, 3, ..
   alignas(64) Scalar out[16];
 };
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_SELFTEST_SELFTEST_OPS_HPP */
+#endif  // PFFFT_SELFTEST_SELFTEST_OPS_HPP

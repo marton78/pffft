@@ -31,19 +31,17 @@
    SOFTWARE.
 */
 
-/*
-  Scalar code, for targets without a SIMD backend and builds with
-  PFFFT_SIMD_DISABLE.
-
-  The body of pf_scalar_f32.h and pf_scalar_f64.h. Each includes it once,
-  after these definitions for its precision:
-    PF_SCALAR_TYPE   the type of a lane (float, double)
-    PF_SCALAR_ZERO   its zero as a literal
-    PF_SCALAR_SQRT   its square root function (math.h)
-    PF_SCALAR_OPS    the name of the struct with four lanes
-    PF_SCALAR_OPS_1  the name of the struct with one lane
-  Without them, as in an editor that shows this file alone, it has the code for float.
-*/
+// Scalar code, for targets without a SIMD backend and builds with
+// PFFFT_SIMD_DISABLE.
+//
+// The body of pf_scalar_f32.h and pf_scalar_f64.h. Each includes it once,
+// after these definitions for its precision:
+//   PF_SCALAR_TYPE   the type of a lane (float, double)
+//   PF_SCALAR_ZERO   its zero as a literal
+//   PF_SCALAR_SQRT   its square root function (math.h)
+//   PF_SCALAR_OPS    the name of the struct with four lanes
+//   PF_SCALAR_OPS_1  the name of the struct with one lane
+// Without them, as in an editor that shows this file alone, it has the code for float.
 #ifndef PF_SCALAR_IMPL_H
 #define PF_SCALAR_IMPL_H
 
@@ -56,17 +54,17 @@
 #endif
 
 #include "../pffft_config.h"
-/* PF_MAY_ALIAS on the structs and unions below. The one-lane Vec is the
-   scalar type itself, which may access the floats of any object already. */
+// PF_MAY_ALIAS on the structs and unions below. The one-lane Vec is the
+// scalar type itself, which may access the floats of any object already.
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
 #include <cmath>
 
-/* Four lanes in a struct of four scalars: the operations as pf_ops.h
-   describes them. A lane's multiply and add stand in one expression in madd
-   and nmadd only, so only there does contraction within an expression fuse
-   them. */
+// Four lanes in a struct of four scalars: the operations as pf_ops.h
+// describes them. A lane's multiply and add stand in one expression in madd
+// and nmadd only, so only there does contraction within an expression fuse
+// them.
 #ifdef PFFFT_SCALVEC_ENABLED
 namespace {
 struct PF_SCALAR_OPS
@@ -86,12 +84,12 @@ struct PF_SCALAR_OPS
     Vec    v;
     Scalar f[lanes];
   };
-  /* as with SSE and AVX; the loads need only the alignment of one scalar */
+  // as with SSE and AVX; the loads need only the alignment of one scalar
   static constexpr int buffer_align = sizeof(Vec);
   static constexpr int stack_align  = alignof(Vec);
 #if defined(__riscv)
-  /* No whole-line stores (pf_ops_settings.h): float took up to 45% more time
-     with them on a SpacemiT X60, double up to 15% more. */
+  // No whole-line stores (pf_ops_settings.h): float took up to 45% more time
+  // with them on a SpacemiT X60, double up to 15% more.
   static constexpr bool whole_lines = false;
 #endif
 
@@ -142,14 +140,14 @@ struct PF_SCALAR_OPS
   static ALWAYS_INLINE(Vec) reverse(Vec x) { return {x.d, x.c, x.b, x.a}; }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec x) { return {x.c, x.d, x.a, x.b}; }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS PF_SCALAR_OPS
 
-/* The operations with several outputs are macros here, not functions of the
-   struct: the lanes are read where the arguments are, often in memory, one by
-   one in the order below. With uninterleave2 as a function, in any form, Clang
-   keeps other lanes in registers, which makes a loop of split_top<3, 2> for
-   double longer (arm64 macOS). */
+// The operations with several outputs are macros here, not functions of the
+// struct: the lanes are read where the arguments are, often in memory, one by
+// one in the order below. With uninterleave2 as a function, in any form, Clang
+// keeps other lanes in registers, which makes a loop of split_top<3, 2> for
+// double longer (arm64 macOS).
 #  define INTERLEAVE2(x, y, lo, hi)                         \
     do {                                                    \
       typename Ops::Vec lo_ = {(x).a, (y).a, (x).b, (y).b}; \
@@ -182,12 +180,12 @@ struct PF_SCALAR_OPS
 
 #  define VARCH "4xScalar"
 
-#else /* PFFFT_SCALVEC_ENABLED */
+#else  // PFFFT_SCALVEC_ENABLED
 
-/* One lane: the vector is the scalar. The arithmetic is that of the scalars,
-   written by pf_ops.h as expressions: the compiler fuses a multiply and an
-   add that stand in one expression, but not across functions, so add and mul
-   as functions would give other results. */
+// One lane: the vector is the scalar. The arithmetic is that of the scalars,
+// written by pf_ops.h as expressions: the compiler fuses a multiply and an
+// add that stand in one expression, but not across functions, so add and mul
+// as functions would give other results.
 namespace {
 struct PF_SCALAR_OPS_1
 {
@@ -212,7 +210,7 @@ struct PF_SCALAR_OPS_1
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *p; }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *p = v; }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS PF_SCALAR_OPS_1
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_OPERATORS
 
@@ -220,6 +218,6 @@ struct PF_SCALAR_OPS_1
 
 #  define VARCH "Scalar"
 
-#endif /* PFFFT_SCALVEC_ENABLED */
+#endif  // PFFFT_SCALVEC_ENABLED
 
-#endif /* PF_SCALAR_IMPL_H */
+#endif  // PF_SCALAR_IMPL_H

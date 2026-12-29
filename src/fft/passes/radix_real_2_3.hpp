@@ -1,10 +1,10 @@
-/* The real passes of radix 2 and 3: RealPass<L, 2> and RealPass<L, 3>.
-
-   Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
-   The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
-   even.
-
-   License: see pffft_priv_impl.hpp. */
+// The real passes of radix 2 and 3: RealPass<L, 2> and RealPass<L, 3>.
+//
+// Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
+// The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
+// even.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP
 #define PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP
@@ -17,9 +17,9 @@
 #include <cassert>
 
 namespace {
-/* The real passes of radix 2, forward and backward. Only the transforms with one lane have them,
-   where the length is 2 * ido with an odd ido (factorize_real). The 2 is then the first factor, so
-   there is one block. */
+// The real passes of radix 2, forward and backward. Only the transforms with one lane have them,
+// where the length is 2 * ido with an odd ido (factorize_real). The 2 is then the first factor, so
+// there is one block.
 template <class L> struct RealPass<L, 2>
 {
   static_assert(L::lanes == 1, "with more lanes, an 8 or a 6 takes the 2");
@@ -32,10 +32,10 @@ template <class L> struct RealPass<L, 2>
   static NEVER_INLINE(void) radf2(int ido, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1)
   {
-    /* the legs 0 and 1 */
+    // the legs 0 and 1
     const Vec* cc0 = cc;
     const Vec* cc1 = cc + ido;
-    /* the rows 0 and 1 of the block */
+    // the rows 0 and 1 of the block
     Vec* ch0 = ch;
     Vec* ch1 = ch + ido;
 
@@ -60,10 +60,10 @@ template <class L> struct RealPass<L, 2>
   static NEVER_INLINE(void) radb2(int ido, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1)
   {
-    /* the rows 0 and 1 of the block */
+    // the rows 0 and 1 of the block
     const Vec* cc0 = cc;
     const Vec* cc1 = cc + ido;
-    /* the legs 0 and 1 */
+    // the legs 0 and 1
     Vec* ch0 = ch;
     Vec* ch1 = ch + ido;
 
@@ -100,41 +100,39 @@ template <class L> struct RealPass<L, 2>
     radb2(ido, cc, ch, wa);
   }
 };
-} /* namespace */
+}  // namespace
 
 namespace {
-/*
-  The real radix-3 passes, forward and backward, a template of the layout
-  L: bodyf and bodyb are their loops, templates of the flags F (PF_ALL: the
-  prefetches). radf3<F> and radb3<F>, out of line, are the kernels that a
-  pass calls. forward() and backward() pick them. rowsf and rowsb
-  are the i-loops of bodyf and bodyb over all k; with Even (ido even),
-  each k ends with its Nyquist terms, while its rows are still in cache.
-
-  The passes of the odd radices, 3 and 5, take an even ido too, so that
-  factorize_real can put a radix-8 or radix-6 pass last, after the 3s and 5s.
-  The i-loop handles the complex pairs (i-1, i) of each row; with ido
-  even, that leaves the last element, ido-1: the row's Nyquist term, a
-  real x_j at frequency ido/2. Its twiddle is exp(-i*pi*j/p), the table's
-  exp(-2*i*pi*j*f/(p*ido)) at f = ido/2, so it needs no table entry. For
-  a radix p pass, the p of them make the output frequencies (2m+1)*ido/2:
-    X_m = sum_j x_j exp(-i*pi*j*(2m+1)/p),  m = 0 .. (p-1)/2,
-  the rest being their conjugates. Re X_m goes to ch(ido-1, 2m) and
-  Im X_m to ch(0, 2m+1), the half-complex places of frequency
-  (2m+1)*ido/2 in the block, and the real
-  X_(p-1)/2 = x0 - x1 + x2 - ... is the block's Nyquist term, at
-  ch(ido-1, p-1). Backward, unnormalized like the rest,
-    x_j = 2 Re sum_{m < (p-1)/2} X_m exp(i*pi*j*(2m+1)/p) + (-1)^j X_(p-1)/2.
-  radf4/radb4 do the same in their ido % 2 == 0 tails.
-*/
+// The real radix-3 passes, forward and backward, a template of the layout
+// L: bodyf and bodyb are their loops, templates of the flags F (PF_ALL: the
+// prefetches). radf3<F> and radb3<F>, out of line, are the kernels that a
+// pass calls. forward() and backward() pick them. rowsf and rowsb
+// are the i-loops of bodyf and bodyb over all k; with Even (ido even),
+// each k ends with its Nyquist terms, while its rows are still in cache.
+//
+// The passes of the odd radices, 3 and 5, take an even ido too, so that
+// factorize_real can put a radix-8 or radix-6 pass last, after the 3s and 5s.
+// The i-loop handles the complex pairs (i-1, i) of each row; with ido
+// even, that leaves the last element, ido-1: the row's Nyquist term, a
+// real x_j at frequency ido/2. Its twiddle is exp(-i*pi*j/p), the table's
+// exp(-2*i*pi*j*f/(p*ido)) at f = ido/2, so it needs no table entry. For
+// a radix p pass, the p of them make the output frequencies (2m+1)*ido/2:
+//   X_m = sum_j x_j exp(-i*pi*j*(2m+1)/p),  m = 0 .. (p-1)/2,
+// the rest being their conjugates. Re X_m goes to ch(ido-1, 2m) and
+// Im X_m to ch(0, 2m+1), the half-complex places of frequency
+// (2m+1)*ido/2 in the block, and the real
+// X_(p-1)/2 = x0 - x1 + x2 - ... is the block's Nyquist term, at
+// ch(ido-1, p-1). Backward, unnormalized like the rest,
+//   x_j = 2 Re sum_{m < (p-1)/2} X_m exp(i*pi*j*(2m+1)/p) + (-1)^j X_(p-1)/2.
+// radf4/radb4 do the same in their ido % 2 == 0 tails.
 template <class L> struct RealPass<L, 3>
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
-  /* the constants of the butterflies: cos(2*pi/3), sin(2*pi/3) = sqrt(3)/2 and
-     2*sin(2*pi/3) = sqrt(3) */
+  // the constants of the butterflies: cos(2*pi/3), sin(2*pi/3) = sqrt(3)/2 and
+  // 2*sin(2*pi/3) = sqrt(3)
   static constexpr Scalar taur         = Scalar(-0.5);
   static constexpr Scalar taui         = Scalar(0.86602540378443864676);
   static constexpr Scalar minus_taui   = -taui;
@@ -146,11 +144,11 @@ template <class L> struct RealPass<L, 3>
                                    const Scalar* wa1, const Scalar* wa2)
   {
     for (int k = 0; k < l1; k++) {
-      /* row k of the legs 0, 1 and 2 */
+      // row k of the legs 0, 1 and 2
       const Vec* cc0 = cc + k * ido;
       const Vec* cc1 = cc + (k + l1) * ido;
       const Vec* cc2 = cc + (k + 2 * l1) * ido;
-      /* the rows 0, 1 and 2 of the block */
+      // the rows 0, 1 and 2 of the block
       Vec* ch0 = ch + 3 * k * ido;
       Vec* ch1 = ch + (3 * k + 1) * ido;
       Vec* ch2 = ch + (3 * k + 2) * ido;
@@ -186,16 +184,16 @@ template <class L> struct RealPass<L, 3>
         y1[1]         = VSUB(ti2, ti1);
       }
       if constexpr (Even) {
-        /* the Nyquist terms x_j (see above): with W = exp(-i*pi/3),
-           X0 = x0 + x1 W + x2 W^2 = x0 + (x1 - x2)/2 - i sin(pi/3) (x1 + x2)
-           and X1 = x0 - x1 + x2 */
+        // the Nyquist terms x_j (see above): with W = exp(-i*pi/3),
+        // X0 = x0 + x1 W + x2 W^2 = x0 + (x1 - x2)/2 - i sin(pi/3) (x1 + x2)
+        // and X1 = x0 - x1 + x2
         const Reg n0 = cc0[ido - 1];
         const Reg n1 = cc1[ido - 1];
         const Reg n2 = cc2[ido - 1];
         const Reg d  = VSUB(n2, n1);
-        ch0[ido - 1] = SVMADD(taur, d, n0);             /* Re X0 */
-        ch1[0]       = SVMUL(minus_taui, VADD(n1, n2)); /* Im X0 */
-        ch2[ido - 1] = VADD(n0, d);                     /* X1 */
+        ch0[ido - 1] = SVMADD(taur, d, n0);              // Re X0
+        ch1[0]       = SVMUL(minus_taui, VADD(n1, n2));  // Im X0
+        ch2[ido - 1] = VADD(n0, d);                      // X1
       }
     }
   }
@@ -216,7 +214,7 @@ template <class L> struct RealPass<L, 3>
     }
     if (ido == 1) return;
     if (ido == 3) {
-      /* one pair per row: with ido as a constant, the i-loop goes away */
+      // one pair per row: with ido as a constant, the i-loop goes away
       rowsf<0, false>(3, l1, cc, ch, wa1, wa2);
     } else if (ido & 1) {
       rowsf<F, false>(ido, l1, cc, ch, wa1, wa2);
@@ -230,11 +228,11 @@ template <class L> struct RealPass<L, 3>
                                    const Scalar* wa1, const Scalar* wa2)
   {
     for (int k = 0; k < l1; k++) {
-      /* the rows 0, 1 and 2 of the block */
+      // the rows 0, 1 and 2 of the block
       const Vec* cc0 = cc + 3 * k * ido;
       const Vec* cc1 = cc + (3 * k + 1) * ido;
       const Vec* cc2 = cc + (3 * k + 2) * ido;
-      /* row k of the legs 0, 1 and 2 */
+      // row k of the legs 0, 1 and 2
       Vec* ch0 = ch + k * ido;
       Vec* ch1 = ch + (k + l1) * ido;
       Vec* ch2 = ch + (k + 2 * l1) * ido;
@@ -267,8 +265,8 @@ template <class L> struct RealPass<L, 3>
         y2[1] = di2;
       }
       if constexpr (Even) {
-        /* the Nyquist terms, from Re X0, Im X0 and X1 (see above):
-           x0 = 2 Re X0 + X1, x1, x2 = +-(Re X0 - X1) - sqrt(3) Im X0 */
+        // the Nyquist terms, from Re X0, Im X0 and X1 (see above):
+        // x0 = 2 Re X0 + X1, x1, x2 = +-(Re X0 - X1) - sqrt(3) Im X0
         const Reg r  = cc0[ido - 1];
         const Reg im = cc1[0];
         const Reg q  = cc2[ido - 1];
@@ -299,7 +297,7 @@ template <class L> struct RealPass<L, 3>
     }
     if (ido == 1) return;
     if (ido == 3) {
-      /* one pair per row: with ido as a constant, the i-loop goes away */
+      // one pair per row: with ido as a constant, the i-loop goes away
       rowsb<0, false>(3, l1, cc, ch, wa1, wa2);
     } else if (ido & 1) {
       rowsb<F, false>(ido, l1, cc, ch, wa1, wa2);
@@ -321,7 +319,7 @@ template <class L> struct RealPass<L, 3>
     bodyb<F>(ido, l1, cc, ch, wa1, wa2);
   }
 
-  /* the kernel for the flags pf of the pass */
+  // the kernel for the flags pf of the pass
   static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch, const Scalar* wa)
   {
@@ -335,6 +333,6 @@ template <class L> struct RealPass<L, 3>
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { radb3<flags>(ido, l1, cc, ch, wa, wa + ido); });
   }
 };
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP */
+#endif  // PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP

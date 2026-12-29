@@ -28,17 +28,15 @@
    SOFTWARE.
 */
 
-/*
-   C++ classes over pffft.h and pffft_double.h. This header works with C++98
-   and later; the library itself is compiled as C++17.
-
-   It serves float and std::complex<float>. With PFFFT_ENABLE_DOUBLE defined
-   before it is included, it serves double and std::complex<double> instead.
-   Define PFFFT_ENABLE_FLOAT too for both precisions.
-
-   pffft.h describes the order of the data, the scaling, and the rules for
-   arrays that overlap. They are the same here.
-*/
+// C++ classes over pffft.h and pffft_double.h. This header works with C++98
+// and later; the library itself is compiled as C++17.
+//
+// It serves float and std::complex<float>. With PFFFT_ENABLE_DOUBLE defined
+// before it is included, it serves double and std::complex<double> instead.
+// Define PFFFT_ENABLE_FLOAT too for both precisions.
+//
+// pffft.h describes the order of the data, the scaling, and the rules for
+// arrays that overlap. They are the same here.
 
 #pragma once
 
@@ -210,37 +208,29 @@ public:
   static int nearestTransformSize(int N, bool higher=true) { return Types<T>::nearestTransformSize(N, higher); }
 
 
-  /*
-   * Prepares transforms of the given length. isValid() tells whether that
-   * worked.
-   *
-   * Transforms longer than stackThresholdLen use a work array on the heap,
-   * which the object allocates here. The others use the stack: N values of
-   * type T. Lower the limit for threads with a small stack. If there is no
-   * memory for the work array, the transforms use the stack as well.
-   */
+  // Prepares transforms of the given length. isValid() tells whether that
+  // worked.
+  //
+  // Transforms longer than stackThresholdLen use a work array on the heap,
+  // which the object allocates here. The others use the stack: N values of
+  // type T. Lower the limit for threads with a small stack. If there is no
+  // memory for the work array, the transforms use the stack as well.
   Fft( int length, int stackThresholdLen = 4096 );
 
-  /*
-   * the same with a tuning of the caller (pffft_new_setup_tuned())
-   */
+  // the same with a tuning of the caller (pffft_new_setup_tuned())
   Fft( int length, const Tuning& tuning, int stackThresholdLen = 4096 );
 
 
-  /*
-   * Whether the object has a setup. The other methods must not be called
-   * without one, except prepareLength() and those that return a size or a
-   * name.
-   */
+  // Whether the object has a setup. The other methods must not be called
+  // without one, except prepareLength() and those that return a size or a
+  // name.
   bool isValid() const;
 
 
   ~Fft();
 
-  /*
-   * An Fft cannot be copied. It can be moved with C++11 and later. The object
-   * moved from is invalid until prepareLength() is called on it.
-   */
+  // An Fft cannot be copied. It can be moved with C++11 and later. The object
+  // moved from is invalid until prepareLength() is called on it.
 #if PFFFT_HPP_CXX11
   Fft(const Fft&) = delete;
   Fft& operator=(const Fft&) = delete;
@@ -249,43 +239,31 @@ public:
   Fft& operator=(Fft&& other) noexcept;
 #endif
 
-  /*
-   * Prepares transforms of another length, with a new setup.
-   *
-   * Returns whether the object can now transform this length:
-   *  - if newLength is below minFFtsize(), it returns false, and the object
-   *    keeps its previous length and setup;
-   *  - if there can be no setup for newLength for another reason, it returns
-   *    false, and the object is invalid;
-   *  - if the object has this length already, it keeps its setup, even one
-   *    with a tuning of the caller.
-   */
+  // Prepares transforms of another length, with a new setup.
+  //
+  // Returns whether the object can now transform this length:
+  //  - if newLength is below minFFtsize(), it returns false, and the object
+  //    keeps its previous length and setup;
+  //  - if there can be no setup for newLength for another reason, it returns
+  //    false, and the object is invalid;
+  //  - if the object has this length already, it keeps its setup, even one
+  //    with a tuning of the caller.
   bool prepareLength(int newLength);
 
-  /*
-   * The same with a tuning of the caller (pffft_new_setup_tuned()). It makes a
-   * new setup also if the length stays the same.
-   */
+  // The same with a tuning of the caller (pffft_new_setup_tuned()). It makes a
+  // new setup also if the length stays the same.
   bool prepareLength(int newLength, const Tuning& tuning);
 
-  /*
-   * the length N of the transforms, 0 if the object is not valid
-   */
+  // the length N of the transforms, 0 if the object is not valid
   int getLength() const { return length; }
 
-  /*
-   * the SIMD variant that this object runs, NULL if it is not valid
-   */
+  // the SIMD variant that this object runs, NULL if it is not valid
   const char * variant_in_use() const { return setup.variant_in_use(); }
 
-  /*
-   * the number of complex values in the spectrum of forward()
-   */
+  // the number of complex values in the spectrum of forward()
   int getSpectrumSize() const { return isComplexTransform() ? length : ( length / 2 ); }
 
-  /*
-   * the number of scalars in the spectrum of forwardToInternalLayout()
-   */
+  // the number of scalars in the spectrum of forwardToInternalLayout()
   int getInternalLayoutSize() const { return isComplexTransform() ? ( 2 * length ) : length; }
 
 
@@ -302,70 +280,56 @@ public:
   AlignedVector<Complex> spectrumVector() const;
   AlignedVector<Scalar>  internalLayoutVector() const;
 
-  /*
-   * The forward transform, with the spectrum in canonical order. Its layout
-   * is the ordered spectrum of pffft.h: for a real transform, number 0 holds
-   * F(0) in its real part and F(N/2) in its imaginary part.
-   *
-   * Transforms are not scaled: inverse(forward(x)) = N*x.
-   *
-   * Input and output can be the same array, but must not overlap in part. The
-   * types of the vectors allow that for complex T only; for real T, use the
-   * method that takes pointers.
-   */
+  // The forward transform, with the spectrum in canonical order. Its layout
+  // is the ordered spectrum of pffft.h: for a real transform, number 0 holds
+  // F(0) in its real part and F(N/2) in its imaginary part.
+  //
+  // Transforms are not scaled: inverse(forward(x)) = N*x.
+  //
+  // Input and output can be the same array, but must not overlap in part. The
+  // types of the vectors allow that for complex T only; for real T, use the
+  // method that takes pointers.
   AlignedVector<Complex> & forward(const AlignedVector<T> & input, AlignedVector<Complex> & spectrum);
 
-  /*
-   * The inverse transform, for a spectrum in the order of forward().
-   */
+  // The inverse transform, for a spectrum in the order of forward().
   AlignedVector<T> & inverse(const AlignedVector<Complex> & spectrum, AlignedVector<T> & output);
 
-  /*
-   * The forward transform, with the spectrum in the internal layout (the
-   * unordered spectrum of pffft.h). It is faster than forward(), because it
-   * leaves out the reordering. Use it for convolutions.
-   *
-   * The internal layout depends on the build, the CPU and the tuning. Give
-   * such a spectrum only to this object, or to one of the same length and type
-   * made with the same tuning. Store, send or compare the canonical order.
-   */
+  // The forward transform, with the spectrum in the internal layout (the
+  // unordered spectrum of pffft.h). It is faster than forward(), because it
+  // leaves out the reordering. Use it for convolutions.
+  //
+  // The internal layout depends on the build, the CPU and the tuning. Give
+  // such a spectrum only to this object, or to one of the same length and type
+  // made with the same tuning. Store, send or compare the canonical order.
   AlignedVector<Scalar> & forwardToInternalLayout(
           const AlignedVector<T> & input,
           AlignedVector<Scalar> & spectrum_internal_layout );
 
-  /*
-   * The inverse transform, for a spectrum in the internal layout.
-   */
+  // The inverse transform, for a spectrum in the internal layout.
   AlignedVector<T> & inverseFromInternalLayout(
           const AlignedVector<Scalar> & spectrum_internal_layout,
           AlignedVector<T> & output );
 
-  /*
-   * Copies a spectrum from the internal layout into canonical order. inverse()
-   * takes the result; inverseFromInternalLayout() takes the input.
-   *
-   * Input and output must not overlap.
-   */
+  // Copies a spectrum from the internal layout into canonical order. inverse()
+  // takes the result; inverseFromInternalLayout() takes the input.
+  //
+  // Input and output must not overlap.
   void reorderSpectrum(
           const AlignedVector<Scalar> & input,
           AlignedVector<Complex> & output );
 
-  /*
-   * Multiplies two spectra in the internal layout, frequency by frequency:
-   *  spectrum_internal_ab = (spectrum_internal_a * spectrum_internal_b)*scaling
-   *
-   * Any of the three can be the same array.
-   */
+  // Multiplies two spectra in the internal layout, frequency by frequency:
+  //  spectrum_internal_ab = (spectrum_internal_a * spectrum_internal_b)*scaling
+  //
+  // Any of the three can be the same array.
   AlignedVector<Scalar> & convolve(
           const AlignedVector<Scalar> & spectrum_internal_a,
           const AlignedVector<Scalar> & spectrum_internal_b,
           AlignedVector<Scalar> & spectrum_internal_ab,
           const Scalar scaling );
 
-  /*
-   * The same, added to what the output holds:
-   *  spectrum_internal_ab += (spectrum_internal_a * spectrum_internal_b)*scaling
-   */
+  // The same, added to what the output holds:
+  //  spectrum_internal_ab += (spectrum_internal_a * spectrum_internal_b)*scaling
   AlignedVector<Scalar> & convolveAccumulate(
           const AlignedVector<Scalar> & spectrum_internal_a,
           const AlignedVector<Scalar> & spectrum_internal_b,
@@ -378,15 +342,13 @@ public:
           const AlignedVector<Scalar> & spectrum_internal_b,
           AlignedVector<Scalar> & spectrum_internal_ab );
 
-  /*
-   * Convolution with a zero-phase filter, for real transforms only
-   * (pffft_zconvert_zp(), pffft_zconvolve_zp()). zconvertZP() prepares the
-   * spectrum of the filter, scaled by scaling/N. convolveZP() multiplies a
-   * spectrum by it. So scaling 1 gives the circular convolution at unit gain,
-   * without another factor 1/N.
-   *
-   * Both return 0, and another value for complex transforms.
-   */
+  // Convolution with a zero-phase filter, for real transforms only
+  // (pffft_zconvert_zp(), pffft_zconvolve_zp()). zconvertZP() prepares the
+  // spectrum of the filter, scaled by scaling/N. convolveZP() multiplies a
+  // spectrum by it. So scaling 1 gives the circular convolution at unit gain,
+  // without another factor 1/N.
+  //
+  // Both return 0, and another value for complex transforms.
   int zconvertZP(const AlignedVector<Scalar> & spectrum_internal_in,
                  AlignedVector<Scalar> & spectrum_internal_out,
                  const Scalar scaling );
@@ -1090,16 +1052,15 @@ Fft<T>::alignedAllocComplex(int length)
 // It allocates with alignedAlloc(). So allocate() returns NULL if there is no
 // memory, and does not throw std::bad_alloc.
 
-/* The following code example is taken from the book
- * "The C++ Standard Library - A Tutorial and Reference"
- * by Nicolai M. Josuttis, Addison-Wesley, 1999
- *
- * (C) Copyright Nicolai M. Josuttis 1999.
- * Permission to copy, use, modify, sell and distribute this software
- * is granted provided this copyright notice appears in all copies.
- * This software is provided "as is" without express or implied
- * warranty, and with no claim as to its suitability for any purpose.
- */
+// The following code example is taken from the book
+// "The C++ Standard Library - A Tutorial and Reference"
+// by Nicolai M. Josuttis, Addison-Wesley, 1999
+//
+// (C) Copyright Nicolai M. Josuttis 1999.
+// Permission to copy, use, modify, sell and distribute this software
+// is granted provided this copyright notice appears in all copies.
+// This software is provided "as is" without express or implied
+// warranty, and with no claim as to its suitability for any purpose.
 
 template <class T>
 class PFAlloc {

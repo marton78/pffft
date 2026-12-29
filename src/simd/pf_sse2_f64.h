@@ -40,8 +40,8 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-/* SSE2, double, 4 lanes in two registers: the operations as pf_ops.h
-   describes them */
+// SSE2, double, 4 lanes in two registers: the operations as pf_ops.h
+// describes them
 #if defined(__SSE2__)
 #  include <emmintrin.h>
 namespace {
@@ -62,12 +62,12 @@ struct Sse2F64x4
     Vec    v;
     Scalar f[lanes];
   };
-  /* more than the SSE2 instructions need: see pf_avx_f64.h */
+  // more than the SSE2 instructions need: see pf_avx_f64.h
   static constexpr int buffer_align = 32;
   static constexpr int stack_align  = alignof(Vec);
 
-  /* The vectors by value: by reference, with their halves loaded one by one,
-     Clang's loops of the real radix 3 and 5 get longer. */
+  // The vectors by value: by reference, with their halves loaded one by one,
+  // Clang's loops of the real radix 3 and 5 get longer.
   static ALWAYS_INLINE(Vec) zero() { return {_mm_setzero_pd(), _mm_setzero_pd()}; }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return {_mm_set1_pd(s), _mm_set1_pd(s)}; }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b)
@@ -89,11 +89,11 @@ struct Sse2F64x4
   }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0); }
 
-  /* The shuffles are _mm_shuffle_pd throughout: with _mm_unpacklo_pd and
-     _mm_unpackhi_pd, the same instructions, GCC copies more registers,
-     which makes the loops of split_top<4, 1> longer.
-     interleave2 and uninterleave2 take references, to load the lower halves of
-     both inputs before the upper halves. */
+  // The shuffles are _mm_shuffle_pd throughout: with _mm_unpacklo_pd and
+  // _mm_unpackhi_pd, the same instructions, GCC copies more registers,
+  // which makes the loops of split_top<4, 1> longer.
+  // interleave2 and uninterleave2 take references, to load the lower halves of
+  // both inputs before the upper halves.
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
   {
     const __m128d al = a.lo, bl = b.lo, ah = a.hi, bh = b.hi;
@@ -131,7 +131,7 @@ struct Sse2F64x4
   }
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a) { return {a.hi, a.lo}; }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS Sse2F64x4
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 

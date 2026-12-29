@@ -1,12 +1,12 @@
-/* The steps between the passes of a real transform and its output, for four lanes: real_finalize
-   after the passes of the forward transform, real_preprocess before those of the backward one. The
-   ordered transforms have versions of the two that are fused with zreorder. zreorder is here too.
-
-   Contract: The input and the output of the ordered versions and of zreorder are different arrays.
-   The other two work in place too. A fused function computes what its steps compute one after the
-   other.
-
-   License: see pffft_priv_impl.hpp. */
+// The steps between the passes of a real transform and its output, for four lanes: real_finalize
+// after the passes of the forward transform, real_preprocess before those of the backward one. The
+// ordered transforms have versions of the two that are fused with zreorder. zreorder is here too.
+//
+// Contract: The input and the output of the ordered versions and of zreorder are different arrays.
+// The other two work in place too. A fused function computes what its steps compute one after the
+// other.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_STEPS_STEPS_REAL4_HPP
 #define PFFFT_FFT_STEPS_STEPS_REAL4_HPP
@@ -39,8 +39,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
   static constexpr int block_vecs     = L::block_vecs;
   static constexpr int block_twiddles = L::block_twiddles;
 
-  /* A 4x4 block of the real finalize. Its input is r0, i0 and the six vectors at rest, which follow
-     them in the array: block 0 has no r0 and i0 there. */
+  // A 4x4 block of the real finalize. Its input is r0, i0 and the six vectors at rest, which follow
+  // them in the array: block 0 has no r0 and i0 there.
   static ALWAYS_INLINE(void) real_finalize_4x4(Reg r0, Reg i0, const Vec* rest, const Vec* e,
                                                Vec* out)
   {
@@ -48,18 +48,16 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     VTRANSPOSE4(r0, r1, r2, r3);
     VTRANSPOSE4(i0, i1, i2, i3);
 
-    /*
-      transformation for each column is:
-
-      [1   1   1   1   0   0   0   0]   [r0]
-      [1   0  -1   0   0  -1   0   1]   [r1]
-      [1   0  -1   0   0   1   0  -1]   [r2]
-      [1  -1   1  -1   0   0   0   0]   [r3]
-      [0   0   0   0   1   1   1   1] * [i0]
-      [0  -1   0   1  -1   0   1   0]   [i1]
-      [0  -1   0   1   1   0  -1   0]   [i2]
-      [0   0   0   0  -1   1  -1   1]   [i3]
-    */
+    // transformation for each column is:
+    //
+    // [1   1   1   1   0   0   0   0]   [r0]
+    // [1   0  -1   0   0  -1   0   1]   [r1]
+    // [1   0  -1   0   0   1   0  -1]   [r2]
+    // [1  -1   1  -1   0   0   0   0]   [r3]
+    // [0   0   0   0   1   1   1   1] * [i0]
+    // [0  -1   0   1  -1   0   1   0]   [i1]
+    // [0  -1   0   1   1   0  -1   0]   [i2]
+    // [0   0   0   0  -1   1  -1   1]   [i3]
 
     VCPLXMUL(r1, i1, e[0], e[1]);
     VCPLXMUL(r2, i2, e[2], e[3]);
@@ -89,37 +87,37 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     out[7] = i3;
   }
 
-  /* Block k >= 1 of the real finalize, to the eight vectors at out. The passes leave the
-     coefficients in the order f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r, so the block starts
-     one vector before in + block_vecs * k. k is a size_t: with an int, GCC makes the loop of
-     real_finalize_reorder_lines longer. */
+  // Block k >= 1 of the real finalize, to the eight vectors at out. The passes leave the
+  // coefficients in the order f0r f1r f1i f2r f2i ... f(n-1)r f(n-1)i f(n)r, so the block starts
+  // one vector before in + block_vecs * k. k is a size_t: with an int, GCC makes the loop of
+  // real_finalize_reorder_lines longer.
   static ALWAYS_INLINE(void) real_finalize_block(size_t k, const Vec* in, const Vec* e, Vec* out)
   {
     const Vec* block = in + (block_vecs * k - 1);
     real_finalize_4x4(block[0], block[1], block + 2, e + block_twiddles * k, out);
   }
 
-  /* Block 0 of the real finalize, to the eight vectors at out. Lane 0 of the block comes from cr
-     and ci, the first and the last input vector, with s = 1/sqrt(2):
-
-                         [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
-
-      [xr0 = X(0)      ] [1   1   1   1   0   0   0   0]
-      [xr1 = Re X(N/8) ] [0   0   0   0   1   s   0  -s]
-      [xr2 = Re X(N/4) ] [1   0  -1   0   0   0   0   0]
-      [xr3 = Re X(3N/8)] [0   0   0   0   1  -s   0   s]
-      [xi0 = X(N/2)    ] [1  -1   1  -1   0   0   0   0]
-      [xi1 = Im X(N/8) ] [0   0   0   0   0  -s  -1  -s]
-      [xi2 = Im X(N/4) ] [0  -1   0   1   0   0   0   0]
-      [xi3 = Im X(3N/8)] [0   0   0   0   0  -s   1  -s]
-
-     X(k) is coefficient k of the real transform of length N. X(0) and the
-     Nyquist coefficient X(N/2) are real, so they share one complex element: xi0
-     holds X(N/2), not an imaginary part.
-
-     The scalars go into the vectors in registers (VSET_LANE0). With a store of
-     each scalar into the vector in memory, a load of the vector would follow,
-     which store forwarding cannot serve, so the CPU would wait each time. */
+  // Block 0 of the real finalize, to the eight vectors at out. Lane 0 of the block comes from cr
+  // and ci, the first and the last input vector, with s = 1/sqrt(2):
+  //
+  //                     [cr0 cr1 cr2 cr3 ci0 ci1 ci2 ci3]
+  //
+  //  [xr0 = X(0)      ] [1   1   1   1   0   0   0   0]
+  //  [xr1 = Re X(N/8) ] [0   0   0   0   1   s   0  -s]
+  //  [xr2 = Re X(N/4) ] [1   0  -1   0   0   0   0   0]
+  //  [xr3 = Re X(3N/8)] [0   0   0   0   1  -s   0   s]
+  //  [xi0 = X(N/2)    ] [1  -1   1  -1   0   0   0   0]
+  //  [xi1 = Im X(N/8) ] [0   0   0   0   0  -s  -1  -s]
+  //  [xi2 = Im X(N/4) ] [0  -1   0   1   0   0   0   0]
+  //  [xi3 = Im X(3N/8)] [0   0   0   0   0  -s   1  -s]
+  //
+  // X(k) is coefficient k of the real transform of length N. X(0) and the
+  // Nyquist coefficient X(N/2) are real, so they share one complex element: xi0
+  // holds X(N/2), not an imaginary part.
+  //
+  // The scalars go into the vectors in registers (VSET_LANE0). With a store of
+  // each scalar into the vector in memory, a load of the vector would follow,
+  // which store forwarding cannot serve, so the CPU would wait each time.
   static ALWAYS_INLINE(void) real_finalize_first_block(int Ncvec, const Vec* in, const Vec* e,
                                                        Vec* out)
   {
@@ -149,8 +147,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     out[7] = VSET_LANE0(o[7], xi3);
   }
 
-  /* In place too: then a block writes over the first input of the next one, and the loop holds this
-     input in a register. */
+  // In place too: then a block writes over the first input of the next one, and the loop holds this
+  // input in a register.
   static ALWAYS_INLINE(void) real_finalize_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
@@ -173,21 +171,19 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     real_finalize_body(Ncvec, in, out, e);
   }
 
-  /*
-    The two forward and the two backward streams of real_finalize_reorder without L::store_by_pairs,
-    from o[0..7], block 0, which the caller has computed. A backward stream is filled from its end.
-    It is shifted by one pair, as zreorder's reversed_copy leaves it: a vector takes a pair of the
-    block before, and the first pair of block 0 goes to the other end. So a loop carries for each
-    backward stream the next vector to write (carry_c, carry_d) and the last pairs (last_c, last_d),
-    and at the end needs the first pairs of block 0 (first_c, first_d).
-  */
+  // The two forward and the two backward streams of real_finalize_reorder without
+  // L::store_by_pairs, from o[0..7], block 0, which the caller has computed. A backward stream is
+  // filled from its end. It is shifted by one pair, as zreorder's reversed_copy leaves it: a vector
+  // takes a pair of the block before, and the first pair of block 0 goes to the other end. So a
+  // loop carries for each backward stream the next vector to write (carry_c, carry_d) and the last
+  // pairs (last_c, last_d), and at the end needs the first pairs of block 0 (first_c, first_d).
 
-  /* one block per step */
+  // one block per step
   static ALWAYS_INLINE(void) real_finalize_reorder_blocks(int blocks, const Vec* in, Vec* out,
                                                           const Vec* e, Vec* o)
   {
-    Vec *a = out, *b = out + 4 * blocks;              /* forward streams */
-    Vec *c = out + 4 * blocks, *d = out + 8 * blocks; /* backward streams, from the end */
+    Vec *a = out, *b = out + 4 * blocks;               // forward streams
+    Vec *c = out + 4 * blocks, *d = out + 8 * blocks;  // backward streams, from the end
     Reg  first_c, last_c, first_d, last_d;
     INTERLEAVE2(o[0], o[1], a[0], a[1]);
     INTERLEAVE2(o[4], o[5], b[0], b[1]);
@@ -226,25 +222,25 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     d[-1] = carry_d;
   }
 
-  /* Two blocks per step, for PF_LINES with 16-byte vectors and an even number of blocks: each
-     stream gets a whole 64-byte line at a time. The backward streams lie a vector off the lines, so
-     a step writes the carried vector, those of its own block and the first of the next block. */
+  // Two blocks per step, for PF_LINES with 16-byte vectors and an even number of blocks: each
+  // stream gets a whole 64-byte line at a time. The backward streams lie a vector off the lines, so
+  // a step writes the carried vector, those of its own block and the first of the next block.
   static ALWAYS_INLINE(void) real_finalize_reorder_lines(int blocks, const Vec* in, Vec* out,
                                                          const Vec* e, Vec* o)
   {
-    Vec *a = out, *b = out + 4 * blocks;              /* forward streams */
-    Vec *c = out + 4 * blocks, *d = out + 8 * blocks; /* backward streams, from the end */
+    Vec *a = out, *b = out + 4 * blocks;               // forward streams
+    Vec *c = out + 4 * blocks, *d = out + 8 * blocks;  // backward streams, from the end
     Reg  a0, a1, b0, b1, first_c, last_c, first_d, last_d;
     INTERLEAVE2(o[0], o[1], a0, a1);
     INTERLEAVE2(o[4], o[5], b0, b1);
     INTERLEAVE2(o[2], o[3], first_c, last_c);
     INTERLEAVE2(o[6], o[7], first_d, last_d);
     Reg carry_c = VSWAPHL(first_c, last_c), carry_d = VSWAPHL(first_d, last_d);
-    /* the steps take blocks k and k + 1 (k odd), the last one the last block */
+    // the steps take blocks k and k + 1 (k odd), the last one the last block
     for (int k = 1; k < blocks; k += 2) {
       Reg q[8];
-      Reg a2, a3, b2, b3, c0, c1, d0, d1; /* of block k */
-      Reg c2, c3, d2, d3;                 /* of block k + 1 */
+      Reg a2, a3, b2, b3, c0, c1, d0, d1;  // of block k
+      Reg c2, c3, d2, d3;                  // of block k + 1
       real_finalize_block(k, in, e, o);
       INTERLEAVE2(o[0], o[1], a2, a3);
       INTERLEAVE2(o[4], o[5], b2, b3);
@@ -257,7 +253,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
       } else {
         c2 = first_c;
         d2 = first_d;
-        c3 = d3 = VZERO(); /* unused */
+        c3 = d3 = VZERO();  // unused
       }
       a[0]  = a0;
       a[1]  = a1;
@@ -290,11 +286,11 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     }
   }
 
-  /* real_finalize, then zreorder forward. The finalize writes a
-     block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
-     forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
-     and out + N, as reversed_copy does. lines (PF_LINES): each stream gets a
-     whole 64-byte line at a time. */
+  // real_finalize, then zreorder forward. The finalize writes a
+  // block of 8 vectors o[0..7] per k; the reorder sends o[0..1] and o[4..5]
+  // forward from out and out + N/2, o[2..3] and o[6..7] backward from out + N/2
+  // and out + N, as reversed_copy does. lines (PF_LINES): each stream gets a
+  // whole 64-byte line at a time.
   static ALWAYS_INLINE(void) real_finalize_reorder_body(int Ncvec, const Vec* in, Vec* out,
                                                         const Vec* e, [[maybe_unused]] bool lines)
   {
@@ -303,8 +299,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     Reg o[8];
     real_finalize_first_block(Ncvec, in, e, o);
 
-    if constexpr (L::store_by_pairs) { /* each stream gets a whole line per block */
-      /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m scalars each */
+    if constexpr (L::store_by_pairs) {  // each stream gets a whole line per block
+      // the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m scalars each
       Scalar *A = as_scalars(out), *C = as_scalars(out + 2 * blocks),
              *B = as_scalars(out + 4 * blocks), *D = as_scalars(out + 6 * blocks);
       const int m = 8 * blocks;
@@ -332,22 +328,20 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     real_finalize_reorder_body(Ncvec, in, out, e, lines);
   }
 
-  /* A 4x4 block of the real preprocess. first: block 0 has no r0 and i0, so only the six vectors
-     after them go to out. */
+  // A 4x4 block of the real preprocess. first: block 0 has no r0 and i0, so only the six vectors
+  // after them go to out.
   static ALWAYS_INLINE(void) real_preprocess_4x4(const Vec* in, const Vec* e, Vec* out, bool first)
   {
-    /*
-      transformation for each column is:
-
-      [1   1   1   1   0   0   0   0]   [r0]
-      [1   0   0  -1   0  -1  -1   0]   [r1]
-      [1  -1  -1   1   0   0   0   0]   [r2]
-      [1   0   0  -1   0   1   1   0]   [r3]
-      [0   0   0   0   1  -1   1  -1] * [i0]
-      [0  -1   1   0   1   0   0   1]   [i1]
-      [0   0   0   0   1   1  -1  -1]   [i2]
-      [0   1  -1   0   1   0   0   1]   [i3]
-    */
+    // transformation for each column is:
+    //
+    // [1   1   1   1   0   0   0   0]   [r0]
+    // [1   0   0  -1   0  -1  -1   0]   [r1]
+    // [1  -1  -1   1   0   0   0   0]   [r2]
+    // [1   0   0  -1   0   1   1   0]   [r3]
+    // [0   0   0   0   1  -1   1  -1] * [i0]
+    // [0  -1   1   0   1   0   0   1]   [i1]
+    // [0   0   0   0   1   1  -1  -1]   [i2]
+    // [0   1  -1   0   1   0   0   1]   [i3]
 
     Reg sr0 = VADD(in[0], in[6]), dr0 = VSUB(in[0], in[6]);
     Reg sr1 = VADD(in[2], in[4]), dr1 = VSUB(in[2], in[4]);
@@ -378,9 +372,9 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     out[5] = i3;
   }
 
-  /* The coefficients X(q*N/8), q = 0..4, for real_preprocess_edges: lane 0 of the eight vectors of
-     block 0, before that block is preprocessed. Xr[0] = X(0) and Xi[0] = X(N/2), both real; Xr[q]
-     and Xi[q] are the real and the imaginary part of X(q*N/8) for q = 1..3. */
+  // The coefficients X(q*N/8), q = 0..4, for real_preprocess_edges: lane 0 of the eight vectors of
+  // block 0, before that block is preprocessed. Xr[0] = X(0) and Xi[0] = X(N/2), both real; Xr[q]
+  // and Xi[q] are the real and the imaginary part of X(q*N/8) for q = 1..3.
   static ALWAYS_INLINE(void) real_preprocess_lane0(const Vec* block0, Scalar* Xr, Scalar* Xi)
   {
     for (int q = 0; q < 4; ++q) {
@@ -389,19 +383,19 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     }
   }
 
-  /* The first and the last vector of the output of the real preprocess, cr and ci, with s =
-     sqrt(2):
-
-            [Xr0 Xr1 Xr2 Xr3 Xi0 Xi1 Xi2 Xi3]
-
-      [cr0] [1   0   2   0   1   0   0   0]
-      [cr1] [1   0   0   0  -1   0  -2   0]
-      [cr2] [1   0  -2   0   1   0   0   0]
-      [cr3] [1   0   0   0  -1   0   2   0]
-      [ci0] [0   2   0   2   0   0   0   0]
-      [ci1] [0   s   0  -s   0  -s   0  -s]
-      [ci2] [0   0   0   0   0  -2   0   2]
-      [ci3] [0  -s   0   s   0  -s   0  -s] */
+  // The first and the last vector of the output of the real preprocess, cr and ci, with s =
+  // sqrt(2):
+  //
+  //        [Xr0 Xr1 Xr2 Xr3 Xi0 Xi1 Xi2 Xi3]
+  //
+  //  [cr0] [1   0   2   0   1   0   0   0]
+  //  [cr1] [1   0   0   0  -1   0  -2   0]
+  //  [cr2] [1   0  -2   0   1   0   0   0]
+  //  [cr3] [1   0   0   0  -1   0   2   0]
+  //  [ci0] [0   2   0   2   0   0   0   0]
+  //  [ci1] [0   s   0  -s   0  -s   0  -s]
+  //  [ci2] [0   0   0   0   0  -2   0   2]
+  //  [ci3] [0  -s   0   s   0  -s   0  -s]
   static ALWAYS_INLINE(void) real_preprocess_edges(const Scalar* Xr, const Scalar* Xi, int Ncvec,
                                                    Vec* out)
   {
@@ -419,15 +413,15 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     ci[3]      = -s * (Xr[1] - Xr[3]) - s * (Xi[1] + Xi[3]);
   }
 
-  /* Block k >= 1 of the real preprocess, from the eight vectors at in. It starts one vector before
-     out + block_vecs * k, as in real_finalize_block. */
+  // Block k >= 1 of the real preprocess, from the eight vectors at in. It starts one vector before
+  // out + block_vecs * k, as in real_finalize_block.
   static ALWAYS_INLINE(void) real_preprocess_block(size_t k, const Vec* in, const Vec* e, Vec* out)
   {
     real_preprocess_4x4(in, e + block_twiddles * k, out + (block_vecs * k - 1), false);
   }
 
-  /* In place too: a block loads its input before it stores. The one vector that it stores outside
-     of its place is the last input of the block before. The edges come last. */
+  // In place too: a block loads its input before it stores. The one vector that it stores outside
+  // of its place is the last input of the block before. The edges come last.
   static ALWAYS_INLINE(void) real_preprocess_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const int blocks = Ncvec / lanes;
@@ -442,7 +436,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     real_preprocess_body(Ncvec, in, out, e);
   }
 
-  /* one vector pair of unreversed_copy(blocks, in, ...): the pair it writes j-th */
+  // one vector pair of unreversed_copy(blocks, in, ...): the pair it writes j-th
   static ALWAYS_INLINE(void) unreversed_pair(int j, int blocks, const Vec* in, Vec* o0, Vec* o1)
   {
     Reg a = in[2 * j], b = in[2 * j + 1], c = in[j == blocks - 1 ? 0 : 2 * j + 2];
@@ -450,12 +444,12 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     UNINTERLEAVE2(h0, g1, *o0, *o1);
   }
 
-  /* block k of what zreorder backward writes from in. blocks is the number of
-     blocks in the array. */
+  // block k of what zreorder backward writes from in. blocks is the number of
+  // blocks in the array.
   static ALWAYS_INLINE(void) zreorder_backward_block(int k, int blocks, const Vec* in, Vec* blk)
   {
     if constexpr (L::load_by_pairs) {
-      /* the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m scalars each */
+      // the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m scalars each
       const Scalar *A = as_scalars(in), *C = as_scalars(in + 2 * blocks);
       const Scalar *B = as_scalars(in + 4 * blocks), *D = as_scalars(in + 6 * blocks);
       const int     m = 8 * blocks;
@@ -472,7 +466,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     }
   }
 
-  /* zreorder backward, then real_preprocess */
+  // zreorder backward, then real_preprocess
   static ALWAYS_INLINE(void) real_reorder_preprocess_body(int Ncvec, const Vec* in, Vec* out,
                                                           const Vec* e)
   {
@@ -495,15 +489,15 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     real_reorder_preprocess_body(Ncvec, in, out, e);
   }
 
-  /* Eight complex numbers in the order 0 1 2 3 4 5 6 7 become 0 7 6 5 4 3 2 1, any other count n of
-     them 0 n-1 ... 2 1. The input is N groups of four, in_stride vectors apart, each a vector of
-     real parts and one of imaginary parts. The output is pairs [re im], two per vector, and is
-     written from its end out down. */
+  // Eight complex numbers in the order 0 1 2 3 4 5 6 7 become 0 7 6 5 4 3 2 1, any other count n of
+  // them 0 n-1 ... 2 1. The input is N groups of four, in_stride vectors apart, each a vector of
+  // real parts and one of imaginary parts. The output is pairs [re im], two per vector, and is
+  // written from its end out down.
   static void reversed_copy(ptrdiff_t N, const Vec* in, int in_stride, Vec* out)
   {
-    Reg first, before; /* the pairs 0 1 of the input; the last two pairs of the group before */
+    Reg first, before;  // the pairs 0 1 of the input; the last two pairs of the group before
     INTERLEAVE2(in[0], in[1], first, before);
-    *--out = VSWAPHL(first, before); /* VSWAPHL([a b], [c d]) is [c b] */
+    *--out = VSWAPHL(first, before);  // VSWAPHL([a b], [c d]) is [c b]
     for (ptrdiff_t k = 1; k < N; ++k) {
       Reg lo, hi;
       in += in_stride;
@@ -515,12 +509,12 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
     *--out = VSWAPHL(before, first);
   }
 
-  /* The inverse of reversed_copy: N groups of four complex numbers, read from in up and written
-     out_stride vectors apart. The first group written is the last one in the order of the numbers,
-     so out is its address and out_stride is negative. */
+  // The inverse of reversed_copy: N groups of four complex numbers, read from in up and written
+  // out_stride vectors apart. The first group written is the last one in the order of the numbers,
+  // so out is its address and out_stride is negative.
   static void unreversed_copy(ptrdiff_t N, const Vec* in, Vec* out, int out_stride)
   {
-    Reg first = *in++, before = first; /* before: the vector before the two of this group */
+    Reg first = *in++, before = first;  // before: the vector before the two of this group
     for (ptrdiff_t k = 1; k < N; ++k) {
       Reg lo = *in++, hi = *in++;
       before = VSWAPHL(before, lo);
@@ -568,6 +562,6 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
   }
 };
 
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_STEPS_STEPS_REAL4_HPP */
+#endif  // PFFFT_FFT_STEPS_STEPS_REAL4_HPP

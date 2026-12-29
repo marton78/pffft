@@ -1,10 +1,10 @@
-/* The passes by their radix: CplxPass and RealPass, and RadixList, which finds the pass for a
-   radix.
-
-   Contract: A pass of radix P reads l1*P*ido vectors from in and writes as many to out. The two
-   arrays do not overlap.
-
-   License: see pffft_priv_impl.hpp. */
+// The passes by their radix: CplxPass and RealPass, and RadixList, which finds the pass for a
+// radix.
+//
+// Contract: A pass of radix P reads l1*P*ido vectors from in and writes as many to out. The two
+// arrays do not overlap.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_HPP
 #define PFFFT_FFT_PASSES_RADIX_HPP
@@ -15,44 +15,42 @@
 #include <type_traits>
 
 namespace {
-/*
-  The passes of radix P, in the layout L. Each radix has a specialisation, in the files radix_*.hpp.
-  All specialisations have the same interface:
-
-    CplxPass<L, P>::call(pf, ido, l1, in, out, wa, fsign)
-    RealPass<L, P>::forward(pf, ido, l1, in, out, wa)
-    RealPass<L, P>::backward(pf, ido, l1, in, out, wa)
-    CplxPass<L, P>::backward_il(pf, l1, in, out)
-
-    pf     the flags of the pass (pass_policy.hpp)
-    ido    the vectors per row. A complex element has two, so ido is even in the complex passes.
-    l1     the number of blocks
-    wa     the twiddles of the pass
-    fsign  -1 for the forward transform, +1 for the backward one
-
-  butterflies.hpp explains rows, blocks and wa. Each function picks a kernel, which is a function
-  out of line. A pass whose kernels do not depend on the flags ignores pf. The passes of radix 8 and
-  6 have no twiddles and ignore wa. They run only where a row has one element.
-
-  backward_il is the last pass of a backward transform, with its output interleaved. Only the
-  radices 8, 6 and 4 have it.
-*/
+// The passes of radix P, in the layout L. Each radix has a specialisation, in the files
+// radix_*.hpp. All specialisations have the same interface:
+//
+//   CplxPass<L, P>::call(pf, ido, l1, in, out, wa, fsign)
+//   RealPass<L, P>::forward(pf, ido, l1, in, out, wa)
+//   RealPass<L, P>::backward(pf, ido, l1, in, out, wa)
+//   CplxPass<L, P>::backward_il(pf, l1, in, out)
+//
+//   pf     the flags of the pass (pass_policy.hpp)
+//   ido    the vectors per row. A complex element has two, so ido is even in the complex passes.
+//   l1     the number of blocks
+//   wa     the twiddles of the pass
+//   fsign  -1 for the forward transform, +1 for the backward one
+//
+// butterflies.hpp explains rows, blocks and wa. Each function picks a kernel, which is a function
+// out of line. A pass whose kernels do not depend on the flags ignores pf. The passes of radix 8
+// and 6 have no twiddles and ignore wa. They run only where a row has one element.
+//
+// backward_il is the last pass of a backward transform, with its output interleaved. Only the
+// radices 8, 6 and 4 have it.
 template <class L, int P> struct CplxPass;
 template <class L, int P> struct RealPass;
 
-/* A list of radices, for code that knows the radix p of a pass only at run time.
-
-   Example:
-     RadixList<4, 2>::dispatch(p, [&](auto P) ALWAYS_INLINE_LAMBDA { CplxPass<L, P>::call(...); });
-   calls CplxPass<L, 4>::call(...) if p is 4, and CplxPass<L, 2>::call(...) if p is 2. */
+// A list of radices, for code that knows the radix p of a pass only at run time.
+//
+// Example:
+//   RadixList<4, 2>::dispatch(p, [&](auto P) ALWAYS_INLINE_LAMBDA { CplxPass<L, P>::call(...); });
+// calls CplxPass<L, 4>::call(...) if p is 4, and CplxPass<L, 2>::call(...) if p is 2.
 template <int... Radices> struct RadixList
 {
   static constexpr bool has(int p) { return (... || (p == Radices)); }
 
-  /* Calls call(std::integral_constant<int, R>{}) for the radix R of the list that is equal to p.
-     The value of this object is a constant, so call can use the object as a template argument. The
-     fold expression is a chain of comparisons that ends at the first match. If the list does not
-     have p, a Debug build stops, and a Release build does nothing. */
+  // Calls call(std::integral_constant<int, R>{}) for the radix R of the list that is equal to p.
+  // The value of this object is a constant, so call can use the object as a template argument. The
+  // fold expression is a chain of comparisons that ends at the first match. If the list does not
+  // have p, a Debug build stops, and a Release build does nothing.
   template <class Call> static ALWAYS_INLINE(void) dispatch(int p, const Call& call)
   {
     assert(has(p));
@@ -60,21 +58,21 @@ template <int... Radices> struct RadixList
   }
 };
 
-/* The radices of the passes in the layout L. They are the factors that factorize_real and
-   factorize_complex make (factors.hpp). With four lanes there is no 2: the number of vectors is a
-   multiple of 8 in a real transform and of 4 in a complex one, so an 8 or a 6 takes the 2.
-
-   dispatch compares in this order. The order matters little: with the 8 first, the
-   shortest real transforms are a bit slower. */
+// The radices of the passes in the layout L. They are the factors that factorize_real and
+// factorize_complex make (factors.hpp). With four lanes there is no 2: the number of vectors is a
+// multiple of 8 in a real transform and of 4 in a complex one, so an 8 or a 6 takes the 2.
+//
+// dispatch compares in this order. The order matters little: with the 8 first, the
+// shortest real transforms are a bit slower.
 template <class L>
 using CplxPassRadices =
     std::conditional_t<L::lanes == 4, RadixList<5, 8, 6, 4, 3>, RadixList<5, 8, 6, 4, 3, 2>>;
 
-/* The same for the real passes. With eight lanes, the number of vectors is a multiple of 16, so an
-   8 or a 6 takes the 2 there too. */
+// The same for the real passes. With eight lanes, the number of vectors is a multiple of 16, so an
+// 8 or a 6 takes the 2 there too.
 template <class L>
 using RealPassRadices =
     std::conditional_t<L::lanes == 1, RadixList<5, 8, 6, 4, 3, 2>, RadixList<5, 8, 6, 4, 3>>;
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_PASSES_RADIX_HPP */
+#endif  // PFFFT_FFT_PASSES_RADIX_HPP

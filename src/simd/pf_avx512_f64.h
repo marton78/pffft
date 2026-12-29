@@ -36,19 +36,17 @@
 #include "../pffft_config.h"
 #include "pf_may_alias.h"
 
-/*
-  Double precision with eight lanes (AVX-512F and FMA, x86-64): the struct
-  PF_OPS_EIGHT, next to the four-lane struct of pf_avx_f64.h (PF_OPS).
-  new_setup() in src/fft/api.hpp decides which transforms run with it.
-  PFFFT_DISABLE_WIDE leaves it out, as it does the wider kernels of float.
-  It needs AVX-512F and FMA, no other extension of AVX-512.
-*/
+// Double precision with eight lanes (AVX-512F and FMA, x86-64): the struct
+// PF_OPS_EIGHT, next to the four-lane struct of pf_avx_f64.h (PF_OPS).
+// new_setup() in src/fft/api.hpp decides which transforms run with it.
+// PFFFT_DISABLE_WIDE leaves it out, as it does the wider kernels of float.
+// It needs AVX-512F and FMA, no other extension of AVX-512.
 #if defined(__AVX512F__) && defined(__FMA__) && defined(__x86_64__)
 #  include <immintrin.h>
-/* the vectors aligned to 16 bytes, so that the transforms take the buffers
-   that the four-lane structs take (see pf_avx_f64.h): GCC, Clang and
-   clang-cl then load and store them with vmovupd, which costs nothing on
-   aligned data. */
+// the vectors aligned to 16 bytes, so that the transforms take the buffers
+// that the four-lane structs take (see pf_avx_f64.h): GCC, Clang and
+// clang-cl then load and store them with vmovupd, which costs nothing on
+// aligned data.
 namespace {
 struct Avx512F64x8
 {
@@ -63,7 +61,7 @@ struct Avx512F64x8
     Scalar f[lanes];
   };
   static constexpr int buffer_align = 32;
-  static constexpr int stack_align  = 64; /* the type aligns an array less than its registers */
+  static constexpr int stack_align  = 64;  // the type aligns an array less than its registers
 
   static ALWAYS_INLINE(Vec) zero() { return _mm512_setzero_pd(); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm512_set1_pd(s); }
@@ -74,7 +72,7 @@ struct Avx512F64x8
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm512_fnmadd_pd(a, b, c); }
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm512_loadu_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm512_loadu_pd(p); }
-  /* no prefetch(), which made these transforms slower: see docs/tuning.md */
+  // no prefetch(), which made these transforms slower: see docs/tuning.md
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
@@ -100,7 +98,7 @@ struct Avx512F64x8
     r7 = p[7 * st];
     transpose8(r0, r1, r2, r3, r4, r5, r6, r7);
   }
-  /* The stores are whole vectors. Their order does not matter, so the last argument is not used. */
+  // The stores are whole vectors. Their order does not matter, so the last argument is not used.
   static ALWAYS_INLINE(void) store_transpose8(Vec* p, int st, Vec r0, Vec r1, Vec r2, Vec r3,
                                               Vec r4, Vec r5, Vec r6, Vec r7, bool = false)
   {
@@ -118,14 +116,14 @@ struct Avx512F64x8
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return _mm512_mask_blend_pd(0x0F, a, b); }
 
 private:
-  /* lane indices of _mm512_permutex2var_pd(a, idx, b): 0-7 from a, 8-15 from b */
+  // lane indices of _mm512_permutex2var_pd(a, idx, b): 0-7 from a, 8-15 from b
   static ALWAYS_INLINE(__m512i) idx(int i0, int i1, int i2, int i3, int i4, int i5, int i6, int i7)
   {
     return _mm512_set_epi64(i7, i6, i5, i4, i3, i2, i1, i0);
   }
 
-  /* pairs of rows (unpack), then pairs of pairs of 128-bit lanes
-     (permutex2var), then the two 256-bit halves (shuffle_f64x2) */
+  // pairs of rows (unpack), then pairs of pairs of 128-bit lanes
+  // (permutex2var), then the two 256-bit halves (shuffle_f64x2)
   static ALWAYS_INLINE(void) transpose8(Vec& r0, Vec& r1, Vec& r2, Vec& r3, Vec& r4, Vec& r5,
                                         Vec& r6, Vec& r7)
   {
@@ -135,11 +133,11 @@ private:
     const Vec     t6 = _mm512_unpacklo_pd(r6, r7), t7 = _mm512_unpackhi_pd(r6, r7);
     const __m512i lo = idx(0, 1, 8, 9, 4, 5, 12, 13);
     const __m512i hi = idx(2, 3, 10, 11, 6, 7, 14, 15);
-    const Vec     u0 = _mm512_permutex2var_pd(t0, lo, t2); /* columns 0, 4 of rows 0-3 */
-    const Vec     u1 = _mm512_permutex2var_pd(t1, lo, t3); /* 1, 5 */
-    const Vec     u2 = _mm512_permutex2var_pd(t0, hi, t2); /* 2, 6 */
-    const Vec     u3 = _mm512_permutex2var_pd(t1, hi, t3); /* 3, 7 */
-    const Vec     v0 = _mm512_permutex2var_pd(t4, lo, t6); /* the same of rows 4-7 */
+    const Vec     u0 = _mm512_permutex2var_pd(t0, lo, t2);  // columns 0, 4 of rows 0-3
+    const Vec     u1 = _mm512_permutex2var_pd(t1, lo, t3);  // 1, 5
+    const Vec     u2 = _mm512_permutex2var_pd(t0, hi, t2);  // 2, 6
+    const Vec     u3 = _mm512_permutex2var_pd(t1, hi, t3);  // 3, 7
+    const Vec     v0 = _mm512_permutex2var_pd(t4, lo, t6);  // the same of rows 4-7
     const Vec     v1 = _mm512_permutex2var_pd(t5, lo, t7);
     const Vec     v2 = _mm512_permutex2var_pd(t4, hi, t6);
     const Vec     v3 = _mm512_permutex2var_pd(t5, hi, t7);
@@ -153,8 +151,8 @@ private:
     r7               = _mm512_shuffle_f64x2(u3, v3, 0xEE);
   }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS_EIGHT Avx512F64x8
 #endif
 
-#endif /* PF_AVX512_F64_H */
+#endif  // PF_AVX512_F64_H

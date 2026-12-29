@@ -1,17 +1,17 @@
-/* The names of one copy of pffft (docs/architecture.md): a copy has one precision and one set of
-   SIMD instructions, and is one compilation of pffft_priv_impl.hpp.
-
-   PFFFT_PRECISION_DOUBLE, PFFFT_DISPATCH and PFFFT_VARIANT_ID (pffft_config.h) say which copy it is.
-   Without them it is the one for float in a library that does not dispatch at run time.
-
-     Library        Copy                 PFFFT_PREFIX, for example
-     one copy per precision              pffft_                 pffftd_
-     several        the baseline         pffft_baseline_        pffftd_baseline_
-     SIMD variants  the variant <id>     pffft_<id>_            pffftd_<id>_
-
-   All functions of a copy with C linkage have this prefix. So the copies can be linked together, and
-   tools can tell them apart. The public names are those of the only copy, or of the functions in
-   dispatch/pffft_dispatch_impl.h, which call a copy. */
+// The names of one copy of pffft (docs/architecture.md): a copy has one precision and one set of
+// SIMD instructions, and is one compilation of pffft_priv_impl.hpp.
+//
+// PFFFT_PRECISION_DOUBLE, PFFFT_DISPATCH and PFFFT_VARIANT_ID (pffft_config.h) say which copy it
+// is. Without them it is the one for float in a library that does not dispatch at run time.
+//
+//   Library        Copy                 PFFFT_PREFIX, for example
+//   one copy per precision              pffft_                 pffftd_
+//   several        the baseline         pffft_baseline_        pffftd_baseline_
+//   SIMD variants  the variant <id>     pffft_<id>_            pffftd_<id>_
+//
+// All functions of a copy with C linkage have this prefix. So the copies can be linked together,
+// and tools can tell them apart. The public names are those of the only copy, or of the functions
+// in dispatch/pffft_dispatch_impl.h, which call a copy.
 
 #ifndef PFFFT_NAMES_H
 #define PFFFT_NAMES_H
@@ -19,8 +19,8 @@
 #include "pf_concat.h"
 #include "pffft_config.h"
 
-/* the public header of the precision, the prefix of the public functions, and the public type of a
-   setup */
+// the public header of the precision, the prefix of the public functions, and the public type of a
+// setup
 #ifdef PFFFT_PRECISION_DOUBLE
 #  include "pffft_double.h"
 #  define PFFFT_NAME_STEM pffftd_
@@ -41,23 +41,23 @@
 #  define PFFFT_PREFIX PF_VCAT(PFFFT_NAME_STEM, baseline_)
 #endif
 
-/* a function of this copy: PF_VNAME(new_setup) */
+// a function of this copy: PF_VNAME(new_setup)
 #define PF_VNAME(name) PF_VCAT(PFFFT_PREFIX, name)
 
-/* a function of the self-test of this copy: PF_VALIDATE_NAME(simd) */
+// a function of the self-test of this copy: PF_VALIDATE_NAME(simd)
 #define PF_VALIDATE_NAME(name) PF_VCAT3(validate_, PFFFT_PREFIX, name)
 
-/* a function that all copies of a precision share: PF_PUBLIC_NAME(aligned_malloc) */
+// a function that all copies of a precision share: PF_PUBLIC_NAME(aligned_malloc)
 #define PF_PUBLIC_NAME(name) PF_VCAT(PFFFT_NAME_STEM, name)
 
-/* PF_EXTERN_C stands before a function or a variable of this copy with C linkage, and before the
-   declarations of what the copy uses of other sources. With several copies, all of these are
-   hidden: only the functions of pffft_dispatch_impl.h are public. With one copy, the public header
-   says which functions are exported. */
+// PF_EXTERN_C stands before a function or a variable of this copy with C linkage, and before the
+// declarations of what the copy uses of other sources. With several copies, all of these are
+// hidden: only the functions of pffft_dispatch_impl.h are public. With one copy, the public header
+// says which functions are exported.
 #ifdef PFFFT_DISPATCH
 #  define PF_EXTERN_C extern "C" PFFFT_HIDDEN
 #else
 #  define PF_EXTERN_C extern "C"
 #endif
 
-#endif /* PFFFT_NAMES_H */
+#endif  // PFFFT_NAMES_H

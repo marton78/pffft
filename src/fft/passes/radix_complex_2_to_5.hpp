@@ -1,12 +1,12 @@
-/* The complex passes of radix 2, 3, 4 and 5, which have twiddles: CplxPass<L, 2> to
-   CplxPass<L, 5>, with their four-lane kernels. The comment of CplxPass<L, 3> explains the
-   structure of all pass templates.
-
-   Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
-   The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
-   number of complex ones. passb4_il is a last pass that writes its output interleaved.
-
-   License: see pffft_priv_impl.hpp. */
+// The complex passes of radix 2, 3, 4 and 5, which have twiddles: CplxPass<L, 2> to
+// CplxPass<L, 5>, with their four-lane kernels. The comment of CplxPass<L, 3> explains the
+// structure of all pass templates.
+//
+// Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
+// The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
+// number of complex ones. passb4_il is a last pass that writes its output interleaved.
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP
 #define PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP
@@ -20,12 +20,10 @@
 #include <cassert>
 
 namespace {
-/*
-  The complex radix-2 pass, forward (fsign = -1) and backward (+1), a
-  template of the layout L (layout.hpp). passf2 is its only kernel,
-  without flags (PF_ALL, ...). fsign is only a factor of the twiddles here, and
-  stays a variable. Transforms with four lanes have no such pass (CplxPassRadices).
-*/
+// The complex radix-2 pass, forward (fsign = -1) and backward (+1), a
+// template of the layout L (layout.hpp). passf2 is its only kernel,
+// without flags (PF_ALL, ...). fsign is only a factor of the twiddles here, and
+// stays a variable. Transforms with four lanes have no such pass (CplxPassRadices).
 template <class L> struct CplxPass<L, 2>
 {
   static_assert(L::lanes != 4, "with four lanes, an 8 or a 6 takes the 2");
@@ -67,39 +65,35 @@ template <class L> struct CplxPass<L, 2>
     }
   }
 
-  /* the kernel for the pass */
+  // the kernel for the pass
   static ALWAYS_INLINE(void) call(int /* pf */, int ido, int l1, const Vec* RESTRICT cc,
                                   Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
   {
     passf2(ido, l1, cc, ch, wa, fsign);
   }
 };
-} /* namespace */
+}  // namespace
 
-/*
-  The radix-3/5 twiddle constants are written as full-precision double literals
-  without an 'f' suffix, for the copies whose Scalar is double. In single
-  precision the values round to the same floats as literals with the suffix.
-
-  ido == 2 is one complex element per row: the driver of the passes counts it
-  as ido = 1. It is the last pass of a complex transform whose Ncvec has no
-  factor 4, which is only possible with one lane (factorize_complex). The loop
-  then runs once per k, with the twiddles 1 and 0 that pass_twiddles
-  writes for the first element of each leg.
-*/
+// The radix-3/5 twiddle constants are written as full-precision double literals
+// without an 'f' suffix, for the copies whose Scalar is double. In single
+// precision the values round to the same floats as literals with the suffix.
+//
+// ido == 2 is one complex element per row: the driver of the passes counts it
+// as ido = 1. It is the last pass of a complex transform whose Ncvec has no
+// factor 4, which is only possible with one lane (factorize_complex). The loop
+// then runs once per k, with the twiddles 1 and 0 that pass_twiddles
+// writes for the first element of each leg.
 namespace {
-/*
-  The complex radix-3 pass, a template of the layout L (layout.hpp):
-  body is its loop, a template of the flags F of the pass (PF_ALL: the
-  prefetches) and of Sign, the sign of the transform (-1 forward, +1 backward),
-  so that Sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out
-  of line, is the kernel that a pass calls. It takes the sign at run time, as
-  fsign, and has both loops, body<F, -1> and body<F, +1>.
-  call() picks passf3<F> for the flags pf of the pass. The
-  out-of-line kernels of a family are named after it, so that the tools
-  that pair functions by name (benchmarks/symbols.py) tell the families
-  apart.
-*/
+// The complex radix-3 pass, a template of the layout L (layout.hpp):
+// body is its loop, a template of the flags F of the pass (PF_ALL: the
+// prefetches) and of Sign, the sign of the transform (-1 forward, +1 backward),
+// so that Sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out
+// of line, is the kernel that a pass calls. It takes the sign at run time, as
+// fsign, and has both loops, body<F, -1> and body<F, +1>.
+// call() picks passf3<F> for the flags pf of the pass. The
+// out-of-line kernels of a family are named after it, so that the tools
+// that pair functions by name (benchmarks/symbols.py) tell the families
+// apart.
 template <class L> struct CplxPass<L, 3>
 {
   using Ops    = typename L::Ops;
@@ -107,15 +101,15 @@ template <class L> struct CplxPass<L, 3>
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
-  /* the radix-3 butterfly of body() and SplitTop::bfly3 for one element: its inputs
-     c[j*s], c[j*s + 1] (j = 0..2), its twiddles w1, w2 (re, im); output j to d[j*ds],
-     d[j*ds + 1]. c and d are not RESTRICT, as in CplxPass<L, 5>::bfly. */
+  // the radix-3 butterfly of body() and SplitTop::bfly3 for one element: its inputs
+  // c[j*s], c[j*s + 1] (j = 0..2), its twiddles w1, w2 (re, im); output j to d[j*ds],
+  // d[j*ds + 1]. c and d are not RESTRICT, as in CplxPass<L, 5>::bfly.
   template <int Sign>
   static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2, Vec* d,
                                   int ds)
   {
-    static const Scalar taur = Scalar(-0.5);                          /* cos(2*pi/3)   */
-    const Scalar        taui = Scalar(0.86602540378443864676) * Sign; /* sin(2*pi/3) = sqrt(3)/2 */
+    static const Scalar taur = Scalar(-0.5);                           // cos(2*pi/3)
+    const Scalar        taui = Scalar(0.86602540378443864676) * Sign;  // sin(2*pi/3) = sqrt(3)/2
     const Reg           tr1  = VADD(c[s], c[2 * s]);
     const Reg           cr1  = SVMADD(taur, tr1, c[0]);
     d[0]                     = VADD(c[0], tr1);
@@ -163,7 +157,7 @@ template <class L> struct CplxPass<L, 3>
     }
   }
 
-  /* the kernel for the flags pf of the pass */
+  // the kernel for the flags pf of the pass
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa, Scalar fsign)
   {
@@ -172,22 +166,20 @@ template <class L> struct CplxPass<L, 3>
     });
   }
 };
-} /* namespace */
+}  // namespace
 
 namespace {
-/*
-  The complex radix-4 pass, a template of the layout L, as CplxPass<L, 3>: body
-  picks the loop for the flags F and the length of the pass, passf4<F> is
-  the out-of-line kernel, and call() picks the kernel for the pass. The kernels are:
-
-    passf4<0>                    the plain loop
-    passf4<PF_ALL>               with the prefetches (L::prefetch)
-    passf4<PF_LINES>, + PF_ALL   whole-line stores (16-byte vectors; lines)
-    passf4<PF_ROWS>, + PF_ALL    the row kernels (L::wide)
-    passf4<PF_RI4>, + PF_ALL, + PF_LINES, + both
-                                 the [re | im] kernels of the last pass
-                                 (ido == 2; L::wide)
-*/
+// The complex radix-4 pass, a template of the layout L, as CplxPass<L, 3>: body
+// picks the loop for the flags F and the length of the pass, passf4<F> is
+// the out-of-line kernel, and call() picks the kernel for the pass. The kernels are:
+//
+//   passf4<0>                    the plain loop
+//   passf4<PF_ALL>               with the prefetches (L::prefetch)
+//   passf4<PF_LINES>, + PF_ALL   whole-line stores (16-byte vectors; lines)
+//   passf4<PF_ROWS>, + PF_ALL    the row kernels (L::wide)
+//   passf4<PF_RI4>, + PF_ALL, + PF_LINES, + both
+//                                the [re | im] kernels of the last pass
+//                                (ido == 2; L::wide)
 template <class L> struct CplxPass<L, 4>
 {
   using Ops     = typename L::Ops;
@@ -197,15 +189,15 @@ template <class L> struct CplxPass<L, 4>
   using Wide    = typename L::Wide;
   using WideVec = typename L::WideVec;
 
-  /* The flag PF_LINES, if the pass has kernels with whole-line stores. These kernels write two
-     elements per stream at a time, which are four 16-byte vectors. One element of 32-byte vectors
-     is already a whole line, so there the other kernels store whole lines too. */
+  // The flag PF_LINES, if the pass has kernels with whole-line stores. These kernels write two
+  // elements per stream at a time, which are four 16-byte vectors. One element of 32-byte vectors
+  // is already a whole line, so there the other kernels store whole lines too.
   static constexpr int lines = sizeof(Vec) == 16 ? PF_LINES : 0;
 
-  /* the radix-4 butterfly of body() (and SplitTop::bfly4) for one element:
-     its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
-     output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
-     (the plain loops store into ch, the whole-line ones into a local block) */
+  // the radix-4 butterfly of body() (and SplitTop::bfly4) for one element:
+  // its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
+  // output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
+  // (the plain loops store into ch, the whole-line ones into a local block)
   template <int Sign>
   static ALWAYS_INLINE(void) bfly(const Vec* RESTRICT c, int s, const Scalar* w1, const Scalar* w2,
                                   const Scalar* w3, Vec* RESTRICT d, int ds)
@@ -214,7 +206,7 @@ template <class L> struct CplxPass<L, 4>
     const Reg tr2 = VADD(c[0], c[2 * s + 0]);
     const Reg ti1 = VSUB(c[1], c[2 * s + 1]);
     const Reg ti2 = VADD(c[1], c[2 * s + 1]);
-    const Reg tr4 = VSUB(c[3 * s + 1], c[1 * s + 1]); /* times Sign below */
+    const Reg tr4 = VSUB(c[3 * s + 1], c[1 * s + 1]);  // times Sign below
     const Reg ti4 = VSUB(c[1 * s + 0], c[3 * s + 0]);
     const Reg tr3 = VADD(c[s + 0], c[3 * s + 0]);
     const Reg ti3 = VADD(c[s + 1], c[3 * s + 1]);
@@ -247,8 +239,8 @@ template <class L> struct CplxPass<L, 4>
     d[3 * ds + 1] = ci3;
   }
 
-  /* the butterfly of body() with ido == 2 (no twiddles) for the block c:
-     output j to d[j*ds], d[j*ds + 1] */
+  // the butterfly of body() with ido == 2 (no twiddles) for the block c:
+  // output j to d[j*ds], d[j*ds + 1]
   template <int Sign>
   static ALWAYS_INLINE(void) bfly2(const Vec* RESTRICT c, Vec* RESTRICT d, int ds)
   {
@@ -257,7 +249,7 @@ template <class L> struct CplxPass<L, 4>
     const Reg     tr2 = VADD(c[0], c[2 * ido + 0]);
     const Reg     ti1 = VSUB(c[1], c[2 * ido + 1]);
     const Reg     ti2 = VADD(c[1], c[2 * ido + 1]);
-    const Reg     ti4 = VSUB(c[1 * ido + 0], c[3 * ido + 0]); /* times Sign below */
+    const Reg     ti4 = VSUB(c[1 * ido + 0], c[3 * ido + 0]);  // times Sign below
     const Reg     tr4 = VSUB(c[3 * ido + 1], c[1 * ido + 1]);
     const Reg     tr3 = VADD(c[ido + 0], c[3 * ido + 0]);
     const Reg     ti3 = VADD(c[ido + 1], c[3 * ido + 1]);
@@ -272,10 +264,10 @@ template <class L> struct CplxPass<L, 4>
     d[3 * ds + 1] = sub_signed<L, Sign>(ti1, ti4);
   }
 
-  /* body() with E elements per step: 1, or 2 with PF_LINES
-     and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
-     a whole 64-byte line, at a time (with 32-byte vectors one element already
-     is one). With ido == 2 the elements are those of E consecutive k. */
+  // body() with E elements per step: 1, or 2 with PF_LINES
+  // and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
+  // a whole 64-byte line, at a time (with 32-byte vectors one element already
+  // is one). With ido == 2 the elements are those of E consecutive k.
   template <int F, int Sign, int E>
   static ALWAYS_INLINE(void) steps(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
@@ -287,7 +279,7 @@ template <class L> struct CplxPass<L, 4>
         if constexpr (E == 1) {
           bfly2<Sign>(cc, ch, l1ido);
         } else {
-          Reg o[8], q[8]; /* the outputs of the two elements */
+          Reg o[8], q[8];  // the outputs of the two elements
           bfly2<Sign>(cc, o, 2);
           bfly2<Sign>(cc + 4 * ido, q, 2);
           for (int j = 0; j < 4; ++j) {
@@ -322,19 +314,19 @@ template <class L> struct CplxPass<L, 4>
     }
   }
 
-  /* body() for ido > 2 and an even l1: the same row of the blocks k and
-     k+1 in each register (see L::wide). Input j of element i/2 of block k is
-     cc[i + j*ido], of block k+1 cc[i + (j+4)*ido]; output j goes to
-     ch[i + j*l1ido], of block k+1 to ch[i + j*l1ido + ido]. The loop steps
-     only three input and four output pointers and addresses all sixteen
-     streams from them, so that no address has to be reloaded from the stack. */
+  // body() for ido > 2 and an even l1: the same row of the blocks k and
+  // k+1 in each register (see L::wide). Input j of element i/2 of block k is
+  // cc[i + j*ido], of block k+1 cc[i + (j+4)*ido]; output j goes to
+  // ch[i + j*l1ido], of block k+1 to ch[i + j*l1ido + ido]. The loop steps
+  // only three input and four output pointers and addresses all sixteen
+  // streams from them, so that no address has to be reloaded from the stack.
   template <int F, int Sign>
   static ALWAYS_INLINE(void) rows2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
   {
     const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
-      /* the rows 0, 3 and 6 of the eight of the blocks k and k+1 */
+      // the rows 0, 3 and 6 of the eight of the blocks k and k+1
       const Vec* x0 = cc;
       const Vec* x3 = cc + 3 * ido;
       const Vec* x6 = cc + 6 * ido;
@@ -354,7 +346,7 @@ template <class L> struct CplxPass<L, 4>
         const WideVec x2i = Wide::load2(x0 + 2 * ido + 1, x6 + 1);
         const WideVec x3r = Wide::load2(x3, x3 + 4 * ido);
         const WideVec x3i = Wide::load2(x3 + 1, x3 + 4 * ido + 1);
-        /* as bfly */
+        // as bfly
         const WideVec tr1 = Wide::sub(x0r, x2r);
         const WideVec tr2 = Wide::add(x0r, x2r);
         const WideVec ti1 = Wide::sub(x0i, x2i);
@@ -385,8 +377,8 @@ template <class L> struct CplxPass<L, 4>
     }
   }
 
-  /* the butterfly of ri2 (no twiddles) for the element at c, its four inputs [re | im]:
-     output j to yj */
+  // the butterfly of ri2 (no twiddles) for the element at c, its four inputs [re | im]:
+  // output j to yj
   template <int Sign>
   static ALWAYS_INLINE(void) bfly_ri(const Vec* RESTRICT c, WideVec& y0, WideVec& y1, WideVec& y2,
                                      WideVec& y3)
@@ -401,21 +393,21 @@ template <class L> struct CplxPass<L, 4>
     y3               = wide_sub_signed<L, Sign>(t1, t4);
   }
 
-  /* body() for ido == 2 (no twiddles): each element as [re | im] in one
-     register (see L::wide), E of them per step, 1 or 2. 2 is for PF_LINES: each
-     output stream gets a whole 64-byte line, its two halves stored one after
-     the other, as steps() stores its four vectors. */
+  // body() for ido == 2 (no twiddles): each element as [re | im] in one
+  // register (see L::wide), E of them per step, 1 or 2. 2 is for PF_LINES: each
+  // output stream gets a whole 64-byte line, its two halves stored one after
+  // the other, as steps() stores its four vectors.
   template <int F, int Sign, int E, bool Interleaved>
   static ALWAYS_INLINE(void) ri2(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2 * E) {
-      /* With pointers that step instead, Clang needs one more instruction in the loop. */
+      // With pointers that step instead, Clang needs one more instruction in the loop.
       const Vec* x = cc + 4 * k;
       Vec*       y = ch + k;
       WideVec    y0, y1, y2, y3;
 
-      [[maybe_unused]] WideVec z0, z1, z2, z3; /* the second element */
+      [[maybe_unused]] WideVec z0, z1, z2, z3;  // the second element
       if (F & PF_ALL) prefetch_rows<L, 4>(y, l1ido);
       bfly_ri<Sign>(x, y0, y1, y2, y3);
       if constexpr (E == 2) bfly_ri<Sign>(x + 8, z0, z1, z2, z3);
@@ -450,10 +442,10 @@ template <class L> struct CplxPass<L, 4>
     }
   }
 
-  /* The loop of passb4_il: body with ido == 2, Sign == +1 and the outputs
-     interleaved. With PF_LINES (and 16-byte vectors) it takes two elements per
-     step, so that each output stream gets a whole 64-byte line at a time, as
-     steps() stores them. l1 must then be even. */
+  // The loop of passb4_il: body with ido == 2, Sign == +1 and the outputs
+  // interleaved. With PF_LINES (and 16-byte vectors) it takes two elements per
+  // step, so that each output stream gets a whole 64-byte line at a time, as
+  // steps() stores them. l1 must then be even.
   template <int F>
   static ALWAYS_INLINE(void) body_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
@@ -466,7 +458,7 @@ template <class L> struct CplxPass<L, 4>
     const int l1ido = 2 * l1;
     for (int k = 0; k < l1ido; k += 2 * E, ch += 2 * E, cc += 8 * E) {
       Reg                  o[8];
-      [[maybe_unused]] Reg q[8]; /* the second element */
+      [[maybe_unused]] Reg q[8];  // the second element
       if (F & PF_ALL) prefetch_rows<L, 4>(ch, l1ido);
       bfly2<+1>(cc, o, 2);
       if constexpr (E == 1) {
@@ -501,24 +493,24 @@ template <class L> struct CplxPass<L, 4>
     }
   }
 
-  /* The last pass of the backward complex transform (ido == 1, radix 8, 6
-     or 4, as factorize_complex puts them last) with its output interleaved, for
-     cfftb_il_ps: the INTERLEAVE2 sweep after the transform, fused with the
-     pass. The same butterflies, so the same bits. pf as for call(); the
-     loops are all in this one kernel. */
+  // The last pass of the backward complex transform (ido == 1, radix 8, 6
+  // or 4, as factorize_complex puts them last) with its output interleaved, for
+  // cfftb_il_ps: the INTERLEAVE2 sweep after the transform, fused with the
+  // pass. The same butterflies, so the same bits. pf as for call(); the
+  // loops are all in this one kernel.
   static NEVER_INLINE(void) passb4_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
   {
-    /* a step with whole lines takes two blocks */
+    // a step with whole lines takes two blocks
     if (l1 % 2 == 1) pf &= ~PF_LINES;
     with_flags<L, 0, PF_RI4 | lines | PF_ALL>(
         pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body_il<flags>(l1, cc, ch); });
   }
 
-  /* the kernel for the flags pf of the pass:
-     - the [re | im] kernel, if pf has PF_RI4 and ido == 2;
-     - else the row kernel, if pf has PF_ROWS without PF_LINES and the pass has two blocks to pair
-       (ido > 2, l1 even);
-     - else the ordinary loop. */
+  // the kernel for the flags pf of the pass:
+  // - the [re | im] kernel, if pf has PF_RI4 and ido == 2;
+  // - else the row kernel, if pf has PF_ROWS without PF_LINES and the pass has two blocks to pair
+  //   (ido > 2, l1 even);
+  // - else the ordinary loop.
   static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa, Scalar fsign)
   {
@@ -534,25 +526,23 @@ template <class L> struct CplxPass<L, 4>
     }
   }
 
-  /* the kernel of the last pass with its output interleaved */
+  // the kernel of the last pass with its output interleaved
   static ALWAYS_INLINE(void) backward_il(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     passb4_il(l1, cc, ch, pf);
   }
 };
-} /* namespace */
+}  // namespace
 
 namespace {
-/*
-  The complex radix-5 pass, forward (fsign = -1) and backward (+1), a
-  template of the layout L, as CplxPass<L, 3>: body is its loop, passf5 the
-  out-of-line kernel. There is only that one, so call() ignores the flags.
-
-  No prefetches here: single precision loses with them about as much as
-  double precision gains (docs/tuning.md).
-
-  ido == 2 as for radix 3
-*/
+// The complex radix-5 pass, forward (fsign = -1) and backward (+1), a
+// template of the layout L, as CplxPass<L, 3>: body is its loop, passf5 the
+// out-of-line kernel. There is only that one, so call() ignores the flags.
+//
+// No prefetches here: single precision loses with them about as much as
+// double precision gains (docs/tuning.md).
+//
+// ido == 2 as for radix 3
 template <class L> struct CplxPass<L, 5>
 {
   using Ops    = typename L::Ops;
@@ -560,22 +550,22 @@ template <class L> struct CplxPass<L, 5>
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
-  static constexpr Scalar sin1 = Scalar(0.95105651629515357212); /* sin(2*pi/5) */
-  static constexpr Scalar sin2 = Scalar(0.58778525229247312917); /* sin(4*pi/5) */
+  static constexpr Scalar sin1 = Scalar(0.95105651629515357212);  // sin(2*pi/5)
+  static constexpr Scalar sin2 = Scalar(0.58778525229247312917);  // sin(4*pi/5)
 
-  /* the radix-5 butterfly of body() and SplitTop::bfly5 for one element: its inputs
-     c[j*s], c[j*s + 1] (j = 0..4), its twiddles w1..w4 (re, im); output j to d[j*ds],
-     d[j*ds + 1]. c and d are not RESTRICT: with it, GCC for arm64 makes the loop of
-     SplitTop::body longer in double precision. ti11 and ti12 are Sign * sin1 and
-     Sign * sin2. body() computes them before its loop: LD_PS1 can need them in memory,
-     and GCC for 32-bit Arm stores them for each element if they are variables of bfly. */
+  // the radix-5 butterfly of body() and SplitTop::bfly5 for one element: its inputs
+  // c[j*s], c[j*s + 1] (j = 0..4), its twiddles w1..w4 (re, im); output j to d[j*ds],
+  // d[j*ds + 1]. c and d are not RESTRICT: with it, GCC for arm64 makes the loop of
+  // SplitTop::body longer in double precision. ti11 and ti12 are Sign * sin1 and
+  // Sign * sin2. body() computes them before its loop: LD_PS1 can need them in memory,
+  // and GCC for 32-bit Arm stores them for each element if they are variables of bfly.
   template <int Sign>
   static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2,
                                   const Scalar* w3, const Scalar* w4, const Scalar& ti11,
                                   const Scalar& ti12, Vec* d, int ds)
   {
-    static const Scalar tr11 = Scalar(0.30901699437494742410);  /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-    static const Scalar tr12 = Scalar(-0.80901699437494742410); /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
+    static const Scalar tr11 = Scalar(0.30901699437494742410);   // cos(2*pi/5) = (sqrt(5)-1)/4
+    static const Scalar tr12 = Scalar(-0.80901699437494742410);  // cos(4*pi/5) = -(sqrt(5)+1)/4
     const Reg           ti4  = VSUB(c[s + 1], c[4 * s + 1]);
     const Reg           ti1  = VADD(c[s + 1], c[4 * s + 1]);
     const Reg           ti3  = VSUB(c[2 * s + 1], c[3 * s + 1]);
@@ -646,13 +636,13 @@ template <class L> struct CplxPass<L, 5>
     }
   }
 
-  /* the kernel for the pass */
+  // the kernel for the pass
   static ALWAYS_INLINE(void) call(int /* pf */, int ido, int l1, const Vec* RESTRICT cc,
                                   Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
   {
     passf5(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido, fsign);
   }
 };
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP */
+#endif  // PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP

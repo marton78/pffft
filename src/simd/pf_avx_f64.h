@@ -40,23 +40,23 @@
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-/* AVX, double, 4 lanes: the operations as pf_ops.h describes them */
+// AVX, double, 4 lanes: the operations as pf_ops.h describes them
 #if defined(__AVX__)
 #  include <immintrin.h>
-/* Two alignments matter here:
-   - The interface asks for buffers aligned to 32 bytes, with every x86 backend
-     for double (pffft_double.h). buffer_align says so. The assertions of a
-     debug build check it.
-   - The type Vec tells the compiler which addresses the instructions must take.
-     The vectors of the SSE2 backend are aligned to 16 bytes, so a release build
-     with that backend also runs on buffers aligned to 16 bytes, such as those of
-     glibc's malloc.
-   A build that dispatches at run time must not fault on such a buffer when it
-   chooses AVX instead of SSE2. So Vec is aligned to 16 bytes instead of 32 in its
-   variants above the baseline (PFFFT_VARIANT_ID). GCC, Clang and clang-cl then
-   load and store with vmovupd, which takes any address and is as fast as vmovapd
-   on aligned data. With 32 bytes they emit vmovapd, which faults on a buffer
-   aligned to 16 bytes. */
+// Two alignments matter here:
+// - The interface asks for buffers aligned to 32 bytes, with every x86 backend
+//   for double (pffft_double.h). buffer_align says so. The assertions of a
+//   debug build check it.
+// - The type Vec tells the compiler which addresses the instructions must take.
+//   The vectors of the SSE2 backend are aligned to 16 bytes, so a release build
+//   with that backend also runs on buffers aligned to 16 bytes, such as those of
+//   glibc's malloc.
+// A build that dispatches at run time must not fault on such a buffer when it
+// chooses AVX instead of SSE2. So Vec is aligned to 16 bytes instead of 32 in its
+// variants above the baseline (PFFFT_VARIANT_ID). GCC, Clang and clang-cl then
+// load and store with vmovupd, which takes any address and is as fast as vmovapd
+// on aligned data. With 32 bytes they emit vmovapd, which faults on a buffer
+// aligned to 16 bytes.
 namespace {
 struct AvxF64x4
 {
@@ -65,15 +65,15 @@ struct AvxF64x4
   using Scalar = double;
 #ifdef PFFFT_VARIANT_ID
   using Vec __attribute__((aligned(16))) = __m256d;
-  static constexpr int stack_align       = 64; /* the type aligns an array less than its registers */
+  static constexpr int stack_align       = 64;  // the type aligns an array less than its registers
 #else
   using Vec                        = __m256d;
   static constexpr int stack_align = alignof(Vec);
 #endif
   using Reg = Vec;
-  /* The union has the alignment of Vec. The attribute "packed" is there for
-     clang-cl, which follows Microsoft's ABI. Without the attribute, this ABI
-     gives the union the 32 bytes of __m256d. */
+  // The union has the alignment of Vec. The attribute "packed" is there for
+  // clang-cl, which follows Microsoft's ABI. Without the attribute, this ABI
+  // gives the union the 32 bytes of __m256d.
   union __attribute__((packed, aligned(alignof(Vec)))) PF_MAY_ALIAS Union
   {
     Vec    v;
@@ -94,18 +94,18 @@ struct AvxF64x4
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_pd(p); }
   static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0); }
 
-  /* two shuffles within the 128-bit lanes and two across them */
+  // two shuffles within the 128-bit lanes and two across them
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
-    const Vec even = _mm256_unpacklo_pd(a, b); /* a0 b0 a2 b2 */
-    const Vec odd  = _mm256_unpackhi_pd(a, b); /* a1 b1 a3 b3 */
+    const Vec even = _mm256_unpacklo_pd(a, b);  // a0 b0 a2 b2
+    const Vec odd  = _mm256_unpackhi_pd(a, b);  // a1 b1 a3 b3
     lo             = _mm256_permute2f128_pd(even, odd, 0x20);
     hi             = _mm256_permute2f128_pd(even, odd, 0x31);
   }
   static ALWAYS_INLINE(void) uninterleave2(Vec a, Vec b, Vec& even, Vec& odd)
   {
-    const Vec lo = _mm256_permute2f128_pd(a, b, 0x20); /* a0 a1 b0 b1 */
-    const Vec hi = _mm256_permute2f128_pd(a, b, 0x31); /* a2 a3 b2 b3 */
+    const Vec lo = _mm256_permute2f128_pd(a, b, 0x20);  // a0 a1 b0 b1
+    const Vec hi = _mm256_permute2f128_pd(a, b, 0x31);  // a2 a3 b2 b3
     even         = _mm256_unpacklo_pd(lo, hi);
     odd          = _mm256_unpackhi_pd(lo, hi);
   }
@@ -121,7 +121,7 @@ struct AvxF64x4
     r3           = _mm256_permute2f128_pd(t2, t3, 0x31);
   }
 
-  /* a blend, which is not a shuffle: on Intel it runs on more ports than port 5 */
+  // a blend, which is not a shuffle: on Intel it runs on more ports than port 5
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b) { return _mm256_blend_pd(a, b, 0x3); }
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s)
   {
@@ -137,30 +137,30 @@ struct AvxF64x4
     return _mm256_insertf128_pd(_mm256_castpd128_pd256(_mm256_extractf128_pd(a, 1)), _mm256_castpd256_pd128(a), 1);
   }
 
-  /* The 128-bit halves of a vector as pairs of doubles, for the reorder
-     kernels (fft/steps/reorder.hpp): with them interleave2 into memory and
-     uninterleave2 from memory need no shuffle across the halves, the work of
-     port 5 on Intel. Clang with AVX-512 loads pairs, but stores whole vectors:
-     - It keeps the pairs of the stores apart (two 128-bit stores, the upper
-       half extracted by a shuffle). With AVX2 it joins them into whole vectors
-       again.
-     - Its two-source permutes (vpermt2pd) make whole vectors with fewer
-       shuffles than the pairs take. */
+  // The 128-bit halves of a vector as pairs of doubles, for the reorder
+  // kernels (fft/steps/reorder.hpp): with them interleave2 into memory and
+  // uninterleave2 from memory need no shuffle across the halves, the work of
+  // port 5 on Intel. Clang with AVX-512 loads pairs, but stores whole vectors:
+  // - It keeps the pairs of the stores apart (two 128-bit stores, the upper
+  //   half extracted by a shuffle). With AVX2 it joins them into whole vectors
+  //   again.
+  // - Its two-source permutes (vpermt2pd) make whole vectors with fewer
+  //   shuffles than the pairs take.
 #if defined(__clang__) && defined(__AVX512F__)
   static constexpr PairAccess pair_access = PairAccess::loads;
 #else
   static constexpr PairAccess pair_access = PairAccess::loads_and_stores;
 #endif
-  /* lo = [a0 b0 a2 b2], hi = [a1 b1 a3 b3] */
+  // lo = [a0 b0 a2 b2], hi = [a1 b1 a3 b3]
   static ALWAYS_INLINE(void) pairs(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     lo = _mm256_unpacklo_pd(a, b);
     hi = _mm256_unpackhi_pd(a, b);
   }
-  /* [v0 v1], [v2 v3] to p, aligned to 16 bytes */
+  // [v0 v1], [v2 v3] to p, aligned to 16 bytes
   static ALWAYS_INLINE(void) store_pair_lo(Scalar* p, Vec v) { _mm_store_pd(p, _mm256_castpd256_pd128(v)); }
   static ALWAYS_INLINE(void) store_pair_hi(Scalar* p, Vec v) { _mm_store_pd(p, _mm256_extractf128_pd(v, 1)); }
-  /* [p[0] p[1] q[0] q[1]] */
+  // [p[0] p[1] q[0] q[1]]
   static ALWAYS_INLINE(Vec) load_pairs(const Scalar* p, const Scalar* q)
   {
 #ifdef PFFFT_VARIANT_ID
@@ -170,18 +170,18 @@ struct AvxF64x4
 #endif
   }
 };
-} /* namespace */
+}  // namespace
 #  define PF_OPS AvxF64x4
 #  ifndef __FMA__
 #    define PF_OPS_ARITHMETIC PF_ARITHMETIC_NO_MADD
 #  endif
 
-/* 4 doubles by simd vector */
+// 4 doubles by simd vector
 #  define SIMD_SZ 4
 
 #  define VARCH "AVX"
 
 #endif
 
-#endif /* PF_AVX_F64_H */
+#endif  // PF_AVX_F64_H
 

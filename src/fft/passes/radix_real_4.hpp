@@ -1,8 +1,8 @@
-/* The real pass of radix 4: RealPass<L, 4>.
-
-   Contract: As for RealPass<L, 3> (radix_real_2_3.hpp).
-
-   License: see pffft_priv_impl.hpp. */
+// The real pass of radix 4: RealPass<L, 4>.
+//
+// Contract: As for RealPass<L, 3> (radix_real_2_3.hpp).
+//
+// License: see pffft_priv_impl.hpp.
 
 #ifndef PFFFT_FFT_PASSES_RADIX_REAL_4_HPP
 #define PFFFT_FFT_PASSES_RADIX_REAL_4_HPP
@@ -16,48 +16,44 @@
 
 #include <cstddef>
 
-/*
-  radf4 and radb4 with an even ido, one block k at a time.
-
-  FFTPACK's radf4/radb4 loop over k three times: for i = 0, for the pairs
-  (i-1, i) and, with ido even, for the last element. Each loop walks the
-  whole arrays, so where a row is short, the pass reads and writes them
-  two or three times: three times at ido = 4, 1.5 times at ido = 16 (f32).
-  rowsf and rowsb do the three parts for block k before those for
-  block k+1, with the same arithmetic, so the results are the same bits. Where the rows
-  are long, the edge loops touch few lines, so bodyf and bodyb take these loops
-  for rows of up to row_max_bytes.
-
-  On 64-bit Arm, the input of the pass must also have block_loop_min_bytes or
-  more. This is the size of the L1 data cache of most of these cores. Within
-  that cache, these loops make many transforms slower. docs/tuning.md has the
-  measurements of both limits.
-
-  With PF_LINES the limits do not count: the pass takes these loops for every
-  even ido.
-*/
+// radf4 and radb4 with an even ido, one block k at a time.
+//
+// FFTPACK's radf4/radb4 loop over k three times: for i = 0, for the pairs
+// (i-1, i) and, with ido even, for the last element. Each loop walks the
+// whole arrays, so where a row is short, the pass reads and writes them
+// two or three times: three times at ido = 4, 1.5 times at ido = 16 (f32).
+// rowsf and rowsb do the three parts for block k before those for
+// block k+1, with the same arithmetic, so the results are the same bits. Where the rows
+// are long, the edge loops touch few lines, so bodyf and bodyb take these loops
+// for rows of up to row_max_bytes.
+//
+// On 64-bit Arm, the input of the pass must also have block_loop_min_bytes or
+// more. This is the size of the L1 data cache of most of these cores. Within
+// that cache, these loops make many transforms slower. docs/tuning.md has the
+// measurements of both limits.
+//
+// With PF_LINES the limits do not count: the pass takes these loops for every
+// even ido.
 
 namespace {
-/*
-  The real radix-4 passes, forward and backward, a template of the layout
-  L, as RealPass<L, 3>: bodyf and bodyb pick the loop for the flags pf of the pass,
-  radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
-  the flags F, and forward() and backward() pick the kernel for the pass. The
-  kernels are:
-
-    <0>                    the plain loops, or for short rows the ones block by
-                           block (rowsf, rowsb; see bodyf)
-    <PF_ALL>               with the prefetches (L::prefetch)
-    <PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
-    <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; L::wide
-                           and wide_real_rows)
-
-  In the always-inline functions here, pf and lines are arguments, not template
-  parameters as in the other passes. Their callers pass constants. With
-  template parameters, Clang changes the whole-line loops of radb4 on x86-64:
-  the loop for ido == 4 gets longer and uses the stack more, and the loop for
-  longer rows gets shorter.
-*/
+// The real radix-4 passes, forward and backward, a template of the layout
+// L, as RealPass<L, 3>: bodyf and bodyb pick the loop for the flags pf of the pass,
+// radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
+// the flags F, and forward() and backward() pick the kernel for the pass. The
+// kernels are:
+//
+//   <0>                    the plain loops, or for short rows the ones block by
+//                          block (rowsf, rowsb; see bodyf)
+//   <PF_ALL>               with the prefetches (L::prefetch)
+//   <PF_LINES>, + PF_ALL   whole-line stores (L::whole_lines)
+//   <PF_ROWS>, + PF_ALL    two rows per register (rows2f, rows2b; L::wide
+//                          and wide_real_rows)
+//
+// In the always-inline functions here, pf and lines are arguments, not template
+// parameters as in the other passes. Their callers pass constants. With
+// template parameters, Clang changes the whole-line loops of radb4 on x86-64:
+// the loop for ido == 4 gets longer and uses the stack more, and the loop for
+// longer rows gets shorter.
 template <class L> struct RealPass<L, 4>
 {
   using Ops     = typename L::Ops;
@@ -66,26 +62,26 @@ template <class L> struct RealPass<L, 4>
   using Scalar  = typename L::Scalar;
   using Wide    = typename L::Wide;
   using WideVec = typename L::WideVec;
-  /* the vectors of a 64-byte line, 4 or 2 where the layout has PF_LINES */
+  // the vectors of a 64-byte line, 4 or 2 where the layout has PF_LINES
   static constexpr int per_line = 64 / sizeof(Vec);
-  /* whether the row kernels are built */
+  // whether the row kernels are built
   static constexpr bool wide_rows = L::wide && wide_real_rows;
-  /* bodyf and bodyb take the loop block by block for an even ido, if a row has at
-     most row_max_bytes and the input of the pass at least block_loop_min_bytes
-     (the comment above says why). Each of them has this test in its own `if`:
-     Clang compiles the passes to larger code if an inline function returns the
-     answer. */
+  // bodyf and bodyb take the loop block by block for an even ido, if a row has at
+  // most row_max_bytes and the input of the pass at least block_loop_min_bytes
+  // (the comment above says why). Each of them has this test in its own `if`:
+  // Clang compiles the passes to larger code if an inline function returns the
+  // answer.
   static constexpr size_t row_max_bytes        = 2048;
   static constexpr size_t block_loop_min_bytes = arm64_target ? 64 * 1024 : 0;
 
-  /* The butterflies of the elements at the ends of the rows, which are not in a pair. firstf and
-     firstb are for element 0 of the legs, lastf and lastb for element ido-1, with ido even. The
-     input j is xj, the output j is yj. The versions with leg0 and block do the loads and the
-     stores too. */
+  // The butterflies of the elements at the ends of the rows, which are not in a pair. firstf and
+  // firstb are for element 0 of the legs, lastf and lastb for element ido-1, with ido even. The
+  // input j is xj, the output j is yj. The versions with leg0 and block do the loads and the
+  // stores too.
 
-  /* The four elements of the block: j = 0 and 2 are the first elements of the rows 0 and 2, j = 1
-     and 3 the last elements of the rows 1 and 3. l1ido is a ptrdiff_t because split.hpp has this
-     distance as a size_t. */
+  // The four elements of the block: j = 0 and 2 are the first elements of the rows 0 and 2, j = 1
+  // and 3 the last elements of the rows 1 and 3. l1ido is a ptrdiff_t because split.hpp has this
+  // distance as a size_t.
   static ALWAYS_INLINE(void) firstf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                     Reg& y3)
   {
@@ -105,12 +101,12 @@ template <class L> struct RealPass<L, 4>
     block[2 * ido]     = y2;
     block[4 * ido - 1] = y3;
   }
-  /* The four elements of the block: j = 0 and 2 are the last elements of the rows 0 and 2, j = 1
-     and 3 the first elements of the rows 1 and 3. */
+  // The four elements of the block: j = 0 and 2 are the last elements of the rows 0 and 2, j = 1
+  // and 3 the first elements of the rows 1 and 3.
   static ALWAYS_INLINE(void) lastf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                    Reg& y3)
   {
-    static const Scalar minus_hsqt2 = Scalar(-M_SQRT1_2); /* -sin(pi/4) = -1/sqrt(2) */
+    static const Scalar minus_hsqt2 = Scalar(-M_SQRT1_2);  // -sin(pi/4) = -1/sqrt(2)
     const Reg           ti1         = SVMUL(minus_hsqt2, VADD(x1, x3));
     const Reg           tr1         = SVMUL(minus_hsqt2, VSUB(x3, x1));
     y0                              = VADD(tr1, x0);
@@ -153,7 +149,7 @@ template <class L> struct RealPass<L, 4>
   static ALWAYS_INLINE(void) lastb(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                    Reg& y3)
   {
-    static const Scalar minus_sqrt2 = Scalar(-M_SQRT2); /* -2*sin(pi/4) = -sqrt(2) */
+    static const Scalar minus_sqrt2 = Scalar(-M_SQRT2);  // -2*sin(pi/4) = -sqrt(2)
     const Reg           tr1         = VSUB(x0, x2);
     const Reg           tr2         = VADD(x0, x2);
     const Reg           ti1         = VADD(x3, x1);
@@ -174,10 +170,10 @@ template <class L> struct RealPass<L, 4>
     last[3 * l1ido] = y3;
   }
 
-  /* the butterfly of radf4 for the pair at x of leg 0; the other legs follow at a distance of s.
-     w1 to w3 are the twiddles (re, im) of the pair. y0 and y2 are the pairs of the rows 0 and 2 of
-     the block, y1 and y3 the mirrored pairs of the rows 1 and 3. Each output is stored as soon as
-     it is computed: by bodyf into ch, by rowsf into a local array o, with row j at o + 2*j. */
+  // the butterfly of radf4 for the pair at x of leg 0; the other legs follow at a distance of s.
+  // w1 to w3 are the twiddles (re, im) of the pair. y0 and y2 are the pairs of the rows 0 and 2 of
+  // the block, y1 and y3 the mirrored pairs of the rows 1 and 3. Each output is stored as soon as
+  // it is computed: by bodyf into ch, by rowsf into a local array o, with row j at o + 2*j.
   static ALWAYS_INLINE(void) bflyf(const Vec* RESTRICT x, int s, const Scalar* RESTRICT w1,
                                    const Scalar* RESTRICT w2, const Scalar* RESTRICT w3,
                                    Vec* RESTRICT y0, Vec* RESTRICT y1, Vec* RESTRICT y2,
@@ -207,7 +203,7 @@ template <class L> struct RealPass<L, 4>
     y1[1]         = VSUB(tr4, ti3);
   }
 
-  /* stores a line of 4 or of 2 vectors (per_line) */
+  // stores a line of 4 or of 2 vectors (per_line)
   static ALWAYS_INLINE(void) store_line(Vec* line, Reg v0, Reg v1, Reg v2, Reg v3)
   {
     line[0] = v0;
@@ -221,15 +217,15 @@ template <class L> struct RealPass<L, 4>
     line[1] = v1;
   }
 
-  /* radf4 for an even ido, block by block. The rows ch0 and ch2 of the block
-     fill from the front, ch1 and ch3 (the mirrored pairs) from the back.
-     Without lines, the outputs of each butterfly are stored as they come.
-     With lines, each row is stored in whole 64-byte lines. ido is then a
-     multiple of per_line. A step stores one line per row, from two pairs if a
-     line has 4 vectors, from one pair if it has 2. In the order in which the
-     row is filled, a line starts with the vector carried over from the step
-     before: c0 to c3 for the rows 0 to 3, the first ones from firstf. So the
-     last line ends with e0 to e3 from lastf. The lines are aligned if ch is. */
+  // radf4 for an even ido, block by block. The rows ch0 and ch2 of the block
+  // fill from the front, ch1 and ch3 (the mirrored pairs) from the back.
+  // Without lines, the outputs of each butterfly are stored as they come.
+  // With lines, each row is stored in whole 64-byte lines. ido is then a
+  // multiple of per_line. A step stores one line per row, from two pairs if a
+  // line has 4 vectors, from one pair if it has 2. In the order in which the
+  // row is filled, a line starts with the vector carried over from the step
+  // before: c0 to c3 for the rows 0 to 3, the first ones from firstf. So the
+  // last line ends with e0 to e3 from lastf. The lines are aligned if ch is.
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int pf, const bool lines)
@@ -242,12 +238,12 @@ template <class L> struct RealPass<L, 4>
       Vec* RESTRICT       ch2  = ch0 + 2 * ido;
       Vec* RESTRICT       ch3  = ch0 + 3 * ido;
       Reg                 o[8], q[8], c0, c1, c2, c3, e0, e1, e2, e3;
-      /* The first and the last elements are read from cc: with leg0, Clang keeps more addresses on
-         the stack in the loops of whole lines. */
+      // The first and the last elements are read from cc: with leg0, Clang keeps more addresses on
+      // the stack in the loops of whole lines.
       firstf(cc[k], cc[k + l1ido], cc[k + 2 * l1ido], cc[k + 3 * l1ido], c0, c1, c2, c3);
       if (lines && per_line == 4) {
-        /* the lines ch0[i-2 .. i+1], ch2[i-2 .. i+1], ch1[ic-2 .. ic+1], ch3[ic-2 .. ic+1]
-           from the pairs i and i+2 */
+        // the lines ch0[i-2 .. i+1], ch2[i-2 .. i+1], ch1[ic-2 .. ic+1], ch3[ic-2 .. ic+1]
+        // from the pairs i and i+2
         for (int i = 2; i < ido - 2; i += 4) {
           const int ic = ido - i;
           if (pf & PF_ALL) {
@@ -265,11 +261,11 @@ template <class L> struct RealPass<L, 4>
           store_line(ch3 + ic - 2, q[7], o[6], o[7], c3);
           c3 = q[6];
         }
-        /* the pair i = ido-2 (ic = 2), with the last elements */
+        // the pair i = ido-2 (ic = 2), with the last elements
         bflyf(leg0 + ido - 3, l1ido, wa1 + ido - 4, wa2 + ido - 4, wa3 + ido - 4, o, o + 2, o + 4,
               o + 6);
       } else if (lines) {
-        /* the lines ch0[i-2 .. i-1], ch2[i-2 .. i-1], ch1[ic .. ic+1], ch3[ic .. ic+1] */
+        // the lines ch0[i-2 .. i-1], ch2[i-2 .. i-1], ch1[ic .. ic+1], ch3[ic .. ic+1]
         for (int i = 2; i < ido; i += 2) {
           const int ic = ido - i;
           if (pf & PF_ALL) {
@@ -329,10 +325,10 @@ template <class L> struct RealPass<L, 4>
     }
   }
 
-  /* bodyf for an even ido > 2 and an even l1: the blocks k and k+1 at a time,
-     the pairs of both in each register (see L::wide), the first and the last
-     elements four-lane. For block k+1, the inputs lie ido vectors and the
-     outputs 4*ido vectors after those for block k. */
+  // bodyf for an even ido > 2 and an even l1: the blocks k and k+1 at a time,
+  // the pairs of both in each register (see L::wide), the first and the last
+  // elements four-lane. For block k+1, the inputs lie ido vectors and the
+  // outputs 4*ido vectors after those for block k.
   static ALWAYS_INLINE(void) rows2f(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                     const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                     const Scalar* RESTRICT wa3, const int pf)
@@ -341,9 +337,9 @@ template <class L> struct RealPass<L, 4>
     for (int k = 0; k < l1ido; k += 2 * ido) {
       const Vec*    leg0  = cc + k;
       Vec* RESTRICT block = ch + 4 * k;
-      /* the pairs of the legs 0 and 2; those of the legs 1 and 3 are l1ido after them */
+      // the pairs of the legs 0 and 2; those of the legs 1 and 3 are l1ido after them
       const Vec *x0 = leg0 + 1, *x2 = x0 + 2 * l1ido;
-      /* the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3 */
+      // the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3
       Vec *y0 = block + 1, *y2 = block + 2 * ido + 1;
       Vec *y1 = block + 2 * ido - 3, *y3 = block + 4 * ido - 3;
       firstf(leg0, l1ido, block, ido);
@@ -353,7 +349,7 @@ template <class L> struct RealPass<L, 4>
           prefetch<L, +1>(y0, y0 + 4 * ido, y2, y2 + 4 * ido);
           prefetch<L, -1>(y1, y1 + 4 * ido, y3, y3 + 4 * ido);
         }
-        /* bflyf */
+        // bflyf
         WideVec cr1 = Wide::load2(x0 + l1ido, x0 + l1ido + ido);
         WideVec ci1 = Wide::load2(x0 + l1ido + 1, x0 + l1ido + ido + 1);
         wide_cplxmulconj<L>(cr1, ci1, wa1 + i - 2);
@@ -415,7 +411,7 @@ template <class L> struct RealPass<L, 4>
     for (int k = 0; k < l1ido; k += ido, block += 4 * ido) firstf(cc + k, l1ido, block, ido);
     if (ido < 2) return;
     if (ido == 3) {
-      /* one pair per row: i = 2, ic = 1 */
+      // one pair per row: i = 2, ic = 1
       for (int k = 0; k < l1ido; k += 3) {
         bflyf(cc + k + 1, l1ido, wa1, wa2, wa3, ch + 4 * k + 1, ch + 4 * k + 3, ch + 4 * k + 7,
               ch + 4 * k + 9);
@@ -424,7 +420,7 @@ template <class L> struct RealPass<L, 4>
     }
     if (ido != 2) {
       for (int k = 0; k < l1ido; k += ido) {
-        /* the rows 0 to 3 of the block */
+        // the rows 0 to 3 of the block
         Vec* ch0 = ch + 4 * k;
         Vec* ch1 = ch + 4 * k + ido;
         Vec* ch2 = ch + 4 * k + 2 * ido;
@@ -444,19 +440,19 @@ template <class L> struct RealPass<L, 4>
     for (int k = 0; k < l1ido; k += ido) lastf(cc + k, l1ido, ch + 4 * k, ido);
   }
 
-  /* the butterfly of radb4 for the pair (i-1, i) of the legs: the pair of leg j goes to d[j*ds],
-     d[j*ds + 1], each output as soon as it is computed (into ch, or into a local array o with
-     ds = 2). It takes i and the twiddle arrays, because with pointers to the twiddles of the pair,
-     as bflyf has them, Clang makes the loop of rowsb longer for 64-bit Arm. */
+  // the butterfly of radb4 for the pair (i-1, i) of the legs: the pair of leg j goes to d[j*ds],
+  // d[j*ds + 1], each output as soon as it is computed (into ch, or into a local array o with
+  // ds = 2). It takes i and the twiddle arrays, because with pointers to the twiddles of the pair,
+  // as bflyf has them, Clang makes the loop of rowsb longer for 64-bit Arm.
   static ALWAYS_INLINE(void) bflyb(const Vec* RESTRICT block, int ido, int i,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, Vec* RESTRICT d, int ds)
   {
-    /* x0 and x2 are the pairs of the rows 0 and 2. x1 and x3 are the mirrored pairs of the rows 1
-       and 3, counted back from the end of the row. Clang derives the order of the loads and the
-       registers for the addresses from the grouping of these sums. The grouping for 64-bit Arm
-       makes long transforms much faster on a Cortex-A55. On x86 it would make the loop that stores
-       whole lines use the stack more. */
+    // x0 and x2 are the pairs of the rows 0 and 2. x1 and x3 are the mirrored pairs of the rows 1
+    // and 3, counted back from the end of the row. Clang derives the order of the loads and the
+    // registers for the addresses from the grouping of these sums. The grouping for 64-bit Arm
+    // makes long transforms much faster on a Cortex-A55. On x86 it would make the loop that stores
+    // whole lines use the stack more.
     const Vec* x0 = block + i - 1;
     const Vec* x1 = arm64_target ? block + (2 * ido - i) - 1 : block + 2 * ido - (i + 1);
     const Vec* x2 = arm64_target ? block + (2 * ido + i) - 1 : block + 2 * ido + i - 1;
@@ -489,8 +485,8 @@ template <class L> struct RealPass<L, 4>
     d[3 * ds + 1] = ci3;
   }
 
-  /* radb4 for an even ido, block by block. ch0 to ch3 are row k of the legs;
-     all four fill from the front. lines, c0 to c3 and e0 to e3 as in rowsf. */
+  // radb4 for an even ido, block by block. ch0 to ch3 are row k of the legs;
+  // all four fill from the front. lines, c0 to c3 and e0 to e3 as in rowsf.
   static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                    const Scalar* RESTRICT wa3, const int pf, const bool lines)
@@ -571,10 +567,10 @@ template <class L> struct RealPass<L, 4>
     }
   }
 
-  /* bodyb for an even ido > 2 and an even l1: the blocks k and k+1 at a time,
-     the pairs of both in each register (see L::wide), the first and the last
-     elements four-lane. For block k+1, the inputs lie 4*ido vectors and the
-     outputs ido vectors after those for block k. */
+  // bodyb for an even ido > 2 and an even l1: the blocks k and k+1 at a time,
+  // the pairs of both in each register (see L::wide), the first and the last
+  // elements four-lane. For block k+1, the inputs lie 4*ido vectors and the
+  // outputs ido vectors after those for block k.
   static ALWAYS_INLINE(void) rows2b(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                     const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
                                     const Scalar* RESTRICT wa3, const int pf)
@@ -583,10 +579,10 @@ template <class L> struct RealPass<L, 4>
     for (int k = 0; k < l1ido; k += 2 * ido) {
       const Vec* block = cc + 4 * k;
       Vec*       leg0  = ch + k;
-      /* the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3 */
+      // the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3
       const Vec *x0 = block + 1, *x2 = block + 2 * ido + 1;
       const Vec *x3 = block + 4 * ido - 3, *x1 = block + 2 * ido - 3;
-      /* the pairs of the legs */
+      // the pairs of the legs
       Vec *y0 = leg0 + 1, *y1 = y0 + l1ido, *y2 = y0 + 2 * l1ido, *y3 = y0 + 3 * l1ido;
       firstb(block, ido, leg0, l1ido);
       firstb(block + 4 * ido, ido, leg0 + ido, l1ido);
@@ -602,7 +598,7 @@ template <class L> struct RealPass<L, 4>
                       x3i = Wide::load2(x3 + 1, x3 + 4 * ido + 1);
         const WideVec x1r = Wide::load2(x1, x1 + 4 * ido),
                       x1i = Wide::load2(x1 + 1, x1 + 4 * ido + 1);
-        /* bflyb */
+        // bflyb
         const WideVec tr1 = Wide::sub(x0r, x3r);
         const WideVec tr2 = Wide::add(x0r, x3r);
         const WideVec ti4 = Wide::sub(x2r, x1r);
@@ -658,28 +654,28 @@ template <class L> struct RealPass<L, 4>
       rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
     }
-    /* This loop has a counter and does not advance pointers. With pointers, GCC would make no
-       separate loop for ido == 1, and Clang would unroll the loop for x86. Both make short
-       transforms slower. */
+    // This loop has a counter and does not advance pointers. With pointers, GCC would make no
+    // separate loop for ido == 1, and Clang would unroll the loop for x86. Both make short
+    // transforms slower.
     for (ptrdiff_t k = 0; k < l1; ++k) firstb(cc + 4 * ido * k, ido, ch + ido * k, l1ido);
     if (ido < 2) return;
     if (ido == 3) {
-      /* one pair per row: i = 2, ic = 1 */
+      // one pair per row: i = 2, ic = 1
       for (int k = 0; k < l1ido; k += 3) {
         bflyb(cc + 4 * k, 3, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
       }
       return;
     }
     if (block_loop_min_bytes > 0 && ido == 4) {
-      /* One pair per row here too. The nested loops below are slower, because they compute the
-         addresses for the loop over i again for each row. Without block_loop_min_bytes, rowsb
-         takes every pass with ido == 4. */
+      // One pair per row here too. The nested loops below are slower, because they compute the
+      // addresses for the loop over i again for each row. Without block_loop_min_bytes, rowsb
+      // takes every pass with ido == 4.
       for (int k = 0; k < l1ido; k += 4) {
         bflyb(cc + 4 * k, 4, 2, wa1, wa2, wa3, ch + k + 1, l1ido);
       }
     } else if (ido != 2) {
       for (int k = 0; k < l1ido; k += ido) {
-        Vec* RESTRICT y0 = ch + k + 1; /* the pair of leg 0 */
+        Vec* RESTRICT y0 = ch + k + 1;  // the pair of leg 0
         for (int i = 2; i < ido; i += 2, y0 += 2) {
           if (pf & PF_ALL) prefetch_rows<L, 4>(y0, l1ido);
           bflyb(cc + 4 * k, ido, i, wa1, wa2, wa3, y0, l1ido);
@@ -705,7 +701,7 @@ template <class L> struct RealPass<L, 4>
     bodyb(ido, l1, cc, ch, wa1, wa2, wa3, F);
   }
 
-  /* the kernel for the flags pf of the pass (with_kernel_flags) */
+  // the kernel for the flags pf of the pass (with_kernel_flags)
   static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch, const Scalar* wa)
   {
@@ -722,9 +718,9 @@ template <class L> struct RealPass<L, 4>
   }
 
 private:
-  /* Calls call(FlagSet<F>{}), as with_flags(). F has PF_ROWS if pf has PF_ROWS without PF_LINES and
-     the pass has two blocks to pair (ido even and > 2, l1 even). Else F has PF_LINES if pf has
-     it. */
+  // Calls call(FlagSet<F>{}), as with_flags(). F has PF_ROWS if pf has PF_ROWS without PF_LINES and
+  // the pass has two blocks to pair (ido even and > 2, l1 even). Else F has PF_LINES if pf has
+  // it.
   template <class Call>
   static ALWAYS_INLINE(void) with_kernel_flags(int pf, int ido, int l1, const Call& call)
   {
@@ -737,6 +733,6 @@ private:
     }
   }
 };
-} /* namespace */
+}  // namespace
 
-#endif /* PFFFT_FFT_PASSES_RADIX_REAL_4_HPP */
+#endif  // PFFFT_FFT_PASSES_RADIX_REAL_4_HPP
