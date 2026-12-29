@@ -101,6 +101,7 @@ The kernels and the code around them are in class templates, most with a file of
 | `steps/preprocess_block.hpp` | `PreprocessBlock`: a block of the complex preprocess, with four lanes |
 | `steps/cplx_block8.hpp` | `CplxBlock8`: a block of finalize and preprocess, with eight lanes |
 | `steps/reorder.hpp` | `Reorder`: between the internal and the canonical order |
+| `steps/pair_access.hpp` | `PairMoves`: the canonical order by pairs of scalars, for the steps that also reorder |
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |
 | `sizes.hpp` | the valid lengths |

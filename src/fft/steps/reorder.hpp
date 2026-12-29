@@ -1,9 +1,7 @@
-/* zreorder: from the internal order of a transform's output to the canonical order, and back. Also
-   the access to the canonical order by pairs, for the files after this one, which fuse zreorder
-   with other steps.
+/* zreorder: from the internal order of a transform's output to the canonical order, and back.
 
    Contract: The input and the output of zreorder are different arrays. Only with one lane they can
-   be the same. The last file that uses the macros undefines them.
+   be the same.
 
    Needs: the layout (layout.hpp), Setup (setup.hpp), RealSteps8 (steps_real8.hpp).
 
@@ -17,7 +15,7 @@ namespace {
    of the template in the pragma, so this one is outside. */
 constexpr int reorder_unroll = PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES ? 1 : 8;
 
-/* zreorder, and the access by pairs */
+/* zreorder for a layout */
 template <class L> struct Reorder
 {
   using Ops    = typename L::Ops;
@@ -213,55 +211,6 @@ template <class L> struct Reorder
       }
     }
   }
-
-  /*
-    Pair access (L::load_by_pairs and L::store_by_pairs: AVX double,
-    simd/pf_avx_f64.h). INTERLEAVE2(a, b, ...) makes the
-    pairs [a[j], b[j]], j = 0..3, of which each vector holds two; the stores of
-    a reordered stream put each pair at its place on its own, and the loads of
-    the backward transforms gather them. Pair q of 4x4 block k goes to (comes
-    from) pair 4k + q of a forward stream and pair (4n - 4k - q) mod 4n of a
-    backward one, for n blocks, which the vector code reaches with VSWAPHL and a
-    carry from block to block. A pair is two floats (doubles) of the stream.
-    Without L::store_by_pairs the stores take whole vectors (INTERLEAVE2, and
-    VSWAPHL on the backward streams), without L::load_by_pairs the loads do.
-  */
-  /* [a[j], b[j]] to pj, j = 0..3 */
-  static ALWAYS_INLINE(void) store_pairs(Reg a, Reg b, Scalar* p0, Scalar* p1, Scalar* p2,
-                                         Scalar* p3)
-  {
-    Reg lo, hi;
-    Ops::pairs(a, b, lo, hi); /* [a0 b0 a2 b2], [a1 b1 a3 b3] */
-    Ops::store_pair_lo(p0, lo);
-    Ops::store_pair_lo(p1, hi);
-    Ops::store_pair_hi(p2, lo);
-    Ops::store_pair_hi(p3, hi);
-  }
-
-  /* the inverse: *a = [p0[0] p1[0] p2[0] p3[0]], *b = [p0[1] p1[1] p2[1] p3[1]] */
-  static ALWAYS_INLINE(void) load_pairs(const Scalar* p0, const Scalar* p1, const Scalar* p2,
-                                        const Scalar* p3, Vec* a, Vec* b)
-  {
-    Reg t0 = Ops::load_pairs(p0, p2), t1 = Ops::load_pairs(p1, p3);
-    Ops::pairs(t0, t1, *a, *b);
-  }
 };
 
 } /* namespace */
-
-/* INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b), by pairs where the backend has
-   them. With functions instead of these macros, some loops of GCC get longer. */
-#define INTERLEAVE2_TO(a, b, p)                                                          \
-  do {                                                                                   \
-    if constexpr (L::store_by_pairs)                                                     \
-      Reorder<L>::store_pairs(a, b, (Scalar*) (p), (Scalar*) (p) + 2, (Scalar*) (p) + 4, \
-                              (Scalar*) (p) + 6);                                        \
-    else INTERLEAVE2(a, b, (p)[0], (p)[1]);                                              \
-  } while (0)
-#define UNINTERLEAVE2_FROM(p, a, b)                                                         \
-  do {                                                                                      \
-    if constexpr (L::load_by_pairs)                                                         \
-      Reorder<L>::load_pairs((const Scalar*) (p), (const Scalar*) (p) + 2,                  \
-                             (const Scalar*) (p) + 4, (const Scalar*) (p) + 6, &(a), &(b)); \
-    else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                               \
-  } while (0)

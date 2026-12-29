@@ -6,7 +6,7 @@
    work in place too. A fused function computes what its steps compute one after the other. Only
    layouts with four lanes use these steps.
 
-   Needs: the layout (layout.hpp), Reorder and the macros of reorder.hpp, which this file
+   Needs: the layout (layout.hpp), PairMoves and the macros of pair_access.hpp, which this file
    undefines, M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
@@ -298,15 +298,15 @@ template <class L> struct RealSteps
       const int m = 8 * blocks;
       INTERLEAVE2_TO(o[0], o[1], A);
       INTERLEAVE2_TO(o[4], o[5], B);
-      Reorder<L>::store_pairs(o[2], o[3], C, C + m - 2, C + m - 4, C + m - 6);
-      Reorder<L>::store_pairs(o[6], o[7], D, D + m - 2, D + m - 4, D + m - 6);
+      PairMoves<L>::store(o[2], o[3], C, C + m - 2, C + m - 4, C + m - 6);
+      PairMoves<L>::store(o[6], o[7], D, D + m - 2, D + m - 4, D + m - 6);
       for (int k = 1; k < blocks; ++k) {
         Scalar *c = C + m - 8 * k, *d = D + m - 8 * k;
         real_finalize_block(k, in, e, o);
         INTERLEAVE2_TO(o[0], o[1], A + 8 * k);
         INTERLEAVE2_TO(o[4], o[5], B + 8 * k);
-        Reorder<L>::store_pairs(o[2], o[3], c, c - 2, c - 4, c - 6);
-        Reorder<L>::store_pairs(o[6], o[7], d, d - 2, d - 4, d - 6);
+        PairMoves<L>::store(o[2], o[3], c, c - 2, c - 4, c - 6);
+        PairMoves<L>::store(o[6], o[7], d, d - 2, d - 4, d - 6);
       }
     } else {
       if (lines && sizeof(Vec) == 16 && blocks % 2 == 0)
@@ -450,8 +450,8 @@ template <class L> struct RealSteps
       const Scalar *c = C + m - 8 * k, *d = D + m - 8 * k;
       UNINTERLEAVE2_FROM(A + 8 * k, blk[0], blk[1]);
       UNINTERLEAVE2_FROM(B + 8 * k, blk[4], blk[5]);
-      Reorder<L>::load_pairs(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
-      Reorder<L>::load_pairs(k ? d : D, d - 2, d - 4, d - 6, &blk[6], &blk[7]);
+      PairMoves<L>::load(k ? c : C, c - 2, c - 4, c - 6, &blk[2], &blk[3]);
+      PairMoves<L>::load(k ? d : D, d - 2, d - 4, d - 6, &blk[6], &blk[7]);
     } else {
       UNINTERLEAVE2(in[2 * k], in[2 * k + 1], blk[0], blk[1]);
       UNINTERLEAVE2(in[2 * (2 * blocks + k)], in[2 * (2 * blocks + k) + 1], blk[4], blk[5]);

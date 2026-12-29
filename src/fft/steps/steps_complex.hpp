@@ -7,7 +7,7 @@
    A fused function computes what its steps compute one after the other.
 
    Needs: the layout (layout.hpp), PreprocessBlock (preprocess_block.hpp), CplxBlock8
-   (cplx_block8.hpp), SplitPos (split.hpp), Plan (passes.hpp), the macros of reorder.hpp.
+   (cplx_block8.hpp), SplitPos (split.hpp), Plan (passes.hpp), the macros of pair_access.hpp.
 
    License: see pffft_priv_impl.hpp. */
 

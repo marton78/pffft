@@ -83,6 +83,7 @@
 #include "fft/passes/radix_real_2_3.hpp"
 #include "fft/passes/radix_real_4.hpp"
 #include "fft/passes/radix_real_5_8_6.hpp"
+#include "fft/steps/pair_access.hpp"
 #include "fft/steps/preprocess_block.hpp"
 #include "fft/steps/cplx_block8.hpp"
 #include "fft/steps/steps_real8.hpp"
