@@ -11,6 +11,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../layout.hpp"
 #include "../setup.hpp"
 #include "pffft_types.h"
 #include "steps_complex.hpp"
@@ -101,9 +102,9 @@ template <class L> struct Reorder
       /* The blocks of the internal order. The division is unsigned, and the count has the size of a
          pointer: so the compiler needs fewer instructions before the loops. For short transforms
          this matters. */
-      const ptrdiff_t blocks = (unsigned) setup->Ncvec / lanes;
-      const Vec*      vin    = (const Vec*) in;
-      Vec*            vout   = (Vec*) out;
+      const ptrdiff_t blocks = unsigned(setup->Ncvec) / lanes;
+      const Vec*      vin    = as_vectors<L>(in);
+      Vec*            vout   = as_vectors<L>(out);
       assert(in != out && VALIGNED(in) && VALIGNED(out));
       if constexpr (L::zreorder_by_scalars) {
         const bool real = setup->transform == PFFFT_REAL;

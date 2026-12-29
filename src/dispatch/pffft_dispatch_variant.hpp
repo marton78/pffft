@@ -82,7 +82,7 @@ static SETUP_STRUCT* variant_new_setup_tuned(int N, pffft_transform_t transform,
                                              const pffft_tuning_t* tuning)
 {
   SETUP_STRUCT* s = PF_VNAME(priv_new_setup_tuned)(N, transform, tuning);
-  if (s) ((pffft_setup_head*) s)->variant = &PF_VNAME(table);
+  if (s) reinterpret_cast<pffft_setup_head*>(s)->variant = &PF_VNAME(table);
   return s;
 }
 

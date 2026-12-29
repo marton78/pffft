@@ -55,7 +55,7 @@ template <class L, bool Real, int Length> struct ShortPlan
   /* radix6_max does not limit the radix 6 here. A setup with a lower limit has other factors, and
      then matches() is false. */
   static constexpr Factors factors =
-      Real ? factorize_real<L>(elements, (size_t) -1) : factorize_complex<L>(elements);
+      Real ? factorize_real<L>(elements, size_t(-1)) : factorize_complex<L>(elements);
   static constexpr int count = factors.count;
 
   /* A pass. twiddles: where they start, in scalars after the first twiddle of the setup. */
@@ -108,7 +108,7 @@ template <class L> struct ShortTransform
   {
     constexpr auto pass = P::pass(K);
     using Kernel        = RealPass<L, pass.ip>;
-    const Scalar* wa    = (const Scalar*) e + pass.twiddles;
+    const Scalar* wa    = as_scalars(e) + pass.twiddles;
     if constexpr (pass.ip == 4)
       Kernel::bodyf(pass.ido, pass.l1, in, out, wa, wa + pass.ido, wa + 2 * pass.ido, 0);
     else Kernel::bodyf(pass.l1, in, out); /* 6 and 8 */
@@ -118,7 +118,7 @@ template <class L> struct ShortTransform
   {
     constexpr auto pass = P::pass(K);
     using Kernel        = RealPass<L, pass.ip>;
-    const Scalar* wa    = (const Scalar*) e + pass.twiddles;
+    const Scalar* wa    = as_scalars(e) + pass.twiddles;
     if constexpr (pass.ip == 4)
       Kernel::bodyb(pass.ido, pass.l1, in, out, wa, wa + pass.ido, wa + 2 * pass.ido, 0);
     else Kernel::template bodyb<0>(pass.l1, in, out); /* 6 and 8 */
@@ -129,7 +129,7 @@ template <class L> struct ShortTransform
     constexpr auto pass = P::pass(K);
     constexpr int  row  = 2 * pass.ido;
     using Kernel        = CplxPass<L, pass.ip>;
-    const Scalar* wa    = (const Scalar*) e + pass.twiddles;
+    const Scalar* wa    = as_scalars(e) + pass.twiddles;
     if constexpr (pass.ip == 3) Kernel::template body<0, Sign>(row, pass.l1, in, out, wa, wa + row);
     else if constexpr (pass.ip == 4)
       Kernel::template body<0, Sign>(row, pass.l1, in, out, wa, wa + row, wa + 2 * row);
@@ -151,7 +151,7 @@ template <class L> struct ShortTransform
   template <int Vectors> static ALWAYS_INLINE(void) keep_stores([[maybe_unused]] const Vec* array)
   {
 #  if defined(__riscv) && !defined(__clang__)
-    __asm__("" : : "m"(*(const Vec(*)[Vectors]) array));
+    __asm__("" : : "m"(*reinterpret_cast<const Vec(*)[Vectors]>(array)));
 #  endif
   }
 
@@ -181,8 +181,8 @@ template <class L> struct ShortTransform
   {
     using P                             = ShortPlan<L, Real, Length>;
     constexpr int                 Ncvec = P::Ncvec;
-    const Vec*                    in    = (const Vec*) input;
-    Vec*                          out   = (Vec*) output;
+    const Vec*                    in    = as_vectors<L>(input);
+    Vec*                          out   = as_vectors<L>(output);
     alignas(Ops::stack_align) Vec a[P::vectors];
     alignas(Ops::stack_align) Vec b[P::vectors];
     Vec*                          passed = P::count % 2 ? a : b;
@@ -207,8 +207,7 @@ template <class L> struct ShortTransform
       run_passes<P>(in, a, b, passed, [&](auto k, const Vec* x, Vec* y) ALWAYS_INLINE_LAMBDA {
         if constexpr (k == 0 && fused)
           SplitTop<L>::template body<-1>(first.ip, SplitTopMode::uninterleave, first.ido, x, y,
-                                         (const Scalar*) e + first.twiddles, nullptr, nullptr, 0,
-                                         0);
+                                         as_scalars(e) + first.twiddles, nullptr, nullptr, 0, 0);
         else cplx<P, k, -1>(e, x, y);
       });
       if (ordered) Steps::cplx_finalize_reorder_body(Ncvec, passed, out, hidden(e), false);
@@ -222,8 +221,8 @@ template <class L> struct ShortTransform
   {
     using P                             = ShortPlan<L, Real, Length>;
     constexpr int                 Ncvec = P::Ncvec;
-    const Vec*                    in    = (const Vec*) input;
-    Vec*                          out   = (Vec*) output;
+    const Vec*                    in    = as_vectors<L>(input);
+    Vec*                          out   = as_vectors<L>(output);
     alignas(Ops::stack_align) Vec a[P::vectors];
     alignas(Ops::stack_align) Vec b[P::vectors];
 
@@ -276,7 +275,7 @@ private:
 template <class L> ShortFunctions<L> find_short_functions(const Plan&                    plan,
                                                           const typename Setup<L>::Kind& kind)
 {
-  const size_t bytes = (size_t) plan.length() * kind.vec_per_elem * sizeof(typename L::Vec);
+  const size_t bytes = size_t(plan.length()) * kind.vec_per_elem * sizeof(typename L::Vec);
   /* half of pf_min: from there on, the first pass prefetches (Setup::pf_flags) */
   if (bytes >= kind.thresholds.pf_min / 2 || bytes >= kind.thresholds.ln_min) return {};
   using Short = ShortTransform<L>;

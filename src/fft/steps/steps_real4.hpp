@@ -123,7 +123,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
   static ALWAYS_INLINE(void) real_finalize_first_block(int Ncvec, const Vec* in, const Vec* e,
                                                        Vec* out)
   {
-    static const Scalar s = (Scalar) (M_SQRT1_2);
+    static const Scalar s = Scalar(M_SQRT1_2);
     Union               cr, ci;
     cr.v = in[0];
     ci.v = in[Ncvec * 2 - 1];
@@ -305,8 +305,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
 
     if constexpr (L::store_by_pairs) { /* each stream gets a whole line per block */
       /* the streams of o[0..1], o[2..3], o[4..5], o[6..7]; m scalars each */
-      Scalar *A = (Scalar*) out, *C = (Scalar*) (out + 2 * blocks),
-             *B = (Scalar*) (out + 4 * blocks), *D = (Scalar*) (out + 6 * blocks);
+      Scalar *A = as_scalars(out), *C = as_scalars(out + 2 * blocks),
+             *B = as_scalars(out + 4 * blocks), *D = as_scalars(out + 6 * blocks);
       const int m = 8 * blocks;
       INTERLEAVE2_TO(o[0], o[1], A);
       INTERLEAVE2_TO(o[4], o[5], B);
@@ -384,8 +384,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
   static ALWAYS_INLINE(void) real_preprocess_lane0(const Vec* block0, Scalar* Xr, Scalar* Xi)
   {
     for (int q = 0; q < 4; ++q) {
-      Xr[q] = ((const Scalar*) block0)[8 * q];
-      Xi[q] = ((const Scalar*) block0)[8 * q + 4];
+      Xr[q] = as_scalars(block0)[8 * q];
+      Xi[q] = as_scalars(block0)[8 * q + 4];
     }
   }
 
@@ -405,14 +405,14 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
   static ALWAYS_INLINE(void) real_preprocess_edges(const Scalar* Xr, const Scalar* Xi, int Ncvec,
                                                    Vec* out)
   {
-    static const Scalar s = (Scalar) M_SQRT2;
+    static const Scalar s = Scalar(M_SQRT2);
 
-    Scalar* cr = (Scalar*) out;
+    Scalar* cr = as_scalars(out);
     cr[0]      = (Xr[0] + Xi[0]) + 2 * Xr[2];
     cr[1]      = (Xr[0] - Xi[0]) - 2 * Xi[2];
     cr[2]      = (Xr[0] + Xi[0]) - 2 * Xr[2];
     cr[3]      = (Xr[0] - Xi[0]) + 2 * Xi[2];
-    Scalar* ci = (Scalar*) (out + (2 * Ncvec - 1));
+    Scalar* ci = as_scalars(out + (2 * Ncvec - 1));
     ci[0]      = 2 * (Xr[1] + Xr[3]);
     ci[1]      = s * (Xr[1] - Xr[3]) - s * (Xi[1] + Xi[3]);
     ci[2]      = 2 * (Xi[3] - Xi[1]);
@@ -456,8 +456,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
   {
     if constexpr (L::load_by_pairs) {
       /* the streams of blk[0..1], blk[2..3], blk[4..5], blk[6..7]; m scalars each */
-      const Scalar *A = (const Scalar*) in, *C = (const Scalar*) (in + 2 * blocks);
-      const Scalar *B = (const Scalar*) (in + 4 * blocks), *D = (const Scalar*) (in + 6 * blocks);
+      const Scalar *A = as_scalars(in), *C = as_scalars(in + 2 * blocks);
+      const Scalar *B = as_scalars(in + 4 * blocks), *D = as_scalars(in + 6 * blocks);
       const int     m = 8 * blocks;
       const Scalar *c = C + m - 8 * k, *d = D + m - 8 * k;
       UNINTERLEAVE2_FROM(A + 8 * k, blk[0], blk[1]);

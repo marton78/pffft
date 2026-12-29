@@ -96,22 +96,22 @@ struct RvvF32x8
 
   static ALWAYS_INLINE(Vec) zero() { return set1(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return Vec{s, s, s, s, s, s, s, s}; }
-  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *(const Vec*) p; }
-  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *(const Vec*) p; }
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *reinterpret_cast<const Vec*>(p); }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *reinterpret_cast<const Vec*>(p); }
 
   static ALWAYS_INLINE(void) load_transpose8(const Vec* v, int st, Vec& r0, Vec& r1, Vec& r2,
                                              Vec& r3, Vec& r4, Vec& r5, Vec& r6, Vec& r7)
   {
-    const Scalar*   p      = (const Scalar*) v;
-    const ptrdiff_t stride = st * (ptrdiff_t) sizeof(Vec);
+    const Scalar*   p      = reinterpret_cast<const Scalar*>(v);
+    const ptrdiff_t stride = st * ptrdiff_t(sizeof(Vec));
     load_columns(p, stride, r0, r1, r2, r3);
     load_columns(p + 4, stride, r4, r5, r6, r7);
   }
   static ALWAYS_INLINE(void) store_transpose8(Vec* v, int st, Vec r0, Vec r1, Vec r2, Vec r3,
                                               Vec r4, Vec r5, Vec r6, Vec r7, bool = false)
   {
-    Scalar*         p      = (Scalar*) v;
-    const ptrdiff_t stride = st * (ptrdiff_t) sizeof(Vec);
+    Scalar*         p      = reinterpret_cast<Scalar*>(v);
+    const ptrdiff_t stride = st * ptrdiff_t(sizeof(Vec));
     store_columns(p, stride, r0, r1, r2, r3);
     store_columns(p + 4, stride, r4, r5, r6, r7);
   }
@@ -121,7 +121,7 @@ struct RvvF32x8
   template <bool From1, class Block> static ALWAYS_INLINE(void) load_block8(const Vec* v, Block& b)
   {
     constexpr ptrdiff_t stride = 2 * sizeof(Vec);
-    const Scalar*       p      = (const Scalar*) v;
+    const Scalar*       p      = reinterpret_cast<const Scalar*>(v);
     load_columns_in<0, From1>(p, stride, b.r0, b.r1, b.r2, b.r3);
     load_columns_in<1, From1>(p + 4, stride, b.r4, b.r5, b.r6, b.r7);
     load_columns_in<2, From1>(p + 8, stride, b.i0, b.i1, b.i2, b.i3);
@@ -130,7 +130,7 @@ struct RvvF32x8
   template <bool From1, class Block> static ALWAYS_INLINE(void) store_block8(Vec* v, const Block& b)
   {
     constexpr ptrdiff_t stride = 2 * sizeof(Vec);
-    Scalar*             p      = (Scalar*) v;
+    Scalar*             p      = reinterpret_cast<Scalar*>(v);
     store_columns_in<0, From1>(p, stride, b.r0, b.r1, b.r2, b.r3);
     store_columns_in<1, From1>(p + 4, stride, b.r4, b.r5, b.r6, b.r7);
     store_columns_in<2, From1>(p + 8, stride, b.i0, b.i1, b.i2, b.i3);
@@ -160,12 +160,12 @@ struct RvvF32x8
 
   static ALWAYS_INLINE(void) store_interleaved(Vec* p, Vec a, Vec b)
   {
-    *(Pair*) p =
+    *reinterpret_cast<Pair*>(p) =
         __builtin_shufflevector(a, b, 0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15);
   }
   static ALWAYS_INLINE(void) load_interleaved(const Vec* p, Vec& even, Vec& odd)
   {
-    const Pair x = *(const Pair*) p;
+    const Pair x = *reinterpret_cast<const Pair*>(p);
     even         = __builtin_shufflevector(x, x, 0, 2, 4, 6, 8, 10, 12, 14);
     odd          = __builtin_shufflevector(x, x, 1, 3, 5, 7, 9, 11, 13, 15);
   }
@@ -175,16 +175,16 @@ struct RvvF32x8
   template <int Group, bool Reversed> static ALWAYS_INLINE(void) store_pairs(Scalar* p, Vec a,
                                                                              Vec b)
   {
-    if (Reversed) store_interleaved((Vec*) p, reverse8(a), reverse8(b));
-    else store_interleaved((Vec*) p, a, b);
+    if (Reversed) store_interleaved(reinterpret_cast<Vec*>(p), reverse8(a), reverse8(b));
+    else store_interleaved(reinterpret_cast<Vec*>(p), a, b);
   }
   template <bool Reversed> static ALWAYS_INLINE(void) load_pairs(const Scalar* p, Vec& a, Vec& b)
   {
     using U64 PF_MAY_ALIAS __attribute__((vector_size(64), aligned(4))) = unsigned long;
-    using U32 __attribute__((vector_size(32)))                          = unsigned;
-    const U64 x                                                         = *(const U64*) p;
-    a = (Vec) __builtin_convertvector(x, U32);
-    b = (Vec) __builtin_convertvector(x >> 32, U32);
+    using U32 __attribute__((vector_size(32))) = unsigned;
+    const U64 x = *reinterpret_cast<const U64*>(p);
+    a = reinterpret_cast<Vec>(__builtin_convertvector(x, U32));
+    b = reinterpret_cast<Vec>(__builtin_convertvector(x >> 32, U32));
     if (Reversed) a = reverse8(a), b = reverse8(b);
   }
 
@@ -199,13 +199,13 @@ private:
   static ALWAYS_INLINE(Vec) to_vec(vfloat32m1_t x)
   {
     alignas(stack_align) Vec v;
-    __riscv_vse32_v_f32m1((Scalar*) &v, x, lanes);
+    __riscv_vse32_v_f32m1(reinterpret_cast<Scalar*>(&v), x, lanes);
     return v;
   }
   static ALWAYS_INLINE(vfloat32m1_t) from_vec(Vec v)
   {
     alignas(stack_align) const Vec x = v;
-    return __riscv_vle32_v_f32m1((const Scalar*) &x, lanes);
+    return __riscv_vle32_v_f32m1(reinterpret_cast<const Scalar*>(&x), lanes);
   }
   static ALWAYS_INLINE(void) load_columns(const Scalar* p, ptrdiff_t stride, Vec& c0, Vec& c1,
                                           Vec& c2, Vec& c3)
@@ -259,7 +259,7 @@ private:
 
   static ALWAYS_INLINE(void) store_interleaved(Vec* p, Vec a, Vec b)
   {
-    store_pairs_0<false>((Scalar*) p, a, b);
+    store_pairs_0<false>(reinterpret_cast<Scalar*>(p), a, b);
   }
   static ALWAYS_INLINE(void) load_interleaved(const Vec* p, Vec& even, Vec& odd)
   {
@@ -267,7 +267,7 @@ private:
     register Vec v9 __asm__("v9");
     __asm__(PF_RVV_ASM("vlseg2e32.v v8, (%2)")
             : "=vr"(v8), "=vr"(v9)
-            : "r"(p), "m"(*(const Vec(*)[2]) p)
+            : "r"(p), "m"(*reinterpret_cast<const Vec(*)[2]>(p))
             : "vl", "vtype");
     even = v8;
     odd  = v9;
@@ -297,13 +297,13 @@ private:
       __asm__("vsetivli zero, 8, e64, m2, ta, ma\n\tvlse64.v v24, (%2), %3\n\t"  //
               PF_RVV_ASM("vnsrl.wi %0, v24, 0\n\tvnsrl.wx %1, v24, %4")
               : "=&vr"(a), "=&vr"(b)
-              : "r"(p + 14), "r"((ptrdiff_t) -8), "r"(32), "m"(*(const Scalar(*)[16]) p)
+              : "r"(p + 14), "r"(ptrdiff_t(-8)), "r"(32), "m"(*reinterpret_cast<const Scalar(*)[16]>(p))
               : "vl", "vtype", "v24", "v25");
     else
       __asm__("vsetivli zero, 16, e32, m2, ta, ma\n\tvle32.v v24, (%2)\n\t"  //
               PF_RVV_ASM("vnsrl.wi %0, v24, 0\n\tvnsrl.wx %1, v24, %3")
               : "=&vr"(a), "=&vr"(b)
-              : "r"(p), "r"(32), "m"(*(const Scalar(*)[16]) p)
+              : "r"(p), "r"(32), "m"(*reinterpret_cast<const Scalar(*)[16]>(p))
               : "vl", "vtype", "v24", "v25");
   }
 
@@ -338,7 +338,7 @@ private:
           __asm__("vsetivli zero, 8, e32, m1, ta, mu\n\tvmv.s.x v0, %6\n\t"                       \
                   "vlsseg4e32.v " #a ", (%4), %5, v0.t"                                           \
                   : "+vr"(x0), "+vr"(x1), "+vr"(x2), "+vr"(x3)                                    \
-                  : "r"(p), "r"(stride), "r"(254), "m"(*(const Scalar(*)[]) p)                    \
+                  : "r"(p), "r"(stride), "r"(254), "m"(*reinterpret_cast<const Scalar(*)[]>(p))   \
                   : "vl", "vtype", "v0");                                                         \
           c0 = x0, c1 = x1, c2 = x2, c3 = x3;                                                     \
         } else {                                                                                  \
@@ -348,7 +348,7 @@ private:
           register Vec x3 __asm__(#d);                                                            \
           __asm__(PF_RVV_ASM("vlsseg4e32.v " #a ", (%4), %5")                                     \
                   : "=vr"(x0), "=vr"(x1), "=vr"(x2), "=vr"(x3)                                    \
-                  : "r"(p), "r"(stride), "m"(*(const Scalar(*)[]) p)                              \
+                  : "r"(p), "r"(stride), "m"(*reinterpret_cast<const Scalar(*)[]>(p))             \
                   : "vl", "vtype");                                                               \
           c0 = x0, c1 = x1, c2 = x2, c3 = x3;                                                     \
         }                                                                                         \
@@ -387,12 +387,12 @@ private:
         register Vec x1 __asm__(#b) = im;                                       \
         if (Reversed)                                                           \
           __asm__(PF_RVV_ASM("vssseg2e32.v " #a ", (%1), %2")                   \
-                  : "=m"(*(Scalar(*)[16]) p)                                    \
-                  : "r"(p + 14), "r"((ptrdiff_t) -8), "vr"(x0), "vr"(x1)        \
+                  : "=m"(*reinterpret_cast<Scalar(*)[16]>(p))                   \
+                  : "r"(p + 14), "r"(ptrdiff_t(-8)), "vr"(x0), "vr"(x1)        \
                   : "vl", "vtype");                                             \
         else                                                                    \
           __asm__(PF_RVV_ASM("vsseg2e32.v " #a ", (%1)")                        \
-                  : "=m"(*(Scalar(*)[16]) p)                                    \
+                  : "=m"(*reinterpret_cast<Scalar(*)[16]>(p))                   \
                   : "r"(p), "vr"(x0), "vr"(x1)                                  \
                   : "vl", "vtype");                                             \
       }

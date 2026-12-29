@@ -298,7 +298,7 @@
 namespace {
 template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
 {
-  return (uintptr_t) p % OpsT::buffer_align == 0;
+  return reinterpret_cast<uintptr_t>(p) % OpsT::buffer_align == 0;
 }
 } /* namespace */
 #define VALIGNED(p) is_aligned<Ops>(p)

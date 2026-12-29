@@ -172,6 +172,28 @@ template <int Lanes> using SimdLayout = Layout<SimdBackend, Lanes>;
    float written there compiles in the f64 copies too, and loses precision */
 using Scalar = SimdBackend::Scalar;
 
+/* The buffers and the work arrays of a transform are memory of scalars, which the kernels also
+   read and write as vectors. These two casts are all that this takes. They are allowed: the vector
+   types of the compilers alias their element type, and the backends whose vectors are structs
+   declare them may_alias (simd/pf_may_alias.h). The alignment is the promise of the caller: the
+   buffers have the alignment that the vectors need (Ops::buffer_align). */
+
+/* memory of vectors seen as scalars */
+ALWAYS_INLINE(Scalar*)       as_scalars(void* p) { return static_cast<Scalar*>(p); }
+ALWAYS_INLINE(const Scalar*) as_scalars(const void* p) { return static_cast<const Scalar*>(p); }
+
+/* memory of scalars seen as the vectors of the layout L. (The layout is named, and the vector type
+   is not deduced: deduction would drop its alignment.) */
+template <class L> using VecOf = typename L::Vec;
+template <class L> ALWAYS_INLINE(VecOf<L>*) as_vectors(typename L::Scalar* p)
+{
+  return reinterpret_cast<VecOf<L>*>(p);
+}
+template <class L> ALWAYS_INLINE(const VecOf<L>*) as_vectors(const typename L::Scalar* p)
+{
+  return reinterpret_cast<const VecOf<L>*>(p);
+}
+
 } /* namespace */
 
 #endif /* PFFFT_FFT_LAYOUT_HPP */

@@ -110,7 +110,7 @@ template <class L> struct RealPass<L, 4>
   static ALWAYS_INLINE(void) lastf(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                    Reg& y3)
   {
-    static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
+    static const Scalar minus_hsqt2 = Scalar(-M_SQRT1_2); /* -sin(pi/4) = -1/sqrt(2) */
     const Reg           ti1         = SVMUL(minus_hsqt2, VADD(x1, x3));
     const Reg           tr1         = SVMUL(minus_hsqt2, VSUB(x3, x1));
     y0                              = VADD(tr1, x0);
@@ -153,7 +153,7 @@ template <class L> struct RealPass<L, 4>
   static ALWAYS_INLINE(void) lastb(Reg x0, Reg x1, Reg x2, Reg x3, Reg& y0, Reg& y1, Reg& y2,
                                    Reg& y3)
   {
-    static const Scalar minus_sqrt2 = (Scalar) -M_SQRT2; /* -2*sin(pi/4) = -sqrt(2) */
+    static const Scalar minus_sqrt2 = Scalar(-M_SQRT2); /* -2*sin(pi/4) = -sqrt(2) */
     const Reg           tr1         = VSUB(x0, x2);
     const Reg           tr2         = VADD(x0, x2);
     const Reg           ti1         = VADD(x3, x1);
@@ -405,8 +405,8 @@ template <class L> struct RealPass<L, 4>
       else rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
     }
-    if (ido % 2 == 0 && (size_t) ido * sizeof(Vec) <= row_max_bytes &&
-        (block_loop_min_bytes == 0 || (size_t) 4 * l1 * ido * sizeof(Vec) >= block_loop_min_bytes))
+    if (ido % 2 == 0 && size_t(ido) * sizeof(Vec) <= row_max_bytes &&
+        (block_loop_min_bytes == 0 || size_t(4) * l1 * ido * sizeof(Vec) >= block_loop_min_bytes))
     {
       rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
@@ -652,8 +652,8 @@ template <class L> struct RealPass<L, 4>
       else rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;
     }
-    if (ido % 2 == 0 && (size_t) ido * sizeof(Vec) <= row_max_bytes &&
-        (block_loop_min_bytes == 0 || (size_t) 4 * l1 * ido * sizeof(Vec) >= block_loop_min_bytes))
+    if (ido % 2 == 0 && size_t(ido) * sizeof(Vec) <= row_max_bytes &&
+        (block_loop_min_bytes == 0 || size_t(4) * l1 * ido * sizeof(Vec) >= block_loop_min_bytes))
     {
       rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
       return;

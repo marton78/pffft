@@ -92,7 +92,7 @@ struct AvxF64x4
 #endif
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm256_load_pd(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_pd(p); }
-  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
+  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0); }
 
   /* two shuffles within the 128-bit lanes and two across them */
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)

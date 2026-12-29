@@ -114,8 +114,8 @@ template <class L> struct CplxPass<L, 3>
   static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2, Vec* d,
                                   int ds)
   {
-    static const Scalar taur = (Scalar) -0.5;                          /* cos(2*pi/3)   */
-    const Scalar        taui = (Scalar) 0.86602540378443864676 * Sign; /* sin(2*pi/3) = sqrt(3)/2 */
+    static const Scalar taur = Scalar(-0.5);                          /* cos(2*pi/3)   */
+    const Scalar        taui = Scalar(0.86602540378443864676) * Sign; /* sin(2*pi/3) = sqrt(3)/2 */
     const Reg           tr1  = VADD(c[s], c[2 * s]);
     const Reg           cr1  = SVMADD(taur, tr1, c[0]);
     d[0]                     = VADD(c[0], tr1);
@@ -560,8 +560,8 @@ template <class L> struct CplxPass<L, 5>
   using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
-  static constexpr Scalar sin1 = (Scalar) 0.95105651629515357212; /* sin(2*pi/5) */
-  static constexpr Scalar sin2 = (Scalar) 0.58778525229247312917; /* sin(4*pi/5) */
+  static constexpr Scalar sin1 = Scalar(0.95105651629515357212); /* sin(2*pi/5) */
+  static constexpr Scalar sin2 = Scalar(0.58778525229247312917); /* sin(4*pi/5) */
 
   /* the radix-5 butterfly of body() and SplitTop::bfly5 for one element: its inputs
      c[j*s], c[j*s + 1] (j = 0..4), its twiddles w1..w4 (re, im); output j to d[j*ds],
@@ -574,8 +574,8 @@ template <class L> struct CplxPass<L, 5>
                                   const Scalar* w3, const Scalar* w4, const Scalar& ti11,
                                   const Scalar& ti12, Vec* d, int ds)
   {
-    static const Scalar tr11 = (Scalar) 0.30901699437494742410;  /* cos(2*pi/5) = (sqrt(5)-1)/4 */
-    static const Scalar tr12 = (Scalar) -0.80901699437494742410; /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
+    static const Scalar tr11 = Scalar(0.30901699437494742410);  /* cos(2*pi/5) = (sqrt(5)-1)/4 */
+    static const Scalar tr12 = Scalar(-0.80901699437494742410); /* cos(4*pi/5) = -(sqrt(5)+1)/4 */
     const Reg           ti4  = VSUB(c[s + 1], c[4 * s + 1]);
     const Reg           ti1  = VADD(c[s + 1], c[4 * s + 1]);
     const Reg           ti3  = VSUB(c[2 * s + 1], c[3 * s + 1]);

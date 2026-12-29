@@ -68,7 +68,7 @@ public:
   {
     assert(0 <= m && m < N);
     const int r = 4 * m; /* The angle is r/N * pi/2. No overflow: N <= max_fft_size. */
-    if ((unsigned) (r - octant.begin) >= (unsigned) octant.size) octant = octant_of(r);
+    if (unsigned(r - octant.begin) >= unsigned(octant.size)) octant = octant_of(r);
 
     /* the angle in the first octant, x/N * pi/2. With several lanes, N and x are multiples of 4. */
     const unsigned x = octant.base + octant.direction * r;
@@ -146,8 +146,8 @@ private:
   {
     const double angle = (0.5 * M_PI * x) / N;
     const double c = cos(angle), s = sin(angle);
-    root[0]     = (Scalar) c;
-    root[lanes] = (Scalar) (conjugate ? -s : s);
+    root[0]     = Scalar(c);
+    root[lanes] = Scalar(conjugate ? -s : s);
   }
 
   int      N;

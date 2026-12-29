@@ -75,7 +75,7 @@ struct AvxF32x8
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_ps(a, b, c); }
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm256_loadu_ps(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm256_loadu_ps(p); }
-  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
+  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0); }
 
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
@@ -99,7 +99,7 @@ struct AvxF32x8
   static ALWAYS_INLINE(void) load_transpose8(const Vec* v, int st, Vec& r0, Vec& r1, Vec& r2,
                                              Vec& r3, Vec& r4, Vec& r5, Vec& r6, Vec& r7)
   {
-    const Scalar* p = (const Scalar*) v;
+    const Scalar* p = reinterpret_cast<const Scalar*>(v);
     const int     s = 8 * st;
     r0              = load_halves(p, p + 4 * s);
     r1              = load_halves(p + s, p + 5 * s);
@@ -151,14 +151,14 @@ private:
   /* a vector in memory from the lower halves of a and b, or from the upper ones */
   static ALWAYS_INLINE(void) store_lower_halves(Vec* v, Vec a, Vec b, bool in_order)
   {
-    Scalar* p = (Scalar*) v;
+    Scalar* p = reinterpret_cast<Scalar*>(v);
     _mm_storeu_ps(p, _mm256_castps256_ps128(a));
     _mm_storeu_ps(p + 4, _mm256_castps256_ps128(b));
     if (in_order) keep_store_order();
   }
   static ALWAYS_INLINE(void) store_upper_halves(Vec* v, Vec a, Vec b, bool in_order)
   {
-    Scalar* p = (Scalar*) v;
+    Scalar* p = reinterpret_cast<Scalar*>(v);
     _mm_storeu_ps(p, _mm256_extractf128_ps(a, 1));
     _mm_storeu_ps(p + 4, _mm256_extractf128_ps(b, 1));
     if (in_order) keep_store_order();

@@ -112,7 +112,7 @@ constexpr Factors factorize_real(int n, size_t radix6_max)
 {
   const RadixCounts c(n);
   const bool        merge = c.twos && c.fours;
-  const bool        six   = merge && c.threes && (size_t) n * sizeof(typename L::Vec) <= radix6_max;
+  const bool        six   = merge && c.threes && size_t(n) * sizeof(typename L::Vec) <= radix6_max;
   const bool        eight = merge && !six;
   const Factors::Repeated order[] = {
       {2, c.twos - six - eight},

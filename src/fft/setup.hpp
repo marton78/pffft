@@ -165,7 +165,7 @@ template <class L> struct Setup
       thr.rows_min = kind.real ? tuning.wide_rows_min_real : tuning.wide_rows_min_complex;
       thr.rows_max = kind.real ? tuning.wide_rows_max_real : tuning.wide_rows_max_complex;
       /* real transforms have no [re | im] kernels */
-      thr.ri_min  = kind.real ? (size_t) -1 : tuning.wide_ri_min_complex;
+      thr.ri_min  = kind.real ? size_t(-1) : tuning.wide_ri_min_complex;
       thr.ri4_max = tuning.wide_ri4_max_complex;
       thr.ri6_max = tuning.wide_ri6_max_complex;
       thr.ri8_max = tuning.wide_ri8_max_complex;
@@ -207,7 +207,7 @@ template <class L> struct Setup
     factors.for_each_pass([&](int ip, int l1, int ido) {
       if (plan.count <= plan.levels) {
         blocks = l1;
-        pf     = pf_flags((size_t) ip * ido * kind.vec_per_elem * sizeof(Vec), kind.thresholds);
+        pf     = pf_flags(size_t(ip) * ido * kind.vec_per_elem * sizeof(Vec), kind.thresholds);
       }
       plan.pass[plan.count++]  = {wa, ip, l1 / blocks, ido, pf};
       wa                      += (ip - 1) * ido * kind.vec_per_elem;
@@ -225,7 +225,7 @@ template <class L> struct Setup
       /* A complex transform can compose from two levels on: with one level there is only one sweep.
          A real one can if its sweeps can do the last pass of the plan (SplitSweepRadices). */
       size_t leaves = 1;
-      for (int l = 0; l < levels; ++l) leaves *= (size_t) plan.pass[l].ip;
+      for (int l = 0; l < levels; ++l) leaves *= size_t(plan.pass[l].ip);
       if (leaves < kind.level_sweeps_min)
         route.composed = kind.real
                              ? levels >= 1 && Split<L>::SplitSweepRadices::has(plan.last()->ip)

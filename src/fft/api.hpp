@@ -66,13 +66,28 @@ template <int Lanes> struct Api
   using Vec   = typename L::Vec;
   using Setup = ::Setup<L>;
 
+  /* the setup of this layout behind the public type, and the public type of a setup */
+  static ALWAYS_INLINE(Setup*) as_setup(SETUP_STRUCT* s) { return reinterpret_cast<Setup*>(s); }
+  static ALWAYS_INLINE(const Setup*) as_setup(const SETUP_STRUCT* s)
+  {
+    return reinterpret_cast<const Setup*>(s);
+  }
+  static ALWAYS_INLINE(SETUP_STRUCT*) as_public(Setup* s)
+  {
+    return reinterpret_cast<SETUP_STRUCT*>(s);
+  }
+  static ALWAYS_INLINE(const SETUP_STRUCT*) as_public(const Setup* s)
+  {
+    return reinterpret_cast<const SETUP_STRUCT*>(s);
+  }
+
   static ALWAYS_INLINE(SETUP_STRUCT*) new_setup(int N, pffft_transform_t transform,
                                                 const pffft_tuning_t& tuning)
   {
-    return reinterpret_cast<SETUP_STRUCT*>(Setup::new_setup(N, transform, tuning));
+    return as_public(Setup::new_setup(N, transform, tuning));
   }
 
-  static ALWAYS_INLINE(void) destroy_setup(SETUP_STRUCT* s) { delete reinterpret_cast<Setup*>(s); }
+  static ALWAYS_INLINE(void) destroy_setup(SETUP_STRUCT* s) { delete as_setup(s); }
 
   // Whether transform() takes this work array: a null pointer, or an array of the caller, which
   // must be aligned to Ops::buffer_align bytes. The work array on the stack (transform_on_stack) is
@@ -87,49 +102,48 @@ template <int Lanes> struct Api
   static ALWAYS_INLINE(void) transform(const SETUP_STRUCT* s, const Scalar* input, Scalar* output,
                                        Scalar* work, pffft_direction_t direction, bool ordered)
   {
-    const Setup* setup = reinterpret_cast<const Setup*>(s);
+    const Setup* setup = as_setup(s);
     if (run_short_transform(setup, input, output, direction, ordered)) return;
     if (!work) Transform<L>::transform_on_stack(setup, input, output, direction, ordered);
     else
-      Transform<L>::transform_body(setup, input, output, reinterpret_cast<Vec*>(work), direction,
-                                   ordered);
+      Transform<L>::transform_body(setup, input, output, as_vectors<L>(work), direction, ordered);
   }
 
   static ALWAYS_INLINE(void) zreorder(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
                                       pffft_direction_t direction)
   {
-    Reorder<L>::zreorder(reinterpret_cast<const Setup*>(s), in, out, direction);
+    Reorder<L>::zreorder(as_setup(s), in, out, direction);
   }
 
   static ALWAYS_INLINE(void) zconvolve_accumulate(const SETUP_STRUCT* s, const Scalar* a,
                                                   const Scalar* b, Scalar* ab,
                                                   const Scalar& scaling)
   {
-    Convolution<L>::zconvolve_accumulate(reinterpret_cast<const Setup*>(s), a, b, ab, scaling);
+    Convolution<L>::zconvolve_accumulate(as_setup(s), a, b, ab, scaling);
   }
 
   static ALWAYS_INLINE(void) zconvolve_scale(const SETUP_STRUCT* s, const Scalar* a,
                                              const Scalar* b, Scalar* ab, const Scalar& scaling)
   {
-    Convolution<L>::zconvolve_scale(reinterpret_cast<const Setup*>(s), a, b, ab, scaling);
+    Convolution<L>::zconvolve_scale(as_setup(s), a, b, ab, scaling);
   }
 
   static ALWAYS_INLINE(void) zconvolve(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
                                        Scalar* ab)
   {
-    Convolution<L>::zconvolve(reinterpret_cast<const Setup*>(s), a, b, ab);
+    Convolution<L>::zconvolve(as_setup(s), a, b, ab);
   }
 
   static ALWAYS_INLINE(int) zconvert_zp(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
                                         Scalar scaling)
   {
-    return Convolution<L>::zconvert_zp(reinterpret_cast<const Setup*>(s), in, out, scaling);
+    return Convolution<L>::zconvert_zp(as_setup(s), in, out, scaling);
   }
 
   static ALWAYS_INLINE(int) zconvolve_zp(const SETUP_STRUCT* s, const Scalar* x, const Scalar* hzp,
                                          Scalar* ab)
   {
-    return Convolution<L>::zconvolve_zp(reinterpret_cast<const Setup*>(s), x, hzp, ab);
+    return Convolution<L>::zconvolve_zp(as_setup(s), x, hzp, ab);
   }
 };
 
@@ -211,10 +225,10 @@ static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_t
     constexpr int lanes = most_lanes;
     const bool    real  = SimdLayout<most_lanes>::has_real && transform == PFFFT_REAL;
     if ((real || transform == PFFFT_COMPLEX) && N % ((real ? 2 : 1) * lanes * lanes) == 0) {
-      size_t bytes = (real ? 1 : 2) * (size_t) N * sizeof(Scalar);
+      size_t bytes = (real ? 1 : 2) * size_t(N) * sizeof(Scalar);
       size_t limit = t.eight_lanes_max_complex;
       if (real) limit = limit < t.split_max_real ? limit : t.split_max_real;
-      else if (limit == (size_t) -1) limit = t.split_max_complex;
+      else if (limit == size_t(-1)) limit = t.split_max_complex;
       if (bytes <= limit) return Api<most_lanes>::new_setup(N, transform, t);
     }
   }
@@ -262,8 +276,8 @@ namespace {
 void call_transform(const Setup<SimdLayout<main_lanes>>* setup, const Scalar* input, Scalar* output,
                     SimdLayout<main_lanes>::Vec* scratch, pffft_direction_t direction, bool ordered)
 {
-  PF_VNAME(transform_internal)(reinterpret_cast<const SETUP_STRUCT*>(setup), input, output,
-                               reinterpret_cast<Scalar*>(scratch), direction, ordered);
+  PF_VNAME(transform_internal)(Api<main_lanes>::as_public(setup), input, output,
+                               as_scalars(scratch), direction, ordered);
 }
 
 }  // namespace

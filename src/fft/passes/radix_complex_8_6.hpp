@@ -65,7 +65,7 @@ template <class L> struct CplxPass<L, 8>
   {
     const int l1ido = 2 * l1;
     if constexpr ((F & PF_RI8) != 0) {
-      if (prefetch_code && (size_t) l1ido * sizeof(Vec) % Wide::l1_way_bytes == 0) {
+      if (prefetch_code && size_t(l1ido) * sizeof(Vec) % Wide::l1_way_bytes == 0) {
         for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
           if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
           prefetch_rows_to_write<L, 8>(ch + 4, l1ido);
@@ -79,7 +79,7 @@ template <class L> struct CplxPass<L, 8>
       }
       return;
     }
-    static const Scalar           K8  = (Scalar) M_SQRT1_2; /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */
+    static const Scalar           K8  = Scalar(M_SQRT1_2); /* cos(pi/4) = sin(pi/4) = 1/sqrt(2) */
     [[maybe_unused]] const Scalar nK8 = -K8;
     for (int k = 0; k < l1ido; k += 2, cc += 16, ch += 2) {
       if (F & PF_ALL) prefetch_rows<L, 8>(ch, l1ido);
@@ -211,7 +211,7 @@ private:
   template <int Sign, bool Interleaved>
   static ALWAYS_INLINE(void) bfly_ri(const Vec* RESTRICT cc, Vec* RESTRICT ch, int l1ido)
   {
-    static const Scalar K8  = (Scalar) M_SQRT1_2;
+    static const Scalar K8  = Scalar(M_SQRT1_2);
     const WideVec       yK8 = Wide::set1(K8), ynK8 = Wide::set1(-K8);
     const WideVec       x0 = Wide::load(cc), x1 = Wide::load(cc + 2), x2 = Wide::load(cc + 4),
                         x3 = Wide::load(cc + 6);
@@ -285,8 +285,8 @@ template <class L> struct CplxPass<L, 6>
                                   Vec* RESTRICT ch, int l1ido, const int m0, const int m1,
                                   const int m2)
   {
-    static const Scalar taur = (Scalar) -0.5;                   /* cos(2*pi/3) */
-    static const Scalar taui = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
+    static const Scalar taur = Scalar(-0.5);                   /* cos(2*pi/3) */
+    static const Scalar taui = Scalar(0.86602540378443864676); /* sin(2*pi/3) = sqrt(3)/2 */
     const Reg           tr = VADD(x1r, x2r), ti = VADD(x1i, x2i);
     const Reg           cr = SVMADD(taur, tr, x0r), ci = SVMADD(taur, ti, x0i);
     const Reg           ur = SVMUL(taui, VSUB(x1r, x2r)), ui = SVMUL(taui, VSUB(x1i, x2i));
@@ -368,8 +368,8 @@ private:
   static ALWAYS_INLINE(void) dft3_ri(WideVec x0, WideVec x1, WideVec x2, Vec* RESTRICT ch,
                                      int l1ido, const int m0, const int m1, const int m2)
   {
-    static const Scalar taur = (Scalar) -0.5;
-    static const Scalar taui = (Scalar) 0.86602540378443864676;
+    static const Scalar taur = Scalar(-0.5);
+    static const Scalar taui = Scalar(0.86602540378443864676);
     const WideVec       t = Wide::add(x1, x2), c = Wide::madd(Wide::set1(taur), t, x0),
                         u = Wide::mul(Wide::set1(taui), Wide::sub(x1, x2));
     const WideVec       w = Wide::swap(u), p = Wide::add(c, w), q = Wide::sub(c, w);

@@ -60,7 +60,7 @@ struct AltivecF32x4
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Vec);
 
-  static ALWAYS_INLINE(Vec) zero() { return (Vec) vec_splat_u8(0); }
+  static ALWAYS_INLINE(Vec) zero() { return reinterpret_cast<Vec>(vec_splat_u8(0)); }
   static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return vec_add(a, b); }
   static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return vec_sub(a, b); }
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return vec_madd(a, b, zero()); }

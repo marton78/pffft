@@ -32,7 +32,8 @@ template <class L> struct OpsTest
     /* x is aligned to 64 bytes */
     bool wrong = false;
     for (int k = 0; k <= 64; ++k)
-      wrong = wrong || VALIGNED((const char*) x + k) != (k % Ops::buffer_align == 0);
+      wrong =
+          wrong || VALIGNED(reinterpret_cast<const char*>(x) + k) != (k % Ops::buffer_align == 0);
     if (wrong) {
       fprintf(stderr, "VALIGNED is wrong\n");
       ++numErrs;
@@ -48,7 +49,7 @@ template <class L> struct OpsTest
      exact */
   NEVER_INLINE(void) expect(const char* op, int k, Scalar got, int want)
   {
-    const Scalar d = got - (Scalar) want;
+    const Scalar d = got - Scalar(want);
     if (!(d * d < x[0] / x[31])) {
       fprintf(stderr, "%s: lane %d is %f, expected %d\n", op, k, got, want);
       ++numErrs;
@@ -177,7 +178,7 @@ template <class L> struct OpsTest
     } b;
     Vec rows[16], back[16];
     for (int s = 0; s < 16; ++s) {
-      rows[s] = VADD(VLOAD_ALIGNED(x + 8 * (s % 8)), LD_PS1((Scalar) (s / 8 * 64)));
+      rows[s] = VADD(VLOAD_ALIGNED(x + 8 * (s % 8)), LD_PS1(Scalar(s / 8 * 64)));
       back[s] = VZERO();
     }
     Ops::template load_block8<From1>(rows, b);

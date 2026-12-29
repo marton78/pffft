@@ -193,7 +193,7 @@ template <class L> struct SplitTop
       }
     } else if constexpr (backward) {
       /* the preprocess of chunk bytes of each block into tmp, then the pass over them */
-      size_t groups = (size_t) p * M / 4, Mg = M / 4, gn;
+      size_t groups = size_t(p) * M / 4, Mg = M / 4, gn;
       size_t C = chunk / (8 * sizeof(Vec)); /* groups; tmp holds p*8*C vectors */
       if (C > Mg) C = Mg;
       if (C < 1) C = 1;
@@ -204,7 +204,7 @@ template <class L> struct SplitTop
             pre_group(mode, in, j * Mg + g0 + g, groups, e, tmp + 8 * (j * C + g));
           }
         }
-        for (int i = 0; i < (int) (8 * gn); i += 2 * ne) {
+        for (int i = 0; i < int(8 * gn); i += 2 * ne) {
           for (int s = 0; s < ne; ++s) {
             for (int j = 0; j < p; ++j) {
               const size_t from = 8 * j * C + i + 2 * s;
@@ -213,7 +213,7 @@ template <class L> struct SplitTop
               x[to + 1]         = tmp[from + 1];
             }
           }
-          bfly<Sign>(p, x, ch, (int) (8 * g0) + i, ido, wa, pf);
+          bfly<Sign>(p, x, ch, int(8 * g0) + i, ido, wa, pf);
         }
       }
     }

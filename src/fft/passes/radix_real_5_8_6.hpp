@@ -31,11 +31,11 @@ template <class L> struct RealPass<L, 5>
   using Scalar = typename L::Scalar;
   /* the constants of the butterflies: cos(2*pi/5) = (sqrt(5)-1)/4, sin(2*pi/5),
      cos(4*pi/5) = -(sqrt(5)+1)/4 and sin(4*pi/5) */
-  static constexpr Scalar tr11       = (Scalar) 0.30901699437494742410;
-  static constexpr Scalar ti11       = (Scalar) 0.95105651629515357212;
+  static constexpr Scalar tr11       = Scalar(0.30901699437494742410);
+  static constexpr Scalar ti11       = Scalar(0.95105651629515357212);
   static constexpr Scalar minus_ti11 = -ti11;
-  static constexpr Scalar tr12       = (Scalar) -0.80901699437494742410;
-  static constexpr Scalar ti12       = (Scalar) 0.58778525229247312917;
+  static constexpr Scalar tr12       = Scalar(-0.80901699437494742410);
+  static constexpr Scalar ti12       = Scalar(0.58778525229247312917);
 
   template <int F, bool Even>
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
@@ -354,7 +354,7 @@ template <class L> struct RealPass<L, 8>
   template <class Int>
   static ALWAYS_INLINE(void) firstf(const Vec* leg0, Int l1, Vec* block)
   {
-    static const Scalar minus_hsqt2 = (Scalar) -M_SQRT1_2; /* -sin(pi/4) = -1/sqrt(2) */
+    static const Scalar minus_hsqt2 = Scalar(-M_SQRT1_2); /* -sin(pi/4) = -1/sqrt(2) */
     const Reg           x0 = leg0[0], x1 = leg0[1 * l1], x2 = leg0[2 * l1], x3 = leg0[3 * l1];
     const Reg           x4 = leg0[4 * l1], x5 = leg0[5 * l1], x6 = leg0[6 * l1], x7 = leg0[7 * l1];
     /* the even outputs are the DFT-4 of the sums at stride 4 */
@@ -377,7 +377,7 @@ template <class L> struct RealPass<L, 8>
   static ALWAYS_INLINE(void) firstb(const Vec* block, Vec* leg0, Int l1)
   {
     static const Scalar two   = 2;
-    static const Scalar sqrt2 = (Scalar) M_SQRT2;
+    static const Scalar sqrt2 = Scalar(M_SQRT2);
     const Reg           x0 = block[0], r1 = block[1], i1 = block[2], r2 = block[3];
     const Reg           i2 = block[4], r3 = block[5], i3 = block[6], x4 = block[7];
     /* x_j = e_j + o_j, x_{j+4} = e_j - o_j: e_j from X0, X2, X4 and
@@ -514,8 +514,8 @@ template <class L> struct RealPass<L, 6>
 
   static ALWAYS_INLINE(void) bodyf(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
-    static const Scalar taur   = (Scalar) -0.5;                   /* cos(2*pi/3) */
-    static const Scalar taui   = (Scalar) 0.86602540378443864676; /* sin(2*pi/3) = sqrt(3)/2 */
+    static const Scalar taur   = Scalar(-0.5);                   /* cos(2*pi/3) */
+    static const Scalar taui   = Scalar(0.86602540378443864676); /* sin(2*pi/3) = sqrt(3)/2 */
     const Vec* RESTRICT cc_end = cc + l1;
     while (cc < cc_end) {
       const Reg x0 = cc[0], x1 = cc[1 * l1], x2 = cc[2 * l1];
@@ -544,7 +544,7 @@ template <class L> struct RealPass<L, 6>
   static ALWAYS_INLINE(void) bodyb(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     static const Scalar two    = 2;
-    static const Scalar sqrt3  = (Scalar) 1.7320508075688772935; /* 2*sin(2*pi/3) = sqrt(3) */
+    static const Scalar sqrt3  = Scalar(1.7320508075688772935); /* 2*sin(2*pi/3) = sqrt(3) */
     Vec* RESTRICT       ch_end = ch + l1;
     while (ch < ch_end) {
       if (F & PF_ALL) prefetch_rows<L, 6>(ch, l1);

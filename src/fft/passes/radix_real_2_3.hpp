@@ -135,10 +135,10 @@ template <class L> struct RealPass<L, 3>
   using Scalar = typename L::Scalar;
   /* the constants of the butterflies: cos(2*pi/3), sin(2*pi/3) = sqrt(3)/2 and
      2*sin(2*pi/3) = sqrt(3) */
-  static constexpr Scalar taur         = (Scalar) -0.5;
-  static constexpr Scalar taui         = (Scalar) 0.86602540378443864676;
+  static constexpr Scalar taur         = Scalar(-0.5);
+  static constexpr Scalar taui         = Scalar(0.86602540378443864676);
   static constexpr Scalar minus_taui   = -taui;
-  static constexpr Scalar taui_2       = (Scalar) 1.7320508075688772935;
+  static constexpr Scalar taui_2       = Scalar(1.7320508075688772935);
   static constexpr Scalar minus_taui_2 = -taui_2;
 
   template <int F, bool Even>

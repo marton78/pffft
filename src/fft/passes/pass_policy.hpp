@@ -58,7 +58,8 @@ constexpr int PF_PREFETCH_DIST = 128;
    function uses the addresses only, so the alignment does not matter. */
 template <class L, int Dir, class... P> ALWAYS_INLINE(void) prefetch([[maybe_unused]] const P&... p)
 {
-  if constexpr (L::prefetch) (L::Ops::prefetch((const char*) p + Dir * PF_PREFETCH_DIST), ...);
+  if constexpr (L::prefetch)
+    (L::Ops::prefetch(reinterpret_cast<const char*>(p) + Dir * PF_PREFETCH_DIST), ...);
 }
 
 /* prefetch<L, +1>() for N rows at the same distance (in vectors) from each other: row0,

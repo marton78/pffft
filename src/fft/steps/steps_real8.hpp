@@ -66,9 +66,9 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   {
     Scalar re[8], im[8];
 
-    static constexpr Scalar h = (Scalar) M_SQRT1_2;
-    static constexpr Scalar c = (Scalar) 0.92387953251128675613; /* cos(pi/8) */
-    static constexpr Scalar s = (Scalar) 0.38268343236508977173; /* sin(pi/8) */
+    static constexpr Scalar h = Scalar(M_SQRT1_2);
+    static constexpr Scalar c = Scalar(0.92387953251128675613); /* cos(pi/8) */
+    static constexpr Scalar s = Scalar(0.38268343236508977173); /* sin(pi/8) */
 
     /* from the first and the last vector of the passes, F_q[0] and F_q[n/2] */
     ALWAYS_INLINE(void) finalize(const Scalar* first, const Scalar* last)
@@ -114,8 +114,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         Scalar*      x  = first;
         const Scalar p0 = re[0] + im[0], p1 = re[0] - im[0];
         const Scalar r2 = 2 * re[2], i2 = 2 * im[2];
-        const Scalar rs = 2 * (re[1] + re[3]), rd = (Scalar) M_SQRT2 * (re[1] - re[3]);
-        const Scalar id = 2 * (im[3] - im[1]), is = (Scalar) M_SQRT2 * (im[1] + im[3]);
+        const Scalar rs = 2 * (re[1] + re[3]), rd = Scalar(M_SQRT2) * (re[1] - re[3]);
+        const Scalar id = 2 * (im[3] - im[1]), is = Scalar(M_SQRT2) * (im[1] + im[3]);
         const Scalar a0 = p0 + r2, a2 = p0 - r2, a1 = p1 - i2, a3 = p1 + i2;
         x[0] = a0 + rs;
         x[4] = a0 - rs;
@@ -131,7 +131,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
         const Scalar ar = re[7] + re[4], ai = im[7] - im[4], br = re[7] - re[4], bi = im[7] + im[4];
         const Scalar dr = re[5] + re[6], di = im[5] - im[6], gr = im[5] + im[6], gi = re[6] - re[5];
         const Scalar y1r = 2 * (br + gr), y1i = 2 * (bi + gi);
-        const Scalar y2r = (Scalar) M_SQRT2 * (ar - dr), y2i = (Scalar) M_SQRT2 * (ai - di);
+        const Scalar y2r = Scalar(M_SQRT2) * (ar - dr), y2i = Scalar(M_SQRT2) * (ai - di);
         const Scalar y3r = 2 * (br - gr), y3i = 2 * (bi - gi);
         x[0] = 2 * (ar + dr);
         x[4] = 2 * (ai + di);
@@ -149,7 +149,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     ALWAYS_INLINE(void) store(Vec* block0) const
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
-        Scalar* x = (Scalar*) (block0 + 2 * S);
+        Scalar* x = as_scalars(block0 + 2 * S);
         x[0]      = re[S];
         x[lanes]  = im[S];
       });
@@ -157,7 +157,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     ALWAYS_INLINE(void) load(const Vec* block0)
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
-        const Scalar* x = (const Scalar*) (block0 + 2 * S);
+        const Scalar* x = as_scalars(block0 + 2 * S);
         re[S]           = x[0];
         im[S]           = x[lanes];
       });
@@ -167,7 +167,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     ALWAYS_INLINE(void) store_ordered(Vec* out, ptrdiff_t blocks) const
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
-        Scalar* x = (Scalar*) out + place<S> * (16 * blocks);
+        Scalar* x = as_scalars(out) + place<S> * (16 * blocks);
         x[0]      = re[S];
         x[1]      = S < 4 ? im[S] : -im[S];
       });
@@ -175,7 +175,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     ALWAYS_INLINE(void) load_ordered(const Vec* in, ptrdiff_t blocks)
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
-        const Scalar* x = (const Scalar*) in + place<S> * (16 * blocks);
+        const Scalar* x = as_scalars(in) + place<S> * (16 * blocks);
         re[S]           = x[0];
         im[S]           = S < 4 ? x[1] : -x[1];
       });
@@ -201,13 +201,17 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
      block k is j + 8k before the end of the row. For j = k = 0 this is the first element of the
      next row, which has another value. The edges come last and correct it. After the last row there
      is no element, so block 0 has a function of its own for this row. */
-  static ALWAYS_INLINE(Scalar*) row_end(const Vec* x, int s, ptrdiff_t blocks)
+  static ALWAYS_INLINE(Scalar*) row_end(Vec* x, int s, ptrdiff_t blocks)
   {
-    return (Scalar*) x + 32 * (8 - s) * blocks;
+    return as_scalars(x) + 32 * (8 - s) * blocks;
+  }
+  static ALWAYS_INLINE(const Scalar*) row_end(const Vec* x, int s, ptrdiff_t blocks)
+  {
+    return as_scalars(x) + 32 * (8 - s) * blocks;
   }
   static ALWAYS_INLINE(void) store_rows_up(const Block& b, Vec* out, ptrdiff_t k, ptrdiff_t blocks)
   {
-    Scalar* row = (Scalar*) (out + 2 * k); /* in row 0. Row 2 is 32 * blocks scalars after it. */
+    Scalar* row = as_scalars(out + 2 * k); /* in row 0. Row 2 is 32 * blocks scalars after it. */
     Ops::template store_pairs<0, false>(row, b.r0, b.i0);
     Ops::template store_pairs<1, false>(row + 32 * blocks, b.r1, b.i1);
     Ops::template store_pairs<2, false>(row + 64 * blocks, b.r2, b.i2);
@@ -264,7 +268,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   template <bool First>
   static ALWAYS_INLINE(void) load_ordered(Block& b, const Vec* in, ptrdiff_t k, ptrdiff_t blocks)
   {
-    const Scalar* row = (const Scalar*) (in + 2 * k);
+    const Scalar* row = as_scalars(in + 2 * k);
     Ops::template load_pairs<false>(row, b.r0, b.i0);
     Ops::template load_pairs<false>(row + 32 * blocks, b.r1, b.i1);
     Ops::template load_pairs<false>(row + 64 * blocks, b.r2, b.i2);
@@ -293,13 +297,25 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   template <int S> static ALWAYS_INLINE(void) load_row(const Vec* in, Vec* out, ptrdiff_t blocks)
   {
     constexpr bool down = S >= 4;
-    const Scalar*  row = down ? row_end(in, S, blocks) - 14 : (const Scalar*) (in + 4 * S * blocks);
+    const Scalar*  row  = down ? row_end(in, S, blocks) - 14 : as_scalars(in + 4 * S * blocks);
     for (ptrdiff_t k = 1; k < blocks; ++k) {
       Vec re, im;
       Ops::template load_pairs<down>(down ? row - 16 * k : row + 16 * k, re, im);
       out[block_vecs * k + 2 * S]     = re;
-      out[block_vecs * k + 2 * S + 1] = down ? (Vec) VSUB(VZERO(), im) : im;
+      out[block_vecs * k + 2 * S + 1] = down ? Vec(VSUB(VZERO(), im)) : im;
     }
+  }
+
+  /* p - 1, computed on the address: p can be the start of an array, and a pointer before an array
+     is undefined behaviour. load_block8<true> and store_block8<true> do not access what is there.
+   */
+  static ALWAYS_INLINE(const Vec*) vector_before(const Vec* p)
+  {
+    return reinterpret_cast<const Vec*>(reinterpret_cast<uintptr_t>(p) - sizeof(Vec));
+  }
+  static ALWAYS_INLINE(Vec*) vector_before(Vec* p)
+  {
+    return reinterpret_cast<Vec*>(reinterpret_cast<uintptr_t>(p) - sizeof(Vec));
   }
 
   /* Block k from the array in of the passes, and finalize. In block 0, the edges are in the places
@@ -308,7 +324,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   static ALWAYS_INLINE(void) finalize_block(Block& b, const Vec* in, ptrdiff_t k, const Vec* e)
   {
     in += block_vecs * k;
-    Ops::template load_block8<First>((const Vec*) ((uintptr_t) in - sizeof(Vec)), b);
+    Ops::template load_block8<First>(vector_before(in), b);
     b.finalize(e + block_twiddles * k);
   }
   /* preprocess, and block k to the array out of the passes */
@@ -317,7 +333,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   {
     out += block_vecs * k;
     b.preprocess(e + block_twiddles * k);
-    Ops::template store_block8<First>((Vec*) ((uintptr_t) out - sizeof(Vec)), b);
+    Ops::template store_block8<First>(vector_before(out), b);
   }
 
   /* A block writes over the first vector of the block after it. So in place, the blocks run from
@@ -326,7 +342,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   {
     const ptrdiff_t blocks = Ncvec / lanes;
     Edges           edges;
-    edges.finalize((const Scalar*) in, (const Scalar*) (in + 2 * Ncvec - 1));
+    edges.finalize(as_scalars(in), as_scalars(in + 2 * Ncvec - 1));
     const auto block = [&](ptrdiff_t k) ALWAYS_INLINE_LAMBDA {
       Block b;
       finalize_block<false>(b, in, k, e);
@@ -350,7 +366,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     const ptrdiff_t blocks = Ncvec / lanes;
     assert(in != out);
     Edges edges;
-    edges.finalize((const Scalar*) in, (const Scalar*) (in + 2 * Ncvec - 1));
+    edges.finalize(as_scalars(in), as_scalars(in + 2 * Ncvec - 1));
     Carry carry = {};
     if (lines) {
       for (ptrdiff_t k = blocks - 1; k > 0; --k) {
@@ -390,7 +406,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
       b.load(in + block_vecs * k);
       preprocess_block<false>(b, out, k, e);
     }
-    edges.preprocess((Scalar*) out, (Scalar*) (out + 2 * Ncvec - 1));
+    edges.preprocess(as_scalars(out), as_scalars(out + 2 * Ncvec - 1));
   }
 
   static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
@@ -410,7 +426,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
       load_ordered<false>(b, in, k, blocks);
       preprocess_block<false>(b, out, k, e);
     }
-    edges.preprocess((Scalar*) out, (Scalar*) (out + 2 * Ncvec - 1));
+    edges.preprocess(as_scalars(out), as_scalars(out + 2 * Ncvec - 1));
   }
 
   /* lines: as for real_finalize_reorder */

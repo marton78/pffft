@@ -215,7 +215,8 @@ def c_casts(source):
     """no C casts, also in macros and in code that no build of the check compiles"""
     cast = re.compile(
         rf"\(\s*(?:(?:const|volatile)\s+)*"
-        rf"(?:(?:[A-Za-z_][\w:]*)(?:\s+const)?\s*(?:\*\s*(?:const\s*)?)+|{NUMERIC}(?:\s+const)?\s*)"
+        rf"(?:(?:[A-Za-z_][\w:]*)(?:\s+const)?\s*(?:\*\s*(?:const\s*)?)+|{NUMERIC}(?:\s+const)?\s*"
+        rf"|[A-Za-z_][\w:]*\s*\(\s*\*\s*\)\s*\[[^\]]*\]\s*)"
         rf"\)(?=\s*[\w(&*~!+\-.])")
     for m in cast.finditer(source.code):
         before = source.code[:m.start()].rstrip()
@@ -300,6 +301,8 @@ TEXT_FIXTURES = [
     ("p = (float *)q;\n", ["c-cast"]),
     ("#define N ((int)sizeof(a))\n", ["c-cast"]),
     ("return (Scalar)x;\n", ["c-cast"]),
+    ("a = *(const Vec(*)[2]) p;\n", ["c-cast"]),
+    ("a = *reinterpret_cast<const Vec(*)[2]>(p); void f(int (*g)[2]);\n", []),
     ("n = sizeof(float) * n; (void)n; void f(int) const; g(float(x), sizeof(T *));\n", []),
     ("x = static_cast<size_t>(n) + static_cast<L::Scalar>(y);\n", 2 * ["numeric-static-cast"]),
     ("p = static_cast<float *>(q); r = static_cast<Pointer>(q);\n", []),

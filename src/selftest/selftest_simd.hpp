@@ -206,7 +206,7 @@ static void pffft_assert1(Scalar result, Scalar ref, const char* vartxt, const c
      function of the C++ library: a build without optimisation compiles it into
      every SIMD variant, and the linker keeps one copy for all of them. The
      baseline could then run instructions that its CPU does not have. */
-  if (!(fabs((double) (result - ref)) < 0.01F)) {
+  if (!(fabs(double(result - ref)) < 0.01F)) {
     fprintf(stderr, "%s: assert for %s at %s(%d)\n  expected %f  value %f\n", functxt, vartxt, f,
             lineNo, ref, result);
     ++(*numErrs);

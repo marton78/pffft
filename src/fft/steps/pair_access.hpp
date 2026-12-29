@@ -53,24 +53,26 @@ template <class L> struct PairMoves
 
 // INTERLEAVE2(a, b, p[0], p[1]) and UNINTERLEAVE2(p[0], p[1], a, b), by pairs where the backend has
 // them. With functions instead of these macros, some loops of GCC get longer. With a local variable
-// for the scalar pointer, some loops of GCC for AVX double get longer.
+// for the scalar pointer, or with as_scalars(), some loops of GCC for AVX double get longer.
 
-#define INTERLEAVE2_TO(a, b, p)                                                                 \
-  do {                                                                                          \
-    if constexpr (L::store_by_pairs)                                                            \
-      PairMoves<L>::store(a, b, reinterpret_cast<Scalar*>(p), reinterpret_cast<Scalar*>(p) + 2, \
-                          reinterpret_cast<Scalar*>(p) + 4, reinterpret_cast<Scalar*>(p) + 6);  \
-    else INTERLEAVE2(a, b, (p)[0], (p)[1]);                                                     \
+#define INTERLEAVE2_TO(a, b, p)                                              \
+  do {                                                                       \
+    if constexpr (L::store_by_pairs)                                         \
+      PairMoves<L>::store(a, b, static_cast<Scalar*>(static_cast<void*>(p)), \
+                          static_cast<Scalar*>(static_cast<void*>(p)) + 2,   \
+                          static_cast<Scalar*>(static_cast<void*>(p)) + 4,   \
+                          static_cast<Scalar*>(static_cast<void*>(p)) + 6);  \
+    else INTERLEAVE2(a, b, (p)[0], (p)[1]);                                  \
   } while (0)
 
-#define UNINTERLEAVE2_FROM(p, a, b)                                           \
-  do {                                                                        \
-    if constexpr (L::load_by_pairs)                                           \
-      PairMoves<L>::load(reinterpret_cast<const Scalar*>(p),                  \
-                         reinterpret_cast<const Scalar*>(p) + 2,              \
-                         reinterpret_cast<const Scalar*>(p) + 4,              \
-                         reinterpret_cast<const Scalar*>(p) + 6, &(a), &(b)); \
-    else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                 \
+#define UNINTERLEAVE2_FROM(p, a, b)                                                                \
+  do {                                                                                             \
+    if constexpr (L::load_by_pairs)                                                                \
+      PairMoves<L>::load(static_cast<const Scalar*>(static_cast<const void*>(p)),                  \
+                         static_cast<const Scalar*>(static_cast<const void*>(p)) + 2,              \
+                         static_cast<const Scalar*>(static_cast<const void*>(p)) + 4,              \
+                         static_cast<const Scalar*>(static_cast<const void*>(p)) + 6, &(a), &(b)); \
+    else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                                      \
   } while (0)
 
 #endif  // PFFFT_FFT_STEPS_PAIR_ACCESS_HPP

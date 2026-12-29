@@ -283,8 +283,8 @@ template <class L> struct Transform
   {
     const int   Ncvec = setup->Ncvec;
     const Plan& plan  = setup->plan;
-    const Vec*  in    = (const Vec*) finput;
-    Vec*        out   = (Vec*) foutput;
+    const Vec*  in    = as_vectors<L>(finput);
+    Vec*        out   = as_vectors<L>(foutput);
     Vec*        a     = setup->route.odd_passes ? work : out; /* see transform_top_il */
     Vec*        result;
 

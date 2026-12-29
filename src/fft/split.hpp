@@ -83,7 +83,7 @@ struct SplitPos
   {
     levels = count;
     off    = 0;
-    for (int l = 0; l < levels; ++l) level[l] = {passes[l].ip, 0, (size_t) passes[l].ido};
+    for (int l = 0; l < levels; ++l) level[l] = {passes[l].ip, 0, size_t(passes[l].ido)};
   }
 
   ALWAYS_INLINE(void) next()
@@ -162,7 +162,7 @@ template <class L> struct Split
   {
     for (int m = 0; m < M; ++m) {
       for (int j = 0; j < p; ++j) {
-        const Vec* element = src + vec_per_elem * ((size_t) j * M + m);
+        const Vec* element = src + vec_per_elem * (size_t(j) * M + m);
         for (int v = 0; v < vec_per_elem; ++v) dst[v] = element[v];
         dst += vec_per_elem;
       }
@@ -172,19 +172,19 @@ template <class L> struct Split
   /* block j [m] = src[p*m + j]: into p blocks of M elements, of one vector each */
   static NEVER_INLINE(void) split_deinterleave(int p, int M, const Vec* src, Vec* dst)
   {
-    if (sizeof(Vec) >= 16 && M % (int) (64 / sizeof(Vec)) == 0) {
+    if (sizeof(Vec) >= 16 && M % int(64 / sizeof(Vec)) == 0) {
       /* vpl consecutive m of a block at a time: a whole 64-byte line of it,
          which cores that read a line before a partial write of it do not read */
-      const int vpl = (int) (64 / sizeof(Vec));
+      const int vpl = int(64 / sizeof(Vec));
       for (int m = 0; m < M; m += vpl) {
         for (int j = 0; j < p; ++j) {
-          for (int k = 0; k < vpl; ++k) dst[(size_t) j * M + m + k] = src[(size_t) k * p + j];
+          for (int k = 0; k < vpl; ++k) dst[size_t(j) * M + m + k] = src[size_t(k) * p + j];
         }
-        src += (size_t) vpl * p;
+        src += size_t(vpl) * p;
       }
     } else {
       for (int m = 0; m < M; ++m) {
-        for (int j = 0; j < p; ++j) dst[(size_t) j * M + m] = *src++;
+        for (int j = 0; j < p; ++j) dst[size_t(j) * M + m] = *src++;
       }
     }
   }
@@ -258,7 +258,7 @@ template <class L> struct Split
   static Vec* cfft_split_sub_ps(const Plan& plan, const Pass* first, const Vec* top, Vec* a, Vec* b,
                                 int isign, bool composed)
   {
-    const size_t size = 2 * (size_t) first->ido; /* the vectors of a block */
+    const size_t size = 2 * size_t(first->ido); /* the vectors of a block */
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
       end_write_streaming(plan, size);
@@ -291,15 +291,15 @@ template <class L> struct Split
   {
     LeafGroups groups;
     groups.init(plan.first(), plan.levels);
-    const int    p1 = plan.first()->ip;
-    const size_t M1 = (size_t) plan.first()->ido; /* the distance of the leaf blocks of a group */
+    const int    p1    = plan.first()->ip;
+    const size_t M1    = size_t(plan.first()->ido); /* the distance of the leaf blocks of a group */
     const int    count = groups.count;
     const int    P     = p1 * count; /* the number of leaf blocks */
     const int    l1    = plan.last()->l1;
-    const size_t ls    = (size_t) P * l1; /* the distance of the inputs of a butterfly */
+    const size_t ls    = size_t(P) * l1; /* the distance of the inputs of a butterfly */
     assert(l1 % (8 / r) == 0);
     for (int k = 0; k < l1; k += 8 / r) {
-      const Vec* cc = in + (size_t) P * k;
+      const Vec* cc = in + size_t(P) * k;
       for (int group = 0; group < count; ++group) {
         /* an offset, not a pointer: after the last block it is beyond the end of the array */
         size_t at = groups.offset();
@@ -326,15 +326,15 @@ template <class L> struct Split
   {
     LeafGroups groups;
     groups.init(plan.first(), plan.levels);
-    const int    p1 = plan.first()->ip;
-    const size_t M1 = (size_t) plan.first()->ido; /* the distance of the leaf blocks of a group */
+    const int    p1    = plan.first()->ip;
+    const size_t M1    = size_t(plan.first()->ido); /* the distance of the leaf blocks of a group */
     const int    count = groups.count;
     const int    P     = p1 * count; /* the number of leaf blocks */
     const int    l1    = plan.last()->l1;
-    const size_t ls    = (size_t) P * l1; /* the distance of the outputs of a butterfly */
+    const size_t ls    = size_t(P) * l1; /* the distance of the outputs of a butterfly */
     assert(l1 % (8 / r) == 0);
     for (int k = 0; k < l1; k += 8 / r) {
-      Vec* ch = out + (size_t) P * k;
+      Vec* ch = out + size_t(P) * k;
       for (int group = 0; group < count; ++group) {
         size_t at = groups.offset();
         for (int j = 0; j < p1; ++j, ++ch, at += M1) {

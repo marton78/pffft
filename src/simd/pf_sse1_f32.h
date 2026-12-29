@@ -75,7 +75,7 @@ struct SseF32x4
   static ALWAYS_INLINE(Vec) load(const Scalar* p) { return _mm_load_ps(p); }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return _mm_loadu_ps(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { _mm_storeu_ps(p, v); }
-  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch((const char*) p, _MM_HINT_T0); }
+  static ALWAYS_INLINE(void) prefetch(const void* p) { _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0); }
 
   /* The upper half is computed and written first, and uninterleave2 writes the
      odd lanes first. In the other order Clang's loops get longer, with FMA
@@ -125,8 +125,8 @@ struct SseF32x4
     /* a load, no shuffle */
     static ALWAYS_INLINE(Vec) load1(const Scalar* p) { return _mm256_broadcast_ss(p); }
     static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_ps(s); }
-    static ALWAYS_INLINE(Vec) load(const void* p) { return _mm256_loadu_ps((const Scalar*) p); }
-    static ALWAYS_INLINE(void) store(void* p, Vec v) { _mm256_storeu_ps((Scalar*) p, v); }
+    static ALWAYS_INLINE(Vec) load(const void* p) { return _mm256_loadu_ps(static_cast<const Scalar*>(p)); }
+    static ALWAYS_INLINE(void) store(void* p, Vec v) { _mm256_storeu_ps(static_cast<Scalar*>(p), v); }
 
     /* from memory a load and a vinsertf128, and to memory a store and a
        vextractf128: no shuffles between registers */
@@ -154,7 +154,7 @@ struct SseF32x4
        target has PRFCHW, which x86-64-v3 does not include. */
     static ALWAYS_INLINE(void) prefetchw(const void* p)
     {
-      __asm__ __volatile__("prefetchw %0" : : "m"(*(const char*) p));
+      __asm__ __volatile__("prefetchw %0" : : "m"(*static_cast<const char*>(p)));
     }
     /* 32 KiB, 8 ways: AMD Zen 3 and Zen 4, Intel Skylake */
     static constexpr size_t l1_way_bytes = 4096;

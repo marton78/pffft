@@ -103,9 +103,9 @@ struct PF_RVV_OPS
     return a;
   }
 
-  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *(const Vec*) p; }
-  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *(const Vec*) p; }
-  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *(Vec*) p = v; }
+  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return *reinterpret_cast<const Vec*>(p); }
+  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return *reinterpret_cast<const Vec*>(p); }
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { *reinterpret_cast<Vec*>(p) = v; }
 
   /* both results before the first output: with each written right away,
      GCC 14 makes zreorder longer for double with zvl256b. In uninterleave2

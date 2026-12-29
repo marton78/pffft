@@ -10,6 +10,7 @@
 
 #include "../pffft_config.h"
 #include "../simd/pf_backend.h"
+#include "layout.hpp"
 #include "pffft_types.h"
 #include "setup.hpp"
 
@@ -91,9 +92,9 @@ template <class L> struct Convolution
     const Scalar ab_dc      = multiply_real<P>(a[0], b[0], ab[0], scaling);
     const Scalar ab_nyquist = multiply_real<P>(a[nyquist], b[nyquist], ab[nyquist], scaling);
 
-    const Vec* va     = (const Vec*) a;
-    const Vec* vb     = (const Vec*) b;
-    Vec*       vab    = (Vec*) ab;
+    const Vec* va     = as_vectors<L>(a);
+    const Vec* vb     = as_vectors<L>(b);
+    Vec*       vab    = as_vectors<L>(ab);
     const Reg  factor = LD_PS1(scaling);
     if constexpr (lanes == 1) {
       const int first = real ? 1 : 0;
@@ -145,7 +146,7 @@ template <class L> struct Convolution
   {
     if (s->transform != PFFFT_REAL) return -1;
     assert(VALIGNED(in) && VALIGNED(out));
-    const Scalar factor = scaling / (Scalar) s->head.N;
+    const Scalar factor = scaling / Scalar(s->head.N);
 
     /* computed before the loop, because the loop can write over in */
     const int    nyquist     = nyquist_index(s);
@@ -155,8 +156,8 @@ template <class L> struct Convolution
     /* with one lane, the pairs start after X(0) */
     const int    first   = lanes == 1 ? 1 : 0;
     const size_t pairs   = s->Ncvec - first;
-    const Vec*   vin     = (const Vec*) in + first;
-    Vec*         vout    = (Vec*) out + first;
+    const Vec*   vin     = as_vectors<L>(in) + first;
+    Vec*         vout    = as_vectors<L>(out) + first;
     const Reg    vfactor = LD_PS1(factor), zero = VZERO();
     for (size_t j = 0; j < pairs; ++j) {
       vout[2 * j]     = VMUL(vin[2 * j], vfactor);
@@ -182,9 +183,9 @@ template <class L> struct Convolution
     /* with one lane, the pairs start after X(0) */
     const int    first = lanes == 1 ? 1 : 0;
     const size_t pairs = s->Ncvec - first;
-    const Vec*   vx    = (const Vec*) x + first;
-    const Vec*   vh    = (const Vec*) hzp + first;
-    Vec*         vab   = (Vec*) ab + first;
+    const Vec*   vx    = as_vectors<L>(x) + first;
+    const Vec*   vh    = as_vectors<L>(hzp) + first;
+    Vec*         vab   = as_vectors<L>(ab) + first;
     for (size_t j = 0; j < pairs; ++j) {
       const Reg h_re = vh[2 * j];
       vab[2 * j]     = VMUL(vx[2 * j], h_re);

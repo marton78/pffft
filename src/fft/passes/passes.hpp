@@ -102,11 +102,12 @@ template <class L> struct Passes
       }
     }
     /* The output of the last pass, to be called after swap(). `in` is then one of the work arrays
-       and not the input of the transform, so the cast may remove const. */
+       and not the input of the transform, so the cast may remove const.
+       Without the cast, as in `in == work1 ? work1 : work2`, the compilers make other code. */
     ALWAYS_INLINE(Vec*) result() const
     {
       assert(in == work1 || in == work2);
-      return (Vec*) in;
+      return const_cast<Vec*>(in);
     }
   };
 
