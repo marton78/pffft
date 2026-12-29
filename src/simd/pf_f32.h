@@ -1,18 +1,33 @@
 // Copyright (c) 2013 Julien Pommier
 // SPDX-License-Identifier: NCL
 
-// The SIMD backend for float: the preprocessor chooses one by the compiler's flags, and only its
-// header is included. The header defines
-//   PF_OPS   the struct with the operations (pf_ops.h describes them);
-//   SIMD_SZ  the number of its lanes;
-//   VARCH    its name, as pffft_simd_arch() returns it.
-// Where the flags allow eight lanes, PF_OPS_EIGHT is a second struct with these.
-//
-// If no backend is for the flags, the code is scalar, as with PFFFT_SIMD_DISABLE. pffft_config.h
-// has the switches that change the choice. pf_f64.h is the same for double.
-//
-// A header of a backend is empty if the compiler's flags do not have its instructions. So an editor
-// can show each of them without errors.
+/**
+@file
+@brief Chooses the SIMD backend for float, by the instructions that the compiler may use.
+
+The preprocessor looks at the macros that the compiler defines for its flags, and this file includes
+the header of one backend. The header defines:
+
+    PF_OPS         the struct with the operations, which pf_ops.h describes
+    SIMD_SZ        the number of its lanes, 4 or 1
+    VARCH          its name, a string. pffft_simd_arch() returns it.
+    PF_OPS_EIGHT   a second struct, with eight lanes. Only with AVX2 and FMA, and on RISC-V with
+                   vector registers of at least 256 bits.
+
+The backend is scalar code if the builder defines `PFFFT_SIMD_DISABLE`, or if pffft has no backend
+for the flags. In the second case, this file defines `PFFFT_SIMD_DISABLE` itself.
+`src/pffft_config.h` has the switches that change the choice.
+
+With runtime dispatch, a library contains several copies of the code. Each copy is compiled with
+flags of its own, so this file chooses a backend for each copy. While the program runs, the code in
+`src/dispatch/` chooses between the copies.
+
+The header of a backend is empty if the flags do not allow its instructions. So an editor can show
+each header without errors.
+
+`pf_f64.h` does the same for double. Code for both precisions includes `pf_backend.h`.
+*/
+
 #ifndef PF_F32_H
 #define PF_F32_H
 
@@ -24,7 +39,7 @@
 #  include "pf_scalar_f32.h"
 #elif defined(__SSE__)
 #  ifdef PF_X86_F32_WIDE
-#    include "pf_avx_f32.h"  // eight lanes
+#    include "pf_avx_f32.h"  // eight lanes, besides the four of the next header
 #  endif
 #  include "pf_sse1_f32.h"
 #elif defined(__wasm_simd128__)
@@ -35,7 +50,7 @@
     (defined(__VEC__) || defined(__ALTIVEC__))
 #  include "pf_altivec_f32.h"
 #elif defined(__riscv_vector)
-#  include "pf_rvv_f32.h"  // also eight lanes
+#  include "pf_rvv_f32.h"  // four lanes, and eight if the registers have 256 bits
 #elif defined(PFFFT_ENABLE_HELIUM) && defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 2)
 #  include "pf_helium_f32.h"
 #else
@@ -47,9 +62,10 @@
 #include "pf_ops.h"  // the macros for the operations of the backend
 // IWYU pragma: end_exports
 
-// The types of a vector and of its lanes, for code that is not a template of a layout
-// (dsp/pf_mixer.cpp)
+/// A vector of the backend, for code that is not a template of a layout (`src/dsp/pf_mixer.cpp`).
 using v4sf       = PF_OPS::Reg;
+
+/// A vector and its lanes, for the same code.
 using v4sf_union = PF_OPS::Union;
 
 #endif  // PF_F32_H

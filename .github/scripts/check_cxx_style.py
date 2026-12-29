@@ -157,9 +157,6 @@ src/simd/pf_altivec_f32.h
 src/simd/pf_avx512_f64.h
 src/simd/pf_avx_f32.h
 src/simd/pf_avx_f64.h
-src/simd/pf_backend.h
-src/simd/pf_f32.h
-src/simd/pf_f64.h
 src/simd/pf_helium_f32.h
 src/simd/pf_neon_f32.h
 src/simd/pf_neon_f64.h

@@ -3,8 +3,14 @@
 // Copyright (c) 2020 Dario Mambro
 // SPDX-License-Identifier: NCL
 
-// The SIMD backend for the precision of the source that includes this file: double with
-// PFFFT_PRECISION_DOUBLE, otherwise float.
+/**
+@file
+@brief Includes the SIMD backend for the precision of the copy: `pf_f64.h` (double) if
+`PFFFT_PRECISION_DOUBLE` is defined, otherwise `pf_f32.h` (float).
+
+The code of the transforms is the same for both precisions, so it includes this file.
+*/
+
 #ifndef PF_BACKEND_H
 #define PF_BACKEND_H
 
