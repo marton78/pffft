@@ -30,36 +30,36 @@
    SOFTWARE.
 */
 
+/* The SIMD backend for double: the preprocessor chooses one by the compiler's flags, and only its
+   header is included. pf_f32.h, the same for float, says more. */
 #ifndef PF_F64_H
 #define PF_F64_H
 
-#include <assert.h>
-#include <string.h>
-#include <stdint.h>
+#include "../pffft_config.h"
 
-
-#include "pf_may_alias.h" /* PF_MAY_ALIAS, on every backend's Union */
-#include "pf_ops_settings.h"
-
-typedef double vsfscalar;
-
-#include "pf_avx512_f64.h"
-#include "pf_avx_f64.h"
-#include "pf_sse2_f64.h"
-#include "pf_wasm_f64.h"
-#include "pf_neon_f64.h"
-#include "pf_rvv_f64.h"
-
-#ifndef SIMD_SZ
-#  if !defined(PFFFT_SIMD_DISABLE)
-#    pragma message( "building double with simd disabled !" )
-#    define PFFFT_SIMD_DISABLE /* fallback to scalar code */
+/* IWYU pragma: begin_exports */
+#if defined(PFFFT_SIMD_DISABLE)
+#  include "pf_scalar_f64.h"
+#elif defined(__AVX__)
+#  if defined(__AVX512F__) && defined(__FMA__) && defined(__x86_64__) && !defined(PFFFT_DISABLE_WIDE)
+#    include "pf_avx512_f64.h" /* eight lanes */
 #  endif
+#  include "pf_avx_f64.h"
+#elif defined(__SSE2__)
+#  include "pf_sse2_f64.h"
+#elif defined(__wasm_simd128__)
+#  include "pf_wasm_f64.h"
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+#  include "pf_neon_f64.h"
+#elif defined(__riscv_vector) && __riscv_v_elen >= 64
+#  include "pf_rvv_f64.h"
+#else
+#  pragma message("building double with simd disabled !")
+#  define PFFFT_SIMD_DISABLE
+#  include "pf_scalar_f64.h"
 #endif
 
-#include "pf_scalar_f64.h"
-
-#include "pf_ops.h" /* the macros of the operations, on the struct of the backend above */
+#include "pf_ops.h" /* the macros for the operations of the backend */
+/* IWYU pragma: end_exports */
 
 #endif /* PF_F64_H */
-

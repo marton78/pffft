@@ -36,11 +36,13 @@
 #ifndef PF_NEON_F64_H
 #define PF_NEON_F64_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+#include "pf_ops_settings.h"
+
 /* NEON of 64-bit Arm, double, 4 lanes in two registers: the operations as
    pf_ops.h describes them */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && \
-    defined(__ARM_NEON) && defined(__aarch64__)
-#  include "pf_may_alias.h"
+#if defined(__ARM_NEON) && defined(__aarch64__)
 #  include <arm_neon.h>
 namespace {
 struct NeonF64x4

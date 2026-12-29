@@ -92,9 +92,9 @@ function(_pffft_probe_simd_arch target header out_var)
     endforeach()
     string(APPEND _sig ";${CMAKE_CXX_FLAGS};${_config};${CMAKE_CXX_FLAGS_${_config_upper}};${_flags};${header}")
     # and the probe itself, as it has changed between versions of pffft
-    string(APPEND _sig ";probe 4;${CMAKE_OBJDUMP}")
+    string(APPEND _sig ";probe 5;${CMAKE_OBJDUMP}")
     # and the headers themselves, e.g. after updating pffft in a build tree
-    file(GLOB _simd_headers "${CMAKE_CURRENT_SOURCE_DIR}/src/simd/*.h")
+    file(GLOB _simd_headers "${CMAKE_CURRENT_SOURCE_DIR}/src/simd/*.h" "${CMAKE_CURRENT_SOURCE_DIR}/src/pffft_config.h")
     foreach(_h IN LISTS _simd_headers)
         file(SHA1 "${_h}" _h_sha1)
         string(APPEND _sig ";${_h_sha1}")
@@ -108,18 +108,12 @@ function(_pffft_probe_simd_arch target header out_var)
 
     set(_dir "${CMAKE_CURRENT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/pffft_simd_probe")
     set(_src "${_dir}/probe_${out_var}.cpp")
-    # the headers expect ALWAYS_INLINE from the including source
     file(WRITE "${_src}"
-        "#if defined(_MSC_VER)\n"
-        "#  define ALWAYS_INLINE(return_type) __forceinline return_type\n"
-        "#else\n"
-        "#  define ALWAYS_INLINE(return_type) inline return_type\n"
-        "#endif\n"
         "#include \"simd/${header}\"\n"
         "extern const char pffft_simd_probe[] = \"PFFFT_SIMD_ARCH[\" VARCH \"]\";\n"
         "#if defined(__riscv)\n"
         "using Ops = PF_OPS;\n"
-        "v4sf pffft_simd_probe_fn(v4sf a, v4sf b) { return VMADD(a, b, a); }\n"
+        "Ops::Reg pffft_simd_probe_fn(Ops::Reg a, Ops::Reg b) { return VMADD(a, b, a); }\n"
         "#endif\n")
 
     # no link step: a cross toolchain may not link at configure time

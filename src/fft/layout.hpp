@@ -38,11 +38,18 @@
 
 namespace {
 
+static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
+#ifdef PF_OPS_EIGHT
+static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS ||
+                  PF_OPS_ARITHMETIC == PF_ARITHMETIC_OPERATORS,
+              "the macros of simd/pf_ops.h do not suit the struct with eight lanes");
+#endif
+
 /* this copy's backend: its scalar, its operations per number of lanes, and
    whether it has eight lanes too */
 struct SimdBackend
 {
-  using Scalar = vsfscalar;
+  using Scalar = PF_OPS::Scalar;
 #ifdef PF_OPS_EIGHT
   static constexpr bool has_eight = true;
   template <int Lanes> using Ops  = std::conditional_t<Lanes == 8, PF_OPS_EIGHT, PF_OPS>;

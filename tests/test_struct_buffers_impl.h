@@ -107,7 +107,7 @@ static NOINLINE void SB_NAME(sb_in_split)(SB_SETUP *s, SB_R *out) {
 }
 
 /* The lanes that pffft stores one at a time into the caller's buffer,
-   through its v4sf_union (SB_L floats per vector): lane 0 of vectors 0 to
+   through its PF_OPS::Union (SB_L floats per vector): lane 0 of vectors 0 to
    7 at the end of a forward real transform, vectors 0 and N/SB_L - 1 whole
    at the start of a backward one, lane 0 of vectors 0 and 1 in the
    convolutions, vector 1 in zconvolve_zp. SB_PICK_LANES reads 0, 1, SB_L,
@@ -119,11 +119,13 @@ static NOINLINE void SB_NAME(sb_in_split)(SB_SETUP *s, SB_R *out) {
 #  define SB_L SB_API(simd_size)()
 #endif
 #define SB_NLANES 6
+
 #define SB_PICK_LANES(o)                                                      \
   do {                                                                        \
     res[0] = (o)[0]; res[1] = (o)[1]; res[2] = (o)[SB_L];                     \
     res[3] = (o)[SB_L + 1]; res[4] = (o)[7 * SB_L]; res[5] = (o)[SB_N - 1];   \
   } while (0)
+
 /* the same of an array of complex numbers holding SB_N values */
 #define SB_PICK_LANES_C(c, re, im)                                            \
   do {                                                                        \
@@ -133,6 +135,7 @@ static NOINLINE void SB_NAME(sb_in_split)(SB_SETUP *s, SB_R *out) {
     res[4] = (SB_L % 2) ? (c)[7 * SB_L / 2].im : (c)[7 * SB_L / 2].re;        \
     res[5] = (c)[SB_N / 2 - 1].im;                                            \
   } while (0)
+
 #define SB_CPLX_RE real()
 #define SB_CPLX_IM imag()
 static NOINLINE void SB_NAME(sb_lanes_forward)(SB_SETUP *s, SB_R *res) {
@@ -202,12 +205,12 @@ static NOINLINE void SB_NAME(sb_lanes_zconvert_zp_cpx)(SB_SETUP *s, SB_R *res) {
 }
 #ifdef TEST_STRUCT_BUFFERS_UNITY
 /* A store into one lane of the caller's buffer through the backend's
-   v4sf_union, alone in a function that is not inlined: with no may_alias
+   PF_OPS::Union, alone in a function that is not inlined: with no may_alias
    on the union, GCC reads the caller's zeros back after the call, from what
    it records of the callee's stores. pffft's functions also store whole
    vectors into the buffers, which can hide that error. */
 static NOINLINE void SB_NAME(sb_lane_store)(SB_R *out, SB_R x) {
-  ((v4sf_union *)out)[1].f[0] = x;
+  ((PF_OPS::Union *)out)[1].f[0] = x;
 }
 static NOINLINE SB_R SB_NAME(sb_lane_struct)(SB_R x) {
   SB_NAME(sb_buf) out = {{0}};
@@ -286,6 +289,7 @@ static int SB_NAME(sb_run)(void) {
     SB_NAME(sb_in_##name)(s, got);                                   \
     errors += SB_NAME(sb_check)("input  " #name, got, want, SB_N, 0); \
   } while (0)
+
 #define SB_OUT_CASE(name, setup, ref_call)                           \
   do {                                                               \
     SB_R w[3];                                                       \
@@ -308,6 +312,7 @@ static int SB_NAME(sb_run)(void) {
   SB_OUT_CASE(zconvolve_scale, s, SB_API(zconvolve_scale)(s, a, a, want, 1));
   SB_OUT_CASE(transform, s, SB_API(transform)(s, b, want, NULL, PFFFT_FORWARD));
   SB_OUT_CASE(transform_ordered, s, SB_API(transform_ordered)(s, b, want, NULL, PFFFT_FORWARD));
+
 /* zeros: how many of the values are 0 by definition */
 #define SB_LANE_CASE(name, zeros, ref_call)                          \
   do {                                                               \
@@ -319,6 +324,7 @@ static int SB_NAME(sb_run)(void) {
     SB_NAME(sb_lanes_##name)(s, r);                                  \
     errors += SB_NAME(sb_check)("lanes  " #name, r, w, SB_NLANES, zeros); \
   } while (0)
+
   memcpy(a, SB_NAME(sb_g_spec).x, sizeof SB_NAME(sb_g_spec));
   memcpy(b, SB_NAME(sb_g_in).x, sizeof SB_NAME(sb_g_in));
   /* zconvert_zp() writes 0 for the imaginary parts. SB_PICK_LANES reads

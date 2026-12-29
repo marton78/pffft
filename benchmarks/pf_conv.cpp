@@ -1,13 +1,12 @@
 
 #include "pf_conv.h"
 
-#include <string.h>
-#include <assert.h>
-
+#include <cassert>
+#include <cstring>
 #include <type_traits>
 
 #if 0
-#include <stdio.h>
+#include <cstdio>
 
 #define DPRINT(...) fprintf(stderr, __VA_ARGS__)
 
@@ -20,17 +19,7 @@
 #error CONV_ARCH_POST not defined
 #endif
 
-/* pffft's SIMD macros, as pffft_f32.cpp uses them. The backends need
- * ALWAYS_INLINE (src/pffft_config.h). */
-#ifndef ALWAYS_INLINE
-#  if defined(_MSC_VER)
-#    define ALWAYS_INLINE(return_type) __forceinline return_type
-#  elif defined(__GNUC__)
-#    define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
-#  else
-#    define ALWAYS_INLINE(return_type) inline return_type
-#  endif
-#endif
+/* pffft's SIMD macros, as pffft_f32.cpp uses them */
 #include "simd/pf_f32.h"
 namespace {
 using Ops = PF_OPS; /* for the macros of the operations */

@@ -6,13 +6,9 @@
    - a*b - 1 with one rounding is -k*k*e*e.
    - a*b - 1 with a rounding of the product first is 0. */
 
-#include <float.h>
-#include <stdio.h>
-
+#include <cfloat>
+#include <cstdio>
 #include <type_traits>
-
-#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
-#define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
 
 /* Where the backend must round once: in the builds that target an FMA instruction for vectors of
    this precision. The macros of the compiler decide this, not those of the backend, so that the
@@ -41,6 +37,7 @@
 #  define ONE_ROUNDING 0
 #endif
 
+#include "pffft_config.h"
 #ifdef PFFFT_ENABLE_DOUBLE
 #  include "simd/pf_f64.h"
 #else

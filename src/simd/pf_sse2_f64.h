@@ -36,10 +36,13 @@
 #ifndef PF_SSE2_F64_H
 #define PF_SSE2_F64_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+#include "pf_ops_settings.h"
+
 /* SSE2, double, 4 lanes in two registers: the operations as pf_ops.h
    describes them */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__SSE2__)
-#  include "pf_may_alias.h"
+#if defined(__SSE2__)
 #  include <emmintrin.h>
 namespace {
 struct Sse2F64x4

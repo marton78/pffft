@@ -36,8 +36,11 @@
 #ifndef PF_WASM_F32_H
 #define PF_WASM_F32_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+
 /* WebAssembly SIMD, float, 4 lanes: the operations as pf_ops.h describes them */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__wasm_simd128__)
+#if defined(__wasm_simd128__)
 #  include <wasm_simd128.h>
 namespace {
 struct WasmF32x4

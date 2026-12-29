@@ -83,6 +83,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <cstddef>     /* std::max_align_t */
 #include <type_traits> /* the properties of the setups (fft/setup.hpp) */
 
@@ -95,17 +96,7 @@
    that the copies share (pffft_priv_impl.hpp and the files it includes) says
    Scalar for the type of an element (fft/layout.hpp), never float
 */
-#ifdef PFFFT_PRECISION_DOUBLE
-#  if defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
-/* a variant above the baseline of a build that dispatches at run time: its
-   vectors aligned to 16 bytes, so that it takes the buffers of the SSE2
-   baseline (simd/pf_avx_f64.h) */
-#    define PFFFT_AVX_DOUBLE_UNALIGNED 1
-#  endif
-#  include "simd/pf_f64.h"
-#else
-#  include "simd/pf_f32.h"
-#endif
+#include "simd/pf_backend.h"
 
 /* the names of this copy's C functions (pffft_names.h). fft/api.hpp and
    selftest/selftest_simd.hpp define the functions. pffft_dispatch_impl.h

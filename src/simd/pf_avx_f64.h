@@ -36,9 +36,13 @@
 #ifndef PF_AVX_F64_H
 #define PF_AVX_F64_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+#include "pf_ops_settings.h"
+
 /* AVX, double, 4 lanes: the operations as pf_ops.h describes them */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__AVX__)
-#include <immintrin.h>
+#if defined(__AVX__)
+#  include <immintrin.h>
 /* Two alignments matter here:
    - The interface asks for buffers aligned to 32 bytes, with every x86 backend
      for double (pffft_double.h). buffer_align says so. The assertions of a
@@ -48,18 +52,18 @@
      with that backend also runs on buffers aligned to 16 bytes, such as those of
      glibc's malloc.
    A build that dispatches at run time must not fault on such a buffer when it
-   chooses AVX instead of SSE2. PFFFT_AVX_DOUBLE_UNALIGNED, which its variants
-   above the baseline define, aligns Vec to 16 bytes instead of 32. GCC, Clang and
-   clang-cl then load and store with vmovupd, which takes any address and is as
-   fast as vmovapd on aligned data. With 32 bytes they emit vmovapd, which faults
-   on a buffer aligned to 16 bytes. */
+   chooses AVX instead of SSE2. So Vec is aligned to 16 bytes instead of 32 in its
+   variants above the baseline (PFFFT_VARIANT_ID). GCC, Clang and clang-cl then
+   load and store with vmovupd, which takes any address and is as fast as vmovapd
+   on aligned data. With 32 bytes they emit vmovapd, which faults on a buffer
+   aligned to 16 bytes. */
 namespace {
 struct AvxF64x4
 {
   static constexpr int lanes = 4;
 
   using Scalar = double;
-#ifdef PFFFT_AVX_DOUBLE_UNALIGNED
+#ifdef PFFFT_VARIANT_ID
   using Vec __attribute__((aligned(16))) = __m256d;
   static constexpr int stack_align       = 64; /* the type aligns an array less than its registers */
 #else
@@ -159,7 +163,7 @@ struct AvxF64x4
   /* [p[0] p[1] q[0] q[1]] */
   static ALWAYS_INLINE(Vec) load_pairs(const Scalar* p, const Scalar* q)
   {
-#ifdef PFFFT_AVX_DOUBLE_UNALIGNED
+#ifdef PFFFT_VARIANT_ID
     return _mm256_insertf128_pd(_mm256_castpd128_pd256(_mm_loadu_pd(p)), _mm_loadu_pd(q), 1);
 #else
     return _mm256_insertf128_pd(_mm256_castpd128_pd256(_mm_load_pd(p)), _mm_load_pd(q), 1);

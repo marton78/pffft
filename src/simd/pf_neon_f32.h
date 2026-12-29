@@ -33,12 +33,15 @@
 #ifndef PF_NEON_F32_H
 #define PF_NEON_F32_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+
 /* NEON, float, 4 lanes: the operations as pf_ops.h describes them.
    The architecture alone does not imply NEON: it is optional on ARMv7 and can
    be disabled on AArch64 (+nosimd). The compiler defines __ARM_NEON when it may
    emit NEON; not the legacy __ARM_NEON__, which Apple clang keeps defining with
    +nosimd. The compiler defines __arm__ for 32-bit Arm only. */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__ARM_NEON)
+#if defined(__ARM_NEON)
 #  include <arm_neon.h>
 namespace {
 struct NeonF32x4

@@ -33,24 +33,17 @@
 #ifndef PF_SSE1_F32_H
 #define PF_SSE1_F32_H
 
-/* SSE, float, 4 lanes */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__SSE__)
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+#include "pf_ops_settings.h"
 
-#include <xmmintrin.h>
-#ifdef __FMA__
-#  include <immintrin.h>
-/*
-  Two four-lane vectors in one register (PF_V8SF; see L::wide in
-  fft/layout.hpp; the kernels are in the files after it): single
-  precision on x86-64 where the compiler targets AVX2 and FMA, a 256-bit
-  register of two vectors, SseF32x4::Wide. 32-bit x86 does not get them:
-  with 8 vector registers, the kernels' 16 streams would spill.
-  PFFFT_DISABLE_WIDE leaves them out.
-*/
-#  if defined(__AVX2__) && !defined(PFFFT_DISABLE_WIDE) && defined(__x86_64__)
-#    define PF_V8SF 1
+/* SSE, float, 4 lanes */
+#if defined(__SSE__)
+#  include <cstddef>
+#  include <xmmintrin.h>
+#  ifdef __FMA__
+#    include <immintrin.h>
 #  endif
-#endif
 
 namespace {
 struct SseF32x4
@@ -115,7 +108,8 @@ struct SseF32x4
     return _mm_shuffle_ps(a, a, _MM_SHUFFLE(1, 0, 3, 2));
   }
 
-#  ifdef PF_V8SF
+#  ifdef PF_X86_F32_WIDE
+  /* two four-lane vectors in one 256-bit register (L::wide in fft/layout.hpp) */
   struct Wide
   {
     using Vec   = __m256;

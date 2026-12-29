@@ -33,11 +33,15 @@
 #ifndef PF_ALTIVEC_F32_H
 #define PF_ALTIVEC_F32_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+
 /* AltiVec, float, 4 lanes, big- and little-endian, with or without VSX: the
    operations as pf_ops.h describes them */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && (defined(__ppc__) || defined(__ppc64__) || defined(__powerpc__) || defined(__powerpc64__)) \
-    && (defined(__VEC__) || defined(__ALTIVEC__))
+#if (defined(__ppc__) || defined(__ppc64__) || defined(__powerpc__) || defined(__powerpc64__)) && \
+    (defined(__VEC__) || defined(__ALTIVEC__))
 #  include <altivec.h>
+#  include <cstring>
 namespace {
 struct AltivecF32x4
 {

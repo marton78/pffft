@@ -6,11 +6,10 @@
    It does so for the vectors of the build's backend, for a vector that is aligned less than its
    size, as some AVX vectors are, and for bytes. */
 
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
-#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
-#define NEVER_INLINE(return_type)  __attribute__((noinline)) return_type
+#include "pffft_config.h"
 #include "pf_stack_array.hpp"
 #ifdef PFFFT_ENABLE_DOUBLE
 #  include "simd/pf_f64.h"

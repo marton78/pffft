@@ -1,5 +1,4 @@
-/* The settings of a backend. The headers of the backends use them, so pf_f32.h
-   and pf_f64.h include this file before those. */
+/* The settings that several SIMD backends share. */
 #ifndef PF_OPS_SETTINGS_H
 #define PF_OPS_SETTINGS_H
 
@@ -9,6 +8,14 @@
 #define PF_ARITHMETIC_NO_MADD   2
 #define PF_ARITHMETIC_HALVES    3
 #define PF_ARITHMETIC_OPERATORS 4
+
+/* PF_X86_F32_WIDE: float on x86 uses 256-bit registers. pf_avx_f32.h has eight lanes then, and the
+   four-lane struct of pf_sse1_f32.h has the struct Wide. Both need AVX2 and FMA. 32-bit x86 has
+   neither: it has 8 vector registers, and the kernels would keep most of their values on the
+   stack. */
+#if defined(__x86_64__) && defined(__AVX2__) && defined(__FMA__) && !defined(PFFFT_DISABLE_WIDE)
+#  define PF_X86_F32_WIDE 1
+#endif
 
 /* A mark for functions that need more 32-byte vectors at a time than AVX has registers. The
    compiler saves the others on the stack. Clang aligns the stack for them only in a function with

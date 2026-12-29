@@ -194,9 +194,8 @@ static void pffft_assert1(Scalar result, Scalar ref, const char* vartxt, const c
   }
 }
 
-static void pffft_assert4(vsfscalar v0, vsfscalar v1, vsfscalar v2, vsfscalar v3, Scalar a,
-                          Scalar b, Scalar c, Scalar d, const char* functxt, int* numErrs,
-                          const char* f, int lineNo)
+static void pffft_assert4(Scalar v0, Scalar v1, Scalar v2, Scalar v3, Scalar a, Scalar b, Scalar c,
+                          Scalar d, const char* functxt, int* numErrs, const char* f, int lineNo)
 {
   pffft_assert1(v0, a, "[0]", functxt, numErrs, f, lineNo);
   pffft_assert1(v1, b, "[1]", functxt, numErrs, f, lineNo);

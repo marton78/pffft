@@ -33,6 +33,9 @@
 #ifndef PF_RVV_F32_H
 #define PF_RVV_F32_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+
 /*
   RISC-V Vector (RVV 1.0), single precision (pf_rvv_impl.h).
 
@@ -46,7 +49,7 @@
 #  define PF_RVV_OPS    RvvF32x4
 #  define PF_RVV_SCALAR float
 #  define PF_RVV_SQRT   __builtin_sqrtf
-#  include "pf_rvv_impl.h"
+#  include "pf_rvv_impl.h" /* IWYU pragma: export */
 #endif
 
 /*
@@ -60,9 +63,9 @@
   the functions that move whole blocks between registers and memory use the segment instructions.
 */
 #if defined(__riscv_vector) && __riscv_xlen == 64 && __riscv_v_min_vlen >= 256 && \
-    !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) &&               \
+    !defined(PFFFT_DISABLE_WIDE) &&                                               \
     ((defined(__clang__) && __clang_major__ >= 17) || (!defined(__clang__) && __GNUC__ >= 14))
-#  include <stddef.h> /* ptrdiff_t */
+#  include <cstddef> /* ptrdiff_t */
 #  if defined(__clang__)
 #    include <riscv_vector.h>
 #  endif
@@ -315,6 +318,7 @@ private:
   {
     store_columns_0<false>(p, stride, c0, c1, c2, c3);
   }
+
   /* load_columns and store_columns with a choice of the registers: Group 0 to 3 has v8 to v11, v12
      to v15, v16 to v19 or v20 to v23. If the calls of a block have different groups, GCC needs
      fewer register moves. From1: without row 0. The mask is 254 then: all lanes but 0.
@@ -368,11 +372,13 @@ private:
                   : "r"(p), "r"(stride), "vr"(x0), "vr"(x1), "vr"(x2), "vr"(x3)                   \
                   : "vl", "vtype", "memory");                                                     \
       }
+
   PF_RVV_COLUMNS(0, v8, v9, v10, v11)
   PF_RVV_COLUMNS(1, v12, v13, v14, v15)
   PF_RVV_COLUMNS(2, v16, v17, v18, v19)
   PF_RVV_COLUMNS(3, v20, v21, v22, v23)
 #    undef PF_RVV_COLUMNS
+
 #    define PF_RVV_PAIRS(group, a, b)                                           \
       template <bool Reversed>                                                  \
       static ALWAYS_INLINE(void) store_pairs_##group(Scalar* p, Vec re, Vec im) \
@@ -390,6 +396,7 @@ private:
                   : "r"(p), "vr"(x0), "vr"(x1)                                  \
                   : "vl", "vtype");                                             \
       }
+
   PF_RVV_PAIRS(0, v8, v9)
   PF_RVV_PAIRS(1, v10, v11)
   PF_RVV_PAIRS(2, v12, v13)

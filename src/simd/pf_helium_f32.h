@@ -32,6 +32,9 @@
 #ifndef PF_HELIUM_F32_H
 #define PF_HELIUM_F32_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+
 /*
   Arm Helium (M-Profile Vector Extension, MVE), float, 4 lanes, for Armv8.1-M
   cores such as Cortex-M55 and Cortex-M85: the operations as pf_ops.h
@@ -48,7 +51,7 @@
   move 64-bit halves as integer lanes. MVE has no double precision lanes,
   so this is float only.
 */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(PFFFT_ENABLE_HELIUM) && defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 2)
+#if defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 2)
 #  include <arm_mve.h>
 namespace {
 struct HeliumF32x4

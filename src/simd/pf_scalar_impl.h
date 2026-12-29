@@ -33,32 +33,47 @@
 
 /*
   Scalar code, for targets without a SIMD backend and builds with
-  PFFFT_USE_SIMD=OFF.
+  PFFFT_SIMD_DISABLE.
 
-  The body of pf_scalar_f32.h and pf_scalar_f64.h, which include it
-  once. They define PF_SCALAR_ZERO, the zero literal of their precision,
-  PF_SCALAR_SQRT, its square root function (math.h), and PF_SCALAR_OPS and
-  PF_SCALAR_OPS_1, the names of the structs with the operations on four lanes
-  and on one; pf_f32.h and pf_f64.h define vsfscalar, the scalar type.
+  The body of pf_scalar_f32.h and pf_scalar_f64.h. Each includes it once,
+  after these definitions for its precision:
+    PF_SCALAR_TYPE   the type of a lane (float, double)
+    PF_SCALAR_ZERO   its zero as a literal
+    PF_SCALAR_SQRT   its square root function (math.h)
+    PF_SCALAR_OPS    the name of the struct with four lanes
+    PF_SCALAR_OPS_1  the name of the struct with one lane
+  Without them, as in an editor that shows this file alone, it has the code for float.
 */
+#ifndef PF_SCALAR_IMPL_H
+#define PF_SCALAR_IMPL_H
 
-#include <math.h>
+#ifndef PF_SCALAR_TYPE
+#  define PF_SCALAR_TYPE  float
+#  define PF_SCALAR_ZERO  0.f
+#  define PF_SCALAR_SQRT  sqrtf
+#  define PF_SCALAR_OPS   ScalarF32x4
+#  define PF_SCALAR_OPS_1 ScalarF32x1
+#endif
 
+#include "../pffft_config.h"
 /* PF_MAY_ALIAS on the structs and unions below. The one-lane Vec is the
    scalar type itself, which may access the floats of any object already. */
 #include "pf_may_alias.h"
+#include "pf_ops_settings.h"
+
+#include <cmath>
 
 /* Four lanes in a struct of four scalars: the operations as pf_ops.h
    describes them. A lane's multiply and add stand in one expression in madd
    and nmadd only, so only there does contraction within an expression fuse
    them. */
-#if !defined(SIMD_SZ) && defined(PFFFT_SCALVEC_ENABLED)
+#ifdef PFFFT_SCALVEC_ENABLED
 namespace {
 struct PF_SCALAR_OPS
 {
   static constexpr int lanes = 4;
 
-  using Scalar = vsfscalar;
+  using Scalar = PF_SCALAR_TYPE;
   struct PF_MAY_ALIAS Vec
   {
     Scalar a, b, c, d;
@@ -140,6 +155,7 @@ struct PF_SCALAR_OPS
       lo                    = lo_;                          \
       hi                    = hi_;                          \
     } while (0)
+
 #  define UNINTERLEAVE2(x, y, even, odd)                      \
     do {                                                      \
       typename Ops::Vec even_ = {(x).a, (x).c, (y).a, (y).c}; \
@@ -147,6 +163,7 @@ struct PF_SCALAR_OPS
       even                    = even_;                        \
       odd                     = odd_;                         \
     } while (0)
+
 #  define VTRANSPOSE4(r0, r1, r2, r3)                             \
     do {                                                          \
       typename Ops::Vec col_a = {(r0).a, (r1).a, (r2).a, (r3).a}; \
@@ -163,20 +180,18 @@ struct PF_SCALAR_OPS
 
 #  define VARCH "4xScalar"
 
-#endif
-
+#else /* PFFFT_SCALVEC_ENABLED */
 
 /* One lane: the vector is the scalar. The arithmetic is that of the scalars,
    written by pf_ops.h as expressions: the compiler fuses a multiply and an
    add that stand in one expression, but not across functions, so add and mul
    as functions would give other results. */
-#if !defined(SIMD_SZ)
 namespace {
 struct PF_SCALAR_OPS_1
 {
   static constexpr int lanes = 1;
 
-  using Scalar = vsfscalar;
+  using Scalar = PF_SCALAR_TYPE;
   using Vec    = Scalar;
   using Reg    = Vec;
   union PF_MAY_ALIAS Union
@@ -202,4 +217,6 @@ struct PF_SCALAR_OPS_1
 
 #  define VARCH "Scalar"
 
-#endif
+#endif /* PFFFT_SCALVEC_ENABLED */
+
+#endif /* PF_SCALAR_IMPL_H */

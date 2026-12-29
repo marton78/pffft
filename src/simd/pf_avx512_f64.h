@@ -33,6 +33,9 @@
 #ifndef PF_AVX512_F64_H
 #define PF_AVX512_F64_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+
 /*
   Double precision with eight lanes (AVX-512F and FMA, x86-64): the struct
   PF_OPS_EIGHT, next to the four-lane struct of pf_avx_f64.h (PF_OPS).
@@ -40,9 +43,8 @@
   PFFFT_DISABLE_WIDE leaves it out, as it does the wider kernels of float.
   It needs AVX-512F and FMA, no other extension of AVX-512.
 */
-#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(__FMA__) && \
-    defined(__AVX512F__) && defined(__x86_64__)
-#include <immintrin.h>
+#if defined(__AVX512F__) && defined(__FMA__) && defined(__x86_64__)
+#  include <immintrin.h>
 /* the vectors aligned to 16 bytes, so that the transforms take the buffers
    that the four-lane structs take (see pf_avx_f64.h): GCC, Clang and
    clang-cl then load and store them with vmovupd, which costs nothing on

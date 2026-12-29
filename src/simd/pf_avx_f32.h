@@ -32,6 +32,10 @@
 #ifndef PF_AVX_F32_H
 #define PF_AVX_F32_H
 
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+#include "pf_ops_settings.h"
+
 /*
   Single precision with eight lanes (AVX2 and FMA, x86-64): the struct
   PF_OPS_EIGHT, next to the four-lane struct of pf_sse1_f32.h (PF_OPS).
@@ -39,9 +43,8 @@
   PFFFT_DISABLE_WIDE leaves it out, with the other 256-bit kernels of float.
   32-bit x86, with 8 vector registers, does not get it.
 */
-#if !defined(PFFFT_SIMD_DISABLE) && !defined(PFFFT_DISABLE_WIDE) && defined(__FMA__) && \
-    defined(__AVX2__) && defined(__x86_64__)
-#include <immintrin.h>
+#if defined(PF_X86_F32_WIDE)
+#  include <immintrin.h>
 /* the vectors aligned to 16 bytes, as the four-lane struct's: the transforms
    take float buffers aligned to 16 bytes. GCC, Clang and clang-cl then load
    and store them with vmovups, which costs nothing on aligned data; with

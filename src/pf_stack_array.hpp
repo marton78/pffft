@@ -20,15 +20,15 @@
      used until the end of its block only, but its memory may stay taken until
      the function returns. In a loop, each turn would take more of the stack.
    - The function must never be inlined, because its caller may have a loop.
-   - An array that is larger than the rest of the stack crashes the program.
-
-   The including source defines ALWAYS_INLINE. */
+   - An array that is larger than the rest of the stack crashes the program. */
 #ifndef PF_STACK_ARRAY_H
 #define PF_STACK_ARRAY_H
 
-#include <assert.h>
-#include <stddef.h>
-#include <stdint.h>
+#include "pffft_config.h"
+
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
 
 namespace {
 /* the bytes of n objects of Size bytes, n at most MaxN */

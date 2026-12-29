@@ -2,7 +2,9 @@
 
    A backend's header defines a struct, named after the instruction set,
    the scalar and the lanes (AvxF64x4), and says which one it is in PF_OPS.
-   pf_f32.h and pf_f64.h include this file then. Three headers define a
+   pf_f32.h and pf_f64.h choose the backend and include this file after it: the
+   macros at the end depend on the macros of the backend. Code that uses the
+   operations includes one of those two, not this file. Three headers define a
    struct with eight lanes (pf_avx_f32.h, pf_avx512_f64.h, pf_rvv_f32.h)
    and say its name in PF_OPS_EIGHT. The translation unit then has two structs:
    PF_OPS_EIGHT, and PF_OPS with four lanes.
@@ -112,8 +114,8 @@
      reverse(a)             [a3 a2 a1 a0]
      reverse_pairs(a)       [a2 a3 a0 a1]
 
-   where the passes of the transforms can prefetch their output (x86;
-   fft/passes/pass_policy.hpp says why not in every backend)
+   where the passes of the transforms gain from prefetches of their output
+   (fft/passes/pass_policy.hpp). So far these are backends of x86
 
      prefetch(p)            a prefetch of the line at p, which need not be in
                             an array
@@ -161,20 +163,14 @@
 #ifndef PF_OPS_H
 #define PF_OPS_H
 
+#include "../pffft_config.h"
+#include "pf_ops_settings.h" /* IWYU pragma: export */
+
+#include <cstdint>
+
 #ifndef PF_OPS_ARITHMETIC
 #  define PF_OPS_ARITHMETIC PF_ARITHMETIC_CALLS
 #endif
-
-static_assert(PF_OPS::lanes == SIMD_SZ, "SIMD_SZ is not the number of lanes");
-#ifdef PF_OPS_EIGHT
-static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS ||
-                  PF_OPS_ARITHMETIC == PF_ARITHMETIC_OPERATORS,
-              "the macros below do not suit the struct with eight lanes");
-#endif
-
-/* the types for code that is not a template of a layout (pf_mixer.cpp) */
-using v4sf       = PF_OPS::Reg;
-using v4sf_union = PF_OPS::Union;
 
 /* The macros
 
@@ -242,8 +238,10 @@ using v4sf_union = PF_OPS::Union;
 #  define VADD(a, b) PF_OPS_PAIR(Ops::half_add((a).lo, (b).lo), Ops::half_add((a).hi, (b).hi))
 #  define VSUB(a, b) PF_OPS_PAIR(Ops::half_sub((a).lo, (b).lo), Ops::half_sub((a).hi, (b).hi))
 #  define VMUL(a, b) PF_OPS_PAIR(Ops::half_mul((a).lo, (b).lo), Ops::half_mul((a).hi, (b).hi))
+
 #  define VMADD(a, b, c) \
     PF_OPS_PAIR(Ops::half_madd((a).lo, (b).lo, (c).lo), Ops::half_madd((a).hi, (b).hi, (c).hi))
+
 #  define VNMADD(a, b, c) \
     PF_OPS_PAIR(Ops::half_nmadd((a).lo, (b).lo, (c).lo), Ops::half_nmadd((a).hi, (b).hi, (c).hi))
 #else
@@ -288,6 +286,7 @@ using v4sf_union = PF_OPS::Union;
     ar = VNMADD(ai, bi, VMUL(ar, br));         \
     ai = VMADD(ai, br, t_);                    \
   } while (0)
+
 #define VCPLXMULCONJ(ar, ai, br, bi)           \
   do {                                         \
     const typename Ops::Reg t_ = VMUL(ai, bi); \
@@ -347,6 +346,7 @@ template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
     if constexpr (L::interleaved_access) Ops::store_interleaved(&(v)[i], a, b);     \
     else INTERLEAVE2(a, b, (v)[i], (v)[(i) + 1]);                                   \
   } while (0)
+
 #define UNINTERLEAVE2_AT(v, i, even, odd)                                           \
   do {                                                                              \
     if constexpr (L::interleaved_access) Ops::load_interleaved(&(v)[i], even, odd); \
@@ -355,8 +355,10 @@ template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
 
 #define VLOAD_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
   Ops::load_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)
+
 #define VSTORE_TRANSPOSE8(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
   Ops::store_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7)
+
 #define VSTORE_TRANSPOSE8_IN_ORDER(p, st, r0, r1, r2, r3, r4, r5, r6, r7) \
   Ops::store_transpose8(p, st, r0, r1, r2, r3, r4, r5, r6, r7, true)
 

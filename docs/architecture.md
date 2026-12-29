@@ -215,10 +215,10 @@ radices run without the fusion.
 
 1. Write a header in `src/simd/` with a struct of the operations. Start from
    `src/simd/pf_wasm_f32.h`, a short one, and `src/simd/pf_ops.h`, the description. The header
-   defines `PF_OPS`, `SIMD_SZ` and `VARCH`, the name of the backend, if the compiler's flags have
-   the instructions.
-2. Include it in `src/simd/pf_f32.h` or `src/simd/pf_f64.h`, and add it to the lists of headers
-   in `CMakeLists.txt`.
+   defines `PF_OPS`, `SIMD_SZ` and `VARCH`, the name of the backend. It is empty if the compiler's
+   flags do not have the instructions.
+2. Add a condition on the compiler's flags to `src/simd/pf_f32.h` or `src/simd/pf_f64.h`, which
+   include one backend, and add the header to the lists in `CMakeLists.txt`.
 3. If the backend needs compiler flags, add them in `cmake/target_optimizations.cmake`. For runtime
    dispatch, add a line to `src/variants/<architecture>.cmake`, two sources per precision (the
    variant and its self-test), and the bits of the CPU features to `src/cpu_features/`. The comment

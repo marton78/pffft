@@ -48,7 +48,7 @@
 #  define PF_RVV_OPS    RvvF64x4
 #  define PF_RVV_SCALAR double
 #  define PF_RVV_SQRT   __builtin_sqrt
-#  include "pf_rvv_impl.h"
+#  include "pf_rvv_impl.h" /* IWYU pragma: export */
 #endif
 
 #endif /* PF_RVV_F64_H */

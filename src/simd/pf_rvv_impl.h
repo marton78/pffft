@@ -35,13 +35,27 @@
   which the compiler lowers to RVV instructions (vfadd.vv/vfmul.vv/
   vfmadd.vv/...), and the operations on them as pf_ops.h describes them.
 
-  The body of pf_rvv_f32.h and pf_rvv_f64.h, which include it once.
-  They define, for their precision:
+  The body of pf_rvv_f32.h and pf_rvv_f64.h. Each includes it once, after
+  these definitions for its precision:
     PF_RVV_OPS     the name of the struct
     PF_RVV_SCALAR  the type of a lane (float, double)
     PF_RVV_SQRT    the square root of a lane (a GCC/Clang builtin)
+  Without them, as in an editor that shows this file alone, it has the code for float.
 */
-#if !defined(SIMD_SZ) && !defined(PFFFT_SIMD_DISABLE) && defined(__riscv_vector)
+#ifndef PF_RVV_IMPL_H
+#define PF_RVV_IMPL_H
+
+#ifndef PF_RVV_OPS
+#  define PF_RVV_OPS    RvvF32x4
+#  define PF_RVV_SCALAR float
+#  define PF_RVV_SQRT   __builtin_sqrtf
+#endif
+
+#include "../pffft_config.h"
+#include "pf_may_alias.h"
+#include "pf_ops_settings.h"
+
+#if defined(__riscv_vector)
 namespace {
 struct PF_RVV_OPS
 {
@@ -159,3 +173,5 @@ struct PF_RVV_OPS
 #  define VARCH "RVV"
 
 #endif
+
+#endif /* PF_RVV_IMPL_H */
