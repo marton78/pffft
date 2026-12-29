@@ -85,7 +85,7 @@
                 times(&t);
         }
         /* use only the user time of this process - not realtime, which depends on OS-scheduler .. */
-        return ((double)t.tms_utime) / ttclk;
+        return double(t.tms_utime) / ttclk;
     }
 
 #elif defined(WIN32)
@@ -98,7 +98,7 @@
             //  Returns total user time.
             //  Can be tweaked to include kernel times as well.
             return
-                (double)(d.dwLowDateTime |
+                double(d.dwLowDateTime |
                     ((unsigned long long)d.dwHighDateTime << 32)) * 0.0000001;
         }
         else {
@@ -109,7 +109,7 @@
 
 #else
     double uclock_sec(int find_start)
-    { return (double)clock()/(double)CLOCKS_PER_SEC; }
+    { return double(clock())/double(CLOCKS_PER_SEC); }
 #endif
 
 
@@ -165,8 +165,8 @@ double bench_core_shift_math_cc(
 
 double bench_shift_math_cc(const int B, const int N, const bool ignore_time) {
     int iter, off;
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
-    complexf *output = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
+    complexf *output = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
 
@@ -180,7 +180,7 @@ double bench_shift_math_cc(const int B, const int N, const bool ignore_time) {
     free(input);
     free(output);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -190,8 +190,8 @@ double bench_shift_table_cc(int B, int N) {
     int iter, off;
     int table_size=65536;
     float phase = 0.0F;
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
-    complexf *output = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
+    complexf *output = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
 
@@ -218,7 +218,7 @@ double bench_shift_table_cc(int B, int N) {
     free(output);
     T = ( t1 - t0 );  /* duration per fft() */
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -227,8 +227,8 @@ double bench_shift_addfast(int B, int N) {
     double t0, t1, tstop, T, nI;
     int iter, off;
     float phase = 0.0F;
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
-    complexf *output = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
+    complexf *output = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
     shift_addfast_data_t state = shift_addfast_init(-0.0009F);
@@ -255,7 +255,7 @@ double bench_shift_addfast(int B, int N) {
     free(output);
     T = ( t1 - t0 );  /* duration per fft() */
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -288,7 +288,7 @@ double bench_core_shift_addfast_inplace(
 }
 
 double bench_shift_addfast_inp(int B, int N, const bool ignore_time) {
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
     shift_addfast_data_t state = shift_addfast_init(-0.0009F);
@@ -306,7 +306,7 @@ double bench_shift_addfast_inp(int B, int N, const bool ignore_time) {
 
     free(input);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -315,8 +315,8 @@ double bench_shift_unroll_oop(int B, int N) {
     double t0, t1, tstop, T, nI;
     int iter, off;
     float phase = 0.0F;
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
-    complexf *output = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
+    complexf *output = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
     shift_unroll_data_t state = shift_unroll_init(-0.0009F, B);
@@ -342,7 +342,7 @@ double bench_shift_unroll_oop(int B, int N) {
     free(output);
     T = ( t1 - t0 );  /* duration per fft() */
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -375,7 +375,7 @@ double bench_core_shift_unroll_inplace(
 }
 
 double bench_shift_unroll_inp(const int B, const int N, const bool ignore_time) {
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
     shift_unroll_data_t state = shift_unroll_init(-0.0009F, B);
@@ -394,7 +394,7 @@ double bench_shift_unroll_inp(const int B, const int N, const bool ignore_time) 
     free(input);
     shift_unroll_deinit(&state);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -403,8 +403,8 @@ double bench_shift_unroll_inp(const int B, const int N, const bool ignore_time) 
 double bench_shift_limited_unroll_oop(int B, int N) {
     double t0, t1, tstop, T, nI;
     int iter, off;
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
-    complexf *output = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
+    complexf *output = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
     shift_limited_unroll_data_t state = shift_limited_unroll_init(-0.0009F);
@@ -430,7 +430,7 @@ double bench_shift_limited_unroll_oop(int B, int N) {
     free(output);
     T = ( t1 - t0 );  /* duration per fft() */
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -462,7 +462,7 @@ double bench_core_shift_limited_unroll_inplace(
 }
 
 double bench_shift_limited_unroll_inp(const int B, const int N, const bool ignore_time) {
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
     shift_limited_unroll_data_t state = shift_limited_unroll_init(-0.0009F);
@@ -480,7 +480,7 @@ double bench_shift_limited_unroll_inp(const int B, const int N, const bool ignor
 
     free(input);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -512,10 +512,10 @@ double bench_core_shift_limited_unroll_A_sse_inplace(
 }
 
 double bench_shift_limited_unroll_A_sse_inp(const int B, const int N, const bool ignore_time) {
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
-    shift_limited_unroll_A_sse_data_t *state = (shift_limited_unroll_A_sse_data_t*)malloc(sizeof(shift_limited_unroll_A_sse_data_t));
+    shift_limited_unroll_A_sse_data_t *state = static_cast<shift_limited_unroll_A_sse_data_t*>(malloc(sizeof(shift_limited_unroll_A_sse_data_t)));
     int iter, off;
 
     *state = shift_limited_unroll_A_sse_init(-0.0009F, 0.0F);
@@ -533,7 +533,7 @@ double bench_shift_limited_unroll_A_sse_inp(const int B, const int N, const bool
     free(input);
     free(state);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -565,10 +565,10 @@ double bench_core_shift_limited_unroll_B_sse_inplace(
 }
 
 double bench_shift_limited_unroll_B_sse_inp(const int B, const int N, const bool ignore_time) {
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
-    shift_limited_unroll_B_sse_data_t *state = (shift_limited_unroll_B_sse_data_t*)malloc(sizeof(shift_limited_unroll_B_sse_data_t));
+    shift_limited_unroll_B_sse_data_t *state = static_cast<shift_limited_unroll_B_sse_data_t*>(malloc(sizeof(shift_limited_unroll_B_sse_data_t)));
     int iter, off;
 
     *state = shift_limited_unroll_B_sse_init(-0.0009F, 0.0F);
@@ -587,7 +587,7 @@ double bench_shift_limited_unroll_B_sse_inp(const int B, const int N, const bool
     free(input);
     free(state);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -619,10 +619,10 @@ double bench_core_shift_limited_unroll_C_sse_inplace(
 }
 
 double bench_shift_limited_unroll_C_sse_inp(const int B, const int N, const bool ignore_time) {
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
-    shift_limited_unroll_C_sse_data_t *state = (shift_limited_unroll_C_sse_data_t*)malloc(sizeof(shift_limited_unroll_C_sse_data_t));
+    shift_limited_unroll_C_sse_data_t *state = static_cast<shift_limited_unroll_C_sse_data_t*>(malloc(sizeof(shift_limited_unroll_C_sse_data_t)));
     int iter, off;
 
     *state = shift_limited_unroll_C_sse_init(-0.0009F, 0.0F);
@@ -640,7 +640,7 @@ double bench_shift_limited_unroll_C_sse_inp(const int B, const int N, const bool
     free(input);
     free(state);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -648,8 +648,8 @@ double bench_shift_limited_unroll_C_sse_inp(const int B, const int N, const bool
 double bench_shift_rec_osc_cc_oop(int B, int N) {
     double t0, t1, tstop, T, nI;
     int iter, off;
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
-    complexf *output = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
+    complexf *output = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state, shift_state;
     shift_recursive_osc_conf_t gen_conf, shift_conf;
 
@@ -677,7 +677,7 @@ double bench_shift_rec_osc_cc_oop(int B, int N) {
     free(output);
     T = ( t1 - t0 );  /* duration per fft() */
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -709,7 +709,7 @@ double bench_core_shift_rec_osc_cc_inplace(
 }
 
 double bench_shift_rec_osc_cc_inp(const int B, const int N, const bool ignore_time) {
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state, shift_state;
     shift_recursive_osc_conf_t gen_conf, shift_conf;
     int iter, off;
@@ -726,7 +726,7 @@ double bench_shift_rec_osc_cc_inp(const int B, const int N, const bool ignore_ti
     save(input, B, off, BENCH_FILE_REC_OSC_INP_C);
     free(input);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 
@@ -758,11 +758,11 @@ double bench_core_shift_rec_osc_sse_c_inplace(
 }
 
 double bench_shift_rec_osc_sse_c_inp(const int B, const int N, const bool ignore_time) {
-    complexf *input = (complexf *)malloc(N * sizeof(complexf));
+    complexf *input = static_cast<complexf*>(malloc(N * sizeof(complexf)));
     shift_recursive_osc_t gen_state;
     shift_recursive_osc_conf_t gen_conf;
 
-    shift_recursive_osc_sse_t *shift_state = (shift_recursive_osc_sse_t*)malloc(sizeof(shift_recursive_osc_sse_t));
+    shift_recursive_osc_sse_t *shift_state = static_cast<shift_recursive_osc_sse_t*>(malloc(sizeof(shift_recursive_osc_sse_t)));
     shift_recursive_osc_sse_conf_t shift_conf;
     int iter, off;
 
@@ -780,7 +780,7 @@ double bench_shift_rec_osc_sse_c_inp(const int B, const int N, const bool ignore
     free(input);
     free(shift_state);
     printf("processed %f Msamples in %f ms\n", off * 1E-6, T*1E3);
-    double nI = ((double)iter) * B;  /* number of iterations "normalized" to O(N) = N */
+    double nI = double(iter) * B;  /* number of iterations "normalized" to O(N) = N */
     return (nI / T);    /* normalized iterations per second */
 }
 

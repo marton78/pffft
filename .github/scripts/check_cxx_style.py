@@ -70,7 +70,7 @@ PUBLIC_HPP = ROOT / "include" / "pffft" / "pffft.hpp"
 SOURCE = re.compile(r"src/(pffft_f(32|64)|selftest/selftest_f(32|64)|variants/\w+|dsp/\w+)\.cpp")
 
 # the types that a conversion writes as T(x)
-NUMERIC = (r"(?:(?:(?:::\s*)?std\s*::\s*)?(?:u?int(?:8|16|32|64|ptr)_t|size_t|ptrdiff_t)|(?:\w+\s*::\s*)*Scalar"
+NUMERIC = (r"(?:(?:(?:::\s*)?std\s*::\s*)?(?:u?int(?:8|16|32|64|ptr)_t|size_t|ptrdiff_t)|(?:\w+\s*::\s*)*\w*Scalar"
            r"|float|double|int|unsigned|long|short|char|bool)(?![\w:])")
 
 # clang-tidy's checks that hold only for src/**/*.hpp
@@ -307,6 +307,7 @@ TEXT_FIXTURES = [
     ("p = (float *)q;\n", ["c-cast"]),
     ("#define N ((int)sizeof(a))\n", ["c-cast"]),
     ("return (Scalar)x;\n", ["c-cast"]),
+    ("return (FftScalar)( x * y );\n", ["c-cast"]),
     ("a = *(const Vec(*)[2]) p;\n", ["c-cast"]),
     ("a = *reinterpret_cast<const Vec(*)[2]>(p); void f(int (*g)[2]);\n", []),
     ("n = sizeof(float) * n; (void)n; void f(int) const; g(float(x), sizeof(T *));\n", []),

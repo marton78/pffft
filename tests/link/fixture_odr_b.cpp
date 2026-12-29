@@ -9,5 +9,5 @@ struct PFFFT_Setup
 extern "C" int pffft_fixture_odr_b(void* p)
 {
   PFFFT_Setup* s = static_cast<PFFFT_Setup*>(p);
-  return s->N + s->Ncvec + static_cast<int>(s->data[0]);
+  return s->N + s->Ncvec + int(s->data[0]);
 }

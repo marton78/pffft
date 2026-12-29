@@ -62,7 +62,7 @@ static NEVER_INLINE(bool) holds(void* volatile p, int value, size_t bytes)
 }
 static NEVER_INLINE(bool) aligned(void* volatile p, int align)
 {
-  return reinterpret_cast<uintptr_t>(p) % static_cast<unsigned>(align) == 0;
+  return reinterpret_cast<uintptr_t>(p) % unsigned(align) == 0;
 }
 
 /* an array of n vectors next to a local variable, and depth more in calls of itself */
@@ -71,7 +71,7 @@ template <class T> static NEVER_INLINE(void) nested(int n, int depth)
   using Vec = typename T::Vec;
   unsigned char local[48];
   PF_STACK_ARRAY(Vec, a, n, max_bytes / sizeof(Vec), T::align);
-  const size_t bytes = static_cast<size_t>(n) * sizeof(Vec);
+  const size_t bytes = size_t(n) * sizeof(Vec);
   fill(local, 100 + depth, sizeof local);
   fill(a, 1 + depth, bytes);
   if (!aligned(a, T::align)) {

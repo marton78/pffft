@@ -12,5 +12,5 @@ struct PFFFT_Setup
 extern "C" int pffft_fixture_odr_a(void* p)
 {
   PFFFT_Setup* s = static_cast<PFFFT_Setup*>(p);
-  return s->N + static_cast<int>(s->data[0]);
+  return s->N + int(s->data[0]);
 }

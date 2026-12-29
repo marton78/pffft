@@ -48,7 +48,7 @@ class ExactRoots
 public:
   static constexpr int fine_count = 512;
 
-  explicit ExactRoots(int n) : N(n), coarse((cdd*) malloc((n / fine_count + 1) * sizeof(cdd)))
+  explicit ExactRoots(int n) : N(n), coarse(static_cast<cdd*>(malloc((n / fine_count + 1) * sizeof(cdd))))
   {
     if (!coarse) abort();
     for (int i = 0; i <= n / fine_count; ++i) coarse[i] = root(i * fine_count);
@@ -66,7 +66,7 @@ private:
   cdd root(int m) const
   {
     cdd w;
-    dd_sincos(dd_angle((size_t) m, (size_t) N), &w.re, &w.im);
+    dd_sincos(dd_angle(size_t(m), size_t(N)), &w.re, &w.im);
     return w;
   }
 
@@ -79,7 +79,7 @@ static double ulps(Scalar x, dd exact)
 {
   const double error = fabs((x - exact.hi) - exact.lo);
   if (fabs(exact.hi) < 1e-20 || fabs(fabs(exact.hi) - 1) < 1e-20)
-    return x == (Scalar) exact.hi || (x == 0 && fabs(exact.hi) < 1e-20) ? 0 : HUGE_VAL;
+    return x == Scalar(exact.hi) || (x == 0 && fabs(exact.hi) < 1e-20) ? 0 : HUGE_VAL;
   int exponent;
   frexp(exact.hi, &exponent);
   return ldexp(error, digits - exponent);
@@ -94,8 +94,8 @@ static void check(const ExactRoots& roots, int m, Scalar c, Scalar s, bool conju
   if (err > worst) worst = err;
   if (err <= max_ulps) return; /* false for a NaN */
   if (++errors <= 10)
-    printf("N %d, m %d: (%.17g, %.17g) instead of (%.17g, %.17g)\n", roots.N, m, (double) c,
-           (double) s, w.re.hi, conjugate ? -w.im.hi : w.im.hi);
+    printf("N %d, m %d: (%.17g, %.17g) instead of (%.17g, %.17g)\n", roots.N, m, double(c),
+           double(s), w.re.hi, conjugate ? -w.im.hi : w.im.hi);
 }
 
 /* the twiddles between the lanes, as the comment of lane_twiddles describes them */
@@ -137,10 +137,10 @@ static void test_functions(const ExactRoots& roots, bool real, size_t six_max)
   const Factors factors = real ? factorize_real<L>(n, six_max) : factorize_complex<L>(n);
 
   /* The address sanitizer sees an access after the end. What no function writes is not a number. */
-  const size_t size   = (size_t) N * elem;
-  Scalar*      memory = (Scalar*) malloc(size * sizeof(Scalar));
+  const size_t size   = size_t(N) * elem;
+  Scalar*      memory = static_cast<Scalar*>(malloc(size * sizeof(Scalar)));
   if (!memory) abort();
-  for (size_t i = 0; i < size; ++i) memory[i] = (Scalar) NAN;
+  for (size_t i = 0; i < size; ++i) memory[i] = Scalar(NAN);
   Scalar* wa = memory + 2 * Ncvec * (Lanes - 1);
   setup_twiddles<L>(N, factors, elem, memory, wa);
 
@@ -154,7 +154,7 @@ static void test_functions(const ExactRoots& roots, bool real, size_t six_max)
 template <class L> static void test_setup(const ExactRoots& roots, const Setup<L>& setup)
 {
   const bool real = setup.transform == PFFFT_REAL;
-  check_lanes(roots, L::lanes, L::lanes == 1 ? 0 : setup.Ncvec, (const Scalar*) setup.e);
+  check_lanes(roots, L::lanes, L::lanes == 1 ? 0 : setup.Ncvec, reinterpret_cast<const Scalar*>(setup.e));
   int l1 = 1; /* In a split transform, the l1 of a pass is that in its block. */
   for (const Pass* pass = setup.plan.first(); pass != setup.plan.end(); ++pass) {
     check_pass(roots, L::lanes, real, pass->ip, l1, pass->ido, pass->wa);
@@ -173,10 +173,10 @@ static void test_setups(const ExactRoots& roots, pffft_transform_t transform)
   for (int options = 0; options < 4; ++options) {
     pffft_tuning_t tuning;
     PF_VNAME(default_tuning)(&tuning, sizeof tuning);
-    tuning.radix6_max              = options & 1 ? 0 : (size_t) -1;
-    tuning.split_max_real          = options & 2 ? 1024 : (size_t) -1;
+    tuning.radix6_max              = options & 1 ? 0 : size_t(-1);
+    tuning.split_max_real          = options & 2 ? 1024 : size_t(-1);
     tuning.split_max_complex       = tuning.split_max_real;
-    tuning.eight_lanes_max_complex = options & 1 ? 0 : (size_t) -1;
+    tuning.eight_lanes_max_complex = options & 1 ? 0 : size_t(-1);
     SETUP_STRUCT* setup            = new_setup(roots.N, transform, tuning);
     if (!setup) {
       printf("N %d: no setup\n", roots.N);
@@ -194,7 +194,7 @@ static void test_length(int N)
   const ExactRoots roots(N);
   for (int real = 0; real <= 1; ++real) {
     for (int six = 0; six <= real; ++six) {
-      const size_t six_max = six ? (size_t) -1 : 0;
+      const size_t six_max = six ? size_t(-1) : 0;
       test_functions<1>(roots, real != 0, six_max);
       test_functions<4>(roots, real != 0, six_max);
       test_functions<8>(roots, real != 0, six_max);

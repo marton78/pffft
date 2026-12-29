@@ -142,7 +142,7 @@ Ttest(int N, bool useOrdered)
 
   for (k = m = 0; k < (cplx ? N : (1 + N / 2)); k += N / 16, ++m) {
     amp = ((m % 3) == 0) ? 1.0F : 1.1F;
-    freq = (k < N / 2) ? ((double)k / N) : ((double)(k - N) / N);
+    freq = (k < N / 2) ? (double(k) / N) : (double(k - N) / N);
     dPhi = 2.0 * M_PI * freq;
     if (dPhi < 0.0)
       dPhi += 2.0 * M_PI;
@@ -159,10 +159,10 @@ Ttest(int N, bool useOrdered)
         (m % 4) * 0.125 * M_PI; /* have phi0 < 90 deg to be normalized */
       for (j = 0; j < N; ++j) {
         if (cplx) {
-          Xs[2 * j] = (FftScalar)( amp * cos(phi) );     /* real part */
-          Xs[2 * j + 1] = (FftScalar)( amp * sin(phi) ); /* imag part */
+          Xs[2 * j] = FftScalar(amp * cos(phi));     /* real part */
+          Xs[2 * j + 1] = FftScalar(amp * sin(phi)); /* imag part */
         } else
-          Xs[j] = (FftScalar)( amp * cos(phi) ); /* only real part */
+          Xs[j] = FftScalar(amp * cos(phi)); /* only real part */
 
         /* phase increment .. stay normalized - cos()/sin() might degrade! */
         phi += dPhi;
