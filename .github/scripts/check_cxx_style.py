@@ -105,13 +105,11 @@ src/dsp/pfdsp_variant_armv7neon_mixer.cpp
 src/dsp/pfdsp_variant_x86v3_carrier.cpp
 src/dsp/pfdsp_variant_x86v3_mixer.cpp
 src/fft/convolution.hpp
-src/fft/steps/cplx_block.hpp
 src/fft/steps/cplx_block4.hpp
 src/fft/steps/cplx_block8.hpp
 src/fft/steps/pair_access.hpp
 src/fft/steps/reorder.hpp
 src/fft/steps/steps_complex.hpp
-src/fft/steps/steps_real.hpp
 src/fft/steps/steps_real4.hpp
 src/fft/steps/steps_real8.hpp
 src/pf_concat.h
