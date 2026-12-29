@@ -107,7 +107,6 @@ src/dsp/pfdsp_variant_x86v3_mixer.cpp
 src/fft/convolution.hpp
 src/fft/steps/cplx_block4.hpp
 src/fft/steps/steps_complex.hpp
-src/fft/steps/steps_real8.hpp
 src/pf_concat.h
 src/pf_stack_array.hpp
 src/pffastconv.c
