@@ -90,6 +90,8 @@ for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of typ
 - no C casts. Numbers are converted as `T(x)`, pointers with `static_cast`, `reinterpret_cast` or
   `const_cast`.
 - a class that declares one of the destructor, the copy and the move operations declares all five.
+- an empty line between definitions, before the comment of a class, between `#endif` and `#if`,
+  and around a `#define` of more than one line.
 
 The script's `NOT_CLEAN` lists the directories that do not follow these rules yet. To run the
 check of the CI:

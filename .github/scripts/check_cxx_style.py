@@ -20,7 +20,7 @@ src/dsp/pfdsp_dispatch_names.h. Three tools check them:
 * Rules of our own, on the text of every C++ file (TEXT_RULES below).
 
 The files in the directories of NOT_CLEAN are still to be cleaned: for them
-only the format, typedef and the names are checked. --all checks them like
+only typedef, the names and the old format are checked. --all checks them like
 the others.
 
 --self-test shows that each check can fail. The text rules run on small pieces
@@ -112,6 +112,61 @@ class Source:
         return any(self.lines[i].endswith("\\") for i in (line - 1, line - 2) if i >= 0)
 
 
+def adjacent_conditions(source):
+    """a blank line between two #if blocks"""
+    for n, code in enumerate(source.code_lines):
+        if not re.match(r"\s*#\s*endif\b", code):
+            continue
+        for m in range(n + 1, len(source.lines)):
+            if re.match(r"\s*#\s*if", source.code_lines[m]):
+                yield m + 1, "no blank line between #endif and #if"
+            if source.code_lines[m].strip() or not source.lines[m].strip():
+                break
+
+
+def classes_without_blank_line(source):
+    """a blank line before a class, or before its comment"""
+    for n, code in enumerate(source.code_lines):
+        m = re.match(r"\s*(?:template\s*<.*>\s*)?(?:typedef\s+)?(?:struct|class|union)\b", code)
+        if not m:
+            continue
+        rest = " ".join([code[m.end():], *source.code_lines[n + 1:n + 6]])
+        head = re.match(r"[^;{}=()]*\{", rest)
+        if not head:
+            continue
+        before = n - 1
+        while before >= 0 and (re.match(r"\s*template\b", source.code_lines[before])
+                               or source.lines[before].strip() and not source.code_lines[before].strip()):
+            before -= 1
+        if before < 0 or not source.lines[before].strip():
+            continue
+        previous = source.code_lines[before].strip()
+        if not (previous.startswith("#") or previous.endswith(("{", ":"))):
+            yield n + 1, "no blank line before a class, or before its comment"
+
+
+def defines_without_blank_lines(source):
+    """a blank line before and after a #define of more than one line"""
+    lines, code = source.lines, source.code_lines
+    for n, line in enumerate(lines):
+        if not (re.match(r"\s*#\s*define\b", code[n]) and line.endswith("\\")):
+            continue
+        before = n - 1
+        while before >= 0 and lines[before].strip() and not code[before].strip():  # its comment
+            before -= 1
+        start = before
+        while start > 0 and lines[start - 1].endswith("\\"):
+            start -= 1
+        if before >= 0 and lines[before].strip() and not re.match(r"\s*#\s*(?:if|el)", code[start]):
+            yield before + 2, "no blank line before a #define of more than one line, or before its comment"
+        end = n
+        while lines[end].endswith("\\"):
+            end += 1
+        after = end + 1
+        if after < len(lines) and lines[after].strip() and not re.match(r"\s*#\s*(?:endif|el)", code[after]):
+            yield after + 1, "no blank line after a #define of more than one line"
+
+
 def c_casts(source):
     """no C casts, also in macros and in code that no build of the check compiles"""
     cast = re.compile(
@@ -131,6 +186,9 @@ def numeric_static_casts(source):
 
 
 TEXT_RULES = {
+    "adjacent-if": adjacent_conditions,
+    "class-blank-line": classes_without_blank_line,
+    "define-blank-line": defines_without_blank_lines,
     "c-cast": c_casts,
     "numeric-static-cast": numeric_static_casts,
 }
@@ -143,6 +201,15 @@ def text_findings(text):
 
 # pieces of code, and the rules that must find something in them
 TEXT_FIXTURES = [
+    ("#if A\n#endif\n#ifdef B\n#endif\n", ["adjacent-if"]),
+    ("#  endif\n// for C\n#  if C\n#  endif\n", ["adjacent-if"]),
+    ("#endif\n\n// for C\n#if C\n#endif\n", []),
+    ("int a;\n// X\nstruct X {};\n", ["class-blank-line"]),
+    ("int a;\ntemplate <class T>\nclass X\n{\n};\n", ["class-blank-line"]),
+    ("int a;\n\n// X\ntemplate <class T>\nstruct X {\n  struct Y {};\n};\nstruct Z z = {};\n", []),
+    ("int a;\n#define A(x) \\\n  f(x)\nint b;\n", 2 * ["define-blank-line"]),
+    ("#define A 1\n// B\n#define B(x) \\\n  f(x)\n\n", ["define-blank-line"]),
+    ("#if A && \\\n    B\n// C\n#  define C(x) \\\n    f(x)\n#else\n#  define C(x) \\\n    g(x)\n#endif\n\n#define D 1\n", []),
     ("p = (float *)q;\n", ["c-cast"]),
     ("#define N ((int)sizeof(a))\n", ["c-cast"]),
     ("return (Scalar)x;\n", ["c-cast"]),
@@ -178,9 +245,11 @@ BAD_CODE_FINDINGS = sorted(
     # the C cast, the functional cast to a pointer; the cast in the macro
     + 2 * [C_CAST] + ["cppcoreguidelines-pro-type-cstyle-cast"]
     + ["cppcoreguidelines-special-member-functions"])
-BAD_FORMATS = ["struct  Fixture { } ;\n"]
+BAD_FORMATS = ["struct  Fixture { } ;\n", "struct A {};\nstruct B {};\n"]
 
 FORMAT = ["clang-format", "--dry-run", "-Werror"]
+# the format of the files of NOT_CLEAN
+OLD_FORMAT = "--style={BasedOnStyle: InheritParentConfig, SeparateDefinitionBlocks: Leave}"
 FINDING = re.compile(r"^(.+?):(\d+):(\d+): (?:warning|error): (.*) \[([\w.-]+)[^\]]*\]$", re.M)
 
 
@@ -253,9 +322,13 @@ def check(build, sources, files, all_clean):
     headers = [f for f in files if f.suffix == ".hpp"]
     ok = True
 
-    result = run([*FORMAT, *headers])
-    failed = result.stdout if result.returncode else ""
-    print(failed, end="")
+    failed = []
+    for group, style in (([f for f in headers if f in clean], []), ([f for f in headers if f not in clean], [OLD_FORMAT])):
+        if group:
+            result = run([*FORMAT, *style, *group])
+            if result.returncode:
+                failed.append(result.stdout)
+    print("".join(failed), end="")
     print(f"clang-format: {'FAILED' if failed else 'nothing to report'}")
     ok = ok and not failed
 
