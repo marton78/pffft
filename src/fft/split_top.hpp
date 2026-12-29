@@ -180,12 +180,12 @@ template <class L> struct SplitTop
       for (int i = 0; i < ido; i += 2 * ne) {
         for (int s = 0; s < ne; ++s) {
           for (int j = 0; j < p; ++j) {
+            const int from = i + 2 * s + j * ido, to = 2 * (p * s + j);
             if (mode == SplitTopMode::uninterleave) {
-              UNINTERLEAVE2_AT(in, i + 2 * s + j * ido, x[2 * p * s + 2 * j],
-                               x[2 * p * s + 2 * j + 1]);
+              UNINTERLEAVE2_AT(in, from, x[to], x[to + 1]);
             } else {
-              x[2 * p * s + 2 * j]     = in[i + 2 * s + j * ido];
-              x[2 * p * s + 2 * j + 1] = in[i + 2 * s + j * ido + 1];
+              x[to]     = in[from];
+              x[to + 1] = in[from + 1];
             }
           }
         }
@@ -207,8 +207,10 @@ template <class L> struct SplitTop
         for (int i = 0; i < (int) (8 * gn); i += 2 * ne) {
           for (int s = 0; s < ne; ++s) {
             for (int j = 0; j < p; ++j) {
-              x[2 * p * s + 2 * j]     = tmp[8 * j * C + i + 2 * s];
-              x[2 * p * s + 2 * j + 1] = tmp[8 * j * C + i + 2 * s + 1];
+              const size_t from = 8 * j * C + i + 2 * s;
+              const int    to   = 2 * (p * s + j);
+              x[to]             = tmp[from];
+              x[to + 1]         = tmp[from + 1];
             }
           }
           bfly<Sign>(p, x, ch, (int) (8 * g0) + i, ido, wa, pf);
