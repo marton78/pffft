@@ -144,7 +144,7 @@ template <class L> struct Transform
     if (in == a && ordered) {
       a = b;
       cplx_prepare(setup, in, a, true);
-      SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, a, first->wa, first->pf);
+      SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, a, first->wa, first->flags);
       ++first;
     } else {
       cplx_prepare(setup, in, a, ordered);

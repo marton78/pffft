@@ -33,7 +33,7 @@ struct Pass
   const Scalar* wa;  // the pass's twiddles
   int           ip;  // the radix
   int           l1, ido;
-  int           pf;  // the flags (Setup::pf_flags) for arrays of this size
+  int           flags;  // the flags (Setup::pass_flags) for arrays of this size
 };
 
 // All passes of a transform, in the order of the factors. In a split transform, the first passes
@@ -120,16 +120,16 @@ template <class L> struct Passes
   static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out)
   {
     RealPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      RealPass<L, P>::forward(pass.pf, pass.ido, pass.l1, in, out, pass.wa);
+      RealPass<L, P>::forward(pass.flags, pass.ido, pass.l1, in, out, pass.wa);
     });
   }
 
-  // One pass of the real backward transform. pf: the flags of the pass. They are an argument,
+  // One pass of the real backward transform. flags: the flags of the pass. They are an argument,
   // because the first pass has others than the plan (first_pass_flags()).
-  static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int pf)
+  static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int flags)
   {
     RealPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      RealPass<L, P>::backward(pf, pass.ido, pass.l1, in, out, pass.wa);
+      RealPass<L, P>::backward(flags, pass.ido, pass.l1, in, out, pass.wa);
     });
   }
 
@@ -140,7 +140,7 @@ template <class L> struct Passes
     // variable must not be const: GCC 7 stops with an internal error if it is.
     int row = 2 * pass.ido;
     CplxPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      CplxPass<L, P>::call(pass.pf, row, pass.l1, in, out, pass.wa, isign);
+      CplxPass<L, P>::call(pass.flags, row, pass.l1, in, out, pass.wa, isign);
     });
   }
 
@@ -176,12 +176,12 @@ template <class L> struct Passes
       // The first pass has a call of its own, because its flags differ. With one loop that picks
       // the flags per pass, short real transforms are slower with Clang (docs/tuning.md). Without
       // L::prefetch both sets of flags choose the same kernel.
-      rfftb_pass_ps(*pass, arrays.in, arrays.out, first_pass_flags(pass->pf));
+      rfftb_pass_ps(*pass, arrays.in, arrays.out, first_pass_flags(pass->flags));
       arrays.swap();
       ++pass;
     }
     for (; pass != end; ++pass) {
-      rfftb_pass_ps(*pass, arrays.in, arrays.out, pass->pf);
+      rfftb_pass_ps(*pass, arrays.in, arrays.out, pass->flags);
       arrays.swap();
     }
     return arrays.result();
@@ -217,7 +217,7 @@ template <class L> struct Passes
     assert(first->l1 == 1 && SplitTop<L>::fused(first->ip, first->ido));
     // This function needs only one mode, so it does not call split_top_ps, which can run all.
     SplitTop<L>::template call_mode<SplitTopMode::uninterleave>(
-        first->ip, first->ido, input, x, first->wa, nullptr, nullptr, 0, first->pf);
+        first->ip, first->ido, input, x, first->wa, nullptr, nullptr, 0, first->flags);
     PassArrays arrays(x, x, y);
     cfft_passes(first + 1, end, arrays, -1);
     return arrays.result();
@@ -233,7 +233,7 @@ template <class L> struct Passes
     cfft_passes(first, last, arrays, +1);
     // factorize_complex puts 8, 6 or 4 last
     RadixList<8, 6, 4>::dispatch(last->ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      CplxPass<L, P>::backward_il(last->pf, last->l1, arrays.in, arrays.out);
+      CplxPass<L, P>::backward_il(last->flags, last->l1, arrays.in, arrays.out);
     });
     return arrays.out;
   }

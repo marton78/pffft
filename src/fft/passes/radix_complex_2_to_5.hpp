@@ -67,7 +67,7 @@ template <class L> struct CplxPass<L, 2>
   }
 
   // the kernel for the pass
-  static ALWAYS_INLINE(void) call(int /* pf */, int ido, int l1, const Vec* RESTRICT cc,
+  static ALWAYS_INLINE(void) call(int /* flags */, int ido, int l1, const Vec* RESTRICT cc,
                                   Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
   {
     passf2(ido, l1, cc, ch, wa, fsign);
@@ -91,7 +91,7 @@ namespace {
 // so that Sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out
 // of line, is the kernel that a pass calls. It takes the sign at run time, as
 // fsign, and has both loops, body<F, -1> and body<F, +1>.
-// call() picks passf3<F> for the flags pf of the pass. The
+// call() picks passf3<F> for the flags of the pass. The
 // out-of-line kernels of a family are named after it, so that the tools
 // that pair functions by name (benchmarks/symbols.py) tell the families
 // apart.
@@ -158,12 +158,12 @@ template <class L> struct CplxPass<L, 3>
     }
   }
 
-  // the kernel for the flags pf of the pass
-  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa, Scalar fsign)
+  // the kernel for the flags of the pass
+  static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
+                                  Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
   {
-    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      passf3<flags>(ido, l1, cc, ch, wa, wa + ido, fsign);
+    with_flags<L, 0, PASS_PREFETCH>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
+      passf3<F>(ido, l1, cc, ch, wa, wa + ido, fsign);
     });
   }
 };
@@ -498,43 +498,43 @@ template <class L> struct CplxPass<L, 4>
   // The last pass of the backward complex transform (ido == 1, radix 8, 6
   // or 4, as factorize_complex puts them last) with its output interleaved, for
   // cfftb_il_ps: the INTERLEAVE2 sweep after the transform, fused with the
-  // pass. The same butterflies, so the same bits. pf as for call(); the
+  // pass. The same butterflies, so the same bits. The flags are as for call(); the
   // loops are all in this one kernel.
-  static NEVER_INLINE(void) passb4_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
+  static NEVER_INLINE(void) passb4_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int flags)
   {
     // a step with whole lines takes two blocks
-    if (l1 % 2 == 1) pf &= ~PASS_WHOLE_LINES;
+    if (l1 % 2 == 1) flags &= ~PASS_WHOLE_LINES;
     with_flags<L, 0, PASS_RE_IM_4 | lines | PASS_PREFETCH>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body_il<flags>(l1, cc, ch); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body_il<F>(l1, cc, ch); });
   }
 
-  // the kernel for the flags pf of the pass:
-  // - the [re | im] kernel, if pf has PASS_RE_IM_4 and ido == 2;
-  // - else the row kernel, if pf has PASS_TWO_ROWS without PASS_WHOLE_LINES and the pass has two
-  // blocks to pair
-  //   (ido > 2, l1 even);
+  // the kernel for the flags of the pass:
+  // - the [re | im] kernel, if the flags have PASS_RE_IM_4 and ido == 2;
+  // - else the row kernel, if the flags have PASS_TWO_ROWS without PASS_WHOLE_LINES and the pass
+  //   has two blocks to pair (ido > 2, l1 even);
   // - else the ordinary loop.
-  static ALWAYS_INLINE(void) call(int pf, int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                  const Scalar* wa, Scalar fsign)
+  static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
+                                  Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
   {
-    const auto kernel = [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      passf4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, fsign);
+    const auto kernel = [&](auto F) ALWAYS_INLINE_LAMBDA {
+      passf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, fsign);
     };
-    if (L::wide && ido == 2 && (pf & PASS_RE_IM_4)) {
-      with_flags<L, PASS_RE_IM_4, lines | PASS_PREFETCH>(pf, kernel);
-    } else if (L::wide && (pf & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS && ido > 2 &&
-               l1 % 2 == 0)
+    if (L::wide && ido == 2 && (flags & PASS_RE_IM_4)) {
+      with_flags<L, PASS_RE_IM_4, lines | PASS_PREFETCH>(flags, kernel);
+    } else if (L::wide && (flags & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS &&
+               ido > 2 && l1 % 2 == 0)
     {
-      with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(pf, kernel);
+      with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(flags, kernel);
     } else {
-      with_flags<L, 0, lines | PASS_PREFETCH>(pf, kernel);
+      with_flags<L, 0, lines | PASS_PREFETCH>(flags, kernel);
     }
   }
 
   // the kernel of the last pass with its output interleaved
-  static ALWAYS_INLINE(void) backward_il(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) backward_il(int flags, int l1, const Vec* RESTRICT cc,
+                                         Vec* RESTRICT ch)
   {
-    passb4_il(l1, cc, ch, pf);
+    passb4_il(l1, cc, ch, flags);
   }
 };
 }  // namespace
@@ -642,7 +642,7 @@ template <class L> struct CplxPass<L, 5>
   }
 
   // the kernel for the pass
-  static ALWAYS_INLINE(void) call(int /* pf */, int ido, int l1, const Vec* RESTRICT cc,
+  static ALWAYS_INLINE(void) call(int /* flags */, int ido, int l1, const Vec* RESTRICT cc,
                                   Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
   {
     passf5(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido, fsign);

@@ -42,7 +42,7 @@
 // in place too, but the reorder does not.
 //
 // A template of the layout L, as the passes. body is the loop. It takes the radix
-// p, the mode and the flags pf as arguments, and split_top passes constants
+// p, the mode and the flags as arguments, and split_top passes constants
 // for them. With template parameters instead, GCC makes the whole-line loop
 // of split_top<4, uninterleave> for SSE2 with more stack accesses.
 // split_top<P, Mode>, out of line, is the kernel for one radix and
@@ -114,9 +114,9 @@ template <class L> struct SplitTop
   // x[2j+1], output j goes to ch[i + j*ido]
   template <int Sign>
   static ALWAYS_INLINE(void) bfly3(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
-                                   const Scalar* wa2, const int pf)
+                                   const Scalar* wa2, const int flags)
   {
-    if (pf & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, ido);
+    if (flags & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, ido);
     CplxPass<L, 3>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
   }
 
@@ -125,11 +125,11 @@ template <class L> struct SplitTop
   // 64-byte line, at a time.
   template <int Sign>
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
-                                   const int pf)
+                                   const int flags)
   {
     Vec* y = ch + i;
-    if (pf & PASS_PREFETCH) prefetch_rows<L, 4>(y, ido);
-    if (!(pf & PASS_WHOLE_LINES)) {
+    if (flags & PASS_PREFETCH) prefetch_rows<L, 4>(y, ido);
+    if (!(flags & PASS_WHOLE_LINES)) {
       CplxPass<L, 4>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
       return;
     }
@@ -157,10 +157,10 @@ template <class L> struct SplitTop
   // the butterfly of radix p for the element at i, or for two elements (bfly4)
   template <int Sign>
   static ALWAYS_INLINE(void) bfly(const int p, const Vec* x, Vec* ch, int i, int ido,
-                                  const Scalar* wa, const int pf)
+                                  const Scalar* wa, const int flags)
   {
-    if (p == 3) bfly3<Sign>(x, ch, i, ido, wa, wa + ido, pf);
-    else if (p == 4) bfly4<Sign>(x, ch, i, ido, wa, pf);
+    if (p == 3) bfly3<Sign>(x, ch, i, ido, wa, wa + ido, flags);
+    else if (p == 4) bfly4<Sign>(x, ch, i, ido, wa, flags);
     else bfly5<Sign>(x, ch, i, ido, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
   }
 
@@ -171,12 +171,12 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) body(const int p, const SplitTopMode mode, int M, const Vec* in,
                                   Vec* ch, const Scalar* wa, [[maybe_unused]] const Vec* e,
                                   [[maybe_unused]] Vec* tmp, [[maybe_unused]] size_t chunk,
-                                  const int pf)
+                                  const int flags)
   {
     const int ido = 2 * M;
     // elements per step: 2 with PASS_WHOLE_LINES (only in radix 4), so that each output stream gets
     // a whole 64-byte line at a time (ido = 2M, a multiple of 8: fused())
-    const int ne = pf & PASS_WHOLE_LINES ? 2 : 1;
+    const int ne = flags & PASS_WHOLE_LINES ? 2 : 1;
     Reg       x[2 * max_radix * 2];
     if (mode == SplitTopMode::uninterleave || mode == SplitTopMode::none) {
       for (int i = 0; i < ido; i += 2 * ne) {
@@ -191,7 +191,7 @@ template <class L> struct SplitTop
             }
           }
         }
-        bfly<Sign>(p, x, ch, i, ido, wa, pf);
+        bfly<Sign>(p, x, ch, i, ido, wa, flags);
       }
     } else if constexpr (backward) {
       // the preprocess of chunk bytes of each block into tmp, then the pass over them
@@ -215,17 +215,17 @@ template <class L> struct SplitTop
               x[to + 1]         = tmp[from + 1];
             }
           }
-          bfly<Sign>(p, x, ch, int(8 * g0) + i, ido, wa, pf);
+          bfly<Sign>(p, x, ch, int(8 * g0) + i, ido, wa, flags);
         }
       }
     }
   }
 
-  // The pass for radix P and mode Mode with the flags pf. Only P == 4 can store whole lines, and
-  // P == 5 does not prefetch.
+  // The pass for radix P and mode Mode with the kernel for flags. Only P == 4 can store whole
+  // lines, and P == 5 does not prefetch.
   template <int P, SplitTopMode Mode>
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
-                                      Vec* tmp, size_t chunk, int pf)
+                                      Vec* tmp, size_t chunk, int flags)
   {
     static_assert(has_radix(P) && (Mode == SplitTopMode::uninterleave ||
                                    Mode == SplitTopMode::none || backward),
@@ -233,19 +233,19 @@ template <class L> struct SplitTop
     static_assert(P <= max_radix, "arrays too small for this radix");
     constexpr int Sign   = Mode == SplitTopMode::uninterleave ? -1 : +1;
     constexpr int choice = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PASS_PREFETCH);
-    with_flags<L, 0, choice>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, flags);
+    with_flags<L, 0, choice>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
+      body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, F);
     });
   }
 
   // the kernel for radix p in the mode Mode
   template <SplitTopMode Mode>
   static ALWAYS_INLINE(void) call_mode(int p, int M, const Vec* in, Vec* ch, const Scalar* wa,
-                                       const Vec* e, Vec* tmp, size_t chunk, int pf)
+                                       const Vec* e, Vec* tmp, size_t chunk, int flags)
   {
-    if (p == 3) split_top<3, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
-    else if (p == 4) split_top<4, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
-    else split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
+    if (p == 3) split_top<3, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
+    else if (p == 4) split_top<4, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
+    else split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
   }
 
   // The first pass of a backward transform, in place. The passes CplxPass<L, P> cannot do this:
@@ -253,21 +253,21 @@ template <class L> struct SplitTop
   // The radix must have a kernel here. It has one if the transform has two passes or more, except
   // with one lane.
   static ALWAYS_INLINE(void) first_backward_pass_in_place(int p, int M, Vec* x, const Scalar* wa,
-                                                          int pf)
+                                                          int flags)
   {
     assert(has_radix(p) && M % 2 == 0);
-    call_mode<SplitTopMode::none>(p, M, x, x, wa, nullptr, nullptr, 0, pf);
+    call_mode<SplitTopMode::none>(p, M, x, x, wa, nullptr, nullptr, 0, flags);
   }
 
   // the kernel for radix p and mode, any of those with a sweep
   static ALWAYS_INLINE(void) call(int p, SplitTopMode mode, int M, const Vec* in, Vec* ch,
-                                  const Scalar* wa, const Vec* e, Vec* tmp, size_t chunk, int pf)
+                                  const Scalar* wa, const Vec* e, Vec* tmp, size_t chunk, int flags)
   {
     if (mode == SplitTopMode::uninterleave)
-      call_mode<SplitTopMode::uninterleave>(p, M, in, ch, wa, e, tmp, chunk, pf);
+      call_mode<SplitTopMode::uninterleave>(p, M, in, ch, wa, e, tmp, chunk, flags);
     else if (mode == SplitTopMode::preprocess)
-      call_mode<SplitTopMode::preprocess>(p, M, in, ch, wa, e, tmp, chunk, pf);
-    else call_mode<SplitTopMode::reorder_preprocess>(p, M, in, ch, wa, e, tmp, chunk, pf);
+      call_mode<SplitTopMode::preprocess>(p, M, in, ch, wa, e, tmp, chunk, flags);
+    else call_mode<SplitTopMode::reorder_preprocess>(p, M, in, ch, wa, e, tmp, chunk, flags);
   }
 };
 }  // namespace

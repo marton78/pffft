@@ -241,7 +241,7 @@ template <class L> struct Split
     const bool leaf = first == plan.leaf();
     if (in == b) {
       assert(isign > 0);
-      SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, b, first->wa, first->pf);
+      SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, b, first->wa, first->flags);
       if (leaf) return Passes<L>::cfftf1_ps(first + 1, plan.end(), b, b, a, isign);
     } else {
       if (leaf) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, isign);
@@ -375,7 +375,7 @@ template <class L> struct Split
   static NEVER_INLINE(Vec*) rfftb_split_down_ps(const Plan& plan, const Pass* first, Vec* x, Vec* y)
   {
     if (first == plan.leaf()) return Passes<L>::rfftb1_ps(first, plan.end() - 1, x, x, y);
-    Passes<L>::rfftb_pass_ps(*first, x, y, first->pf);
+    Passes<L>::rfftb_pass_ps(*first, x, y, first->flags);
     const size_t size = first->ido;
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
@@ -427,7 +427,7 @@ template <class L> struct Split
       });
       return out;
     }
-    Passes<L>::rfftb_pass_ps(*first, a, b, first->pf);
+    Passes<L>::rfftb_pass_ps(*first, a, b, first->flags);
     const size_t size = first->ido;
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
@@ -450,7 +450,7 @@ template <class L> struct Split
   {
     assert(SplitTop<L>::fused(pass.ip, pass.ido));
     assert(in != ch || mode != SplitTopMode::reorder_preprocess);
-    SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.pf);
+    SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.flags);
   }
 
   // split_top_ps for a backward transform in place. There is no third array for the chunks, so they

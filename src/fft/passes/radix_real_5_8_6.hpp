@@ -305,20 +305,20 @@ template <class L> struct RealPass<L, 5>
     bodyb<F>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
   }
 
-  // the kernel for the flags pf of the pass
-  static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+  // the kernel for the flags of the pass
+  static ALWAYS_INLINE(void) forward(int flags, int ido, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      radf5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
+    with_flags<L, 0, PASS_PREFETCH>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
+      radf5<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
 
-  static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+  static ALWAYS_INLINE(void) backward(int flags, int ido, int l1, const Vec* RESTRICT cc,
                                       Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      radb5<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
+    with_flags<L, 0, PASS_PREFETCH>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
+      radb5<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
 };
@@ -467,26 +467,26 @@ template <class L> struct RealPass<L, 8>
   }
 
   // the kernel for the pass
-  static ALWAYS_INLINE(void) forward([[maybe_unused]] int pf, [[maybe_unused]] int ido, int l1,
+  static ALWAYS_INLINE(void) forward([[maybe_unused]] int flags, [[maybe_unused]] int ido, int l1,
                                      const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                      const Scalar* /* wa */)
   {
     assert(ido == 1);
     if constexpr (lines != 0)
-      if ((pf & lines) && l1 % 2 == 0) return radf8_lines(l1, cc, ch);
+      if ((flags & lines) && l1 % 2 == 0) return radf8_lines(l1, cc, ch);
     radf8(l1, cc, ch);
   }
 
-  // the kernel for the flags pf of the pass
-  static ALWAYS_INLINE(void) backward(int pf, [[maybe_unused]] int ido, int l1,
+  // the kernel for the flags of the pass
+  static ALWAYS_INLINE(void) backward(int flags, [[maybe_unused]] int ido, int l1,
                                       const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                       const Scalar* /* wa */)
   {
     assert(ido == 1);
     if constexpr (lines != 0)
-      if ((pf & lines) && l1 % 2 == 0) return radb8_lines(l1, cc, ch);
-    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags)
-                                            ALWAYS_INLINE_LAMBDA { radb8<flags>(l1, cc, ch); });
+      if ((flags & lines) && l1 % 2 == 0) return radb8_lines(l1, cc, ch);
+    with_flags<L, 0, PASS_PREFETCH>(flags,
+                                    [&](auto F) ALWAYS_INLINE_LAMBDA { radb8<F>(l1, cc, ch); });
   }
 };
 
@@ -577,7 +577,7 @@ template <class L> struct RealPass<L, 6>
   }
 
   // the kernel for the pass
-  static ALWAYS_INLINE(void) forward(int /* pf */, [[maybe_unused]] int ido, int l1,
+  static ALWAYS_INLINE(void) forward(int /* flags */, [[maybe_unused]] int ido, int l1,
                                      const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                      const Scalar* /* wa */)
   {
@@ -585,14 +585,14 @@ template <class L> struct RealPass<L, 6>
     radf6(l1, cc, ch);
   }
 
-  // the kernel for the flags pf of the pass
-  static ALWAYS_INLINE(void) backward(int pf, [[maybe_unused]] int ido, int l1,
+  // the kernel for the flags of the pass
+  static ALWAYS_INLINE(void) backward(int flags, [[maybe_unused]] int ido, int l1,
                                       const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                       const Scalar* /* wa */)
   {
     assert(ido == 1);
-    with_flags<L, 0, PASS_PREFETCH>(pf, [&](auto flags)
-                                            ALWAYS_INLINE_LAMBDA { radb6<flags>(l1, cc, ch); });
+    with_flags<L, 0, PASS_PREFETCH>(flags,
+                                    [&](auto F) ALWAYS_INLINE_LAMBDA { radb6<F>(l1, cc, ch); });
   }
 };
 }  // namespace

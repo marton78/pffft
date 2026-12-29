@@ -38,7 +38,7 @@
 
 namespace {
 // The real radix-4 passes, forward and backward, a template of the layout
-// L, as RealPass<L, 3>: bodyf and bodyb pick the loop for the flags pf of the pass,
+// L, as RealPass<L, 3>: bodyf and bodyb pick the loop for the flags of the pass,
 // radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
 // the flags F, and forward() and backward() pick the kernel for the pass. The
 // kernels are:
@@ -50,7 +50,7 @@ namespace {
 //   <PASS_TWO_ROWS>, + PASS_PREFETCH     two rows per register (rows2f, rows2b; L::wide
 //                                        and wide_real_rows)
 //
-// In the always-inline functions here, pf and lines are arguments, not template
+// In the always-inline functions here, flags and lines are arguments, not template
 // parameters as in the other passes. Their callers pass constants. With
 // template parameters, Clang changes the whole-line loops of radb4 on x86-64:
 // the loop for ido == 4 gets longer and uses the stack more, and the loop for
@@ -237,7 +237,7 @@ template <class L> struct RealPass<L, 4>
   // last line ends with e0 to e3 from lastf. The lines are aligned if ch is.
   static ALWAYS_INLINE(void) rowsf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                   const Scalar* RESTRICT wa3, const int pf, const bool lines)
+                                   const Scalar* RESTRICT wa3, const int flags, const bool lines)
   {
     const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += ido) {
@@ -255,7 +255,7 @@ template <class L> struct RealPass<L, 4>
         // from the pairs i and i+2
         for (int i = 2; i < ido - 2; i += 4) {
           const int ic = ido - i;
-          if (pf & PASS_PREFETCH) {
+          if (flags & PASS_PREFETCH) {
             prefetch<L, +1>(ch0 + i - 2, ch2 + i - 2);
             prefetch<L, -1>(ch1 + ic - 2, ch3 + ic - 2);
           }
@@ -277,7 +277,7 @@ template <class L> struct RealPass<L, 4>
         // the lines ch0[i-2 .. i-1], ch2[i-2 .. i-1], ch1[ic .. ic+1], ch3[ic .. ic+1]
         for (int i = 2; i < ido; i += 2) {
           const int ic = ido - i;
-          if (pf & PASS_PREFETCH) {
+          if (flags & PASS_PREFETCH) {
             prefetch<L, +1>(ch0 + i - 2, ch2 + i - 2);
             prefetch<L, -1>(ch1 + ic, ch3 + ic);
           }
@@ -298,7 +298,7 @@ template <class L> struct RealPass<L, 4>
         ch3[ido - 1] = c3;
         for (int i = 2; i < ido; i += 2) {
           const int ic = ido - i;
-          if (pf & PASS_PREFETCH) {
+          if (flags & PASS_PREFETCH) {
             prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
             prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
           }
@@ -340,7 +340,7 @@ template <class L> struct RealPass<L, 4>
   // outputs 4*ido vectors after those for block k.
   static ALWAYS_INLINE(void) rows2f(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                     const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                    const Scalar* RESTRICT wa3, const int pf)
+                                    const Scalar* RESTRICT wa3, const int flags)
   {
     const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += 2 * ido) {
@@ -354,7 +354,7 @@ template <class L> struct RealPass<L, 4>
       firstf(leg0, l1ido, block, ido);
       firstf(leg0 + ido, l1ido, block + 4 * ido, ido);
       for (int i = 2; i < ido; i += 2, x0 += 2, x2 += 2, y0 += 2, y2 += 2, y1 -= 2, y3 -= 2) {
-        if (pf & PASS_PREFETCH) {
+        if (flags & PASS_PREFETCH) {
           prefetch<L, +1>(y0, y0 + 4 * ido, y2, y2 + 4 * ido);
           prefetch<L, -1>(y1, y1 + 4 * ido, y3, y3 + 4 * ido);
         }
@@ -395,25 +395,25 @@ template <class L> struct RealPass<L, 4>
 
   static ALWAYS_INLINE(void) bodyf(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                   const Scalar* RESTRICT wa3, const int pf)
+                                   const Scalar* RESTRICT wa3, const int flags)
   {
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
-      if (pf & PASS_TWO_ROWS) {
+      if (flags & PASS_TWO_ROWS) {
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
-        rows2f(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+        rows2f(ido, l1, cc, ch, wa1, wa2, wa3, flags);
         return;
       }
     }
-    if (ido % 2 == 0 && (pf & PASS_WHOLE_LINES)) {
-      if (ido % per_line == 0) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, true);
-      else rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
+    if (ido % 2 == 0 && (flags & PASS_WHOLE_LINES)) {
+      if (ido % per_line == 0) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, flags, true);
+      else rowsf(ido, l1, cc, ch, wa1, wa2, wa3, flags, false);
       return;
     }
     if (ido % 2 == 0 && size_t(ido) * sizeof(Vec) <= row_max_bytes &&
         (block_loop_min_bytes == 0 || size_t(4) * l1 * ido * sizeof(Vec) >= block_loop_min_bytes))
     {
-      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
+      rowsf(ido, l1, cc, ch, wa1, wa2, wa3, flags, false);
       return;
     }
     Vec* block = ch;
@@ -436,7 +436,7 @@ template <class L> struct RealPass<L, 4>
         Vec* ch3 = ch + 4 * k + 3 * ido;
         for (int i = 2; i < ido; i += 2) {
           const int ic = ido - i;
-          if (pf & PASS_PREFETCH) {
+          if (flags & PASS_PREFETCH) {
             prefetch<L, +1>(ch0 + i - 1, ch2 + i - 1);
             prefetch<L, -1>(ch1 + ic - 1, ch3 + ic - 1);
           }
@@ -498,7 +498,7 @@ template <class L> struct RealPass<L, 4>
   // all four fill from the front. lines, c0 to c3 and e0 to e3 as in rowsf.
   static ALWAYS_INLINE(void) rowsb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                   const Scalar* RESTRICT wa3, const int pf, const bool lines)
+                                   const Scalar* RESTRICT wa3, const int flags, const bool lines)
   {
     const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += ido) {
@@ -511,7 +511,7 @@ template <class L> struct RealPass<L, 4>
       firstb(block[0], block[2 * ido - 1], block[2 * ido], block[4 * ido - 1], c0, c1, c2, c3);
       if (lines && per_line == 4) {
         for (int i = 2; i < ido - 2; i += 4) {
-          if (pf & PASS_PREFETCH)
+          if (flags & PASS_PREFETCH)
             prefetch<L, +1>(ch0 + i - 2, ch1 + i - 2, ch2 + i - 2, ch3 + i - 2);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
           bflyb(block, ido, i + 2, wa1, wa2, wa3, q, 2);
@@ -527,7 +527,7 @@ template <class L> struct RealPass<L, 4>
         bflyb(block, ido, ido - 2, wa1, wa2, wa3, o, 2);
       } else if (lines) {
         for (int i = 2; i < ido; i += 2) {
-          if (pf & PASS_PREFETCH)
+          if (flags & PASS_PREFETCH)
             prefetch<L, +1>(ch0 + i - 2, ch1 + i - 2, ch2 + i - 2, ch3 + i - 2);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
           store_line(ch0 + i - 2, c0, o[0]);
@@ -545,7 +545,7 @@ template <class L> struct RealPass<L, 4>
         ch2[0] = c2;
         ch3[0] = c3;
         for (int i = 2; i < ido; i += 2) {
-          if (pf & PASS_PREFETCH)
+          if (flags & PASS_PREFETCH)
             prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1, ch3 + i - 1);
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
           Vec *y0 = ch0 + i - 1, *y1 = ch1 + i - 1, *y2 = ch2 + i - 1, *y3 = ch3 + i - 1;
@@ -585,7 +585,7 @@ template <class L> struct RealPass<L, 4>
   // outputs ido vectors after those for block k.
   static ALWAYS_INLINE(void) rows2b(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                     const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                    const Scalar* RESTRICT wa3, const int pf)
+                                    const Scalar* RESTRICT wa3, const int flags)
   {
     const int l1ido = l1 * ido;
     for (int k = 0; k < l1ido; k += 2 * ido) {
@@ -601,7 +601,7 @@ template <class L> struct RealPass<L, 4>
       for (int i  = 2; i < ido;
            i += 2, x0 += 2, x2 += 2, x3 -= 2, x1 -= 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
       {
-        if (pf & PASS_PREFETCH)
+        if (flags & PASS_PREFETCH)
           prefetch<L, +1>(y0, y0 + ido, y1, y1 + ido, y2, y2 + ido, y3, y3 + ido);
         const WideVec x0r = Wide::load2(x0, x0 + 4 * ido),
                       x0i = Wide::load2(x0 + 1, x0 + 4 * ido + 1);
@@ -646,25 +646,25 @@ template <class L> struct RealPass<L, 4>
 
   static ALWAYS_INLINE(void) bodyb(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                   const Scalar* RESTRICT wa3, const int pf)
+                                   const Scalar* RESTRICT wa3, const int flags)
   {
     const int l1ido = l1 * ido;
     if constexpr (wide_rows) {
-      if (pf & PASS_TWO_ROWS) {
+      if (flags & PASS_TWO_ROWS) {
         assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
-        rows2b(ido, l1, cc, ch, wa1, wa2, wa3, pf);
+        rows2b(ido, l1, cc, ch, wa1, wa2, wa3, flags);
         return;
       }
     }
-    if (ido % 2 == 0 && (pf & PASS_WHOLE_LINES)) {
-      if (ido % per_line == 0) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, true);
-      else rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
+    if (ido % 2 == 0 && (flags & PASS_WHOLE_LINES)) {
+      if (ido % per_line == 0) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, flags, true);
+      else rowsb(ido, l1, cc, ch, wa1, wa2, wa3, flags, false);
       return;
     }
     if (ido % 2 == 0 && size_t(ido) * sizeof(Vec) <= row_max_bytes &&
         (block_loop_min_bytes == 0 || size_t(4) * l1 * ido * sizeof(Vec) >= block_loop_min_bytes))
     {
-      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, pf, false);
+      rowsb(ido, l1, cc, ch, wa1, wa2, wa3, flags, false);
       return;
     }
     // This loop has a counter and does not advance pointers. With pointers, GCC would make no
@@ -690,7 +690,7 @@ template <class L> struct RealPass<L, 4>
       for (int k = 0; k < l1ido; k += ido) {
         Vec* RESTRICT y0 = ch + k + 1;  // the pair of leg 0
         for (int i = 2; i < ido; i += 2, y0 += 2) {
-          if (pf & PASS_PREFETCH) prefetch_rows<L, 4>(y0, l1ido);
+          if (flags & PASS_PREFETCH) prefetch_rows<L, 4>(y0, l1ido);
           bflyb(cc + 4 * k, ido, i, wa1, wa2, wa3, y0, l1ido);
         }
       }
@@ -715,36 +715,36 @@ template <class L> struct RealPass<L, 4>
     bodyb(ido, l1, cc, ch, wa1, wa2, wa3, F);
   }
 
-  // the kernel for the flags pf of the pass (with_kernel_flags)
-  static ALWAYS_INLINE(void) forward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+  // the kernel for the flags of the pass (with_kernel_flags)
+  static ALWAYS_INLINE(void) forward(int flags, int ido, int l1, const Vec* RESTRICT cc,
                                      Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_kernel_flags(pf, ido, l1, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      radf4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
+    with_kernel_flags(flags, ido, l1, [&](auto F) ALWAYS_INLINE_LAMBDA {
+      radf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
     });
   }
 
-  static ALWAYS_INLINE(void) backward(int pf, int ido, int l1, const Vec* RESTRICT cc,
+  static ALWAYS_INLINE(void) backward(int flags, int ido, int l1, const Vec* RESTRICT cc,
                                       Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_kernel_flags(pf, ido, l1, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      radb4<flags>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
+    with_kernel_flags(flags, ido, l1, [&](auto F) ALWAYS_INLINE_LAMBDA {
+      radb4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
     });
   }
 
 private:
-  // Calls call(FlagSet<F>{}), as with_flags(). F has PASS_TWO_ROWS if pf has PASS_TWO_ROWS without
-  // PASS_WHOLE_LINES and the pass has two blocks to pair (ido even and > 2, l1 even). Else F has
-  // PASS_WHOLE_LINES if pf has it.
+  // Calls call(FlagSet<F>{}), as with_flags(). F has PASS_TWO_ROWS if the flags have PASS_TWO_ROWS
+  // without PASS_WHOLE_LINES and the pass has two blocks to pair (ido even and > 2, l1 even). Else
+  // F has PASS_WHOLE_LINES if the flags have it.
   template <class Call>
-  static ALWAYS_INLINE(void) with_kernel_flags(int pf, int ido, int l1, const Call& call)
+  static ALWAYS_INLINE(void) with_kernel_flags(int flags, int ido, int l1, const Call& call)
   {
-    if (wide_rows && (pf & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS && ido % 2 == 0 &&
-        ido > 2 && l1 % 2 == 0)
+    if (wide_rows && (flags & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS &&
+        ido % 2 == 0 && ido > 2 && l1 % 2 == 0)
     {
-      with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(pf, call);
+      with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(flags, call);
     } else {
-      with_flags<L, 0, PASS_WHOLE_LINES | PASS_PREFETCH>(pf, call);
+      with_flags<L, 0, PASS_WHOLE_LINES | PASS_PREFETCH>(flags, call);
     }
   }
 };

@@ -136,7 +136,7 @@ A pass of radix *p* combines *p* inputs at a time. `l1` is the product of the fa
 | `PASS_TWO_ROWS` | holds two rows of four lanes per 256-bit register |
 | `PASS_RE_IM_4`, `PASS_RE_IM_6`, `PASS_RE_IM_8` | holds each element [re, im] in a 256-bit register, in the last complex pass of this radix |
 
-`Setup::pf_flags()` compares the size of the array with the thresholds of the tuning. All kernels of
+`Setup::pass_flags()` compares the size of the array with the thresholds of the tuning. All kernels of
 a pass give the same bits. `with_flags()` makes the flags a template argument, so a kernel does not
 test them in its loops.
 
@@ -236,7 +236,7 @@ radices run without the fusion.
    thresholds that rows share, and the line that copies it to `pffft_priv_cpu_tuning()` in
    `src/pffft_common.c`.
 3. Use it when the setup is made (`Setup::kind_of()`). A flag of the passes goes into
-   `pass_policy.hpp` and `Setup::pf_flags()`.
+   `pass_policy.hpp` and `Setup::pass_flags()`.
 4. Let the benchmarks change it: `bench_tuning` in `benchmarks/bench.h`, the option `--tune`
    (`benchmarks/accuracy.c`, `benchmarks/engines.c`) and `THRESHOLDS` in `benchmarks/tune.py`.
    `tune.py --selftest` fails if one of them does not know the field.

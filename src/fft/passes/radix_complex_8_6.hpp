@@ -178,25 +178,27 @@ template <class L> struct CplxPass<L, 8>
 
   // the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_il
   static PF_ALIGN_STACK NEVER_INLINE(void) passb8_il(int l1, const Vec* RESTRICT cc,
-                                                     Vec* RESTRICT ch, int pf)
+                                                     Vec* RESTRICT ch, int flags)
   {
     with_flags<L, 0, PASS_RE_IM_8 | PASS_PREFETCH>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body<flags, +1, true>(l1, cc, ch); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body<F, +1, true>(l1, cc, ch); });
   }
 
-  // the kernel for the flags pf of the pass
-  static ALWAYS_INLINE(void) call(int pf, [[maybe_unused]] int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* /* wa */, Scalar fsign)
+  // the kernel for the flags of the pass
+  static ALWAYS_INLINE(void) call(int flags, [[maybe_unused]] int ido, int l1,
+                                  const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* /* wa */,
+                                  Scalar fsign)
   {
     assert(ido == 2);
     with_flags<L, 0, PASS_RE_IM_8 | PASS_PREFETCH>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf8<flags>(l1, cc, ch, fsign); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf8<F>(l1, cc, ch, fsign); });
   }
 
   // the kernel of the last pass with its output interleaved
-  static ALWAYS_INLINE(void) backward_il(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) backward_il(int flags, int l1, const Vec* RESTRICT cc,
+                                         Vec* RESTRICT ch)
   {
-    passb8_il(l1, cc, ch, pf);
+    passb8_il(l1, cc, ch, flags);
   }
 
 private:
@@ -335,25 +337,27 @@ template <class L> struct CplxPass<L, 6>
   }
 
   // the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_il
-  static NEVER_INLINE(void) passb6_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int pf)
+  static NEVER_INLINE(void) passb6_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int flags)
   {
     with_flags<L, 0, PASS_RE_IM_6 | PASS_PREFETCH>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { body<flags, +1, true>(l1, cc, ch); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body<F, +1, true>(l1, cc, ch); });
   }
 
-  // the kernel for the flags pf of the pass
-  static ALWAYS_INLINE(void) call(int pf, [[maybe_unused]] int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* /* wa */, Scalar fsign)
+  // the kernel for the flags of the pass
+  static ALWAYS_INLINE(void) call(int flags, [[maybe_unused]] int ido, int l1,
+                                  const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* /* wa */,
+                                  Scalar fsign)
   {
     assert(ido == 2);
     with_flags<L, 0, PASS_RE_IM_6 | PASS_PREFETCH>(
-        pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf6<flags>(l1, cc, ch, fsign); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf6<F>(l1, cc, ch, fsign); });
   }
 
   // the kernel of the last pass with its output interleaved
-  static ALWAYS_INLINE(void) backward_il(int pf, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) backward_il(int flags, int l1, const Vec* RESTRICT cc,
+                                         Vec* RESTRICT ch)
   {
-    passb6_il(l1, cc, ch, pf);
+    passb6_il(l1, cc, ch, flags);
   }
 
 private:

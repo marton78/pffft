@@ -82,7 +82,7 @@ ALWAYS_INLINE(void) prefetch_rows_to_write(const Vec_t<L>* row0, int distance)
 }
 }  // namespace
 
-// The flags of the passes. Setup::pf_flags() computes them when a setup is made, from the size in
+// The flags of the passes. Setup::pass_flags() computes them when a setup is made, from the size in
 // bytes of the array that the pass gets and from the thresholds of the tuning (PassThresholds). It
 // sets only flags for which the layout has kernels. All passes of a transform that is not split
 // have the same flags, and so have all passes of a leaf block of a split one. Only the first pass
@@ -104,25 +104,25 @@ constexpr int PASS_RE_IM_4 = 16;
 constexpr int PASS_RE_IM_6 = 32;
 constexpr int PASS_RE_IM_8 = 64;
 
-// The flags of the first pass of a backward real transform, whose passes have the flags pf. This
-// pass writes to an array that the transform has not touched before, and that is often not in the
-// L1 cache. Without prefetches its stores stall already from half of the threshold on
+// The flags of the first pass of a backward real transform, with the flags of its other passes.
+// This pass writes to an array that the transform has not touched before, and that is often not in
+// the L1 cache. Without prefetches its stores stall already from half of the threshold on
 // (docs/tuning.md). PASS_TWO_ROWS has no effect where l1 is 1. It is left out, because Clang makes
 // a longer driver with it.
-constexpr int first_pass_flags(int pf)
+constexpr int first_pass_flags(int flags)
 {
-  return (pf & PASS_PREFETCH_IF_FIRST ? PASS_PREFETCH : 0) | (pf & PASS_WHOLE_LINES);
+  return (flags & PASS_PREFETCH_IF_FIRST ? PASS_PREFETCH : 0) | (flags & PASS_WHOLE_LINES);
 }
 
 // The flags of a kernel are a template argument, F. So the compiler makes a function of its own for
-// each set of flags, without tests of flags in its loops. The flags pf of a pass are known only at
-// run time. with_flags() turns them into the template argument.
+// each set of flags, without tests of flags in its loops. The flags of a pass are known only at run
+// time. with_flags() turns them into the template argument.
 //
 // Example:
 //   with_flags<L, 0, PASS_PREFETCH>(
-//       pf, [&](auto flags) ALWAYS_INLINE_LAMBDA { passf3<flags>(l1); });
-// calls passf3<PASS_PREFETCH>(l1) if pf has PASS_PREFETCH and the layout L has prefetches, else
-// passf3<0>(l1).
+//       flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf3<F>(l1); });
+// calls passf3<PASS_PREFETCH>(l1) if the flags have PASS_PREFETCH and the layout L has prefetches,
+// else passf3<0>(l1).
 
 // the flags whose kernels exist in the layout L
 template <class L>
@@ -137,18 +137,18 @@ template <int F> struct FlagSet
   constexpr operator int() const { return F; }
 };
 
-// Calls call(FlagSet<F>{}). F has the flags Always and those flags of Choice that pf has, each only
-// if the layout L has it. pf is tested once per flag of Choice.
+// Calls call(FlagSet<F>{}). F has the flags Always and those of Choice that are also in flags, each
+// only if the layout L has it. The function tests flags once per flag of Choice.
 template <class L, int Always, int Choice, class Call>
-ALWAYS_INLINE(void) with_flags([[maybe_unused]] int pf, const Call& call)
+ALWAYS_INLINE(void) with_flags([[maybe_unused]] int flags, const Call& call)
 {
   constexpr int always = Always & layout_flags<L>, choice = Choice & layout_flags<L>;
   if constexpr (choice == 0) {
     call(FlagSet<always>{});
   } else {
     constexpr int flag = choice & -choice;  // the lowest one
-    if (pf & flag) with_flags<L, always | flag, choice - flag>(pf, call);
-    else with_flags<L, always, choice - flag>(pf, call);
+    if (flags & flag) with_flags<L, always | flag, choice - flag>(flags, call);
+    else with_flags<L, always, choice - flag>(flags, call);
   }
 }
 

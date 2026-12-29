@@ -126,7 +126,7 @@ template <class L> struct Setup : SETUP_STRUCT
 
   // Whether the steps after the passes store whole lines. Their arrays are as large as those of
   // the first pass.
-  bool whole_lines() const { return (plan.first()->pf & PASS_WHOLE_LINES) != 0; }
+  bool whole_lines() const { return (plan.first()->flags & PASS_WHOLE_LINES) != 0; }
 
   // where the twiddles of the passes start in memory: after S - S/lanes scalars
   Scalar* pass_part() const
@@ -174,7 +174,7 @@ template <class L> struct Setup : SETUP_STRUCT
   }
 
   // the flags of a pass that gets an array of `bytes`
-  static int pf_flags(size_t bytes, const Thresholds& t)
+  static int pass_flags(size_t bytes, const Thresholds& t)
   {
     int f = 0;
     if (L::prefetch)
@@ -203,15 +203,15 @@ template <class L> struct Setup : SETUP_STRUCT
     // All zero: the function returns the plan, and a copy reads the unused passes too.
     Plan plan{};
     int  blocks = 1;  // the array that the pass gets is one of so many blocks
-    int  pf     = 0;  // the flags for an array of this size
+    int  flags  = 0;  // the flags for an array of this size
     plan.levels =
         L::has_split ? Split<L>::split_levels(factors, kind.vec_per_elem, kind.split_max) : 0;
     factors.for_each_pass([&](int ip, int l1, int ido) {
       if (plan.count <= plan.levels) {
         blocks = l1;
-        pf     = pf_flags(size_t(ip) * ido * kind.vec_per_elem * sizeof(Vec), kind.thresholds);
+        flags  = pass_flags(size_t(ip) * ido * kind.vec_per_elem * sizeof(Vec), kind.thresholds);
       }
-      plan.pass[plan.count++]  = {wa, ip, l1 / blocks, ido, pf};
+      plan.pass[plan.count++]  = {wa, ip, l1 / blocks, ido, flags};
       wa                      += (ip - 1) * ido * kind.vec_per_elem;
     });
     return plan;
