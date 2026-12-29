@@ -2,8 +2,10 @@
 
 How the transforms in `src/` are built: for someone who wants to find their way in the code, or add
 a radix, a SIMD backend or a threshold. Each file in `src/fft/` starts with a comment that says what
-the file holds and what its contract is. This page says how the files fit together. [tuning.md](tuning.md) is about the thresholds, [code-layout.md](code-layout.md)
-about the machine code.
+the file holds, why, and how it works. This page says how the files fit together.
+[glossary.md](glossary.md) explains the terms and the names of variables, such as lane, leg, `ido`
+and `wa`. [tuning.md](tuning.md) is about the thresholds, [code-layout.md](code-layout.md) about the
+machine code.
 
 ## Copies
 
@@ -171,27 +173,6 @@ each division is a **level**. The blocks at the end are the **leaf blocks**. The
 order in one sweep for all levels together (**composed**), or in one sweep per level
 (`split_level_sweeps_min_real`, `_complex`). `SplitTop` fuses the top pass of a complex transform
 with the step before it. The results have the same bits as without the split.
-
-## Glossary
-
-| Word | Meaning |
-|---|---|
-| vector, lane | a SIMD value of *v* scalars; one of them |
-| element | what a pass counts: one vector in a real pass, two (re, im) in a complex one |
-| `Ncvec` | the number of complex vectors in the array of a transform |
-| `ip`, `ido`, `l1` | the radix of a pass; the elements per row (in the kernels of complex passes: the vectors); the number of blocks |
-| row | `ido` elements next to each other. A pass of radix *p* has *p·l1* of them on each side |
-| block | *p* rows next to each other, on one side of a pass. In split transforms, a part of the array that is transformed on its own |
-| leg | `l1` rows next to each other, on the other side of a pass |
-| pair | in the real passes, the elements *i*−1 and *i*, a complex number |
-| `wa` | the twiddles of a pass |
-| `e` | the twiddles between the lanes, for finalize and preprocess |
-| `cc`, `ch` | the input and the output of a kernel |
-| `in`, `out`, `work` | whole arrays of a transform |
-| internal order | the order of an unordered spectrum |
-| zreorder | from the internal to the canonical order, and back |
-
-`l1`, `ido`, `wa`, `cc` and `ch` are the names of FFTPACK.
 
 ## How to add ...
 

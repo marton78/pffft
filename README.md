@@ -305,6 +305,7 @@ precision, which the original does not have, gained 35 to 49% and 36 to 91% sinc
 | [docs/platforms.md](docs/platforms.md) | builds for a certain architecture, SIMD variants |
 | [docs/tuning.md](docs/tuning.md) | the choices that depend on the CPU, and new CPUs |
 | [docs/architecture.md](docs/architecture.md) | finding your way in the source |
+| [docs/glossary.md](docs/glossary.md) | the terms and the names of variables in the source |
 | [docs/accuracy.md](docs/accuracy.md) | how the results of two versions are compared |
 | [docs/benchmarks.md](docs/benchmarks.md) | benchmark results |
 | [benchmarks/README.md](benchmarks/README.md) | running benchmarks |
