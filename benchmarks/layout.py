@@ -228,13 +228,20 @@ def named_copy(name: str, prefixes: dict):
 
 def obj_stem(path: str) -> str:
     """The object of a map or symbol table by the name of its source:
-    pffft.obj, MSVCRT:utility.obj, .../pffft.cpp.o and pffft.cpp all as pffft.
-    The self-test of a copy, an object of its own (validate_pffft.cpp), counts as
-    a part of the copy's object: older revisions have one object for both."""
+    pffft_f32.obj, MSVCRT:utility.obj and .../pffft_f32.cpp.o as pffft_f32 and
+    utility, by the present name (symbols.current_object(): pffft.cpp is
+    pffft_f32). The self-test of a copy, an object of its own (selftest_f32.cpp),
+    counts as a part of the copy's object: older revisions have one object for
+    both."""
     stem = re.split(r"[/\\:]", path)[-1]
     for ext in (".obj", ".o", ".c", ".cpp", ".cc", ".S", ".s"):
         stem = stem.removesuffix(ext)
-    return stem.removeprefix("validate_")
+    stem = symbols.current_object(stem)
+    if stem.startswith("selftest_"):
+        stem = stem.removeprefix("selftest_")
+        if stem in ("f32", "f64") or stem.startswith("dispatch_"):
+            stem = "pffft_" + stem
+    return stem
 
 
 def one_copy(fns: list) -> list:
@@ -762,8 +769,8 @@ def selftest_eight_object() -> bool:
         fns = elf_functions(Path("libpffft.so"))
     finally:
         run_nm, nm_symbols = kept
-    return [(f.obj, f.copy) for f in fns] == [("pffft", "f32"), ("pffft_eight", "f32 eight"), ("pffft", "f32"),
-                                              ("pffft_eight", "f32 eight")]
+    return [(f.obj, f.copy) for f in fns] == [("pffft_f32", "f32"), ("pffft_f32_eight", "f32 eight"),
+                                              ("pffft_f32", "f32"), ("pffft_f32_eight", "f32 eight")]
 
 
 def selftest() -> int:

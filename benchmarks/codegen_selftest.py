@@ -420,6 +420,12 @@ NAMES = {
 # called now, whose symbol does not tell the lanes
 OBJECTS = {"pffft_eight": ("pffft", True), "x86_64_v3_f32_eight.c.o": ("x86_64_v3_f32.c.o", True),
            "pffft_double": ("pffft_double", False), "pffft_double.cpp.obj": ("pffft_double.cpp.obj", False)}
+# older names of objects and the names that they have now
+CURRENT = {"pffft": "pffft_f32", "pffft.c.o": "pffft_f32.c.o", "pffft_double.cpp.obj": "pffft_f64.cpp.obj",
+           "pffft_eight": "pffft_f32_eight", "pffft_dispatch_double": "pffft_dispatch_f64",
+           "validate_pffft": "selftest_f32", "validate_pffft_dispatch": "selftest_dispatch_f32",
+           "validate_x86_64_v3_f32": "selftest_x86_64_v3_f32", "x86_64_v3_f32": "x86_64_v3_f32",
+           "pffft_f32.cpp.o": "pffft_f32.cpp.o", "pffft_common": "pffft_common"}
 EIGHT_OF_C = {"passf8_ps": "passf8<0>/8", "pffft_eight_cplx_finalize": "cplx_finalize/8",
               "passf4_pf_ps.constprop.0": "passf4<1>/8", "cfftf1_plan_ps": "cfftf1_plan_ps/8",
               "__real@3f800000": "__real@3f800000", "CSWTCH.7": "CSWTCH.7"}  # constants of no function
@@ -623,6 +629,8 @@ def selftest(cc: str, objdump_args=()) -> int:
         symbols.shutil.which = which
         symbols._cache.clear()
     wrong += [f"object {n}: {symbols.whole_object(n)}" for n, want in OBJECTS.items() if symbols.whole_object(n) != want]
+    wrong += [f"current name of {n}: {symbols.current_object(n)}" for n, want in CURRENT.items()
+              if symbols.current_object(n) != want]
     for n, want in EIGHT_OF_C.items():
         got = symbols.current_name(symbols.source_name(n, eight=True))
         if got != want:

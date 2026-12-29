@@ -509,7 +509,7 @@ def policy(tree: Path, obj_dir: Path, objdump_args=()) -> dict:
     # CMakeLists.txt stages for PFFFT, or CMakeFiles/PFFFT.dir), not the
     # tests' builds of the same sources
     chosen = [x for x in json.loads(db.read_text())
-              if re.search(r"[/\\]src[/\\]([^/\\]+|variants[/\\]\w+)\.(c|cpp)$", x["file"])
+              if re.search(r"[/\\]src[/\\]((variants|dispatch|selftest|dsp)[/\\])?[^/\\]+\.(c|cpp)$", x["file"])
               and re.search(r"(?<!tests/)CMakeFiles[/\\](PFFFT|PFDSP|PFFASTCONV)(_\w+)?\.dir[/\\]",
                             x.get("output", "") or x.get("command", "") + " ".join(x.get("arguments", [])))]
     if not chosen:
@@ -542,9 +542,11 @@ def policy_text(p: dict) -> str:
 
 
 def compare_policy(a: dict, b: dict) -> tuple:
-    """(the report's cell, whether it fails, whether it is for review). A
-    source for eight lanes that B lacks is compared with the source that has its
-    functions now (symbols.whole_object())."""
+    """(the report's cell, whether it fails, whether it is for review). The
+    sources go by their present names (symbols.current_object()). A source for
+    eight lanes that B lacks is compared with the source that has its functions
+    now (symbols.whole_object())."""
+    a, b = ({symbols.current_object(k): v for k, v in p.items()} for p in (a, b))
     now = {k: k if k in b else symbols.whole_object(k)[0] for k in a}
     both = {k: (a[k], b[now[k]]) for k in sorted(a) if now[k] in b}
     failed = [f"{k}: {x}" + (f" → {y}" if x != y else "") for k, (x, y) in both.items()
@@ -1031,7 +1033,7 @@ def selftest_facts(tmp: Path, cc: str) -> bool:
         subprocess.run([*ar, str(tmp / f"{stem}.c.o")], check=True)
     facts = library_facts(tmp / "libpffft.a", tmp / "x", set(), (("^passf8_ps$", "passf8<0>"),))
     order = facts["order"]
-    return check(order == {"pffft": ["passf8<0>", "pffft_f", "passf8<0>/8", "pffft_eight_f/8"]},
+    return check(order == {"pffft_f32": ["passf8<0>", "pffft_f", "passf8<0>/8", "pffft_eight_f/8"]},
                  f"facts: two objects are one ({order})")
 
 
@@ -1137,13 +1139,13 @@ def selftest_policy(tmp: Path, cc: str) -> bool:
     # flags that make each compiler fuse, or not, whatever the target's default is
     p = run([*shlex.split(cc), "-dM", "-E", "-x", "c", os.devnull])
     fma = ["-mfma"] if "__x86_64__" in p.stdout else []
-    sources = ["pffft.cpp", "pffft_double.cpp", "variants/x86_64_v3_f32.cpp", "variants/x86_64_v4_f64.cpp",
-               "pffft_common.c", "pf_mixer.cpp", "pffastconv.c"]
+    sources = ["pffft_f32.cpp", "pffft_f64.cpp", "variants/x86_64_v3_f32.cpp", "variants/x86_64_v4_f64.cpp",
+               "pffft_common.c", "dsp/pf_mixer.cpp", "pffastconv.c"]
 
     def database(off: str, more=()) -> dict:
         """The policy with every source fused but one, and what else is in
         the compilation database."""
-        lib = lambda s: "PFDSP" if s.startswith("pf_") else "PFFASTCONV" if "conv" in s else "PFFFT_objects"  # noqa: E731
+        lib = lambda s: "PFDSP" if s.startswith("dsp/") else "PFFASTCONV" if "conv" in s else "PFFFT_objects"  # noqa: E731
         entries = [(s, f"CMakeFiles/{lib(s)}.dir/src/{s}.o", "off" if s == off else "fast") for s in sources]
         (tmp / "compile_commands.json").write_text(json.dumps([
             dict(directory=str(tmp), file=f"/x/src/{s}", output=o,
@@ -1159,7 +1161,7 @@ def selftest_policy(tmp: Path, cc: str) -> bool:
         cell, failed, _ = compare_policy(all_on, found)
         ok &= check(failed and f"{stem}: e:fused s:fused → e:separate s:separate" in cell and cell.count("→") == 1,
                     f"policy: other flags of {s}")
-    same = database("", [("pffft.cpp", "tests/CMakeFiles/test_x.dir/__/src/pffft.cpp.o", "off")])
+    same = database("", [("pffft_f32.cpp", "tests/CMakeFiles/test_x.dir/__/src/pffft_f32.cpp.o", "off")])
     ok &= check(same == all_on, "policy: a test's build of a source is not the library's")
     try:
         policy(tmp, tmp / "probe", ["--no-such-option"])
@@ -1168,15 +1170,18 @@ def selftest_policy(tmp: Path, cc: str) -> bool:
         ok &= check("no-such-option" in str(e), f"policy: the target's options of llvm-objdump are passed on ({e})")
     lost = {**all_on, "pffft": "not probed (no compiler)"}
     ok &= check(compare_policy(lost, lost)[1] and compare_policy({}, {})[1], "policy: a source that was not probed")
-    less = {k: v for k, v in all_on.items() if k != "pffft"}
+    less = {k: v for k, v in all_on.items() if k != "pffft_f32"}
     ok &= check(compare_policy(all_on, less)[1:] == (False, True), "policy: a source on one side only")
     # a file for eight lanes that one file for four and eight replaced
-    two = {**all_on, "pffft_eight": all_on["pffft"]}
+    two = {**all_on, "pffft_eight": all_on["pffft_f32"]}
     ok &= check(compare_policy(two, all_on)[1:] == (False, False), "policy: one source for two")
     two["pffft_eight"] = "e:separate s:separate"
     cell, failed, _ = compare_policy(two, all_on)
-    ok &= check(failed and "pffft_eight: e:separate s:separate → e:fused s:fused" in cell,
+    ok &= check(failed and "pffft_f32_eight: e:separate s:separate → e:fused s:fused" in cell,
                 "policy: one source for two, with other flags than one of them")
+    old = {**{k: v for k, v in all_on.items() if k not in ("pffft_f32", "pffft_f64")},
+           "pffft": all_on["pffft_f32"], "pffft_double": all_on["pffft_f64"]}
+    ok &= check(compare_policy(old, all_on)[1:] == (False, False), "policy: the older names of the sources")
     return ok
 
 

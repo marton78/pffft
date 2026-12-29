@@ -94,6 +94,34 @@ def whole_object(name):
     return (m.group(1) + m.group(2), True) if m else (name, False)
 
 
+# ---- renamed sources ----
+#
+# Older revisions have other names for some sources, and so for their objects.
+# The tools pair an old object with its new name. These rules can go once no
+# revision that is compared has the old names.
+
+_OLD_OBJECTS = {"pffft": "pffft_f32",
+                "pffft_double": "pffft_f64",
+                "pffft_dispatch": "pffft_dispatch_f32",
+                "pffft_dispatch_double": "pffft_dispatch_f64",
+                "validate_pffft": "selftest_f32",
+                "validate_pffft_double": "selftest_f64",
+                "validate_pffft_dispatch": "selftest_dispatch_f32",
+                "validate_pffft_dispatch_double": "selftest_dispatch_f64"}
+
+
+def current_object(name):
+    """The present name of an object, or of the source it comes from, without
+    directories: pffft -> pffft_f32, pffft_double.cpp.o -> pffft_f64.cpp.o,
+    validate_x86_64_v3_f32 -> selftest_x86_64_v3_f32. A present name stays.
+    So does the _eight of an older revision's object for eight lanes."""
+    base, eight, ext = re.match(r"^(.*?)(_eight)?((?:\.\w+)*)$", name).groups()
+    base = _OLD_OBJECTS.get(base, base)
+    if base.startswith("validate_"):  # the self-test of a variant
+        base = "selftest_" + base[len("validate_"):]
+    return base + (eight or "") + ext
+
+
 def has_eight(name):
     """Whether a name (source_name()) is that of a function for eight lanes."""
     return EIGHT in name or name.startswith("EightApi::")
