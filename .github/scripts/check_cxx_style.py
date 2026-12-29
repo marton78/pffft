@@ -11,7 +11,8 @@ src/dsp/pfdsp_dispatch_names.h. Three tools check them:
 * clang-format: src/**/*.hpp must stay as .clang-format leaves them. The
   older files keep their layout.
 * clang-tidy (.clang-tidy), through the sources that include a file: no C
-  cast in any C++ file; typedef and the names of types only in src/**/*.hpp. The files in
+  cast and no class with only some of the special member functions, in any C++
+  file; typedef and the names of types only in src/**/*.hpp. The files in
   src/**/*.hpp are parts of one translation unit and do not compile alone.
   BUILD, the build directory, says how CMake compiles the sources. On x86-64
   they include the variants for AVX2 and AVX-512, with the kernels for eight
@@ -167,11 +168,16 @@ inline double fixture_casts_{n}(double x, void *p)
   float *q = FIXTURE_CAST_{n}(p);
   return (int)x + *FixturePointer{n}(p) + float(x) + int(x) + *q;
 }}
+struct FixtureOwner{n}
+{{
+  ~FixtureOwner{n}() {{}}
+}};
 """
 BAD_CODE_FINDINGS = sorted(
     ["modernize-use-using"] + 2 * ["readability-identifier-naming"]
     # the C cast, the functional cast to a pointer; the cast in the macro
-    + 2 * [C_CAST] + ["cppcoreguidelines-pro-type-cstyle-cast"])
+    + 2 * [C_CAST] + ["cppcoreguidelines-pro-type-cstyle-cast"]
+    + ["cppcoreguidelines-special-member-functions"])
 BAD_FORMATS = ["struct  Fixture { } ;\n"]
 
 FORMAT = ["clang-format", "--dry-run", "-Werror"]
