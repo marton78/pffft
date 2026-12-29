@@ -85,7 +85,6 @@ C_FILES_OF_SRC = [*C_HEADERS_OF_SRC, *C_SOURCES_OF_SRC]
 # follows the DOCUMENTATION_RULES.
 COMMENTS_TO_DO = """
 include/pffft/pffft.hpp
-src/cpu_features/rv64.h
 src/dispatch/pffft_dispatch.h
 src/dispatch/pffft_dispatch_f32.c
 src/dispatch/pffft_dispatch_f64.c
