@@ -13,6 +13,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 
 // Names in the radix kernels. A pass of radix p has p*l1 rows of ido vectors on each of its two
@@ -36,20 +37,19 @@
 // The blocks in split_top.hpp and split.hpp are other ones, which those files define.
 
 namespace {
-// a + Sign*b and a - Sign*b as one addition or subtraction. Sign is the sign of the transform, -1
-// (forward) or +1 (backward).
-template <class L, int Sign>
+// a + sign*b and a - sign*b as one addition or subtraction, with sign = sign_of(D)
+template <class L, Direction D>
 ALWAYS_INLINE(Reg_t<L>) add_signed(Reg_t<L> a, Reg_t<L> b)
 {
   using Ops [[maybe_unused]] = Ops_t<L>;
-  return Sign < 0 ? VSUB(a, b) : VADD(a, b);
+  return D == PFFFT_FORWARD ? VSUB(a, b) : VADD(a, b);
 }
 
-template <class L, int Sign>
+template <class L, Direction D>
 ALWAYS_INLINE(Reg_t<L>) sub_signed(Reg_t<L> a, Reg_t<L> b)
 {
   using Ops [[maybe_unused]] = Ops_t<L>;
-  return Sign < 0 ? VADD(a, b) : VSUB(a, b);
+  return D == PFFFT_FORWARD ? VADD(a, b) : VSUB(a, b);
 }
 
 // Stores one element of an output row at ch[at] and ch[at + 1]: the vector re of real parts and
@@ -100,28 +100,29 @@ ALWAYS_INLINE(void) store_element(Vec_t<L>* ch, int at, Reg_t<L> re, Reg_t<L> im
 // Two elements of one row in a register would be slower (docs/tuning.md).
 namespace {
 // add_signed and sub_signed for two vectors in one register
-template <class L, int Sign>
+template <class L, Direction D>
 ALWAYS_INLINE(WideVec_t<L>) wide_add_signed(WideVec_t<L> a, WideVec_t<L> b)
 {
-  return Sign < 0 ? L::Wide::sub(a, b) : L::Wide::add(a, b);
+  return D == PFFFT_FORWARD ? L::Wide::sub(a, b) : L::Wide::add(a, b);
 }
 
-template <class L, int Sign>
+template <class L, Direction D>
 ALWAYS_INLINE(WideVec_t<L>) wide_sub_signed(WideVec_t<L> a, WideVec_t<L> b)
 {
-  return Sign < 0 ? L::Wide::add(a, b) : L::Wide::sub(a, b);
+  return D == PFFFT_FORWARD ? L::Wide::add(a, b) : L::Wide::sub(a, b);
 }
 
-// ar + i*ai times w[0] + Sign*i*w[1], with the bits of
-// VCPLXMUL(ar, ai, LD_PS1(w[0]), LD_PS1(Sign*w[1])). For Sign == -1 the results are
-// ar*w[0] + ai*w[1] and ai*w[0] - ar*w[1]. The products of ar are rounded, as there.
-template <class L, int Sign>
+// ar + i*ai times w[0] + sign*i*w[1], with the bits of
+// VCPLXMUL(ar, ai, LD_PS1(w[0]), LD_PS1(sign*w[1])), where sign is sign_of(D). For the
+// forward transform the results are ar*w[0] + ai*w[1] and ai*w[0] - ar*w[1]. The products of ar are
+// rounded, as there.
+template <class L, Direction D>
 ALWAYS_INLINE(void) wide_cplxmul(WideVec_t<L>& ar, WideVec_t<L>& ai, const Scalar_t<L>* w)
 {
   using Wide            = Wide_t<L>;
   const WideVec_t<L> wr = Wide::load1(w), wi = Wide::load1(w + 1);
   const WideVec_t<L> ti = Wide::mul(ar, wi);
-  if (Sign < 0) {
+  if (D == PFFFT_FORWARD) {
     ar = Wide::madd(ai, wi, Wide::mul(ar, wr));
     ai = Wide::msub(ai, wr, ti);
   } else {

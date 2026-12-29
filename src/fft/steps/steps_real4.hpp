@@ -13,10 +13,10 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "../math_constants.hpp"
 #include "pair_access.hpp"
-#include "pffft_types.h"
 #include "steps_real.hpp"
 
 #include <cassert>
@@ -537,7 +537,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
   // From the internal order of the output to the canonical one, and back. The last argument is for
   // eight lanes only.
   static ALWAYS_INLINE(void) zreorder(ptrdiff_t blocks, const Vec* in, Vec* out,
-                                      pffft_direction_t direction, bool /* lines */)
+                                      Direction direction, bool /* lines */)
   {
     // The canonical order has four streams of a quarter each. Two vectors of every block of eight
     // belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down.

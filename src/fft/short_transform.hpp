@@ -16,6 +16,7 @@
 
 #include "../pffft_config.h"
 #include "../simd/pf_backend.h"
+#include "direction.hpp"
 #include "factors.hpp"
 #include "layout.hpp"
 #include "passes/pass_policy.hpp"
@@ -26,7 +27,6 @@
 #include "passes/radix_real_2_3.hpp"
 #include "passes/radix_real_4.hpp"
 #include "passes/radix_real_5_8_6.hpp"
-#include "pffft_types.h"
 #include "setup.hpp"
 #include "short_lengths.hpp"
 #include "split_top.hpp"
@@ -126,17 +126,17 @@ template <class L> struct ShortTransform
     else Kernel::template bodyb<0>(pass.l1, in, out);  // 6 and 8
   }
 
-  template <class P, int K, int Sign>
+  template <class P, int K, Direction D>
   static ALWAYS_INLINE(void) cplx(const Vec* e, const Vec* in, Vec* out)
   {
     constexpr auto pass = P::pass(K);
     constexpr int  row  = 2 * pass.ido;
     using Kernel        = CplxPass<L, pass.ip>;
     const Scalar* wa    = as_scalars(e) + pass.twiddles;
-    if constexpr (pass.ip == 3) Kernel::template body<0, Sign>(row, pass.l1, in, out, wa, wa + row);
+    if constexpr (pass.ip == 3) Kernel::template body<0, D>(row, pass.l1, in, out, wa, wa + row);
     else if constexpr (pass.ip == 4)
-      Kernel::template body<0, Sign>(row, pass.l1, in, out, wa, wa + row, wa + 2 * row);
-    else Kernel::template body<0, Sign, false>(pass.l1, in, out);  // 6 and 8
+      Kernel::template body<0, D>(row, pass.l1, in, out, wa, wa + row, wa + 2 * row);
+    else Kernel::template body<0, D, false>(pass.l1, in, out);  // 6 and 8
   }
 
   // the last backward pass, with its output interleaved
@@ -146,7 +146,7 @@ template <class L> struct ShortTransform
     constexpr auto pass = P::pass(K);
     using Kernel        = CplxPass<L, pass.ip>;
     if constexpr (pass.ip == 4) Kernel::template body_interleaved<0>(pass.l1, in, out);
-    else Kernel::template body<0, +1, true>(pass.l1, in, out);  // 6 and 8
+    else Kernel::template body<0, PFFFT_BACKWARD, true>(pass.l1, in, out);  // 6 and 8
   }
 
   // Makes the compiler store the whole array, also if it has the vectors in registers for the next
@@ -211,9 +211,10 @@ template <class L> struct ShortTransform
       }
       run_passes<P>(in, a, b, passed, [&](auto k, const Vec* x, Vec* y) ALWAYS_INLINE_LAMBDA {
         if constexpr (k == 0 && fused)
-          SplitTop<L>::template body<-1>(first.ip, SplitTopMode::uninterleave, first.ido, x, y,
-                                         as_scalars(e) + first.twiddles, nullptr, nullptr, 0, 0);
-        else cplx<P, k, -1>(e, x, y);
+          SplitTop<L>::template body<PFFFT_FORWARD>(first.ip, SplitTopMode::uninterleave, first.ido,
+                                                    x, y, as_scalars(e) + first.twiddles, nullptr,
+                                                    nullptr, 0, 0);
+        else cplx<P, k, PFFFT_FORWARD>(e, x, y);
       });
       if (ordered) Steps::cplx_finalize_reorder_body(Ncvec, passed, out, hidden(e), false);
       else Steps::cplx_finalize_body(Ncvec, passed, out, e);
@@ -245,7 +246,7 @@ template <class L> struct ShortTransform
       keep_stores<P::vectors>(b);
       run_passes<P>(b, a, b, out, [&](auto k, const Vec* x, Vec* y) ALWAYS_INLINE_LAMBDA {
         if constexpr (k == P::count - 1) cplx_last_interleaved<P, k>(x, y);
-        else cplx<P, k, +1>(e, x, y);
+        else cplx<P, k, PFFFT_BACKWARD>(e, x, y);
       });
     }
   }
@@ -297,7 +298,7 @@ template <class L>
 ALWAYS_INLINE(bool)
 run_short_transform([[maybe_unused]] const Setup<L>*    setup,
                     [[maybe_unused]] const Scalar_t<L>* input, [[maybe_unused]] Scalar_t<L>* output,
-                    [[maybe_unused]] pffft_direction_t direction, [[maybe_unused]] bool ordered)
+                    [[maybe_unused]] Direction direction, [[maybe_unused]] bool ordered)
 {
 #if PF_SHORT_TRANSFORMS
   const ShortFunctions<L>& functions = setup->short_functions;

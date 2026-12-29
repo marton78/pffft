@@ -13,6 +13,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "butterflies.hpp"
 #include "pass_policy.hpp"
@@ -87,10 +88,10 @@ template <class L> struct CplxPass<L, 2>
 namespace {
 // The complex radix-3 pass, a template of the layout L (layout.hpp):
 // body is its loop, a template of the flags F of the pass (PASS_PREFETCH: the
-// prefetches) and of Sign, the sign of the transform (-1 forward, +1 backward),
-// so that Sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out
-// of line, is the kernel that a pass calls. It takes the sign at run time, as
-// fsign, and has both loops, body<F, -1> and body<F, +1>.
+// prefetches) and of the direction of the transform,
+// so that sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out
+// of line, is the kernel that a pass calls. It takes the direction at run time, as
+// fsign, and has both loops, body<F, PFFFT_FORWARD> and body<F, PFFFT_BACKWARD>.
 // call() picks passf3<F> for the flags of the pass. The
 // out-of-line kernels of a family are named after it, so that the tools
 // that pair functions by name (benchmarks/symbols.py) tell the families
@@ -105,12 +106,13 @@ template <class L> struct CplxPass<L, 3>
   // the radix-3 butterfly of body() and SplitTop::bfly3 for one element: its inputs
   // c[j*s], c[j*s + 1] (j = 0..2), its twiddles w1, w2 (re, im); output j to d[j*ds],
   // d[j*ds + 1]. c and d are not RESTRICT, as in CplxPass<L, 5>::bfly.
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2, Vec* d,
                                   int ds)
   {
+    constexpr int       sign = sign_of(D);
     static const Scalar taur = Scalar(-0.5);                           // cos(2*pi/3)
-    const Scalar        taui = Scalar(0.86602540378443864676) * Sign;  // sin(2*pi/3) = sqrt(3)/2
+    const Scalar        taui = Scalar(0.86602540378443864676) * sign;  // sin(2*pi/3) = sqrt(3)/2
     const Reg           tr1  = VADD(c[s], c[2 * s]);
     const Reg           cr1  = SVMADD(taur, tr1, c[0]);
     d[0]                     = VADD(c[0], tr1);
@@ -123,8 +125,8 @@ template <class L> struct CplxPass<L, 3>
     Reg          dr2         = VADD(cr1, ci2);
     Reg          di1         = VADD(ci1, cr2);
     Reg          di2         = VSUB(ci1, cr2);
-    const Scalar wr1 = w1[0], wi1 = Sign * w1[1];
-    const Scalar wr2 = w2[0], wi2 = Sign * w2[1];
+    const Scalar wr1 = w1[0], wi1 = sign * w1[1];
+    const Scalar wr2 = w2[0], wi2 = sign * w2[1];
     VCPLXMUL(dr1, di1, LD_PS1(wr1), LD_PS1(wi1));
     d[ds]     = dr1;
     d[ds + 1] = di1;
@@ -133,7 +135,7 @@ template <class L> struct CplxPass<L, 3>
     d[2 * ds + 1] = di2;
   }
 
-  template <int F, int Sign>
+  template <int F, Direction D>
   static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2)
   {
@@ -142,7 +144,7 @@ template <class L> struct CplxPass<L, 3>
     for (int k = 0; k < leg_size; k += ido, cc += 3 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
         if (F & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, leg_size);
-        bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, ch + i, leg_size);
+        bfly<D>(cc + i, ido, wa1 + i, wa2 + i, ch + i, leg_size);
       }
     }
   }
@@ -152,9 +154,9 @@ template <class L> struct CplxPass<L, 3>
                                    const Scalar* wa1, const Scalar* wa2, Scalar fsign)
   {
     if (fsign < 0) {
-      body<F, -1>(ido, l1, cc, ch, wa1, wa2);
+      body<F, PFFFT_FORWARD>(ido, l1, cc, ch, wa1, wa2);
     } else {
-      body<F, +1>(ido, l1, cc, ch, wa1, wa2);
+      body<F, PFFFT_BACKWARD>(ido, l1, cc, ch, wa1, wa2);
     }
   }
 
@@ -199,7 +201,7 @@ template <class L> struct CplxPass<L, 4>
   // its inputs c[j*s], c[j*s + 1] (j = 0..3), its twiddles w1..w3 (re, im);
   // output j to d[j*ds], d[j*ds + 1], each stored as soon as it is computed
   // (the plain loops store into ch, the whole-line ones into a local block)
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly(const Vec* RESTRICT c, int s, const Scalar* w1, const Scalar* w2,
                                   const Scalar* w3, Vec* RESTRICT d, int ds)
   {
@@ -207,7 +209,7 @@ template <class L> struct CplxPass<L, 4>
     const Reg tr2 = VADD(c[0], c[2 * s + 0]);
     const Reg ti1 = VSUB(c[1], c[2 * s + 1]);
     const Reg ti2 = VADD(c[1], c[2 * s + 1]);
-    const Reg tr4 = VSUB(c[3 * s + 1], c[1 * s + 1]);  // times Sign below
+    const Reg tr4 = VSUB(c[3 * s + 1], c[1 * s + 1]);  // times sign below
     const Reg ti4 = VSUB(c[1 * s + 0], c[3 * s + 0]);
     const Reg tr3 = VADD(c[s + 0], c[3 * s + 0]);
     const Reg ti3 = VADD(c[s + 1], c[3 * s + 1]);
@@ -217,21 +219,22 @@ template <class L> struct CplxPass<L, 4>
     d[1]    = VADD(ti2, ti3);
     Reg ci2 = VSUB(ti2, ti3);
 
-    Reg          cr1 = add_signed<L, Sign>(tr1, tr4);
-    Reg          cr3 = sub_signed<L, Sign>(tr1, tr4);
-    Reg          ci1 = add_signed<L, Sign>(ti1, ti4);
-    Reg          ci3 = sub_signed<L, Sign>(ti1, ti4);
-    const Scalar wr1 = w1[0];
-    const Scalar wi1 = Sign * w1[1];
+    Reg           cr1  = add_signed<L, D>(tr1, tr4);
+    Reg           cr3  = sub_signed<L, D>(tr1, tr4);
+    Reg           ci1  = add_signed<L, D>(ti1, ti4);
+    Reg           ci3  = sub_signed<L, D>(ti1, ti4);
+    constexpr int sign = sign_of(D);
+    const Scalar  wr1  = w1[0];
+    const Scalar  wi1  = sign * w1[1];
     VCPLXMUL(cr1, ci1, LD_PS1(wr1), LD_PS1(wi1));
     const Scalar wr2 = w2[0];
-    const Scalar wi2 = Sign * w2[1];
+    const Scalar wi2 = sign * w2[1];
     d[ds]            = cr1;
     d[ds + 1]        = ci1;
 
     VCPLXMUL(cr2, ci2, LD_PS1(wr2), LD_PS1(wi2));
     const Scalar wr3 = w3[0];
-    const Scalar wi3 = Sign * w3[1];
+    const Scalar wi3 = sign * w3[1];
     d[2 * ds]        = cr2;
     d[2 * ds + 1]    = ci2;
 
@@ -242,7 +245,7 @@ template <class L> struct CplxPass<L, 4>
 
   // the butterfly of body() with ido == 2 (no twiddles) for the block c:
   // output j to d[j*ds], d[j*ds + 1]
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly2(const Vec* RESTRICT c, Vec* RESTRICT d, int ds)
   {
     constexpr int ido = 2;
@@ -250,26 +253,26 @@ template <class L> struct CplxPass<L, 4>
     const Reg     tr2 = VADD(c[0], c[2 * ido + 0]);
     const Reg     ti1 = VSUB(c[1], c[2 * ido + 1]);
     const Reg     ti2 = VADD(c[1], c[2 * ido + 1]);
-    const Reg     ti4 = VSUB(c[1 * ido + 0], c[3 * ido + 0]);  // times Sign below
+    const Reg     ti4 = VSUB(c[1 * ido + 0], c[3 * ido + 0]);  // times sign below
     const Reg     tr4 = VSUB(c[3 * ido + 1], c[1 * ido + 1]);
     const Reg     tr3 = VADD(c[ido + 0], c[3 * ido + 0]);
     const Reg     ti3 = VADD(c[ido + 1], c[3 * ido + 1]);
 
     d[0]          = VADD(tr2, tr3);
     d[1]          = VADD(ti2, ti3);
-    d[ds]         = add_signed<L, Sign>(tr1, tr4);
-    d[ds + 1]     = add_signed<L, Sign>(ti1, ti4);
+    d[ds]         = add_signed<L, D>(tr1, tr4);
+    d[ds + 1]     = add_signed<L, D>(ti1, ti4);
     d[2 * ds]     = VSUB(tr2, tr3);
     d[2 * ds + 1] = VSUB(ti2, ti3);
-    d[3 * ds]     = sub_signed<L, Sign>(tr1, tr4);
-    d[3 * ds + 1] = sub_signed<L, Sign>(ti1, ti4);
+    d[3 * ds]     = sub_signed<L, D>(tr1, tr4);
+    d[3 * ds + 1] = sub_signed<L, D>(ti1, ti4);
   }
 
   // body() with E elements per step: 1, or 2 with PASS_WHOLE_LINES
   // and 16-byte vectors, so that each output stream gets 4 consecutive vectors,
   // a whole 64-byte line, at a time (with 32-byte vectors one element already
   // is one). With ido == 2 the elements are those of E consecutive k.
-  template <int F, int Sign, int E>
+  template <int F, Direction D, int E>
   static ALWAYS_INLINE(void) steps(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
   {
@@ -278,11 +281,11 @@ template <class L> struct CplxPass<L, 4>
       for (int k = 0; k < leg_size; k += E * ido, ch += E * ido, cc += 4 * E * ido) {
         if (F & PASS_PREFETCH) prefetch_rows<L, 4>(ch, leg_size);
         if constexpr (E == 1) {
-          bfly2<Sign>(cc, ch, leg_size);
+          bfly2<D>(cc, ch, leg_size);
         } else {
           Reg o[8], q[8];  // the outputs of the two elements
-          bfly2<Sign>(cc, o, 2);
-          bfly2<Sign>(cc + 4 * ido, q, 2);
+          bfly2<D>(cc, o, 2);
+          bfly2<D>(cc + 4 * ido, q, 2);
           for (int j = 0; j < 4; ++j) {
             ch[j * leg_size]     = o[2 * j];
             ch[j * leg_size + 1] = o[2 * j + 1];
@@ -299,11 +302,11 @@ template <class L> struct CplxPass<L, 4>
         Vec*       y = ch + i;
         if (F & PASS_PREFETCH) prefetch_rows<L, 4>(y, leg_size);
         if constexpr (E == 1) {
-          bfly<Sign>(x, ido, wa1 + i, wa2 + i, wa3 + i, y, leg_size);
+          bfly<D>(x, ido, wa1 + i, wa2 + i, wa3 + i, y, leg_size);
         } else {
           Reg o[8], q[8];
-          bfly<Sign>(x, ido, wa1 + i, wa2 + i, wa3 + i, o, 2);
-          bfly<Sign>(x + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, q, 2);
+          bfly<D>(x, ido, wa1 + i, wa2 + i, wa3 + i, o, 2);
+          bfly<D>(x + 2, ido, wa1 + i + 2, wa2 + i + 2, wa3 + i + 2, q, 2);
           for (int j = 0; j < 4; ++j) {
             y[j * leg_size]     = o[2 * j];
             y[j * leg_size + 1] = o[2 * j + 1];
@@ -321,7 +324,7 @@ template <class L> struct CplxPass<L, 4>
   // ch[i + j*leg_size], of block k+1 to ch[i + j*leg_size + ido]. The loop steps
   // only three input and four output pointers and addresses all sixteen
   // streams from them, so that no address has to be reloaded from the stack.
-  template <int F, int Sign>
+  template <int F, Direction D>
   static ALWAYS_INLINE(void) rows2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
   {
@@ -361,17 +364,17 @@ template <class L> struct CplxPass<L, 4>
         Wide::store2(y0 + 1, y0 + ido + 1, Wide::add(ti2, ti3));
         WideVec cr2 = Wide::sub(tr2, tr3);
         WideVec ci2 = Wide::sub(ti2, ti3);
-        WideVec cr1 = wide_add_signed<L, Sign>(tr1, tr4);
-        WideVec cr3 = wide_sub_signed<L, Sign>(tr1, tr4);
-        WideVec ci1 = wide_add_signed<L, Sign>(ti1, ti4);
-        WideVec ci3 = wide_sub_signed<L, Sign>(ti1, ti4);
-        wide_cplxmul<L, Sign>(cr1, ci1, wa1 + i);
+        WideVec cr1 = wide_add_signed<L, D>(tr1, tr4);
+        WideVec cr3 = wide_sub_signed<L, D>(tr1, tr4);
+        WideVec ci1 = wide_add_signed<L, D>(ti1, ti4);
+        WideVec ci3 = wide_sub_signed<L, D>(ti1, ti4);
+        wide_cplxmul<L, D>(cr1, ci1, wa1 + i);
         Wide::store2(y1, y1 + ido, cr1);
         Wide::store2(y1 + 1, y1 + ido + 1, ci1);
-        wide_cplxmul<L, Sign>(cr2, ci2, wa2 + i);
+        wide_cplxmul<L, D>(cr2, ci2, wa2 + i);
         Wide::store2(y2, y2 + ido, cr2);
         Wide::store2(y2 + 1, y2 + ido + 1, ci2);
-        wide_cplxmul<L, Sign>(cr3, ci3, wa3 + i);
+        wide_cplxmul<L, D>(cr3, ci3, wa3 + i);
         Wide::store2(y3, y3 + ido, cr3);
         Wide::store2(y3 + 1, y3 + ido + 1, ci3);
         keep_pointers(x0, x3, x6, y0, y1, y2, y3);
@@ -381,7 +384,7 @@ template <class L> struct CplxPass<L, 4>
 
   // the butterfly of ri2 (no twiddles) for the element at c, its four inputs [re | im]:
   // output j to yj
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly_ri(const Vec* RESTRICT c, WideVec& y0, WideVec& y1, WideVec& y2,
                                      WideVec& y3)
   {
@@ -390,16 +393,16 @@ template <class L> struct CplxPass<L, 4>
     const WideVec t1 = Wide::sub(c0, c2), t2 = Wide::add(c0, c2), t3 = Wide::add(c1, c3),
                   t4 = wide_sub_times_i<L>(c1, c3);
     y0               = Wide::add(t2, t3);
-    y1               = wide_add_signed<L, Sign>(t1, t4);
+    y1               = wide_add_signed<L, D>(t1, t4);
     y2               = Wide::sub(t2, t3);
-    y3               = wide_sub_signed<L, Sign>(t1, t4);
+    y3               = wide_sub_signed<L, D>(t1, t4);
   }
 
   // body() for ido == 2 (no twiddles): each element as [re | im] in one
   // register (see L::has_wide), E of them per step, 1 or 2. 2 is for PASS_WHOLE_LINES: each
   // output stream gets a whole 64-byte line, its two halves stored one after
   // the other, as steps() stores its four vectors.
-  template <int F, int Sign, int E, bool Interleaved>
+  template <int F, Direction D, int E, bool Interleaved>
   static ALWAYS_INLINE(void) ri2(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     const int leg_size = 2 * l1;
@@ -411,8 +414,8 @@ template <class L> struct CplxPass<L, 4>
 
       [[maybe_unused]] WideVec z0, z1, z2, z3;  // the second element
       if (F & PASS_PREFETCH) prefetch_rows<L, 4>(y, leg_size);
-      bfly_ri<Sign>(x, y0, y1, y2, y3);
-      if constexpr (E == 2) bfly_ri<Sign>(x + 8, z0, z1, z2, z3);
+      bfly_ri<D>(x, y0, y1, y2, y3);
+      if constexpr (E == 2) bfly_ri<D>(x + 8, z0, z1, z2, z3);
       wide_store_element<L, Interleaved>(y, 0, y0);
       if constexpr (E == 2) wide_store_element<L, Interleaved>(y, 2, z0);
       wide_store_element<L, Interleaved>(y, leg_size, y1);
@@ -424,7 +427,7 @@ template <class L> struct CplxPass<L, 4>
     }
   }
 
-  template <int F, int Sign>
+  template <int F, Direction D>
   static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   [[maybe_unused]] const Scalar* wa1,
                                   [[maybe_unused]] const Scalar* wa2,
@@ -432,19 +435,19 @@ template <class L> struct CplxPass<L, 4>
   {
     if constexpr ((F & PASS_RE_IM_4) != 0) {
       assume(ido == 2);
-      if ((F & PASS_WHOLE_LINES) && l1 % 2 == 0) ri2<F, Sign, 2, false>(l1, cc, ch);
-      else ri2<F, Sign, 1, false>(l1, cc, ch);
+      if ((F & PASS_WHOLE_LINES) && l1 % 2 == 0) ri2<F, D, 2, false>(l1, cc, ch);
+      else ri2<F, D, 1, false>(l1, cc, ch);
     } else if constexpr ((F & PASS_TWO_ROWS) != 0) {
       assume(ido > 2 && l1 % 2 == 0);
-      rows2<F, Sign>(ido, l1, cc, ch, wa1, wa2, wa3);
+      rows2<F, D>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else if ((F & PASS_WHOLE_LINES) && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0)) {
-      steps<F, Sign, 2>(ido, l1, cc, ch, wa1, wa2, wa3);
+      steps<F, D, 2>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else {
-      steps<F, Sign, 1>(ido, l1, cc, ch, wa1, wa2, wa3);
+      steps<F, D, 1>(ido, l1, cc, ch, wa1, wa2, wa3);
     }
   }
 
-  // The loop of passb4_interleaved: body with ido == 2, Sign == +1 and the outputs
+  // The loop of passb4_interleaved: body with ido == 2, PFFFT_BACKWARD and the outputs
   // interleaved. With PASS_WHOLE_LINES (and 16-byte vectors) it takes two elements per
   // step, so that each output stream gets a whole 64-byte line at a time, as
   // steps() stores them. l1 must then be even.
@@ -454,7 +457,7 @@ template <class L> struct CplxPass<L, 4>
     constexpr int E = F & PASS_WHOLE_LINES ? 2 : 1;
     assert(l1 % E == 0);
     if constexpr ((F & PASS_RE_IM_4) != 0) {
-      ri2<F, +1, E, true>(l1, cc, ch);
+      ri2<F, PFFFT_BACKWARD, E, true>(l1, cc, ch);
       return;
     }
     const int leg_size = 2 * l1;
@@ -462,14 +465,14 @@ template <class L> struct CplxPass<L, 4>
       Reg                  o[8];
       [[maybe_unused]] Reg q[8];  // the second element
       if (F & PASS_PREFETCH) prefetch_rows<L, 4>(ch, leg_size);
-      bfly2<+1>(cc, o, 2);
+      bfly2<PFFFT_BACKWARD>(cc, o, 2);
       if constexpr (E == 1) {
         for (int j = 0; j < 4; ++j) {
           const Reg re = o[2 * j], im = o[2 * j + 1];
           INTERLEAVE2_AT(re, im, ch, j * leg_size);
         }
       } else {
-        bfly2<+1>(cc + 8, q, 2);
+        bfly2<PFFFT_BACKWARD>(cc + 8, q, 2);
         for (int j = 0; j < 4; ++j) {
           Reg a0, a1, a2, a3;
           INTERLEAVE2(o[2 * j], o[2 * j + 1], a0, a1);
@@ -489,9 +492,9 @@ template <class L> struct CplxPass<L, 4>
                                    Scalar fsign)
   {
     if (fsign < 0) {
-      body<F, -1>(ido, l1, cc, ch, wa1, wa2, wa3);
+      body<F, PFFFT_FORWARD>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else {
-      body<F, +1>(ido, l1, cc, ch, wa1, wa2, wa3);
+      body<F, PFFFT_BACKWARD>(ido, l1, cc, ch, wa1, wa2, wa3);
     }
   }
 
@@ -562,10 +565,10 @@ template <class L> struct CplxPass<L, 5>
   // the radix-5 butterfly of body() and SplitTop::bfly5 for one element: its inputs
   // c[j*s], c[j*s + 1] (j = 0..4), its twiddles w1..w4 (re, im); output j to d[j*ds],
   // d[j*ds + 1]. c and d are not RESTRICT: with it, GCC for arm64 makes the loop of
-  // SplitTop::body longer in double precision. ti11 and ti12 are Sign * sin1 and
-  // Sign * sin2. body() computes them before its loop: LD_PS1 can need them in memory,
+  // SplitTop::body longer in double precision. ti11 and ti12 are sign * sin1 and
+  // sign * sin2. body() computes them before its loop: LD_PS1 can need them in memory,
   // and GCC for 32-bit Arm stores them for each element if they are variables of bfly.
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly(const Vec* c, int s, const Scalar* w1, const Scalar* w2,
                                   const Scalar* w3, const Scalar* w4, const Scalar& ti11,
                                   const Scalar& ti12, Vec* d, int ds)
@@ -582,26 +585,27 @@ template <class L> struct CplxPass<L, 5>
     const Reg           tr2  = VADD(c[2 * s], c[3 * s]);
     d[0]                     = VADD(c[0], VADD(tr1, tr2));
     d[1]                     = VADD(c[1], VADD(ti1, ti2));
-    const Reg    cr1         = VADD(c[0], SVMADD(tr11, tr1, SVMUL(tr12, tr2)));
-    const Reg    ci1         = VADD(c[1], SVMADD(tr11, ti1, SVMUL(tr12, ti2)));
-    const Reg    cr2         = VADD(c[0], SVMADD(tr12, tr1, SVMUL(tr11, tr2)));
-    const Reg    ci2         = VADD(c[1], SVMADD(tr12, ti1, SVMUL(tr11, ti2)));
-    const Reg    cr4         = SVMADD(ti11, tr4, SVMUL(ti12, tr3));
-    const Reg    ci4         = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
-    const Reg    cr3         = SVNMADD(ti11, tr3, SVMUL(ti12, tr4));
-    const Reg    ci3         = SVNMADD(ti11, ti3, SVMUL(ti12, ti4));
-    Reg          dr2         = VSUB(cr2, ci3);
-    Reg          dr3         = VADD(cr2, ci3);
-    Reg          di2         = VADD(ci2, cr3);
-    Reg          di3         = VSUB(ci2, cr3);
-    Reg          dr4         = VADD(cr1, ci4);
-    Reg          dr1         = VSUB(cr1, ci4);
-    Reg          di4         = VSUB(ci1, cr4);
-    Reg          di1         = VADD(ci1, cr4);
-    const Scalar wr1 = w1[0], wi1 = Sign * w1[1];
-    const Scalar wr2 = w2[0], wi2 = Sign * w2[1];
-    const Scalar wr3 = w3[0], wi3 = Sign * w3[1];
-    const Scalar wr4 = w4[0], wi4 = Sign * w4[1];
+    const Reg     cr1        = VADD(c[0], SVMADD(tr11, tr1, SVMUL(tr12, tr2)));
+    const Reg     ci1        = VADD(c[1], SVMADD(tr11, ti1, SVMUL(tr12, ti2)));
+    const Reg     cr2        = VADD(c[0], SVMADD(tr12, tr1, SVMUL(tr11, tr2)));
+    const Reg     ci2        = VADD(c[1], SVMADD(tr12, ti1, SVMUL(tr11, ti2)));
+    const Reg     cr4        = SVMADD(ti11, tr4, SVMUL(ti12, tr3));
+    const Reg     ci4        = SVMADD(ti11, ti4, SVMUL(ti12, ti3));
+    const Reg     cr3        = SVNMADD(ti11, tr3, SVMUL(ti12, tr4));
+    const Reg     ci3        = SVNMADD(ti11, ti3, SVMUL(ti12, ti4));
+    Reg           dr2        = VSUB(cr2, ci3);
+    Reg           dr3        = VADD(cr2, ci3);
+    Reg           di2        = VADD(ci2, cr3);
+    Reg           di3        = VSUB(ci2, cr3);
+    Reg           dr4        = VADD(cr1, ci4);
+    Reg           dr1        = VSUB(cr1, ci4);
+    Reg           di4        = VSUB(ci1, cr4);
+    Reg           di1        = VADD(ci1, cr4);
+    constexpr int sign       = sign_of(D);
+    const Scalar  wr1 = w1[0], wi1 = sign * w1[1];
+    const Scalar  wr2 = w2[0], wi2 = sign * w2[1];
+    const Scalar  wr3 = w3[0], wi3 = sign * w3[1];
+    const Scalar  wr4 = w4[0], wi4 = sign * w4[1];
     VCPLXMUL(dr1, di1, LD_PS1(wr1), LD_PS1(wi1));
     d[ds]     = dr1;
     d[ds + 1] = di1;
@@ -616,17 +620,18 @@ template <class L> struct CplxPass<L, 5>
     d[4 * ds + 1] = di4;
   }
 
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) body(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
                                   const Scalar* wa4)
   {
-    const Scalar ti11 = sin1 * Sign, ti12 = sin2 * Sign;
-    const int    leg_size = l1 * ido;
+    constexpr int sign = sign_of(D);
+    const Scalar  ti11 = sin1 * sign, ti12 = sin2 * sign;
+    const int     leg_size = l1 * ido;
     assert(ido >= 2);
     for (int k = 0; k < leg_size; k += ido, cc += 5 * ido, ch += ido) {
       for (int i = 0; i < ido - 1; i += 2) {
-        bfly<Sign>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ti11, ti12, ch + i, leg_size);
+        bfly<D>(cc + i, ido, wa1 + i, wa2 + i, wa3 + i, wa4 + i, ti11, ti12, ch + i, leg_size);
       }
     }
   }
@@ -636,9 +641,9 @@ template <class L> struct CplxPass<L, 5>
                                    const Scalar* wa4, Scalar fsign)
   {
     if (fsign < 0) {
-      body<-1>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+      body<PFFFT_FORWARD>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     } else {
-      body<+1>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
+      body<PFFFT_BACKWARD>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     }
   }
 

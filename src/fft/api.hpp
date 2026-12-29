@@ -16,8 +16,8 @@
 #include "../pffft_setup_head.h"  // IWYU pragma: keep (the fields of SETUP_STRUCT)
 #include "../simd/pf_backend.h"
 #include "convolution.hpp"
+#include "direction.hpp"
 #include "layout.hpp"
-#include "pffft_types.h"
 #include "setup.hpp"
 #include "short_transform.hpp"
 #include "sizes.hpp"
@@ -85,7 +85,7 @@ template <int Lanes> struct Api
 
   // work: the work array, or a null pointer for one on the stack
   static ALWAYS_INLINE(void) transform(const SETUP_STRUCT* s, const Scalar* input, Scalar* output,
-                                       Scalar* work, pffft_direction_t direction, bool ordered)
+                                       Scalar* work, Direction direction, bool ordered)
   {
     const Setup* setup = as_setup(s);
     if (run_short_transform(setup, input, output, direction, ordered)) return;
@@ -95,7 +95,7 @@ template <int Lanes> struct Api
   }
 
   static ALWAYS_INLINE(void) zreorder(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
-                                      pffft_direction_t direction)
+                                      Direction direction)
   {
     Reorder<L>::zreorder(as_setup(s), in, out, direction);
   }
@@ -263,7 +263,7 @@ namespace {
 
 // transform.hpp says what it is for
 void call_transform(const Setup<MainLayout>* setup, const Scalar* input, Scalar* output,
-                    MainLayout::Vec* scratch, pffft_direction_t direction, bool ordered)
+                    MainLayout::Vec* scratch, Direction direction, bool ordered)
 {
   PF_VNAME(transform_internal)(setup, input, output, as_scalars(scratch), direction, ordered);
 }

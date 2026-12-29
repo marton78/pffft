@@ -278,6 +278,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/short_lengths.hpp
   src/fft/sizes.hpp
   src/fft/math_constants.hpp
+  src/fft/direction.hpp
   src/fft/passes/pass_policy.hpp
   src/fft/passes/butterflies.hpp
   src/fft/passes/radix.hpp

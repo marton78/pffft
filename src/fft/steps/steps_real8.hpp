@@ -16,11 +16,11 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "../math_constants.hpp"
 #include "cplx_block.hpp"
 #include "cplx_block8.hpp"
-#include "pffft_types.h"
 #include "steps_real.hpp"
 
 #include <cassert>
@@ -443,7 +443,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
 
   // lines: as for real_finalize_reorder
   static ALWAYS_INLINE(void) zreorder(ptrdiff_t blocks, const Vec* in, Vec* out,
-                                      pffft_direction_t direction, bool lines)
+                                      Direction direction, bool lines)
   {
     Edges edges;
     if (direction == PFFFT_FORWARD) {

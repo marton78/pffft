@@ -12,9 +12,9 @@
 #include "../pf_stack_array.hpp"
 #include "../pffft_config.h"
 #include "../simd/pf_backend.h"
+#include "direction.hpp"
 #include "layout.hpp"
 #include "passes/passes.hpp"
-#include "pffft_types.h"
 #include "setup.hpp"
 #include "sizes.hpp"
 #include "split.hpp"
@@ -33,7 +33,7 @@ namespace {
 // transforms (transform_internal in api.hpp). For callers that must not have a copy of the code.
 ALWAYS_INLINE(void)
 call_transform(const Setup<MainLayout>* setup, const Scalar* input, Scalar* output,
-               MainLayout::Vec* scratch, pffft_direction_t direction, bool ordered);
+               MainLayout::Vec* scratch, Direction direction, bool ordered);
 
 // The transforms of one layout. The functions of the API (api.hpp) call them.
 //
@@ -125,8 +125,8 @@ template <class L> struct Transform
   // cfftf_interleaved_ps where that is possible, the backward one with cfftb_interleaved_ps. The
   // result is always in out.
   static NEVER_INLINE(Vec*) transform_top_interleaved(const Setup<L>* setup, const Vec* in,
-                                                      Vec* out, Vec* work,
-                                                      pffft_direction_t direction, bool ordered)
+                                                      Vec* out, Vec* work, Direction direction,
+                                                      bool ordered)
   {
     const Plan& plan = setup->plan;
     Vec*        a    = setup->route.odd_passes ? work : out;
@@ -158,7 +158,7 @@ template <class L> struct Transform
   // transform_top_interleaved. A function of its own, out of line, because the driver of the other
   // transforms has to stay small: that driver takes a large part of the time of a short transform.
   static NEVER_INLINE(Vec*) transform_long(const Setup<L>* setup, const Vec* in, Vec* out,
-                                           Vec* work, pffft_direction_t direction, bool ordered)
+                                           Vec* work, Direction direction, bool ordered)
   {
     const Route& route = setup->route;
     const Plan&  plan  = setup->plan;
@@ -237,7 +237,7 @@ template <class L> struct Transform
   // to interleave and no step before or after the passes, and the reordering is a step of its
   // own.
   static ALWAYS_INLINE(void) transform_body_1(const Setup<L>* setup, const Scalar* in, Scalar* out,
-                                              Vec* work, pffft_direction_t direction, bool ordered)
+                                              Vec* work, Direction direction, bool ordered)
   {
     const Plan& plan = setup->plan;
 
@@ -282,8 +282,8 @@ template <class L> struct Transform
   }
 
   static ALWAYS_INLINE(void) transform_body_n(const Setup<L>* setup, const Scalar* finput,
-                                              Scalar* foutput, Vec* work,
-                                              pffft_direction_t direction, bool ordered)
+                                              Scalar* foutput, Vec* work, Direction direction,
+                                              bool ordered)
   {
     const int   Ncvec = setup->Ncvec;
     const Plan& plan  = setup->plan;
@@ -336,8 +336,8 @@ template <class L> struct Transform
   }
 
   static ALWAYS_INLINE(void) transform_body(const Setup<L>* setup, const Scalar* finput,
-                                            Scalar* foutput, Vec* scratch,
-                                            pffft_direction_t direction, bool ordered)
+                                            Scalar* foutput, Vec* scratch, Direction direction,
+                                            bool ordered)
   {
     // On x86, the prefetches of the passes compute pointers that lie outside the
     // three arrays (input, output and work array), a little before the start or
@@ -373,8 +373,7 @@ template <class L> struct Transform
   // a work array are slower (docs/tuning.md). With one lane there is a call, because GCC would
   // compile the complex passes twice.
   static NEVER_INLINE(void) transform_on_stack(const Setup<L>* setup, const Scalar* finput,
-                                               Scalar* foutput, pffft_direction_t direction,
-                                               bool ordered)
+                                               Scalar* foutput, Direction direction, bool ordered)
   {
     PF_STACK_ARRAY(Vec, scratch, setup->Ncvec * 2, max_fft_size / lanes * 2, Ops::stack_align);
     if constexpr (lanes == 1) call_transform(setup, finput, foutput, scratch, direction, ordered);

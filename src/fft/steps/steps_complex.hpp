@@ -13,6 +13,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "../passes/passes.hpp"
 #include "../split.hpp"
@@ -20,7 +21,6 @@
 #include "cplx_block4.hpp"
 #include "cplx_block8.hpp"
 #include "pair_access.hpp"
-#include "pffft_types.h"
 
 #include <cassert>
 #include <cstddef>
@@ -273,7 +273,7 @@ template <class L, bool Short = false> struct CplxSteps
   // zreorder of the complex transforms: from the internal order of a transform's output to the
   // canonical order, and back. The input and the output are different arrays.
   static ALWAYS_INLINE(void) zreorder(ptrdiff_t blocks, const Vec* in, Vec* out,
-                                      pffft_direction_t direction)
+                                      Direction direction)
   {
     // Element q of block k in the internal order is element k + q * blocks in the canonical
     // one. The results go through a and b, so that the compiler stores them in the order of the

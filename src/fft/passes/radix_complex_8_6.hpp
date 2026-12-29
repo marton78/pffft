@@ -10,6 +10,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "../math_constants.hpp"
 #include "butterflies.hpp"
@@ -19,7 +20,7 @@
 #include <cassert>
 #include <cstddef>
 
-// The radix-8 DFT with the sign Sign, -1 forward and +1 backward, as two radix-4 DFTs:
+// The radix-8 DFT with the sign sign_of(D) as two radix-4 DFTs:
 //   even outputs from DFT-4 of (x0+x4, x1+x5, x2+x6, x3+x7)
 //   odd  outputs from DFT-4 of (x0-x4, x1-x5, x2-x6, x3-x7)*W8^k
 //
@@ -39,7 +40,7 @@
 namespace {
 // The complex radix-8 pass (above), a template of the layout L, as CplxPass<L, 3>:
 // body is its loop, passf8<F> the out-of-line kernels with the flags F, and
-// call() picks one. Sign is a template parameter of body, so each multiply by W8^1 or
+// call() picks one. D is a template parameter of body, so each multiply by W8^1 or
 // W8^3 takes 2 vector multiplies instead of 4. With Interleaved, body stores
 // the outputs interleaved (store_element), for passb8_interleaved.
 template <class L> struct CplxPass<L, 8>
@@ -57,7 +58,7 @@ template <class L> struct CplxPass<L, 8>
   // powers of 4, where eight lanes take a radix-8 pass and four lanes none.
   static constexpr bool fused = L::lanes == 8;
 
-  template <int F, int Sign, bool Interleaved>
+  template <int F, Direction D, bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     const int leg_size = 2 * l1;
@@ -66,13 +67,13 @@ template <class L> struct CplxPass<L, 8>
         for (int k = 0; k < leg_size; k += 2, cc += 16, ch += 2) {
           if (F & PASS_PREFETCH) prefetch_rows<L, 8>(ch, leg_size);
           prefetch_rows_to_write<L, 8>(ch + 4, leg_size);
-          bfly_ri<Sign, Interleaved>(cc, ch, leg_size);
+          bfly_ri<D, Interleaved>(cc, ch, leg_size);
         }
         return;
       }
       for (int k = 0; k < leg_size; k += 2, cc += 16, ch += 2) {
         if (F & PASS_PREFETCH) prefetch_rows<L, 8>(ch, leg_size);
-        bfly_ri<Sign, Interleaved>(cc, ch, leg_size);
+        bfly_ri<D, Interleaved>(cc, ch, leg_size);
       }
       return;
     }
@@ -102,11 +103,11 @@ template <class L> struct CplxPass<L, 8>
 
       // Step 2: twiddle diffs by W8^k
       // d0 *= W8^0 = 1 (no-op)
-      // d1 *= W8^1 = K8*(1 + Sign*j)
-      // d2 *= W8^2 = Sign*j: in Step 4
-      // d3 *= W8^3 = K8*(-1 + Sign*j)
-      Reg e1r = sub_signed<L, Sign>(d1r, d1i), e1i = add_signed<L, Sign>(d1i, d1r);
-      Reg e3r = add_signed<L, Sign>(d3r, d3i), e3i = sub_signed<L, Sign>(d3i, d3r);
+      // d1 *= W8^1 = K8*(1 + sign*j)
+      // d2 *= W8^2 = sign*j: in Step 4
+      // d3 *= W8^3 = K8*(-1 + sign*j)
+      Reg e1r = sub_signed<L, D>(d1r, d1i), e1i = add_signed<L, D>(d1i, d1r);
+      Reg e3r = add_signed<L, D>(d3r, d3i), e3i = sub_signed<L, D>(d3i, d3r);
       if constexpr (!fused) {  // with fused, Step 4 multiplies
         e1r = VMUL(LD_PS1(K8), e1r);
         e1i = VMUL(LD_PS1(K8), e1i);
@@ -118,23 +119,23 @@ template <class L> struct CplxPass<L, 8>
       {
         const Reg t1r = VSUB(s0r, s2r), t1i = VSUB(s0i, s2i);
         const Reg t2r = VADD(s0r, s2r), t2i = VADD(s0i, s2i);
-        const Reg t4i = VSUB(s1r, s3r);  // times Sign below
+        const Reg t4i = VSUB(s1r, s3r);  // times sign below
         const Reg t4r = VSUB(s3i, s1i);
         const Reg t3r = VADD(s1r, s3r), t3i = VADD(s1i, s3i);
 
         store_element<L, Interleaved>(ch, 0, VADD(t2r, t3r), VADD(t2i, t3i));
-        store_element<L, Interleaved>(ch, 2 * leg_size, add_signed<L, Sign>(t1r, t4r),
-                                      add_signed<L, Sign>(t1i, t4i));
+        store_element<L, Interleaved>(ch, 2 * leg_size, add_signed<L, D>(t1r, t4r),
+                                      add_signed<L, D>(t1i, t4i));
         store_element<L, Interleaved>(ch, 4 * leg_size, VSUB(t2r, t3r), VSUB(t2i, t3i));
-        store_element<L, Interleaved>(ch, 6 * leg_size, sub_signed<L, Sign>(t1r, t4r),
-                                      sub_signed<L, Sign>(t1i, t4i));
+        store_element<L, Interleaved>(ch, 6 * leg_size, sub_signed<L, D>(t1r, t4r),
+                                      sub_signed<L, D>(t1i, t4i));
       }
 
       // Step 4: DFT-4 on diffs -> odd outputs (1,3,5,7)
       {
-        // d2 times Sign*j: d2r' = -Sign*d2i, d2i' = Sign*d2r
-        const Reg t1r = add_signed<L, Sign>(d0r, d2i), t1i = sub_signed<L, Sign>(d0i, d2r);
-        const Reg t2r = sub_signed<L, Sign>(d0r, d2i), t2i = add_signed<L, Sign>(d0i, d2r);
+        // d2 times sign*j: d2r' = -sign*d2i, d2i' = sign*d2r
+        const Reg t1r = add_signed<L, D>(d0r, d2i), t1i = sub_signed<L, D>(d0i, d2r);
+        const Reg t2r = sub_signed<L, D>(d0r, d2i), t2i = add_signed<L, D>(d0i, d2r);
         if constexpr (fused) {
           // the K8 of e1 and the -K8 of e3, left out in Step 2
           const Reg k_ = LD_PS1(K8);
@@ -142,7 +143,7 @@ template <class L> struct CplxPass<L, 8>
           const Reg ar = VADD(e1r, e3r), ai = VADD(e1i, e3i);  // t4 = K8*(-ai, ar)
           store_element<L, Interleaved>(ch, leg_size, VMADD(er, k_, t2r), VMADD(ei, k_, t2i));
           store_element<L, Interleaved>(ch, 5 * leg_size, VNMADD(er, k_, t2r), VNMADD(ei, k_, t2i));
-          if constexpr (Sign < 0) {
+          if constexpr (D == PFFFT_FORWARD) {
             store_element<L, Interleaved>(ch, 3 * leg_size, VMADD(ai, k_, t1r),
                                           VNMADD(ar, k_, t1i));
             store_element<L, Interleaved>(ch, 7 * leg_size, VNMADD(ai, k_, t1r),
@@ -154,16 +155,16 @@ template <class L> struct CplxPass<L, 8>
                                           VNMADD(ar, k_, t1i));
           }
         } else {
-          const Reg t4i = VSUB(e1r, e3r);  // times Sign below
+          const Reg t4i = VSUB(e1r, e3r);  // times sign below
           const Reg t4r = VSUB(e3i, e1i);
           const Reg t3r = VADD(e1r, e3r), t3i = VADD(e1i, e3i);
 
           store_element<L, Interleaved>(ch, leg_size, VADD(t2r, t3r), VADD(t2i, t3i));
-          store_element<L, Interleaved>(ch, 3 * leg_size, add_signed<L, Sign>(t1r, t4r),
-                                        add_signed<L, Sign>(t1i, t4i));
+          store_element<L, Interleaved>(ch, 3 * leg_size, add_signed<L, D>(t1r, t4r),
+                                        add_signed<L, D>(t1i, t4i));
           store_element<L, Interleaved>(ch, 5 * leg_size, VSUB(t2r, t3r), VSUB(t2i, t3i));
-          store_element<L, Interleaved>(ch, 7 * leg_size, sub_signed<L, Sign>(t1r, t4r),
-                                        sub_signed<L, Sign>(t1i, t4i));
+          store_element<L, Interleaved>(ch, 7 * leg_size, sub_signed<L, D>(t1r, t4r),
+                                        sub_signed<L, D>(t1i, t4i));
         }
       }
     }
@@ -174,9 +175,9 @@ template <class L> struct CplxPass<L, 8>
                                                   Scalar fsign)
   {
     if (fsign < 0) {
-      body<F, -1, false>(l1, cc, ch);
+      body<F, PFFFT_FORWARD, false>(l1, cc, ch);
     } else {
-      body<F, +1, false>(l1, cc, ch);
+      body<F, PFFFT_BACKWARD, false>(l1, cc, ch);
     }
   }
 
@@ -185,7 +186,7 @@ template <class L> struct CplxPass<L, 8>
                                                               Vec* RESTRICT ch, int flags)
   {
     with_flags<L, 0, PASS_RE_IM_8 | PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body<F, +1, true>(l1, cc, ch); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body<F, PFFFT_BACKWARD, true>(l1, cc, ch); });
   }
 
   // the kernel for the flags of the pass
@@ -211,7 +212,7 @@ private:
   // opposite signs, such as K8*(a + b) and K8*(b - a), takes one half of
   // the sum and one of the difference of the element and its halves swapped
   // (Wide::lohi).
-  template <int Sign, bool Interleaved>
+  template <Direction D, bool Interleaved>
   static ALWAYS_INLINE(void) bfly_ri(const Vec* RESTRICT cc, Vec* RESTRICT ch, int leg_size)
   {
     static const Scalar K8  = Scalar(M_SQRT1_2);
@@ -224,37 +225,37 @@ private:
                         s3 = Wide::add(x3, x7);
     WideVec             d0 = Wide::sub(x0, x4), d1 = Wide::sub(x1, x5), d2 = Wide::sub(x2, x6),
                         d3 = Wide::sub(x3, x7);
-    {  // d1 = [a | b] times W8^1: K8*[a + b | b - a] (Sign -1), K8*[a - b | b + a]
+    {  // d1 = [a | b] times W8^1: K8*[a + b | b - a] (forward), K8*[a - b | b + a]
       const WideVec w = Wide::swap(d1), p = Wide::add(d1, w), q = Wide::sub(d1, w);
-      d1 = Wide::mul(yK8, Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p));
+      d1 = Wide::mul(yK8, D == PFFFT_FORWARD ? Wide::lohi(p, q) : Wide::lohi(q, p));
     }
-    {  // d3 times W8^3: -K8*[a - b | b + a] (Sign -1), -K8*[a + b | b - a]
+    {  // d3 times W8^3: -K8*[a - b | b + a] (forward), -K8*[a + b | b - a]
       const WideVec w = Wide::swap(d3), p = Wide::add(d3, w), q = Wide::sub(d3, w);
-      d3 = Wide::mul(ynK8, Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q));
+      d3 = Wide::mul(ynK8, D == PFFFT_FORWARD ? Wide::lohi(q, p) : Wide::lohi(p, q));
     }
     {  // DFT-4 of the sums -> outputs 0, 2, 4, 6
       const WideVec t1 = Wide::sub(s0, s2), t2 = Wide::add(s0, s2), t3 = Wide::add(s1, s3),
                     t4 = wide_sub_times_i<L>(s1, s3);
       wide_store_element<L, Interleaved>(ch, 0, Wide::add(t2, t3));
-      wide_store_element<L, Interleaved>(ch, 2 * leg_size, wide_add_signed<L, Sign>(t1, t4));
+      wide_store_element<L, Interleaved>(ch, 2 * leg_size, wide_add_signed<L, D>(t1, t4));
       wide_store_element<L, Interleaved>(ch, 4 * leg_size, Wide::sub(t2, t3));
-      wide_store_element<L, Interleaved>(ch, 6 * leg_size, wide_sub_signed<L, Sign>(t1, t4));
+      wide_store_element<L, Interleaved>(ch, 6 * leg_size, wide_sub_signed<L, D>(t1, t4));
     }
-    {  // DFT-4 of the differences -> 1, 3, 5, 7; d2 times Sign*i:
+    {  // DFT-4 of the differences -> 1, 3, 5, 7; d2 times sign*i:
        // d0 + w = [d0r + d2i | d0i + d2r], d0 - w = [d0r - d2i | d0i - d2r]
       const WideVec w = Wide::swap(d2), p = Wide::add(d0, w), q = Wide::sub(d0, w);
-      const WideVec t1 = Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q);
-      const WideVec t2 = Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p);
+      const WideVec t1 = D == PFFFT_FORWARD ? Wide::lohi(q, p) : Wide::lohi(p, q);
+      const WideVec t2 = D == PFFFT_FORWARD ? Wide::lohi(p, q) : Wide::lohi(q, p);
       const WideVec t3 = Wide::add(d1, d3), t4 = wide_sub_times_i<L>(d1, d3);
       wide_store_element<L, Interleaved>(ch, leg_size, Wide::add(t2, t3));
-      wide_store_element<L, Interleaved>(ch, 3 * leg_size, wide_add_signed<L, Sign>(t1, t4));
+      wide_store_element<L, Interleaved>(ch, 3 * leg_size, wide_add_signed<L, D>(t1, t4));
       wide_store_element<L, Interleaved>(ch, 5 * leg_size, Wide::sub(t2, t3));
-      wide_store_element<L, Interleaved>(ch, 7 * leg_size, wide_sub_signed<L, Sign>(t1, t4));
+      wide_store_element<L, Interleaved>(ch, 7 * leg_size, wide_sub_signed<L, D>(t1, t4));
     }
   }
 };
 
-// The complex radix-6 pass with the sign Sign, -1 forward and +1 backward.
+// The complex radix-6 pass with the sign sign_of(D).
 //
 // factorize_complex puts a factor 6 only last, in place of the lone 2 and a
 // 3, so as for passf8 the ido passed here is 2: each row is one complex
@@ -280,8 +281,8 @@ template <class L> struct CplxPass<L, 6>
 
   // a DFT-3 of x0, x1 and x2 (re, im: x0r, x0i, ..), its outputs 0, 1 and 2 stored as the outputs
   // m0, m1 and m2 of the pass. With c = x0 + taur*(x1 + x2) and u = taui*(x1 - x2):
-  //   Y1 = c + Sign*j*u,  Y2 = c - Sign*j*u
-  template <int Sign, bool Interleaved>
+  //   Y1 = c + sign*j*u,  Y2 = c - sign*j*u
+  template <Direction D, bool Interleaved>
   static ALWAYS_INLINE(void) dft3(Reg x0r, Reg x0i, Reg x1r, Reg x1i, Reg x2r, Reg x2i,
                                   Vec* RESTRICT ch, int leg_size, const int m0, const int m1,
                                   const int m2)
@@ -292,17 +293,17 @@ template <class L> struct CplxPass<L, 6>
     const Reg           cr = SVMADD(taur, tr, x0r), ci = SVMADD(taur, ti, x0i);
     const Reg           ur = SVMUL(taui, VSUB(x1r, x2r)), ui = SVMUL(taui, VSUB(x1i, x2i));
     store_element<L, Interleaved>(ch, m0 * leg_size, VADD(x0r, tr), VADD(x0i, ti));
-    store_element<L, Interleaved>(ch, m1 * leg_size, sub_signed<L, Sign>(cr, ui),
-                                  add_signed<L, Sign>(ci, ur));
-    store_element<L, Interleaved>(ch, m2 * leg_size, add_signed<L, Sign>(cr, ui),
-                                  sub_signed<L, Sign>(ci, ur));
+    store_element<L, Interleaved>(ch, m1 * leg_size, sub_signed<L, D>(cr, ui),
+                                  add_signed<L, D>(ci, ur));
+    store_element<L, Interleaved>(ch, m2 * leg_size, add_signed<L, D>(cr, ui),
+                                  sub_signed<L, D>(ci, ur));
   }
 
-  template <int F, int Sign, bool Interleaved>
+  template <int F, Direction D, bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     if constexpr ((F & PASS_RE_IM_6) != 0) {
-      body_ri<F, Sign, Interleaved>(l1, cc, ch);
+      body_ri<F, D, Interleaved>(l1, cc, ch);
       return;
     }
     const int leg_size = 2 * l1;
@@ -325,8 +326,8 @@ template <class L> struct CplxPass<L, 6>
       const Reg d2r = VSUB(x4r, x1r), d2i = VSUB(x4i, x1i);
 
       // DFT-3 of the sums -> y0, y4, y2 and of the differences -> y3, y1, y5
-      dft3<Sign, Interleaved>(s0r, s0i, s1r, s1i, s2r, s2i, ch, leg_size, 0, 4, 2);
-      dft3<Sign, Interleaved>(d0r, d0i, d1r, d1i, d2r, d2i, ch, leg_size, 3, 1, 5);
+      dft3<D, Interleaved>(s0r, s0i, s1r, s1i, s2r, s2i, ch, leg_size, 0, 4, 2);
+      dft3<D, Interleaved>(d0r, d0i, d1r, d1i, d2r, d2i, ch, leg_size, 3, 1, 5);
     }
   }
 
@@ -334,9 +335,9 @@ template <class L> struct CplxPass<L, 6>
   static NEVER_INLINE(void) passf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
   {
     if (fsign < 0) {
-      body<F, -1, false>(l1, cc, ch);
+      body<F, PFFFT_FORWARD, false>(l1, cc, ch);
     } else {
-      body<F, +1, false>(l1, cc, ch);
+      body<F, PFFFT_BACKWARD, false>(l1, cc, ch);
     }
   }
 
@@ -345,7 +346,7 @@ template <class L> struct CplxPass<L, 6>
                                                int flags)
   {
     with_flags<L, 0, PASS_RE_IM_6 | PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body<F, +1, true>(l1, cc, ch); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body<F, PFFFT_BACKWARD, true>(l1, cc, ch); });
   }
 
   // the kernel for the flags of the pass
@@ -368,7 +369,7 @@ template <class L> struct CplxPass<L, 6>
 private:
   // dft3 on [re | im]: with c and u as there and w = u with its halves swapped,
   // c + w = [cr + ui | ci + ur] and c - w = [cr - ui | ci - ur] give Y1 and Y2
-  template <int Sign, bool Interleaved>
+  template <Direction D, bool Interleaved>
   static ALWAYS_INLINE(void) dft3_ri(WideVec x0, WideVec x1, WideVec x2, Vec* RESTRICT ch,
                                      int leg_size, const int m0, const int m1, const int m2)
   {
@@ -379,13 +380,13 @@ private:
     const WideVec       w = Wide::swap(u), p = Wide::add(c, w), q = Wide::sub(c, w);
     wide_store_element<L, Interleaved>(ch, m0 * leg_size, Wide::add(x0, t));
     wide_store_element<L, Interleaved>(ch, m1 * leg_size,
-                                       Sign < 0 ? Wide::lohi(p, q) : Wide::lohi(q, p));
+                                       D == PFFFT_FORWARD ? Wide::lohi(p, q) : Wide::lohi(q, p));
     wide_store_element<L, Interleaved>(ch, m2 * leg_size,
-                                       Sign < 0 ? Wide::lohi(q, p) : Wide::lohi(p, q));
+                                       D == PFFFT_FORWARD ? Wide::lohi(q, p) : Wide::lohi(p, q));
   }
 
   // body on [re | im], as CplxPass<L, 8>::bfly_ri
-  template <int F, int Sign, bool Interleaved>
+  template <int F, Direction D, bool Interleaved>
   static ALWAYS_INLINE(void) body_ri(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     const int leg_size = 2 * l1;
@@ -396,8 +397,8 @@ private:
       const WideVec s0 = Wide::add(x0, x3), s1 = Wide::add(x2, x5), s2 = Wide::add(x4, x1);
       const WideVec d0 = Wide::sub(x0, x3), d1 = Wide::sub(x2, x5), d2 = Wide::sub(x4, x1);
       // DFT-3 of the sums -> y0, y4, y2 and of the differences -> y3, y1, y5
-      dft3_ri<Sign, Interleaved>(s0, s1, s2, ch, leg_size, 0, 4, 2);
-      dft3_ri<Sign, Interleaved>(d0, d1, d2, ch, leg_size, 3, 1, 5);
+      dft3_ri<D, Interleaved>(s0, s1, s2, ch, leg_size, 0, 4, 2);
+      dft3_ri<D, Interleaved>(d0, d1, d2, ch, leg_size, 3, 1, 5);
     }
   }
 };

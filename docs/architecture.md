@@ -94,6 +94,7 @@ The kernels and the code around them are in class templates, most with a file of
 |---|---|
 | `api.hpp` | `Api`: the functions of the API for a number of lanes. The C functions of the copy, which choose `MainApi` or `EightApi` |
 | `setup.hpp`, `factors.hpp` | `Setup`: the twiddles, the plan and the route of a transform; the order of the factors |
+| `direction.hpp` | `Direction`: the C++ name of `pffft_direction_t`, and the sign of a transform |
 | `aligned_memory.hpp` | `AlignedMemory`: owns a block of the library's aligned memory |
 | `twiddles.hpp` | How the twiddles are computed: `Roots`, one octant of the roots of unity as the table for the others |
 | `transform.hpp` | `Transform`: which steps run, and in which array |

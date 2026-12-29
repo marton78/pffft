@@ -13,6 +13,7 @@
 #include "../math_constants.hpp"
 #include "butterflies.hpp"
 #include "pass_policy.hpp"
+#include "pffft_types.h"
 #include "radix.hpp"
 
 #include <cstddef>
@@ -631,13 +632,13 @@ template <class L> struct RealPass<L, 4>
         WideVec ci2 = Wide::sub(ti2, ti3);
         WideVec ci1 = Wide::add(ti1, ti4);
         WideVec ci3 = Wide::sub(ti1, ti4);
-        wide_cplxmul<L, +1>(cr1, ci1, wa1 + i - 2);
+        wide_cplxmul<L, PFFFT_BACKWARD>(cr1, ci1, wa1 + i - 2);
         Wide::store2(y1, y1 + ido, cr1);
         Wide::store2(y1 + 1, y1 + ido + 1, ci1);
-        wide_cplxmul<L, +1>(cr2, ci2, wa2 + i - 2);
+        wide_cplxmul<L, PFFFT_BACKWARD>(cr2, ci2, wa2 + i - 2);
         Wide::store2(y2, y2 + ido, cr2);
         Wide::store2(y2 + 1, y2 + ido + 1, ci2);
-        wide_cplxmul<L, +1>(cr3, ci3, wa3 + i - 2);
+        wide_cplxmul<L, PFFFT_BACKWARD>(cr3, ci3, wa3 + i - 2);
         Wide::store2(y3, y3 + ido, cr3);
         Wide::store2(y3 + 1, y3 + ido + 1, ci3);
         keep_pointers(x0, x2, x3, x1, y0, y1, y2, y3);

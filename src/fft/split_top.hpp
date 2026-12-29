@@ -11,6 +11,7 @@
 
 #include "../pffft_config.h"
 #include "../simd/pf_backend.h"
+#include "direction.hpp"
 #include "layout.hpp"
 #include "passes/pass_policy.hpp"
 #include "passes/radix.hpp"
@@ -87,7 +88,7 @@ template <class L> struct SplitTop
   // all blocks together
   static constexpr size_t stack_bytes = 16384;
   // whether the layout has the backward modes with a sweep
-  static constexpr bool backward = L::lanes == 4;
+  static constexpr bool has_backward_modes = L::lanes == 4;
 
   // x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
   // cplx_preprocess or cplx_reorder_preprocess (mode) of in. A group is a block of
@@ -112,31 +113,31 @@ template <class L> struct SplitTop
 
   // the butterflies of the passes of radix 3, 4 and 5 for element i/2: input j is x[2j],
   // x[2j+1], output j goes to ch[i + j*ido]
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly3(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const int flags)
   {
     if (flags & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, ido);
-    CplxPass<L, 3>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
+    CplxPass<L, 3>::template bfly<D>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
   }
 
   // the radix-4 butterfly for the element at i. With PASS_WHOLE_LINES also the one for the next
   // element, whose inputs are x[8] to x[15]: each output stream then gets the two elements, a whole
   // 64-byte line, at a time.
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
                                    const int flags)
   {
     Vec* y = ch + i;
     if (flags & PASS_PREFETCH) prefetch_rows<L, 4>(y, ido);
     if (!(flags & PASS_WHOLE_LINES)) {
-      CplxPass<L, 4>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
+      CplxPass<L, 4>::template bfly<D>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
       return;
     }
     Reg o[8], q[8];
-    CplxPass<L, 4>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, o, 2);
-    CplxPass<L, 4>::template bfly<Sign>(x + 8, 2, wa + i + 2, wa + ido + i + 2,
-                                        wa + 2 * ido + i + 2, q, 2);
+    CplxPass<L, 4>::template bfly<D>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, o, 2);
+    CplxPass<L, 4>::template bfly<D>(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2 * ido + i + 2,
+                                     q, 2);
     for (int j = 0; j < 4; ++j) {
       y[j * ido]     = o[2 * j];
       y[j * ido + 1] = o[2 * j + 1];
@@ -145,29 +146,30 @@ template <class L> struct SplitTop
     }
   }
 
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly5(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const Scalar* wa3, const Scalar* wa4)
   {
-    using Pass = CplxPass<L, 5>;
-    Pass::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, Pass::sin1 * Sign,
-                              Pass::sin2 * Sign, ch + i, ido);
+    constexpr int sign = sign_of(D);
+    using Pass         = CplxPass<L, 5>;
+    Pass::template bfly<D>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, Pass::sin1 * sign,
+                           Pass::sin2 * sign, ch + i, ido);
   }
 
   // the butterfly of radix p for the element at i, or for two elements (bfly4)
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly(const int p, const Vec* x, Vec* ch, int i, int ido,
                                   const Scalar* wa, const int flags)
   {
-    if (p == 3) bfly3<Sign>(x, ch, i, ido, wa, wa + ido, flags);
-    else if (p == 4) bfly4<Sign>(x, ch, i, ido, wa, flags);
-    else bfly5<Sign>(x, ch, i, ido, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
+    if (p == 3) bfly3<D>(x, ch, i, ido, wa, wa + ido, flags);
+    else if (p == 4) bfly4<D>(x, ch, i, ido, wa, flags);
+    else bfly5<D>(x, ch, i, ido, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
   }
 
   // the radix-p pass with l1 == 1 over the p blocks of M elements of what the
   // sweep of mode would write from in, into ch; wa as for the kernels
   // of the passes CplxPass<L, P>
-  template <int Sign>
+  template <Direction D>
   static ALWAYS_INLINE(void) body(const int p, const SplitTopMode mode, int M, const Vec* in,
                                   Vec* ch, const Scalar* wa, [[maybe_unused]] const Vec* e,
                                   [[maybe_unused]] Vec* tmp, [[maybe_unused]] size_t chunk,
@@ -191,9 +193,9 @@ template <class L> struct SplitTop
             }
           }
         }
-        bfly<Sign>(p, x, ch, i, ido, wa, flags);
+        bfly<D>(p, x, ch, i, ido, wa, flags);
       }
-    } else if constexpr (backward) {
+    } else if constexpr (has_backward_modes) {
       // the preprocess of chunk bytes of each block into tmp, then the pass over them
       size_t groups = size_t(p) * M / 4, Mg = M / 4, gn;
       size_t C = chunk / (8 * sizeof(Vec));  // groups; tmp holds p*8*C vectors
@@ -215,7 +217,7 @@ template <class L> struct SplitTop
               x[to + 1]         = tmp[from + 1];
             }
           }
-          bfly<Sign>(p, x, ch, int(8 * g0) + i, ido, wa, flags);
+          bfly<D>(p, x, ch, int(8 * g0) + i, ido, wa, flags);
         }
       }
     }
@@ -228,13 +230,13 @@ template <class L> struct SplitTop
                                       Vec* tmp, size_t chunk, int flags)
   {
     static_assert(has_radix(P) && (Mode == SplitTopMode::uninterleave ||
-                                   Mode == SplitTopMode::none || backward),
+                                   Mode == SplitTopMode::none || has_backward_modes),
                   "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
-    constexpr int Sign   = Mode == SplitTopMode::uninterleave ? -1 : +1;
-    constexpr int choice = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PASS_PREFETCH);
+    constexpr Direction D = Mode == SplitTopMode::uninterleave ? PFFFT_FORWARD : PFFFT_BACKWARD;
+    constexpr int choice  = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PASS_PREFETCH);
     with_flags<L, 0, choice>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
-      body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, F);
+      body<D>(P, Mode, M, in, ch, wa, e, tmp, chunk, F);
     });
   }
 

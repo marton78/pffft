@@ -11,9 +11,9 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "../setup.hpp"
-#include "pffft_types.h"
 #include "steps_complex.hpp"
 #include "steps_real.hpp"
 #include "steps_real4.hpp"
@@ -44,10 +44,11 @@ template <class L> struct Reorder
   //
   // The stores are volatile, so that the compiler keeps them in the order of the addresses, and
   // does not make vectors of them.
-  template <bool forward, bool down>
+  template <Direction D, bool down>
   static ALWAYS_INLINE(void) move_stream(ptrdiff_t groups, const Scalar* in, Scalar* out)
   {
-    constexpr int group = 2 * lanes, block = lanes * group;
+    constexpr bool forward = D == PFFFT_FORWARD;
+    constexpr int  group = 2 * lanes, block = lanes * group;
     // in the input: from a number to the next one, and from a real part to its imaginary part
     constexpr int next = forward ? 1 : 2, imag = forward ? lanes : 1;
 
@@ -66,22 +67,23 @@ template <class L> struct Reorder
     }
   }
 
-  template <bool forward>
+  template <Direction D>
   static ALWAYS_INLINE(void) move_streams(bool real, ptrdiff_t blocks, const Scalar* in,
                                           Scalar* out)
   {
     static_assert(lanes == 4, "eight lanes have another internal order");
+    constexpr bool  forward = D == PFFFT_FORWARD;
     const ptrdiff_t group = 2 * lanes, stream = blocks * group;
     for (int s = 0; s < 4; ++s) {
       const Scalar* from = in + s * (forward ? group : stream);
       Scalar*       to   = out + s * (forward ? stream : group);
-      if (real && s % 2 == 1) move_stream<forward, true>(blocks, from, to);
-      else move_stream<forward, false>(blocks, from, to);
+      if (real && s % 2 == 1) move_stream<D, true>(blocks, from, to);
+      else move_stream<D, false>(blocks, from, to);
     }
   }
 
   static ALWAYS_INLINE(void) zreorder(const Setup<L>* setup, const Scalar* in, Scalar* out,
-                                      pffft_direction_t direction)
+                                      Direction direction)
   {
     if constexpr (lanes == 1) {
       const int N = setup->N;
@@ -109,8 +111,8 @@ template <class L> struct Reorder
       assert(in != out && VALIGNED(in) && VALIGNED(out));
       if constexpr (L::zreorder_by_scalars) {
         const bool real = setup->transform == PFFFT_REAL;
-        if (direction == PFFFT_FORWARD) move_streams<true>(real, blocks, in, out);
-        else move_streams<false>(real, blocks, in, out);
+        if (direction == PFFFT_FORWARD) move_streams<PFFFT_FORWARD>(real, blocks, in, out);
+        else move_streams<PFFFT_BACKWARD>(real, blocks, in, out);
         return;
       }
       if (L::has_real && setup->transform == PFFFT_REAL) {
