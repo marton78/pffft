@@ -23,6 +23,7 @@
 #  endif
 #  define PFDSP_VARIANT_PREFIX pfdsp_x86_64_v3_
 #  include "pf_mixer.cpp"
+#  include "pfdsp_dispatch.h" /* pfdsp_flags */
 /* the CPU features this copy's flags enable, for the choice
    (pfdsp_dispatch.cpp) */
 const pfdsp_flags pfdsp_x86_64_v3_flags = {PF_X86_COMPILED, PF_X86_COMPILED_OTHER};

@@ -33,8 +33,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #endif
 /* include own header first, to see missing includes */
 #include "pf_carrier.h"
-#include <limits.h>
-#include <assert.h>
+#include <climits>
+#include <cassert>
 
 /* 32-bit Arm: Clang compiles a loop that stores a fixed period of values
    so that it loads the period from memory again in every iteration

@@ -33,9 +33,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 /* include own header first, to see missing includes */
 #include "pf_mixer.h"
 
-#include <math.h>
-#include <stdlib.h>
-#include <assert.h>
+#include <cmath>
+#include <cstdlib>
 
 //they dropped M_PI in C99, so we define it, in double, where whole turns
 //are taken off a phase (the float PI is off by 8.7e-8, which grows with

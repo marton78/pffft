@@ -6,7 +6,7 @@
 #include "pfdsp.h"
 #include "pfdsp_dispatch.h"
 
-#include <stddef.h>
+#include <cstddef>
 
 #ifdef PFDSP_DISPATCH
 

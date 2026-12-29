@@ -31,10 +31,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 /* include own header first, to see missing includes */
 #include "pf_cic.h"
 
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
-#include <limits.h>
+#include <climits>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 #ifndef M_PI
   #define M_PI    3.14159265358979323846  /* pi */

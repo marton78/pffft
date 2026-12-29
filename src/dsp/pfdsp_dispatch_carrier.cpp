@@ -2,6 +2,7 @@
    that dispatches at run time each calls its namesake in the variant
    chosen for this process; in any other this is the table of the
    functions as the build compiled them, by their exported names. */
+#include "pfdsp_dispatch.h" /* PFDSP_DISPATCH_FILE */
 #include "pfdsp_dispatch_carrier.h"
 
 #ifdef PFDSP_DISPATCH
