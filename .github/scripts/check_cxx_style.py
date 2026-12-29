@@ -84,8 +84,6 @@ C_FILES_OF_SRC = [*C_HEADERS_OF_SRC, *C_SOURCES_OF_SRC]
 # Files whose comments do not have the new form yet: remove a line when its file
 # follows the DOCUMENTATION_RULES.
 COMMENTS_TO_DO = """
-src/dispatch/pffft_dispatch_f32.c
-src/dispatch/pffft_dispatch_f64.c
 src/dsp/pf_carrier.cpp
 src/dsp/pf_cic.cpp
 src/dsp/pf_mixer.cpp
@@ -101,8 +99,6 @@ src/dsp/pfdsp_variant_armv7neon_mixer.cpp
 src/dsp/pfdsp_variant_x86v3_carrier.cpp
 src/dsp/pfdsp_variant_x86v3_mixer.cpp
 src/pffastconv.c
-src/selftest/selftest_dispatch_f32.c
-src/selftest/selftest_dispatch_f64.c
 """.split()
 
 # the public C++ header, which works with C++98: typedef and its names stay
