@@ -24,6 +24,7 @@ template <bool Table> struct EvenRoots
 {
   unsigned even_known = 0;
 };
+
 template <> struct EvenRoots<false>
 {};
 

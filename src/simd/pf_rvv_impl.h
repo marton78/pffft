@@ -67,6 +67,7 @@ struct PF_RVV_OPS
   using Vec __attribute__((vector_size(4 * sizeof(Scalar)), aligned(alignof(Scalar)))) = Scalar;
   static_assert(alignof(Vec) == alignof(Scalar), "the vector type has another alignment");
   using Reg = Vec;
+
   union PF_MAY_ALIAS Union
   {
     Vec    v;

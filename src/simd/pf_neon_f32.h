@@ -98,6 +98,7 @@ struct NeonF32x4
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return vmlaq_f32(c, a, b); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vmlsq_f32(c, a, b); }
 #  endif
+
 #  ifndef __arm__
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b) { return vdivq_f32(a, b); }
   static ALWAYS_INLINE(Vec) sqrt(Vec a) { return vsqrtq_f32(a); }

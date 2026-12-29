@@ -69,6 +69,7 @@ template <class OpsT, class = void> struct WideOf
   static constexpr bool built = false;
   struct Vec;
 };
+
 template <class OpsT> struct WideOf<OpsT, std::void_t<typename OpsT::Wide>> : OpsT::Wide
 {
   static constexpr bool built = true;

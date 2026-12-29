@@ -61,6 +61,7 @@ template <class Backend> struct CplxBlock<Layout<Backend, 4>>
   {
     const Vec *s0, *s1, *s2, *s3;
   };
+
   struct OrderedOutput
   {
     Vec *s0, *s1, *s2, *s3;

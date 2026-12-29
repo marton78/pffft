@@ -53,6 +53,7 @@ struct SseF32x4
   using Scalar = float;
   using Vec    = __m128;
   using Reg    = Vec;
+
   union PF_MAY_ALIAS Union
   {
     Vec    v;

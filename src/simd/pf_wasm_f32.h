@@ -55,6 +55,7 @@ struct WasmF32x4
      compiler may rely on the alignment of a type, so a pointer to v128_t must
      not point into such a buffer. */
   using Vec __attribute__((aligned(4))) = v128_t;
+
   union PF_MAY_ALIAS Union
   {
     Vec    v;

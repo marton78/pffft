@@ -50,11 +50,13 @@ struct WasmF64x4
   static constexpr int lanes = 4;
 
   using Scalar = double;
+
   struct PF_MAY_ALIAS Vec
   {
     v128_t lo, hi;
   };
   using Reg = Vec;
+
   union PF_MAY_ALIAS Union
   {
     Vec    v;

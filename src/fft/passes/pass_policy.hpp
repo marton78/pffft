@@ -167,6 +167,7 @@ struct PassThresholds
 {
   size_t pf_min, ln_min;
 };
+
 /* written out, not derived from the other: the setup stays a type of
    standard layout */
 template <>

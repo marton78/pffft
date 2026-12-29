@@ -63,6 +63,7 @@
 #if defined(PFFFT_ENABLE_FLOAT) || ( !defined(PFFFT_ENABLE_FLOAT) && !defined(PFFFT_ENABLE_DOUBLE) )
 #include "pffft.h"
 #endif
+
 #if defined(PFFFT_ENABLE_DOUBLE)
 #include "pffft_double.h"
 #endif
@@ -91,6 +92,7 @@ template<> struct Types<float>  {
   static bool isValidSize(int N) { return pffft_is_valid_size(N, ::PFFFT_REAL); }
   static int nearestTransformSize(int N, bool higher) { return pffft_nearest_transform_size(N, ::PFFFT_REAL, higher ? 1 : 0); }
 };
+
 template<> struct Types< ::std::complex<float> >  {
   typedef float  Scalar;
   typedef ::std::complex<float>  Complex;
@@ -104,6 +106,7 @@ template<> struct Types< ::std::complex<float> >  {
   static int nearestTransformSize(int N, bool higher) { return pffft_nearest_transform_size(N, ::PFFFT_COMPLEX, higher ? 1 : 0); }
 };
 #endif
+
 #if defined(PFFFT_ENABLE_DOUBLE)
 template<> struct Types<double> {
   typedef double Scalar;
@@ -117,6 +120,7 @@ template<> struct Types<double> {
   static bool isValidSize(int N) { return pffftd_is_valid_size(N, ::PFFFT_REAL); }
   static int nearestTransformSize(int N, bool higher) { return pffftd_nearest_transform_size(N, ::PFFFT_REAL, higher ? 1 : 0); }
 };
+
 template<> struct Types< ::std::complex<double> > {
   typedef double Scalar;
   typedef ::std::complex<double> Complex;

@@ -40,10 +40,12 @@
 #    error \
         "a SIMD variant (src/variants/) without its requirements, PFFFT_REQUIRES_<id> in pffft_variants.h"
 #  endif
+
 #  if ((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & (PFFFT_VARIANT_REQUIRES)) != \
       (PFFFT_VARIANT_REQUIRES)
 #    error "a SIMD variant (src/variants/) compiled without its flags (src/variants/<arch>.cmake)"
 #  endif
+
 /* ... and nothing beyond: the requirements must name every feature the
    flags enable, those they imply included (-mavx -mfma enables SSE3 to
    SSE4.2 and POPCNT too), and the flags none that pffft does not detect. A

@@ -74,11 +74,13 @@ struct PF_SCALAR_OPS
   static constexpr int lanes = 4;
 
   using Scalar = PF_SCALAR_TYPE;
+
   struct PF_MAY_ALIAS Vec
   {
     Scalar a, b, c, d;
   };
   using Reg = Vec;
+
   union PF_MAY_ALIAS Union
   {
     Vec    v;
@@ -194,6 +196,7 @@ struct PF_SCALAR_OPS_1
   using Scalar = PF_SCALAR_TYPE;
   using Vec    = Scalar;
   using Reg    = Vec;
+
   union PF_MAY_ALIAS Union
   {
     Vec    v;

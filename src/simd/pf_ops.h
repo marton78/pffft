@@ -334,6 +334,7 @@ template <class OpsT> ALWAYS_INLINE(bool) is_aligned(const void* p)
 #ifndef INTERLEAVE2
 #  define INTERLEAVE2(a, b, lo, hi) Ops::interleave2(a, b, lo, hi)
 #endif
+
 #ifndef UNINTERLEAVE2
 #  define UNINTERLEAVE2(a, b, even, odd) Ops::uninterleave2(a, b, even, odd)
 #endif

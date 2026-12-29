@@ -50,11 +50,13 @@ struct Sse2F64x4
   static constexpr int lanes = 4;
 
   using Scalar = double;
+
   struct PF_MAY_ALIAS Vec
   {
     __m128d lo, hi;
   };
   using Reg = Vec;
+
   union PF_MAY_ALIAS Union
   {
     Vec    v;
