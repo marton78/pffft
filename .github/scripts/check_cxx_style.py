@@ -88,11 +88,8 @@ src/dsp/pf_carrier.cpp
 src/dsp/pf_cic.cpp
 src/dsp/pf_mixer.cpp
 src/dsp/pfdsp_dispatch.cpp
-src/dsp/pfdsp_dispatch.h
 src/dsp/pfdsp_dispatch_carrier.cpp
-src/dsp/pfdsp_dispatch_carrier.h
 src/dsp/pfdsp_dispatch_mixer.cpp
-src/dsp/pfdsp_dispatch_mixer.h
 src/dsp/pfdsp_dispatch_names.h
 src/dsp/pfdsp_variant_armv7neon_carrier.cpp
 src/dsp/pfdsp_variant_armv7neon_mixer.cpp

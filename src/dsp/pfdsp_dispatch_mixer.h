@@ -1,8 +1,14 @@
 /* Copyright (c) 2026 Marton Danoczy
    SPDX-License-Identifier: NCL */
 
-/* Internal: the table of pfdsp's mixers (pf_mixer.h), one pointer per
-   exported function of pf_mixer.cpp, for a SIMD variant (pfdsp_dispatch.h). */
+/**
+@file
+@brief The table of the mixers of one SIMD variant of pfdsp (`pfdsp_dispatch.h`).
+
+The table has one pointer for each exported function of `pf_mixer.cpp`. The public header
+`pf_mixer.h` describes the functions. A new function of `pf_mixer.cpp` goes into the list below and
+into `pfdsp_dispatch_names.h`.
+*/
 
 #ifndef PFDSP_DISPATCH_MIXER_H
 #define PFDSP_DISPATCH_MIXER_H
@@ -10,9 +16,11 @@
 #include "pf_mixer.h"
 #include "pfdsp_dispatch.h"
 
-/* Every exported function of pf_mixer.cpp, in the order of pf_mixer.h, as
-   X(return type, name, (parameters), (arguments)): the table and whatever
-   else needs them all is made from this one list. */
+/*
+PFDSP_MIXER_FUNCTIONS(X) lists every exported function of pf_mixer.cpp, in the order of pf_mixer.h,
+as X(return type, name, (parameters), (arguments)). The table, and whatever else needs all the
+functions, is made from this one list.
+*/
 #define PFDSP_MIXER_FUNCTIONS(X) \
   X(int, have_sse_shift_mixer_impl, (void), ()) \
   X(float, shift_math_cc, \
@@ -102,6 +110,7 @@
 extern "C" {
 #endif
 
+/** The mixers of one variant: a pointer to each function of the list. */
 struct pfdsp_mixer_table {
 #define PFDSP_MIXER_MEMBER(ret, name, params, args) ret(*name) params;
   PFDSP_MIXER_FUNCTIONS(PFDSP_MIXER_MEMBER)
