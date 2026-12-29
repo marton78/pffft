@@ -1,27 +1,21 @@
 /* zreorder: from the internal order of a transform's output to the canonical order, and back. The
-   vector code for the real transforms is in RealSteps::zreorder.
+   vector code is in RealSteps::zreorder and CplxSteps::zreorder.
 
    Contract: The input and the output of zreorder are different arrays. Only with one lane they can
    be the same.
 
-   Needs: the layout (layout.hpp), Setup (setup.hpp), RealSteps (steps_real4.hpp, steps_real8.hpp).
+   Needs: the layout (layout.hpp), Setup (setup.hpp), RealSteps (steps_real.hpp),
+   CplxSteps (steps_complex.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 namespace {
-
-/* How often the compiler unrolls the loop over the lanes in zreorder. 8 unrolls the loop
-   completely. For double with NEON and WebAssembly a vector is two registers, and the loop must
-   not be unrolled: long transforms would be slower (docs/tuning.md). GCC does not accept a constant
-   of the template in the pragma, so this one is outside. */
-constexpr int reorder_unroll = PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES ? 1 : 8;
 
 /* zreorder for a layout */
 template <class L> struct Reorder
 {
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
   using Scalar = typename L::Scalar;
 
   static constexpr int lanes = L::lanes;
@@ -109,39 +103,7 @@ template <class L> struct Reorder
         if constexpr (L::has_real)
           RealSteps<L>::zreorder(blocks, vin, vout, direction, setup->whole_lines());
       } else {
-        /* Element q of block k in the internal order is element k + q * blocks in the canonical
-           one. The results go through a and b, so that the compiler stores them in the order of the
-           addresses, which is faster (docs/tuning.md). */
-        auto move_element = [&](ptrdiff_t k, int q) ALWAYS_INLINE_LAMBDA {
-          const ptrdiff_t i = lanes * k + q, c = k + q * blocks; /* internal, canonical */
-          Reg             a, b;
-          if constexpr (L::interleaved_access) { /* one instruction, so there is no order */
-            if (direction == PFFFT_FORWARD)
-              Ops::store_interleaved(vout + 2 * c, vin[2 * i], vin[2 * i + 1]);
-            else Ops::load_interleaved(vin + 2 * c, vout[2 * i], vout[2 * i + 1]);
-          } else if (direction == PFFFT_FORWARD) {
-            INTERLEAVE2(vin[2 * i], vin[2 * i + 1], a, b);
-            vout[2 * c]     = a;
-            vout[2 * c + 1] = b;
-          } else {
-            UNINTERLEAVE2(vin[2 * c], vin[2 * c + 1], a, b);
-            vout[2 * i]     = a;
-            vout[2 * i + 1] = b;
-          }
-        };
-        if constexpr (L::interleaved_access) {
-          /* The loop below reads eight streams at a time in the backward direction. For arrays of
-             more than 32 KiB, reading one stream after the other is faster (docs/tuning.md). */
-          if (direction == PFFFT_BACKWARD && L::block_vecs * blocks * sizeof(Vec) > 32768) {
-            for (int q = 0; q < lanes; ++q)
-              for (ptrdiff_t k = 0; k < blocks; ++k) move_element(k, q);
-            return;
-          }
-        }
-        for (ptrdiff_t k = 0; k < blocks; ++k) {
-#pragma GCC unroll reorder_unroll
-          for (int q = 0; q < lanes; ++q) move_element(k, q);
-        }
+        CplxSteps<L>::zreorder(blocks, vin, vout, direction);
       }
     }
   }

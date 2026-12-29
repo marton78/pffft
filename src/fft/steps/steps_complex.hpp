@@ -1,7 +1,7 @@
 /* The steps between the passes of a complex transform and its output: cplx_finalize after the
    passes of the forward transform, cplx_preprocess before those of the backward one. The ordered
-   transforms have versions of the two that are fused with zreorder. The last step of the split
-   complex transforms is here too (split_cplx_last...).
+   transforms have versions of the two that are fused with zreorder. zreorder is here too, and the
+   last step of the split complex transforms (split_cplx_last...).
 
    Contract: The input and the output are different arrays. Only cplx_preprocess works in place too.
    A fused function computes what its steps compute one after the other.
@@ -12,6 +12,13 @@
    License: see pffft_priv_impl.hpp. */
 
 namespace {
+
+/* How often the compiler unrolls the loop over the lanes in zreorder. 8 unrolls the loop
+   completely. For double with NEON and WebAssembly a vector is two registers, and the loop must
+   not be unrolled: long transforms would be slower (docs/tuning.md). GCC does not accept a constant
+   of the template in the pragma, so this one is outside. */
+constexpr int reorder_unroll = PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES ? 1 : 8;
+
 // The steps of the complex transforms: loops over the blocks (CplxBlock). The fused functions save
 // a sweep over the data: they reorder each block right after its finalize step, or right before its
 // preprocess step.
@@ -239,6 +246,46 @@ template <class L, bool Short = false> struct CplxSteps
     pos.init(plan.first(), plan.levels);
     LeafCursor cursor{src, pos};
     split_cplx_last_sweep(cursor, plan.length(), out, e, backward, reorder, lines);
+  }
+
+  // zreorder of the complex transforms: from the internal order of a transform's output to the
+  // canonical order, and back. The input and the output are different arrays.
+  static ALWAYS_INLINE(void) zreorder(ptrdiff_t blocks, const Vec* in, Vec* out,
+                                      pffft_direction_t direction)
+  {
+    /* Element q of block k in the internal order is element k + q * blocks in the canonical
+       one. The results go through a and b, so that the compiler stores them in the order of the
+       addresses, which is faster (docs/tuning.md). */
+    auto move_element = [&](ptrdiff_t k, int q) ALWAYS_INLINE_LAMBDA {
+      const ptrdiff_t i = lanes * k + q, c = k + q * blocks; /* internal, canonical */
+      Reg             a, b;
+      if constexpr (L::interleaved_access) { /* one instruction, so there is no order */
+        if (direction == PFFFT_FORWARD)
+          Ops::store_interleaved(out + 2 * c, in[2 * i], in[2 * i + 1]);
+        else Ops::load_interleaved(in + 2 * c, out[2 * i], out[2 * i + 1]);
+      } else if (direction == PFFFT_FORWARD) {
+        INTERLEAVE2(in[2 * i], in[2 * i + 1], a, b);
+        out[2 * c]     = a;
+        out[2 * c + 1] = b;
+      } else {
+        UNINTERLEAVE2(in[2 * c], in[2 * c + 1], a, b);
+        out[2 * i]     = a;
+        out[2 * i + 1] = b;
+      }
+    };
+    if constexpr (L::interleaved_access) {
+      /* The loop below reads eight streams at a time in the backward direction. For arrays of
+         more than 32 KiB, reading one stream after the other is faster (docs/tuning.md). */
+      if (direction == PFFFT_BACKWARD && L::block_vecs * blocks * sizeof(Vec) > 32768) {
+        for (int q = 0; q < lanes; ++q)
+          for (ptrdiff_t k = 0; k < blocks; ++k) move_element(k, q);
+        return;
+      }
+    }
+    for (ptrdiff_t k = 0; k < blocks; ++k) {
+#pragma GCC unroll reorder_unroll
+      for (int q = 0; q < lanes; ++q) move_element(k, q);
+    }
   }
 };
 
