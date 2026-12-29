@@ -2,10 +2,15 @@
 // Copyright (c) 2020 Hayati Ayguen
 // SPDX-License-Identifier: NCL
 
+/**
+@file
+@brief The scalar backends for double, for targets without a SIMD backend and for builds with
+`PFFFT_SIMD_DISABLE`. `pf_scalar_impl.h` has the code.
+*/
+
 #ifndef PF_SCALAR_F64_H
 #define PF_SCALAR_F64_H
 
-// the scalar backends (4xScalar and Scalar) in double precision
 #define PF_SCALAR_TYPE  double
 #define PF_SCALAR_ZERO  0.0
 #define PF_SCALAR_SQRT  sqrt
