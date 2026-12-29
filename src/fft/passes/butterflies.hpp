@@ -30,8 +30,8 @@
 // inputs and y0, y1, .. its outputs.
 //
 // wa points to the twiddle block of a pass: ido scalars for leg 1, then ido for leg 2, and so on.
-// wa1, wa2, .. point to the parts of these legs. The pass gives wa to call(), forward() or
-// backward(), which give the kernels wa1, wa2, .. as separate arguments. If a kernel gets only wa
+// wa1, wa2, .. point to the parts of these legs. The pass gives wa to call(), which
+// gives the kernels wa1, wa2, .. as separate arguments. If a kernel gets only wa
 // and computes the others, GCC and Clang make many of the loops longer.
 //
 // The blocks in split_top.hpp and split.hpp are other ones, which those files define.

@@ -9,11 +9,11 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "../math_constants.hpp"
 #include "butterflies.hpp"
 #include "pass_policy.hpp"
-#include "pffft_types.h"
 #include "radix.hpp"
 
 #include <cstddef>
@@ -41,7 +41,7 @@ namespace {
 // The real radix-4 passes, forward and backward, a template of the layout
 // L, as RealPass<L, 3>: bodyf and bodyb pick the loop for the flags of the pass,
 // radf4<F> and radb4<F> are the out-of-line kernels, which inline them with
-// the flags F, and forward() and backward() pick the kernel for the pass. The
+// the flags F, and call() picks the kernel for the pass. The
 // kernels are:
 //
 //   <0>                                  the plain loops, or for short rows the ones block by
@@ -720,19 +720,13 @@ template <class L> struct RealPass<L, 4>
   }
 
   // the kernel for the flags of the pass (with_kernel_flags)
-  static ALWAYS_INLINE(void) forward(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch, const Scalar* wa)
+  template <Direction D>
+  static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
+                                  Vec* RESTRICT ch, const Scalar* wa)
   {
     with_kernel_flags(flags, ido, l1, [&](auto F) ALWAYS_INLINE_LAMBDA {
-      radf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
-    });
-  }
-
-  static ALWAYS_INLINE(void) backward(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                      Vec* RESTRICT ch, const Scalar* wa)
-  {
-    with_kernel_flags(flags, ido, l1, [&](auto F) ALWAYS_INLINE_LAMBDA {
-      radb4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
+      if constexpr (D == PFFFT_FORWARD) radf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
+      else radb4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
     });
   }
 

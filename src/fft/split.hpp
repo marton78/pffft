@@ -367,7 +367,7 @@ template <class L> struct Split
     }
     const Vec* in  = split_array_of(res, (first->ip - 1) * size, x, y);
     Vec*       out = Passes<L>::other(in, x, y);
-    Passes<L>::rfftf_pass_ps(*first, in, out);
+    Passes<L>::template rfft_pass_ps<PFFFT_FORWARD>(*first, in, out, first->flags);
     return out;
   }
 
@@ -376,7 +376,7 @@ template <class L> struct Split
   static NEVER_INLINE(Vec*) rfftb_split_down_ps(const Plan& plan, const Pass* first, Vec* x, Vec* y)
   {
     if (first == plan.leaf()) return Passes<L>::rfftb1_ps(first, plan.end() - 1, x, x, y);
-    Passes<L>::rfftb_pass_ps(*first, x, y, first->flags);
+    Passes<L>::template rfft_pass_ps<PFFFT_BACKWARD>(*first, x, y, first->flags);
     const size_t size = first->ido;
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
@@ -409,7 +409,7 @@ template <class L> struct Split
     }
     const Vec* blocks = split_array_of(res, (first->ip - 1) * size, a, b);
     Vec*       out    = Passes<L>::other(blocks, a, b);
-    Passes<L>::rfftf_pass_ps(*first, blocks, out);
+    Passes<L>::template rfft_pass_ps<PFFFT_FORWARD>(*first, blocks, out, first->flags);
     return out;
   }
 
@@ -428,7 +428,7 @@ template <class L> struct Split
       });
       return out;
     }
-    Passes<L>::rfftb_pass_ps(*first, a, b, first->flags);
+    Passes<L>::template rfft_pass_ps<PFFFT_BACKWARD>(*first, a, b, first->flags);
     const size_t size = first->ido;
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {

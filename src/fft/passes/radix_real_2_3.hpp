@@ -11,6 +11,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "pass_policy.hpp"
 #include "radix.hpp"
@@ -88,18 +89,14 @@ template <class L> struct RealPass<L, 2>
     }
   }
 
-  static ALWAYS_INLINE(void) forward(int /* flags */, int ido, [[maybe_unused]] int l1,
-                                     const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa)
+  // the kernel for the pass
+  template <Direction D>
+  static ALWAYS_INLINE(void) call(int /* flags */, int ido, [[maybe_unused]] int l1,
+                                  const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa)
   {
     assert(l1 == 1 && ido % 2 == 1);
-    radf2(ido, cc, ch, wa);
-  }
-
-  static ALWAYS_INLINE(void) backward(int /* flags */, int ido, [[maybe_unused]] int l1,
-                                      const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* wa)
-  {
-    assert(l1 == 1 && ido % 2 == 1);
-    radb2(ido, cc, ch, wa);
+    if constexpr (D == PFFFT_FORWARD) radf2(ido, cc, ch, wa);
+    else radb2(ido, cc, ch, wa);
   }
 };
 }  // namespace
@@ -108,7 +105,7 @@ namespace {
 // The real radix-3 passes, forward and backward, a template of the layout
 // L: bodyf and bodyb are their loops, templates of the flags F (PASS_PREFETCH: the
 // prefetches). radf3<F> and radb3<F>, out of line, are the kernels that a
-// pass calls. forward() and backward() pick them. rowsf and rowsb
+// pass calls. call() picks one of them. rowsf and rowsb
 // are the i-loops of bodyf and bodyb over all k; with Even (ido even),
 // each k ends with its Nyquist terms, while its rows are still in cache.
 //
@@ -323,18 +320,14 @@ template <class L> struct RealPass<L, 3>
   }
 
   // the kernel for the flags of the pass
-  static ALWAYS_INLINE(void) forward(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch, const Scalar* wa)
+  template <Direction D>
+  static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
+                                  Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_flags<L, 0, PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { radf3<F>(ido, l1, cc, ch, wa, wa + ido); });
-  }
-
-  static ALWAYS_INLINE(void) backward(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                      Vec* RESTRICT ch, const Scalar* wa)
-  {
-    with_flags<L, 0, PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { radb3<F>(ido, l1, cc, ch, wa, wa + ido); });
+    with_flags<L, 0, PASS_PREFETCH>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
+      if constexpr (D == PFFFT_FORWARD) radf3<F>(ido, l1, cc, ch, wa, wa + ido);
+      else radb3<F>(ido, l1, cc, ch, wa, wa + ido);
+    });
   }
 };
 }  // namespace

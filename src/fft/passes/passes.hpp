@@ -117,20 +117,13 @@ template <class L> struct Passes
     }
   };
 
-  // one pass of the real forward transform
-  static ALWAYS_INLINE(void) rfftf_pass_ps(Pass pass, const Vec* in, Vec* out)
+  // One pass of a real transform. flags: the flags of the pass. They are an argument, because the
+  // first pass of a backward transform has others than the plan (first_pass_flags()).
+  template <Direction D>
+  static ALWAYS_INLINE(void) rfft_pass_ps(Pass pass, const Vec* in, Vec* out, int flags)
   {
     RealPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      RealPass<L, P>::forward(pass.flags, pass.ido, pass.l1, in, out, pass.wa);
-    });
-  }
-
-  // One pass of the real backward transform. flags: the flags of the pass. They are an argument,
-  // because the first pass has others than the plan (first_pass_flags()).
-  static ALWAYS_INLINE(void) rfftb_pass_ps(Pass pass, const Vec* in, Vec* out, int flags)
-  {
-    RealPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      RealPass<L, P>::backward(flags, pass.ido, pass.l1, in, out, pass.wa);
+      RealPass<L, P>::template call<D>(flags, pass.ido, pass.l1, in, out, pass.wa);
     });
   }
 
@@ -160,7 +153,7 @@ template <class L> struct Passes
     PassArrays arrays(input, work1, work2);
     for (const Pass* pass = end; pass != first;) {
       --pass;
-      rfftf_pass_ps(*pass, arrays.in, arrays.out);
+      rfft_pass_ps<PFFFT_FORWARD>(*pass, arrays.in, arrays.out, pass->flags);
       arrays.swap();
     }
     return arrays.result();
@@ -177,12 +170,12 @@ template <class L> struct Passes
       // The first pass has a call of its own, because its flags differ. With one loop that picks
       // the flags per pass, short real transforms are slower with Clang (docs/tuning.md). Without
       // L::prefetch both sets of flags choose the same kernel.
-      rfftb_pass_ps(*pass, arrays.in, arrays.out, first_pass_flags(pass->flags));
+      rfft_pass_ps<PFFFT_BACKWARD>(*pass, arrays.in, arrays.out, first_pass_flags(pass->flags));
       arrays.swap();
       ++pass;
     }
     for (; pass != end; ++pass) {
-      rfftb_pass_ps(*pass, arrays.in, arrays.out, pass->flags);
+      rfft_pass_ps<PFFFT_BACKWARD>(*pass, arrays.in, arrays.out, pass->flags);
       arrays.swap();
     }
     return arrays.result();

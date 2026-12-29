@@ -19,8 +19,7 @@ namespace {
 // radix_*.hpp. All specialisations have the same interface:
 //
 //   CplxPass<L, P>::call(flags, ido, l1, in, out, wa, direction)
-//   RealPass<L, P>::forward(flags, ido, l1, in, out, wa)
-//   RealPass<L, P>::backward(flags, ido, l1, in, out, wa)
+//   RealPass<L, P>::call<D>(flags, ido, l1, in, out, wa)
 //   CplxPass<L, P>::backward_interleaved(flags, l1, in, out)
 //
 //   flags      the flags of the pass (pass_policy.hpp)
@@ -28,7 +27,8 @@ namespace {
 //              passes.
 //   l1         the number of blocks
 //   wa         the twiddles of the pass
-//   direction  the direction of the transform
+//   direction  the direction of the transform. A complex kernel serves both, so call() gets the
+//              direction as an argument. The real passes have a kernel for each.
 //
 // butterflies.hpp explains rows, blocks and wa. Each function picks a kernel, which is a function
 // out of line. A pass whose kernels do not depend on the flags ignores them. The passes of radix 8

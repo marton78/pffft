@@ -10,6 +10,7 @@
 
 #include "../../pffft_config.h"
 #include "../../simd/pf_backend.h"
+#include "../direction.hpp"
 #include "../layout.hpp"
 #include "../math_constants.hpp"
 #include "pass_policy.hpp"
@@ -20,8 +21,8 @@
 namespace {
 // The real radix-5 passes, forward and backward, a template of the layout
 // L, as RealPass<L, 3>: bodyf and bodyb with their i-loops rowsf and rowsb, the
-// kernels radf5<F> and radb5<F> that a pass calls, and forward() and backward(),
-// which pick them.
+// kernels radf5<F> and radb5<F> that a pass calls, and call(),
+// which picks one.
 template <class L> struct RealPass<L, 5>
 {
   using Ops    = Ops_t<L>;
@@ -306,19 +307,14 @@ template <class L> struct RealPass<L, 5>
   }
 
   // the kernel for the flags of the pass
-  static ALWAYS_INLINE(void) forward(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                     Vec* RESTRICT ch, const Scalar* wa)
+  template <Direction D>
+  static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
+                                  Vec* RESTRICT ch, const Scalar* wa)
   {
     with_flags<L, 0, PASS_PREFETCH>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
-      radf5<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
-    });
-  }
-
-  static ALWAYS_INLINE(void) backward(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                      Vec* RESTRICT ch, const Scalar* wa)
-  {
-    with_flags<L, 0, PASS_PREFETCH>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
-      radb5<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
+      if constexpr (D == PFFFT_FORWARD)
+        radf5<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
+      else radb5<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
     });
   }
 };
@@ -337,7 +333,7 @@ template <class L> struct RealPass<L, 5>
 // A template of the layout L, as RealPass<L, 3>. The backward pass writes 8 output
 // streams (6 with radix 6), l1 vectors apart, which it prefetches on x86 as
 // passf8 does (pass_policy.hpp): bodyb is its loop, radb8<F> the kernels
-// with the flags F, and backward() picks one. The forward pass writes a single
+// with the flags F, and call() picks one. The forward pass writes a single
 // stream, 8 (6) vectors per k, and reads the 8 (6), which the hardware
 // prefetchers follow, so radf8 is its only kernel, without flags.
 template <class L> struct RealPass<L, 8>
@@ -466,27 +462,22 @@ template <class L> struct RealPass<L, 8>
     bodyb<F>(l1, cc, ch);
   }
 
-  // the kernel for the pass
-  static ALWAYS_INLINE(void) forward([[maybe_unused]] int flags, [[maybe_unused]] int ido, int l1,
-                                     const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                     const Scalar* /* wa */)
-  {
-    assert(ido == 1);
-    if constexpr (lines != 0)
-      if ((flags & lines) && l1 % 2 == 0) return radf8_lines(l1, cc, ch);
-    radf8(l1, cc, ch);
-  }
-
   // the kernel for the flags of the pass
-  static ALWAYS_INLINE(void) backward(int flags, [[maybe_unused]] int ido, int l1,
-                                      const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                      const Scalar* /* wa */)
+  template <Direction D>
+  static ALWAYS_INLINE(void) call(int flags, [[maybe_unused]] int ido, int l1,
+                                  const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* /* wa */)
   {
     assert(ido == 1);
-    if constexpr (lines != 0)
-      if ((flags & lines) && l1 % 2 == 0) return radb8_lines(l1, cc, ch);
-    with_flags<L, 0, PASS_PREFETCH>(flags,
-                                    [&](auto F) ALWAYS_INLINE_LAMBDA { radb8<F>(l1, cc, ch); });
+    if constexpr (D == PFFFT_FORWARD) {
+      if constexpr (lines != 0)
+        if ((flags & lines) && l1 % 2 == 0) return radf8_lines(l1, cc, ch);
+      radf8(l1, cc, ch);
+    } else {
+      if constexpr (lines != 0)
+        if ((flags & lines) && l1 % 2 == 0) return radb8_lines(l1, cc, ch);
+      with_flags<L, 0, PASS_PREFETCH>(flags,
+                                      [&](auto F) ALWAYS_INLINE_LAMBDA { radb8<F>(l1, cc, ch); });
+    }
   }
 };
 
@@ -576,23 +567,16 @@ template <class L> struct RealPass<L, 6>
     bodyb<F>(l1, cc, ch);
   }
 
-  // the kernel for the pass
-  static ALWAYS_INLINE(void) forward(int /* flags */, [[maybe_unused]] int ido, int l1,
-                                     const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                     const Scalar* /* wa */)
-  {
-    assert(ido == 1);
-    radf6(l1, cc, ch);
-  }
-
   // the kernel for the flags of the pass
-  static ALWAYS_INLINE(void) backward(int flags, [[maybe_unused]] int ido, int l1,
-                                      const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                      const Scalar* /* wa */)
+  template <Direction D>
+  static ALWAYS_INLINE(void) call(int flags, [[maybe_unused]] int ido, int l1,
+                                  const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* /* wa */)
   {
     assert(ido == 1);
-    with_flags<L, 0, PASS_PREFETCH>(flags,
-                                    [&](auto F) ALWAYS_INLINE_LAMBDA { radb6<F>(l1, cc, ch); });
+    if constexpr (D == PFFFT_FORWARD) radf6(l1, cc, ch);
+    else
+      with_flags<L, 0, PASS_PREFETCH>(flags,
+                                      [&](auto F) ALWAYS_INLINE_LAMBDA { radb6<F>(l1, cc, ch); });
   }
 };
 }  // namespace
