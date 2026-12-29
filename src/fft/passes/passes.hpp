@@ -10,6 +10,7 @@
 #define PFFFT_FFT_PASSES_PASSES_HPP
 
 #include "../../pffft_config.h"
+#include "../direction.hpp"
 #include "../factors.hpp"
 #include "../layout.hpp"
 #include "../split_top.hpp"
@@ -133,14 +134,14 @@ template <class L> struct Passes
     });
   }
 
-  // one pass of the complex transforms: forward if isign is -1, backward if it is +1
-  static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, int isign)
+  // one pass of the complex transforms
+  static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, Direction direction)
   {
     // The vectors per row. If each call computes them, Clang and GCC make the drivers longer. The
     // variable must not be const: GCC 7 stops with an internal error if it is.
     int row = 2 * pass.ido;
     CplxPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      CplxPass<L, P>::call(pass.flags, row, pass.l1, in, out, pass.wa, isign);
+      CplxPass<L, P>::call(pass.flags, row, pass.l1, in, out, pass.wa, direction);
     });
   }
 
@@ -189,21 +190,21 @@ template <class L> struct Passes
 
   // passes of a complex transform, from arrays.in on
   static ALWAYS_INLINE(void) cfft_passes(const Pass* first, const Pass* end, PassArrays& arrays,
-                                         int isign)
+                                         Direction direction)
   {
     for (const Pass* pass = first; pass != end; ++pass) {
-      cfft_pass_ps(*pass, arrays.in, arrays.out, isign);
+      cfft_pass_ps(*pass, arrays.in, arrays.out, direction);
       arrays.swap();
     }
   }
 
   // the passes of a complex transform
   static NEVER_INLINE(Vec*) cfftf1_ps(const Pass* first, const Pass* end, const Vec* input,
-                                      Vec* work1, Vec* work2, int isign)
+                                      Vec* work1, Vec* work2, Direction direction)
   {
     assert(first != end);
     PassArrays arrays(input, work1, work2);
-    cfft_passes(first, end, arrays, isign);
+    cfft_passes(first, end, arrays, direction);
     return arrays.result();
   }
 
@@ -219,7 +220,7 @@ template <class L> struct Passes
     SplitTop<L>::template call_mode<SplitTopMode::uninterleave>(
         first->ip, first->ido, input, x, first->wa, nullptr, nullptr, 0, first->flags);
     PassArrays arrays(x, x, y);
-    cfft_passes(first + 1, end, arrays, -1);
+    cfft_passes(first + 1, end, arrays, PFFFT_FORWARD);
     return arrays.result();
   }
 
@@ -230,7 +231,7 @@ template <class L> struct Passes
   {
     PassArrays  arrays(input, work1, work2);
     const Pass* last = end - 1;
-    cfft_passes(first, last, arrays, +1);
+    cfft_passes(first, last, arrays, PFFFT_BACKWARD);
     // factorize_complex puts 8, 6 or 4 last
     RadixList<8, 6, 4>::dispatch(last->ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       CplxPass<L, P>::backward_interleaved(last->flags, last->l1, arrays.in, arrays.out);

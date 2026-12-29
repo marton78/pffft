@@ -22,10 +22,10 @@
 #include <cassert>
 
 namespace {
-// The complex radix-2 pass, forward (fsign = -1) and backward (+1), a
-// template of the layout L (layout.hpp). passf2 is its only kernel,
-// without flags (PASS_PREFETCH, ...). fsign is only a factor of the twiddles here, and
-// stays a variable. Transforms with four lanes have no such pass (CplxPassRadices).
+// The complex radix-2 pass, forward and backward, a template of the layout L (layout.hpp).
+// passf2 is its only kernel, without flags (PASS_PREFETCH, ...). The sign is only a factor of the
+// twiddles here, and stays a variable. Transforms with four lanes have no such pass
+// (CplxPassRadices).
 template <class L> struct CplxPass<L, 2>
 {
   static_assert(L::lanes != 4, "with four lanes, an 8 or a 6 takes the 2");
@@ -36,7 +36,7 @@ template <class L> struct CplxPass<L, 2>
   using Scalar = Scalar_t<L>;
 
   static NEVER_INLINE(void) passf2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, Scalar fsign)
+                                   const Scalar* wa1, Scalar sign)
   {
     const int leg_size = l1 * ido;
     if (ido <= 2) {
@@ -56,7 +56,7 @@ template <class L> struct CplxPass<L, 2>
           Reg       dr1 = VSUB(cc[i], cc1[i]);
           Reg       di1 = VSUB(cc[i + 1], cc1[i + 1]);
           const Reg wr  = LD_PS1(wa1[i]);
-          const Reg wi  = VMUL(LD_PS1(fsign), LD_PS1(wa1[i + 1]));
+          const Reg wi  = VMUL(LD_PS1(sign), LD_PS1(wa1[i + 1]));
           ch[i]         = VADD(cc[i], cc1[i]);
           ch[i + 1]     = VADD(cc[i + 1], cc1[i + 1]);
           VCPLXMUL(dr1, di1, wr, wi);
@@ -69,9 +69,9 @@ template <class L> struct CplxPass<L, 2>
 
   // the kernel for the pass
   static ALWAYS_INLINE(void) call(int /* flags */, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
+                                  Vec* RESTRICT ch, const Scalar* wa, Direction direction)
   {
-    passf2(ido, l1, cc, ch, wa, fsign);
+    passf2(ido, l1, cc, ch, wa, sign_of(direction));
   }
 };
 }  // namespace
@@ -88,14 +88,12 @@ template <class L> struct CplxPass<L, 2>
 namespace {
 // The complex radix-3 pass, a template of the layout L (layout.hpp):
 // body is its loop, a template of the flags F of the pass (PASS_PREFETCH: the
-// prefetches) and of the direction of the transform,
-// so that sign*wa[i+1] of the twiddles is a negation or nothing. passf3<F>, out
-// of line, is the kernel that a pass calls. It takes the direction at run time, as
-// fsign, and has both loops, body<F, PFFFT_FORWARD> and body<F, PFFFT_BACKWARD>.
-// call() picks passf3<F> for the flags of the pass. The
-// out-of-line kernels of a family are named after it, so that the tools
-// that pair functions by name (benchmarks/symbols.py) tell the families
-// apart.
+// prefetches) and of the direction of the transform, so that sign*wa[i+1] of
+// the twiddles is a negation or nothing. passf3<F>, out of line, is the kernel that a pass calls.
+// It takes the sign of the direction at run time, and has both loops, body<F, PFFFT_FORWARD> and
+// body<F, PFFFT_BACKWARD>. call() picks passf3<F> for the flags of the pass. The out-of-line
+// kernels of a family are named after it, so that the tools that pair functions by name
+// (benchmarks/symbols.py) tell the families apart.
 template <class L> struct CplxPass<L, 3>
 {
   using Ops    = Ops_t<L>;
@@ -151,9 +149,9 @@ template <class L> struct CplxPass<L, 3>
 
   template <int F>
   static NEVER_INLINE(void) passf3(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, const Scalar* wa2, Scalar fsign)
+                                   const Scalar* wa1, const Scalar* wa2, Scalar sign)
   {
-    if (fsign < 0) {
+    if (sign < 0) {
       body<F, PFFFT_FORWARD>(ido, l1, cc, ch, wa1, wa2);
     } else {
       body<F, PFFFT_BACKWARD>(ido, l1, cc, ch, wa1, wa2);
@@ -162,10 +160,10 @@ template <class L> struct CplxPass<L, 3>
 
   // the kernel for the flags of the pass
   static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
+                                  Vec* RESTRICT ch, const Scalar* wa, Direction direction)
   {
     with_flags<L, 0, PASS_PREFETCH>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
-      passf3<F>(ido, l1, cc, ch, wa, wa + ido, fsign);
+      passf3<F>(ido, l1, cc, ch, wa, wa + ido, sign_of(direction));
     });
   }
 };
@@ -489,9 +487,9 @@ template <class L> struct CplxPass<L, 4>
   template <int F>
   static NEVER_INLINE(void) passf4(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
-                                   Scalar fsign)
+                                   Scalar sign)
   {
-    if (fsign < 0) {
+    if (sign < 0) {
       body<F, PFFFT_FORWARD>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else {
       body<F, PFFFT_BACKWARD>(ido, l1, cc, ch, wa1, wa2, wa3);
@@ -518,10 +516,10 @@ template <class L> struct CplxPass<L, 4>
   //   has two blocks to pair (ido > 2, l1 even);
   // - else the ordinary loop.
   static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
+                                  Vec* RESTRICT ch, const Scalar* wa, Direction direction)
   {
     const auto kernel = [&](auto F) ALWAYS_INLINE_LAMBDA {
-      passf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, fsign);
+      passf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, sign_of(direction));
     };
     if (L::has_wide && ido == 2 && (flags & PASS_RE_IM_4)) {
       with_flags<L, PASS_RE_IM_4, lines | PASS_PREFETCH>(flags, kernel);
@@ -544,7 +542,7 @@ template <class L> struct CplxPass<L, 4>
 }  // namespace
 
 namespace {
-// The complex radix-5 pass, forward (fsign = -1) and backward (+1), a
+// The complex radix-5 pass, forward and backward, a
 // template of the layout L, as CplxPass<L, 3>: body is its loop, passf5 the
 // out-of-line kernel. There is only that one, so call() ignores the flags.
 //
@@ -638,9 +636,9 @@ template <class L> struct CplxPass<L, 5>
 
   static NEVER_INLINE(void) passf5(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
                                    const Scalar* wa1, const Scalar* wa2, const Scalar* wa3,
-                                   const Scalar* wa4, Scalar fsign)
+                                   const Scalar* wa4, Scalar sign)
   {
-    if (fsign < 0) {
+    if (sign < 0) {
       body<PFFFT_FORWARD>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
     } else {
       body<PFFFT_BACKWARD>(ido, l1, cc, ch, wa1, wa2, wa3, wa4);
@@ -649,9 +647,9 @@ template <class L> struct CplxPass<L, 5>
 
   // the kernel for the pass
   static ALWAYS_INLINE(void) call(int /* flags */, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Scalar fsign)
+                                  Vec* RESTRICT ch, const Scalar* wa, Direction direction)
   {
-    passf5(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido, fsign);
+    passf5(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido, sign_of(direction));
   }
 };
 }  // namespace

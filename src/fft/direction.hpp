@@ -13,8 +13,11 @@ namespace {
 using Direction = pffft_direction_t;
 
 // The sign of a transform in this direction, which is that of the exponent of its twiddles: -1
-// forward, +1 backward.
-constexpr int sign_of(Direction direction) { return direction == PFFFT_FORWARD ? -1 : +1; }
+// forward, +1 backward. It is not a conditional expression, because the compilers make the drivers
+// of the passes longer then.
+constexpr int sign_of(Direction direction) { return 2 * int(direction) - 1; }
+
+static_assert(sign_of(PFFFT_FORWARD) == -1 && sign_of(PFFFT_BACKWARD) == +1, "the signs");
 }  // namespace
 
 #endif  // PFFFT_FFT_DIRECTION_HPP

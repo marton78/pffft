@@ -236,10 +236,12 @@ template <class L, bool Short = false> struct CplxSteps
   // - for a backward transform the INTERLEAVE2 of the real and the imaginary parts.
   template <class Cursor>
   static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
-                                                   const Vec* e, bool backward, bool reorder,
+                                                   const Vec* e, Direction direction, bool reorder,
                                                    bool lines)
   {
-    if (backward) {
+    // With the forward steps first, or with == PFFFT_BACKWARD, GCC 14 keeps more values of the
+    // forward steps on the stack on 32-bit Arm.
+    if (direction != PFFFT_FORWARD) {
       for (int k = 0; k < Ncvec; ++k) {
         const Vec* element = cursor.get();
         INTERLEAVE2(element[0], element[1], out[2 * k], out[2 * k + 1]);
@@ -250,24 +252,25 @@ template <class L, bool Short = false> struct CplxSteps
 
   // split_cplx_last_sweep for the blocks of the top level
   static NEVER_INLINE(void) split_cplx_last(const Plan& plan, const Vec* src, Vec* out,
-                                            const Vec* e, bool backward, bool reorder, bool lines)
+                                            const Vec* e, Direction direction, bool reorder,
+                                            bool lines)
   {
     assert(src != out);
     const int   p = plan.first()->ip, M = plan.first()->ido;
     BlockCursor cursor{src, p, M};
-    split_cplx_last_sweep(cursor, p * M, out, e, backward, reorder, lines);
+    split_cplx_last_sweep(cursor, p * M, out, e, direction, reorder, lines);
   }
 
   // The same for the leaf blocks of a composed transform, which has two levels or more
   static NEVER_INLINE(void) split_cplx_last_composed(const Plan& plan, const Vec* src, Vec* out,
-                                                     const Vec* e, bool backward, bool reorder,
-                                                     bool lines)
+                                                     const Vec* e, Direction direction,
+                                                     bool reorder, bool lines)
   {
     assert(src != out);
     SplitPos pos;
     pos.init(plan.first(), plan.levels);
     LeafCursor cursor{src, pos};
-    split_cplx_last_sweep(cursor, plan.length(), out, e, backward, reorder, lines);
+    split_cplx_last_sweep(cursor, plan.length(), out, e, direction, reorder, lines);
   }
 
   // zreorder of the complex transforms: from the internal order of a transform's output to the

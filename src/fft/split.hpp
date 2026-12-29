@@ -13,6 +13,7 @@
 #define PFFFT_FFT_SPLIT_HPP
 
 #include "../pffft_config.h"
+#include "direction.hpp"
 #include "factors.hpp"
 #include "layout.hpp"
 #include "passes/passes.hpp"
@@ -236,18 +237,18 @@ template <class L> struct Split
   // blocks have an even number of passes, else b. If it is composed and split, it returns what
   // cfft_split_sub_ps returns, the blocks that are not interleaved.
   static NEVER_INLINE(Vec*) cfft_split_ps(const Plan& plan, const Pass* first, const Vec* in,
-                                          Vec* a, Vec* b, int isign, bool composed)
+                                          Vec* a, Vec* b, Direction direction, bool composed)
   {
     const bool leaf = first == plan.leaf();
     if (in == b) {
-      assert(isign > 0);
+      assert(direction == PFFFT_BACKWARD);
       SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, b, first->wa, first->flags);
-      if (leaf) return Passes<L>::cfftf1_ps(first + 1, plan.end(), b, b, a, isign);
+      if (leaf) return Passes<L>::cfftf1_ps(first + 1, plan.end(), b, b, a, direction);
     } else {
-      if (leaf) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, isign);
-      Passes<L>::cfft_pass_ps(*first, a, b, isign);
+      if (leaf) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, direction);
+      Passes<L>::cfft_pass_ps(*first, a, b, direction);
     }
-    Vec* res = cfft_split_sub_ps(plan, first, b, a, b, isign, composed);
+    Vec* res = cfft_split_sub_ps(plan, first, b, a, b, direction, composed);
     if (composed) return res;
     Vec* out = Passes<L>::other(res, a, b);
     split_interleave<2>(first->ip, first->ido, res, out);
@@ -259,13 +260,13 @@ template <class L> struct Split
   // have an even number of passes, else a. If the transform is composed, each level below this one
   // swaps the two, because it does not interleave.
   static Vec* cfft_split_sub_ps(const Plan& plan, const Pass* first, const Vec* top, Vec* a, Vec* b,
-                                int isign, bool composed)
+                                Direction direction, bool composed)
   {
     const size_t size = 2 * size_t(first->ido);  // the vectors of a block
     Vec*         res  = nullptr;
     for (int j = 0; j < first->ip; ++j) {
       end_write_streaming(plan, size);
-      res = cfft_split_ps(plan, first + 1, top + j * size, b + j * size, a + j * size, isign,
+      res = cfft_split_ps(plan, first + 1, top + j * size, b + j * size, a + j * size, direction,
                           composed);
     }
     return split_array_of(res, (first->ip - 1) * size, a, b);

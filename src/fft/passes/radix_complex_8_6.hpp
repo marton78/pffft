@@ -172,9 +172,9 @@ template <class L> struct CplxPass<L, 8>
 
   template <int F>
   static PF_ALIGN_STACK NEVER_INLINE(void) passf8(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                                  Scalar fsign)
+                                                  Scalar sign)
   {
-    if (fsign < 0) {
+    if (sign < 0) {
       body<F, PFFFT_FORWARD, false>(l1, cc, ch);
     } else {
       body<F, PFFFT_BACKWARD, false>(l1, cc, ch);
@@ -192,11 +192,11 @@ template <class L> struct CplxPass<L, 8>
   // the kernel for the flags of the pass
   static ALWAYS_INLINE(void) call(int flags, [[maybe_unused]] int ido, int l1,
                                   const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* /* wa */,
-                                  Scalar fsign)
+                                  Direction direction)
   {
     assert(ido == 2);
     with_flags<L, 0, PASS_RE_IM_8 | PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf8<F>(l1, cc, ch, fsign); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf8<F>(l1, cc, ch, sign_of(direction)); });
   }
 
   // the kernel of the last pass with its output interleaved
@@ -332,9 +332,9 @@ template <class L> struct CplxPass<L, 6>
   }
 
   template <int F>
-  static NEVER_INLINE(void) passf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar fsign)
+  static NEVER_INLINE(void) passf6(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, Scalar sign)
   {
-    if (fsign < 0) {
+    if (sign < 0) {
       body<F, PFFFT_FORWARD, false>(l1, cc, ch);
     } else {
       body<F, PFFFT_BACKWARD, false>(l1, cc, ch);
@@ -352,11 +352,11 @@ template <class L> struct CplxPass<L, 6>
   // the kernel for the flags of the pass
   static ALWAYS_INLINE(void) call(int flags, [[maybe_unused]] int ido, int l1,
                                   const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* /* wa */,
-                                  Scalar fsign)
+                                  Direction direction)
   {
     assert(ido == 2);
     with_flags<L, 0, PASS_RE_IM_6 | PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf6<F>(l1, cc, ch, fsign); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf6<F>(l1, cc, ch, sign_of(direction)); });
   }
 
   // the kernel of the last pass with its output interleaved

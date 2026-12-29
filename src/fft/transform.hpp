@@ -137,7 +137,7 @@ template <class L> struct Transform
         passed = Passes<L>::cfftf_interleaved_ps(plan.first(), plan.end(), in, a, b);
       } else {
         uninterleave(setup->Ncvec, in, b);
-        passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, out, work, -1);
+        passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, out, work, PFFFT_FORWARD);
       }
       cplx_finish(setup, passed, out, ordered);
       return out;
@@ -172,7 +172,7 @@ template <class L> struct Transform
         route.composed && (cplx || !ordered || in != out || route.compose_in_place);
     Vec* a = route.odd_passes != (composed && route.composed_flip) ? work : out;
     Vec* b = Passes<L>::other(a, out, work);
-    if (cplx) return split_cplx(setup, in, a, b, forward, ordered, composed);
+    if (cplx) return split_cplx(setup, in, a, b, direction, ordered, composed);
 
     // In place, a can be the input. Only real_preprocess can write over it. The passes can end in
     // out then, and real_finalize works in place.
@@ -202,12 +202,12 @@ template <class L> struct Transform
   //
   // In place, step 1 can write over its input, except in an ordered backward transform. If that one
   // would have to, it writes a instead of b, and the first pass of each block then works in place.
-  static Vec* split_cplx(const Setup<L>* setup, const Vec* in, Vec* a, Vec* b, bool forward,
+  static Vec* split_cplx(const Setup<L>* setup, const Vec* in, Vec* a, Vec* b, Direction direction,
                          bool ordered, bool composed)
   {
-    const Plan& plan  = setup->plan;
-    const Pass* first = plan.first();
-    const int   isign = forward ? -1 : +1;
+    const Plan& plan    = setup->plan;
+    const Pass* first   = plan.first();
+    const bool  forward = direction == PFFFT_FORWARD;
 
     // the array with the output of the first pass
     Vec* top = b;
@@ -222,13 +222,13 @@ template <class L> struct Transform
       else Split<L>::split_top_ps(*first, mode, in, b, setup->e, a, SplitTop<L>::chunk_bytes);
     }
 
-    const Vec* blocks  = Split<L>::cfft_split_sub_ps(plan, first, top, a, b, isign, composed);
+    const Vec* blocks  = Split<L>::cfft_split_sub_ps(plan, first, top, a, b, direction, composed);
     Vec*       result  = Passes<L>::other(blocks, a, b);
     const bool reorder = forward && ordered, lines = forward && setup->whole_lines();
     if (composed)
-      CplxSteps<L>::split_cplx_last_composed(plan, blocks, result, setup->e, !forward, reorder,
+      CplxSteps<L>::split_cplx_last_composed(plan, blocks, result, setup->e, direction, reorder,
                                              lines);
-    else CplxSteps<L>::split_cplx_last(plan, blocks, result, setup->e, !forward, reorder, lines);
+    else CplxSteps<L>::split_cplx_last(plan, blocks, result, setup->e, direction, reorder, lines);
     return result;
   }
 
@@ -260,7 +260,7 @@ template <class L> struct Transform
     if (direction == PFFFT_FORWARD) {
       if (setup->transform == PFFFT_REAL)
         result = Passes<L>::rfftf1_ps(plan.first(), plan.end(), in, b, a);
-      else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, -1);
+      else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, PFFFT_FORWARD);
       if (ordered) {
         Reorder<L>::zreorder(setup, result, out, PFFFT_FORWARD);
         result = out;
@@ -272,7 +272,7 @@ template <class L> struct Transform
       }
       if (setup->transform == PFFFT_REAL)
         result = Passes<L>::rfftb1_ps(plan.first(), plan.end(), in, b, a);
-      else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, +1);
+      else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, PFFFT_BACKWARD);
     }
     if (result != out) {
       // only possible in place
@@ -308,7 +308,7 @@ template <class L> struct Transform
         }
       } else {
         uninterleave(Ncvec, in, b);
-        passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, a, b, -1);
+        passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, a, b, PFFFT_FORWARD);
         result = Passes<L>::other(passed, out, work);
         cplx_finish(setup, passed, result, ordered);
       }
@@ -321,7 +321,7 @@ template <class L> struct Transform
         }
       } else {
         cplx_prepare(setup, in, a, ordered);
-        result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), a, out, work, +1);
+        result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), a, out, work, PFFFT_BACKWARD);
         for (int k = 0; k < Ncvec; ++k) {
           INTERLEAVE2_AT(result[k * 2], result[k * 2 + 1], result, k * 2);
         }
