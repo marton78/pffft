@@ -17,7 +17,7 @@
 #  ifndef PFFFT_VALIDATE_ONLY
 #    include "../fft/api.hpp"
 #    include "../fft/layout.hpp"
-#    include "../pffft_setup_head.h"
+#    include "../pffft_setup_head.h"  // IWYU pragma: keep (the fields of SETUP_STRUCT)
 #    include "../simd/pf_backend.h"
 #    include "pffft_dispatch.h"
 #  endif
@@ -84,7 +84,7 @@ static SETUP_STRUCT* variant_new_setup_tuned(int N, pffft_transform_t transform,
                                              const pffft_tuning_t* tuning)
 {
   SETUP_STRUCT* s = PF_VNAME(priv_new_setup_tuned)(N, transform, tuning);
-  if (s) reinterpret_cast<pffft_setup_head*>(s)->variant = &PF_VNAME(table);
+  if (s) s->variant = &PF_VNAME(table);
   return s;
 }
 

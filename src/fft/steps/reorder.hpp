@@ -84,7 +84,7 @@ template <class L> struct Reorder
                                       pffft_direction_t direction)
   {
     if constexpr (lanes == 1) {
-      const int N = setup->head.N;
+      const int N = setup->N;
       if (setup->transform == PFFFT_COMPLEX) {
         for (int k = 0; k < 2 * N; ++k) out[k] = in[k];
         return;

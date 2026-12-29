@@ -1,10 +1,10 @@
 // The C side of this copy of pffft: all of its functions with C linkage, and what only C needs.
 //
-// Contract: The C types and idioms of the interface stay in this file. The public type of a setup
-// (SETUP_STRUCT) is never defined: the functions take and return pointers to it, and this file
-// converts them to Setup<L>, where L is one of the layouts of the copy. A caller's pffft_tuning_t
-// can be shorter or longer than the library's: this file completes it. The functions have the names
-// of the copy (pffft_names.h).
+// Contract: The C types and idioms of the interface stay in this file. The functions take and
+// return pointers to the public type of a setup (SETUP_STRUCT), which is the base struct of
+// Setup<L>. This file converts them to Setup<L>, where L is one of the layouts of the copy. A
+// caller's pffft_tuning_t can be shorter or longer than the library's: this file completes it. The
+// functions have the names of the copy (pffft_names.h).
 //
 // License: see pffft_priv_impl.hpp.
 
@@ -13,7 +13,7 @@
 
 #include "../pffft_config.h"
 #include "../pffft_names.h"
-#include "../pffft_setup_head.h"
+#include "../pffft_setup_head.h"  // IWYU pragma: keep (the fields of SETUP_STRUCT)
 #include "../simd/pf_backend.h"
 #include "convolution.hpp"
 #include "layout.hpp"
@@ -66,28 +66,18 @@ template <int Lanes> struct Api
   using Vec   = typename L::Vec;
   using Setup = ::Setup<L>;
 
-  // the setup of this layout behind the public type, and the public type of a setup
-  static ALWAYS_INLINE(Setup*) as_setup(SETUP_STRUCT* s) { return reinterpret_cast<Setup*>(s); }
+  // the setup of this layout behind the public type
+  static ALWAYS_INLINE(Setup*) as_setup(SETUP_STRUCT* s) { return static_cast<Setup*>(s); }
 
   static ALWAYS_INLINE(const Setup*) as_setup(const SETUP_STRUCT* s)
   {
-    return reinterpret_cast<const Setup*>(s);
-  }
-
-  static ALWAYS_INLINE(SETUP_STRUCT*) as_public(Setup* s)
-  {
-    return reinterpret_cast<SETUP_STRUCT*>(s);
-  }
-
-  static ALWAYS_INLINE(const SETUP_STRUCT*) as_public(const Setup* s)
-  {
-    return reinterpret_cast<const SETUP_STRUCT*>(s);
+    return static_cast<const Setup*>(s);
   }
 
   static ALWAYS_INLINE(SETUP_STRUCT*) new_setup(int N, pffft_transform_t transform,
                                                 const pffft_tuning_t& tuning)
   {
-    return as_public(Setup::new_setup(N, transform, tuning));
+    return Setup::new_setup(N, transform, tuning);
   }
 
   static ALWAYS_INLINE(void) destroy_setup(SETUP_STRUCT* s) { delete as_setup(s); }
@@ -163,8 +153,7 @@ template <auto Function, class... Args> NEVER_INLINE(auto) out_of_line(Args... a
 // the calls of Api<most_lanes>.
 ALWAYS_INLINE(bool) eight_lanes(const SETUP_STRUCT* s)
 {
-  return SimdBackend::has_eight &&
-         reinterpret_cast<const pffft_setup_head*>(s)->lanes != main_lanes;
+  return SimdBackend::has_eight && s->lanes != main_lanes;
 }
 
 }  // namespace
@@ -279,8 +268,7 @@ namespace {
 void call_transform(const Setup<SimdLayout<main_lanes>>* setup, const Scalar* input, Scalar* output,
                     SimdLayout<main_lanes>::Vec* scratch, pffft_direction_t direction, bool ordered)
 {
-  PF_VNAME(transform_internal)(Api<main_lanes>::as_public(setup), input, output,
-                               as_scalars(scratch), direction, ordered);
+  PF_VNAME(transform_internal)(setup, input, output, as_scalars(scratch), direction, ordered);
 }
 
 }  // namespace

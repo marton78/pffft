@@ -146,7 +146,7 @@ template <class L> struct Convolution
   {
     if (s->transform != PFFFT_REAL) return -1;
     assert(VALIGNED(in) && VALIGNED(out));
-    const Scalar factor = scaling / Scalar(s->head.N);
+    const Scalar factor = scaling / Scalar(s->N);
 
     // computed before the loop, because the loop can write over in
     const int    nyquist     = nyquist_index(s);

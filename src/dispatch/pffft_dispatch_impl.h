@@ -80,7 +80,7 @@ static const PD_T *const PD(dispatch_tables)[] = { PD_EACH_VARIANT(PD_ENTRY) };
 #ifndef PFFFT_VALIDATE_ONLY
 /* the variant that made a setup */
 static const PD_T *PD(variant_of)(const PD_SETUP *setup) {
-  return (const PD_T *)((const pffft_setup_head *)setup)->variant;
+  return (const PD_T *)setup->variant;
 }
 #endif
 

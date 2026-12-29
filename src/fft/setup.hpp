@@ -11,7 +11,8 @@
 #define PFFFT_FFT_SETUP_HPP
 
 #include "../pffft_config.h"
-#include "../pffft_setup_head.h"
+#include "../pffft_names.h"
+#include "../pffft_setup_head.h"  // IWYU pragma: keep (the fields of SETUP_STRUCT)
 #include "aligned_memory.hpp"
 #include "factors.hpp"
 #include "passes/pass_policy.hpp"
@@ -24,7 +25,6 @@
 
 #include <cstddef>
 #include <cstdlib>
-#include <type_traits>
 
 namespace {
 
@@ -58,15 +58,14 @@ template <class L> ShortFunctions<L> find_short_functions(const Plan&           
                                                           const typename Setup<L>::Kind& kind);
 #endif
 
-// A setup. The head (pffft_setup_head.h) comes first, before the fields whose
-// types depend on the layout: the functions of the API find in it which layout
-// made the setup (eight_lanes() in api.hpp).
-template <class L> struct Setup
+// A setup. The base struct is the public type of a setup. It is defined in pffft_setup_head.h, and
+// has the fields that do not depend on the layout: the length N, and the lanes, in which the
+// functions of the API find the layout that made the setup (eight_lanes() in api.hpp).
+template <class L> struct Setup : SETUP_STRUCT
 {
-  using Vec                  = typename L::Vec;
-  using Scalar               = typename L::Scalar;
-  using Thresholds           = PassThresholds<L::wide>;
-  static constexpr int lanes = L::lanes;
+  using Vec        = typename L::Vec;
+  using Scalar     = typename L::Scalar;
+  using Thresholds = PassThresholds<L::wide>;
 
   // The smallest length N of the complex transforms of transform_top_il, whose first or last pass
   // also uninterleaves or interleaves the data. Shorter transforms are slower with such a pass on
@@ -86,7 +85,6 @@ template <class L> struct Setup
     Thresholds        thresholds;        // those of the passes
   };
 
-  pffft_setup_head head;
   // The array of a transform has S scalars: S = N for a real transform,
   // S = 2*N for a complex one.
   int               Ncvec;  // the number of complex vectors in the array, S/(2*lanes)
@@ -116,14 +114,11 @@ template <class L> struct Setup
   , short_functions(find_short_functions<L>(plan, kind))
 #endif
   {
-    // eight_lanes() and the dispatcher read the head at the start of a setup
-    // (pffft_setup_head.h). The checks are in a function, because they need the complete struct.
-    static_assert(std::is_standard_layout<Setup>::value, "Setup: standard layout");
-    static_assert(offsetof(Setup, head) == 0, "Setup: the head first");
+    // The check is in a function, because it needs the complete struct.
     static_assert(alignof(Setup) <= alignof(std::max_align_t), "Setup: aligned by malloc()");
 
-    head.lanes = lanes;
-    head.N     = N;
+    this->lanes = L::lanes;
+    this->N     = N;
     setup_twiddles<L>(N, factors, kind.vec_per_elem, static_cast<Scalar*>(memory.get()),
                       pass_part());
   }
@@ -133,7 +128,10 @@ template <class L> struct Setup
   bool whole_lines() const { return (plan.first()->pf & PF_LINES) != 0; }
 
   // where the twiddles of the passes start in memory: after S - S/lanes scalars
-  Scalar* pass_part() const { return static_cast<Scalar*>(memory.get()) + 2 * Ncvec * (lanes - 1); }
+  Scalar* pass_part() const
+  {
+    return static_cast<Scalar*>(memory.get()) + 2 * Ncvec * (L::lanes - 1);
+  }
 
   // The library uses the C library only. The global operators new and delete are in the runtime
   // of C++. `new` gives a null pointer if there is no memory.
@@ -248,8 +246,8 @@ template <class L> struct Setup
     }
 
     bool top_il = false;  // transform_top_il takes the transform
-    if constexpr (lanes != 1) {
-      top_il           = !kind.real && !levels && plan.length() * lanes >= top_il_min_length;
+    if constexpr (L::lanes != 1) {
+      top_il           = !kind.real && !levels && plan.length() * L::lanes >= top_il_min_length;
       route.top_il_fwd = top_il && SplitTop<L>::fused(plan.first()->ip, plan.first()->ido);
     }
     route.long_path = levels || top_il;
@@ -259,7 +257,7 @@ template <class L> struct Setup
   static Setup* new_setup(int N, pffft_transform_t transform, const pffft_tuning_t& tuning)
   {
     const Kind    kind = kind_of(transform, tuning);
-    const int     n    = N / lanes;
+    const int     n    = N / L::lanes;
     AlignedMemory twiddles(size_t(n) * kind.vec_per_elem * sizeof(Vec));
     if (!twiddles) return nullptr;
     const Factors factors =

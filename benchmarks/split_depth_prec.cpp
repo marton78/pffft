@@ -27,7 +27,7 @@ int SPLIT_DEPTH_FN(int n, int cplx, size_t split_max_real, size_t split_max_comp
   t.split_max_complex = split_max_complex;
   s = SPLIT_NEW(n, cplx ? PFFFT_COMPLEX : PFFFT_REAL, &t);
   if (!s) return -1;
-  depth = reinterpret_cast<const Api<main_lanes>::Setup *>(s)->plan.levels;
+  depth = Api<main_lanes>::as_setup(s)->plan.levels;
   SPLIT_DESTROY(s);
   return depth;
 }
