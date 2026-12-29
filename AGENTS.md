@@ -95,6 +95,7 @@ for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of typ
 - `<cmath>`, `<cstddef>` and so on, not the headers of C.
 - `//` comments. `/* */` stays in macros of more than one line, for `/*name=*/` and unused
   parameters, and in the headers that C files include.
+- a `using` for a type such as `typename L::Vec` that a function spells twice.
 
 The script's `NOT_CLEAN` lists the directories that do not follow these rules yet. To run the
 check of the CI:
