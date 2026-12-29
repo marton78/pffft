@@ -106,7 +106,6 @@ src/dsp/pfdsp_variant_x86v3_mixer.cpp
 src/pf_concat.h
 src/pf_stack_array.hpp
 src/pffastconv.c
-src/pffft_config.h
 src/pffft_f32.cpp
 src/pffft_f64.cpp
 src/pffft_names.h
