@@ -5,8 +5,14 @@
 // Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
 // SPDX-License-Identifier: NCL
 
-// The constants M_PI, M_SQRT2 and M_SQRT1_2. math.h has them as an extension of C++, which a
-// compiler can turn off. This file defines those that math.h lacks.
+/**
+@file
+@brief The constants M_PI, M_SQRT2 and M_SQRT1_2, on every compiler.
+
+The passes and the twiddles use these constants. Most compilers define them in the header `math.h`.
+But they are no part of standard C++, so a compiler can leave them out, for example with an option
+for strict standard code. This file defines those that are missing.
+*/
 
 #ifndef PFFFT_FFT_MATH_CONSTANTS_HPP
 #define PFFFT_FFT_MATH_CONSTANTS_HPP
