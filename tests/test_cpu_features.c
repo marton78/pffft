@@ -1,5 +1,5 @@
 /* The features that pffft detects to choose a SIMD variant
-   (src/pf_cpu_features.h). x86: consistent among themselves and, where the
+   (src/cpu_features/pf_cpu_features.h). x86: consistent among themselves and, where the
    compiler can say it, the same features as its own __builtin_cpu_supports().
    32-bit Arm: the same as the kernel's list in /proc/cpuinfo (a 32-bit
    Linux kernel). 64-bit RISC-V: the same single-letter extensions as the
@@ -14,7 +14,7 @@
 #define PF_CPU_FEATURES_ARM_DETECT
 #define PF_CPU_FEATURES_RISCV_DETECT
 #define PF_CPU_FEATURES_PPC_DETECT
-#include "pf_cpu_features.h"
+#include "cpu_features/pf_cpu_features.h"
 
 #include <stdio.h>
 #include <string.h>

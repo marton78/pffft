@@ -29,7 +29,7 @@
 #define PF_CPU_FEATURES_H
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
-#  include "cpu_features/x86.h"
+#  include "x86.h"
 #  define PF_CPU_COMPILED PF_X86_COMPILED
 #  define PF_CPU_COMPILED_OTHER PF_X86_COMPILED_OTHER
 #  define PF_CPU_RUNTIME_ONLY PF_X86_RUNTIME_ONLY
@@ -38,7 +38,7 @@
 #    define pf_cpu_features() pf_x86_features()
 #  endif
 #elif defined(__arm__) && !defined(__aarch64__)
-#  include "cpu_features/arm32.h"
+#  include "arm32.h"
 #  define PF_CPU_COMPILED PF_ARM_COMPILED
 #  define PF_CPU_COMPILED_OTHER PF_ARM_COMPILED_OTHER
 #  if defined(PF_ARM_HWCAP)
@@ -46,7 +46,7 @@
 #    define pf_cpu_features() pf_arm_features()
 #  endif
 #elif defined(__riscv) && defined(__riscv_xlen) && __riscv_xlen == 64
-#  include "cpu_features/rv64.h"
+#  include "rv64.h"
 #  define PF_CPU_COMPILED PF_RV_COMPILED
 #  define PF_CPU_COMPILED_OTHER PF_RV_COMPILED_OTHER
 #  if defined(PF_RV_HWPROBE)
@@ -54,7 +54,7 @@
 #    define pf_cpu_features() pf_rv_features()
 #  endif
 #elif defined(__powerpc__) || defined(__powerpc64__) || defined(__PPC__) || defined(__ppc__) || defined(__ppc64__)
-#  include "cpu_features/ppc.h"
+#  include "ppc.h"
 #  define PF_CPU_COMPILED PF_PPC_COMPILED
 #  define PF_CPU_COMPILED_OTHER PF_PPC_COMPILED_OTHER
 #  if defined(PF_PPC_HWCAP)

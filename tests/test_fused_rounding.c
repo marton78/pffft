@@ -13,7 +13,7 @@
 #  define PF_CPU_FEATURES_ARM_DETECT
 #  define PF_CPU_FEATURES_RISCV_DETECT
 #  define PF_CPU_FEATURES_PPC_DETECT
-#  include "pf_cpu_features.h"
+#  include "cpu_features/pf_cpu_features.h"
 #endif
 
 #include <stdio.h>

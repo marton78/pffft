@@ -74,7 +74,7 @@ PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 #  define PF_CPU_FEATURES_RISCV_DETECT
 #  define PF_CPU_FEATURES_PPC_DETECT
 #endif
-#include "pf_cpu_features.h"
+#include "cpu_features/pf_cpu_features.h"
 
 typedef struct cpu_info {
   int arch;          /* PFFFT_CPU_* */

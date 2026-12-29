@@ -260,7 +260,7 @@ if (PFFFT_DISPATCH_FRONT AND DOUBLE_SOURCES)
 endif()
 # the CPU feature detection: pf_cpu_features.h and the file per architecture
 # that it includes (listed for IDEs)
-set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu_features/arm32.h
+set(PF_CPU_FEATURES_HEADERS src/cpu_features/pf_cpu_features.h src/cpu_features/x86.h src/cpu_features/arm32.h
     src/cpu_features/rv64.h src/cpu_features/ppc.h)
 # The private object library PFFFT_objects compiles the sources, and PFFFT
 # takes its objects, so that programs link the library without the C++

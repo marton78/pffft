@@ -10,7 +10,7 @@
 #    define _NO_CRT_STDIO_INLINE
 #  endif
 #  define PF_CPU_FEATURES_NO_DETECT /* the bits only */
-#  include "../pf_cpu_features.h"
+#  include "../cpu_features/pf_cpu_features.h"
 #  if !defined(PFDSP_REQUIRES_X86V3)
 #    error "src/dsp/pfdsp_variant_x86v3_carrier.cpp needs PFDSP_REQUIRES_X86V3, its requirements (src/variants/x86_64.cmake)"
 #  elif ((PF_X86_COMPILED | PF_X86_RUNTIME_ONLY) & (PFDSP_REQUIRES_X86V3)) != (PFDSP_REQUIRES_X86V3)

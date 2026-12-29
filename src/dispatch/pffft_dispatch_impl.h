@@ -30,7 +30,7 @@
 #include <stdio.h> /* FILE */
 
 #define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
-#include "../pf_cpu_features.h"
+#include "../cpu_features/pf_cpu_features.h"
 #include "../pffft_setup_head.h"
 
 /* the features of this CPU (PF_X86_*, PF_ARM_*, PF_RV_* or PF_PPC_*), from

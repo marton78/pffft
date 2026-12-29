@@ -1,4 +1,4 @@
-/* x86 and x86-64, for src/pf_cpu_features.h, which includes this file
+/* x86 and x86-64, for src/cpu_features/pf_cpu_features.h, which includes this file
    there.
 
    pf_x86_features() returns PF_X86_* bits. A bit means the program may use

@@ -149,8 +149,8 @@
 #include "pffft_names.h"
 
 #ifdef PFFFT_DISPATCH
-#  define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
-#  include "pf_cpu_features.h"      /* for pffft_dispatch_variant.hpp, with its system headers */
+#  define PF_CPU_FEATURES_NO_DETECT         /* the bits only: pffft_common.c detects */
+#  include "cpu_features/pf_cpu_features.h" /* for pffft_dispatch_variant.hpp, with its system headers */
 #  include "dispatch/pffft_dispatch_variant.hpp" /* pffft_priv_impl.hpp as a variant: hidden, with its table */
 #else
 #  include "pffft_priv_impl.hpp"

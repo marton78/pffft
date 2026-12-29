@@ -1,4 +1,4 @@
-/* 64-bit RISC-V, for src/pf_cpu_features.h, which includes this file
+/* 64-bit RISC-V, for src/cpu_features/pf_cpu_features.h, which includes this file
    there.
 
    pf_rv_features() returns PF_RV_* bits, from the Linux kernel's

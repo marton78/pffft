@@ -15,7 +15,7 @@
 # one whose requirements the compiler's
 # own flags enable already, in some configuration built (it would be no
 # better than the baseline). It checks both with a small source on
-# src/pf_cpu_features.h (try_compile). The library then holds pffft.cpp and
+# src/cpu_features/pf_cpu_features.h (try_compile). The library then holds pffft.cpp and
 # pffft_double.cpp, the baseline, each followed by the sources of the
 # variants of its precision with their flags, and src/dispatch/pffft_dispatch_f32.c and
 # src/dispatch/pffft_dispatch_f64.c, the public functions, after them. The self-test of each
@@ -33,7 +33,7 @@
 # src/dsp/pfdsp_variant_x86v3_mixer.cpp and src/dsp/pfdsp_variant_x86v3_carrier.cpp
 # for the table's x86_64_v3 (32-bit Arm: src/dsp/pfdsp_variant_armv7neon_*.cpp
 # for armv7_neon). At run time pffft_common.c (pffft) and pfdsp_dispatch.cpp
-# (pfdsp) detect the CPU's features (src/pf_cpu_features.h).
+# (pfdsp) detect the CPU's features (src/cpu_features/pf_cpu_features.h).
 #
 # provided:
 #   - function: pffft_simd_dispatch_sources(<out_front> <out_back>)  before add_library(PFFFT):
@@ -149,7 +149,7 @@ endfunction()
 # (PF_CPU_RUNTIME_ONLY: AVX512-VBMI2 on x86). Cached.
 function(_pffft_variant_probe requires flags out_var)
     # pf_cpu_features.h and the files per architecture that it includes
-    file(GLOB _hdrs "${PFFFT_SOURCE_DIR}/src/pf_cpu_features.h" "${PFFFT_SOURCE_DIR}/src/cpu_features/*.h")
+    file(GLOB _hdrs "${PFFFT_SOURCE_DIR}/src/cpu_features/*.h")
     list(SORT _hdrs)
     set(_m "")
     foreach(_f IN LISTS _hdrs)
@@ -159,7 +159,7 @@ function(_pffft_variant_probe requires flags out_var)
     string(MD5 _h "${CMAKE_CXX_COMPILER};${CMAKE_CXX_FLAGS};${CMAKE_OSX_ARCHITECTURES};${flags};${requires};${_m}")
     if (NOT DEFINED PFFFT_VARIANT_PROBE_${_h})
         set(_dir "${CMAKE_BINARY_DIR}/CMakeFiles/pffft_variant_probe")
-        file(WRITE "${_dir}/probe.cpp" "#define PF_CPU_FEATURES_NO_DETECT\n#include \"pf_cpu_features.h\"\n"
+        file(WRITE "${_dir}/probe.cpp" "#define PF_CPU_FEATURES_NO_DETECT\n#include \"cpu_features/pf_cpu_features.h\"\n"
             "#if ((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & (PFFFT_PROBE_REQUIRES)) != (PFFFT_PROBE_REQUIRES)\n#  error not enabled\n#endif\n"
             "int pffft_probe;\n")
         separate_arguments(_args NATIVE_COMMAND "${flags}")

@@ -1,4 +1,4 @@
-/* 32-bit Arm (not AArch64), for src/pf_cpu_features.h, which includes this
+/* 32-bit Arm (not AArch64), for src/cpu_features/pf_cpu_features.h, which includes this
    file there.
 
    pf_arm_features() returns PF_ARM_* bits, from the kernel's AT_HWCAP

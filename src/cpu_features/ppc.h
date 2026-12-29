@@ -1,4 +1,4 @@
-/* PowerPC, 32- and 64-bit, for src/pf_cpu_features.h, which includes this
+/* PowerPC, 32- and 64-bit, for src/cpu_features/pf_cpu_features.h, which includes this
    file there.
 
    pf_ppc_features() returns PF_PPC_* bits, from the kernel's AT_HWCAP
