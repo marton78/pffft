@@ -96,6 +96,8 @@ for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of typ
 - `//` comments. `/* */` stays in macros of more than one line, for `/*name=*/` and unused
   parameters, and in the headers that C files include.
 - a `using` for a type such as `typename L::Vec` that a function spells twice.
+- a `.hpp` or `.cpp` file includes the headers of all that it uses, and no others. A header that is
+  needed but not seen as used gets `// IWYU pragma: keep`.
 
 The script's `NOT_CLEAN` lists the directories that do not follow these rules yet. To run the
 check of the CI:

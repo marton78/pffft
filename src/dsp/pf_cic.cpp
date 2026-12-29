@@ -30,6 +30,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 // include own header first, to see missing includes
 #include "pf_cic.h"
+#include "pf_cplx.h"
 
 #include <climits>
 #include <cmath>

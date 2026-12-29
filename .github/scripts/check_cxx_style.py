@@ -18,6 +18,9 @@ src/dsp/pfdsp_dispatch_names.h. Three tools check them:
   they include the variants for AVX2 and AVX-512, with the kernels for eight
   lanes. clang-tidy sees only the code that this build compiles.
 * Rules of our own, on the text of every C++ file (TEXT_RULES below).
+* clang-tidy's misc-include-cleaner, on each .hpp and .cpp file by itself: a
+  file includes the headers of all that it uses, and no others. A header which
+  is needed but not seen as used gets // IWYU pragma: keep.
 
 The files in the directories of NOT_CLEAN are still to be cleaned: for them
 only typedef, the names and the old format are checked. --all checks them like
@@ -27,7 +30,8 @@ the others.
 of bad code. clang-tidy gets every one of the src/**/*.hpp with bad code at
 its end, and must find it in each. So it also shows that BUILD's sources
 include every file. The bad code is only in a temporary file that clang-tidy
-reads instead of the real one.
+reads instead of the real one. misc-include-cleaner gets a small file with an
+unused and a missing include.
 """
 
 import argparse
@@ -67,6 +71,17 @@ NUMERIC = (r"(?:(?:std\s*::\s*)?(?:u?int(?:8|16|32|64|ptr)_t|size_t|ptrdiff_t)|(
 # clang-tidy's checks that hold only for src/**/*.hpp
 HPP_ONLY = {"modernize-use-using", "readability-identifier-naming"}
 C_CAST = "modernize-avoid-c-style-cast"
+
+# headers about which misc-include-cleaner is wrong
+INCLUDES_IGNORED = [
+    # <cmath> includes it
+    r"math\.h",
+    # they have template specialisations, which the check does not count as used
+    r"math_constants\.hpp", r"radix_(complex|real)_.*\.hpp", r"steps_real[48]\.hpp",
+    r"cplx_block[48]\.hpp",
+    # __restrict is a keyword, and also a macro of the C library
+    r"sys/cdefs\.h",
+]
 
 
 # --- the rules of our own -------------------------------------------------
@@ -383,6 +398,55 @@ def tidy_findings(output):
             for path, line, column, message, rule in FINDING.findall(output)}
 
 
+def include_findings(files, build=None):
+    """misc-include-cleaner on each file by itself: the results. BUILD says how
+    its sources are compiled, the other files get the usual flags."""
+    ignored = ";".join(INCLUDES_IGNORED)
+    config = ("{Checks: '-*,misc-include-cleaner', "
+              f"CheckOptions: {{misc-include-cleaner.IgnoreHeaders: '{ignored}'}}}}")
+    flags = ["--", "-x", "c++", "-std=c++17", f"-I{ROOT / 'include' / 'pffft'}", f"-I{ROOT / 'include'}"]
+    if sys.platform == "darwin":
+        flags += ["-isysroot", os.environ["SDKROOT"]]
+    built = set(included_sources(build)) if build else set()
+
+    def one(path):
+        how = ["-p", build, path] if path in built else [path, *flags]
+        return run(["clang-tidy", "--quiet", f"--config={config}", *how])
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        return list(pool.map(one, files))
+
+
+def check_includes(build, files):
+    results = include_findings(files, build)
+    findings, broken = set(), []
+    for result in results:
+        findings |= tidy_findings(result.stdout)
+        if result.returncode:
+            broken.append(result.stdout)
+    for path, line, column, rule, message in sorted(findings):
+        print(f"{name(path)}:{line}:{column}: {message} [{rule}]")
+    print("".join(broken), end="")
+    ok = not findings and not broken
+    print(f"includes: {len(files)} files, {'nothing to report' if ok else 'FAILED'}")
+    return ok
+
+
+def self_test_includes():
+    with tempfile.TemporaryDirectory() as directory:
+        directory = Path(directory).resolve()
+        (directory / "a.hpp").write_text('#pragma once\n#include "b.hpp"\n')
+        (directory / "b.hpp").write_text("#pragma once\nstruct B {};\n")
+        main_file = directory / "main.cpp"
+        main_file.write_text('#include "a.hpp"\nB b;\n')
+        output = include_findings([main_file])[0].stdout
+    found = sorted(message.split()[0] for *_, message in tidy_findings(output))
+    ok = found == ["included", "no"]  # "... is not used directly", "no header providing ..."
+    if not ok:
+        print(f"self-test: includes: {output}")
+    return ok
+
+
 def is_finding(path, line, column, rule, text_lines):
     """whether a finding of clang-tidy breaks a rule of this project"""
     if rule in HPP_ONLY:
@@ -429,7 +493,10 @@ def check(build, sources, files, all_clean):
            for f in clean for line, rule, message in text_findings(f.read_text(encoding="utf-8"))]
     print("".join(f"{b}\n" for b in bad), end="")
     print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(clean)} of {len(files)} files)")
-    return ok and not bad
+    ok = ok and not bad
+
+    own = [f for f in clean if f.suffix in (".hpp", ".cpp")]
+    return check_includes(build, own) and ok
 
 
 def self_test(build, sources, files, _all_clean):
@@ -478,6 +545,7 @@ def self_test(build, sources, files, _all_clean):
             if sorted(rules) != BAD_CODE_FINDINGS:
                 print(f"self-test: {name(header)}: found {sorted(rules)} through {name(source)}")
                 ok = False
+    ok = self_test_includes() and ok
     print(f"self-test: {'passed' if ok else 'FAILED'} ({len(headers)} files, {len(sources)} sources)")
     return ok
 

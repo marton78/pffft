@@ -32,6 +32,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #endif
 // include own header first, to see missing includes
 #include "pf_mixer.h"
+#include "pf_cplx.h"
 
 #include <cmath>
 #include <cstdlib>
