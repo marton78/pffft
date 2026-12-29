@@ -345,3 +345,6 @@ pffft has the license of FFTPACK, which is BSD-like and allows use in proprietar
 is at the top of [include/pffft/pffft.h](include/pffft/pffft.h) and in [LICENSE.txt](LICENSE.txt).
 NETLIB's FFTPACK v4 has no license text, but the curators of FFTPACK v5 confirmed to Julien Pommier
 that the [same terms](http://www.cisl.ucar.edu/css/software/fftpack5/ftpk.html) apply to it.
+
+The mixers, the carrier generators and the CIC filter of PFDSP are under the BSD 3-Clause License,
+also in [LICENSE.txt](LICENSE.txt).
