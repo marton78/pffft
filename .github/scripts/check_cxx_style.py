@@ -117,7 +117,6 @@ src/fft/steps/steps_complex.hpp
 src/fft/steps/steps_real.hpp
 src/fft/steps/steps_real4.hpp
 src/fft/steps/steps_real8.hpp
-src/fft/transform.hpp
 src/pf_concat.h
 src/pf_stack_array.hpp
 src/pffastconv.c
