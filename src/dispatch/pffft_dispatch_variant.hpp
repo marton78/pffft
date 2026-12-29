@@ -13,6 +13,7 @@
 #  include "../pf_concat.h"
 #  include "../pffft_config.h"
 #  include "../pffft_names.h"
+#  include "pffft_variants.h" /* the list of the build (pffft_dispatch.h) */
 #  ifndef PFFFT_VALIDATE_ONLY
 #    include "../fft/api.hpp"
 #    include "../fft/layout.hpp"
@@ -27,17 +28,17 @@
 /* the requirements of this copy: those of the variant (src/variants/<arch>.cmake), and none for
    the baseline */
 #  ifdef PFFFT_VARIANT_ID
-#    define PFFFT_VARIANT_REQUIRES (PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID))
+#    define PFFFT_VARIANT_REQUIRES PF_VCAT(PFFFT_REQUIRES_, PFFFT_VARIANT_ID)
 #  else
 #    define PFFFT_VARIANT_REQUIRES 0u
 #  endif
 
-/* A variant's requirements (PFFFT_REQUIRES_<id>, from
-   src/variants/<arch>.cmake): the compiler's flags must enable every one
-   of them, the variant's flags of that file, but those the CPU is only
-   asked for (PF_CPU_RUNTIME_ONLY). */
+/* A variant's requirements (PFFFT_REQUIRES_<id> in pffft_variants.h): the flags of the variant
+   (src/variants/<arch>.cmake) must enable every one of them, except those that only the CPU must
+   have (PF_CPU_RUNTIME_ONLY). */
 #  if defined(PFFFT_VARIANT_ID) && (PFFFT_VARIANT_REQUIRES) + 0 == 0
-#    error "a SIMD variant (src/variants/) compiled without PFFFT_REQUIRES_<id>, its requirements"
+#    error \
+        "a SIMD variant (src/variants/) without its requirements, PFFFT_REQUIRES_<id> in pffft_variants.h"
 #  endif
 #  if ((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & (PFFFT_VARIANT_REQUIRES)) != \
       (PFFFT_VARIANT_REQUIRES)

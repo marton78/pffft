@@ -40,7 +40,8 @@
 #       decides whether this build dispatches; the sources that take the place of
 #       pffft_f32.cpp and pffft_f64.cpp, and those that go last (both empty if it does not)
 #   - function: pffft_simd_dispatch_apply(<target>)                   after add_library(PFFFT):
-#       the variants' flags and definitions; sets PFFFT_SIMD_VARIANT_COUNT_F32,
+#       the variants' flags and definitions, and the header pffft_variants.h with
+#       their list (from cmake/pffft_variants.h.in); sets PFFFT_SIMD_VARIANT_COUNT_F32,
 #       _F64 (the variants of each precision, the baseline included) and
 #       PFFFT_SIMD_VARIANT_COUNT (the larger). pffft_simd_dispatch_sources() sets
 #       PFFFT_DISPATCH_IDS (the variants built), PFFFT_DISPATCH_IDS_F32 and _F64
@@ -373,10 +374,6 @@ function(pffft_simd_dispatch_sources out_front out_back)
                     list(APPEND _kept ${_id})
                 endif()
             endforeach()
-            list(LENGTH PFFFT_DISPATCH_IDS_${_p} _n)
-            if (_n GREATER 4)
-                message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: at most 4 SIMD variants per precision (src/dispatch/pffft_dispatch_impl.h)")
-            endif()
         endif()
     endforeach()
     if (PFFFT_DISPATCH_IDS AND NOT _kept)
@@ -432,13 +429,23 @@ function(pffft_simd_dispatch_apply target)
     set(_all src/pffft_f32.cpp src/pffft_f64.cpp src/selftest/selftest_f32.cpp src/selftest/selftest_f64.cpp
              src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
              src/selftest/selftest_dispatch_f32.c src/selftest/selftest_dispatch_f64.c)
-    foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
-        target_compile_definitions(${target} PRIVATE "PFFFT_REQUIRES_${_id}=${PFFFT_DISPATCH_REQUIRES_${_id}}")
+    # the list of the variants for the sources (src/dispatch/pffft_dispatch.h)
+    foreach (_p F32 F64)
+        set(_variants_${_p} "")
+        foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_p})
+            string(APPEND _variants_${_p} " X(${_id})")
+        endforeach()
     endforeach()
+    set(_variants_requires "")
+    foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
+        string(APPEND _variants_requires "#define PFFFT_REQUIRES_${_id} (${PFFFT_DISPATCH_REQUIRES_${_id}})\n")
+    endforeach()
+    configure_file("${PFFFT_SOURCE_DIR}/cmake/pffft_variants.h.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/pffft_variants/pffft_variants.h" @ONLY)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/pffft_variants")
     set(_max 1)
     foreach (_p F32 F64)
         string(TOLOWER "${_p}" _lp)
-        set(_k 0)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_p})
             # the variant and its self-test: the same flags
             set(_src src/variants/${_id}_${_lp}.cpp src/variants/selftest_${_id}_${_lp}.cpp)
@@ -446,9 +453,8 @@ function(pffft_simd_dispatch_apply target)
             # COMPILE_FLAGS, not COMPILE_OPTIONS: CMake 3.10 knows only that one
             set_property(SOURCE ${_src} APPEND_STRING PROPERTY COMPILE_FLAGS " ${PFFFT_DISPATCH_FLAGS_${_id}}")
             set_property(SOURCE ${_src} APPEND PROPERTY COMPILE_DEFINITIONS PFFFT_VARIANT_ID=${_id})
-            math(EXPR _k "${_k} + 1")
-            target_compile_definitions(${target} PRIVATE PFFFT_${_p}_VARIANT_${_k}=${_id})
         endforeach()
+        list(LENGTH PFFFT_DISPATCH_IDS_${_p} _k)
         math(EXPR _k "${_k} + 1")
         set(PFFFT_SIMD_VARIANT_COUNT_${_p} ${_k} PARENT_SCOPE)
         if (_k GREATER _max)

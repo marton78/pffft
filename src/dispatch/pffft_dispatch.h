@@ -8,12 +8,8 @@
    says what each must hold). A variant's sources src/variants/<id>_f32.cpp
    and <id>_f64.cpp (those of its precisions) include pffft_f32.cpp or
    pffft_f64.cpp, and are compiled with its flags and
-   PFFFT_VARIANT_ID=<id>; every source of the library gets PFFFT_DISPATCH,
-   PFFFT_REQUIRES_<id>=<requires> of each variant built, and
-   PFFFT_F32_VARIANT_1, _2, ... and PFFFT_F64_VARIANT_1, _2, ... the ids of
-   each precision's in order. The baseline, compiled
-   with the compiler's own flags, is pffft_f32.cpp and pffft_f64.cpp themselves,
-   with the id baseline. Every function of a copy takes the prefix
+   PFFFT_VARIANT_ID=<id>. The baseline, compiled with the compiler's own flags,
+   is pffft_f32.cpp and pffft_f64.cpp themselves, with the id baseline. Every function of a copy takes the prefix
    pffft_<id>_ or pffftd_<id>_ (pffft_names.h) and is hidden. Each copy
    defines a table of its functions, <prefix>table, and stores a pointer to
    it in the head of every setup it makes (pffft_setup_head.h).
@@ -32,6 +28,17 @@
    selftest_<id>_f64.cpp are compiled like the sources of the same names
    without selftest_, and src/selftest/selftest_dispatch_f32.c and
    src/selftest/selftest_dispatch_f64.c have their public functions.
+
+   Every source of the library gets PFFFT_DISPATCH, and finds the header
+   pffft_variants.h, the list of the variants that the build has. CMake writes
+   it. For a build by hand, docs/platforms.md has an example. It defines
+
+     PFFFT_F32_VARIANTS(X)  X(<id>) for each variant for float besides the
+                            baseline, in order of preference, the best one last;
+                            nothing if there is none
+     PFFFT_F64_VARIANTS(X)  the same for double
+     PFFFT_REQUIRES_<id>    the CPU features that the variant needs, for each
+                            variant: bits of src/cpu_features, in parentheses
 
    Between copies only pointers and scalars pass: the copies disagree on how
    a v4sf is passed by value. */

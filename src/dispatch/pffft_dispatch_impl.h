@@ -1,8 +1,8 @@
 /* One precision of the public functions that deal with the SIMD variants
    (pffft_tuning_t.variant). Included by pffft_dispatch_f32.c and
    pffft_dispatch_f64.c, once each, with PD_PREFIX the public prefix (pffft_ or
-   pffftd_), PD_SETUP and PD_SCALAR, and PD_VARIANT_1 to _4, the ids of the
-   precision's variants above the baseline in order of preference.
+   pffftd_), PD_SETUP and PD_SCALAR, and PD_VARIANTS the list of the precision's
+   variants (PFFFT_F32_VARIANTS or PFFFT_F64_VARIANTS, pffft_dispatch.h).
 
    A build that dispatches at run time (PFFFT_DISPATCH, pffft_dispatch.h) has
    several variants. All public functions but those of pffft_common.c are here,
@@ -20,6 +20,7 @@
 #  define PD_PREFIX pffft_
 #  define PD_SETUP PFFFT_Setup
 #  define PD_SCALAR float
+#  define PD_VARIANTS PFFFT_F32_VARIANTS
 #endif
 
 #include "../pf_concat.h"
@@ -39,67 +40,32 @@
 #define PF_CPU_FEATURES_NO_DETECT /* the bits only: pffft_common.c detects */
 #include "../cpu_features/pf_cpu_features.h"
 #include "../pffft_setup_head.h"
+#include "pffft_variants.h" /* the list of the build (pffft_dispatch.h) */
 
 /* the features of this CPU (PF_X86_*, PF_ARM_*, PF_RV_* or PF_PPC_*), from
    pffft_common.c, which detects them once */
 PFFFT_HIDDEN unsigned pffft_priv_cpu_features(void);
 
-/* The variants above the baseline of each precision, in order of
-   preference (those of the table, src/variants/<architecture>.cmake, that
-   the build compiles): PFFFT_F32_VARIANT_1 to _4 and PFFFT_F64_VARIANT_1 to
-   _4 their ids, PFFFT_REQUIRES_<id> their requirements. */
-#if defined(PFFFT_F32_VARIANT_5) || defined(PFFFT_F64_VARIANT_5)
-#  error "pffft_dispatch_impl.h: at most 4 SIMD variants above the baseline per precision"
-#endif
-#if defined(PFFFT_VARIANT_1)
-#  error "pffft_dispatch_impl.h: PFFFT_VARIANT_1... are now PFFFT_F32_VARIANT_1... and PFFFT_F64_VARIANT_1..., one list per precision"
-#endif
-#define PFFFT_REQUIRES_OF(id) (PF_VCAT(PFFFT_REQUIRES_, id)) /* A|B: in parentheses */
+/* whether the compiler's flags here, those of the baseline, enable the
+   requirements of a variant already. Then it never runs (dispatch_has below). */
+#define PFFFT_COVERED(id)                                                      \
+  (((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & PF_VCAT(PFFFT_REQUIRES_, id)) == \
+   PF_VCAT(PFFFT_REQUIRES_, id))
 
-#define PFFFT_COVERED(id) \
-  (((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & PFFFT_REQUIRES_OF(id)) == PFFFT_REQUIRES_OF(id))
-
-/* a variant whose requirements the compiler's flags here, the baseline's,
-   enable already never runs (dispatch_has below); a build by hand where
-   that holds for all of them gains nothing (CMake does not dispatch then) */
+/* A build by hand gains nothing if that holds for all variants. CMake does not
+   dispatch then. */
+#define PFFFT_OR_NOT_COVERED(id) || !PFFFT_COVERED(id)
 #if !defined(PFFFT_VALIDATE_ONLY) && \
-    !((defined(PFFFT_F32_VARIANT_1) && !PFFFT_COVERED(PFFFT_F32_VARIANT_1)) || \
-      (defined(PFFFT_F32_VARIANT_2) && !PFFFT_COVERED(PFFFT_F32_VARIANT_2)) || \
-      (defined(PFFFT_F32_VARIANT_3) && !PFFFT_COVERED(PFFFT_F32_VARIANT_3)) || \
-      (defined(PFFFT_F32_VARIANT_4) && !PFFFT_COVERED(PFFFT_F32_VARIANT_4)) || \
-      (defined(PFFFT_F64_VARIANT_1) && !PFFFT_COVERED(PFFFT_F64_VARIANT_1)) || \
-      (defined(PFFFT_F64_VARIANT_2) && !PFFFT_COVERED(PFFFT_F64_VARIANT_2)) || \
-      (defined(PFFFT_F64_VARIANT_3) && !PFFFT_COVERED(PFFFT_F64_VARIANT_3)) || \
-      (defined(PFFFT_F64_VARIANT_4) && !PFFFT_COVERED(PFFFT_F64_VARIANT_4)))
-#  warning "runtime SIMD dispatch: the compiler's flags enable every variant already (or none is given, PFFFT_F32_VARIANT_1...): build without PFFFT_DISPATCH and src/variants/"
+    !(0 PFFFT_F32_VARIANTS(PFFFT_OR_NOT_COVERED) PFFFT_F64_VARIANTS(PFFFT_OR_NOT_COVERED))
+#  warning "runtime SIMD dispatch: the compiler's flags enable every variant of pffft_variants.h already, or it has none: build without PFFFT_DISPATCH and src/variants/"
 #endif
 
 #define PD_T PD(variant_t)
 PFFFT_VARIANT_TABLE_TYPE(PD_T, PD_SETUP, PD_SCALAR)
 #define PD_TABLE(id) PF_VCAT3(PD_PREFIX, id, _table)
 
-/* PD_EACH_VARIANT(X): X(id) for each variant, the baseline first */
-#ifdef PD_VARIANT_1
-#  define PD_WITH_1(X) X(PD_VARIANT_1)
-#else
-#  define PD_WITH_1(X)
-#endif
-#ifdef PD_VARIANT_2
-#  define PD_WITH_2(X) X(PD_VARIANT_2)
-#else
-#  define PD_WITH_2(X)
-#endif
-#ifdef PD_VARIANT_3
-#  define PD_WITH_3(X) X(PD_VARIANT_3)
-#else
-#  define PD_WITH_3(X)
-#endif
-#ifdef PD_VARIANT_4
-#  define PD_WITH_4(X) X(PD_VARIANT_4)
-#else
-#  define PD_WITH_4(X)
-#endif
-#define PD_EACH_VARIANT(X) X(baseline) PD_WITH_1(X) PD_WITH_2(X) PD_WITH_3(X) PD_WITH_4(X)
+/* X(id) for each variant, the baseline first */
+#define PD_EACH_VARIANT(X) X(baseline) PD_VARIANTS(X)
 
 /* the tables of the variants */
 #define PD_EXTERN(id) extern const PD_T PD_TABLE(id) PFFFT_HIDDEN;
@@ -315,3 +281,4 @@ const char *PD(variant_name)(int k) { return k == 1 ? PD_SIMD_ARCH() : NULL; }
 #undef PD_PREFIX
 #undef PD_SETUP
 #undef PD_SCALAR
+#undef PD_VARIANTS

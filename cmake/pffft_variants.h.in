@@ -1,0 +1,11 @@
+/* The SIMD variants of this build besides the baseline, written by CMake
+   (cmake/simd_dispatch.cmake). src/dispatch/pffft_dispatch.h explains the macros. */
+
+#ifndef PFFFT_VARIANTS_H
+#define PFFFT_VARIANTS_H
+
+#define PFFFT_F32_VARIANTS(X)@_variants_F32@
+#define PFFFT_F64_VARIANTS(X)@_variants_F64@
+
+@_variants_requires@
+#endif /* PFFFT_VARIANTS_H */

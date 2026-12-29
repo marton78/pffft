@@ -34,9 +34,9 @@
 # does not take the flags or its own flags enable <requires> already:
 #   compile its sources with the flags and -DPFFFT_VARIANT_ID=<id>, right
 #     after pffft_f32.cpp or pffft_f64.cpp and its self-test;
-#   define PFFFT_F32_VARIANT_<k>=<id> (PFFFT_F64_VARIANT_<k>; k: its place
-#     among the variants of the precision built) and
-#     PFFFT_REQUIRES_<id>=<requires> for every source of the library.
+#   add it to the lists PFFFT_F32_VARIANTS and PFFFT_F64_VARIANTS of the header
+#     pffft_variants.h, which CMake writes, and define PFFFT_REQUIRES_<id> as
+#     (<requires>) there. src/dispatch/pffft_dispatch.h explains this header.
 
 # x86_64_v4, double precision only: complex transforms with eight lanes of
 # 512 bits (src/simd/pf_avx512_f64.h), the rest four-lane with AVX-512's 32

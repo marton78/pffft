@@ -83,23 +83,32 @@ The comment at the top of `src/variants/x86_64.cmake` has the rules. The most im
   `#include "../pffft_f32.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_f64.cpp"`, and its
   self-test `selftest_<id>_f32.cpp` or `selftest_<id>_f64.cpp`. Copy the self-test of another variant
   and change the name in it.
-- There can be up to four variants per precision besides the baseline.
 
 ### Several variants by hand
 
-A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, the ids of the
-variants of each precision in order, and the features of each. The sources of a variant also get its
-flags and its id. For x86-64 with Clang:
+A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, and include a header
+that you write, `pffft_variants.h`: the variants of each precision, the best one last, and the features
+that each needs. The sources of a variant also get its flags and its id. For x86-64 with Clang:
 
 ```sh
-DEF="-DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
-CF="-O3 -Isrc -Iinclude -Iinclude/pffft $DEF"
+mkdir -p variants
+cat > variants/pffft_variants.h << 'EOF'
+#define PFFFT_F32_VARIANTS(X) X(x86_64_v3)
+#define PFFFT_F64_VARIANTS(X) X(x86_64_v3) X(x86_64_v4)
+#define PFFFT_REQUIRES_x86_64_v3 (PF_X86_V3)
+#define PFFFT_REQUIRES_x86_64_v4 (PF_X86_V4|PF_X86_AVX512VBMI2)
+EOF
+CF="-O3 -DPFFFT_DISPATCH -Ivariants -Isrc -Iinclude -Iinclude/pffft"
 CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti"   # GCC: also -ffp-contract=on
 cc $CF -std=c99 -c src/pffft_common.c src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
 c++ $CXXF -c src/pffft_f32.cpp src/pffft_f64.cpp
 c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp
+c++ $CXXF -march=x86-64-v4 -DPFFFT_VARIANT_ID=x86_64_v4 -c src/variants/x86_64_v4_f64.cpp
 ar rcs libpffft.a *.o
 ```
+
+Every variant in the lists needs its object. A precision without variants has an empty list, as in
+`#define PFFFT_F64_VARIANTS(X)`.
 
 `pffft_dispatch_f32.c` has the public functions for `float`, `pffft_dispatch_f64.c` those for `double`.
 Without the second one, programs that use `double` do not link.
