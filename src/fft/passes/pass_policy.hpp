@@ -167,12 +167,9 @@ struct PassThresholds
   size_t pf_min, ln_min;
 };
 
-// written out, not derived from the other: the setup stays a type of
-// standard layout
 template <>
-struct PassThresholds<true>
+struct PassThresholds<true> : PassThresholds<false>
 {
-  size_t pf_min, ln_min;
   size_t rows_min, rows_max;
   size_t ri_min, ri4_max, ri6_max, ri8_max;
 };
