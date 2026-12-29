@@ -10,9 +10,9 @@
 // the layout of four lanes keeps them whether a vector is one register
 // (SSE, NEON f32), two (SSE2 and NEON f64) or four scalars.
 // A copy has one or two layouts:
-//   - SimdLayout<main_lanes>, of the struct PF_OPS, with four lanes, or with one in a
+//   - MainLayout, of the struct PF_OPS, with four lanes, or with one in a
 //     build without SIMD: it takes every transform;
-//   - SimdLayout<8>, of the struct PF_OPS_EIGHT, where the compiler's flags
+//   - EightLayout, of the struct PF_OPS_EIGHT, where the compiler's flags
 //     target a backend with eight lanes: it takes complex transforms, and
 //     real ones if the backend has real_transforms.
 // Kernels take the layout, and reach the backend through it. The macros of
@@ -164,13 +164,15 @@ struct Layout
 
 // The lanes of the layout that takes every transform: four, or one in a build without SIMD
 constexpr int main_lanes = PF_OPS::lanes;
-// The most lanes of a layout of this copy: eight if the backend has them, else main_lanes. The
-// functions that are not templates name the layout with eight lanes by this constant: the compiler
-// checks their code for eight lanes in every copy.
+// The most lanes of a layout of this copy: eight if the backend has them, else main_lanes.
 constexpr int most_lanes = SimdBackend::has_eight ? 8 : main_lanes;
 
-// The layouts of this copy: SimdLayout<main_lanes> and SimdLayout<most_lanes>
+// The layouts of this copy: MainLayout takes every transform, EightLayout has eight lanes. In a
+// copy without eight lanes, EightLayout is MainLayout. So the compiler checks the code for eight
+// lanes in every copy, also in the functions that are not templates.
 template <int Lanes> using SimdLayout = Layout<SimdBackend, Lanes>;
+using MainLayout                      = SimdLayout<main_lanes>;
+using EightLayout                     = SimdLayout<most_lanes>;
 
 // the scalar type of this copy, for the functions that are not templates:
 // float written there compiles in the f64 copies too, and loses precision

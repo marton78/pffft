@@ -107,8 +107,6 @@ static bool same_backend()
 
 #if (SIMD_SZ == 4)
 
-using MainLayout = SimdLayout<main_lanes>;
-
 // The operations with several outputs, on unions. They write vectors of their
 // own first: a member of a packed union (some backends' Union) does not
 // bind to a reference.
@@ -562,7 +560,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   numErrs += OpsTest<MainLayout>().errors();
-  if constexpr (SimdBackend::has_eight) numErrs += OpsTest<SimdLayout<most_lanes>>().errors();
+  if constexpr (SimdBackend::has_eight) numErrs += OpsTest<EightLayout>().errors();
 
   return numErrs;
 }

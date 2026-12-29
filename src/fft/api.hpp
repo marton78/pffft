@@ -54,16 +54,11 @@ PF_EXTERN_C const char* PF_VNAME(simd_arch)(void) { return VARCH; }
 
 namespace {
 
-// The functions of the API that need a setup, for the setups with this number of lanes. The
-// functions with C linkage below choose between Api<main_lanes> and, in a copy with eight lanes,
-// Api<most_lanes>.
-//
-// The setups have the public type, and each function converts the pointer to the setup of its
-// layout.
+// The functions of the API that need a setup, for the setups with this number of lanes. The setups
+// have the public type, and each function converts the pointer to the setup of its layout.
 template <int Lanes> struct Api
 {
   using L     = SimdLayout<Lanes>;
-  using Vec   = typename L::Vec;
   using Setup = ::Setup<L>;
 
   // the setup of this layout behind the public type
@@ -140,9 +135,14 @@ template <int Lanes> struct Api
   }
 };
 
-// Calls a function of Api<most_lanes>. The compiler must not inline that one in the functions
-// below: the code for the main layout, which is inlined there, keeps its registers and its stack
-// frame.
+// The functions with C linkage below choose between these two: MainApi has the functions for the
+// setups with main_lanes, EightApi those for the setups with eight lanes. In a copy without eight
+// lanes, EightApi is MainApi, and eight_lanes() is always false.
+using MainApi  = Api<main_lanes>;
+using EightApi = Api<most_lanes>;
+
+// Calls a function of EightApi. The compiler must not inline that one in the functions below:
+// the code for the main layout, which is inlined there, keeps its registers and its stack frame.
 template <auto Function, class... Args> NEVER_INLINE(auto) out_of_line(Args... args)
 {
   return Function(args...);
@@ -150,7 +150,7 @@ template <auto Function, class... Args> NEVER_INLINE(auto) out_of_line(Args... a
 
 // Whether s is a setup with eight lanes: its head says so (pffft_setup_head.h). Only a copy with
 // eight lanes makes such setups. Elsewhere the answer is a constant, and the compiler leaves out
-// the calls of Api<most_lanes>.
+// the calls of EightApi.
 ALWAYS_INLINE(bool) eight_lanes(const SETUP_STRUCT* s)
 {
   return SimdBackend::has_eight && s->lanes != main_lanes;
@@ -215,16 +215,16 @@ static SETUP_STRUCT* new_setup(int N, pffft_transform_t transform, const pffft_t
     // - whose arrays have at most eight_lanes_max_complex and at most split_max_real bytes. Longer
     //   ones are faster with four lanes and a split.
     constexpr int lanes = most_lanes;
-    const bool    real  = SimdLayout<most_lanes>::has_real && transform == PFFFT_REAL;
+    const bool    real  = EightLayout::has_real && transform == PFFFT_REAL;
     if ((real || transform == PFFFT_COMPLEX) && N % ((real ? 2 : 1) * lanes * lanes) == 0) {
       size_t bytes = (real ? 1 : 2) * size_t(N) * sizeof(Scalar);
       size_t limit = t.eight_lanes_max_complex;
       if (real) limit = limit < t.split_max_real ? limit : t.split_max_real;
       else if (limit == size_t(-1)) limit = t.split_max_complex;
-      if (bytes <= limit) return Api<most_lanes>::new_setup(N, transform, t);
+      if (bytes <= limit) return EightApi::new_setup(N, transform, t);
     }
   }
-  return Api<main_lanes>::new_setup(N, transform, t);
+  return MainApi::new_setup(N, transform, t);
 }
 
 PF_EXTERN_C SETUP_STRUCT* PF_VNAME(new_setup)(int N, pffft_transform_t transform)
@@ -245,8 +245,8 @@ PF_EXTERN_C SETUP_STRUCT* PF_VNAME(priv_new_setup_tuned)(int N, pffft_transform_
 PF_EXTERN_C void PF_VNAME(destroy_setup)(SETUP_STRUCT* s)
 {
   if (!s) return;
-  if (eight_lanes(s)) Api<most_lanes>::destroy_setup(s);
-  else Api<main_lanes>::destroy_setup(s);
+  if (eight_lanes(s)) EightApi::destroy_setup(s);
+  else MainApi::destroy_setup(s);
 }
 
 // ---- the transforms and the convolutions ----
@@ -259,14 +259,14 @@ PF_EXTERN_C NEVER_INLINE(void)
 PF_VNAME(transform_internal)(const SETUP_STRUCT* s, const Scalar* input, Scalar* output,
                              Scalar* work, pffft_direction_t direction, bool ordered)
 {
-  Api<main_lanes>::transform(s, input, output, work, direction, ordered);
+  MainApi::transform(s, input, output, work, direction, ordered);
 }
 
 namespace {
 
 // transform.hpp says what it is for
-void call_transform(const Setup<SimdLayout<main_lanes>>* setup, const Scalar* input, Scalar* output,
-                    SimdLayout<main_lanes>::Vec* scratch, pffft_direction_t direction, bool ordered)
+void call_transform(const Setup<MainLayout>* setup, const Scalar* input, Scalar* output,
+                    MainLayout::Vec* scratch, pffft_direction_t direction, bool ordered)
 {
   PF_VNAME(transform_internal)(setup, input, output, as_scalars(scratch), direction, ordered);
 }
@@ -277,10 +277,10 @@ PF_EXTERN_C void PF_VNAME(transform)(const SETUP_STRUCT* s, const Scalar* input,
                                      Scalar* work, pffft_direction_t direction)
 {
   if (eight_lanes(s)) {
-    assert(Api<most_lanes>::is_work_array(work));
-    return out_of_line<Api<most_lanes>::transform>(s, input, output, work, direction, false);
+    assert(EightApi::is_work_array(work));
+    return out_of_line<EightApi::transform>(s, input, output, work, direction, false);
   }
-  assert(Api<main_lanes>::is_work_array(work));
+  assert(MainApi::is_work_array(work));
   PF_VNAME(transform_internal)(s, input, output, work, direction, false);
 }
 
@@ -289,40 +289,39 @@ PF_EXTERN_C void PF_VNAME(transform_ordered)(const SETUP_STRUCT* s, const Scalar
                                              pffft_direction_t direction)
 {
   if (eight_lanes(s)) {
-    assert(Api<most_lanes>::is_work_array(work));
-    return out_of_line<Api<most_lanes>::transform>(s, input, output, work, direction, true);
+    assert(EightApi::is_work_array(work));
+    return out_of_line<EightApi::transform>(s, input, output, work, direction, true);
   }
-  assert(Api<main_lanes>::is_work_array(work));
+  assert(MainApi::is_work_array(work));
   PF_VNAME(transform_internal)(s, input, output, work, direction, true);
 }
 
 PF_EXTERN_C void PF_VNAME(zreorder)(const SETUP_STRUCT* s, const Scalar* in, Scalar* out,
                                     pffft_direction_t direction)
 {
-  if (eight_lanes(s)) return out_of_line<Api<most_lanes>::zreorder>(s, in, out, direction);
-  Api<main_lanes>::zreorder(s, in, out, direction);
+  if (eight_lanes(s)) return out_of_line<EightApi::zreorder>(s, in, out, direction);
+  MainApi::zreorder(s, in, out, direction);
 }
 
 PF_EXTERN_C void PF_VNAME(zconvolve_accumulate)(const SETUP_STRUCT* s, const Scalar* a,
                                                 const Scalar* b, Scalar* ab, Scalar scaling)
 {
-  if (eight_lanes(s))
-    return out_of_line<Api<most_lanes>::zconvolve_accumulate>(s, a, b, ab, scaling);
-  Api<main_lanes>::zconvolve_accumulate(s, a, b, ab, scaling);
+  if (eight_lanes(s)) return out_of_line<EightApi::zconvolve_accumulate>(s, a, b, ab, scaling);
+  MainApi::zconvolve_accumulate(s, a, b, ab, scaling);
 }
 
 PF_EXTERN_C void PF_VNAME(zconvolve_scale)(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
                                            Scalar* ab, Scalar scaling)
 {
-  if (eight_lanes(s)) return out_of_line<Api<most_lanes>::zconvolve_scale>(s, a, b, ab, scaling);
-  Api<main_lanes>::zconvolve_scale(s, a, b, ab, scaling);
+  if (eight_lanes(s)) return out_of_line<EightApi::zconvolve_scale>(s, a, b, ab, scaling);
+  MainApi::zconvolve_scale(s, a, b, ab, scaling);
 }
 
 PF_EXTERN_C void PF_VNAME(zconvolve)(const SETUP_STRUCT* s, const Scalar* a, const Scalar* b,
                                      Scalar* ab)
 {
-  if (eight_lanes(s)) return out_of_line<Api<most_lanes>::zconvolve>(s, a, b, ab);
-  Api<main_lanes>::zconvolve(s, a, b, ab);
+  if (eight_lanes(s)) return out_of_line<EightApi::zconvolve>(s, a, b, ab);
+  MainApi::zconvolve(s, a, b, ab);
 }
 
 // Real transforms only: -1 for the complex setups
@@ -330,22 +329,21 @@ PF_EXTERN_C int PF_VNAME(zconvert_zp)(const SETUP_STRUCT* s, const Scalar* in, S
                                       Scalar scaling)
 {
   if (eight_lanes(s)) {
-    if constexpr (SimdLayout<most_lanes>::has_real)
-      return out_of_line<Api<most_lanes>::zconvert_zp>(s, in, out, scaling);
+    if constexpr (EightLayout::has_real)
+      return out_of_line<EightApi::zconvert_zp>(s, in, out, scaling);
     return -1;
   }
-  return Api<main_lanes>::zconvert_zp(s, in, out, scaling);
+  return MainApi::zconvert_zp(s, in, out, scaling);
 }
 
 PF_EXTERN_C int PF_VNAME(zconvolve_zp)(const SETUP_STRUCT* s, const Scalar* x, const Scalar* hzp,
                                        Scalar* ab)
 {
   if (eight_lanes(s)) {
-    if constexpr (SimdLayout<most_lanes>::has_real)
-      return out_of_line<Api<most_lanes>::zconvolve_zp>(s, x, hzp, ab);
+    if constexpr (EightLayout::has_real) return out_of_line<EightApi::zconvolve_zp>(s, x, hzp, ab);
     return -1;
   }
-  return Api<main_lanes>::zconvolve_zp(s, x, hzp, ab);
+  return MainApi::zconvolve_zp(s, x, hzp, ab);
 }
 
 #endif  // PFFFT_FFT_API_HPP

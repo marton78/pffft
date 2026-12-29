@@ -64,8 +64,8 @@ preprocessor picked.
 
 | Layout | Lanes | Transforms |
 |---|---|---|
-| `SimdLayout<main_lanes>` | 4, or 1 in the one-lane scalar code | all. Long ones are split with four lanes only |
-| `SimdLayout<8>` | 8: f32 with AVX2 and FMA or with 256-bit registers on RISC-V, f64 with AVX-512 | complex, length a multiple of 64, up to a limit; f32 on RISC-V also real, length a multiple of 128; never split |
+| `MainLayout` | 4, or 1 in the one-lane scalar code | all. Long ones are split with four lanes only |
+| `EightLayout` | 8: f32 with AVX2 and FMA or with 256-bit registers on RISC-V, f64 with AVX-512 | complex, length a multiple of 64, up to a limit; f32 on RISC-V also real, length a multiple of 128; never split |
 
 ## What happens in a transform
 
@@ -92,7 +92,7 @@ The kernels and the code around them are in class templates, most with a file of
 
 | Files in `src/fft/` | Content |
 |---|---|
-| `api.hpp` | `Api`: the functions of the API for a number of lanes. The C functions of the copy, which choose `Api<main_lanes>` or `Api<most_lanes>` |
+| `api.hpp` | `Api`: the functions of the API for a number of lanes. The C functions of the copy, which choose `MainApi` or `EightApi` |
 | `setup.hpp`, `factors.hpp` | `Setup`: the twiddles, the plan and the route of a transform; the order of the factors |
 | `aligned_memory.hpp` | `AlignedMemory`: owns a block of the library's aligned memory |
 | `twiddles.hpp` | How the twiddles are computed: `Roots`, one octant of the roots of unity as the table for the others |
