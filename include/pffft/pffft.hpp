@@ -1120,12 +1120,8 @@ class PFAlloc {
 
     PFAlloc() {
     }
-    PFAlloc(const PFAlloc&) {
-    }
     template <class U>
       PFAlloc (const PFAlloc<U>&) {
-    }
-    ~PFAlloc() {
     }
 
     size_type max_size () const {
