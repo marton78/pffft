@@ -73,9 +73,9 @@
 #  pragma GCC diagnostic warning "-Wfloat-conversion"
 #endif
 
-#include "pffft_config.h"
+#include "pffft_config.h"  // IWYU pragma: keep
 #include "pffft_priv_impl.hpp"  // IWYU pragma: keep
-#include "pffft_double.h"
+#include "pffft_double.h"  // IWYU pragma: keep (builds which do not dispatch)
 
 #if defined(__clang__)
 #  pragma clang diagnostic pop

@@ -107,7 +107,7 @@
 #ifndef PFFFT_DOUBLE_H
 #define PFFFT_DOUBLE_H
 
-#include "pffft_types.h"
+#include "pffft_types.h" /* IWYU pragma: export */
 
 #ifdef __cplusplus
 extern "C" {

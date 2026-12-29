@@ -45,7 +45,9 @@
 #include <complex>
 #include <vector>
 #include <limits>
+#include <new> // IWYU pragma: keep (placement new)
 #include <cassert>
+#include <cstddef>
 #include <utility>
 
 // move semantics and '= delete' need C++11 (MSVC 2015 does not raise __cplusplus)
