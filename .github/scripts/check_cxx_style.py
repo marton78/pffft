@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Check the style of the C++ files in src/.
+"""Check the style of the C++ files.
 
     pip install -r .github/clang-tools.txt        (in a virtual environment)
     cmake -S . -B build_style -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     python3 .github/scripts/check_cxx_style.py build_style
 
-The C++ files are src/**/*.hpp, src/**/*.cpp, the headers in src/simd and
-src/dsp/pfdsp_dispatch_names.h. Three tools check them:
+The C++ files are include/pffft/pffft.hpp and every .hpp, .cpp and .h file
+of src/, except the headers which C sources include (C_HEADERS_OF_SRC below).
+Three tools check them:
 
 * clang-format: src/**/*.hpp must stay as .clang-format leaves them. The
-  older files keep their layout.
+  other files keep their layout.
 * clang-tidy (.clang-tidy), through the sources that include a file: no C
   cast and no class with only some of the special member functions, in any C++
   file; typedef and the names of types only in src/**/*.hpp. The files in
-  src/**/*.hpp are parts of one translation unit and do not compile alone.
+  src/**/*.hpp are parts of one translation unit, so clang-tidy sees them
+  through their sources. It reads pffft.hpp by itself.
   BUILD, the build directory, says how CMake compiles the sources. On x86-64
   they include the variants for AVX2 and AVX-512, with the kernels for eight
   lanes. clang-tidy sees only the code that this build compiles.
@@ -22,16 +24,12 @@ src/dsp/pfdsp_dispatch_names.h. Three tools check them:
   file includes the headers of all that it uses, and no others. A header which
   is needed but not seen as used gets // IWYU pragma: keep.
 
-The files in the directories of NOT_CLEAN are still to be cleaned: for them
-only typedef, the names and the old format are checked. --all checks them like
-the others.
-
 --self-test shows that each check can fail. The text rules run on small pieces
 of bad code. clang-tidy gets every one of the src/**/*.hpp with bad code at
-its end, before the #endif of its guard, and must find it in each. So it also shows that BUILD's sources
-include every file. The bad code is only in a temporary file that clang-tidy
-reads instead of the real one. misc-include-cleaner gets a small file with an
-unused and a missing include.
+its end, before the #endif of its guard, and must find it in each. So it also
+shows that BUILD's sources include every file. The bad code is only in a
+temporary file that clang-tidy reads instead of the real one.
+misc-include-cleaner gets a small file with an unused and a missing include.
 """
 
 import argparse
@@ -47,25 +45,32 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 VERSIONS = ROOT / ".github" / "clang-tools.txt"
 
-# directories whose files do not follow the newer rules yet (not their
-# subdirectories): remove a line when its files are clean
-NOT_CLEAN = [
-    "src",
-    "src/cpu_features",
-    "src/dispatch",
-    "src/fft",
-    "src/fft/passes",
-    "src/fft/steps",
-    "src/selftest",
-    "src/simd",
-    "src/variants",
-]
+# The headers of src/ which C sources include: they keep /* */ comments and C
+# casts. Each with the reason.
+C_HEADERS_OF_SRC = {
+    "src/pffft_config.h": "pffft_common.c and the dispatchers",
+    "src/pffft_tuning.h": "pffft_common.c",
+    "src/pf_concat.h": "pffft_dispatch_impl.h, of the C dispatchers",
+    "src/pffft_setup_head.h": "pffft_dispatch_impl.h",
+    "src/dispatch/pffft_dispatch.h": "the C dispatchers",
+    "src/dispatch/pffft_dispatch_impl.h": "pffft_dispatch_f32.c and pffft_dispatch_f64.c",
+    "src/cpu_features/arm32.h": "pf_cpu_features.h",
+    "src/cpu_features/pf_cpu_features.h": "pffft_common.c and tests in C",
+    "src/cpu_features/ppc.h": "pf_cpu_features.h",
+    "src/cpu_features/rv64.h": "pf_cpu_features.h",
+    "src/cpu_features/x86.h": "pf_cpu_features.h",
+    "src/dsp/pfdsp_dispatch.h": "tests in C",
+    "src/dsp/pfdsp_dispatch_carrier.h": "tests in C",
+    "src/dsp/pfdsp_dispatch_mixer.h": "tests in C",
+}
+# the public C++ header, which works with C++98: typedef and its names stay
+PUBLIC_HPP = ROOT / "include" / "pffft" / "pffft.hpp"
 
 # the sources that include the C++ files
 SOURCE = re.compile(r"src/(pffft_f(32|64)|selftest/selftest_f(32|64)|variants/\w+|dsp/\w+)\.cpp")
 
 # the types that a conversion writes as T(x)
-NUMERIC = (r"(?:(?:std\s*::\s*)?(?:u?int(?:8|16|32|64|ptr)_t|size_t|ptrdiff_t)|(?:\w+\s*::\s*)*Scalar"
+NUMERIC = (r"(?:(?:(?:::\s*)?std\s*::\s*)?(?:u?int(?:8|16|32|64|ptr)_t|size_t|ptrdiff_t)|(?:\w+\s*::\s*)*Scalar"
            r"|float|double|int|unsigned|long|short|char|bool)(?![\w:])")
 
 # clang-tidy's checks that hold only for src/**/*.hpp
@@ -345,8 +350,6 @@ BAD_CODE_FINDINGS = sorted(
 BAD_FORMATS = ["struct  Fixture { } ;\n", "struct A {};\nstruct B {};\n"]
 
 FORMAT = ["clang-format", "--dry-run", "-Werror"]
-# the format of the files of NOT_CLEAN
-OLD_FORMAT = "--style={BasedOnStyle: InheritParentConfig, SeparateDefinitionBlocks: Leave}"
 FINDING = re.compile(r"^(.+?):(\d+):(\d+): (?:warning|error): (.*) \[([\w.-]+)[^\]]*\]$", re.M)
 
 
@@ -360,14 +363,18 @@ def name(path):
     return Path(os.path.relpath(path, ROOT)).as_posix()
 
 
-def is_clean(path):
-    return name(path.parent) not in NOT_CLEAN
+def is_in_src(path):
+    return path.is_relative_to(ROOT / "src")
 
 
 def cxx_files():
+    c_headers = {ROOT / f for f in C_HEADERS_OF_SRC}
+    missing = [name(f) for f in c_headers if not f.exists()]
+    if missing:
+        sys.exit(f"C_HEADERS_OF_SRC names files which do not exist: {sorted(missing)}")
     src = ROOT / "src"
-    return sorted([*src.rglob("*.hpp"), *src.rglob("*.cpp"), *src.glob("simd/*.h"),
-                   src / "dsp" / "pfdsp_dispatch_names.h"])
+    files = {*src.rglob("*.hpp"), *src.rglob("*.cpp"), *src.rglob("*.h")} - c_headers
+    return sorted([*files, PUBLIC_HPP])
 
 
 def check_versions():
@@ -404,19 +411,26 @@ def tidy_findings(output):
             for path, line, column, message, rule in FINDING.findall(output)}
 
 
+def header_flags(path):
+    """the flags for a file which no source of the build is"""
+    flags = ["-x", "c++", "-std=c++17", f"-I{ROOT / 'include' / 'pffft'}", f"-I{ROOT / 'include'}"]
+    if path == PUBLIC_HPP:  # both precisions
+        flags += ["-DPFFFT_ENABLE_FLOAT", "-DPFFFT_ENABLE_DOUBLE"]
+    if sys.platform == "darwin":
+        flags += ["-isysroot", os.environ["SDKROOT"]]
+    return flags
+
+
 def include_findings(files, build=None):
     """misc-include-cleaner on each file by itself: the results. BUILD says how
     its sources are compiled, the other files get the usual flags."""
     ignored = ";".join(INCLUDES_IGNORED)
     config = ("{Checks: '-*,misc-include-cleaner', "
               f"CheckOptions: {{misc-include-cleaner.IgnoreHeaders: '{ignored}'}}}}")
-    flags = ["--", "-x", "c++", "-std=c++17", f"-I{ROOT / 'include' / 'pffft'}", f"-I{ROOT / 'include'}"]
-    if sys.platform == "darwin":
-        flags += ["-isysroot", os.environ["SDKROOT"]]
     built = set(included_sources(build)) if build else set()
 
     def one(path):
-        how = ["-p", build, path] if path in built else [path, *flags]
+        how = ["-p", build, path] if path in built else [path, "--", *header_flags(path)]
         return run(["clang-tidy", "--quiet", f"--config={config}", *how])
 
     with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -456,37 +470,32 @@ def self_test_includes():
 def is_finding(path, line, column, rule, text_lines):
     """whether a finding of clang-tidy breaks a rule of this project"""
     if rule in HPP_ONLY:
-        return path.suffix == ".hpp"
+        return path.suffix == ".hpp" and is_in_src(path)
     if rule == C_CAST:
         # clang-tidy calls float(x) a C cast too, which is the form that we want
         return not re.match(rf"{NUMERIC}\s*[({{]", text_lines[line - 1][column - 1:])
     return True
 
 
-def check(build, sources, files, all_clean):
-    clean = [f for f in files if all_clean or is_clean(f)]
-    headers = [f for f in files if f.suffix == ".hpp"]
-    ok = True
+def tidy_public_header():
+    """clang-tidy on pffft.hpp by itself: the result"""
+    return run(["clang-tidy", "--quiet", PUBLIC_HPP, "--", *header_flags(PUBLIC_HPP)])
 
-    failed = []
-    for group, style in (([f for f in headers if f in clean], []), ([f for f in headers if f not in clean], [OLD_FORMAT])):
-        if group:
-            result = run([*FORMAT, *style, *group])
-            if result.returncode:
-                failed.append(result.stdout)
-    print("".join(failed), end="")
-    print(f"clang-format: {'FAILED' if failed else 'nothing to report'}")
-    ok = ok and not failed
+
+def check(build, sources, files):
+    headers = [f for f in files if f.suffix == ".hpp" and is_in_src(f)]
+    result = run([*FORMAT, *headers])
+    print(result.stdout, end="")
+    print(f"clang-format: {'FAILED' if result.returncode else 'nothing to report'}")
+    ok = not result.returncode
 
     findings, broken = set(), []
-    for result in tidy(build, sources):
+    for result in [*tidy(build, sources), tidy_public_header()]:
         findings |= tidy_findings(result.stdout)
         if result.returncode:
             broken.append(result.stdout)
     texts, bad = {}, []
     for path, line, column, rule, message in sorted(findings):
-        if rule not in HPP_ONLY and not rule.startswith("clang-diagnostic") and path in files and path not in clean:
-            continue
         if path not in texts:
             texts[path] = path.read_text(encoding="utf-8").split("\n")
         if is_finding(path, line, column, rule, texts[path]):
@@ -496,16 +505,16 @@ def check(build, sources, files, all_clean):
     ok = ok and not bad and not broken
 
     bad = [f"{name(f)}:{line}: {message} [{rule}]"
-           for f in clean for line, rule, message in text_findings(f.read_text(encoding="utf-8"))]
+           for f in files for line, rule, message in text_findings(f.read_text(encoding="utf-8"))]
     print("".join(f"{b}\n" for b in bad), end="")
-    print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(clean)} of {len(files)} files)")
+    print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(files)} files)")
     ok = ok and not bad
 
-    own = [f for f in clean if f.suffix in (".hpp", ".cpp")]
+    own = [f for f in files if f.suffix in (".hpp", ".cpp")]
     return check_includes(build, own) and ok
 
 
-def self_test(build, sources, files, _all_clean):
+def self_test(build, sources, files):
     ok = True
     for code, rules in TEXT_FIXTURES:
         found = [rule for _, rule, _ in text_findings(code)]
@@ -517,7 +526,7 @@ def self_test(build, sources, files, _all_clean):
             print(f"self-test: no bad code for the rule {rule}")
             ok = False
 
-    headers = [f for f in files if f.suffix == ".hpp"]
+    headers = [f for f in files if f.suffix == ".hpp" and is_in_src(f)]
     for code in BAD_FORMATS:
         if run([*FORMAT, f"--assume-filename={headers[0]}"], input=code).returncode == 0:
             print(f"self-test: clang-format accepted:\n{code}")
@@ -562,7 +571,6 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("build", metavar="BUILD", type=Path, help="build directory with a compile_commands.json")
     p.add_argument("--self-test", action="store_true", help="show that the check can fail")
-    p.add_argument("--all", action="store_true", help="check the files of NOT_CLEAN like the others")
     args = p.parse_args()
 
     # Apple's compiler finds the SDK by itself, clang-tidy does not
@@ -572,7 +580,7 @@ def main():
     check_versions()
     build = args.build.resolve()
     sources = included_sources(build)
-    ok = (self_test if args.self_test else check)(build, sources, cxx_files(), args.all)
+    ok = (self_test if args.self_test else check)(build, sources, cxx_files())
     sys.exit(0 if ok else 1)
 
 

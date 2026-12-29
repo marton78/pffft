@@ -85,7 +85,8 @@ they have the same bits.
 
 **Style.** `.clang-format`, `.clang-tidy` and `.github/scripts/check_cxx_style.py` have the rules
 for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of types in CamelCase,
-`using` instead of `typedef`, 100 columns. Older files keep their format. In all C++ files:
+`using` instead of `typedef`, 100 columns. In all C++ files (the script lists the headers of `src/`
+which C sources include, which are not C++ files in this sense):
 
 - no C casts. Numbers are converted as `T(x)`, pointers with `static_cast`, `reinterpret_cast` or
   `const_cast`.
@@ -99,8 +100,7 @@ for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of typ
 - a `.hpp` or `.cpp` file includes the headers of all that it uses, and no others. A header that is
   needed but not seen as used gets `// IWYU pragma: keep`.
 
-The script's `NOT_CLEAN` lists the directories that do not follow these rules yet. To run the
-check of the CI:
+To run the check of the CI:
 
 ```sh
 python3 -m venv ~/clang-tools && . ~/clang-tools/bin/activate
