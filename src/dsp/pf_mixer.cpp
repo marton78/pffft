@@ -2,33 +2,79 @@
 // Copyright (c) 2020 Hayati Ayguen
 // SPDX-License-Identifier: BSD-3-Clause
 
+/**
+@file
+@brief The mixers (`pf_mixer.h`): each multiplies a complex signal by a carrier, which shifts all
+frequencies of the signal.
+
+A mixer multiplies each sample x[n] by the phasor exp(i·φ(n)). The phase φ(n) is φ0 + n·w,
+where φ0 is the starting phase and w the phase increment per sample. `shift_addfast_*` is one
+sample ahead, with φ0 + (n+1)·w. E starts at φ0 = 0. The mixers differ in how they compute the
+phasors, which is where the time goes. `pf_mixer.h` calls them algorithms A to J:
+
+    Algorithm  Functions                          The phasors come from
+    A          shift_math_cc                      cosf and sinf for each sample
+    B          shift_table_*                      a table of a quarter period of the sine
+    C          shift_addfast_*                    the phasor of a block of 4, times 4 constants
+    D          shift_unroll_*                     a starting phasor times a table, one per sample
+    E          shift_limited_unroll_*             as D: a table of 128 entries, in blocks of 128
+    F, G, H    shift_limited_unroll_A/B/C_sse_*   as E, with SIMD; three layouts of the table
+    I          shift_recursive_osc_*              8 oscillators that a recursion advances
+    J          shift_recursive_osc_sse_*          as I, 4 oscillators with SIMD
+
+**Units.** `rate` is the frequency of the carrier in turns per sample, so w = 2·π·rate. There is
+one exception: the recursive oscillators (I and J, and `gen_recursive_osc_c`) advance by only
+π·rate per sample, because they do not double `rate` as the other mixers do. The API keeps this
+behaviour: a change would shift the signals of the programs that use these functions. Phases are in
+radians. `starting_phase` is φ0. The names with `_cc` take an input and an output array of complex
+samples, those with `_inp_c` work in place. A sample is `complexf`, with the real part `i` and the
+imaginary part `q`.
+
+**Carrying on.** To continue a signal in the next call, a mixer either returns the phase of the next
+sample, or keeps it in its state (E to J).
+
+In a build with runtime dispatch, this file is compiled several times, for several instruction sets
+(`pfdsp_dispatch.h`). `pfdsp_dispatch_names.h` then gives the functions of each copy their own names
+and defines the table of the copy. The `_sse_` mixers use the SIMD macros of pffft, so they are not
+tied to SSE.
+*/
+
 #ifdef PFDSP_DISPATCH
-#include "pfdsp_dispatch_names.h"  // a copy of a build that dispatches at run time
+#include "pfdsp_dispatch_names.h"  // in a build with runtime dispatch: the names of this copy
 #endif
-// include own header first, to see missing includes
+// The public header is the first header with declarations, so that the compiler finds an include
+// that the public header lacks.
 #include "pf_mixer.h"
 #include "pf_cplx.h"
 
 #include <cmath>
 #include <cstdlib>
 
-//they dropped M_PI in C99, so we define it, in double, where whole turns
-//are taken off a phase (the float PI is off by 8.7e-8, which grows with
-//every turn), and in float:
+// Standard C++ does not define M_PI, so the file defines pi: in double (PI_D), for the code that
+// takes whole turns off a phase at once, and in float (PI). The float PI is off by 8.7e-8. The
+// loops of shift_math_cc() and shift_table_cc(), and the functions that make tables, wrap their
+// running phase with PI. So their phase also drifts by 1.7e-7 radians per turn that is taken off.
 #define PI_D 3.14159265358979323846
 #define PI float(PI_D)
 
-// The phase p + n*w brought into [-pi, pi], for the next call of a mixer
-// that returns it. In double: n*w is many turns for a long block, and its
-// rounding in float would be an error of the phase. The turns taken off are
-// of 2*PI_D, not 2*PI, as the error of the float PI grows with every turn.
+/// Computes the phase for the next call of a mixer that returns it: p + n·w, brought into the
+/// range from -π to π.
+///
+/// The computation is in double. n·w is many turns for a long block, and its rounding in float
+/// would be an error of the phase. The turns that are taken off are of 2·PI_D, not 2·PI, because
+/// the error of the float PI grows with every turn.
+///
+/// @param p  the starting phase of this call
+/// @param n  the number of samples of this call
+/// @param w  the phase increment per sample
+/// @returns the phase
 static float next_phase(float p, int n, float w)
 {
     double a = double(p) + double(n) * double(w);
     return float(a - rint(a * (1.0 / (2 * PI_D))) * (2 * PI_D));
 }
 
-// ---- DSP functions ----
+// ---- the macros of the compiler and the target ----
 
 
 #if defined(__GNUC__)
@@ -43,22 +89,27 @@ static float next_phase(float p, int n, float w)
 #endif
 
 
-// Clang for 32-bit Arm with NEON, without VFPv4's fused multiply-add:
-// gen_recursive_osc_c stores with NEON's interleaving store (see there).
-// With FMA, Clang would then keep the phasors in vector registers, where it
-// does not fuse, while shift_recursive_osc_cc fuses: their results would
-// no longer agree bit for bit.
+// PF_MIXER_NEON_VST2: gen_recursive_osc_c() stores its phasors with NEON's interleaving store (see
+// there). Only Clang for 32-bit Arm with NEON and without the fused multiply-add (FMA) of VFPv4
+// does so. With FMA, the store would make the results differ:
+// 1. The interleaving store takes the phasors from vector registers.
+// 2. Clang would then keep the phasors in vector registers, also for the recursion, and it does not
+//    fuse a product and a sum there.
+// 3. shift_recursive_osc_cc() computes the same recursion on scalars, where Clang does fuse.
+// 4. So the two functions would compute phasors that differ in their last bits.
 #if defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && defined(__ARM_NEON) && \
     !defined(__ARM_FEATURE_FMA) && !defined(PFFFT_SIMD_DISABLE)
 #  define PF_MIXER_NEON_VST2 1
 #  include <arm_neon.h>
 #endif
 
-// GCC for 32-bit Arm with NEON, which has 32 double registers (D32): the
-// recursive oscillators' loops spill more and are slower than with 16
-// (VFPv3-D16, Debian's and Ubuntu's armhf baseline). Their scalar code needs
-// no NEON: compiled for the 16-register FPU (with VFPv4's fused multiply-add
-// where the build has it), the same arithmetic.
+// PF_MIXER_FPU_D16 marks shift_recursive_osc_cc() and shift_recursive_osc_inp_c(). GCC for 32-bit
+// Arm with NEON uses 32 double registers (D32), and then the loops of these two functions spill
+// more and are slower than with 16 registers (VFPv3-D16, the armhf baseline of Debian and Ubuntu).
+// Their scalar code needs no NEON. So the attribute compiles them for the FPU with 16 registers,
+// with the fused multiply-add of VFPv4 where the build has it. The arithmetic is the same.
+// gen_recursive_osc_c() does not have the mark. The _sse_ mixers cannot have it: they need NEON,
+// which this FPU setting does not have.
 #if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
     defined(__ARM_NEON)
 #  if defined(__ARM_FEATURE_FMA)
@@ -70,11 +121,11 @@ static float next_phase(float p, int n, float w)
 #  define PF_MIXER_FPU_D16
 #endif
 
-// GCC for 32-bit Arm with NEON: its straight-line (SLP) vectoriser turns
-// the eight scalar stores per iteration of shift_addfast_inp_c into two
-// 128-bit stores by writing the results to the stack one float at a time
-// and reading them back as vectors, which is slower than the scalar code.
-// Without the SLP vectoriser it stores them as the scalar code does.
+// PF_MIXER_NO_SLP marks shift_addfast_inp_c(). For 32-bit Arm with NEON, the straight-line (SLP)
+// vectoriser of GCC turns the eight scalar stores per iteration of the function into two 128-bit
+// stores. It writes the results to the stack one float at a time and reads them back as vectors,
+// which is slower than the scalar code. Without the SLP vectoriser, GCC stores the results as the
+// scalar code does.
 #if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
     defined(__ARM_NEON)
 #  define PF_MIXER_NO_SLP __attribute__((optimize("no-tree-slp-vectorize")))
@@ -82,12 +133,10 @@ static float next_phase(float p, int n, float w)
 #  define PF_MIXER_NO_SLP
 #endif
 
-// The SIMD macros of pffft (simd/pf_f32.h), for the _sse_ mixers. Their
-// data have 4 lanes (PF_SHIFT_LIMITED_SIMD_SZ,
-// PF_SHIFT_RECURSIVE_SIMD_SSE_SZ), as every SIMD backend of pffft has; and
-// where there is none (PFFFT_SIMD_DISABLE, or no backend for the target),
-// the four-lane scalar code, which pffft takes only with
-// PFFFT_SCALVEC_ENABLED and the mixers always.
+// The _sse_ mixers use the SIMD macros of pffft (simd/pf_f32.h). Their data have 4 lanes
+// (PF_SHIFT_LIMITED_SIMD_SZ, PF_SHIFT_RECURSIVE_SIMD_SSE_SZ), as every SIMD backend of pffft has.
+// Where there is no backend (PFFFT_SIMD_DISABLE, or none for the target), the mixers use the scalar
+// code with four lanes. pffft itself uses that code only with PFFFT_SCALVEC_ENABLED.
 #ifndef PFFFT_SCALVEC_ENABLED
 #  define PFFFT_SCALVEC_ENABLED 1
 #endif
@@ -96,21 +145,26 @@ static float next_phase(float p, int n, float w)
 #  error "pf_mixer.cpp needs SIMD vectors of 4 floats (simd/pf_f32.h)"
 #endif
 namespace {
-using Ops = PF_OPS;  // for the macros of the operations
+/// The SIMD backend. The macros of the operations look for the name Ops.
+using Ops = PF_OPS;
 }
 
-// GCC with the four-lane scalar code: the _sse_ loops without contraction.
-// The compiler makes several copies of the same update of the phasor: one
-// that a call carries on with, and one that it stores for the next call.
-// GCC (13 to 15) groups the lanes of these copies differently (its
-// straight-line, SLP, vectoriser) and then fuses different multiply-adds, so
-// that two calls would differ from one in their last bits. Unfused, the
-// copies round alike, where floats are computed in float (not with x87's
-// excess precision). Clang contracts only within an expression by default,
-// which is safe. With contraction across statements (-ffp-contract=fast, the
-// default of icx), two calls can differ from one where the loops are inlined
-// into their caller. icc and nvc++ define __GNUC__ but warn on the
-// attribute.
+/*
+PF_MIXER_SSE_NO_CONTRACT marks the _sse_ loops in the scalar code with four lanes under GCC. There,
+the loops are compiled without contraction.
+
+The compiler makes several copies of the same update of the phasor: one that the call carries on
+with, and one that it stores for the next call. GCC (13 to 15) groups the lanes of these copies
+differently (its straight-line, SLP, vectoriser) and then fuses different multiply-adds. A signal
+that is processed in two calls would then get other last bits than the same signal in one call.
+Unfused, the copies round alike, where floats are computed in float (not with the excess precision
+of x87).
+
+Clang contracts only within an expression by default, which is safe. With contraction across
+statements (-ffp-contract=fast, the default of icx), the results of two calls can differ from those
+of one call where the loops are inlined into their caller. icc and nvc++ define __GNUC__ but warn
+about the attribute.
+*/
 #if defined(PFFFT_SIMD_DISABLE) && defined(__GNUC__) && !defined(__clang__) && \
     !defined(__INTEL_COMPILER) && !defined(__NVCOMPILER)
 #  define PF_MIXER_SSE_NO_CONTRACT __attribute__((optimize("fp-contract=off")))
@@ -118,27 +172,33 @@ using Ops = PF_OPS;  // for the macros of the operations
 #  define PF_MIXER_SSE_NO_CONTRACT
 #endif
 
-// unaligned, as the callers' buffers and the states in the data structures
-// can be
+// VLOAD and VSTORE are unaligned here, because the buffers of the callers, and the states in the
+// data structures, can be unaligned.
 #define VLOAD(ptr)     VLOAD_UNALIGNED(ptr)
 #define VSTORE(ptr, v) VSTORE_UNALIGNED(ptr, v)
 
+/// Says whether the `_sse_` mixers exist.
+///
+/// @returns 1: they are built on every target
 int have_sse_shift_mixer_impl()
 {
     return 1;
 }
 
 
-//*********************************************************************
+// ---- algorithm A: cosf and sinf for each sample ----
 
-//**************
-// ---- ALGO A ----
-//**************
-
+/// Mixes with `cosf` and `sinf` of the phase of each sample.
+///
+/// @param input           the input samples
+/// @param output          the output samples, not the same array as `input`
+/// @param input_size      the number of samples
+/// @param rate            turns per sample
+/// @param starting_phase  the phase of the first sample, in radians
+/// @returns the phase of the next sample, in [0, 2π]
 float shift_math_cc(const complexf *input, complexf* output, int input_size, float rate, float starting_phase)
 {
     rate*=2;
-    //Shifts the complex spectrum. Basically a complex mixer. This version uses cmath.
     float phase=starting_phase;
     float phase_increment=rate*PI;
     float cosval, sinval;
@@ -146,26 +206,26 @@ float shift_math_cc(const complexf *input, complexf* output, int input_size, flo
     {
         cosval=cosf(phase);
         sinval=sinf(phase);
-        //we multiply two complex numbers.
-        //how? enter this to maxima (software) for explanation:
-        //   (a+b*%i)*(c+d*%i), rectform;
+        // the sample in, times the phasor cosval + i*sinval
         const complexf& in = input[i];
         complexf& out = output[i];
         out.i=cosval*in.i-sinval*in.q;
         out.q=sinval*in.i+cosval*in.q;
         phase+=phase_increment;
-        while(phase>2*PI) phase-=2*PI; //@shift_math_cc: normalize phase
+        while(phase>2*PI) phase-=2*PI;
         while(phase<0) phase+=2*PI;
     }
     return phase;
 }
 
-//*********************************************************************
+// ---- algorithm B: a table of sines ----
 
-//**************
-// ---- ALGO B ----
-//**************
-
+/// Makes the sine table of algorithm B. The table has sin(k/table_size · π/2) for k = 0 to
+/// table_size-1. The caller frees it with `shift_table_deinit()`.
+///
+/// @param table_size  the number of entries
+/// @returns the table
+/// @note The function does not check the result of `malloc()`.
 shift_table_data_t shift_table_init(int table_size)
 {
     shift_table_data_t output;
@@ -178,63 +238,75 @@ shift_table_data_t shift_table_init(int table_size)
     return output;
 }
 
+/// Frees the table of `shift_table_init()`.
+///
+/// @param table_data  the table
 void shift_table_deinit(shift_table_data_t table_data)
 {
     free(table_data.table);
 }
 
 
+/// Mixes with a sine table. The table covers a quarter period, which the loop divides into the
+/// quadrants 0 to 3. In the quadrants 0 and 2, the sine of a sample is that of the phase rounded
+/// down to an entry of the table, and the cosine that of the phase rounded up. In the quadrants 1
+/// and 3, it is the other way round.
+///
+/// @param input           the input samples
+/// @param output          the output samples, not the same array as `input`
+/// @param input_size      the number of samples
+/// @param rate            turns per sample
+/// @param table_data      the table of `shift_table_init()`
+/// @param starting_phase  the phase of the first sample, in radians, any value
+/// @returns the phase of the next sample, in [0, 2π]
 float shift_table_cc(complexf* input, complexf* output, int input_size, float rate, shift_table_data_t table_data, float starting_phase)
 {
     rate*=2;
-    //Shifts the complex spectrum. Basically a complex mixer. This version uses a pre-built sine table.
-    //the quadrant and index below need a phase in [0, 2*PI], as the loop
-    //keeps it: whole turns off the starting phase, in double, which is exact
-    //enough and quick for a large one
+    // The quadrant and the index below need a phase in [0, 2*PI], as the loop keeps it. So whole
+    // turns are taken off the starting phase, in double, which is exact enough and quick for a
+    // large one.
     float phase=float(starting_phase-floor(starting_phase/(2*PI_D))*(2*PI_D));
     float phase_increment=rate*PI;
     float cosval, sinval;
-    for(int i=0;i<input_size; i++) //@shift_math_cc
+    for(int i=0;i<input_size; i++)
     {
         int sin_index, cos_index, temp_index, sin_sign, cos_sign;
-        //between 0 and 3; 4 at exactly 2*PI, where index 0 gives sin 0, cos 1
+        // 0 to 3, and 4 at exactly 2*PI, where the index 0 gives sin 0 and cos about 1
         int quadrant=int(phase/(PI/2.0f));
         float vphase=phase-quadrant*(PI/2.0f);
         sin_index=int(vphase/(PI/2.0f)*table_data.table_size);
-        //rounding at the edge of a quadrant can take vphase just outside [0, PI/2)
+        // rounding at the edge of a quadrant can take vphase just outside [0, PI/2)
         if(sin_index<0) sin_index=0;
         if(sin_index>=table_data.table_size) sin_index=table_data.table_size-1;
         cos_index=table_data.table_size-1-sin_index;
-        if(quadrant&1) //in quadrant 1 and 3
+        if(quadrant&1) // in the quadrants 1 and 3
         {
             temp_index=sin_index;
             sin_index=cos_index;
             cos_index=temp_index;
         }
-        sin_sign=(quadrant>1)?-1:1; //in quadrant 2 and 3
-        cos_sign=(quadrant&&quadrant<3)?-1:1; //in quadrant 1 and 2
+        sin_sign=(quadrant>1)?-1:1; // minus in the quadrants 2 and 3
+        cos_sign=(quadrant&&quadrant<3)?-1:1; // minus in the quadrants 1 and 2
         sinval=sin_sign*table_data.table[sin_index];
         cosval=cos_sign*table_data.table[cos_index];
-        //we multiply two complex numbers.
-        //how? enter this to maxima (software) for explanation:
-        //   (a+b*%i)*(c+d*%i), rectform;
+        // the sample in, times the phasor cosval + i*sinval
         const complexf& in = input[i];
         complexf& out = output[i];
         out.i=cosval*in.i-sinval*in.q;
         out.q=sinval*in.i+cosval*in.q;
         phase+=phase_increment;
-        while(phase>2*PI) phase-=2*PI; //@shift_math_cc: normalize phase
+        while(phase>2*PI) phase-=2*PI;
         while(phase<0) phase+=2*PI;
     }
     return phase;
 }
 
-//*********************************************************************
+// ---- algorithm C: one block of 4 samples at a time ----
 
-//**************
-// ---- ALGO C ----
-//**************
-
+/// Computes the constants of algorithm C: the phasors exp(i·j·w) for j = 1 to 4.
+///
+/// @param rate  turns per sample
+/// @returns the constants
 shift_addfast_data_t shift_addfast_init(float rate)
 {
     shift_addfast_data_t output;
@@ -247,12 +319,15 @@ shift_addfast_data_t shift_addfast_init(float rate)
     return output;
 }
 
-// shift_addfast_cc, shift_addfast_inp_c, shift_limited_unroll_inp_c and
-// shift_recursive_osc_cc reach samples through a float* to their parts, which
-// alternate (i, q, i, q, ...), and the other mixers through the members .i and
-// .q. With the members, these four are slower code on some CPUs or compilers,
-// up to 19 % on a Cortex-A55.
+// shift_addfast_cc and shift_addfast_inp_c reach the samples through a float* to their parts, which
+// alternate (i, q, i, q, ...). shift_limited_unroll_inp_c and shift_recursive_osc_cc read the
+// members .i and .q, and store through such a float*. The other mixers use the members for both.
+// With the members, these four functions are slower on some CPUs or compilers, by up to 19 % on a
+// Cortex-A55.
 
+// SADF_L1(j) computes phasor j (0 to 3) of a block: the start phasor, which is the last phasor of
+// the block before, times the constant phasor exp(i·(j+1)·w). SADF_L2(j) multiplies sample 4*i+j
+// by phasor j and writes the product.
 #define SADF_L1(j) \
     cos_vals_ ## j = cos_start * dcos_ ## j - sin_start * dsin_ ## j; \
     sin_vals_ ## j = sin_start * dcos_ ## j + cos_start * dsin_ ## j;
@@ -264,9 +339,18 @@ shift_addfast_data_t shift_addfast_init(float rate)
         out[offset+1]=(sin_vals_ ## j)*in[offset]+(cos_vals_ ## j)*in[offset+1]; \
     }
 
+/// Mixes four samples at a time. Sample number n gets the phase starting_phase + (n+1)·w, one
+/// sample ahead of the other mixers.
+///
+/// @param input           the input samples
+/// @param output          the output samples, not the same array as `input`
+/// @param input_size      the number of samples, a multiple of 4. The function leaves the rest of
+///                        `output` unwritten, but the returned phase counts it.
+/// @param d               the constants of `shift_addfast_init()`
+/// @param starting_phase  the phase before the first sample, in radians
+/// @returns the phase for the next call, in [-π, π]
 float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_addfast_data_t* d, float starting_phase)
 {
-    //input_size should be multiple of 4
     const float* in = &input->i;
     float* out = &output->i;
     float cos_start=cosf(starting_phase);
@@ -304,9 +388,15 @@ float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_
         x[1]=(sin_vals_ ## j)*tmp_inp_cos + (cos_vals_ ## j)*tmp_inp_sin; \
     }
 
+/// `shift_addfast_cc()` in place. It computes the same phases.
+///
+/// @param in_out          the samples
+/// @param N_cplx          the number of samples, a multiple of 4
+/// @param d               the constants of `shift_addfast_init()`
+/// @param starting_phase  the phase before the first sample, in radians
+/// @returns the phase for the next call, in [-π, π]
 PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase)
 {
-    //input_size should be multiple of 4
     float* samples = &in_out->i;
     float cos_start=cosf(starting_phase);
     float sin_start=sinf(starting_phase);
@@ -336,12 +426,15 @@ PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_ad
 #undef SADF_L2
 
 
-//*********************************************************************
+// ---- algorithm D: a table with the phasors of a block ----
 
-//**************
-// ---- ALGO D ----
-//**************
-
+/// Makes the table of algorithm D: the phasors exp(i·(k+1)·w) for k = 0 to size-1. The caller
+/// frees it with `shift_unroll_deinit()`.
+///
+/// @param rate  turns per sample
+/// @param size  the number of entries: the longest block that the mixer can take
+/// @returns the table
+/// @note The function does not check the results of `malloc()`.
 shift_unroll_data_t shift_unroll_init(float rate, int size)
 {
     shift_unroll_data_t output;
@@ -361,6 +454,9 @@ shift_unroll_data_t shift_unroll_init(float rate, int size)
     return output;
 }
 
+/// Frees the table of `shift_unroll_init()` and sets its pointers to NULL.
+///
+/// @param d  the table, or NULL
 void shift_unroll_deinit(shift_unroll_data_t* d)
 {
     if (!d)
@@ -371,9 +467,17 @@ void shift_unroll_deinit(shift_unroll_data_t* d)
     d->dcos = NULL;
 }
 
+/// Mixes with the phasor of the first sample and the table of phasors.
+///
+/// @param input           the input samples
+/// @param output          the output samples, not the same array as `input`
+/// @param input_size      the number of samples, at most `d->size`. The function does not check
+///                        this.
+/// @param d               the table of `shift_unroll_init()`
+/// @param starting_phase  the phase of the first sample, in radians
+/// @returns the phase of the next sample, in [-π, π]
 float shift_unroll_cc(complexf *input, complexf* output, int input_size, shift_unroll_data_t* d, float starting_phase)
 {
-    //input_size should be multiple of 4
     float cos_start = cosf(starting_phase);
     float sin_start = sinf(starting_phase);
     float cos_val = cos_start, sin_val = sin_start;
@@ -383,13 +487,20 @@ float shift_unroll_cc(complexf *input, complexf* output, int input_size, shift_u
         complexf& out = output[i];
         out.i = cos_val*in.i - sin_val*in.q;
         out.q = sin_val*in.i + cos_val*in.q;
-        // calculate complex phasor for next iteration
+        // the phasor of the next sample
         cos_val = cos_start * d->dcos[i] - sin_start * d->dsin[i];
         sin_val = sin_start * d->dcos[i] + cos_start * d->dsin[i];
     }
     return next_phase(starting_phase, input_size, d->phase_increment);
 }
 
+/// `shift_unroll_cc()` in place.
+///
+/// @param in_out          the samples
+/// @param size            the number of samples, at most `d->size`
+/// @param d               the table of `shift_unroll_init()`
+/// @param starting_phase  the phase of the first sample, in radians
+/// @returns the phase of the next sample, in [-π, π]
 float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, float starting_phase)
 {
     float cos_start = cosf(starting_phase);
@@ -401,7 +512,7 @@ float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, flo
         float inp_q = in_out[i].q;
         in_out[i].i = cos_val*inp_i - sin_val*inp_q;
         in_out[i].q = sin_val*inp_i + cos_val*inp_q;
-        // calculate complex phasor for next iteration
+        // the phasor of the next sample
         cos_val = cos_start * d->dcos[i] - sin_start * d->dsin[i];
         sin_val = sin_start * d->dcos[i] + cos_start * d->dsin[i];
     }
@@ -409,12 +520,13 @@ float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, flo
 }
 
 
-//*********************************************************************
+// ---- algorithm E: a small table, blocks of 128 ----
 
-//**************
-// ---- ALGO E ----
-//**************
-
+/// Makes the state of algorithm E: a table of the phasors exp(i·(k+1)·w) for k = 0 to 127, and
+/// the phasor of the next sample, which starts at phase 0.
+///
+/// @param rate  turns per sample
+/// @returns the state
 shift_limited_unroll_data_t shift_limited_unroll_init(float rate)
 {
     shift_limited_unroll_data_t output;
@@ -433,6 +545,14 @@ shift_limited_unroll_data_t shift_limited_unroll_init(float rate)
     return output;
 }
 
+/// Mixes in blocks of 128 samples. After each block, the phasor is divided by its modulus, so that
+/// its modulus does not drift away from 1.
+///
+/// @param input   the input samples
+/// @param output  the output samples, not the same array as `input`
+/// @param size    the number of samples, a multiple of 4. The function does not write the rest of
+///                `output`.
+/// @param d       the state of `shift_limited_unroll_init()`, which the function advances
 void shift_limited_unroll_cc(const complexf *input, complexf* output, int size, shift_limited_unroll_data_t* d)
 {
     float cos_start = d->complex_phase.i;
@@ -450,12 +570,12 @@ void shift_limited_unroll_cc(const complexf *input, complexf* output, int size, 
                 complexf& out = output[k];
                 out.i = cos_val*in.i - sin_val*in.q;
                 out.q = sin_val*in.i + cos_val*in.q;
-                // calculate complex phasor for next iteration
+                // the phasor of the next sample
                 cos_val = cos_start * d->dcos[k] - sin_start * d->dsin[k];
                 sin_val = sin_start * d->dcos[k] + cos_start * d->dsin[k];
             }
         }
-        // "starts := vals := vals / |vals|"
+        // the phasor of the next block, with modulus 1
         mag = sqrtf(cos_val * cos_val + sin_val * sin_val);
         cos_val /= mag;
         sin_val /= mag;
@@ -470,11 +590,16 @@ void shift_limited_unroll_cc(const complexf *input, complexf* output, int size, 
     d->complex_phase.q = sin_val;
 }
 
+/// `shift_limited_unroll_cc()` in place.
+///
+/// @param in_out  the samples
+/// @param N_cplx  the number of samples, a multiple of 4
+/// @param d       the state of `shift_limited_unroll_init()`, which the function advances
 void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_data_t* d)
 {
     float inp_i[PF_SHIFT_LIMITED_SIMD_SZ];
     float inp_q[PF_SHIFT_LIMITED_SIMD_SZ];
-    // "vals := starts := phase_state"
+    // "starts" is the phasor of the first sample of a block, "vals" that of the current sample
     float cos_start = d->complex_phase.i;
     float sin_start = d->complex_phase.q;
     float cos_val = cos_start, sin_val = sin_start, mag;
@@ -491,17 +616,15 @@ void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unro
             for(int j=0; j<PF_SHIFT_LIMITED_SIMD_SZ; j++)
             {
                 const int k = PF_SHIFT_LIMITED_SIMD_SZ*i+j;
-                // "out[] = inp[] * vals"
                 float* y = samples + 2*k;
                 y[0] = cos_val*inp_i[j] - sin_val*inp_q[j];
                 y[1] = sin_val*inp_i[j] + cos_val*inp_q[j];
-                // calculate complex phasor for next iteration
-                // "vals :=  d[] * starts"
+                // the phasor of the next sample
                 cos_val = cos_start * d->dcos[k] - sin_start * d->dsin[k];
                 sin_val = sin_start * d->dcos[k] + cos_start * d->dsin[k];
             }
         }
-        // "starts := vals := vals / |vals|"
+        // the phasor of the next block, with modulus 1
         mag = sqrtf(cos_val * cos_val + sin_val * sin_val);
         cos_val /= mag;
         sin_val /= mag;
@@ -511,18 +634,28 @@ void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unro
         in_out += N;
         N_cplx -= N;
     }
-    // "phase_state := starts"
     d->complex_phase.i = cos_start;
     d->complex_phase.q = sin_start;
 }
 
 
-//*********************************************************************
+// ---- algorithm F: SIMD, one table for cos and one for sin ----
 
-//**************
-// ---- ALGO F ----
-//**************
+/**
+Makes the state of algorithm F: a table and the phasors of the first 4 samples. Entry g of the table
+is the phasor exp(i·4·(g+1)·w). Times the phasors of the first 4 samples of a block, it gives
+those of the samples 4·(g+1) to 4·(g+1)+3 of the block.
 
+The layout is two tables, one of cos and one of sin. Each value is stored 4 times, so that a vector
+load gives the same value in all lanes.
+
+The struct has the fields `dcos_blk` and `dsin_blk` for later parallel versions (pf_mixer.h). The
+function sets them to 0, and no function reads them.
+
+@param relative_freq    turns per sample
+@param phase_start_rad  the phase of the first sample, in radians
+@returns the state
+*/
 shift_limited_unroll_A_sse_data_t shift_limited_unroll_A_sse_init(float relative_freq, float phase_start_rad)
 {
     shift_limited_unroll_A_sse_data_t output;
@@ -564,16 +697,15 @@ shift_limited_unroll_A_sse_data_t shift_limited_unroll_A_sse_init(float relative
 }
 
 
-// The steps of the _sse_ mixers. They take four complex numbers at a time, the
-// real parts in one vector and the imaginary parts in the other.
-// They are macros, because GCC makes some loops longer with inline functions:
-// with the scalar backend, GCC vectorizes these lines only if they stand in the
-// loop itself.
+// The steps of the _sse_ mixers. They take four complex numbers at a time, the real parts in one
+// vector and the imaginary parts in the other. The steps are macros, because with inline functions
+// GCC makes more instructions for some loops: with the scalar backend, GCC vectorizes these lines
+// only if they stand in the loop itself.
 static_assert(PF_SHIFT_LIMITED_SIMD_SZ == Ops::lanes && PF_SHIFT_RECURSIVE_SIMD_SSE_SZ == Ops::lanes &&
               PF_SHIFT_LIMITED_UNROLL_SIZE % Ops::lanes == 0, "a block of a mixer has whole vectors");
 
-// out_re + i*out_im = (re + i*im) * (cos_vals + i*sin_vals).
-// The outputs must be other variables than the inputs.
+// out_re + i*out_im = (re + i*im) * (cos_vals + i*sin_vals). The outputs must be other variables
+// than the inputs. VMADD(a, b, c) is a*b + c, and VNMADD(a, b, c) is c - a*b (simd/pf_ops.h).
 #define ROTATE_FOUR(re, im, cos_vals, sin_vals, out_re, out_im)                    \
     do {                                                                           \
         out_re = VNMADD( im, sin_vals, VMUL(re, cos_vals) );                       \
@@ -591,10 +723,10 @@ static_assert(PF_SHIFT_LIMITED_SIMD_SZ == Ops::lanes && PF_SHIFT_RECURSIVE_SIMD_
         VSTORE( (u)+4, out_b );                                                    \
     } while (0)
 
-// vals /= |vals|, so that the magnitude does not fade towards 0.
-// An estimate of 1/|vals|, as from _mm_rsqrt_ps(), causes more spikes in the spectrum. With the
-// square root and the divisions, the spectrum is comparable to that of shift_math_cc(). They are
-// slow in blocks of 64 samples (PF_SHIFT_LIMITED_UNROLL_SIZE), and fast enough in blocks of 128.
+// vals /= |vals|, so that the modulus does not drift away from 1. An estimate of 1/|vals|, as from
+// _mm_rsqrt_ps(), causes more spikes in the spectrum. With the square root and the divisions, the
+// spectrum is comparable to that of shift_math_cc(). The square root and the divisions are slow
+// with blocks of 64 samples, and fast enough with blocks of 128 (PF_SHIFT_LIMITED_UNROLL_SIZE).
 #define NORMALIZE_FOUR(cos_vals, sin_vals)                                               \
     do {                                                                                 \
         const v4sf mag = VSQRT( VMADD( cos_vals, cos_vals, VMUL(sin_vals, sin_vals) ) ); \
@@ -603,9 +735,16 @@ static_assert(PF_SHIFT_LIMITED_SIMD_SZ == Ops::lanes && PF_SHIFT_RECURSIVE_SIMD_
     } while (0)
 
 
+/// Mixes in place in blocks of 128 samples, four at a time, with the state of
+/// `shift_limited_unroll_A_sse_init()`. After each block, the phasors are divided by their moduli.
+///
+/// @param in_out  the samples
+/// @param N_cplx  the number of samples, a multiple of 4. Otherwise the loop does not end, and
+///                writes past the array.
+/// @param d       the state of `shift_limited_unroll_A_sse_init()`, which the function advances
 PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_A_sse_data_t* d)
 {
-    // "vals := starts := phase_state"
+    // "starts": the phasors of the first 4 samples of a block, "vals": those of the current 4
     v4sf cos_starts = VLOAD( &d->phase_state_i[0] );
     v4sf sin_starts = VLOAD( &d->phase_state_q[0] );
     v4sf cos_vals = cos_starts;
@@ -622,11 +761,9 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out,
         p_trig_sin_tab = &d->dsin[0];
         while (B)
         {
-            // "out[] = inp[] * vals"
             MIX_FOUR(u, cos_vals, sin_vals);
             u += 8;
-            // calculate complex phasor for next iteration
-            // "vals :=  d[] * starts"
+            // the phasors of the next 4 samples: those of the block, turned by the table
             const v4sf trig_cos = VLOAD(p_trig_cos_tab), trig_sin = VLOAD(p_trig_sin_tab);
             ROTATE_FOUR(trig_cos, trig_sin, cos_starts, sin_starts, cos_vals, sin_vals);
             p_trig_cos_tab += 4;
@@ -634,23 +771,33 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out,
             B -= 4;
         }
         N_cplx -= NB;
-        // "starts := vals := vals / |vals|"
+        // the phasors of the next block, with modulus 1
         NORMALIZE_FOUR(cos_vals, sin_vals);
         cos_starts = cos_vals;
         sin_starts = sin_vals;
     }
-    // "phase_state := starts"
     VSTORE( &d->phase_state_i[0], cos_starts );
     VSTORE( &d->phase_state_q[0], sin_starts );
 }
 
 
-//*********************************************************************
+// ---- algorithm G: SIMD, a table of pairs of scalars cos, sin ----
 
-//**************
-// ---- ALGO G ----
-//**************
+/**
+Makes the state of algorithm G: a table and the phasors of the first 4 samples. Entry g of the table
+is the phasor exp(i·4·(g+1)·w). Times the phasors of the first 4 samples of a block, it gives
+those of the samples 4·(g+1) to 4·(g+1)+3 of the block.
 
+The layout is one table of pairs of scalars cos, sin. Each pair is stored twice, and the loop
+unpacks it, so that each vector has the same value in all lanes.
+
+The struct has the fields `dcos_blk` and `dsin_blk` for later parallel versions (pf_mixer.h). The
+function sets them to 0, and no function reads them.
+
+@param relative_freq    turns per sample
+@param phase_start_rad  the phase of the first sample, in radians
+@returns the state
+*/
 shift_limited_unroll_B_sse_data_t shift_limited_unroll_B_sse_init(float relative_freq, float phase_start_rad)
 {
     shift_limited_unroll_B_sse_data_t output;
@@ -689,9 +836,16 @@ shift_limited_unroll_B_sse_data_t shift_limited_unroll_B_sse_init(float relative
 }
 
 
+/// Mixes in place in blocks of 128 samples, four at a time, with the state of
+/// `shift_limited_unroll_B_sse_init()`. After each block, the phasors are divided by their moduli.
+///
+/// @param in_out  the samples
+/// @param N_cplx  the number of samples, a multiple of 4. Otherwise the loop does not end, and
+///                writes past the array.
+/// @param d       the state of `shift_limited_unroll_B_sse_init()`, which the function advances
 PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_B_sse_data_t* d)
 {
-    // "vals := starts := phase_state"
+    // "starts": the phasors of the first 4 samples of a block, "vals": those of the current 4
     v4sf cos_starts = VLOAD( &d->phase_state_i[0] );
     v4sf sin_starts = VLOAD( &d->phase_state_q[0] );
     v4sf cos_vals = cos_starts;
@@ -706,11 +860,9 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out,
         p_trig_tab = &d->dtrig[0];
         while (B)
         {
-            // "out[] = inp[] * vals"
             MIX_FOUR(u, cos_vals, sin_vals);
             u += 8;
-            // calculate complex phasor for next iteration
-            // "vals :=  d[] * starts"
+            // the phasors of the next 4 samples: those of the block, turned by the table
             const v4sf trig = VLOAD(p_trig_tab);
             v4sf trig_cos, trig_sin;
             UNINTERLEAVE2(trig, trig, trig_cos, trig_sin);
@@ -719,24 +871,33 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out,
             B -= 4;
         }
         N_cplx -= NB;
-        // "starts := vals := vals / |vals|"
+        // the phasors of the next block, with modulus 1
         NORMALIZE_FOUR(cos_vals, sin_vals);
         cos_starts = cos_vals;
         sin_starts = sin_vals;
     }
-    // "phase_state := starts"
     VSTORE( &d->phase_state_i[0], cos_starts );
     VSTORE( &d->phase_state_q[0], sin_starts );
 }
 
 
-//*********************************************************************
+// ---- algorithm H: SIMD, a table of blocks of 4 cos and 4 sin ----
 
+/**
+Makes the state of algorithm H: a table and the phasors of the first 4 samples. Entry g of the table
+is the phasor exp(i·4·(g+1)·w). Times the phasors of the first 4 samples of a block, it gives
+those of the samples 4·(g+1) to 4·(g+1)+3 of the block.
 
-//**************
-// ---- ALGO H ----
-//**************
+The layout is one table of blocks of 4 cos and 4 sin. Each value is stored 4 times, so that a vector
+load gives the same value in all lanes.
 
+The struct has the fields `dcos_blk` and `dsin_blk` for later parallel versions (pf_mixer.h). The
+function sets them to 0, and no function reads them.
+
+@param relative_freq    turns per sample
+@param phase_start_rad  the phase of the first sample, in radians
+@returns the state
+*/
 shift_limited_unroll_C_sse_data_t shift_limited_unroll_C_sse_init(float relative_freq, float phase_start_rad)
 {
     shift_limited_unroll_C_sse_data_t output;
@@ -778,9 +939,16 @@ shift_limited_unroll_C_sse_data_t shift_limited_unroll_C_sse_init(float relative
 }
 
 
+/// Mixes in place in blocks of 128 samples, four at a time, with the state of
+/// `shift_limited_unroll_C_sse_init()`. After each block, the phasors are divided by their moduli.
+///
+/// @param in_out  the samples
+/// @param N_cplx  the number of samples, a multiple of 4. Otherwise the loop does not end, and
+///                writes past the array.
+/// @param d       the state of `shift_limited_unroll_C_sse_init()`, which the function advances
 PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out, int N_cplx, shift_limited_unroll_C_sse_data_t* d)
 {
-    // "vals := starts := phase_state"
+    // "starts": the phasors of the first 4 samples of a block, "vals": those of the current 4
     v4sf cos_starts = VLOAD( &d->phase_state_i[0] );
     v4sf sin_starts = VLOAD( &d->phase_state_q[0] );
     v4sf cos_vals = cos_starts;
@@ -795,23 +963,20 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out,
         p_trig_tab = &d->dinterl_trig[0];
         while (B)
         {
-            // "out[] = inp[] * vals"
             MIX_FOUR(u, cos_vals, sin_vals);
             u += 8;
-            // calculate complex phasor for next iteration
-            // "vals :=  d[] * starts"
+            // the phasors of the next 4 samples: those of the block, turned by the table
             const v4sf trig_cos = VLOAD(p_trig_tab), trig_sin = VLOAD(p_trig_tab+4);
             ROTATE_FOUR(trig_cos, trig_sin, cos_starts, sin_starts, cos_vals, sin_vals);
             p_trig_tab += 8;
             B -= 4;
         }
         N_cplx -= NB;
-        // "starts := vals := vals / |vals|"
+        // the phasors of the next block, with modulus 1
         NORMALIZE_FOUR(cos_vals, sin_vals);
         cos_starts = cos_vals;
         sin_starts = sin_vals;
     }
-    // "phase_state := starts"
     VSTORE( &d->phase_state_i[0], cos_starts );
     VSTORE( &d->phase_state_q[0], sin_starts );
 }
@@ -819,15 +984,22 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out,
 
 
 
-//*********************************************************************
+// ---- algorithm I: recursive oscillators ----
 
-//**************
-// ---- ALGO I ----
-//**************
-
+/// Changes the rate of the oscillators of algorithm I. The next sample keeps its phase.
+///
+/// The recursion turns a phasor by an angle θ, with the constants k1 = tan(θ/2) and k2 = sin(θ).
+/// The function fills `state` with 8 phasors that are π·rate apart: the first one is kept, and
+/// each further one is turned by θ = π·rate from the one before. `conf` gets k1 and k2 for θ =
+/// 8·π·rate, brought into the range from -π to π. With these, the loops advance each of the 8
+/// oscillators by 8 samples at a time.
+///
+/// @param rate   the rate, with a phase increment of π·rate per sample
+/// @param conf   gets the constants of the step of 8 samples
+/// @param state  the 8 phasors
 void shift_recursive_osc_update_rate(float rate, shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state)
 {
-    // constants for single phase step
+    // the constants of a step of one sample
     float phase_increment_s = rate*PI;
     float k1 = tanf(0.5f*phase_increment_s);
     float k2 = 2*k1 /(1 + k1 * k1);
@@ -836,13 +1008,13 @@ void shift_recursive_osc_update_rate(float rate, shift_recursive_osc_conf_t *con
         float tmp;
         state->u_cos[j] = state->u_cos[j-1];
         state->v_sin[j] = state->v_sin[j-1];
-        // small steps
+        // one sample further than oscillator j-1
         tmp = state->u_cos[j] - k1 * state->v_sin[j];
         state->v_sin[j] += k2 * tmp;
         state->u_cos[j] = tmp - k1 * state->v_sin[j];
     }
 
-    // constants for PF_SHIFT_RECURSIVE_SIMD_SZ times phase step
+    // the constants of a step of PF_SHIFT_RECURSIVE_SIMD_SZ samples
     float phase_increment_b = phase_increment_s * PF_SHIFT_RECURSIVE_SIMD_SZ;
     while(phase_increment_b > PI) phase_increment_b-=2*PI;
     while(phase_increment_b < -PI) phase_increment_b+=2*PI;
@@ -850,6 +1022,12 @@ void shift_recursive_osc_update_rate(float rate, shift_recursive_osc_conf_t *con
     conf->k2 = 2*conf->k1 / (1 + conf->k1 * conf->k1);
 }
 
+/// Initialises the oscillators of algorithm I.
+///
+/// @param rate            the rate, with a phase increment of π·rate per sample
+/// @param starting_phase  the phase of the first sample, in radians
+/// @param conf            gets the constants of the step
+/// @param state           gets the 8 phasors
 void shift_recursive_osc_init(float rate, float starting_phase, shift_recursive_osc_conf_t *conf, shift_recursive_osc_t *state)
 {
     if (starting_phase != 0.0F)
@@ -866,6 +1044,14 @@ void shift_recursive_osc_init(float rate, float starting_phase, shift_recursive_
 }
 
 
+/// Mixes with 8 recursive oscillators, one for each of 8 samples in turn.
+///
+/// @param input      the input samples
+/// @param output     the output samples. Can be the same array as `input`.
+/// @param size       the number of samples, a multiple of 8. The function does not write the rest
+///                   of `output`, and the phasors do not advance for it.
+/// @param conf       the constants of `shift_recursive_osc_init()`
+/// @param state_ext  the 8 phasors, which the function advances
 PF_MIXER_FPU_D16 void shift_recursive_osc_cc(const complexf *input, complexf* output,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
@@ -876,9 +1062,9 @@ PF_MIXER_FPU_D16 void shift_recursive_osc_cc(const complexf *input, complexf* ou
     shift_recursive_osc_t state = *state_ext;
     const float k1 = conf->k1;
     const float k2 = conf->k2;
-    for(int i=0;i<size/PF_SHIFT_RECURSIVE_SIMD_SZ; i++) //@shift_recursive_osc_cc
+    for(int i=0;i<size/PF_SHIFT_RECURSIVE_SIMD_SZ; i++)
     {
-        //we multiply two complex numbers - similar to shift_math_cc
+        // the product of the sample and the phasor
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
             const int k = PF_SHIFT_RECURSIVE_SIMD_SZ*i+j;
@@ -891,7 +1077,7 @@ PF_MIXER_FPU_D16 void shift_recursive_osc_cc(const complexf *input, complexf* ou
             out[2*k] = state.u_cos[j] * inp_i[j] - state.v_sin[j] * inp_q[j];
             out[2*k+1] = state.v_sin[j] * inp_i[j] + state.u_cos[j] * inp_q[j];
         }
-        // update complex phasor - like incrementing phase
+        // one step of the recursion for each oscillator: 8 samples further
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
             tmp[j] = state.u_cos[j] - k1 * state.v_sin[j];
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
@@ -902,6 +1088,13 @@ PF_MIXER_FPU_D16 void shift_recursive_osc_cc(const complexf *input, complexf* ou
     *state_ext = state;
 }
 
+/// `shift_recursive_osc_cc()` in place.
+///
+/// @param in_out     the samples
+/// @param size       the number of samples, a multiple of 8. The function leaves the rest
+///                   unchanged.
+/// @param conf       the constants of `shift_recursive_osc_init()`
+/// @param state_ext  the 8 phasors, which the function advances
 PF_MIXER_FPU_D16 void shift_recursive_osc_inp_c(complexf* in_out,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
@@ -911,7 +1104,7 @@ PF_MIXER_FPU_D16 void shift_recursive_osc_inp_c(complexf* in_out,
     shift_recursive_osc_t state = *state_ext;
     const float k1 = conf->k1;
     const float k2 = conf->k2;
-    for(int i=0;i<size/PF_SHIFT_RECURSIVE_SIMD_SZ; i++) //@shift_recursive_osc_inp_c
+    for(int i=0;i<size/PF_SHIFT_RECURSIVE_SIMD_SZ; i++)
     {
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
@@ -919,14 +1112,14 @@ PF_MIXER_FPU_D16 void shift_recursive_osc_inp_c(complexf* in_out,
             inp_i[j] = in_out[k].i;
             inp_q[j] = in_out[k].q;
         }
-        //we multiply two complex numbers - similar to shift_math_cc
+        // the product of the sample and the phasor
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
         {
             const int k = PF_SHIFT_RECURSIVE_SIMD_SZ*i+j;
             in_out[k].i = state.u_cos[j] * inp_i[j] - state.v_sin[j] * inp_q[j];
             in_out[k].q = state.v_sin[j] * inp_i[j] + state.u_cos[j] * inp_q[j];
         }
-        // update complex phasor - like incrementing phase
+        // one step of the recursion for each oscillator: 8 samples further
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
             tmp[j] = state.u_cos[j] - k1 * state.v_sin[j];
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
@@ -937,6 +1130,13 @@ PF_MIXER_FPU_D16 void shift_recursive_osc_inp_c(complexf* in_out,
     *state_ext = state;
 }
 
+/// Writes the carrier itself: the phasors of the 8 recursive oscillators, of modulus 1.
+///
+/// @param output     the samples
+/// @param size       the number of samples, a multiple of 8. The function leaves the rest
+///                   unwritten.
+/// @param conf       the constants of `shift_recursive_osc_init()`
+/// @param state_ext  the 8 phasors, which the function advances
 void gen_recursive_osc_c(complexf* output,
     int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state_ext)
 {
@@ -944,13 +1144,13 @@ void gen_recursive_osc_c(complexf* output,
     shift_recursive_osc_t state = *state_ext;
     const float k1 = conf->k1;
     const float k2 = conf->k2;
-    for(int i=0;i<size/PF_SHIFT_RECURSIVE_SIMD_SZ; i++) //@gen_recursive_osc_c
+    for(int i=0;i<size/PF_SHIFT_RECURSIVE_SIMD_SZ; i++)
     {
-        // output complex oscillator value
+        // write the 8 phasors
 #ifdef PF_MIXER_NEON_VST2
-        // Clang for 32-bit Arm stores the interleaved values one at a time
-        // (16 single-lane stores and their addresses), which is slower than the
-        // scalar code: NEON's interleaving store instead
+        // Clang for 32-bit Arm stores the interleaved values one at a time (16 single-lane stores
+        // and their addresses), which is slower than the scalar code. So the code uses NEON's
+        // interleaving store.
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j+=4)
         {
             float32x4x2_t c;
@@ -966,7 +1166,7 @@ void gen_recursive_osc_c(complexf* output,
             output[k].q = state.v_sin[j];
         }
 #endif
-        // update complex phasor - like incrementing phase
+        // one step of the recursion for each oscillator: 8 samples further
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
             tmp[j] = state.u_cos[j] - k1 * state.v_sin[j];
         for (int j=0;j<PF_SHIFT_RECURSIVE_SIMD_SZ;j++)
@@ -978,15 +1178,19 @@ void gen_recursive_osc_c(complexf* output,
 }
 
 
-//*********************************************************************
+// ---- algorithm J: recursive oscillators with SIMD ----
 
-//**************
-// ---- ALGO J ----
-//**************
-
+/// Changes the rate of the oscillators of algorithm J. The next sample keeps its phase.
+///
+/// As `shift_recursive_osc_update_rate()`, with 4 oscillators: `state` gets 4 phasors that are
+/// π·rate apart, and `conf` gets k1 and k2 for θ = 4·π·rate.
+///
+/// @param rate   the rate, with a phase increment of π·rate per sample
+/// @param conf   gets the constants of the step of 4 samples
+/// @param state  the 4 phasors
 void shift_recursive_osc_sse_update_rate(float rate, shift_recursive_osc_sse_conf_t *conf, shift_recursive_osc_sse_t* state)
 {
-    // constants for single phase step
+    // the constants of a step of one sample
     float phase_increment_s = rate*PI;
     float k1 = tanf(0.5f*phase_increment_s);
     float k2 = 2*k1 /(1 + k1 * k1);
@@ -995,13 +1199,13 @@ void shift_recursive_osc_sse_update_rate(float rate, shift_recursive_osc_sse_con
         float tmp;
         state->u_cos[j] = state->u_cos[j-1];
         state->v_sin[j] = state->v_sin[j-1];
-        // small steps
+        // one sample further than oscillator j-1
         tmp = state->u_cos[j] - k1 * state->v_sin[j];
         state->v_sin[j] += k2 * tmp;
         state->u_cos[j] = tmp - k1 * state->v_sin[j];
     }
 
-    // constants for PF_SHIFT_RECURSIVE_SIMD_SSE_SZ times phase step
+    // the constants of a step of PF_SHIFT_RECURSIVE_SIMD_SSE_SZ samples
     float phase_increment_b = phase_increment_s * PF_SHIFT_RECURSIVE_SIMD_SSE_SZ;
     while(phase_increment_b > PI) phase_increment_b-=2*PI;
     while(phase_increment_b < -PI) phase_increment_b+=2*PI;
@@ -1010,6 +1214,12 @@ void shift_recursive_osc_sse_update_rate(float rate, shift_recursive_osc_sse_con
 }
 
 
+/// Initialises the oscillators of algorithm J.
+///
+/// @param rate            the rate, with a phase increment of π·rate per sample
+/// @param starting_phase  the phase of the first sample, in radians
+/// @param conf            gets the constants of the step
+/// @param state           gets the 4 phasors
 void shift_recursive_osc_sse_init(float rate, float starting_phase, shift_recursive_osc_sse_conf_t *conf, shift_recursive_osc_sse_t *state)
 {
     if (starting_phase != 0.0F)
@@ -1026,6 +1236,13 @@ void shift_recursive_osc_sse_init(float rate, float starting_phase, shift_recurs
 }
 
 
+/// Mixes in place with 4 recursive oscillators in a vector.
+///
+/// @param in_out     the samples
+/// @param N_cplx     the number of samples, a multiple of 4. Otherwise the loop does not end, and
+///                   writes past the array.
+/// @param conf       the constants of `shift_recursive_osc_sse_init()`
+/// @param state_ext  the 4 phasors, which the function advances
 PF_MIXER_SSE_NO_CONTRACT void shift_recursive_osc_sse_inp_c(complexf* in_out,
     int N_cplx, const shift_recursive_osc_sse_conf_t *conf, shift_recursive_osc_sse_t* state_ext)
 {
@@ -1040,7 +1257,7 @@ PF_MIXER_SSE_NO_CONTRACT void shift_recursive_osc_sse_inp_c(complexf* in_out,
         MIX_FOUR(u, u_cos, v_sin);
         u += 8;
 
-        // update complex phasor - like incrementing phase
+        // one step of the recursion for each oscillator: 4 samples further
         const v4sf tmp = VNMADD( k1, v_sin, u_cos );
         v_sin = VMADD( k2, tmp, v_sin );
         u_cos = VNMADD( k1, v_sin, tmp );
@@ -1054,5 +1271,5 @@ PF_MIXER_SSE_NO_CONTRACT void shift_recursive_osc_sse_inp_c(complexf* in_out,
 
 #ifdef PFDSP_DISPATCH
 #define PFDSP_DISPATCH_TABLE_MIXER 1
-#include "pfdsp_dispatch_names.h"  // this copy's table
+#include "pfdsp_dispatch_names.h"  // the table of this copy
 #endif
