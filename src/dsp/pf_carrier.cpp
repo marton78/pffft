@@ -2,21 +2,38 @@
 // Copyright (c) 2020 Hayati Ayguen
 // SPDX-License-Identifier: BSD-3-Clause
 
+/**
+@file
+@brief The carrier generators (`pf_carrier.h`): signals of one frequency, or of two, with a period
+of a few samples.
+
+Each function writes `size` complex samples, the real and the imaginary parts interleaved, so
+`output` has `2 * size` values. The amplitude is 127/128 for the float carriers and SHRT_MAX for the
+16-bit ones. The sum of two carriers, or of a carrier and a constant (dc), takes half of SHRT_MAX
+for each, m = SHRT_MAX/2. The carriers have the frequencies 0 (dc), +fs/4, -fs/4 and fs/2.
+
+In a build with runtime dispatch, this file is compiled several times, for several instruction sets
+(`pfdsp_dispatch.h`). `pfdsp_dispatch_names.h` then gives the functions of each copy their own names
+and defines the table of the copy.
+*/
+
 #ifdef PFDSP_DISPATCH
-#include "pfdsp_dispatch_names.h"  // a copy of a build that dispatches at run time
+#include "pfdsp_dispatch_names.h"  // in a build with runtime dispatch: the names of this copy
 #endif
-// include own header first, to see missing includes
+// The public header is the first header with declarations, so that the compiler finds an include
+// that the public header lacks.
 #include "pf_carrier.h"
 #include <climits>
 #include <cassert>
 
-// 32-bit Arm: Clang compiles a loop that stores a fixed period of values
-// so that it loads the period from memory again in every iteration
-// (ARMv7, position-independent code). The NEON copy of the generators
-// below is then slower than the scalar code.
-// Written from a local array, the period stays in registers. Elsewhere the
-// loops stay as they are: compilers for other targets keep the period in
-// registers already.
+// 32-bit Arm: Clang compiles a loop that stores a fixed period of values so that it loads the
+// period from memory again in every iteration (ARMv7, position-independent code). The NEON copy of
+// the generators is then slower than the scalar code. If the loop stores the values from a local
+// array, the period stays in registers.
+//
+// PF_CARRIER_PERIOD selects the loops that do this. PF_CARRIER_REPEAT8(out, n, p) writes the 8
+// values of p again and again, n values in all; n is a multiple of 8. Compilers for other targets
+// keep the period in registers already, so the other targets have the plain loops.
 #if defined(__arm__) && !defined(__aarch64__)
 #  define PF_CARRIER_PERIOD 1
 
@@ -25,6 +42,10 @@
         for (int k_ = 0; k_ < 8; k_++) (out)[i_ + k_] = (p)[k_]
 #endif
 
+/// A constant, the phasor 1 (times 127/128), as float.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples
 void generate_dc_f(float* output, int size)
 {
     for(int i=0;i<2*size;)
@@ -35,6 +56,10 @@ void generate_dc_f(float* output, int size)
     }
 }
 
+/// A constant, the phasor 1 (times SHRT_MAX), as 16-bit integers.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples
 void generate_dc_s16(short* output, int size)
 {
     for(int i=0;i<2*size;)
@@ -45,6 +70,10 @@ void generate_dc_s16(short* output, int size)
     }
 }
 
+/// A carrier of frequency +fs/4: exp(i·π·n/2) (times 127/128), as float.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_pos_fs4_f(float* output, int size)
 {
     // size must be multiple of 4
@@ -71,6 +100,10 @@ void generate_pos_fs4_f(float* output, int size)
 #endif
 }
 
+/// A carrier of frequency +fs/4: exp(i·π·n/2) (times SHRT_MAX), as 16-bit integers.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_pos_fs4_s16(short* output, int size)
 {
     // size must be multiple of 4
@@ -97,6 +130,10 @@ void generate_pos_fs4_s16(short* output, int size)
 #endif
 }
 
+/// A carrier of frequency -fs/4: exp(-i·π·n/2) (times 127/128), as float.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_neg_fs4_f(float* output, int size)
 {
     // size must be multiple of 4
@@ -123,6 +160,10 @@ void generate_neg_fs4_f(float* output, int size)
 #endif
 }
 
+/// A carrier of frequency -fs/4: exp(-i·π·n/2) (times SHRT_MAX), as 16-bit integers.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_neg_fs4_s16(short* output, int size)
 {
     // size must be multiple of 4
@@ -149,8 +190,12 @@ void generate_neg_fs4_s16(short* output, int size)
 #endif
 }
 
-//****************************************************
+// ---- sums of a carrier and a constant, or of two carriers ----
 
+/// A constant plus a carrier of +fs/4: m·(1 + exp(i·π·n/2)), with m = SHRT_MAX/2.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_dc_pos_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -178,6 +223,10 @@ void generate_dc_pos_fs4_s16(short* output, int size)
 #endif
 }
 
+/// A constant plus a carrier of -fs/4: m·(1 + exp(-i·π·n/2)), with m = SHRT_MAX/2.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_dc_neg_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -205,9 +254,14 @@ void generate_dc_neg_fs4_s16(short* output, int size)
 #endif
 }
 
-// m * (pos(n) - i*neg(n)), with pos(n) = exp(i*pi*n/2), neg(n) = exp(-i*pi*n/2):
-// the two fs/4 carriers, the negative one turned by -pi/2. The sum has the
-// constant modulus m*sqrt(2); pos(n) + neg(n) would be the real 2*cos(pi*n/2).
+/// m·(pos(n) - i·neg(n)) with m = SHRT_MAX/2, where pos(n) = exp(i·π·n/2)
+/// and neg(n) = exp(-i·π·n/2).
+///
+/// The two are the carriers of +fs/4 and -fs/4, the second one turned by -π/2. Their sum has the
+/// constant modulus m·√2. pos(n) + neg(n) would be the real signal 2·cos(π·n/2).
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_pos_neg_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -238,7 +292,10 @@ void generate_pos_neg_fs4_s16(short* output, int size)
 #endif
 }
 
-// m * (dc + pos(n) - i*neg(n)), dc = 1: generate_pos_neg_fs4_s16 plus dc
+/// m·(1 + pos(n) - i·neg(n)): the signal of `generate_pos_neg_fs4_s16()` plus a constant.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_dc_pos_neg_fs4_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -270,7 +327,11 @@ void generate_dc_pos_neg_fs4_s16(short* output, int size)
 }
 
 
-// m * (-1)^n: at fs/2 pos(n) = neg(n) = exp(i*pi*n) = (-1)^n, written once
+/// m·(-1)^n: the carrier of fs/2, with m = SHRT_MAX/2. At fs/2, pos(n) and neg(n) are the same
+/// signal, exp(i·π·n) = (-1)^n, and the function writes it once.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_pos_neg_fs2_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -298,6 +359,10 @@ void generate_pos_neg_fs2_s16(short* output, int size)
 #endif
 }
 
+/// m·(i + (-1)^n): the carrier of fs/2 plus the constant i, with m = SHRT_MAX/2.
+///
+/// @param output  2 * `size` values: the real and the imaginary parts of `size` samples
+/// @param size    the number of samples, a multiple of 4
 void generate_dc_pos_neg_fs2_s16(short* output, int size)
 {
     const int m = SHRT_MAX / 2;
@@ -309,8 +374,7 @@ void generate_dc_pos_neg_fs2_s16(short* output, int size)
 #else
     for(int i=0;i<2*size;)
     {
-        // with dc = i*1
-        // dc + exp(i* 0 ) = i*1 +1
+        // the constant is i dc + exp(i* 0 ) = i*1 +1
         output[i++]=m;
         output[i++]=m;
         // dc + exp(i* pi) = i*1 -1
@@ -329,5 +393,5 @@ void generate_dc_pos_neg_fs2_s16(short* output, int size)
 
 #ifdef PFDSP_DISPATCH
 #define PFDSP_DISPATCH_TABLE_CARRIER 1
-#include "pfdsp_dispatch_names.h"  // this copy's table
+#include "pfdsp_dispatch_names.h"  // the table of this copy
 #endif

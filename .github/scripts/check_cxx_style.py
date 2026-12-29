@@ -84,8 +84,6 @@ C_FILES_OF_SRC = [*C_HEADERS_OF_SRC, *C_SOURCES_OF_SRC]
 # Files whose comments do not have the new form yet: remove a line when its file
 # follows the DOCUMENTATION_RULES.
 COMMENTS_TO_DO = """
-src/dsp/pf_carrier.cpp
-src/dsp/pf_cic.cpp
 src/dsp/pf_mixer.cpp
 """.split()
 
