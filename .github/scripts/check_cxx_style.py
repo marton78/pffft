@@ -44,6 +44,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 import sys
@@ -959,6 +960,8 @@ def header_flags(path):
     flags = ["-x", "c++", "-std=c++17", f"-I{ROOT / 'include' / 'pffft'}", f"-I{ROOT / 'include'}"]
     if path == PUBLIC_HPP:  # both precisions
         flags += ["-DPFFFT_ENABLE_FLOAT", "-DPFFFT_ENABLE_DOUBLE"]
+    if platform.machine() in ("x86_64", "AMD64"):  # as the variants for AVX2: a build for SSE leaves out some code
+        flags += ["-march=x86-64-v3"]
     if sys.platform == "darwin":
         flags += ["-isysroot", os.environ["SDKROOT"]]
     return flags
