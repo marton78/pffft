@@ -5,13 +5,40 @@
 // Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
 // SPDX-License-Identifier: NCL
 
-// The steps between the passes of a complex transform and its output: cplx_finalize after the
-// passes of the forward transform, cplx_preprocess before those of the backward one. The ordered
-// transforms have versions of the two that are fused with zreorder. zreorder is here too, and the
-// last step of the split complex transforms (split_cplx_last...).
-//
-// Contract: The input and the output are different arrays. Only cplx_preprocess works in place too.
-// A fused function computes what its steps compute one after the other.
+/**
+@file
+@brief `CplxSteps`: the loops over all blocks of a complex transform, for the steps between the
+passes and the spectrum.
+
+`transform.hpp` runs these steps for the complex transforms with four or eight lanes.
+`short_transform.hpp` has its own functions for the shortest transforms, and uses the `_body`
+functions of this file. `cplx_block.hpp` explains what the steps compute, what a block is, and the
+two orders of a spectrum. `CplxBlock` does the work for one block (`cplx_block4.hpp`,
+`cplx_block8.hpp`).
+
+    cplx_finalize             after the passes of a forward transform
+    cplx_finalize_reorder     the same, with the spectrum in the canonical order
+    cplx_preprocess           before the passes of a backward transform
+    cplx_reorder_preprocess   the same, for a spectrum in the canonical order
+    zreorder                  only the reordering, for pffft_zreorder()
+    split_cplx_last           the last step of a split transform
+    split_cplx_last_composed  the same, if one sweep does all levels of the split
+
+`cplx_finalize_reorder()` and `cplx_reorder_preprocess()` do two steps in one sweep over the data:
+they reorder each block right after its finalize, or right before its preprocess. The results are
+the same as with two sweeps.
+
+An element of the passes is a vector of real parts and a vector of imaginary parts. A transform with
+v lanes has N/v elements. The code calls this number `Ncvec`. A block has v elements, so there are
+`Ncvec / lanes` blocks.
+
+The input and the output must be different arrays. Only `cplx_preprocess()` and
+`cplx_preprocess_body()` can also work in place.
+
+A function with a name ending in `_body` is always inlined. For each of them, there is a function
+whose name does not have this ending. It is never inlined, and only calls the `_body` function. The
+general transforms call this one, so they share one compiled function.
+*/
 
 #ifndef PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP
 #define PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP
@@ -32,17 +59,31 @@
 
 namespace {
 
-// How often the compiler unrolls the loop over the lanes in zreorder. 8 unrolls the loop
-// completely. For double with NEON and WebAssembly a vector is two registers, and the loop must
-// not be unrolled: long transforms would be slower (docs/tuning.md). GCC does not accept a constant
-// of the template in the pragma, so this one is outside.
+/// How often the compiler unrolls the loop over the lanes in `CplxSteps::zreorder()`. With 8, the
+/// loop disappears.
+///
+/// In the backends for double with NEON and WebAssembly, a vector takes two registers. There, the
+/// loop stays as it is, because long transforms would be slower with an unrolled loop
+/// (docs/tuning.md).
+///
+/// The constant is outside of the struct, because GCC does not accept a constant of a template in
+/// the pragma.
 constexpr int reorder_unroll = PF_OPS_ARITHMETIC == PF_ARITHMETIC_HALVES ? 1 : 8;
 
-// The steps of the complex transforms: loops over the blocks (CplxBlock). The fused functions save
-// a sweep over the data: they reorder each block right after its finalize step, or right before its
-// preprocess step.
-//
-// Short: the steps for the short transforms, which load the vectors right after a step stores them.
+/**
+The steps of the complex transforms.
+
+The steps read the elements 0, 1, 2 and so on, in this order. But a split transform stores them in
+another order. So the loops get the elements from a cursor, which knows where they are: `get()`
+returns the address of the current element, and `advance()` goes to the next one. There are three
+types of cursors: `ArrayCursor`, `BlockCursor` and `LeafCursor`.
+
+@tparam L      the layout, with four or eight lanes
+@tparam Short  whether the steps are for the shortest transforms (`short_transform.hpp`). These load
+               the vectors again right after a step has stored them. A load of a whole vector must
+               then not need the data of two smaller stores, because it would have to wait for both
+               (see "store forwarding" in docs/glossary.md). So these steps store whole vectors.
+*/
 template <class L, bool Short = false> struct CplxSteps
 {
   using Ops    = Ops_t<L>;
@@ -55,53 +96,80 @@ template <class L, bool Short = false> struct CplxSteps
   static constexpr int block_vecs     = L::block_vecs;
   static constexpr int block_twiddles = L::block_twiddles;
 
-  // Three cursors over the elements of a complex transform, in the order of the elements. get()
-  // gives the two vectors of the current element, advance() goes to the next one.
-
-  // The elements one after the other in an array
+  /// The cursor for elements that follow each other in an array. All transforms that are not split
+  /// use this one.
   struct ArrayCursor
   {
+    /// The current element.
     const Vec* src;
 
+    /// @returns the current element: a vector of real parts, then a vector of imaginary parts
     ALWAYS_INLINE(const Vec*) get() const { return src; }
 
+    /// Goes on in the array.
+    /// @param elements  the number of elements to go. `CplxBlock` for eight lanes loads eight
+    ///                  elements at once, and then goes on by eight.
     ALWAYS_INLINE(void) advance(int elements = 1) { src += 2 * elements; }
   };
 
-  // The elements in p blocks of M, as one level of a split transform leaves them. Element K is
-  // element K / p of block K % p. src points to the current element, which is in block j.
+  /**
+  The cursor for a split transform whose elements are in `p` blocks of `M` elements. (These are the
+  blocks of the split, not the blocks of a step.)
+
+  Element K is element K/p of block K % p. For example, with p = 3:
+
+      block 0:  elements 0, 3, 6, ...
+      block 1:  elements 1, 4, 7, ...
+      block 2:  elements 2, 5, 8, ...
+  */
   struct BlockCursor
   {
+    /// The current element, in block `j`.
     const Vec* src;
-    int        p, M;
-    int        j = 0;
+    int        p, M;   ///< the number of blocks, and their length in elements
+    int        j = 0;  ///< the block with the current element
 
+    /// @returns the current element: a vector of real parts, then a vector of imaginary parts
     ALWAYS_INLINE(const Vec*) get() const { return src; }
 
+    /// Goes to the next element, which is in the next block.
     ALWAYS_INLINE(void) advance()
     {
       if (++j < p) src += 2 * size_t(M);
       else {
-        // from the last block back to the first one, to its next element
+        // from the last block back to the first one, and there to the next element
         j    = 0;
         src -= 2 * (size_t(p - 1) * M - 1);
       }
     }
   };
 
-  // The elements in the leaf blocks of a composed split transform
+  /// The cursor for a composed split transform, whose elements are in the leaf blocks. `SplitPos`
+  /// computes where (`split.hpp`).
   struct LeafCursor
   {
+    /// The start of the array.
     const Vec* src;
-    SplitPos&  pos;
 
+    /// The place of the current element, counted in elements from the start of the array.
+    SplitPos& pos;
+
+    /// @returns the current element: a vector of real parts, then a vector of imaginary parts
     ALWAYS_INLINE(const Vec*) get() const { return src + 2 * pos.off; }
 
+    /// Goes to the next element.
     ALWAYS_INLINE(void) advance() { pos.next(); }
   };
 
-  // The complex finalize, and with reorder also zreorder forward. The cursor gives the elements of
-  // the blocks. An iteration takes Step blocks (more than one only with reorder).
+  /// Does finalize for all blocks. This is the loop of all functions that do finalize.
+  /// @tparam Step    the number of blocks per iteration. More than 1 is possible only with
+  ///                 `reorder`.
+  /// @tparam Cursor  the type of the cursor
+  /// @param cursor   gives the elements of the output of the passes
+  /// @param blocks   the number of blocks, a multiple of `Step`
+  /// @param out      the spectrum
+  /// @param e        the twiddles between the lanes (`Setup::e`)
+  /// @param reorder  whether the spectrum is in the canonical order, else it is in the internal one
   template <int Step, class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int blocks, Vec* out, const Vec* e,
                                                 bool reorder)
@@ -109,8 +177,9 @@ template <class L, bool Short = false> struct CplxSteps
     assert(Step == 1 || reorder);
     const auto ordered = Block::ordered_output(out, blocks);
     for (int k = 0; k < blocks; k += Step) {
-      // The compilers keep x in registers, although it is an array: its indices are constants once
-      // the inner loops are unrolled.
+      // The blocks after finalize. Although x is an array, the compilers can keep the vectors in
+      // registers: the indices are constants once the inner loops are unrolled. A memcpy from x
+      // would need x in memory (see below).
       Reg x[Step][block_vecs];
       for (int s = 0; s < Step; ++s) {
         Block block;
@@ -119,8 +188,9 @@ template <class L, bool Short = false> struct CplxSteps
       }
       if (reorder) {
         if constexpr (lanes == 4) {
-          // One stream after the other. The stores are here for the same reason as the loads in
-          // cplx_reorder_preprocess_body.
+          // One stream after the other, so that a stream gets the numbers of all Step blocks at
+          // once. CplxBlock has no function for these stores with four lanes, for the same reason
+          // as for the loads in cplx_reorder_preprocess_body().
           for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][0], x[j][1], ordered.s0 + 2 * (k + j));
           for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][2], x[j][3], ordered.s1 + 2 * (k + j));
           for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][4], x[j][5], ordered.s2 + 2 * (k + j));
@@ -129,8 +199,9 @@ template <class L, bool Short = false> struct CplxSteps
       } else {
         Vec* to = out + block_vecs * k;
         if constexpr (Short) {
-          // GCC would make a memcpy of a loop. The loads of the memcpy are wider than the stores
-          // before them, so they would have to wait.
+          // Not a loop as in the else branch: GCC would turn it into a memcpy. Then x would be in
+          // memory, and the memcpy would load more than one vector at once. Such a load has to wait
+          // for the stores into x. For the shortest transforms, this is too slow.
           Block block;
           block.load(x[0]);
           block.store(to);
@@ -141,11 +212,22 @@ template <class L, bool Short = false> struct CplxSteps
     }
   }
 
-  // cplx_finalize_loop with the right number of blocks per iteration.
-  //
-  // lines (PASS_WHOLE_LINES): with reorder and vectors of 16 bytes, an iteration takes two blocks.
-  // Then each of the four output streams gets a whole 64-byte line at a time rather than half of
-  // one.
+  /**
+  Calls `cplx_finalize_loop()` with the right number of blocks per iteration.
+
+  With `reorder` and `lines`, an iteration takes two blocks if vectors have 16 bytes and the number
+  of blocks is even. Such vectors have four lanes, so the canonical order has four parts, and the
+  loop writes them as four streams. Two neighbouring blocks have 4 vectors, or 64 bytes, for each
+  stream. So a stream gets a whole cache line at a time, and not half of one.
+
+  @tparam Cursor  the type of the cursor
+  @param cursor   gives the elements of the output of the passes
+  @param blocks   the number of blocks
+  @param out      the spectrum
+  @param e        the twiddles between the lanes (`Setup::e`)
+  @param reorder  whether the spectrum is in the canonical order, else it is in the internal one
+  @param lines    whether to write whole cache lines, if possible (`Setup::whole_lines()`)
+  */
   template <class Cursor>
   static ALWAYS_INLINE(void) cplx_finalize_blocks(Cursor& cursor, int blocks, Vec* out,
                                                   const Vec* e, bool reorder, bool lines)
@@ -155,7 +237,11 @@ template <class L, bool Short = false> struct CplxSteps
     else cplx_finalize_loop<1>(cursor, blocks, out, e, reorder);
   }
 
-  // The step of the complex transforms after the forward passes
+  /// Does finalize, with the spectrum in the internal order.
+  /// @param Ncvec  the number of elements
+  /// @param in     the output of the passes
+  /// @param out    the spectrum
+  /// @param e      the twiddles between the lanes (`Setup::e`)
   static ALWAYS_INLINE(void) cplx_finalize_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     assert(in != out);
@@ -163,13 +249,24 @@ template <class L, bool Short = false> struct CplxSteps
     cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, false, false);
   }
 
+  /// Does finalize, with the spectrum in the internal order. The compiled form of
+  /// `cplx_finalize_body()`.
+  /// @param Ncvec  the number of elements
+  /// @param in     the output of the passes
+  /// @param out    the spectrum
+  /// @param e      the twiddles between the lanes (`Setup::e`)
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize(int Ncvec, const Vec* in, Vec* out,
                                                          const Vec* e)
   {
     cplx_finalize_body(Ncvec, in, out, e);
   }
 
-  // cplx_finalize, then zreorder forward. lines: see cplx_finalize_blocks.
+  /// Does finalize, with the spectrum in the canonical order.
+  /// @param Ncvec  the number of elements
+  /// @param in     the output of the passes
+  /// @param out    the spectrum
+  /// @param e      the twiddles between the lanes (`Setup::e`)
+  /// @param lines  whether to write whole cache lines, see `cplx_finalize_blocks()`
   static ALWAYS_INLINE(void) cplx_finalize_reorder_body(int Ncvec, const Vec* in, Vec* out,
                                                         const Vec* e, bool lines)
   {
@@ -178,16 +275,29 @@ template <class L, bool Short = false> struct CplxSteps
     cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, true, lines);
   }
 
+  /// Does finalize, with the spectrum in the canonical order. The compiled form of
+  /// `cplx_finalize_reorder_body()`.
+  /// @param Ncvec  the number of elements
+  /// @param in     the output of the passes
+  /// @param out    the spectrum
+  /// @param e      the twiddles between the lanes (`Setup::e`)
+  /// @param lines  whether to write whole cache lines, see `cplx_finalize_blocks()`
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_finalize_reorder(int Ncvec, const Vec* in, Vec* out,
                                                                  const Vec* e, bool lines)
   {
     cplx_finalize_reorder_body(Ncvec, in, out, e, lines);
   }
 
-  // The inverse of cplx_finalize, but the results are larger by the factor `lanes`. It runs before
-  // the backward passes. In place too: it loads a whole block before it stores the block.
+  /// Does preprocess for a spectrum in the internal order. This is the inverse of finalize, but the
+  /// results are larger by the factor `lanes`.
+  /// @param Ncvec  the number of elements
+  /// @param in     the spectrum
+  /// @param out    the input for the passes. Can be the same array as `in`, because the loop loads
+  ///               a whole block before it stores the block.
+  /// @param e      the twiddles between the lanes (`Setup::e`)
   static ALWAYS_INLINE(void) cplx_preprocess_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
+    // cplx_block.hpp says what the values of BlockStore are for
     constexpr BlockStore way    = Short ? BlockStore::whole : BlockStore::plain;
     const int            blocks = Ncvec / lanes;
     for (int k = 0; k < blocks; ++k) {
@@ -198,26 +308,40 @@ template <class L, bool Short = false> struct CplxSteps
     }
   }
 
+  /// Does preprocess for a spectrum in the internal order. The compiled form of
+  /// `cplx_preprocess_body()`.
+  /// @param Ncvec  the number of elements
+  /// @param in     the spectrum
+  /// @param out    the input for the passes. Can be the same array as `in`.
+  /// @param e      the twiddles between the lanes (`Setup::e`)
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                            const Vec* e)
   {
     cplx_preprocess_body(Ncvec, in, out, e);
   }
 
-  // zreorder backward, then cplx_preprocess
+  /// Does preprocess for a spectrum in the canonical order. The results are those of
+  /// `cplx_preprocess_body()`.
+  /// @param Ncvec  the number of elements
+  /// @param in     the spectrum
+  /// @param out    the input for the passes
+  /// @param e      the twiddles between the lanes (`Setup::e`)
   static ALWAYS_INLINE(void) cplx_reorder_preprocess_body(int Ncvec, const Vec* in, Vec* out,
                                                           const Vec* e)
   {
+    // cplx_block.hpp says what the values of BlockStore are for
     constexpr BlockStore way    = Short ? BlockStore::whole : BlockStore::ordered;
     const int            blocks = Ncvec / lanes;
     assert(in != out);
-    // not const: GCC would keep the pointers in memory and load them for each block
+    // Not const here, unlike in cplx_finalize_loop(): GCC 15 for 64-bit Arm would keep the pointers
+    // in memory, and load them again for each block.
     auto ordered = Block::ordered_input(in, blocks);
     for (int k = 0; k < blocks; ++k) {
       Block block;
       if constexpr (lanes == 4) {
-        // The loads are not in a function of the block. With one, Apple's Clang computes the
-        // addresses in another way, and the loop is slower on an M2 (docs/tuning.md).
+        // CplxBlock has no function for these loads with four lanes. If they were in a function,
+        // even an inlined one, Apple's Clang would compute the addresses in another way, and the
+        // loop would be slower on an M2 (docs/tuning.md).
         UNINTERLEAVE2_FROM(ordered.s0 + 2 * k, block.r0, block.i0);
         UNINTERLEAVE2_FROM(ordered.s1 + 2 * k, block.r1, block.i1);
         UNINTERLEAVE2_FROM(ordered.s2 + 2 * k, block.r2, block.i2);
@@ -228,24 +352,45 @@ template <class L, bool Short = false> struct CplxSteps
     }
   }
 
+  /// Does preprocess for a spectrum in the canonical order. The compiled form of
+  /// `cplx_reorder_preprocess_body()`.
+  /// @param Ncvec  the number of elements
+  /// @param in     the spectrum
+  /// @param out    the input for the passes
+  /// @param e      the twiddles between the lanes (`Setup::e`)
   static PF_ALIGN_STACK NEVER_INLINE(void) cplx_reorder_preprocess(int Ncvec, const Vec* in,
                                                                    Vec* out, const Vec* e)
   {
     cplx_reorder_preprocess_body(Ncvec, in, out, e);
   }
 
-  // The last step of a split complex transform (Transform::split_cplx): the interleave of its
-  // blocks, fused with the step after it. The cursor gives the elements in their final order. That
-  // step is
-  // - for a forward transform cplx_finalize, or with reorder cplx_finalize_reorder;
-  // - for a backward transform the INTERLEAVE2 of the real and the imaginary parts.
+  /**
+  Does the last step of a split transform.
+
+  A split transform leaves its results in blocks, so element 1 does not follow element 0 in memory.
+  One sweep reads the elements 0, 1, 2 and so on with a cursor, and does the next step at once:
+  - in a forward transform, finalize, with or without the reordering;
+  - in a backward transform, the change from vectors of real and of imaginary parts to interleaved
+    complex numbers. These are the output of the transform.
+
+  @tparam Cursor    the type of the cursor
+  @param cursor     gives the elements 0, 1, 2 and so on
+  @param Ncvec      the number of elements
+  @param out        the output of the transform
+  @param e          the twiddles between the lanes (`Setup::e`). Not used in a backward transform.
+  @param direction  forward or backward
+  @param reorder    whether the spectrum is in the canonical order. Not used in a backward
+                    transform.
+  @param lines      whether to write whole cache lines, see `cplx_finalize_blocks()`. Not used in a
+                    backward transform.
+  */
   template <class Cursor>
   static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
                                                    const Vec* e, Direction direction, bool reorder,
                                                    bool lines)
   {
-    // With the forward steps first, or with == PFFFT_BACKWARD, GCC 14 keeps more values of the
-    // forward steps on the stack on 32-bit Arm.
+    // The backward direction comes first. In the other order, and also with == PFFFT_BACKWARD, GCC
+    // 14 for 32-bit Arm keeps more values of the forward direction on the stack.
     if (direction != PFFFT_FORWARD) {
       for (int k = 0; k < Ncvec; ++k) {
         const Vec* element = cursor.get();
@@ -255,7 +400,17 @@ template <class L, bool Short = false> struct CplxSteps
     } else cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, reorder, lines);
   }
 
-  // split_cplx_last_sweep for the blocks of the top level
+  /// Does the last step of a split transform whose elements are in the blocks of the first level.
+  /// If these blocks were split again, the elements inside each block follow each other already.
+  /// `split_cplx_last_sweep()` explains the step.
+  /// @param plan       the plan of the transform. The radix of its first pass is the number of
+  ///                   blocks.
+  /// @param src        the results of the blocks
+  /// @param out        the output of the transform
+  /// @param e          the twiddles between the lanes (`Setup::e`)
+  /// @param direction  forward or backward
+  /// @param reorder    whether the spectrum is in the canonical order (forward only)
+  /// @param lines      whether to write whole cache lines (forward only)
   static NEVER_INLINE(void) split_cplx_last(const Plan& plan, const Vec* src, Vec* out,
                                             const Vec* e, Direction direction, bool reorder,
                                             bool lines)
@@ -266,7 +421,17 @@ template <class L, bool Short = false> struct CplxSteps
     split_cplx_last_sweep(cursor, p * M, out, e, direction, reorder, lines);
   }
 
-  // The same for the leaf blocks of a composed transform, which has two levels or more
+  /// Does the last step of a composed split transform: one that has two levels or more, and one
+  /// sweep for all of them. The elements are in the leaf blocks. `split_cplx_last_sweep()` explains
+  /// the step.
+  /// @param plan       the plan of the transform. Each of its first `plan.levels` passes is one
+  ///                   level.
+  /// @param src        the results of the leaf blocks
+  /// @param out        the output of the transform
+  /// @param e          the twiddles between the lanes (`Setup::e`)
+  /// @param direction  forward or backward
+  /// @param reorder    whether the spectrum is in the canonical order (forward only)
+  /// @param lines      whether to write whole cache lines (forward only)
   static NEVER_INLINE(void) split_cplx_last_composed(const Plan& plan, const Vec* src, Vec* out,
                                                      const Vec* e, Direction direction,
                                                      bool reorder, bool lines)
@@ -278,18 +443,27 @@ template <class L, bool Short = false> struct CplxSteps
     split_cplx_last_sweep(cursor, plan.length(), out, e, direction, reorder, lines);
   }
 
-  // zreorder of the complex transforms: from the internal order of a transform's output to the
-  // canonical order, and back. The input and the output are different arrays.
+  /// Copies a spectrum and changes its order.
+  /// @param blocks     the number of blocks
+  /// @param in         the spectrum
+  /// @param out        the spectrum in the other order. Must be another array:
+  ///                   `Reorder::zreorder()`, the only caller, checks this.
+  /// @param direction  forward: from the internal to the canonical order; backward: the other way
   static ALWAYS_INLINE(void) zreorder(ptrdiff_t blocks, const Vec* in, Vec* out,
                                       Direction direction)
   {
-    // Element q of block k in the internal order is element k + q * blocks in the canonical
-    // one. The results go through a and b, so that the compiler stores them in the order of the
-    // addresses, which is faster (docs/tuning.md).
+    // Moves one pair of vectors of block k: r_q and i_q, where q is the index that cplx_block.hpp
+    // calls s. These are the v numbers F(v*(k + q*blocks)) onwards. In units of v complex numbers,
+    // which are two vectors, they are at the place v*k + q in the internal order, and at k +
+    // q*blocks in the canonical one.
+    //
+    // The results go through a and b, so that the compiler stores them in the order of the
+    // addresses. If the macros wrote directly to out, the compiler could store them in the other
+    // order, which is slower (docs/tuning.md).
     auto move_element = [&](ptrdiff_t k, int q) ALWAYS_INLINE_LAMBDA {
       const ptrdiff_t i = lanes * k + q, c = k + q * blocks;  // internal, canonical
       Reg             a, b;
-      if constexpr (L::interleaved_access) {  // one instruction, so there is no order
+      if constexpr (L::interleaved_access) {  // one instruction moves both vectors
         if (direction == PFFFT_FORWARD)
           Ops::store_interleaved(out + 2 * c, in[2 * i], in[2 * i + 1]);
         else Ops::load_interleaved(in + 2 * c, out[2 * i], out[2 * i + 1]);
@@ -304,8 +478,12 @@ template <class L, bool Short = false> struct CplxSteps
       }
     };
     if constexpr (L::interleaved_access) {
-      // The loop below reads eight streams at a time in the backward direction. For arrays of
-      // more than 32 KiB, reading one stream after the other is faster (docs/tuning.md).
+      // Only RISC-V with eight lanes has interleaved_access, so v = 8 here. The loop at the end of
+      // the function takes one block after the other. In the backward direction, that loop reads
+      // eight streams at the same time, one for each part of the canonical order. For arrays of
+      // more than 32 KiB, reading one stream after the other is faster. The limit is a constant and
+      // not a threshold of the tuning, because only one of these CPUs was measured
+      // (docs/tuning.md).
       if (direction == PFFFT_BACKWARD && L::block_vecs * blocks * sizeof(Vec) > 32768) {
         for (int q = 0; q < lanes; ++q)
           for (ptrdiff_t k = 0; k < blocks; ++k) move_element(k, q);
