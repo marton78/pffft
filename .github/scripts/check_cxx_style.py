@@ -212,6 +212,8 @@ NUMERIC = (r"(?:(?:(?:::\s*)?std\s*::\s*)?(?:u?int(?:8|16|32|64|ptr)_t|size_t|pt
 # clang-tidy's checks that hold only for src/**/*.hpp
 HPP_ONLY = {"modernize-use-using", "readability-identifier-naming"}
 C_CAST = "modernize-avoid-c-style-cast"
+# the header which only the sources of a build with runtime dispatch include
+DISPATCH_HEADER = "src/dispatch/pffft_dispatch_variant.hpp"
 # Clang does not know that @param a, b describes two parameters. The rule tags() does.
 PARAM_GROUP = re.compile(r"parameter '\w+,' not found in the function declaration")
 
@@ -928,11 +930,16 @@ def included_sources(build):
     database = build / "compile_commands.json"
     if not database.exists():
         sys.exit(f"no {database}: configure with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
-    files = {Path(e["directory"], e["file"]).resolve() for e in json.loads(database.read_text())}
+    files = {Path(e["directory"], e["file"]).resolve() for e in json.loads(database.read_text(encoding="utf-8"))}
     files = sorted(f for f in files if SOURCE.fullmatch(name(f)))
     if not files:
         sys.exit(f"{database} has no C++ source of src/")
     return files
+
+
+def has_dispatch(build):
+    """whether the library of this build chooses a SIMD variant at run time (PFFFT_DISPATCH)"""
+    return "-DPFFFT_DISPATCH" in (build / "compile_commands.json").read_text(encoding="utf-8")
 
 
 def tidy(build, sources, *options):
@@ -1126,7 +1133,12 @@ def self_test(build, sources, files):
                         found.setdefault(path, {}).setdefault(source, []).append(rule)
 
     for header in headers:
-        if header not in found:
+        if name(header) == DISPATCH_HEADER and not has_dispatch(build):
+            print(f"self-test: {DISPATCH_HEADER}: skipped, this build has no runtime dispatch")
+            if header in found:
+                print("self-test: but a source of this build includes it")
+                ok = False
+        elif header not in found:
             print(f"self-test: {name(header)}: nothing found, no source of this build includes it")
             ok = False
         for source, rules in found.get(header, {}).items():
