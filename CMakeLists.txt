@@ -278,21 +278,21 @@ pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
 set(PFFFT_FFT_HEADERS
   src/fft/short_lengths.hpp
   src/fft/sizes.hpp
-  src/fft/pass_policy.hpp
-  src/fft/butterflies.hpp
-  src/fft/radix.hpp
+  src/fft/passes/pass_policy.hpp
+  src/fft/passes/butterflies.hpp
+  src/fft/passes/radix.hpp
   src/fft/layout.hpp
-  src/fft/radix_complex_2_to_5.hpp
-  src/fft/radix_complex_8_6.hpp
-  src/fft/radix_real_2_3.hpp
-  src/fft/radix_real_4.hpp
-  src/fft/radix_real_5_8_6.hpp
+  src/fft/passes/radix_complex_2_to_5.hpp
+  src/fft/passes/radix_complex_8_6.hpp
+  src/fft/passes/radix_real_2_3.hpp
+  src/fft/passes/radix_real_4.hpp
+  src/fft/passes/radix_real_5_8_6.hpp
   src/fft/preprocess_block.hpp
   src/fft/cplx_block8.hpp
   src/fft/split_top.hpp
   src/fft/factors.hpp
   src/fft/twiddles.hpp
-  src/fft/passes.hpp
+  src/fft/passes/passes.hpp
   src/fft/split.hpp
   src/fft/setup.hpp
   src/fft/reorder.hpp

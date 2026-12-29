@@ -72,17 +72,17 @@
 
 #include "fft/short_lengths.hpp"
 #include "fft/sizes.hpp"
-#include "fft/pass_policy.hpp"
-#include "fft/butterflies.hpp"
-#include "fft/radix.hpp"
+#include "fft/passes/pass_policy.hpp"
+#include "fft/passes/butterflies.hpp"
+#include "fft/passes/radix.hpp"
 
 /* the kernels of the passes, as templates of the layout */
 #include "fft/layout.hpp"
-#include "fft/radix_complex_2_to_5.hpp"
-#include "fft/radix_complex_8_6.hpp"
-#include "fft/radix_real_2_3.hpp"
-#include "fft/radix_real_4.hpp"
-#include "fft/radix_real_5_8_6.hpp"
+#include "fft/passes/radix_complex_2_to_5.hpp"
+#include "fft/passes/radix_complex_8_6.hpp"
+#include "fft/passes/radix_real_2_3.hpp"
+#include "fft/passes/radix_real_4.hpp"
+#include "fft/passes/radix_real_5_8_6.hpp"
 #include "fft/preprocess_block.hpp"
 #include "fft/cplx_block8.hpp"
 #include "fft/steps_real8.hpp"
@@ -91,7 +91,7 @@
 /* the setup of a transform, and the drivers, which run the passes */
 #include "fft/factors.hpp"
 #include "fft/twiddles.hpp"
-#include "fft/passes.hpp"
+#include "fft/passes/passes.hpp"
 #include "fft/split.hpp"
 #include "pffft_setup_head.h"
 #include "fft/setup.hpp"
@@ -109,7 +109,7 @@
 
 /* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex,
    after the files that it needs */
-#include "fft/pass_policy.hpp"
+#include "fft/passes/pass_policy.hpp"
 #include "fft/layout.hpp"
 #include "selftest/selftest_ops.hpp"
 #include "selftest/selftest_simd.hpp"
