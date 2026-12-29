@@ -5,18 +5,14 @@
    no memory. `delete` frees a setup. No function changes a setup later, except that a build that
    dispatches adds the variant (pffft_dispatch_variant.hpp).
 
-   Needs: the layout (layout.hpp), pffft_setup_head.h, PassThresholds and the flags
-   (pass_policy.hpp), the functions of factors.hpp, setup_twiddles (twiddles.hpp), Plan
-   (passes.hpp), Split (split.hpp), SplitTop::fused, ShortFunctions (short_lengths.hpp).
+   Needs: the layout (layout.hpp), AlignedMemory (aligned_memory.hpp), pffft_setup_head.h,
+   PassThresholds and the flags (pass_policy.hpp), the functions of factors.hpp, setup_twiddles
+   (twiddles.hpp), Plan (passes.hpp), Split (split.hpp), SplitTop::fused, ShortFunctions
+   (short_lengths.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 namespace {
-
-/* The library's aligned memory, freed with aligned_free. A null pointer if there is none. api.hpp
-   defines the two functions. */
-void* aligned_malloc(size_t bytes);
-void  aligned_free(void* memory);
 
 /* Which drivers run a transform, and in which array it ends. split.hpp describes what "composed"
    means. */
@@ -76,23 +72,6 @@ template <class L> struct Setup
     Thresholds        thresholds;       /* those of the passes */
   };
 
-  /* The memory of the twiddles. One object owns it, and its destructor frees it. It is moved with a
-     cast, not with std::move: a Debug build would emit std::move as a weak function, and the copies
-     of a build that dispatches must not have any (tests/check_variant_comdat.cmake). */
-  class TwiddleMemory
-  {
-  public:
-    explicit TwiddleMemory(size_t vectors) : data((Vec*) aligned_malloc(vectors * sizeof(Vec))) {}
-    TwiddleMemory(TwiddleMemory&& other) : data(other.data) { other.data = nullptr; }
-    ~TwiddleMemory() { aligned_free(data); }
-
-    explicit operator bool() const { return data != nullptr; }
-    Vec*     get() const { return data; }
-
-  private:
-    Vec* data;
-  };
-
   pffft_setup_head head;
   /* The array of a transform has S scalars: S = N for a real transform,
      S = 2*N for a complex one. */
@@ -100,7 +79,7 @@ template <class L> struct Setup
   pffft_transform_t transform;
   /* All twiddles, S scalars (2*Ncvec vectors). The first S - S/lanes are those between the lanes
      (none with one lane), the last S/lanes those of the passes. */
-  TwiddleMemory memory;
+  AlignedMemory memory;
   const Vec* e; /* in memory: the twiddles between the lanes. The plan has those of the passes. */
   Plan       plan;
   Route      route;
@@ -109,14 +88,14 @@ template <class L> struct Setup
   ShortFunctions<L> short_functions;
 #endif
 
-  /* N must be a valid length (is_valid_size). The setup takes over the memory, which has room for
-     all twiddles. The members get their values in the order of their declaration. Then the
+  /* N must be a valid length (is_valid_size). The setup takes over the memory `twiddles`, which has
+     room for all of them. The members get their values in the order of their declaration. Then the
      constructor computes the twiddles. */
-  Setup(int N, const Kind& kind, const Factors& factors, TwiddleMemory&& twiddle_memory)
+  Setup(int N, const Kind& kind, const Factors& factors, AlignedMemory&& twiddles)
   : Ncvec(factors.length * kind.vec_per_elem / 2)
   , transform(kind.transform)
-  , memory(static_cast<TwiddleMemory&&>(twiddle_memory))
-  , e(memory.get())
+  , memory(static_cast<AlignedMemory&&>(twiddles))
+  , e(static_cast<const Vec*>(memory.get()))
   , plan(pass_plan(factors, pass_part(), kind))
   , route(find_route(plan, kind))
 #if PF_SHORT_TRANSFORMS
@@ -131,7 +110,8 @@ template <class L> struct Setup
 
     head.lanes = lanes;
     head.N     = N;
-    setup_twiddles<L>(N, factors, kind.vec_per_elem, (Scalar*) memory.get(), pass_part());
+    setup_twiddles<L>(N, factors, kind.vec_per_elem, static_cast<Scalar*>(memory.get()),
+                      pass_part());
   }
 
   /* Whether the steps after the passes store whole lines. Their arrays are as large as those of
@@ -139,7 +119,7 @@ template <class L> struct Setup
   bool whole_lines() const { return (plan.first()->pf & PF_LINES) != 0; }
 
   /* where the twiddles of the passes start in memory: after S - S/lanes scalars */
-  Scalar* pass_part() const { return (Scalar*) memory.get() + 2 * Ncvec * (lanes - 1); }
+  Scalar* pass_part() const { return static_cast<Scalar*>(memory.get()) + 2 * Ncvec * (lanes - 1); }
 
   /* The library uses the C library only. The global operators new and delete are in the runtime
      of C++. `new` gives a null pointer if there is no memory. */
@@ -265,11 +245,11 @@ template <class L> struct Setup
   {
     const Kind    kind = kind_of(transform, tuning);
     const int     n    = N / lanes;
-    TwiddleMemory memory((size_t) n * kind.vec_per_elem);
-    if (!memory) return nullptr;
+    AlignedMemory twiddles(size_t(n) * kind.vec_per_elem * sizeof(Vec));
+    if (!twiddles) return nullptr;
     const Factors factors =
         kind.real ? factorize_real<L>(n, kind.radix6_max) : factorize_complex<L>(n);
-    return new Setup(N, kind, factors, static_cast<TwiddleMemory&&>(memory));
+    return new Setup(N, kind, factors, static_cast<AlignedMemory&&>(twiddles));
   }
 };
 

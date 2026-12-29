@@ -11,7 +11,7 @@
 
    License: see pffft_priv_impl.hpp. */
 
-/* the library's aligned memory (setup.hpp) */
+/* the library's aligned memory (aligned_memory.hpp) */
 namespace {
 void* aligned_malloc(size_t bytes) { return PF_PUBLIC_NAME(aligned_malloc)(bytes); }
 void  aligned_free(void* memory) { PF_PUBLIC_NAME(aligned_free)(memory); }

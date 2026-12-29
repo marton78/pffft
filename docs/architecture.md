@@ -91,6 +91,7 @@ The kernels and the code around them are in class templates, most with a file of
 |---|---|
 | `api.hpp` | `Api`: the functions of the API for a number of lanes. The C functions of the copy, which choose `Api<main_lanes>` or `Api<most_lanes>` |
 | `setup.hpp`, `factors.hpp` | `Setup`: the twiddles, the plan and the route of a transform; the order of the factors |
+| `aligned_memory.hpp` | `AlignedMemory`: owns a block of the library's aligned memory |
 | `twiddles.hpp` | How the twiddles are computed: `Roots`, one octant of the roots of unity as the table for the others |
 | `transform.hpp` | `Transform`: which steps run, and in which array |
 | `short_lengths.hpp`, `short_transform.hpp` | the table of the shortest lengths; `ShortTransform`: a function for each of them |

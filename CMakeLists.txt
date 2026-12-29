@@ -296,6 +296,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/twiddles.hpp
   src/fft/passes/passes.hpp
   src/fft/split.hpp
+  src/fft/aligned_memory.hpp
   src/fft/setup.hpp
   src/fft/steps/reorder.hpp
   src/fft/steps/steps_complex.hpp

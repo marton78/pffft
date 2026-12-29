@@ -95,6 +95,7 @@
 #include "fft/passes/passes.hpp"
 #include "fft/split.hpp"
 #include "pffft_setup_head.h"
+#include "fft/aligned_memory.hpp"
 #include "fft/setup.hpp"
 
 /* the steps before and after the passes, and the functions of the API */
