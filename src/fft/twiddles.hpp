@@ -3,9 +3,18 @@
    Contract: The functions run when a setup is made. The factors are those of a valid length
    (is_valid_size).
 
-   Needs: the layout (layout.hpp), max_fft_size and M_PI (sizes.hpp), Factors (factors.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_TWIDDLES_HPP
+#define PFFFT_FFT_TWIDDLES_HPP
+
+#include "../pffft_config.h"
+#include "factors.hpp"
+#include "layout.hpp"
+#include "math_constants.hpp"
+
+#include <cassert>
+#include <cmath>
 
 namespace {
 
@@ -208,3 +217,5 @@ void setup_twiddles(int N, const Factors& factors, int vec_per_elem, Scalar* e, 
 }
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_TWIDDLES_HPP */

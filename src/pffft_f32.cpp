@@ -55,7 +55,9 @@
 
 /* pffft for float: the copies for this precision (docs/architecture.md) */
 
+#include "pffft_config.h"
 #include "pffft_priv_impl.hpp"  // IWYU pragma: keep
+#include "pffft.h"
 
 /* the public functions' companions (not in the object of the self-test) */
 #if !defined(PFFFT_DISPATCH) && !defined(PFFFT_VALIDATE_ONLY)

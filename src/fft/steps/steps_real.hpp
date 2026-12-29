@@ -2,7 +2,8 @@
 //
 // real_finalize runs after the passes of the forward transform, real_preprocess before those of the
 // backward one. The ordered transforms have versions of the two that are fused with zreorder: they
-// save a sweep over the data. zreorder is here too.
+// save a sweep over the data. zreorder, which goes from the internal order of the spectrum to the
+// canonical one and back, is here too.
 //
 // RealSteps<Layout<Backend, 4>> is in steps_real4.hpp, RealSteps<Layout<Backend, 8>> in
 // steps_real8.hpp. The two have the same functions. Ncvec is that of the setup (setup.hpp), and e
@@ -19,12 +20,15 @@
 //                                     blocks is Ncvec / lanes. lines: store whole cache lines,
 //                                     which the version for four lanes ignores.
 //
-// Needs: nothing.
-//
 // License: see pffft_priv_impl.hpp.
+
+#ifndef PFFFT_FFT_STEPS_STEPS_REAL_HPP
+#define PFFFT_FFT_STEPS_STEPS_REAL_HPP
 
 namespace {
 
 template <class L> struct RealSteps;
 
 }  // namespace
+
+#endif  // PFFFT_FFT_STEPS_STEPS_REAL_HPP

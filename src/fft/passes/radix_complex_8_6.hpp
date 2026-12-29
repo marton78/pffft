@@ -3,10 +3,20 @@
    Contract: As for CplxPass<L, 3> (radix_complex_2_to_5.hpp), but these are always last passes and
    have no twiddles. passb8_il and passb6_il write their output interleaved.
 
-   Needs: the layout (layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
-   (pass_policy.hpp), the operations of the butterflies (butterflies.hpp), M_SQRT1_2 (sizes.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_PASSES_RADIX_COMPLEX_8_6_HPP
+#define PFFFT_FFT_PASSES_RADIX_COMPLEX_8_6_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "../math_constants.hpp"
+#include "butterflies.hpp"
+#include "pass_policy.hpp"
+#include "radix.hpp"
+
+#include <cassert>
+#include <cstddef>
 
 /*
   The radix-8 DFT with the sign Sign, -1 forward and +1 backward, as two radix-4 DFTs:
@@ -388,3 +398,5 @@ private:
   }
 };
 } /* namespace */
+
+#endif /* PFFFT_FFT_PASSES_RADIX_COMPLEX_8_6_HPP */

@@ -5,9 +5,12 @@
    target without such lengths, and with PFFFT_DISABLE_SHORT_TRANSFORMS, PF_SHORT_TRANSFORMS is 0.
    Then the build has no code for them, no test for them, and no field in a setup.
 
-   Needs: nothing. short_transform.hpp has the functions.
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_SHORT_LENGTHS_HPP
+#define PFFFT_FFT_SHORT_LENGTHS_HPP
+
+#include "../simd/pf_backend.h"  // IWYU pragma: keep (it can define PFFFT_SIMD_DISABLE)
 
 namespace {
 
@@ -51,3 +54,5 @@ template <class L> struct ShortFunctions
 #endif
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_SHORT_LENGTHS_HPP */

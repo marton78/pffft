@@ -5,12 +5,26 @@
    no memory. `delete` frees a setup. No function changes a setup later, except that a build that
    dispatches adds the variant (pffft_dispatch_variant.hpp).
 
-   Needs: the layout (layout.hpp), AlignedMemory (aligned_memory.hpp), pffft_setup_head.h,
-   PassThresholds and the flags (pass_policy.hpp), the functions of factors.hpp, setup_twiddles
-   (twiddles.hpp), Plan (passes.hpp), Split (split.hpp), SplitTop::fused, ShortFunctions
-   (short_lengths.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_SETUP_HPP
+#define PFFFT_FFT_SETUP_HPP
+
+#include "../pffft_config.h"
+#include "../pffft_setup_head.h"
+#include "aligned_memory.hpp"
+#include "factors.hpp"
+#include "passes/pass_policy.hpp"
+#include "passes/passes.hpp"
+#include "pffft_types.h"
+#include "short_lengths.hpp"
+#include "split.hpp"
+#include "split_top.hpp"
+#include "twiddles.hpp"
+
+#include <cstddef>
+#include <cstdlib>
+#include <type_traits>
 
 namespace {
 
@@ -254,3 +268,5 @@ template <class L> struct Setup
 };
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_SETUP_HPP */

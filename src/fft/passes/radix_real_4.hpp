@@ -2,11 +2,19 @@
 
    Contract: As for RealPass<L, 3> (radix_real_2_3.hpp).
 
-   Needs: the layout (layout.hpp), RealPass (radix.hpp), the flags and the prefetches
-   (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp), M_SQRT2 and
-   M_SQRT1_2 (sizes.hpp), arm64_target and wide_real_rows (pffft_config.h).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_PASSES_RADIX_REAL_4_HPP
+#define PFFFT_FFT_PASSES_RADIX_REAL_4_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "../math_constants.hpp"
+#include "butterflies.hpp"
+#include "pass_policy.hpp"
+#include "radix.hpp"
+
+#include <cstddef>
 
 /*
   radf4 and radb4 with an even ido, one block k at a time.
@@ -730,3 +738,5 @@ private:
   }
 };
 } /* namespace */
+
+#endif /* PFFFT_FFT_PASSES_RADIX_REAL_4_HPP */

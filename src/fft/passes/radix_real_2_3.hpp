@@ -4,10 +4,17 @@
    The two arrays do not overlap. In the real passes ido counts real vectors, and can be odd or
    even.
 
-   Needs: the layout (layout.hpp), RealPass (radix.hpp), PF_ALL and the prefetches
-   (pass_policy.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP
+#define PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "pass_policy.hpp"
+#include "radix.hpp"
+
+#include <cassert>
 
 namespace {
 /* The real passes of radix 2, forward and backward. Only the transforms with one lane have them,
@@ -329,3 +336,5 @@ template <class L> struct RealPass<L, 3>
   }
 };
 } /* namespace */
+
+#endif /* PFFFT_FFT_PASSES_RADIX_REAL_2_3_HPP */

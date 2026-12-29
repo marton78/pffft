@@ -4,11 +4,21 @@
    Contract: The result has the same bits as that of the sweep and the pass one after the
    other. The input and the output can be the same array, except in the mode reorder_preprocess.
 
-   Needs: the layout (layout.hpp), the flags and the prefetches (pass_policy.hpp), the
-   butterflies of the complex radices 3, 4 and 5 (radix_complex_2_to_5.hpp), CplxBlock
-   (cplx_block4.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_SPLIT_TOP_HPP
+#define PFFFT_FFT_SPLIT_TOP_HPP
+
+#include "../pffft_config.h"
+#include "../simd/pf_backend.h"
+#include "passes/pass_policy.hpp"
+#include "passes/radix.hpp"
+#include "passes/radix_complex_2_to_5.hpp"
+#include "steps/cplx_block.hpp"
+#include "steps/cplx_block4.hpp"
+
+#include <cassert>
+#include <cstddef>
 
 /*
   The first pass of a split complex transform (Transform::split_cplx) fused
@@ -257,3 +267,5 @@ template <class L> struct SplitTop
   }
 };
 } /* namespace */
+
+#endif /* PFFFT_FFT_SPLIT_TOP_HPP */

@@ -2,8 +2,7 @@
 
 How the transforms in `src/` are built: for someone who wants to find their way in the code, or add
 a radix, a SIMD backend or a threshold. Each file in `src/fft/` starts with a comment that says what
-the file holds, its contract, and what it needs from the files before it. This page says how the
-files fit together. [tuning.md](tuning.md) is about the thresholds, [code-layout.md](code-layout.md)
+the file holds and what its contract is. This page says how the files fit together. [tuning.md](tuning.md) is about the thresholds, [code-layout.md](code-layout.md)
 about the machine code.
 
 ## Copies
@@ -19,8 +18,10 @@ double is f64) and one set of SIMD instructions.
 | The implementation, of the files below | `src/pffft_priv_impl.hpp` |
 | The self-test of the copy, a translation unit of its own | `src/selftest/selftest_f32.cpp` or `src/selftest/selftest_f64.cpp` |
 
-The files in `src/fft/` are not headers of their own. They are parts of one translation unit, and
-each uses the types and macros of those before it. Everything that depends on the copy is in an
+Each header in `src/` includes what it uses and compiles alone, for float and the baseline if nothing
+else is defined, so that an editor can check it. The headers of `src/fft/` are nevertheless parts of
+one translation unit per copy: their types follow from the precision and the SIMD instructions of
+the copy. Everything that depends on the copy is in an
 unnamed namespace, so that the copies do not collide in the linker.
 
 Without runtime dispatch, a library has one copy per precision. With it, there is a **baseline**,
@@ -106,7 +107,7 @@ The kernels and the code around them are in class templates, most with a file of
 | `steps/pair_access.hpp` | `PairMoves`: the canonical order by pairs of scalars, for the steps that also reorder |
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |
-| `sizes.hpp` | the valid lengths |
+| `sizes.hpp`, `math_constants.hpp` | the valid lengths; pi and the square roots, where `math.h` lacks them |
 
 ### Setup, plan and route
 
@@ -198,7 +199,7 @@ measurements.
 ### a radix
 
 1. Write the specialisations `CplxPass<L, P>` and `RealPass<L, P>`, with the functions that
-   `radix.hpp` lists. A new file also goes into `src/pffft_priv_impl.hpp` and into
+   `radix.hpp` lists. Include a new file in `src/fft/passes/passes.hpp`, and add it to
    `PFFFT_FFT_HEADERS` in `CMakeLists.txt`.
 2. Add P to the lists of `CplxPassRadices` in `radix.hpp`: one for four lanes, one for the others.
 3. Let `factorize_real()` and `factorize_complex()` in `factors.hpp` use it. For a new prime factor,

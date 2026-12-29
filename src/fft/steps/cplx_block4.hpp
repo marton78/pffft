@@ -2,10 +2,15 @@
 //
 // Contract: see cplx_block.hpp.
 //
-// Needs: the layout (layout.hpp), CplxBlock (cplx_block.hpp),
-// apple_arm_target (pffft_config.h).
-//
 // License: see pffft_priv_impl.hpp.
+
+#ifndef PFFFT_FFT_STEPS_CPLX_BLOCK4_HPP
+#define PFFFT_FFT_STEPS_CPLX_BLOCK4_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "../layout.hpp"
+#include "cplx_block.hpp"
 
 namespace {
 
@@ -131,3 +136,5 @@ template <class Backend> struct CplxBlock<Layout<Backend, 4>>
 };
 
 }  // namespace
+
+#endif  // PFFFT_FFT_STEPS_CPLX_BLOCK4_HPP

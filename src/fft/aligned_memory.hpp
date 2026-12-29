@@ -8,18 +8,21 @@
 // the same reason, code that moves an AlignedMemory uses a cast instead of std::move:
 //   AlignedMemory b(static_cast<AlignedMemory&&>(a));
 //
-// Needs: aligned_malloc and aligned_free, which api.hpp defines.
-//
 // License: see pffft_priv_impl.hpp.
+
+#ifndef PFFFT_FFT_ALIGNED_MEMORY_HPP
+#define PFFFT_FFT_ALIGNED_MEMORY_HPP
+
+#include "../pffft_names.h"
 
 #include <cstddef>
 
 namespace {
 
 // Allocates aligned memory. The result is a null pointer if there is no memory.
-void* aligned_malloc(size_t bytes);
+void* aligned_malloc(size_t bytes) { return PF_PUBLIC_NAME(aligned_malloc)(bytes); }
 // Frees the memory of aligned_malloc. A null pointer is allowed.
-void aligned_free(void* memory);
+void aligned_free(void* memory) { PF_PUBLIC_NAME(aligned_free)(memory); }
 
 class AlignedMemory
 {
@@ -42,3 +45,5 @@ private:
 };
 
 }  // namespace
+
+#endif  // PFFFT_FFT_ALIGNED_MEMORY_HPP

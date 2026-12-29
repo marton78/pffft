@@ -4,10 +4,15 @@
    Contract: A pass of radix P reads l1*P*ido vectors from in and writes as many to out. The two
    arrays do not overlap.
 
-   Needs: nothing from the files before it. The passes are templates of the layout L, which comes
-   later (layout.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_PASSES_RADIX_HPP
+#define PFFFT_FFT_PASSES_RADIX_HPP
+
+#include "../../pffft_config.h"
+
+#include <cassert>
+#include <type_traits>
 
 namespace {
 /*
@@ -71,3 +76,5 @@ template <class L>
 using RealPassRadices =
     std::conditional_t<L::lanes == 1, RadixList<5, 8, 6, 4, 3, 2>, RadixList<5, 8, 6, 4, 3>>;
 } /* namespace */
+
+#endif /* PFFFT_FFT_PASSES_RADIX_HPP */

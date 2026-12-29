@@ -6,9 +6,15 @@
    same bits with every flag, if the compiler contracts only within an expression
    (butterflies.hpp).
 
-   Needs: ALWAYS_INLINE (pffft_config.h).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_PASSES_PASS_POLICY_HPP
+#define PFFFT_FFT_PASSES_PASS_POLICY_HPP
+
+#include "../../pffft_config.h"
+
+#include <cassert>
+#include <cstddef>
 
 /*
   Prefetching the output of the passes, with a SIMD backend that has the function prefetch().
@@ -170,3 +176,5 @@ struct PassThresholds<true>
   size_t ri_min, ri4_max, ri6_max, ri8_max;
 };
 } /* namespace */
+
+#endif /* PFFFT_FFT_PASSES_PASS_POLICY_HPP */

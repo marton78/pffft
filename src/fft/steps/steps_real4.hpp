@@ -6,10 +6,21 @@
    The other two work in place too. A fused function computes what its steps compute one after the
    other.
 
-   Needs: the layout (layout.hpp), RealSteps (steps_real.hpp), PairMoves and the macros of
-   pair_access.hpp, which this file undefines, M_SQRT2 and M_SQRT1_2 (sizes.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_STEPS_STEPS_REAL4_HPP
+#define PFFFT_FFT_STEPS_STEPS_REAL4_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "../layout.hpp"
+#include "../math_constants.hpp"
+#include "pair_access.hpp"
+#include "pffft_types.h"
+#include "steps_real.hpp"
+
+#include <cassert>
+#include <cstddef>
 
 namespace {
 
@@ -559,5 +570,4 @@ template <class Backend> struct RealSteps<Layout<Backend, 4>>
 
 } /* namespace */
 
-#undef INTERLEAVE2_TO
-#undef UNINTERLEAVE2_FROM
+#endif /* PFFFT_FFT_STEPS_STEPS_REAL4_HPP */

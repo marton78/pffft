@@ -14,6 +14,8 @@
 #  include "../pffft_config.h"
 #  include "../pffft_names.h"
 #  ifndef PFFFT_VALIDATE_ONLY
+#    include "../fft/api.hpp"
+#    include "../fft/layout.hpp"
 #    include "../pffft_setup_head.h"
 #    include "../simd/pf_backend.h"
 #    include "pffft_dispatch.h"

@@ -9,11 +9,36 @@
    Contract: A function reads all of its input before it writes the output, so it works in place. It
    has its two work arrays on the stack.
 
-   Needs: the table of the lengths (short_lengths.hpp), all kernels (radix_*.hpp), Factors
-   (factors.hpp), Plan (passes.hpp), Setup (setup.hpp), SplitTop, all steps (steps_complex.hpp,
-   steps_real4.hpp), Transform::uninterleave (transform.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_SHORT_TRANSFORM_HPP
+#define PFFFT_FFT_SHORT_TRANSFORM_HPP
+
+#include "../pffft_config.h"
+#include "../simd/pf_backend.h"
+#include "factors.hpp"
+#include "layout.hpp"
+#include "passes/pass_policy.hpp"
+#include "passes/passes.hpp"
+#include "passes/radix.hpp"
+#include "passes/radix_complex_2_to_5.hpp"
+#include "passes/radix_complex_8_6.hpp"
+#include "passes/radix_real_2_3.hpp"
+#include "passes/radix_real_4.hpp"
+#include "passes/radix_real_5_8_6.hpp"
+#include "pffft_types.h"
+#include "setup.hpp"
+#include "short_lengths.hpp"
+#include "split_top.hpp"
+#include "steps/steps_complex.hpp"
+#include "steps/steps_real.hpp"
+#include "steps/steps_real4.hpp"
+#include "steps/steps_real8.hpp"
+#include "transform.hpp"
+
+#include <cassert>
+#include <cstddef>
+#include <type_traits>
 
 namespace {
 
@@ -282,3 +307,5 @@ ALWAYS_INLINE(bool) run_short_transform([[maybe_unused]] const Setup<L>*        
 }
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_SHORT_TRANSFORM_HPP */

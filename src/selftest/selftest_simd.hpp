@@ -56,11 +56,22 @@
    The self-test of a copy has an object of its own (src/selftest/selftest_f32.cpp and the
    like), compiled with the flags and definitions of the copy. Nothing in the other
    objects refers to it: a program that links the static library gets the self-test
-   only if it calls one of its functions. tests/link has a test for that.
+   only if it calls one of its functions. tests/link has a test for that. */
 
-   Needs: main_lanes, most_lanes and SimdLayout (layout.hpp), OpsTest (selftest_ops.hpp). */
+#ifndef PFFFT_SELFTEST_SELFTEST_SIMD_HPP
+#define PFFFT_SELFTEST_SELFTEST_SIMD_HPP
 
-#include <string.h>
+#include "../fft/layout.hpp"
+#include "../pffft_config.h"
+#include "../pffft_names.h"
+#include "../simd/pf_backend.h"
+#include "pffft_types.h"
+#include "selftest_ops.hpp"
+
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
 
 /* SELF_TEST_API stands before the functions of the self-test. With one copy per precision, a shared
    library exports them. With several, it exports those of dispatch/pffft_dispatch_impl.h. */
@@ -576,3 +587,5 @@ SELF_TEST_API int PF_VALIDATE_NAME(simd_variant_ex)(int k, FILE* DbgOut)
   return k == 1 ? simd_errors(DbgOut) : -1;
 }
 #endif
+
+#endif /* PFFFT_SELFTEST_SELFTEST_SIMD_HPP */

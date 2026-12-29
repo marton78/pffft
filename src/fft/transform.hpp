@@ -4,11 +4,28 @@
    Contract: The input and the output can be the same array. The work array is a third one, or
    the stack.
 
-   Needs: the layout (layout.hpp), max_fft_size (sizes.hpp), Setup (setup.hpp), all drivers
-   (passes.hpp, split.hpp), all steps (reorder.hpp, steps_complex.hpp, steps_real4.hpp,
-   steps_real8.hpp), the modes of SplitTop.
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_TRANSFORM_HPP
+#define PFFFT_FFT_TRANSFORM_HPP
+
+#include "../pf_stack_array.hpp"
+#include "../pffft_config.h"
+#include "../simd/pf_backend.h"
+#include "layout.hpp"
+#include "passes/passes.hpp"
+#include "pffft_types.h"
+#include "setup.hpp"
+#include "sizes.hpp"
+#include "split.hpp"
+#include "split_top.hpp"
+#include "steps/reorder.hpp"
+#include "steps/steps_complex.hpp"
+#include "steps/steps_real.hpp"
+#include "steps/steps_real4.hpp"
+#include "steps/steps_real8.hpp"
+
+#include <cassert>
 
 namespace {
 
@@ -362,3 +379,5 @@ template <class L> struct Transform
 };
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_TRANSFORM_HPP */

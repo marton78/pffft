@@ -3,12 +3,15 @@
 //
 // Contract: PairMoves moves pairs of scalars and belongs to a backend with such instructions:
 // L::load_by_pairs, L::store_by_pairs (AVX double, simd/pf_avx_f64.h). The two macros below take
-// PairMoves where the layout has it, and whole vectors elsewhere. The last file that uses the
-// macros undefines them (steps_real4.hpp).
-//
-// Needs: the layout (layout.hpp).
+// PairMoves where the layout has it, and whole vectors elsewhere.
 //
 // License: see pffft_priv_impl.hpp.
+
+#ifndef PFFFT_FFT_STEPS_PAIR_ACCESS_HPP
+#define PFFFT_FFT_STEPS_PAIR_ACCESS_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
 
 namespace {
 
@@ -69,3 +72,5 @@ template <class L> struct PairMoves
                          reinterpret_cast<const Scalar*>(p) + 6, &(a), &(b)); \
     else UNINTERLEAVE2((p)[0], (p)[1], a, b);                                 \
   } while (0)
+
+#endif  // PFFFT_FFT_STEPS_PAIR_ACCESS_HPP

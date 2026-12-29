@@ -3,9 +3,18 @@
 
    Contract: All arrays can be the same one. The functions ..._zp are for real transforms only.
 
-   Needs: the layout (layout.hpp), Setup (setup.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_CONVOLUTION_HPP
+#define PFFFT_FFT_CONVOLUTION_HPP
+
+#include "../pffft_config.h"
+#include "../simd/pf_backend.h"
+#include "pffft_types.h"
+#include "setup.hpp"
+
+#include <cassert>
+#include <cstddef>
 
 namespace {
 
@@ -188,3 +197,5 @@ template <class L> struct Convolution
 };
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_CONVOLUTION_HPP */

@@ -2,9 +2,16 @@
 //
 // Contract: see cplx_block.hpp.
 //
-// Needs: the layout (layout.hpp), CplxBlock (cplx_block.hpp), M_SQRT1_2 (sizes.hpp).
-//
 // License: see pffft_priv_impl.hpp.
+
+#ifndef PFFFT_FFT_STEPS_CPLX_BLOCK8_HPP
+#define PFFFT_FFT_STEPS_CPLX_BLOCK8_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "../layout.hpp"
+#include "../math_constants.hpp"
+#include "cplx_block.hpp"
 
 namespace {
 
@@ -210,3 +217,5 @@ private:
 };
 
 }  // namespace
+
+#endif  // PFFFT_FFT_STEPS_CPLX_BLOCK8_HPP

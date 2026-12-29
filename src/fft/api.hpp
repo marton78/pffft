@@ -6,16 +6,27 @@
    can be shorter or longer than the library's: this file completes it. The functions have the names
    of the copy (pffft_names.h).
 
-   Needs: sizes.hpp, pffft_setup_head.h, main_lanes, most_lanes and SimdLayout (layout.hpp), and the
-   structs of the files from setup.hpp to convolution.hpp.
-
    License: see pffft_priv_impl.hpp. */
 
-/* the library's aligned memory (aligned_memory.hpp) */
-namespace {
-void* aligned_malloc(size_t bytes) { return PF_PUBLIC_NAME(aligned_malloc)(bytes); }
-void  aligned_free(void* memory) { PF_PUBLIC_NAME(aligned_free)(memory); }
-} /* namespace */
+#ifndef PFFFT_FFT_API_HPP
+#define PFFFT_FFT_API_HPP
+
+#include "../pffft_config.h"
+#include "../pffft_names.h"
+#include "../pffft_setup_head.h"
+#include "../simd/pf_backend.h"
+#include "convolution.hpp"
+#include "layout.hpp"
+#include "pffft_types.h"
+#include "setup.hpp"
+#include "short_transform.hpp"
+#include "sizes.hpp"
+#include "steps/reorder.hpp"
+#include "transform.hpp"
+
+#include <cassert>
+#include <cstddef>
+#include <cstring>
 
 /* ---- the lengths, and the name of the SIMD backend ---- */
 
@@ -331,3 +342,5 @@ PF_EXTERN_C int PF_VNAME(zconvolve_zp)(const SETUP_STRUCT* s, const Scalar* x, c
   }
   return Api<main_lanes>::zconvolve_zp(s, x, hzp, ab);
 }
+
+#endif /* PFFFT_FFT_API_HPP */

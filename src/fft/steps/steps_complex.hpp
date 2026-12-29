@@ -6,10 +6,23 @@
    Contract: The input and the output are different arrays. Only cplx_preprocess works in place too.
    A fused function computes what its steps compute one after the other.
 
-   Needs: the layout (layout.hpp), CplxBlock (cplx_block.hpp, cplx_block4.hpp, cplx_block8.hpp),
-   the macros of pair_access.hpp, SplitPos (split.hpp), Plan (passes.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP
+#define PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "../passes/passes.hpp"
+#include "../split.hpp"
+#include "cplx_block.hpp"
+#include "cplx_block4.hpp"
+#include "cplx_block8.hpp"
+#include "pair_access.hpp"
+#include "pffft_types.h"
+
+#include <cassert>
+#include <cstddef>
 
 namespace {
 
@@ -290,3 +303,5 @@ template <class L, bool Short = false> struct CplxSteps
 };
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_STEPS_STEPS_COMPLEX_HPP */

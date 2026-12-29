@@ -4,10 +4,22 @@
    Contract: The input and the output of zreorder are different arrays. Only with one lane they can
    be the same.
 
-   Needs: the layout (layout.hpp), Setup (setup.hpp), RealSteps (steps_real.hpp),
-   CplxSteps (steps_complex.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_STEPS_REORDER_HPP
+#define PFFFT_FFT_STEPS_REORDER_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "../setup.hpp"
+#include "pffft_types.h"
+#include "steps_complex.hpp"
+#include "steps_real.hpp"
+#include "steps_real4.hpp"
+#include "steps_real8.hpp"
+
+#include <cassert>
+#include <cstddef>
 
 namespace {
 
@@ -110,3 +122,5 @@ template <class L> struct Reorder
 };
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_STEPS_REORDER_HPP */

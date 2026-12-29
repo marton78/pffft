@@ -6,10 +6,13 @@
    Contract: All functions are always inlined. A butterfly that several loops share is such a
    function too, in the struct of its pass (CplxPass<L, 3>::bfly).
 
-   Needs: ALWAYS_INLINE (pffft_config.h). The functions are templates of the layout L, which
-   comes later (layout.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_PASSES_BUTTERFLIES_HPP
+#define PFFFT_FFT_PASSES_BUTTERFLIES_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
 
 /*
   Names in the radix kernels. A pass of radix p has p*l1 rows of ido vectors on each of its two
@@ -177,3 +180,5 @@ template <class P> ALWAYS_INLINE(void) keep_pointer([[maybe_unused]] P*& p)
 }
 template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointer(p), ...); }
 } /* namespace */
+
+#endif /* PFFFT_FFT_PASSES_BUTTERFLIES_HPP */

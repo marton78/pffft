@@ -1,25 +1,15 @@
-/* The lengths that a transform can have. Also the constants M_PI, M_SQRT2 and M_SQRT1_2 for
-   compilers whose math.h lacks them.
+/* The lengths that a transform can have.
 
    Contract: The functions answer for the layout that takes every transform, never for eight
    lanes.
 
-   Needs: nothing from the files before it.
-
    License: see pffft_priv_impl.hpp. */
 
-/* math.h has these constants as an extension of C++, which a compiler can turn off. */
-#ifndef M_PI
-#  define M_PI 3.14159265358979323846 /* pi */
-#endif
+#ifndef PFFFT_FFT_SIZES_HPP
+#define PFFFT_FFT_SIZES_HPP
 
-#ifndef M_SQRT2
-#  define M_SQRT2 1.41421356237309504880 /* sqrt(2) */
-#endif
-
-#ifndef M_SQRT1_2
-#  define M_SQRT1_2 0.707106781186547524400844362104849039 /* 1/sqrt(2) */
-#endif
+#include "../simd/pf_backend.h"
+#include "pffft_types.h"
 
 namespace {
 
@@ -73,3 +63,5 @@ int nearest_transform_size(int N, pffft_transform_t transform, bool higher)
 }
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_SIZES_HPP */

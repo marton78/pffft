@@ -7,11 +7,21 @@
    The backward first pass needs a scratch array: split_top_ps gets it from the caller,
    split_top_stack_ps has it on the stack.
 
-   Needs: the layout (layout.hpp), Plan and Passes (passes.hpp), Factors (factors.hpp),
-   SplitTop, the butterflies of the real radices 4 and 8 (radix_real_4.hpp, radix_real_5_8_6.hpp),
-   RadixList (radix.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_SPLIT_HPP
+#define PFFFT_FFT_SPLIT_HPP
+
+#include "../pffft_config.h"
+#include "factors.hpp"
+#include "passes/passes.hpp"
+#include "passes/radix.hpp"
+#include "passes/radix_real_4.hpp"
+#include "passes/radix_real_5_8_6.hpp"
+#include "split_top.hpp"
+
+#include <cassert>
+#include <cstddef>
 
 /*
   Why long transforms are split, and how.
@@ -458,3 +468,5 @@ template <class L> struct Split
 };
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_SPLIT_HPP */

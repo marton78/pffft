@@ -6,10 +6,18 @@
    The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
    number of complex ones. passb4_il is a last pass that writes its output interleaved.
 
-   Needs: the layout (layout.hpp), CplxPass (radix.hpp), the flags and the prefetches
-   (pass_policy.hpp), the operations on two vectors per register (butterflies.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP
+#define PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "butterflies.hpp"
+#include "pass_policy.hpp"
+#include "radix.hpp"
+
+#include <cassert>
 
 namespace {
 /*
@@ -646,3 +654,5 @@ template <class L> struct CplxPass<L, 5>
   }
 };
 } /* namespace */
+
+#endif /* PFFFT_FFT_PASSES_RADIX_COMPLEX_2_TO_5_HPP */

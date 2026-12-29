@@ -29,10 +29,13 @@
    accesses to the buffers would be undefined behaviour.
 
    Everything here depends on the copy (precision, SIMD), so it is in an unnamed namespace, as the
-   copy's other types are.
+   copy's other types are. */
 
-   Needs: the SIMD backend, which pffft_precision_impl.hpp includes, prefetch_output_code
-   (pffft_config.h). */
+#ifndef PFFFT_FFT_LAYOUT_HPP
+#define PFFFT_FFT_LAYOUT_HPP
+
+#include "../pffft_config.h"
+#include "../simd/pf_backend.h"
 
 #include <type_traits>
 
@@ -170,3 +173,5 @@ template <int Lanes> using SimdLayout = Layout<SimdBackend, Lanes>;
 using Scalar = SimdBackend::Scalar;
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_LAYOUT_HPP */

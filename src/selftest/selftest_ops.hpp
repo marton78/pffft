@@ -2,9 +2,15 @@
    self-test in selftest_simd.hpp does not cover otherwise, on numbered
    lanes: with four lanes the rest of them, with eight all; the wide ones and
    the pairs where the backend has them, but not the prefetch, which has no
-   result.
+   result. */
 
-   Needs: the layout (layout.hpp). */
+#ifndef PFFFT_SELFTEST_SELFTEST_OPS_HPP
+#define PFFFT_SELFTEST_SELFTEST_OPS_HPP
+
+#include "../pffft_config.h"
+#include "../simd/pf_backend.h"
+
+#include <cstdio>
 
 namespace {
 
@@ -254,3 +260,5 @@ template <class L> struct OpsTest
 };
 
 } /* namespace */
+
+#endif /* PFFFT_SELFTEST_SELFTEST_OPS_HPP */

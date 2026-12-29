@@ -38,9 +38,10 @@
 //     finalize(e)                 the step finalize for a block that is loaded already, for the
 //                                 real transforms with eight lanes (steps_real8.hpp)
 //
-// Needs: nothing.
-//
 // License: see pffft_priv_impl.hpp.
+
+#ifndef PFFFT_FFT_STEPS_CPLX_BLOCK_HPP
+#define PFFFT_FFT_STEPS_CPLX_BLOCK_HPP
 
 namespace {
 
@@ -54,3 +55,5 @@ enum class BlockStore {
 template <class L> struct CplxBlock;
 
 }  // namespace
+
+#endif  // PFFFT_FFT_STEPS_CPLX_BLOCK_HPP

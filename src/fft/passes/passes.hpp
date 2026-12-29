@@ -4,10 +4,24 @@
    in turn, and the drivers return the one with the result (PassArrays). cfftf_il_ps and cfftb_il_ps
    include the sweep that uninterleaves the input or interleaves the output.
 
-   Needs: the layout (layout.hpp), Factors (factors.hpp), the templates of the passes,
-   CplxPassRadices and RadixList (radix.hpp), SplitTop, the flags (pass_policy.hpp).
-
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_PASSES_PASSES_HPP
+#define PFFFT_FFT_PASSES_PASSES_HPP
+
+#include "../../pffft_config.h"
+#include "../factors.hpp"
+#include "../layout.hpp"
+#include "../split_top.hpp"
+#include "pass_policy.hpp"
+#include "radix.hpp"
+#include "radix_complex_2_to_5.hpp"
+#include "radix_complex_8_6.hpp"
+#include "radix_real_2_3.hpp"
+#include "radix_real_4.hpp"
+#include "radix_real_5_8_6.hpp"
+
+#include <cassert>
 
 namespace {
 
@@ -222,3 +236,5 @@ template <class L> struct Passes
 };
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_PASSES_PASSES_HPP */

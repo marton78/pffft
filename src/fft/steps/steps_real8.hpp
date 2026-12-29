@@ -6,11 +6,27 @@
    finalize and preprocess work in place too. Only a layout with eight lanes whose has_real is true
    uses these steps.
 
-   Needs: the layout (layout.hpp), RealSteps (steps_real.hpp), CplxBlock (cplx_block8.hpp),
-   M_SQRT1_2 and M_SQRT2 (sizes.hpp). The backend must have load_block8, store_block8, load_pairs,
-   store_pairs and shift_in (simd/pf_rvv_f32.h).
+   The backend must have load_block8, store_block8, load_pairs, store_pairs and shift_in
+   (simd/pf_rvv_f32.h).
 
    License: see pffft_priv_impl.hpp. */
+
+#ifndef PFFFT_FFT_STEPS_STEPS_REAL8_HPP
+#define PFFFT_FFT_STEPS_STEPS_REAL8_HPP
+
+#include "../../pffft_config.h"
+#include "../../simd/pf_backend.h"
+#include "../layout.hpp"
+#include "../math_constants.hpp"
+#include "cplx_block.hpp"
+#include "cplx_block8.hpp"
+#include "pffft_types.h"
+#include "steps_real.hpp"
+
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
 
 namespace {
 
@@ -447,3 +463,5 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
 };
 
 } /* namespace */
+
+#endif /* PFFFT_FFT_STEPS_STEPS_REAL8_HPP */

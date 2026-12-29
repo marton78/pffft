@@ -273,11 +273,11 @@ set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
 list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.](c|cpp)$")
 list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.](c|cpp)$")
 pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
-# the implementation, in the order in which src/pffft_priv_impl.hpp includes it,
-# and the two files of the self-test
+# the headers of the implementation, and those of the self-test
 set(PFFFT_FFT_HEADERS
   src/fft/short_lengths.hpp
   src/fft/sizes.hpp
+  src/fft/math_constants.hpp
   src/fft/passes/pass_policy.hpp
   src/fft/passes/butterflies.hpp
   src/fft/passes/radix.hpp
