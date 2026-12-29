@@ -15,8 +15,8 @@ namespace {
 /* A transform with the work array scratch, by a call of the one function that has the code of these
    transforms (transform_internal in api.hpp). For callers that must not have a copy of the code. */
 ALWAYS_INLINE(void)
-call_transform(const Setup<SimdLayout>* setup, const Scalar* input, Scalar* output,
-               SimdLayout::Vec* scratch, pffft_direction_t direction, bool ordered);
+call_transform(const Setup<SimdLayout<main_lanes>>* setup, const Scalar* input, Scalar* output,
+               SimdLayout<main_lanes>::Vec* scratch, pffft_direction_t direction, bool ordered);
 
 /* The transforms of one layout. The functions of the API (api.hpp) call them.
 
@@ -341,8 +341,8 @@ template <class L> struct Transform
     else transform_body_n(setup, finput, foutput, scratch, direction, ordered);
   }
 
-  /* A transform for which the caller gives no work array, for transform_internal and
-     EightApi::transform. The work array is on the stack.
+  /* A transform for which the caller gives no work array, for Api::transform.
+     The work array is on the stack.
 
      The function is out of line, so that a transform with a work array of the caller has no array
      in its frame. Even an array of one vector costs every call a frame pointer and a check of the

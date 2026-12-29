@@ -166,7 +166,7 @@ def plain_name(f: Fn) -> str:
     as C or as C++: demangled, without scope and parameters
     (symbols.source_name()), and for UNPREFIXED without the copy's prefix. The
     suffixes of clones and .cold stay: each is code of its own. A function for
-    eight lanes ends in /8, or is one of EightApi."""
+    eight lanes ends in /8, or is one of Api<8>."""
     cold = symbols.COLD.search(f.name)
     name = f.name[:cold.start()] if cold else f.name
     clone = symbols.CLONE.search(name)
@@ -807,18 +807,19 @@ def selftest() -> int:
     print(f"{'ok' if ok else 'FAILED'}: a renamed kernel")
     # four and eight lanes from two files of C, and from one file
     cplx8 = "_ZN12_GLOBAL__N_15Cplx8INS_6LayoutINS_11SimdBackendELi%dEEEE6passf8ILi0EEEvv"
+    api8 = "_ZN12_GLOBAL__N_111out_of_lineITnDaXadL_ZNS_3ApiILi8EE%sEvEEJEEEDaDpT0_"
     two = with_copies([(1, "passf8_ps", "pffft"), (2, "passf8_ps", "pffft_eight"), (3, "pffft_transform_internal", "pffft"),
                        (4, "pffft_eight_transform_internal", "pffft_eight"), (5, "pffft_eight_cplx_finalize", "pffft_eight"),
                        (6, "pffft_x_eight_zreorder", "x_eight"), (7, "pffft_x_eight_transform_internal", "x_eight")])
     one = with_copies([(1, cplx8 % 4, "pffft"), (2, cplx8 % 8, "pffft"), (3, "pffft_transform_internal", "pffft"),
-                       (4, "_ZN12_GLOBAL__N_18EightApi9transformEv", "pffft"),
+                       (4, api8 % "9transform", "pffft"),
                        (5, "_ZN12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE13cplx_finalizeEv", "pffft"),
-                       (6, "_ZN12_GLOBAL__N_18EightApi8zreorderEv", "x"), (7, "_ZN12_GLOBAL__N_18EightApi9transformEv", "x"),
+                       (6, api8 % "8zreorder", "x"), (7, api8 % "9transform", "x"),
                        (8, "pffft_x_transform_internal", "x")])
     names = [[current(f"{plain_name(f)} [{f.copy}]") for f in one_copy(fns)] for fns in (two, one)]
     ok = names[0] == names[1][:7] == ["passf8<0> [f32]", "passf8<0>/8 [f32]", "pffft_transform_internal [f32]",
-                                      "EightApi::transform [f32]", "cplx_finalize/8 [f32]", "EightApi::zreorder [f32 x]",
-                                      "EightApi::transform [f32 x]"]
+                                      "Api<8>::transform [f32]", "cplx_finalize/8 [f32]", "Api<8>::zreorder [f32 x]",
+                                      "Api<8>::transform [f32 x]"]
     ok = ok and list(copies(one_copy(two))) == list(copies(one_copy(one))) == ["f32", "f32 x"]
     failed += not ok
     print(f"{'ok' if ok else 'FAILED'}: four and eight lanes from two files and from one" + ("" if ok else f": {names}"))

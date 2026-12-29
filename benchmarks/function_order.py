@@ -337,8 +337,9 @@ def selftest() -> int:
     kernel = mangled + "12_GLOBAL__N_15Cplx%dINS_6LayoutINS_11SimdBackendELi%dEEEE6passf%dILi0EEEvv"
     files = {False: ["passf4_ps", "passf6_ps", "passf8_ps", "pffft_zreorder"],
              True: ["passf4_ps", "passf6_ps", "passf8_ps", "pffft_eight_zreorder"]}
+    api8 = mangled + "12_GLOBAL__N_111out_of_lineITnDaXadL_ZNS_3ApiILi8EE8zreorderEvEEJEEEDaDpT0_"
     lanes = {e: [kernel % (n, 8 if e else 4, n) for n in (4, 6, 8)] + [api] for e, api in
-             ((False, "pffft_zreorder"), (True, mangled + "12_GLOBAL__N_18EightApi8zreorderEv"))}
+             ((False, "pffft_zreorder"), (True, api8))}
     failed = 0
     specs = ["seed:%d" % k for k in range(8)]
     with tempfile.TemporaryDirectory() as tmp:

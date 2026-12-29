@@ -58,7 +58,7 @@
    objects refers to it: a program that links the static library gets the self-test
    only if it calls one of its functions. tests/link has a test for that.
 
-   Needs: SimdLayout and EightLayout (layout.hpp), OpsTest (selftest_ops.hpp). */
+   Needs: main_lanes, most_lanes and SimdLayout (layout.hpp), OpsTest (selftest_ops.hpp). */
 
 #include <string.h>
 
@@ -88,32 +88,34 @@ static bool same_backend()
 
 #if (SIMD_SZ == 4)
 
+using MainLayout = SimdLayout<main_lanes>;
+
 /* The operations with several outputs, on unions. They write vectors of their
    own first: a member of a packed union (some backends' Union) does not
    bind to a reference. */
-static void interleave2_u(SimdLayout::Union a, SimdLayout::Union b, SimdLayout::Union* lo,
-                          SimdLayout::Union* hi)
+static void interleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout::Union* lo,
+                          MainLayout::Union* hi)
 {
-  using Ops = SimdLayout::Ops;
-  SimdLayout::Vec l, h;
+  using Ops = MainLayout::Ops;
+  MainLayout::Vec l, h;
   INTERLEAVE2(a.v, b.v, l, h);
   lo->v = l;
   hi->v = h;
 }
-static void uninterleave2_u(SimdLayout::Union a, SimdLayout::Union b, SimdLayout::Union* even,
-                            SimdLayout::Union* odd)
+static void uninterleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout::Union* even,
+                            MainLayout::Union* odd)
 {
-  using Ops = SimdLayout::Ops;
-  SimdLayout::Vec e, o;
+  using Ops = MainLayout::Ops;
+  MainLayout::Vec e, o;
   UNINTERLEAVE2(a.v, b.v, e, o);
   even->v = e;
   odd->v  = o;
 }
-static void transpose4_u(SimdLayout::Union* a, SimdLayout::Union* b, SimdLayout::Union* c,
-                         SimdLayout::Union* d)
+static void transpose4_u(MainLayout::Union* a, MainLayout::Union* b, MainLayout::Union* c,
+                         MainLayout::Union* d)
 {
-  using Ops          = SimdLayout::Ops;
-  SimdLayout::Vec r0 = a->v, r1 = b->v, r2 = c->v, r3 = d->v;
+  using Ops          = MainLayout::Ops;
+  MainLayout::Vec r0 = a->v, r1 = b->v, r2 = c->v, r3 = d->v;
   VTRANSPOSE4(r0, r1, r2, r3);
   a->v = r0;
   b->v = r1;
@@ -127,9 +129,9 @@ static void transpose4_u(SimdLayout::Union* a, SimdLayout::Union* b, SimdLayout:
 /* detect bugs with the vector support macros */
 extern "C" PFFFT_EXPORT void PF_VALIDATE_NAME(simd)(void)
 {
-  using Ops               = SimdLayout::Ops;
+  using Ops               = MainLayout::Ops;
   Scalar            f[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
-  SimdLayout::Union a0, a1, a2, a3, t, u;
+  MainLayout::Union a0, a1, a2, a3, t, u;
   memcpy(a0.f, f, 4 * sizeof(Scalar));
   memcpy(a1.f, f + 4, 4 * sizeof(Scalar));
   memcpy(a2.f, f + 8, 4 * sizeof(Scalar));
@@ -209,11 +211,11 @@ static void pffft_assert4(vsfscalar v0, vsfscalar v1, vsfscalar v2, vsfscalar v3
 /* the number of errors */
 static int count_errors(FILE* DbgOut)
 {
-  using Ops   = SimdLayout::Ops;
+  using Ops   = MainLayout::Ops;
   int numErrs = 0;
 
   {
-    SimdLayout::Union C;
+    MainLayout::Union C;
     int               k;
     for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
 
@@ -230,7 +232,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union C;
+    MainLayout::Union C;
     Scalar            a = 42.0F;
     int               k;
     for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
@@ -250,7 +252,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union C;
+    MainLayout::Union C;
     Scalar            a[16];
     int               numAligned = 0, numUnaligned = 0;
     int               k;
@@ -291,7 +293,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, B, C;
+    MainLayout::Union A, B, C;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
     for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
@@ -315,7 +317,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, B, C;
+    MainLayout::Union A, B, C;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 20 + 2 * k + 1;
     for (k = 0; k < 4; ++k) B.f[k] = 10 + k + 1;
@@ -339,7 +341,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, B, C;
+    MainLayout::Union A, B, C;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
     for (k = 0; k < 4; ++k) B.f[k] = k + 1;
@@ -363,7 +365,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, B, C, D;
+    MainLayout::Union A, B, C, D;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
     for (k = 0; k < 4; ++k) B.f[k] = k + 1;
@@ -390,7 +392,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, B, C, D;
+    MainLayout::Union A, B, C, D;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
     for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
@@ -417,7 +419,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, B, C, D;
+    MainLayout::Union A, B, C, D;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
     for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
@@ -444,7 +446,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, B, C, D;
+    MainLayout::Union A, B, C, D;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
     for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
@@ -475,7 +477,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, B, C;
+    MainLayout::Union A, B, C;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
     for (k = 0; k < 4; ++k) B.f[k] = 20 + k + 1;
@@ -499,7 +501,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, C;
+    MainLayout::Union A, C;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
     for (k = 0; k < 4; ++k) C.f[k] = 30 + k + 1;
@@ -520,7 +522,7 @@ static int count_errors(FILE* DbgOut)
   }
 
   {
-    SimdLayout::Union A, C;
+    MainLayout::Union A, C;
     int               k;
     for (k = 0; k < 4; ++k) A.f[k] = 10 + k + 1;
 
@@ -539,8 +541,8 @@ static int count_errors(FILE* DbgOut)
     PFFFT_ASSERT4(C, 13.0F, 14.0F, 11.0F, 12.0F, "VREV_C(): Out A");
   }
 
-  numErrs += OpsTest<SimdLayout>().errors();
-  if constexpr (SimdBackend::has_eight) numErrs += OpsTest<EightLayout>().errors();
+  numErrs += OpsTest<MainLayout>().errors();
+  if constexpr (SimdBackend::has_eight) numErrs += OpsTest<SimdLayout<most_lanes>>().errors();
 
   return numErrs;
 }

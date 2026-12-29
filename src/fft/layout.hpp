@@ -10,9 +10,9 @@
    the layout of four lanes keeps them whether a vector is one register
    (SSE, NEON f32), two (SSE2 and NEON f64) or four scalars.
    A copy has one or two layouts:
-     - SimdLayout, of the struct PF_OPS, with four lanes, or with one in a
+     - SimdLayout<main_lanes>, of the struct PF_OPS, with four lanes, or with one in a
        build without SIMD: it takes every transform;
-     - EightLayout, of the struct PF_OPS_EIGHT, where the compiler's flags
+     - SimdLayout<8>, of the struct PF_OPS_EIGHT, where the compiler's flags
        target a backend with eight lanes: it takes complex transforms, and
        real ones if the backend has real_transforms.
    Kernels take the layout, and reach the backend through it. The macros of
@@ -148,17 +148,18 @@ struct Layout
                 "a valid buffer can be aligned less than the vectors in it");
 };
 
-/* the layout of this copy with four lanes, or with one */
-using SimdLayout = Layout<SimdBackend, PF_OPS::lanes>;
+// The lanes of the layout that takes every transform: four, or one in a build without SIMD
+constexpr int main_lanes = PF_OPS::lanes;
+// The most lanes of a layout of this copy: eight if the backend has them, else main_lanes. The
+// functions that are not templates name the layout with eight lanes by this constant: the compiler
+// checks their code for eight lanes in every copy.
+constexpr int most_lanes = SimdBackend::has_eight ? 8 : main_lanes;
 
-/* The layout with eight lanes. A copy without eight lanes has the name too, for
-   SimdLayout: functions that are not templates name the layout in the branches
-   of `if constexpr (SimdBackend::has_eight)`, which the compiler checks in every
-   copy. */
-using EightLayout = Layout<SimdBackend, SimdBackend::has_eight ? 8 : PF_OPS::lanes>;
+// The layouts of this copy: SimdLayout<main_lanes> and SimdLayout<most_lanes>
+template <int Lanes> using SimdLayout = Layout<SimdBackend, Lanes>;
 
 /* the scalar type of this copy, for the functions that are not templates:
    float written there compiles in the f64 copies too, and loses precision */
-using Scalar = SimdLayout::Scalar;
+using Scalar = SimdBackend::Scalar;
 
 } /* namespace */

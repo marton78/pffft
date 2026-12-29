@@ -22,7 +22,8 @@ that GCC moved out of a function keeps its .cold: it is code of its own,
 elsewhere.
 
 One object can hold a function twice, for four and for eight lanes: the
-name of a function for eight lanes ends in /8. A name without it is that of
+name of a function for eight lanes ends in /8, or it starts with Api<8>::
+(the functions of the interface). A name without it is that of
 the file's own layout, with four lanes, or two or one. "Four and eight lanes"
 below says how the lanes are found, also in older revisions, which had a
 file of its own for eight lanes.
@@ -72,6 +73,12 @@ EIGHT = "/8"
 _EIGHT_LAYOUT = re.compile(r"\bLayout<([^<>]*\W)?SimdBackend, 8>")
 _EIGHT_CLASS_MSVC = re.compile(r"^\?(?:\w+@\?\w+@?\?\?)?(?:\?\$)?\w+@(?:\$0\??(?:\d|[A-P]+@))*@?"
                                r"\?\$\w+@[UV]\?\$Layout@[UV]SimdBackend@(?:\?A0x[0-9A-F]+@)?@\$07@")
+# The functions of the interface for eight lanes are those of the class Api<8>, in older
+# revisions EightApi. The compiler inlines a function of Api<8> in an instance of the
+# template out_of_line, which has the function as its first argument
+_EIGHT_API = re.compile(r"(^|::)(EightApi|Api<8>)$")
+_API_CALL = re.compile(r"^out_of_line<.*?\bApi<8>::(\w+)")
+_API_CALL_MSVC = re.compile(r"^\?\?\$out_of_line@.*?\?(\w+)@\?\$Api@\$07@")
 # a constant that clang-cl names by its value: floats, vectors, strings
 VALUE_NAME = re.compile(r"__(real|[xyz]mm)@|\?\?_C@")
 # a constant that the compiler makes and names: by its value, or as the table of
@@ -81,8 +88,8 @@ _COMPILERS_OWN = re.compile(VALUE_NAME.pattern + r"|CSWTCH\b|(\.L)?(switch\.tabl
 # name of what replaced them
 _EIGHT_CALLED = (
     (re.compile(r"^pffftd?_(?:\w+_)?eight_(zreorder|zconvolve|zconvolve_accumulate|zconvolve_scale)$"),
-     r"EightApi::\1"),
-    (re.compile(r"^pffftd?_(?:\w+_)?eight_transform_internal$"), "EightApi::transform"),
+     r"Api<8>::\1"),
+    (re.compile(r"^pffftd?_(?:\w+_)?eight_transform_internal$"), "Api<8>::transform"),
     (re.compile(r"^pffftd?_(?:\w+_)?eight_new_setup_tuned$"), "new_setup" + EIGHT))
 
 
@@ -124,7 +131,7 @@ def current_object(name):
 
 def has_eight(name):
     """Whether a name (source_name()) is that of a function for eight lanes."""
-    return EIGHT in name or name.startswith("EightApi::")
+    return EIGHT in name or name.startswith("Api<8>::")
 
 
 def without_lanes(name):
@@ -180,7 +187,9 @@ def demangle(names):
                 if n in out and _EIGHT_CLASS_MSVC.match(n):
                     out[n] += EIGHT
                 elif m and n[m.end():].startswith("EightApi@"):
-                    out[n] = "EightApi::" + out[n]
+                    out[n] = "Api<8>::" + out[n]
+                elif _API_CALL_MSVC.match(n):
+                    out[n] = "Api<8>::" + _API_CALL_MSVC.match(n).group(1)
         _cache.update((n, out.get(n, n)) for n in msvc)
     return {n: _cache[n] for n in names if n in _cache}
 
@@ -224,8 +233,8 @@ def _unqualified(text):
     variable of a function by its own name: "a<1>::body(int)::taur" ->
     "taur", as "body::taur" of a function with C linkage. With /8 if the
     layout around it has eight lanes, also for a function of a class or a
-    lambda inside such a class, and with its class in EightApi, whose
-    functions are named as those of the interface. An enumerator that is a
+    lambda inside such a class. A function of the interface for eight lanes
+    is "Api<8>::zreorder" (_EIGHT_API, _API_CALL). An enumerator that is a
     template argument is only its number, as clang-cl's names have it:
     "a<((anonymous namespace)::E)0>()" -> "a<0>"."""
     text = _ENUM_CAST.sub(r"\1", text)
@@ -264,8 +273,11 @@ def _unqualified(text):
             last = i + 1
         i += 1
     scope, text = text[outer:max(start - 2, 0)], text[start:]
-    if re.search(r"(^|::)EightApi$", scope):
-        return "EightApi::" + text
+    if _EIGHT_API.search(scope):
+        return "Api<8>::" + text
+    m = _API_CALL.match(text)
+    if m:
+        return "Api<8>::" + m.group(1)
     lanes = EIGHT if _EIGHT_LAYOUT.search(scope) else ""
     # a return type before the name (templates: "void f<int>")
     depth = 0

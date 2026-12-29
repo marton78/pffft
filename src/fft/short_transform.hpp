@@ -237,8 +237,7 @@ private:
                                   [[maybe_unused]] ShortFunctions<L>& found)
   {
     /* the layout whose setups take this length, see new_setup() in api.hpp */
-    constexpr int eight = EightLayout::lanes;
-    using Taker = std::conditional_t<!Real && N % (eight * eight) == 0, EightLayout, SimdLayout>;
+    using Taker = SimdLayout<!Real && N % (8 * 8) == 0 ? most_lanes : main_lanes>;
     if constexpr (std::is_same_v<L, Taker>) {
       if (ShortPlan<L, Real, N>::matches(plan)) {
         found = {short_forward<Real, N>, short_backward<Real, N>};

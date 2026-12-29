@@ -4,7 +4,7 @@
    the pairs where the backend has them, but not the prefetch, which has no
    result.
 
-   Needs: SimdLayout and EightLayout (layout.hpp). */
+   Needs: the layout (layout.hpp). */
 
 namespace {
 

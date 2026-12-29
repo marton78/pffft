@@ -185,17 +185,18 @@ _LANES = ("namespace {\nstruct SimdBackend {};\ntemplate <class B, int N> struct
 _LANES_API = ("extern \"C\" int pffft_zreorder(int x) { return %s(x + 4); }\n"
               "extern \"C\" int pffft_transform(int x) { return Lanes<4>::k<0>(x) + 4; }\n")
 _LANES_USE = "extern \"C\" int f(int x) { return %s; }\n"
-_LANES_ONE = ("namespace { struct EightApi {\n"
-              "  __attribute__((noinline, used)) static int zreorder(int x) { return Lanes<%d>::k<0>(x) + 8; } }; }\n")
+_LANES_ONE = ("namespace { template <int N> struct Api {\n"
+              "  __attribute__((always_inline)) static inline int zreorder(int x) { return Lanes<%d>::k<0>(x) + N; } };\n"
+              "template <auto F, class... A> __attribute__((noinline)) auto out_of_line(A... a) { return F(a...); } }\n")
 LANES = ({"fix.cpp": _LANES + "extern \"C\" __attribute__((visibility(\"hidden\"))) int pffft_eight_zreorder(int);\n"
           + _LANES_API % "pffft_eight_zreorder",
           "fix_eight.cpp": _LANES + "extern \"C\" __attribute__((visibility(\"hidden\"))) int pffft_eight_zreorder(int x) {\n"
           "  return Lanes<8>::k<0>(x) + 8; }\n"},
-         _LANES + _LANES_ONE % 8 + _LANES_API % "EightApi::zreorder", "name EightApi::zreorder: global")
+         _LANES + _LANES_ONE % 8 + _LANES_API % "out_of_line<Api<8>::zreorder>", "name Api<8>::zreorder: global")
 # the same, but a function for eight lanes calls the kernel for four
-LANES_MIXED = (LANES[0], _LANES + _LANES_ONE % 4 + _LANES_API % "EightApi::zreorder"
+LANES_MIXED = (LANES[0], _LANES + _LANES_ONE % 4 + _LANES_API % "out_of_line<Api<8>::zreorder>"
                + _LANES_USE % "Lanes<8>::k<0>(x)",
-               "EightApi::zreorder: ")
+               "Api<8>::zreorder: ")
 # a kernel for four lanes goes: the one for eight must not take its place
 _LANES_BOTH = _LANES + _LANES_USE % "Lanes<4>::k<0>(x) ^ Lanes<8>::k<0>(x + 1)"
 LANES_FOUR = (_LANES_BOTH, _LANES + _LANES_USE % "Lanes<8>::k<0>(x + 1) + 3", "function k<0>: only in A")
@@ -397,7 +398,13 @@ NAMES = {
     "_ZNK12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE5Setup5bytesEi": "bytes/8",
     "_ZZN12_GLOBAL__N_13FftINS_6LayoutINS_11SimdBackendELi8EEEE9new_setupEiENKUliE_clEi": "operator()/8",
     "_ZN12_GLOBAL__N_13TopINS_6LayoutINS_11SimdBackendELi8EEELi3EE3runEi": "run/8",
-    "_ZN12_GLOBAL__N_18EightApi8zreorderEPK11PFFFT_SetupPKfPf17pffft_direction_t": "EightApi::zreorder",
+    # the functions of the interface for eight lanes, as they are and as they were
+    "_ZN12_GLOBAL__N_111out_of_lineITnDaXadL_ZNS_3ApiILi8EE8zreorderEPK11PFFFT_SetupPKfPf17pffft_direction_tEE"
+    "JS5_S7_S8_S9_EEEDaDpT0_": "Api<8>::zreorder",
+    "_ZN12_GLOBAL__N_111out_of_lineIXadL_ZNS_3ApiILi8EE15zconvolve_scaleEPK11PFFFT_SetupPKfS7_PfRS6_EE"
+    "JS5_S7_S7_S8_fEEEDaDpT0_": "Api<8>::zconvolve_scale",
+    "_ZN12_GLOBAL__N_13ApiILi8EE8zreorderEPK11PFFFT_SetupPKfPf17pffft_direction_t": "Api<8>::zreorder",
+    "_ZN12_GLOBAL__N_18EightApi8zreorderEPK11PFFFT_SetupPKfPf17pffft_direction_t": "Api<8>::zreorder",
     "??$passf4@$00@?$Cplx4@U?$Layout@USimdBackend@?A0xB59947A7@@$07@?A0xB59947A7@@@?A0xB59947A7@@"
     "SAXHHPEIBT__m256@@PEIAT1@PEBM22M@Z": "passf4<1>/8",
     "??$passf4@$07@?$Cplx4@U?$Layout@USimdBackend@?A0xB59947A7@@$03@?A0xB59947A7@@@?A0xB59947A7@@"
@@ -406,10 +413,12 @@ NAMES = {
     "SAXPEAUSetup@1?A0xB59947A7@@@Z": "destroy_setup/8",
     "?ntryh@?1??cffti1_ps@?$Fft@U?$Layout@USimdBackend@?A0xB59947A7@@$07@?A0xB59947A7@@@?A0xB59947A7@@"
     "SAXHPEAMPEAH@Z@4QBHB": "ntryh/8",
-    "?zconvolve@EightApi@?A0xB59947A7@@SAXPEBUPFFFT_Setup@@PEBM1PEAM@Z": "EightApi::zconvolve",
+    "??$out_of_line@$MP6AXPEBUPFFFT_Setup@@AEBM@Z1?zreorder@?$Api@$07@?A0x556CCD7C@@SAX01@ZPEBU1@M@?A0x556CCD7C@@"
+    "YA?A_PPEBUPFFFT_Setup@@M@Z": "Api<8>::zreorder",
+    "?zconvolve@EightApi@?A0xB59947A7@@SAXPEBUPFFFT_Setup@@PEBM1PEAM@Z": "Api<8>::zconvolve",
     # the functions of a file for eight lanes, called by the one for four
-    "pffft_x86_64_v3_eight_zconvolve_scale": "EightApi::zconvolve_scale",
-    "pffftd_eight_transform_internal": "EightApi::transform",
+    "pffft_x86_64_v3_eight_zconvolve_scale": "Api<8>::zconvolve_scale",
+    "pffftd_eight_transform_internal": "Api<8>::transform",
     "pffft_eight_new_setup_tuned": "new_setup/8",
     "pffft_transform_internal": "pffft_transform_internal",
     # a static variable of an instance's function, by its own name
@@ -570,7 +579,7 @@ def selftest(cc: str, objdump_args=()) -> int:
                 ok = ok and "functions: 5 identical" in text
             if name == "lanes-mixed":  # f is new, to have the kernel for eight lanes, and only a name differs besides
                 ok = any("code differs" in l or "other data" in l for l in mine) and \
-                    all(re.search("name EightApi|name f:|function f:", l) for l in other)
+                    all(re.search("name Api<8>|name f:|function f:", l) for l in other)
             if name == "lanes-four":  # their caller differs, but no kernel
                 ok = bool(mine) and not any("k<0>/8" in l for l in fails)
             if name in ("lanes-call", "other-call"):  # a failure for a gate

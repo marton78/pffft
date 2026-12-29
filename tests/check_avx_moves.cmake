@@ -8,7 +8,7 @@
 # the frame. The self-test, whose arrays are aligned to 64 bytes, has objects of
 # its own (selftest_<id>_f64). Fails also if the object has no unaligned ymm
 # moves at all: then the check would pass for nothing. EIGHT_LANES says that
-# the object must have the code with eight lanes too (EightApi).
+# the object must have the code with eight lanes too (Api<8>).
 # The functions of the short transforms (short_forward, short_backward) are not
 # checked: their arrays on the stack are aligned to 64 bytes, and the compiler
 # also uses other registers than rsp and rbp for them. test_pffft_align16
@@ -94,6 +94,6 @@ endif()
 if (n_unaligned LESS 100)
   message(FATAL_ERROR "too few unaligned ymm/zmm moves: is ${MEMBER} the AVX variant?")
 endif()
-if (EIGHT_LANES AND NOT body MATCHES "\n[0-9a-f]+ <[^\n]*EightApi")
+if (EIGHT_LANES AND NOT body MATCHES "\n[0-9a-f]+ <[^\n]*Api(ILi8E|@[$]07|<8>)")
   message(FATAL_ERROR "${MEMBER} has no code with eight lanes")
 endif()

@@ -183,8 +183,8 @@ static void test_setups(const ExactRoots& roots, pffft_transform_t transform)
       ++errors;
       continue;
     }
-    if (eight_lanes(setup)) test_setup(roots, *(const EightSetup*) setup);
-    else test_setup(roots, *(const SimdSetup*) setup);
+    if (eight_lanes(setup)) test_setup(roots, *reinterpret_cast<const Api<most_lanes>::Setup*>(setup));
+    else test_setup(roots, *reinterpret_cast<const Api<main_lanes>::Setup*>(setup));
     PF_VNAME(destroy_setup)(setup);
   }
 }
