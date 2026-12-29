@@ -32,9 +32,6 @@ template <class L> struct Transform
 
   static constexpr int lanes = L::lanes;
 
-  /* the steps around the real passes */
-  using RealStepsL = std::conditional_t<lanes == 8, RealSteps8<L>, RealSteps<L>>;
-
   /* The steps around the passes, each with the reordering of an ordered transform or without it:
      finalize after the forward passes, preprocess before the backward ones. */
   static ALWAYS_INLINE(void) cplx_finish(const Setup<L>* setup, const Vec* in, Vec* out,
@@ -48,8 +45,8 @@ template <class L> struct Transform
                                          bool ordered)
   {
     if (ordered)
-      RealStepsL::real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
-    else RealStepsL::real_finalize(setup->Ncvec, in, out, setup->e);
+      RealSteps<L>::real_finalize_reorder(setup->Ncvec, in, out, setup->e, setup->whole_lines());
+    else RealSteps<L>::real_finalize(setup->Ncvec, in, out, setup->e);
   }
   static ALWAYS_INLINE(void) cplx_prepare(const Setup<L>* setup, const Vec* in, Vec* out,
                                           bool ordered)
@@ -60,8 +57,8 @@ template <class L> struct Transform
   static ALWAYS_INLINE(void) real_prepare(const Setup<L>* setup, const Vec* in, Vec* out,
                                           bool ordered)
   {
-    if (ordered) RealStepsL::real_reorder_preprocess(setup->Ncvec, in, out, setup->e);
-    else RealStepsL::real_preprocess(setup->Ncvec, in, out, setup->e);
+    if (ordered) RealSteps<L>::real_reorder_preprocess(setup->Ncvec, in, out, setup->e);
+    else RealSteps<L>::real_preprocess(setup->Ncvec, in, out, setup->e);
   }
 
   /* the interleaved input of a complex transform, for the passes; in place too */

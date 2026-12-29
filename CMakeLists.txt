@@ -299,6 +299,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/setup.hpp
   src/fft/steps/reorder.hpp
   src/fft/steps/steps_complex.hpp
+  src/fft/steps/steps_real.hpp
   src/fft/steps/steps_real4.hpp
   src/fft/steps/steps_real8.hpp
   src/fft/transform.hpp

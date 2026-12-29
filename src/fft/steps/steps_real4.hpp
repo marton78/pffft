@@ -1,22 +1,22 @@
-/* The steps between the passes of a real transform and its output: real_finalize after the passes
-   of the forward transform, real_preprocess before those of the backward one. The ordered
-   transforms have versions of the two that are fused with zreorder.
+/* The steps between the passes of a real transform and its output, for four lanes: real_finalize
+   after the passes of the forward transform, real_preprocess before those of the backward one. The
+   ordered transforms have versions of the two that are fused with zreorder.
 
    Contract: The input and the output of the ordered versions are different arrays. The other two
-   work in place too. A fused function computes what its steps compute one after the other. Only
-   layouts with four lanes use these steps.
+   work in place too. A fused function computes what its steps compute one after the other.
 
-   Needs: the layout (layout.hpp), PairMoves and the macros of pair_access.hpp, which this file
-   undefines, M_SQRT2 and M_SQRT1_2 (sizes.hpp).
+   Needs: the layout (layout.hpp), RealSteps (steps_real.hpp), PairMoves and the macros of
+   pair_access.hpp, which this file undefines, M_SQRT2 and M_SQRT1_2 (sizes.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
 namespace {
 
-/* The steps of the real transforms. The fused functions save a sweep over the data: they reorder
-   each block right after its finalize step, or right before its preprocess step. */
-template <class L> struct RealSteps
+// The steps with four lanes. The fused functions save a sweep over the data: they reorder each
+// block right after its finalize step, or right before its preprocess step.
+template <class Backend> struct RealSteps<Layout<Backend, 4>>
 {
+  using L      = Layout<Backend, 4>;
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;

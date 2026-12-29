@@ -3,7 +3,7 @@
    Contract: The input and the output of zreorder are different arrays. Only with one lane they can
    be the same.
 
-   Needs: the layout (layout.hpp), Setup (setup.hpp), RealSteps8 (steps_real8.hpp).
+   Needs: the layout (layout.hpp), Setup (setup.hpp), RealSteps (steps_real8.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
@@ -146,7 +146,7 @@ template <class L> struct Reorder
       }
       if (L::has_real && setup->transform == PFFFT_REAL) {
         if constexpr (L::has_real && lanes == 8) {
-          RealSteps8<L>::zreorder(blocks, vin, vout, direction, setup->whole_lines());
+          RealSteps<L>::zreorder(blocks, vin, vout, direction, setup->whole_lines());
         } else if constexpr (L::has_real) {
           /* The canonical order has four streams of a quarter each. Two vectors of every block of
              eight belong to each. Streams 0 and 2 go up with k, streams 1 and 3 go down. */

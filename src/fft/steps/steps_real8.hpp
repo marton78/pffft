@@ -6,15 +6,15 @@
    finalize and preprocess work in place too. Only a layout with eight lanes whose has_real is true
    uses these steps.
 
-   Needs: the layout (layout.hpp), CplxBlock (cplx_block8.hpp), M_SQRT1_2 and M_SQRT2 (sizes.hpp).
-   The backend must have load_block8, store_block8, load_pairs, store_pairs and shift_in
-   (simd/pf_rvv_f32.h).
+   Needs: the layout (layout.hpp), RealSteps (steps_real.hpp), CplxBlock (cplx_block8.hpp),
+   M_SQRT1_2 and M_SQRT2 (sizes.hpp). The backend must have load_block8, store_block8, load_pairs,
+   store_pairs and shift_in (simd/pf_rvv_f32.h).
 
    License: see pffft_priv_impl.hpp. */
 
 namespace {
 
-/* The steps of the real transforms with eight lanes.
+/* The steps with eight lanes.
 
    A transform of length N is 8 real transforms of length n = N/8. Lane q runs the one of the
    values x[q + 8m]. The passes leave the first half of its spectrum F_q in the order of FFTPACK:
@@ -29,10 +29,9 @@ namespace {
 
    Only k = 0 is different: F_q[0] and F_q[n/2] are real and share a place, lane 0 of block 0. The
    struct Edges has the 8 pairs of this lane. */
-template <class L> struct RealSteps8
+template <class Backend> struct RealSteps<Layout<Backend, 8>>
 {
-  static_assert(L::lanes == 8);
-
+  using L      = Layout<Backend, 8>;
   using Ops    = typename L::Ops;
   using Vec    = typename L::Vec;
   using Reg    = typename L::Reg;
@@ -309,7 +308,7 @@ template <class L> struct RealSteps8
      the last one to the first one. */
   static NEVER_INLINE(void) real_finalize(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
-    const ptrdiff_t blocks = Ncvec / 8;
+    const ptrdiff_t blocks = Ncvec / lanes;
     Edges           edges;
     edges.finalize((const Scalar*) in, (const Scalar*) (in + 2 * Ncvec - 1));
     const auto block = [&](ptrdiff_t k) ALWAYS_INLINE_LAMBDA {
@@ -332,7 +331,7 @@ template <class L> struct RealSteps8
   static NEVER_INLINE(void) real_finalize_reorder(int Ncvec, const Vec* in, Vec* out, const Vec* e,
                                                   bool lines)
   {
-    const ptrdiff_t blocks = Ncvec / 8;
+    const ptrdiff_t blocks = Ncvec / lanes;
     assert(in != out);
     Edges edges;
     edges.finalize((const Scalar*) in, (const Scalar*) (in + 2 * Ncvec - 1));
@@ -362,7 +361,7 @@ template <class L> struct RealSteps8
      come last, because one of them is the last vector of the input. */
   static NEVER_INLINE(void) real_preprocess(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
-    const ptrdiff_t blocks = Ncvec / 8;
+    const ptrdiff_t blocks = Ncvec / lanes;
     Edges           edges;
     edges.load(in);
     {
@@ -381,7 +380,7 @@ template <class L> struct RealSteps8
   static NEVER_INLINE(void) real_reorder_preprocess(int Ncvec, const Vec* in, Vec* out,
                                                     const Vec* e)
   {
-    const ptrdiff_t blocks = Ncvec / 8;
+    const ptrdiff_t blocks = Ncvec / lanes;
     assert(in != out);
     Edges edges;
     edges.load_ordered(in, blocks);

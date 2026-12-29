@@ -87,7 +87,6 @@
 #include "fft/steps/cplx_block.hpp"
 #include "fft/steps/cplx_block4.hpp"
 #include "fft/steps/cplx_block8.hpp"
-#include "fft/steps/steps_real8.hpp"
 #include "fft/split_top.hpp"
 
 /* the setup of a transform, and the drivers, which run the passes */
@@ -99,9 +98,11 @@
 #include "fft/setup.hpp"
 
 /* the steps before and after the passes, and the functions of the API */
-#include "fft/steps/reorder.hpp"
 #include "fft/steps/steps_complex.hpp"
+#include "fft/steps/steps_real.hpp"
 #include "fft/steps/steps_real4.hpp"
+#include "fft/steps/steps_real8.hpp"
+#include "fft/steps/reorder.hpp"
 #include "fft/transform.hpp"
 #include "fft/short_transform.hpp"
 #include "fft/convolution.hpp"

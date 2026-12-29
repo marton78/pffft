@@ -96,8 +96,8 @@ The kernels and the code around them are in class templates, most with a file of
 | `passes/passes.hpp` | `Plan`, `Pass`; `Passes`: the loops over the passes of a plan |
 | `passes/radix.hpp`, `passes/radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
 | `passes/pass_policy.hpp`, `passes/butterflies.hpp` | the flags of a pass; what kernels share |
-| `steps/steps_complex.hpp`, `steps/steps_real4.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
-| `steps/steps_real8.hpp` | `RealSteps8`: finalize, preprocess and zreorder of real transforms with eight lanes |
+| `steps/steps_complex.hpp` | `CplxSteps`: finalize and preprocess of the complex transforms |
+| `steps/steps_real.hpp`, `steps/steps_real4.hpp`, `steps/steps_real8.hpp` | `RealSteps`: finalize and preprocess of the real transforms; its interface, and the versions for four and for eight lanes; with eight lanes also zreorder |
 | `steps/cplx_block.hpp`, `steps/cplx_block4.hpp`, `steps/cplx_block8.hpp` | `CplxBlock`: a block of the complex finalize and preprocess; its interface, and the versions for four and for eight lanes |
 | `steps/reorder.hpp` | `Reorder`: between the internal and the canonical order |
 | `steps/pair_access.hpp` | `PairMoves`: the canonical order by pairs of scalars, for the steps that also reorder |

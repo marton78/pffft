@@ -1,0 +1,29 @@
+// RealSteps: the steps between the passes of a real transform and its output.
+//
+// real_finalize runs after the passes of the forward transform, real_preprocess before those of the
+// backward one. The ordered transforms have versions of the two that are fused with zreorder: they
+// save a sweep over the data.
+//
+// RealSteps<Layout<Backend, 4>> is in steps_real4.hpp, RealSteps<Layout<Backend, 8>> in
+// steps_real8.hpp. The two have the same functions. Ncvec is that of the setup (setup.hpp), and e
+// points to the twiddles between the lanes. real_finalize and real_preprocess work in place too.
+// The input and the output of the others are different arrays.
+//
+//   real_finalize(Ncvec, in, out, e)
+//   real_finalize_reorder(Ncvec, in, out, e, lines)
+//                                     real_finalize, then zreorder forward
+//   real_preprocess(Ncvec, in, out, e)
+//   real_reorder_preprocess(Ncvec, in, out, e)
+//                                     zreorder backward, then real_preprocess
+//
+// With eight lanes there is zreorder too.
+//
+// Needs: nothing.
+//
+// License: see pffft_priv_impl.hpp.
+
+namespace {
+
+template <class L> struct RealSteps;
+
+}  // namespace
