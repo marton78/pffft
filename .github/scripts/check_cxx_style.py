@@ -108,7 +108,6 @@ src/fft/convolution.hpp
 src/fft/setup.hpp
 src/fft/short_lengths.hpp
 src/fft/short_transform.hpp
-src/fft/split_top.hpp
 src/fft/steps/cplx_block.hpp
 src/fft/steps/cplx_block4.hpp
 src/fft/steps/cplx_block8.hpp
