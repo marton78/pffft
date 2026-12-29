@@ -19,7 +19,10 @@ Three tools check them:
   BUILD, the build directory, says how CMake compiles the sources. On x86-64
   they include the variants for AVX2 and AVX-512, with the kernels for eight
   lanes. clang-tidy sees only the code that this build compiles.
-* Rules of our own, on the text of every C++ file (TEXT_RULES below).
+* Rules of our own, on the text of every C++ file (TEXT_RULES below). They
+  hold for the C++ files of tests/, benchmarks/ and examples/ too (other_files
+  below), all but the rule on repeated types. The other tools do not check
+  those.
 * clang-tidy's misc-include-cleaner, on each .hpp and .cpp file by itself: a
   file includes the headers of all that it uses, and no others. A header which
   is needed but not seen as used gets // IWYU pragma: keep.
@@ -378,6 +381,20 @@ def cxx_files():
     return sorted([*files, PUBLIC_HPP])
 
 
+# the headers outside src/ which only C++ sources include
+OTHER_CXX_HEADERS = ["benchmarks/papi_perf_counter.h", "benchmarks/pf_conv.h",
+                     "benchmarks/pf_conv_dispatcher.h"]
+# the text rules which hold only for include/ and src/
+LIBRARY_RULES = {"repeated-type"}
+
+
+def other_files():
+    """the C++ files of the tests, the benchmarks and the examples"""
+    files = [f for d in ("tests", "benchmarks", "examples") for suffix in ("cpp", "hpp")
+             for f in (ROOT / d).rglob(f"*.{suffix}")]
+    return sorted([*files, *(ROOT / f for f in OTHER_CXX_HEADERS)])
+
+
 def check_versions():
     for tool, want in re.findall(r"^([\w-]+)==(\S+)$", VERSIONS.read_text(), re.M):
         try:
@@ -505,10 +522,12 @@ def check(build, sources, files):
     print(f"clang-tidy: {'FAILED' if bad or broken else 'nothing to report'}")
     ok = ok and not bad and not broken
 
+    others = other_files()
     bad = [f"{name(f)}:{line}: {message} [{rule}]"
-           for f in files for line, rule, message in text_findings(f.read_text(encoding="utf-8"))]
+           for f in [*files, *others] for line, rule, message in text_findings(f.read_text(encoding="utf-8"))
+           if f in files or rule not in LIBRARY_RULES]
     print("".join(f"{b}\n" for b in bad), end="")
-    print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(files)} files)")
+    print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(files) + len(others)} files)")
     ok = ok and not bad
 
     own = [f for f in files if f.suffix in (".hpp", ".cpp")]

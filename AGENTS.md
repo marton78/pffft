@@ -100,6 +100,9 @@ which C sources include, which are not C++ files in this sense):
 - a `.hpp` or `.cpp` file includes the headers of all that it uses, and no others. A header that is
   needed but not seen as used gets `// IWYU pragma: keep`.
 
+The C++ files of `tests/`, `benchmarks/` and `examples/` follow the rules on casts, comments,
+empty lines and the names of the C headers.
+
 To run the check of the CI:
 
 ```sh
