@@ -219,7 +219,7 @@ give a transform other bits in place than out of place. (Except on RISC-V, where
   sources (`PFFASTCONV_EXPORTS`, `PFDSP_EXPORTS`).
 - PFFASTCONV is one more C file, `src/pffastconv.c`.
 - pffft's self-test of its SIMD code (`validate_pffft_simd_ex()` and its relatives, which pffft's own
-  tests call) is in files of its own: `src/validate_pffft.cpp` and `src/validate_pffft_double.cpp`.
+  tests call) is in files of its own: `src/selftest/selftest_f32.cpp` and `src/selftest/selftest_f64.cpp`.
   Leave them out if your program does not call it. Otherwise compile them with the same flags as the
   kernels.
 

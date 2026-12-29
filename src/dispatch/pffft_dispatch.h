@@ -25,13 +25,13 @@
    both precisions: a program that links the static library and uses one
    precision gets no code of the other.
 
-   The self-test of each copy (fft/validate_simd.hpp) is in an object of its
+   The self-test of each copy (selftest/selftest_simd.hpp) is in an object of its
    own, and the table does not mention it: a program that links the static
-   library gets the self-tests only if it calls one. src/validate_pffft.cpp,
-   src/validate_pffft_double.cpp, src/variants/validate_<id>_f32.cpp and
-   validate_<id>_f64.cpp are compiled like the sources of the same names
-   without validate_, and src/validate_pffft_dispatch.c and
-   src/validate_pffft_dispatch_double.c have their public functions.
+   library gets the self-tests only if it calls one. src/selftest/selftest_f32.cpp,
+   src/selftest/selftest_f64.cpp, src/variants/selftest_<id>_f32.cpp and
+   selftest_<id>_f64.cpp are compiled like the sources of the same names
+   without selftest_, and src/selftest/selftest_dispatch_f32.c and
+   src/selftest/selftest_dispatch_f64.c have their public functions.
 
    Between copies only pointers and scalars pass: the copies disagree on how
    a v4sf is passed by value. */

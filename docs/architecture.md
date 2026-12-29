@@ -16,7 +16,7 @@ double is f64) and one set of SIMD instructions.
 | The translation unit of a copy | `src/pffft.cpp` (f32) or `src/pffft_double.cpp` (f64) |
 | Compiler macros, the SIMD backend, the names of the C functions | `src/pffft_precision_impl.hpp` |
 | The implementation: includes the files below in order | `src/pffft_priv_impl.hpp` |
-| The self-test of the copy, a translation unit of its own | `src/validate_pffft.cpp` or `src/validate_pffft_double.cpp` |
+| The self-test of the copy, a translation unit of its own | `src/selftest/selftest_f32.cpp` or `src/selftest/selftest_f64.cpp` |
 
 The files in `src/fft/` are not headers of their own. They are parts of one translation unit, and
 each uses the types and macros of those before it. Everything that depends on the copy is in an
@@ -38,9 +38,9 @@ A static link takes whole objects. So no object refers to the copies of both pre
 that uses one precision gets no code of the other. The tests `check_one_precision_float` and
 `check_one_precision_double` make sure of that.
 
-The self-test checks the SIMD operations of its copy. It is compiled with the same flags, from the
-same files with `PFFFT_VALIDATE_ONLY` defined. A variant has `src/variants/validate_<id>_f32.cpp`, and
-`src/validate_pffft_dispatch.c` and `src/validate_pffft_dispatch_double.c` have the public functions
+The self-test (`src/selftest/selftest_simd.hpp`, `selftest_ops.hpp`) checks the SIMD operations of its
+copy. It is compiled with the same flags, from the same files with `PFFFT_VALIDATE_ONLY` defined. A variant has `src/variants/selftest_<id>_f32.cpp`, and
+`src/selftest/selftest_dispatch_f32.c` and `src/selftest/selftest_dispatch_f64.c` have the public functions
 of the self-tests. No other object refers to these: a program that links the static library gets the
 self-test only if it calls it. The test `check_no_self_test` makes sure of that.
 
@@ -104,7 +104,6 @@ The kernels and the code around them are in class templates, most with a file of
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |
 | `sizes.hpp` | the valid lengths |
-| `validate_simd.hpp`, `validate_ops.hpp` | the self-test of the SIMD operations |
 
 ### Setup, plan and route
 

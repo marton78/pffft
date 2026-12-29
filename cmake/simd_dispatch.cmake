@@ -19,9 +19,9 @@
 # pffft_double.cpp, the baseline, each followed by the sources of the
 # variants of its precision with their flags, and src/dispatch/pffft_dispatch_f32.c and
 # src/dispatch/pffft_dispatch_f64.c, the public functions, after them. The self-test of each
-# copy (src/validate_pffft.cpp, src/variants/validate_<id>_f32.cpp) is a source of its
-# own right after the copy, with the same flags, and src/validate_pffft_dispatch.c and
-# src/validate_pffft_dispatch_double.c have the public functions of the self-tests.
+# copy (src/selftest/selftest_f32.cpp, src/variants/selftest_<id>_f32.cpp) is a source of its
+# own right after the copy, with the same flags, and src/selftest/selftest_dispatch_f32.c and
+# src/selftest/selftest_dispatch_f64.c have the public functions of the self-tests.
 # Universal macOS builds do not dispatch: each slice builds as without.
 # pffft decides with its options (TARGET_C_ARCH, TARGET_C_EXTRA, which set
 # its C and its C++ code alike) and with the compiler and flags of its
@@ -360,7 +360,7 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(${out_back} "" PARENT_SCOPE)
     _pffft_simd_read_table()
     _pffft_simd_dispatch_select(PFFFT "${_pffft_table}" src/variants/<id>_<prec>.cpp
-                                src/variants/validate_<id>_<prec>.cpp)
+                                src/variants/selftest_<id>_<prec>.cpp)
     # the variants of each precision built, in order
     set(_kept "")
     foreach (_p F32 F64)
@@ -402,17 +402,17 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(_back "")
     foreach (_p f32 f64)
         if (_p STREQUAL "f32" AND PFFFT_USE_TYPE_FLOAT)
-            list(APPEND _front src/pffft.cpp src/validate_pffft.cpp)
-            list(APPEND _back src/validate_pffft_dispatch.c)
+            list(APPEND _front src/pffft.cpp src/selftest/selftest_f32.cpp)
+            list(APPEND _back src/selftest/selftest_dispatch_f32.c)
         elseif (_p STREQUAL "f64" AND PFFFT_USE_TYPE_DOUBLE)
-            list(APPEND _front src/pffft_double.cpp src/validate_pffft_double.cpp)
-            list(APPEND _back src/validate_pffft_dispatch_double.c)
+            list(APPEND _front src/pffft_double.cpp src/selftest/selftest_f64.cpp)
+            list(APPEND _back src/selftest/selftest_dispatch_f64.c)
         else()
             continue()
         endif()
         string(TOUPPER "${_p}" _up)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_up})
-            list(APPEND _front src/variants/${_id}_${_p}.cpp src/variants/validate_${_id}_${_p}.cpp)
+            list(APPEND _front src/variants/${_id}_${_p}.cpp src/variants/selftest_${_id}_${_p}.cpp)
         endforeach()
     endforeach()
     set(${out_front} "${_front}" PARENT_SCOPE)
@@ -429,9 +429,9 @@ function(pffft_simd_dispatch_apply target)
     # a variant's sources and the self-tests include pffft.cpp or pffft_double.cpp,
     # the sources *pffft_dispatch*.c pffft_dispatch_impl.h: unity builds must not
     # merge them
-    set(_all src/pffft.cpp src/pffft_double.cpp src/validate_pffft.cpp src/validate_pffft_double.cpp
+    set(_all src/pffft.cpp src/pffft_double.cpp src/selftest/selftest_f32.cpp src/selftest/selftest_f64.cpp
              src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
-             src/validate_pffft_dispatch.c src/validate_pffft_dispatch_double.c)
+             src/selftest/selftest_dispatch_f32.c src/selftest/selftest_dispatch_f64.c)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
         target_compile_definitions(${target} PRIVATE "PFFFT_REQUIRES_${_id}=${PFFFT_DISPATCH_REQUIRES_${_id}}")
     endforeach()
@@ -441,7 +441,7 @@ function(pffft_simd_dispatch_apply target)
         set(_k 0)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_p})
             # the variant and its self-test: the same flags
-            set(_src src/variants/${_id}_${_lp}.cpp src/variants/validate_${_id}_${_lp}.cpp)
+            set(_src src/variants/${_id}_${_lp}.cpp src/variants/selftest_${_id}_${_lp}.cpp)
             list(APPEND _all ${_src})
             # COMPILE_FLAGS, not COMPILE_OPTIONS: CMake 3.10 knows only that one
             set_property(SOURCE ${_src} APPEND_STRING PROPERTY COMPILE_FLAGS " ${PFFFT_DISPATCH_FLAGS_${_id}}")

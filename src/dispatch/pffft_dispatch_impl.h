@@ -7,7 +7,7 @@
    A build that dispatches at run time (PFFFT_DISPATCH, pffft_dispatch.h) has
    several variants. All public functions but those of pffft_common.c are here,
    and call the variant of the setup. With PFFFT_VALIDATE_ONLY
-   (validate_pffft_dispatch.c and validate_pffft_dispatch_double.c), the functions
+   (selftest_dispatch_f32.c and selftest_dispatch_f64.c), the functions
    are those of the self-test instead.
 
    Any other build has one variant, the backend that its compiler targets. Only
@@ -230,9 +230,9 @@ const char *PD(variant_name)(int k) {
   return v ? v->name : NULL;
 }
 
-#else /* PFFFT_VALIDATE_ONLY: validate_pffft_dispatch.c, validate_pffft_dispatch_double.c */
+#else /* PFFFT_VALIDATE_ONLY: selftest_dispatch_f32.c, selftest_dispatch_f64.c */
 
-/* the self-tests of the variants (fft/validate_simd.hpp), in the order of
+/* the self-tests of the variants (selftest/selftest_simd.hpp), in the order of
    dispatch_tables */
 #define PD_VALIDATE_VARIANT(id, name) PF_VCAT(PF_VCAT3(validate_, PD_PREFIX, id), name)
 #define PD_EXTERN(id)                                             \

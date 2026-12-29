@@ -53,12 +53,12 @@
    PF_VALIDATE_NAME(simd_ex) of one copy of pffft_priv_impl.hpp. Their names are in
    pffft_names.h (validate_pffft_simd_ex in a build without SIMD variants).
 
-   The self-test of a copy has an object of its own (src/validate_pffft.cpp and the
+   The self-test of a copy has an object of its own (src/selftest/selftest_f32.cpp and the
    like), compiled with the flags and definitions of the copy. Nothing in the other
    objects refers to it: a program that links the static library gets the self-test
    only if it calls one of its functions. tests/link has a test for that.
 
-   Needs: SimdLayout and EightLayout (layout.hpp), OpsTest (validate_ops.hpp). */
+   Needs: SimdLayout and EightLayout (layout.hpp), OpsTest (selftest_ops.hpp). */
 
 #include <string.h>
 

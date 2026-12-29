@@ -6,7 +6,7 @@
    program that links the static library and uses one precision gets no code of
    the other: an object that refers to both would bring all kernels of both into
    the program.
-   validate_pffft_dispatch.c includes this file with PFFFT_VALIDATE_ONLY defined:
+   selftest_dispatch_f32.c includes this file with PFFFT_VALIDATE_ONLY defined:
    it then has the public functions of the self-tests, and no others. */
 
 #include "pffft.h"

@@ -173,7 +173,7 @@ set( SIMD_DOUBLE_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_double.h ${PFFFT_SOURCE_DI
 # that a static link takes only the precision that the program uses
 set( PUBLIC_SOURCES )
 if (PFFFT_USE_TYPE_FLOAT)
-  set( FLOAT_SOURCES src/pffft.cpp src/validate_pffft.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
+  set( FLOAT_SOURCES src/pffft.cpp src/selftest/selftest_f32.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
   list(APPEND PUBLIC_SOURCES src/dispatch/pffft_dispatch_f32.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.h)
@@ -184,7 +184,7 @@ endif()
 
 
 if (PFFFT_USE_TYPE_DOUBLE)
-  set( DOUBLE_SOURCES src/pffft_double.cpp src/validate_pffft_double.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
+  set( DOUBLE_SOURCES src/pffft_double.cpp src/selftest/selftest_f64.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
   list(APPEND PUBLIC_SOURCES src/dispatch/pffft_dispatch_f64.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft_double.h)
@@ -247,16 +247,16 @@ endfunction()
 # a build that dispatches at run time (cmake/simd_dispatch.cmake) compiles
 # pffft.cpp and pffft_double.cpp each followed by its precision's SIMD variants
 # (src/variants/), and the public functions of the self-tests last
-# (validate_pffft_dispatch.c, validate_pffft_dispatch_double.c). The self-test of each
-# copy (src/validate_pffft.cpp and the like) comes right after the copy. It is a source
+# (selftest_dispatch_f32.c, selftest_dispatch_f64.c). The self-test of each
+# copy (src/selftest/selftest_f32.cpp and the like) comes right after the copy. It is a source
 # of its own, so that a static link takes it only if the program calls it
 pffft_simd_dispatch_sources(PFFFT_DISPATCH_FRONT PFFFT_DISPATCH_BACK)
 # (CMake before 3.14 refuses REMOVE_ITEM on an empty list)
 if (PFFFT_DISPATCH_FRONT AND FLOAT_SOURCES)
-  list(REMOVE_ITEM FLOAT_SOURCES src/pffft.cpp src/validate_pffft.cpp)
+  list(REMOVE_ITEM FLOAT_SOURCES src/pffft.cpp src/selftest/selftest_f32.cpp)
 endif()
 if (PFFFT_DISPATCH_FRONT AND DOUBLE_SOURCES)
-  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.cpp src/validate_pffft_double.cpp)
+  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.cpp src/selftest/selftest_f64.cpp)
 endif()
 # the CPU feature detection: pf_cpu_features.h and the file per architecture
 # that it includes (listed for IDEs)
@@ -303,8 +303,8 @@ set(PFFFT_FFT_HEADERS
   src/fft/short_transform.hpp
   src/fft/convolution.hpp
   src/fft/api.hpp
-  src/fft/validate_ops.hpp
-  src/fft/validate_simd.hpp)
+  src/selftest/selftest_ops.hpp
+  src/selftest/selftest_simd.hpp)
 add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/dispatch/pffft_dispatch.h src/dispatch/pffft_dispatch_impl.h src/dispatch/pffft_dispatch_variant.hpp src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.hpp src/pf_stack_array.hpp src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)

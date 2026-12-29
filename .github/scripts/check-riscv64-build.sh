@@ -46,7 +46,7 @@ echo "-march found: '$found', expected: '$expected'"
 [ "$found" = "$expected" ] || { echo "::error::unexpected -march"; exit 1; }
 # a build that dispatches compiles a source for each variant and precision that
 # cmake reports (rv64_v has float only), and those of their self-tests
-# (validate_<id>_<precision>.cpp), each with the table's -march last, which the
+# (selftest_<id>_<precision>.cpp), each with the table's -march last, which the
 # compiler takes
 n=0
 if [ -n "$variant_cmds" ]; then n=$(wc -l <<< "$variant_cmds"); fi
@@ -57,7 +57,7 @@ if $dispatch; then
     copy=${variant%:*} variant_march=${variant#*:}
     grep -qE " \+ ${copy%_f*}(,| \(| \+)" <<< "$DISPATCH" || continue
     want=$((want + 2))
-    for src in "$copy" "validate_$copy"; do
+    for src in "$copy" "selftest_$copy"; do
       cmd=$(grep "src/variants/$src\.cpp" <<< "$variant_cmds") \
         || { echo "::error::src/variants/$src.cpp is not compiled"; exit 1; }
       last=$({ grep -o -- '-march=[^ "]*' <<< "$cmd" || [ $? -eq 1 ]; } | tail -1)

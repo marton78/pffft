@@ -65,7 +65,7 @@
      PFFFT_VARIANT_TABLE_T   the type of a variant's table (pffft_dispatch.h)
    and adds what only a build without runtime dispatch has after it.
 
-   validate_pffft.cpp and validate_pffft_double.cpp include the two files with
+   selftest_f32.cpp and selftest_f64.cpp include the two files with
    PFFFT_VALIDATE_ONLY defined: the self-test of the same copy, in an object of
    its own. A program that links the static library gets this object only if it
    calls the self-test. */
@@ -123,7 +123,7 @@
 #endif
 
 /* the names of this copy's C functions (pffft_names.h). fft/api.hpp and
-   fft/validate_simd.hpp define the functions. pffft_dispatch_impl.h
+   selftest/selftest_simd.hpp define the functions. pffft_dispatch_impl.h
    calls them, and tools find them, by these names */
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):

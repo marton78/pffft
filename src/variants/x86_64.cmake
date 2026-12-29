@@ -14,8 +14,8 @@
 #   precisions  f32, f64 or f32,f64: the precisions it has, each with its
 #               source src/variants/<id>_f32.cpp or <id>_f64.cpp (one line:
 #               #include "../pffft.cpp", or "../pffft_double.cpp") and its
-#               self-test src/variants/validate_<id>_f32.cpp or
-#               validate_<id>_f64.cpp. A precision it lacks runs its other
+#               self-test src/variants/selftest_<id>_f32.cpp or
+#               selftest_<id>_f64.cpp. A precision it lacks runs its other
 #               variants only.
 #   requires    the CPU features it needs, as the PF_X86_* bits of
 #               src/cpu_features/x86.h joined with |, psABI levels and single

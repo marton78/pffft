@@ -4,4 +4,4 @@
    every program that uses float links: only a program that calls one of them
    gets the self-tests. Compile it like pffft_dispatch_f32.c. */
 #define PFFFT_VALIDATE_ONLY
-#include "dispatch/pffft_dispatch_f32.c"
+#include "../dispatch/pffft_dispatch_f32.c"

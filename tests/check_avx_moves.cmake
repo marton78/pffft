@@ -6,7 +6,7 @@
 # LIB with OBJDUMP; moves on the stack frame (rsp, rbp) and on
 # constants (rip) are fine, on rbp with an index register only where rbp holds
 # the frame. The self-test, whose arrays are aligned to 64 bytes, has objects of
-# its own (validate_<id>_f64). Fails also if the object has no unaligned ymm
+# its own (selftest_<id>_f64). Fails also if the object has no unaligned ymm
 # moves at all: then the check would pass for nothing. EIGHT_LANES says that
 # the object must have the code with eight lanes too (EightApi).
 # The functions of the short transforms (short_forward, short_backward) are not

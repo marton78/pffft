@@ -105,14 +105,14 @@
 #include "fft/convolution.hpp"
 #include "fft/api.hpp"
 
-#else /* PFFFT_VALIDATE_ONLY: src/validate_pffft.cpp and the like */
+#else /* PFFFT_VALIDATE_ONLY: src/selftest/selftest_f32.cpp and the like */
 
 /* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex,
    after the files that it needs */
 #include "fft/pass_policy.hpp"
 #include "fft/layout.hpp"
-#include "fft/validate_ops.hpp"
-#include "fft/validate_simd.hpp"
+#include "selftest/selftest_ops.hpp"
+#include "selftest/selftest_simd.hpp"
 
 #endif /* PFFFT_VALIDATE_ONLY */
 /* clang-format on */

@@ -112,7 +112,7 @@ how they are built.
   kernels.
 - No object refers to the kernels of both precisions, and `pffft_common.c` to none: a program that
   links the static library would contain both. The tests `check_one_precision_*` look for that.
-- Nothing outside the files `validate_*` refers to the self-test, not even the table of a variant:
+- Nothing outside the files `selftest_*` refers to the self-test, not even the table of a variant:
   every program that links the static library would contain it. The test `check_no_self_test` looks
   for that.
 - **A variant's object must not define a symbol that another object defines too,** and no weak one.

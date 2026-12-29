@@ -81,7 +81,7 @@ The comment at the top of `src/variants/x86_64.cmake` has the rules. The most im
   extensions.
 - A new id needs two sources for each precision in `src/variants/`: `<id>_f32.cpp` with the line
   `#include "../pffft.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_double.cpp"`, and its
-  self-test `validate_<id>_f32.cpp` or `validate_<id>_f64.cpp`. Copy the self-test of another variant
+  self-test `selftest_<id>_f32.cpp` or `selftest_<id>_f64.cpp`. Copy the self-test of another variant
   and change the name in it.
 - There can be up to four variants per precision besides the baseline.
 
@@ -105,9 +105,9 @@ ar rcs libpffft.a *.o
 Without the second one, programs that use `double` do not link.
 
 The self-test of the SIMD code is left out here. A program that calls it (`validate_pffft_simd_ex()`
-and its relatives) needs for each of these files, except `pffft_common.c`, the one with `validate_` at
-the start of its name, with the same flags: `src/validate_pffft.cpp`,
-`src/variants/validate_x86_64_v3_f32.cpp`, `src/validate_pffft_dispatch.c` and so on.
+and its relatives) needs for each of these files, except `pffft_common.c`, the one with `selftest_` at
+the start of its name, with the same flags: `src/selftest/selftest_f32.cpp`,
+`src/variants/selftest_x86_64_v3_f32.cpp`, `src/selftest/selftest_dispatch_f32.c` and so on.
 
 Where the baseline is scalar code (32-bit Arm, RISC-V, PowerPC), all C++ sources also need
 `-DPFFFT_SCALVEC_ENABLED=1`. Otherwise the baseline has one lane and the variants have four.

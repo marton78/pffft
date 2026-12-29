@@ -106,7 +106,7 @@ if (PFFFT_DISPATCH_IDS AND NOT BUILD_SHARED_LIBS AND NOT _link_lto AND NOT _link
   foreach (_p f32 f64)
     string(TOUPPER "${_p}" _P)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_P})
-      list(APPEND _members ${_id}_${_p} validate_${_id}_${_p})
+      list(APPEND _members ${_id}_${_p} selftest_${_id}_${_p})
     endforeach()
   endforeach()
   string(REPLACE ";" "|" _ids "${PFFFT_DISPATCH_IDS}")
