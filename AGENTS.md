@@ -92,6 +92,7 @@ for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of typ
 - a class that declares one of the destructor, the copy and the move operations declares all five.
 - an empty line between definitions, before the comment of a class, between `#endif` and `#if`,
   and around a `#define` of more than one line.
+- `<cmath>`, `<cstddef>` and so on, not the headers of C.
 
 The script's `NOT_CLEAN` lists the directories that do not follow these rules yet. To run the
 check of the CI:

@@ -167,6 +167,18 @@ def defines_without_blank_lines(source):
             yield after + 1, "no blank line after a #define of more than one line"
 
 
+C_HEADERS = ("assert|complex|ctype|errno|fenv|float|inttypes|limits|locale|math|setjmp|signal|stdarg|stddef|"
+             "stdint|stdio|stdlib|string|time|uchar|wchar|wctype")
+
+
+def c_headers(source):
+    """C++ files include <cmath> and so on, not the headers of C"""
+    for n, code in enumerate(source.code_lines):
+        m = re.match(rf"\s*#\s*include\s*<({C_HEADERS})\.h>", code)
+        if m:
+            yield n + 1, f"<{m.group(1)}.h>: include <c{m.group(1)}>"
+
+
 def c_casts(source):
     """no C casts, also in macros and in code that no build of the check compiles"""
     cast = re.compile(
@@ -190,6 +202,7 @@ TEXT_RULES = {
     "class-blank-line": classes_without_blank_line,
     "define-blank-line": defines_without_blank_lines,
     "c-cast": c_casts,
+    "c-header": c_headers,
     "numeric-static-cast": numeric_static_casts,
 }
 
@@ -210,6 +223,8 @@ TEXT_FIXTURES = [
     ("int a;\n#define A(x) \\\n  f(x)\nint b;\n", 2 * ["define-blank-line"]),
     ("#define A 1\n// B\n#define B(x) \\\n  f(x)\n\n", ["define-blank-line"]),
     ("#if A && \\\n    B\n// C\n#  define C(x) \\\n    f(x)\n#else\n#  define C(x) \\\n    g(x)\n#endif\n\n#define D 1\n", []),
+    ("#include <stddef.h>\n#  include <math.h>\n", 2 * ["c-header"]),
+    ("#include <cstddef>\n#include <arm_neon.h>\n#include <xmmintrin.h>\n#include \"stdint.h\"\n", []),
     ("p = (float *)q;\n", ["c-cast"]),
     ("#define N ((int)sizeof(a))\n", ["c-cast"]),
     ("return (Scalar)x;\n", ["c-cast"]),
