@@ -49,6 +49,7 @@ namespace {
 using Scalar = PF_OPS::Scalar;
 
 constexpr int max_lanes = 8;
+
 struct Inputs
 {
   Scalar a[max_lanes], b[max_lanes], one[max_lanes], minus_one[max_lanes];
@@ -87,6 +88,7 @@ template <class Ops, class = void> struct WideTest
 {
   static int errors(const Inputs&) { return 0; }
 };
+
 template <class Ops> struct WideTest<Ops, std::void_t<typename Ops::Wide>>
 {
   static int errors(const Inputs& in)

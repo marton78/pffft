@@ -17,6 +17,7 @@ int main()
     failed |= !fft.isValid();
   }
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   {
     pffft::Fft<std::complex<double>>           fft(64);

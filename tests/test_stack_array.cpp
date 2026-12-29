@@ -28,6 +28,7 @@ struct BackendVec
   static constexpr int        align  = PF_OPS::stack_align;
   static constexpr const char name[] = "the backend's vector";
 };
+
 struct UnderalignedVec
 {
   struct Vec
@@ -37,6 +38,7 @@ struct UnderalignedVec
   static constexpr int        align  = 64;
   static constexpr const char name[] = "32 bytes aligned to 4, the array to 64";
 };
+
 struct Byte
 {
   using Vec                          = unsigned char;

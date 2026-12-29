@@ -588,9 +588,11 @@ test(int N, bool useComplex, bool useOrdered)
 #ifdef PFFFT_ENABLE_FLOAT
            Ttest< ::std::complex<float> >(N, useOrdered)
 #endif
+
 #if defined(PFFFT_ENABLE_FLOAT) && defined(PFFFT_ENABLE_DOUBLE)
         |
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
            Ttest< ::std::complex<double> >(N, useOrdered)
 #endif
@@ -600,9 +602,11 @@ test(int N, bool useComplex, bool useOrdered)
 #ifdef PFFFT_ENABLE_FLOAT
            Ttest<float>(N, useOrdered)
 #endif
+
 #if defined(PFFFT_ENABLE_FLOAT) && defined(PFFFT_ENABLE_DOUBLE)
         |
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
            Ttest<double>(N, useOrdered)
 #endif
@@ -633,6 +637,7 @@ main(int argc, char** argv)
 #ifdef PFFFT_ENABLE_FLOAT
     has += probeVariant<float>(&runs);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
     has += probeVariant<double>(&runs);
 #endif
@@ -727,9 +732,11 @@ main(int argc, char** argv)
 #ifdef PFFFT_ENABLE_FLOAT
            "float"
 #endif
+
 #if defined(PFFFT_ENABLE_FLOAT) && defined(PFFFT_ENABLE_DOUBLE)
             "/"
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
            "double"
 #endif
@@ -740,6 +747,7 @@ main(int argc, char** argv)
   resZP |= ZPRejectTest< ::std::complex<float> >(64);
   resZP |= ZPtest<float>(64);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   resZP |= ZPRejectTest<double>(64);
   resZP |= ZPRejectTest< ::std::complex<double> >(64);
@@ -753,6 +761,7 @@ main(int argc, char** argv)
   resAcc |= AccumulateTest<float>(64);
   resAcc |= AccumulateTest< ::std::complex<float> >(64);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   resAcc |= AccumulateTest<double>(64);
   resAcc |= AccumulateTest< ::std::complex<double> >(64);
@@ -766,6 +775,7 @@ main(int argc, char** argv)
   resMove |= MoveTest<float>(64);
   resMove |= MoveTest< ::std::complex<float> >(64);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   resMove |= MoveTest<double>(64);
   resMove |= MoveTest< ::std::complex<double> >(64);
@@ -779,6 +789,7 @@ main(int argc, char** argv)
   resTuning |= TuningTest<float>(4096);
   resTuning |= TuningTest< ::std::complex<float> >(4096);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   resTuning |= TuningTest<double>(4096);
   resTuning |= TuningTest< ::std::complex<double> >(4096);

@@ -36,6 +36,7 @@ template <int Lanes, bool HasReal> struct TestLayout
   static constexpr int  lanes          = Lanes;
   static constexpr int  block_twiddles = 2 * (Lanes - 1);
   static constexpr bool has_real       = HasReal;
+
   struct Vec
   {
     Scalar lane[Lanes];
