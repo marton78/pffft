@@ -42,10 +42,16 @@
 ^passf6_ri_pf_ps$=passf6<33>
 
 # the last pass of the backward complex transform with its output
-# interleaved: CplxPass<L, 8>::passb8_il, CplxPass<L, 6>::passb6_il, CplxPass<L, 4>::passb4_il
-^passb8_il_ps$=passb8_il
-^passb6_il_ps$=passb6_il
-^passb4_il_ps$=passb4_il
+# interleaved: CplxPass<L, 8>::passb8_interleaved, CplxPass<L, 6>::passb6_interleaved,
+# CplxPass<L, 4>::passb4_interleaved
+^passb8_il(_ps)?$=passb8_interleaved
+^passb6_il(_ps)?$=passb6_interleaved
+^passb4_il(_ps)?$=passb4_interleaved
+
+# the drivers of the complex transforms whose first or last pass also
+# uninterleaves the input or interleaves the output
+^cfft([fb])_il_ps$=cfft\1_interleaved_ps
+^transform_top_il$=transform_top_interleaved
 
 # the first pass of a split complex transform with the sweep before it:
 # SplitTop<L>::split_top<P, Mode>, P the radix, Mode the sweep (SplitTopMode:

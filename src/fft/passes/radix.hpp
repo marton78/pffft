@@ -21,7 +21,7 @@ namespace {
 //   CplxPass<L, P>::call(flags, ido, l1, in, out, wa, fsign)
 //   RealPass<L, P>::forward(flags, ido, l1, in, out, wa)
 //   RealPass<L, P>::backward(flags, ido, l1, in, out, wa)
-//   CplxPass<L, P>::backward_il(flags, l1, in, out)
+//   CplxPass<L, P>::backward_interleaved(flags, l1, in, out)
 //
 //   flags  the flags of the pass (pass_policy.hpp)
 //   ido    the vectors per row. A complex element has two, so ido is even in the complex passes.
@@ -33,8 +33,8 @@ namespace {
 // out of line. A pass whose kernels do not depend on the flags ignores them. The passes of radix 8
 // and 6 have no twiddles and ignore wa. They run only where a row has one element.
 //
-// backward_il is the last pass of a backward transform, with its output interleaved. Only the
-// radices 8, 6 and 4 have it.
+// backward_interleaved is the last pass of a backward transform, with its output interleaved. Only
+// the radices 8, 6 and 4 have it.
 template <class L, int P> struct CplxPass;
 template <class L, int P> struct RealPass;
 

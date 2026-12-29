@@ -56,7 +56,7 @@ ALWAYS_INLINE(Reg_t<L>) sub_signed(Reg_t<L> a, Reg_t<L> b)
 // the vector im of imaginary parts. With Interleaved, the real and imaginary parts alternate, as
 // the INTERLEAVE2 sweep after the backward complex transform writes them.
 // The parameter is an index and not a pointer to the row: with a pointer, Clang gives the loop of
-// passb8_il for arm64 more stack accesses in double precision.
+// passb8_interleaved for arm64 more stack accesses in double precision.
 template <class L, bool Interleaved>
 ALWAYS_INLINE(void) store_element(Vec_t<L>* ch, int at, Reg_t<L> re, Reg_t<L> im)
 {

@@ -129,7 +129,7 @@ struct NeonF32x4
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vst1q_f32(p, v); }
 
   // The second output is written first, here and in uninterleave2: in the other
-  // order Clang's loops of passb8_il and passb6_il are longer.
+  // order Clang's loops of passb8_interleaved and passb6_interleaved are longer.
   static ALWAYS_INLINE(void) interleave2(Vec a, Vec b, Vec& lo, Vec& hi)
   {
     const float32x4x2_t t = vzipq_f32(a, b);

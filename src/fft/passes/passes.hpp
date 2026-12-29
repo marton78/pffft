@@ -1,8 +1,8 @@
 // The passes of a transform: the plan, and Passes, the drivers that run a range of the plan.
 //
 // Contract: The input of a driver may be one of the work arrays. The passes write work1 and work2
-// in turn, and the drivers return the one with the result (PassArrays). cfftf_il_ps and cfftb_il_ps
-// include the sweep that uninterleaves the input or interleaves the output.
+// in turn, and the drivers return the one with the result (PassArrays). cfftf_interleaved_ps and
+// cfftb_interleaved_ps include the sweep that uninterleaves the input or interleaves the output.
 //
 // License: see pffft_priv_impl.hpp.
 
@@ -211,8 +211,8 @@ template <class L> struct Passes
   // uninterleaves the input while it reads it, as in split_top_ps, so this needs no sweep of its
   // own. The passes write x and y in turn, x first. The input can be one of the two: the first pass
   // works in place, and the second pass writes y after the first one has read all of the input.
-  static NEVER_INLINE(Vec*) cfftf_il_ps(const Pass* first, const Pass* end, const Vec* input,
-                                        Vec* x, Vec* y)
+  static NEVER_INLINE(Vec*) cfftf_interleaved_ps(const Pass* first, const Pass* end,
+                                                 const Vec* input, Vec* x, Vec* y)
   {
     assert(first->l1 == 1 && SplitTop<L>::fused(first->ip, first->ido));
     // This function needs only one mode, so it does not call split_top_ps, which can run all.
@@ -225,15 +225,15 @@ template <class L> struct Passes
 
   // The passes of the backward complex transform. The last pass writes its output interleaved, so
   // this needs no INTERLEAVE2 sweep over the result.
-  static NEVER_INLINE(Vec*) cfftb_il_ps(const Pass* first, const Pass* end, const Vec* input,
-                                        Vec* work1, Vec* work2)
+  static NEVER_INLINE(Vec*) cfftb_interleaved_ps(const Pass* first, const Pass* end,
+                                                 const Vec* input, Vec* work1, Vec* work2)
   {
     PassArrays  arrays(input, work1, work2);
     const Pass* last = end - 1;
     cfft_passes(first, last, arrays, +1);
     // factorize_complex puts 8, 6 or 4 last
     RadixList<8, 6, 4>::dispatch(last->ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      CplxPass<L, P>::backward_il(last->flags, last->l1, arrays.in, arrays.out);
+      CplxPass<L, P>::backward_interleaved(last->flags, last->l1, arrays.in, arrays.out);
     });
     return arrays.out;
   }

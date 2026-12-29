@@ -140,11 +140,12 @@ template <class L> struct ShortTransform
   }
 
   // the last backward pass, with its output interleaved
-  template <class P, int K> static ALWAYS_INLINE(void) cplx_last_il(const Vec* in, Vec* out)
+  template <class P, int K> static ALWAYS_INLINE(void) cplx_last_interleaved(const Vec* in,
+                                                                             Vec*       out)
   {
     constexpr auto pass = P::pass(K);
     using Kernel        = CplxPass<L, pass.ip>;
-    if constexpr (pass.ip == 4) Kernel::template body_il<0>(pass.l1, in, out);
+    if constexpr (pass.ip == 4) Kernel::template body_interleaved<0>(pass.l1, in, out);
     else Kernel::template body<0, +1, true>(pass.l1, in, out);  // 6 and 8
   }
 
@@ -243,7 +244,7 @@ template <class L> struct ShortTransform
       else Steps::cplx_preprocess_body(Ncvec, in, b, e);
       keep_stores<P::vectors>(b);
       run_passes<P>(b, a, b, out, [&](auto k, const Vec* x, Vec* y) ALWAYS_INLINE_LAMBDA {
-        if constexpr (k == P::count - 1) cplx_last_il<P, k>(x, y);
+        if constexpr (k == P::count - 1) cplx_last_interleaved<P, k>(x, y);
         else cplx<P, k, +1>(e, x, y);
       });
     }

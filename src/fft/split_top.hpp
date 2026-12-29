@@ -48,7 +48,7 @@
 // split_top<P, Mode>, out of line, is the kernel for one radix and
 // mode, and inlines body once for each set of flags that the radix has;
 // call() and call_mode() pick the kernel for p. The forward mode is built for
-// four and for eight lanes (cfftf_il_ps uses it), and so is the mode without a
+// four and for eight lanes (cfftf_interleaved_ps uses it), and so is the mode without a
 // sweep (first_backward_pass_in_place). The backward modes with a sweep, those
 // of the split transforms, are for four only. A further radix goes into has_radix()
 // (and max_radix), its butterfly into bfly(), and its kernels into

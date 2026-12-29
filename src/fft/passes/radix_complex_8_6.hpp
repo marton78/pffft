@@ -1,7 +1,7 @@
 // The complex passes of radix 8 and 6: CplxPass<L, 8> and CplxPass<L, 6>.
 //
 // Contract: As for CplxPass<L, 3> (radix_complex_2_to_5.hpp), but these are always last passes and
-// have no twiddles. passb8_il and passb6_il write their output interleaved.
+// have no twiddles. passb8_interleaved and passb6_interleaved write their output interleaved.
 //
 // License: see pffft_priv_impl.hpp.
 
@@ -41,7 +41,7 @@ namespace {
 // body is its loop, passf8<F> the out-of-line kernels with the flags F, and
 // call() picks one. Sign is a template parameter of body, so each multiply by W8^1 or
 // W8^3 takes 2 vector multiplies instead of 4. With Interleaved, body stores
-// the outputs interleaved (store_element), for passb8_il.
+// the outputs interleaved (store_element), for passb8_interleaved.
 template <class L> struct CplxPass<L, 8>
 {
   using Ops     = Ops_t<L>;
@@ -180,9 +180,9 @@ template <class L> struct CplxPass<L, 8>
     }
   }
 
-  // the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_il
-  static PF_ALIGN_STACK NEVER_INLINE(void) passb8_il(int l1, const Vec* RESTRICT cc,
-                                                     Vec* RESTRICT ch, int flags)
+  // the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_interleaved
+  static PF_ALIGN_STACK NEVER_INLINE(void) passb8_interleaved(int l1, const Vec* RESTRICT cc,
+                                                              Vec* RESTRICT ch, int flags)
   {
     with_flags<L, 0, PASS_RE_IM_8 | PASS_PREFETCH>(
         flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body<F, +1, true>(l1, cc, ch); });
@@ -199,10 +199,10 @@ template <class L> struct CplxPass<L, 8>
   }
 
   // the kernel of the last pass with its output interleaved
-  static ALWAYS_INLINE(void) backward_il(int flags, int l1, const Vec* RESTRICT cc,
-                                         Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) backward_interleaved(int flags, int l1, const Vec* RESTRICT cc,
+                                                  Vec* RESTRICT ch)
   {
-    passb8_il(l1, cc, ch, flags);
+    passb8_interleaved(l1, cc, ch, flags);
   }
 
 private:
@@ -340,8 +340,9 @@ template <class L> struct CplxPass<L, 6>
     }
   }
 
-  // the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_il
-  static NEVER_INLINE(void) passb6_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int flags)
+  // the backward pass with its output interleaved, as CplxPass<L, 4>::passb4_interleaved
+  static NEVER_INLINE(void) passb6_interleaved(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                               int flags)
   {
     with_flags<L, 0, PASS_RE_IM_6 | PASS_PREFETCH>(
         flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body<F, +1, true>(l1, cc, ch); });
@@ -358,10 +359,10 @@ template <class L> struct CplxPass<L, 6>
   }
 
   // the kernel of the last pass with its output interleaved
-  static ALWAYS_INLINE(void) backward_il(int flags, int l1, const Vec* RESTRICT cc,
-                                         Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) backward_interleaved(int flags, int l1, const Vec* RESTRICT cc,
+                                                  Vec* RESTRICT ch)
   {
-    passb6_il(l1, cc, ch, flags);
+    passb6_interleaved(l1, cc, ch, flags);
   }
 
 private:

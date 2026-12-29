@@ -4,7 +4,7 @@
 //
 // Contract: A pass reads l1*p*ido vectors from cc and writes as many to ch, for the radix p.
 // The two arrays do not overlap. In the complex passes ido counts vectors, so it is twice the
-// number of complex ones. passb4_il is a last pass that writes its output interleaved.
+// number of complex ones. passb4_interleaved is a last pass that writes its output interleaved.
 //
 // License: see pffft_priv_impl.hpp.
 
@@ -444,12 +444,12 @@ template <class L> struct CplxPass<L, 4>
     }
   }
 
-  // The loop of passb4_il: body with ido == 2, Sign == +1 and the outputs
+  // The loop of passb4_interleaved: body with ido == 2, Sign == +1 and the outputs
   // interleaved. With PASS_WHOLE_LINES (and 16-byte vectors) it takes two elements per
   // step, so that each output stream gets a whole 64-byte line at a time, as
   // steps() stores them. l1 must then be even.
   template <int F>
-  static ALWAYS_INLINE(void) body_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) body_interleaved(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
   {
     constexpr int E = F & PASS_WHOLE_LINES ? 2 : 1;
     assert(l1 % E == 0);
@@ -497,15 +497,16 @@ template <class L> struct CplxPass<L, 4>
 
   // The last pass of the backward complex transform (ido == 1, radix 8, 6
   // or 4, as factorize_complex puts them last) with its output interleaved, for
-  // cfftb_il_ps: the INTERLEAVE2 sweep after the transform, fused with the
+  // cfftb_interleaved_ps: the INTERLEAVE2 sweep after the transform, fused with the
   // pass. The same butterflies, so the same bits. The flags are as for call(); the
   // loops are all in this one kernel.
-  static NEVER_INLINE(void) passb4_il(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch, int flags)
+  static NEVER_INLINE(void) passb4_interleaved(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
+                                               int flags)
   {
     // a step with whole lines takes two blocks
     if (l1 % 2 == 1) flags &= ~PASS_WHOLE_LINES;
     with_flags<L, 0, PASS_RE_IM_4 | lines | PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body_il<F>(l1, cc, ch); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { body_interleaved<F>(l1, cc, ch); });
   }
 
   // the kernel for the flags of the pass:
@@ -531,10 +532,10 @@ template <class L> struct CplxPass<L, 4>
   }
 
   // the kernel of the last pass with its output interleaved
-  static ALWAYS_INLINE(void) backward_il(int flags, int l1, const Vec* RESTRICT cc,
-                                         Vec* RESTRICT ch)
+  static ALWAYS_INLINE(void) backward_interleaved(int flags, int l1, const Vec* RESTRICT cc,
+                                                  Vec* RESTRICT ch)
   {
-    passb4_il(l1, cc, ch, flags);
+    passb4_interleaved(l1, cc, ch, flags);
   }
 };
 }  // namespace

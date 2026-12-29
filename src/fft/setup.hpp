@@ -33,11 +33,11 @@ namespace {
 // means.
 struct Route
 {
-  // transform_long runs the transform: it is split, or transform_top_il takes it
+  // transform_long runs the transform: it is split, or transform_top_interleaved takes it
   bool long_path;
-  // transform_top_il: the first pass of the forward transform can read the interleaved input
-  // (cfftf_il_ps)
-  bool top_il_fwd;
+  // transform_top_interleaved: the first pass of the forward transform can read the interleaved
+  // input (cfftf_interleaved_ps)
+  bool top_interleaved_fwd;
   // A split transform moves its data in one sweep over all levels, not in one per level.
   bool composed;
   // An ordered real transform is composed in place too. This is false if only the composed one
@@ -68,10 +68,10 @@ template <class L> struct Setup : SETUP_STRUCT
   using Scalar     = Scalar_t<L>;
   using Thresholds = PassThresholds<L::wide>;
 
-  // The smallest length N of the complex transforms of transform_top_il, whose first or last pass
-  // also uninterleaves or interleaves the data. Shorter transforms are slower with such a pass on
-  // some CPUs (docs/tuning.md).
-  static constexpr int top_il_min_length = 48;
+  // The smallest length N of the complex transforms of transform_top_interleaved, whose first or
+  // last pass also uninterleaves or interleaves the data. Shorter transforms are slower with such a
+  // pass on some CPUs (docs/tuning.md).
+  static constexpr int top_interleaved_min_length = 48;
 
   // What differs between real and complex transforms: the size of an element, and the thresholds of
   // the tuning (pffft_tuning_t).
@@ -248,12 +248,14 @@ template <class L> struct Setup : SETUP_STRUCT
       }
     }
 
-    bool top_il = false;  // transform_top_il takes the transform
+    bool top_interleaved = false;  // transform_top_interleaved takes the transform
     if constexpr (L::lanes != 1) {
-      top_il           = !kind.real && !levels && plan.length() * L::lanes >= top_il_min_length;
-      route.top_il_fwd = top_il && SplitTop<L>::fused(plan.first()->ip, plan.first()->ido);
+      top_interleaved =
+          !kind.real && !levels && plan.length() * L::lanes >= top_interleaved_min_length;
+      route.top_interleaved_fwd =
+          top_interleaved && SplitTop<L>::fused(plan.first()->ip, plan.first()->ido);
     }
-    route.long_path = levels || top_il;
+    route.long_path = levels || top_interleaved;
     return route;
   }
 

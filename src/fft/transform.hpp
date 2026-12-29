@@ -121,18 +121,20 @@ template <class L> struct Transform
   // An ordered real transform has no such step, because the reordering and the real passes cannot
   // work in place. Its first step writes b, and the result needs a copy at the end.
 
-  // The complex transforms that transform_long does not split: the forward one with cfftf_il_ps
-  // where that is possible, the backward one with cfftb_il_ps. The result is always in out.
-  static NEVER_INLINE(Vec*) transform_top_il(const Setup<L>* setup, const Vec* in, Vec* out,
-                                             Vec* work, pffft_direction_t direction, bool ordered)
+  // The complex transforms that transform_long does not split: the forward one with
+  // cfftf_interleaved_ps where that is possible, the backward one with cfftb_interleaved_ps. The
+  // result is always in out.
+  static NEVER_INLINE(Vec*) transform_top_interleaved(const Setup<L>* setup, const Vec* in,
+                                                      Vec* out, Vec* work,
+                                                      pffft_direction_t direction, bool ordered)
   {
     const Plan& plan = setup->plan;
     Vec*        a    = setup->route.odd_passes ? work : out;
     Vec*        b    = Passes<L>::other(a, out, work);
     if (direction == PFFFT_FORWARD) {
       const Vec* passed;
-      if (setup->route.top_il_fwd) {
-        passed = Passes<L>::cfftf_il_ps(plan.first(), plan.end(), in, a, b);
+      if (setup->route.top_interleaved_fwd) {
+        passed = Passes<L>::cfftf_interleaved_ps(plan.first(), plan.end(), in, a, b);
       } else {
         uninterleave(setup->Ncvec, in, b);
         passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, out, work, -1);
@@ -149,18 +151,18 @@ template <class L> struct Transform
     } else {
       cplx_prepare(setup, in, a, ordered);
     }
-    return Passes<L>::cfftb_il_ps(first, plan.end(), a, out, work);
+    return Passes<L>::cfftb_interleaved_ps(first, plan.end(), a, out, work);
   }
 
-  // The transforms with setup->route.long_path: the split ones, and those of transform_top_il. A
-  // function of its own, out of line, because the driver of the other transforms has to stay small:
-  // that driver takes a large part of the time of a short transform.
+  // The transforms with setup->route.long_path: the split ones, and those of
+  // transform_top_interleaved. A function of its own, out of line, because the driver of the other
+  // transforms has to stay small: that driver takes a large part of the time of a short transform.
   static NEVER_INLINE(Vec*) transform_long(const Setup<L>* setup, const Vec* in, Vec* out,
                                            Vec* work, pffft_direction_t direction, bool ordered)
   {
     const Route& route = setup->route;
     const Plan&  plan  = setup->plan;
-    if (!plan.levels) return transform_top_il(setup, in, out, work, direction, ordered);
+    if (!plan.levels) return transform_top_interleaved(setup, in, out, work, direction, ordered);
 
     // An ordered real transform in place sweeps per level if only the composed one would need a
     // copy at the end (find_route).
@@ -287,14 +289,14 @@ template <class L> struct Transform
     const Plan& plan  = setup->plan;
     const Vec*  in    = as_vectors<L>(finput);
     Vec*        out   = as_vectors<L>(foutput);
-    Vec*        a     = setup->route.odd_passes ? work : out;  // see transform_top_il
+    Vec*        a     = setup->route.odd_passes ? work : out;  // see transform_top_interleaved
     Vec*        result;
 
     assert(VALIGNED(finput) && VALIGNED(foutput));
 
     if (setup->route.long_path) {
       if constexpr (L::has_split) result = transform_long(setup, in, out, work, direction, ordered);
-      else result = transform_top_il(setup, in, out, work, direction, ordered);
+      else result = transform_top_interleaved(setup, in, out, work, direction, ordered);
     } else if (direction == PFFFT_FORWARD) {
       Vec*       b = Passes<L>::other(a, out, work);
       const Vec* passed;
