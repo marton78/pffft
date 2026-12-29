@@ -70,7 +70,7 @@ ALWAYS_INLINE(void) store_element(Vec_t<L>* ch, int at, Reg_t<L> re, Reg_t<L> im
 }
 }  // namespace
 
-// Two four-lane vectors per register (L::wide). Where the SIMD backend has the struct Wide
+// Two four-lane vectors per register (L::has_wide). Where the SIMD backend has the struct Wide
 // (simd/pf_ops.h), some passes hold two four-lane vectors in each 256-bit register. So far this is
 // single precision on x86-64 with AVX2 and FMA. The flags PASS_TWO_ROWS and PASS_RE_IM_4,
 // PASS_RE_IM_6 and PASS_RE_IM_8 choose these kernels (pass_policy.hpp). PFFFT_DISABLE_WIDE builds

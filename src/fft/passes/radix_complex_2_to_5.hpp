@@ -177,10 +177,10 @@ namespace {
 //   passf4<0>                                  the plain loop
 //   passf4<PASS_PREFETCH>                      with the prefetches (L::prefetch)
 //   passf4<PASS_WHOLE_LINES>, + PASS_PREFETCH  whole-line stores (16-byte vectors; lines)
-//   passf4<PASS_TWO_ROWS>, + PASS_PREFETCH     the row kernels (L::wide)
+//   passf4<PASS_TWO_ROWS>, + PASS_PREFETCH     the row kernels (L::has_wide)
 //   passf4<PASS_RE_IM_4>, + PASS_PREFETCH, + PASS_WHOLE_LINES, + both
 //                                              the [re | im] kernels of the last pass
-//                                              (ido == 2; L::wide)
+//                                              (ido == 2; L::has_wide)
 template <class L> struct CplxPass<L, 4>
 {
   using Ops     = Ops_t<L>;
@@ -316,7 +316,7 @@ template <class L> struct CplxPass<L, 4>
   }
 
   // body() for ido > 2 and an even l1: the same row of the blocks k and
-  // k+1 in each register (see L::wide). Input j of element i/2 of block k is
+  // k+1 in each register (see L::has_wide). Input j of element i/2 of block k is
   // cc[i + j*ido], of block k+1 cc[i + (j+4)*ido]; output j goes to
   // ch[i + j*leg_size], of block k+1 to ch[i + j*leg_size + ido]. The loop steps
   // only three input and four output pointers and addresses all sixteen
@@ -396,7 +396,7 @@ template <class L> struct CplxPass<L, 4>
   }
 
   // body() for ido == 2 (no twiddles): each element as [re | im] in one
-  // register (see L::wide), E of them per step, 1 or 2. 2 is for PASS_WHOLE_LINES: each
+  // register (see L::has_wide), E of them per step, 1 or 2. 2 is for PASS_WHOLE_LINES: each
   // output stream gets a whole 64-byte line, its two halves stored one after
   // the other, as steps() stores its four vectors.
   template <int F, int Sign, int E, bool Interleaved>
@@ -520,9 +520,9 @@ template <class L> struct CplxPass<L, 4>
     const auto kernel = [&](auto F) ALWAYS_INLINE_LAMBDA {
       passf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, fsign);
     };
-    if (L::wide && ido == 2 && (flags & PASS_RE_IM_4)) {
+    if (L::has_wide && ido == 2 && (flags & PASS_RE_IM_4)) {
       with_flags<L, PASS_RE_IM_4, lines | PASS_PREFETCH>(flags, kernel);
-    } else if (L::wide && (flags & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS &&
+    } else if (L::has_wide && (flags & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS &&
                ido > 2 && l1 % 2 == 0)
     {
       with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(flags, kernel);

@@ -142,7 +142,7 @@ struct Layout
   // where they do not)
   static constexpr bool prefetch = prefetch_output_code && HasPrefetch<Ops>::value;
   // they have kernels with two vectors per register (PASS_TWO_ROWS and PASS_RE_IM_*)
-  static constexpr bool wide = Wide::built;
+  static constexpr bool has_wide = Wide::built;
   // INTERLEAVE2_AT and UNINTERLEAVE2_AT use functions of the backend
   static constexpr bool interleaved_access = HasInterleavedAccess<Ops>::value;
   // zreorder moves single scalars, not vectors

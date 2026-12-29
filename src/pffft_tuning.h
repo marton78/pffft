@@ -101,7 +101,7 @@ typedef struct tuning_row {
 #  define X86_WHOLE_LINES(real, complex) real, complex
 #endif
 
-/* The row kernels of single precision at 256 bits on x86-64 (L::wide in
+/* The row kernels of single precision at 256 bits on x86-64 (L::has_wide in
    fft/layout.hpp; wide_rows_min_* and wide_rows_max_*). They hold two
    rows of four lanes in a register, and so keep 16 streams going (8 in, 8
    out), twice as many as the four-lane loop. Beyond the L1 cache, that many
@@ -111,7 +111,7 @@ typedef struct tuning_row {
 #define WIDE_ROWS BYTES(0), BYTES(0), WIDE_ROWS_MAX
 
 /* The [re | im] kernels of single precision at 256 bits on x86-64 (the last
-   pass of complex transforms, radix 4, 6 or 8; L::wide in
+   pass of complex transforms, radix 4, 6 or 8; L::has_wide in
    fft/layout.hpp): from 640 bytes on (complex N = 80, the smallest
    array above 512 bytes), without an upper limit. In smaller arrays their
    256-bit loads read what the pass before has just written with 128-bit

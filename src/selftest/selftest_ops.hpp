@@ -42,7 +42,7 @@ template <class L> struct OpsTest
     if constexpr (L::lanes == 4) four_lanes();
     else eight_lanes();
     if constexpr (L::load_by_pairs) pairs();
-    if constexpr (L::wide) wide();
+    if constexpr (L::has_wide) wide();
     return numErrs;
   }
 

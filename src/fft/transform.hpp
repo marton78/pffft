@@ -354,7 +354,7 @@ template <class L> struct Transform
     //
     // There are two statements because a single one makes a loop longer with
     // Clang, and three add instructions with GCC.
-    if constexpr (L::prefetch || (prefetch_code && L::wide)) {
+    if constexpr (L::prefetch || (prefetch_code && L::has_wide)) {
       __asm__("" : "+r"(finput), "+r"(scratch));
       __asm__("" : "+r"(foutput));
     }

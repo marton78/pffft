@@ -73,7 +73,7 @@ ALWAYS_INLINE(void) prefetch_rows(const Vec_t<L>* row0, int distance)
 }
 
 // Prefetches the lines at the start of N rows for writing. The rows are as in prefetch_rows(). Only
-// for L::wide.
+// for L::has_wide.
 template <class L, int N>
 ALWAYS_INLINE(void) prefetch_rows_to_write(const Vec_t<L>* row0, int distance)
 {
@@ -129,7 +129,7 @@ constexpr int first_pass_flags(int flags)
 template <class L>
 constexpr int layout_flags =
     (L::prefetch ? PASS_PREFETCH : 0) | (L::whole_lines ? PASS_WHOLE_LINES : 0) |
-    (L::wide ? PASS_TWO_ROWS | PASS_RE_IM_4 | PASS_RE_IM_6 | PASS_RE_IM_8 : 0);
+    (L::has_wide ? PASS_TWO_ROWS | PASS_RE_IM_4 | PASS_RE_IM_6 | PASS_RE_IM_8 : 0);
 
 // The flags F as a type. The value of an object of this type is a constant, so the object can be a
 // template argument.
@@ -168,7 +168,7 @@ ALWAYS_INLINE(void) assume(bool condition)
 // - rows_min and rows_max from wide_rows_min_* and wide_rows_max_*;
 // - ri_min and ri*_max from wide_ri_min_complex and wide_ri*_max_complex, only for complex
 //   transforms.
-// The last two groups exist only with L::wide.
+// The last two groups exist only with L::has_wide.
 template <bool Wide>
 struct PassThresholds
 {

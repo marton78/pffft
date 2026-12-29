@@ -66,7 +66,7 @@ template <class L> struct Setup : SETUP_STRUCT
 {
   using Vec        = Vec_t<L>;
   using Scalar     = Scalar_t<L>;
-  using Thresholds = PassThresholds<L::wide>;
+  using Thresholds = PassThresholds<L::has_wide>;
 
   // The smallest length N of the complex transforms of transform_top_interleaved, whose first or
   // last pass also uninterleaves or interleaves the data. Shorter transforms are slower with such a
@@ -161,7 +161,7 @@ template <class L> struct Setup : SETUP_STRUCT
       thr.prefetch_min      = tuning.prefetch_min_complex;
       thr.whole_lines_min   = tuning.whole_lines_min_complex;
     }
-    if constexpr (L::wide) {
+    if constexpr (L::has_wide) {
       thr.rows_min = kind.real ? tuning.wide_rows_min_real : tuning.wide_rows_min_complex;
       thr.rows_max = kind.real ? tuning.wide_rows_max_real : tuning.wide_rows_max_complex;
       // real transforms have no [re | im] kernels
@@ -181,7 +181,7 @@ template <class L> struct Setup : SETUP_STRUCT
       f |= (bytes >= t.prefetch_min ? PASS_PREFETCH : 0) |
            (bytes >= t.prefetch_min / 2 ? PASS_PREFETCH_IF_FIRST : 0);
     if (L::whole_lines && bytes >= t.whole_lines_min) f |= PASS_WHOLE_LINES;
-    if constexpr (L::wide) {
+    if constexpr (L::has_wide) {
       if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PASS_TWO_ROWS;
       if (bytes >= t.ri_min)
         f |= (bytes <= t.ri4_max ? PASS_RE_IM_4 : 0) | (bytes <= t.ri6_max ? PASS_RE_IM_6 : 0) |

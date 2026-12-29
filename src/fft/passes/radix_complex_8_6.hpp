@@ -206,7 +206,7 @@ template <class L> struct CplxPass<L, 8>
   }
 
 private:
-  // one step of the [re | im] loops (see L::wide): each element in one
+  // one step of the [re | im] loops (see L::has_wide): each element in one
   // register, the same operations per element. A pair of results with
   // opposite signs, such as K8*(a + b) and K8*(b - a), takes one half of
   // the sum and one of the difference of the element and its halves swapped

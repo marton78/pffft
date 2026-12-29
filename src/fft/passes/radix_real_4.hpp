@@ -47,7 +47,7 @@ namespace {
 //                                        block (rowsf, rowsb; see bodyf)
 //   <PASS_PREFETCH>                      with the prefetches (L::prefetch)
 //   <PASS_WHOLE_LINES>, + PASS_PREFETCH  whole-line stores (L::whole_lines)
-//   <PASS_TWO_ROWS>, + PASS_PREFETCH     two rows per register (rows2f, rows2b; L::wide
+//   <PASS_TWO_ROWS>, + PASS_PREFETCH     two rows per register (rows2f, rows2b; L::has_wide
 //                                        and wide_real_rows)
 //
 // In the always-inline functions here, flags and lines are arguments, not template
@@ -66,7 +66,7 @@ template <class L> struct RealPass<L, 4>
   // the vectors of a 64-byte line, 4 or 2 where the layout has PASS_WHOLE_LINES
   static constexpr int per_line = 64 / sizeof(Vec);
   // whether the row kernels are built
-  static constexpr bool wide_rows = L::wide && wide_real_rows;
+  static constexpr bool wide_rows = L::has_wide && wide_real_rows;
   // bodyf and bodyb take the loop block by block for an even ido, if a row has at
   // most row_max_bytes and the input of the pass at least block_loop_min_bytes
   // (the comment above says why). Each of them has this test in its own `if`:
@@ -338,7 +338,7 @@ template <class L> struct RealPass<L, 4>
   }
 
   // bodyf for an even ido > 2 and an even l1: the blocks k and k+1 at a time,
-  // the pairs of both in each register (see L::wide), the first and the last
+  // the pairs of both in each register (see L::has_wide), the first and the last
   // elements four-lane. For block k+1, the inputs lie ido vectors and the
   // outputs 4*ido vectors after those for block k.
   static ALWAYS_INLINE(void) rows2f(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
@@ -583,7 +583,7 @@ template <class L> struct RealPass<L, 4>
   }
 
   // bodyb for an even ido > 2 and an even l1: the blocks k and k+1 at a time,
-  // the pairs of both in each register (see L::wide), the first and the last
+  // the pairs of both in each register (see L::has_wide), the first and the last
   // elements four-lane. For block k+1, the inputs lie 4*ido vectors and the
   // outputs ido vectors after those for block k.
   static ALWAYS_INLINE(void) rows2b(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,

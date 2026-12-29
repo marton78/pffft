@@ -139,7 +139,7 @@
 //   load_interleaved(p, even, odd)
 //                          uninterleave2 of p[0] and p[1]
 //
-// Where a register holds two vectors, the wide kernels (L::wide, see
+// Where a register holds two vectors, the wide kernels (L::has_wide, see
 // fft/passes/butterflies.hpp) need the struct Wide in the backend's:
 //
 //   Vec, Index             the register [lo | hi] of two four-lane vectors,

@@ -110,7 +110,7 @@ struct SseF32x4
   }
 
 #  ifdef PF_X86_F32_WIDE
-  // two four-lane vectors in one 256-bit register (L::wide in fft/layout.hpp)
+  // two four-lane vectors in one 256-bit register (L::has_wide in fft/layout.hpp)
   struct Wide
   {
     using Vec   = __m256;
