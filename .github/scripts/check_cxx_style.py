@@ -109,7 +109,6 @@ src/fft/convolution.hpp
 src/fft/factors.hpp
 src/fft/layout.hpp
 src/fft/math_constants.hpp
-src/fft/passes/radix_real_2_3.hpp
 src/fft/passes/radix_real_4.hpp
 src/fft/passes/radix_real_5_8_6.hpp
 src/fft/setup.hpp
