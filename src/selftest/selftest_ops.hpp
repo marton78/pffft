@@ -1,11 +1,16 @@
 // Copyright (c) 2026 Marton Danoczy
 // SPDX-License-Identifier: NCL
 
-// Internal: the operations of the SIMD backend (VNMADD, Wide::add, ...) that the
-// self-test in selftest_simd.hpp does not cover otherwise, on numbered
-// lanes: with four lanes the rest of them, with eight all; the wide ones and
-// the pairs where the backend has them, but not the prefetch, which has no
-// result.
+/**
+@file
+@brief The part of the self-test that runs each operation of a layout on numbered lanes, and
+compares every lane of the result.
+
+`selftest_simd.hpp` uses the struct of this file, `OpsTest`. With four lanes, `OpsTest` tests the
+operations that `selftest_simd.hpp` does not test itself, such as VNMADD. With eight lanes, it tests
+all operations. If the backend has the struct `Wide` or the functions for pairs of scalars,
+`OpsTest` tests these, too. It does not test the prefetches, because they have no result.
+*/
 
 #ifndef PFFFT_SELFTEST_SELFTEST_OPS_HPP
 #define PFFFT_SELFTEST_SELFTEST_OPS_HPP
@@ -18,6 +23,8 @@
 
 namespace {
 
+/// Tests the operations of one layout. The inputs are the numbers 1, 2, 3, ... in the array `x`.
+/// @tparam L  the layout
 template <class L> struct OpsTest
 {
   using Ops    = Ops_t<L>;
@@ -25,15 +32,17 @@ template <class L> struct OpsTest
   using Union  = Union_t<L>;
   using Scalar = Scalar_t<L>;
 
-  // the number of lanes that are wrong; a line on stderr for each
+  /// Runs all tests. For each wrong lane, the test prints a line on stderr.
+  /// @returns  the number of wrong lanes
   int errors()
   {
-    // volatile, so that the operations run: the compiler would compute the
-    // results of constants itself
+    // The variable is volatile, so that the program really runs the operations. If the compiler
+    // knew the inputs, it could compute the results itself.
     const volatile Scalar one = 1;
     x[0]                      = one;
     for (int k = 1; k < 8 * L::lanes; ++k) x[k] = x[k - 1] + one;
-    // x is aligned to 64 bytes
+    // x is aligned to 64 bytes, so an address k bytes further is aligned if k is a multiple of
+    // `buffer_align`.
     bool wrong = false;
     for (int k = 0; k <= 64; ++k)
       wrong =
@@ -49,8 +58,12 @@ template <class L> struct OpsTest
     return numErrs;
   }
 
-  // lane k of op's result; some backends' division and square root are not
-  // exact
+  /// Compares one lane of a result. A difference of less than 0.17 is no error, because the
+  /// division and the square root of some backends are not exact.
+  /// @param op    the name of the operation, for the message
+  /// @param k     the number of the lane
+  /// @param got   the value of the lane
+  /// @param want  the expected value
   NEVER_INLINE(void) expect(const char* op, int k, Scalar got, int want)
   {
     const Scalar d = got - Scalar(want);
@@ -60,26 +73,43 @@ template <class L> struct OpsTest
     }
   }
 
-  // the first n lanes of op's result
+  /// Compares the first n lanes of a result.
+  /// @param op    the name of the operation, for the message
+  /// @param got   the lanes
+  /// @param want  the expected values
+  /// @param n     the number of lanes
   NEVER_INLINE(void) expect(const char* op, const Scalar* got, const int* want, int n)
   {
     for (int k = 0; k < n; ++k) expect(op, k, got[k], want[k]);
   }
 
+  /// Compares the first N lanes of a result with a list of expected values.
+  /// @tparam N    the number of lanes, which the compiler takes from the list
+  /// @param op    the name of the operation, for the message
+  /// @param got   the lanes
+  /// @param want  the expected values
   template <int N> void expect(const char* op, const Scalar* got, const int (&want)[N])
   {
     expect(op, got, want, N);
   }
 
+  /// Compares all lanes of a vector with a list of expected values.
+  /// @tparam N    the number of lanes, which the compiler takes from the list
+  /// @param op    the name of the operation, for the message
+  /// @param v     the vector
+  /// @param want  the expected values, one for each lane
   template <int N> void expect(const char* op, Vec v, const int (&want)[N])
   {
     static_assert(N == L::lanes, "one expected value for each lane");
     expect_vector(op, v, want);
   }
 
-  // Out of line, so that the operation has to give a whole vector. In line, the
-  // compiler takes the lanes from where they are before it puts them together,
-  // and an error of that step stays hidden.
+  /// Compares all lanes of a vector. The function must not be inlined, so that the operation must
+  /// give a whole vector. In an inlined function, the compiler can take the single lanes before the
+  /// operation puts them together. Then the test would not find an error of this last step.
+  /// @param op    the name of the operation, for the message
+  /// @param v     the vector
+  /// @param want  the expected values, one for each lane
   NEVER_INLINE(void) expect_vector(const char* op, const Vec& v, const int* want)
   {
     Union u;
@@ -87,6 +117,8 @@ template <class L> struct OpsTest
     expect(op, u.f, want, L::lanes);
   }
 
+  /// Tests the operations with four lanes that `selftest_simd.hpp` does not test. VDIV, VSQRT and
+  /// VSTORE_UNALIGNED exist only for float.
   void four_lanes()
   {
     const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 4), c = VLOAD_ALIGNED(x + 8);
@@ -105,6 +137,7 @@ template <class L> struct OpsTest
 #endif
   }
 
+  /// Tests the operations with eight lanes.
   void eight_lanes()
   {
     const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 8), c = VLOAD_ALIGNED(x + 16);
@@ -119,7 +152,7 @@ template <class L> struct OpsTest
     expect("VNMADD", VNMADD(a, b, c), {8, -2, -14, -28, -44, -62, -82, -104});
 
     Vec p, q;
-    if constexpr (!L::interleaved_access) {  // else the backend does not have these
+    if constexpr (!L::interleaved_access) {  // otherwise the backend does not have these functions
       expect("VSWAPHL", VSWAPHL(a, b), {9, 10, 11, 12, 5, 6, 7, 8});
       INTERLEAVE2(a, b, p, q);
       expect("INTERLEAVE2 lo", p, {1, 9, 2, 10, 3, 11, 4, 12});
@@ -136,7 +169,7 @@ template <class L> struct OpsTest
     expect("UNINTERLEAVE2_AT even", p, {1, 2, 3, 4, 5, 6, 7, 8});
     expect("UNINTERLEAVE2_AT odd", q, {9, 10, 11, 12, 13, 14, 15, 16});
 
-    Vec rows[16], back[16], r[8];  // 8 rows, one vector apart
+    Vec rows[16], back[16], r[8];  // the 8 rows are in every second vector (st = 2)
     for (int s = 0; s < 8; ++s) rows[2 * s] = VLOAD_ALIGNED(x + 8 * s);
     VLOAD_TRANSPOSE8(rows, 2, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
     for (int s = 0; s < 8; ++s)
@@ -148,7 +181,8 @@ template <class L> struct OpsTest
     if constexpr (L::has_real) eight_lanes_real();
   }
 
-  // what the steps of the real transforms with eight lanes need (steps_real8.hpp)
+  /// Tests the functions that the steps of the real transforms with eight lanes need
+  /// (`src/fft/steps/steps_real8.hpp`).
   void eight_lanes_real()
   {
     expect("shift_in", Ops::shift_in(VLOAD_ALIGNED(x), x[8]), {2, 3, 4, 5, 6, 7, 8, 9});
@@ -171,6 +205,8 @@ template <class L> struct OpsTest
     block8<true>();
   }
 
+  /// Tests `store_pairs()`, in the normal and in the reversed order.
+  /// @tparam Group  0 to 7, chooses the registers of the backend
   template <int Group> void store_pairs()
   {
     const Vec                        a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 8);
@@ -181,8 +217,13 @@ template <class L> struct OpsTest
     expect("store_pairs reversed", y + 2, {8, 16, 7, 15, 6, 14, 5, 13, 4, 12, 3, 11, 2, 10, 1, 9});
   }
 
+  /// Tests `load_block8()` and `store_block8()`.
+  /// @tparam From1  If true, the two functions leave out row 0. Then the test expects 0 in lane 0
+  ///                of the loaded vectors, and in row 0 of the stored matrix.
   template <bool From1> void block8()
   {
+    // The members of the matrix. They are in this order in memory, so column[2 * j] below is rj,
+    // and column[2 * j + 1] is ij.
     struct
     {
       Vec r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5, r6, i6, r7, i7;
@@ -206,6 +247,10 @@ template <class L> struct OpsTest
         expect("store_block8", k, lane(back[s], k), From1 && s < 2 ? 0 : 8 * s + k + 1);
   }
 
+  /// Takes one lane from a vector.
+  /// @param v  the vector
+  /// @param k  the number of the lane
+  /// @returns  lane k
   static Scalar lane(Vec v, int k)
   {
     Union u;
@@ -213,6 +258,7 @@ template <class L> struct OpsTest
     return u.f[k];
   }
 
+  /// Tests the functions for pairs of scalars.
   void pairs()
   {
     const Vec a = VLOAD_ALIGNED(x), b = VLOAD_ALIGNED(x + 4);
@@ -227,6 +273,8 @@ template <class L> struct OpsTest
     expect("load_pairs", Ops::load_pairs(x + 6, x + 2), {7, 8, 3, 4});
   }
 
+  /// Tests the operations of the struct `Wide`. Each list of expected values has the four lanes of
+  /// the lower half first, then the four of the upper half.
   void wide()
   {
     using Wide = Wide_t<L>;
@@ -268,9 +316,9 @@ template <class L> struct OpsTest
     expect("Wide::store2 hi", q, {5, 6, 7, 8});
   }
 
-  int numErrs = 0;
-  alignas(64) Scalar x[8 * L::lanes];  // 1, 2, 3, ..
-  alignas(64) Scalar out[16];
+  int numErrs = 0;                     // the number of wrong lanes
+  alignas(64) Scalar x[8 * L::lanes];  // the inputs: 1, 2, 3, ...
+  alignas(64) Scalar out[16];          // the results of stores
 };
 
 }  // namespace

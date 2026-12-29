@@ -151,8 +151,6 @@ src/pffft_setup_head.h
 src/pffft_tuning.h
 src/selftest/selftest_dispatch_f32.c
 src/selftest/selftest_dispatch_f64.c
-src/selftest/selftest_ops.hpp
-src/selftest/selftest_simd.hpp
 """.split()
 
 # the public C++ header, which works with C++98: typedef and its names stay

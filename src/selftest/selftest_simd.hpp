@@ -5,15 +5,20 @@
 // Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
 // SPDX-License-Identifier: NCL
 
-// Internal: the self-test of the SIMD macros (VADD, INTERLEAVE2,
-// VTRANSPOSE4, ...), not of the transforms: PF_VALIDATE_NAME(simd) and
-// PF_VALIDATE_NAME(simd_ex) of one copy of pffft_priv_impl.hpp. Their names are in
-// pffft_names.h (validate_pffft_simd_ex in a build without SIMD variants).
-//
-// The self-test of a copy has an object of its own (src/selftest/selftest_f32.cpp and the
-// like), compiled with the flags and definitions of the copy. Nothing in the other
-// objects refers to it: a program that links the static library gets the self-test
-// only if it calls one of its functions. tests/link has a test for that.
+/**
+@file
+@brief The self-test of the SIMD operations: the macros of `src/simd/pf_ops.h`, such as VADD,
+INTERLEAVE2 and VTRANSPOSE4. It does not test the transforms.
+
+This file defines the functions `PF_VALIDATE_NAME(simd)` and `PF_VALIDATE_NAME(simd_ex)` for one
+copy of the code. `src/pffft_names.h` says what names they have. In a build without runtime
+dispatch, `simd_ex` for float is `validate_pffft_simd_ex()`.
+
+The self-test of a copy is a translation unit of its own, such as `src/selftest/selftest_f32.cpp`.
+The compiler takes the same flags and definitions as for the transforms of the copy. Nothing in the
+other objects of the library refers to the self-test. So if a program links the static library, the
+linker adds the self-test only if the program calls one of its functions. `tests/link` tests this.
+*/
 
 #ifndef PFFFT_SELFTEST_SELFTEST_SIMD_HPP
 #define PFFFT_SELFTEST_SELFTEST_SIMD_HPP
@@ -30,20 +35,23 @@
 #include <cstdio>
 #include <cstring>
 
-// SELF_TEST_API stands before the functions of the self-test. With one copy per precision, a shared
-// library exports them. With several, it exports those of dispatch/pffft_dispatch_impl.h.
+/// `SELF_TEST_API` stands before the functions of the self-test that other files call. With one
+/// copy for each precision, a shared library exports them. With several copies, the library exports
+/// the functions of `src/dispatch/pffft_dispatch_impl.h` instead.
 #ifdef PFFFT_DISPATCH
 #  define SELF_TEST_API PF_EXTERN_C
 #else
 #  define SELF_TEST_API extern "C" PFFFT_EXPORT
 #endif
 
-// The name of the backend that the transforms of this copy have. The function is
-// in their object. In a build without SIMD variants it is exported, and an ELF
-// shared library calls it by its hidden name (pffft_f32.cpp).
 #if !defined(PFFFT_DISPATCH) && PFFFT_HIDDEN_ALIASES
+// The function of the transforms that returns the name of their backend. It is in the object of the
+// transforms. In a build without runtime dispatch, the library exports the function. A shared
+// library for ELF calls it by a second, hidden name (`src/pffft_f32.cpp`).
 extern "C" PFFFT_HIDDEN const char* PF_VNAME(priv_simd_arch)(void);
 
+/// Says which backend the transforms of this copy have.
+/// @returns  the name of the backend, as `VARCH`
 static const char* transforms_arch() { return PF_VNAME(priv_simd_arch)(); }
 #else
 PF_EXTERN_C const char* PF_VNAME(simd_arch)(void);
@@ -51,9 +59,10 @@ PF_EXTERN_C const char* PF_VNAME(simd_arch)(void);
 static const char* transforms_arch() { return PF_VNAME(simd_arch)(); }
 #endif
 
-// Whether the transforms have the backend of this file. Other flags for the two
-// objects can give them different ones, and the self-test would then say nothing
-// about the transforms.
+/// Compares the backend of the transforms with the backend of this file. If the two objects are
+/// compiled with different flags, the backends can be different. Then the self-test would say
+/// nothing about the transforms.
+/// @returns  true if the backends are the same. Otherwise false, after a message on stderr.
 static bool same_backend()
 {
   if (strcmp(transforms_arch(), VARCH) == 0) return true;
@@ -64,9 +73,13 @@ static bool same_backend()
 
 #if (SIMD_SZ == 4)
 
-// The operations with several outputs, on unions. They write vectors of their
-// own first: a member of a packed union (some backends' Union) does not
-// bind to a reference.
+// The next three functions call the macros with several results, for unions. Each function writes
+// to variables of the type Vec first. Some backends have a packed union, and a reference cannot
+// point to a member of such a union.
+
+/// INTERLEAVE2 for unions.
+/// @param a, b    the inputs
+/// @param lo, hi  the function writes the results to these unions
 static void interleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout::Union* lo,
                           MainLayout::Union* hi)
 {
@@ -77,6 +90,9 @@ static void interleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout::
   hi->v = h;
 }
 
+/// UNINTERLEAVE2 for unions.
+/// @param a, b       the inputs
+/// @param even, odd  the function writes the results to these unions
 static void uninterleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout::Union* even,
                             MainLayout::Union* odd)
 {
@@ -87,6 +103,8 @@ static void uninterleave2_u(MainLayout::Union a, MainLayout::Union b, MainLayout
   odd->v  = o;
 }
 
+/// VTRANSPOSE4 for unions.
+/// @param a, b, c, d  the rows of the matrix. The function writes the transposed rows to them.
 static void transpose4_u(MainLayout::Union* a, MainLayout::Union* b, MainLayout::Union* c,
                          MainLayout::Union* d)
 {
@@ -99,10 +117,12 @@ static void transpose4_u(MainLayout::Union* a, MainLayout::Union* b, MainLayout:
   d->v = r3;
 }
 
+/// Asserts that the lanes of the union v are f0, f1, f2 and f3.
 #  define assertv4(v, f0, f1, f2, f3) \
     assert(v.f[0] == (f0) && v.f[1] == (f1) && v.f[2] == (f2) && v.f[3] == (f3))
 
-// detect bugs with the vector support macros
+/// Tests the macros with assertions, and prints their results on stdout. This test is shorter than
+/// `simd_ex`. In a build without assertions (NDEBUG), it only prints.
 SELF_TEST_API void PF_VALIDATE_NAME(simd)(void)
 {
   using Ops               = MainLayout::Ops;
@@ -156,13 +176,22 @@ SELF_TEST_API void PF_VALIDATE_NAME(simd)(void)
   assertv4(a3, 3, 7, 11, 15);
 }
 
+/// Compares one lane of a result with the expected value. If they differ by 0.01 or more, or if the
+/// result is NaN, the function prints a message on stderr and counts an error.
+/// @param result   the lane of the result
+/// @param ref      the expected value
+/// @param vartxt   the number of the lane as text, such as "[0]"
+/// @param functxt  the name of the tested macro
+/// @param numErrs  the counter of the errors
+/// @param f        the source file of the call
+/// @param lineNo   the line of the call
 static void pffft_assert1(Scalar result, Scalar ref, const char* vartxt, const char* functxt,
                           int* numErrs, const char* f, int lineNo)
 {
-  // The cast selects the C library's fabs(double). fabs(float) is an inline
-  // function of the C++ library: a build without optimisation compiles it into
-  // every SIMD variant, and the linker keeps one copy for all of them. The
-  // baseline could then run instructions that its CPU does not have.
+  // The cast to double chooses the function fabs(double) of the C library. fabs(float) is an inline
+  // function of the C++ library. In a build without optimisation, the compiler puts it into the
+  // object of each variant, and the linker keeps one of them for all. Then the baseline could run
+  // instructions that its CPU does not have.
   if (!(fabs(double(result - ref)) < 0.01F)) {
     fprintf(stderr, "%s: assert for %s at %s(%d)\n  expected %f  value %f\n", functxt, vartxt, f,
             lineNo, ref, result);
@@ -170,6 +199,10 @@ static void pffft_assert1(Scalar result, Scalar ref, const char* vartxt, const c
   }
 }
 
+/// Compares the four lanes of a result with the expected values, as `pffft_assert1()`.
+/// @param v0, v1, v2, v3  the lanes of the result
+/// @param a, b, c, d      the expected values
+/// @param functxt, numErrs, f, lineNo  as in `pffft_assert1()`
 static void pffft_assert4(Scalar v0, Scalar v1, Scalar v2, Scalar v3, Scalar a, Scalar b, Scalar c,
                           Scalar d, const char* functxt, int* numErrs, const char* f, int lineNo)
 {
@@ -179,11 +212,15 @@ static void pffft_assert4(Scalar v0, Scalar v1, Scalar v2, Scalar v3, Scalar a, 
   pffft_assert1(v3, d, "[3]", functxt, numErrs, f, lineNo);
 }
 
+/// Compares the lanes of the union V with a, b, c and d, and counts the errors in the variable
+/// `numErrs` of the caller. FUNCTXT is the name of the tested macro.
 #  define PFFFT_ASSERT4(V, a, b, c, d, FUNCTXT)                                                    \
     pffft_assert4((V).f[0], (V).f[1], (V).f[2], (V).f[3], a, b, c, d, FUNCTXT, &numErrs, __FILE__, \
                   __LINE__)
 
-// the number of errors
+/// Tests the macros with fixed numbers, then all operations with `OpsTest`.
+/// @param DbgOut  the function prints the inputs and results to this file, if it is not null
+/// @returns       the number of errors
 static int count_errors(FILE* DbgOut)
 {
   using Ops   = MainLayout::Ops;
@@ -259,8 +296,8 @@ static int count_errors(FILE* DbgOut)
       fprintf(stderr, "VALIGNED() should have found at least 1 occurrence!");
       ++numErrs;
     }
-    // backends without alignment requirements (NEON/WASM float) may accept
-    // every float address -- then there is no unaligned path to exercise
+    // For float, NEON and WebAssembly can load a vector from the address of any float. Then
+    // VALIGNED is always true, and the loop above never calls VLOAD_UNALIGNED.
     if (numUnaligned < 4 && !(VALIGNED(&a[1]) && VALIGNED(&a[2]) && VALIGNED(&a[3]))) {
       fprintf(stderr, "!VALIGNED() should have found at least 4 occurrences!");
       ++numErrs;
@@ -524,21 +561,35 @@ static int count_errors(FILE* DbgOut)
 
 #else  // if ( SIMD_SZ == 4 )
 
+/// With one lane, there is nothing to test.
 SELF_TEST_API void PF_VALIDATE_NAME(simd)() {}
 
+/// With one lane, there is nothing to test.
+/// @returns  -1
 static int count_errors(FILE*) { return -1; }
 
 #endif  // end if ( SIMD_SZ == 4 )
 
-// The number of errors. -1 with one lane: there is nothing to test. The body is not in the
-// exported function, as another one calls it too: that call would go through the PLT.
+/// Runs the self-test, for the two exported functions below. This is a function of its own, because
+/// an exported function should not call another one: in a shared library for ELF, such a call goes
+/// through a table (the PLT).
+/// @param DbgOut  the function prints the inputs and results to this file, if it is not null
+/// @returns       the number of errors. The result is 1 if the transforms have another backend, and
+///                -1 if the vectors have one lane, because then there is nothing to test.
 static int simd_errors(FILE* DbgOut) { return same_backend() ? count_errors(DbgOut) : 1; }
 
+/// The self-test of this copy.
+/// @param DbgOut  the function prints the inputs and results to this file, if it is not null
+/// @returns       the number of errors, or -1 if there is nothing to test, as `simd_errors()`
 SELF_TEST_API int PF_VALIDATE_NAME(simd_ex)(FILE* DbgOut) { return simd_errors(DbgOut); }
 
 #ifndef PFFFT_DISPATCH
-// The self-test of variant k. A build without SIMD variants has one: -1 for the others.
-// pffft_dispatch_impl.h has this function for builds with SIMD variants.
+/// The self-test of one variant, for a build without runtime dispatch. Such a build has only one
+/// variant. For the other builds, `src/dispatch/pffft_dispatch_impl.h` has this function.
+/// @param k       the number of the variant, from 1 on
+/// @param DbgOut  the function prints the inputs and results to this file, if it is not null
+/// @returns       the number of errors of variant k, as `simd_errors()`. -1 if there is no variant
+///                k.
 SELF_TEST_API int PF_VALIDATE_NAME(simd_variant_ex)(int k, FILE* DbgOut)
 {
   return k == 1 ? simd_errors(DbgOut) : -1;
