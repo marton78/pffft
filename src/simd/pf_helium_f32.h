@@ -1,29 +1,38 @@
 // Copyright (c) 2026 Márton Danóczy
 // SPDX-License-Identifier: NCL
 
+/**
+@file
+@brief The SIMD backend for float with Helium: four lanes in one register of 128 bits, for small Arm
+CPUs such as Cortex-M55 and Cortex-M85.
+
+Helium is the vector extension of the architecture Armv8.1-M. Its official name is M-Profile Vector
+Extension, MVE. It has no vectors of double, so there is no backend for double.
+
+This backend is experimental. A build uses it only if `PFFFT_ENABLE_HELIUM` is defined. Its results
+are tested in the emulator QEMU, but its speed was not measured on a real CPU. So it can be slower
+than scalar code.
+
+`pf_ops.h` describes the functions and members of the struct. Two things are special about Helium:
+
+- The arithmetic uses intrinsics, which have the same names as those of NEON. The operators + - * of
+  the compiler would be shorter, but GCC 10 makes scalar code of most of them.
+- Helium has no instructions that interleave or transpose registers, or that exchange 64-bit halves.
+  But it has loads and stores that interleave: VST2, VLD2 and VLD4. So `interleave2()`,
+  `uninterleave2()` and `transpose4()` go through a small array on the stack. `swap_hl()` moves a
+  half as a lane of 64-bit integers.
+*/
+
 #ifndef PF_HELIUM_F32_H
 #define PF_HELIUM_F32_H
 
 #include "../pffft_config.h"
 #include "pf_may_alias.h"
 
-// Arm Helium (M-Profile Vector Extension, MVE), float, 4 lanes, for Armv8.1-M
-// cores such as Cortex-M55 and Cortex-M85: the operations as pf_ops.h
-// describes them.
-//
-// Experimental and opt-in via PFFFT_ENABLE_HELIUM: it is verified for
-// correctness under QEMU, but not benchmarked on hardware, so it may be
-// slower than the scalar code it replaces.
-//
-// The arithmetic maps 1:1 to NEON-style intrinsics; not to the compiler's
-// vector operators, most of which GCC 10 turns into scalar code. MVE has no zip,
-// unzip, transpose or 64-bit half operations, though; the shuffles go through
-// a small stack buffer using the interleaving loads/stores VST2/VLD2/VLD4, or
-// move 64-bit halves as integer lanes. MVE has no double precision lanes,
-// so this is float only.
 #if defined(__ARM_FEATURE_MVE) && (__ARM_FEATURE_MVE & 2)
 #  include <arm_mve.h>
 namespace {
+/// The operations for four floats in one register.
 struct HeliumF32x4
 {
   static constexpr int lanes = 4;
@@ -32,16 +41,20 @@ struct HeliumF32x4
   using Vec    = float32x4_t;
   using Reg    = Vec;
 
+  /// A vector and its lanes.
   union PF_MAY_ALIAS Union
   {
     Vec    v;
     Scalar f[lanes];
   };
-  // 8 bytes. GCC's code (vldrw, vstrw and the like) takes 4 bytes too, but
-  // nothing says that a compiler's code must: the buffers are accessed
-  // through pointers to Vec.
+
+  // This is 8 bytes. The code of GCC (instructions such as vldrw and vstrw) also works with 4
+  // bytes. But the transforms access the arrays through pointers to Vec, so the code of a compiler
+  // may need the alignment of Vec.
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = alignof(Vec);
+
+  // The comment at the top of `pf_ops.h` describes each of the functions below.
 
   static ALWAYS_INLINE(Vec) zero() { return vdupq_n_f32(0); }
   static ALWAYS_INLINE(Vec) set1(Scalar s) { return vdupq_n_f32(s); }
@@ -50,8 +63,8 @@ struct HeliumF32x4
   static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return vmulq_f32(a, b); }
   static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return vfmaq_f32(c, a, b); }
   static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return vfmsq_f32(c, a, b); }
-  // MVE has no vector division or square root, nor estimates of them: lane by
-  // lane with the FPU's scalar instructions
+  // Helium has no division and no square root for vectors, and no instructions that estimate them.
+  // So the scalar instructions of the FPU compute one lane after the other.
   static ALWAYS_INLINE(Vec) div(Vec a, Vec b)
   {
     Union x, y;
@@ -78,7 +91,7 @@ struct HeliumF32x4
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return vld1q_f32(p); }
   static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v) { vst1q_f32(p, v); }
 
-  // The inputs by reference: by value, GCC's loops with an uninterleave2 of two
+  // The inputs are references. With values, the loops that GCC makes of an uninterleave2() of two
   // loads are longer.
   static ALWAYS_INLINE(void) interleave2(const Vec& a, const Vec& b, Vec& lo, Vec& hi)
   {
@@ -111,8 +124,8 @@ struct HeliumF32x4
     r3                      = out.val[3];
   }
 
-  // This function moves a 64-bit half as an integer lane. GCC sets lane 0
-  // correctly, but not lane 1: see reverse_pairs().
+  // The function moves the lower half of b as one 64-bit integer. GCC sets lane 0 correctly in this
+  // way, but not lane 1, see reverse_pairs().
   static ALWAYS_INLINE(Vec) swap_hl(Vec a, Vec b)
   {
     const uint64x2_t r = vsetq_lane_u64(vgetq_lane_u64(vreinterpretq_u64_f32(b), 0),
@@ -120,10 +133,9 @@ struct HeliumF32x4
     return vreinterpretq_f32_u64(r);
   }
   static ALWAYS_INLINE(Vec) set_lane0(Vec a, Scalar s) { return vsetq_lane_f32(s, a, 0); }
-  // This function moves the four lanes one by one, because GCC compiles the
-  // intrinsics for the halves wrongly: vsetq_lane_u64 takes the wrong
-  // registers for lane 1 (GCC 10 to 14.1), and vcreateq_u64 exchanges its
-  // arguments (GCC 10 to 12.2).
+  // The function moves the four lanes one by one, because GCC compiles the intrinsics for 64-bit
+  // halves wrongly: vsetq_lane_u64 takes the wrong registers for lane 1 (GCC 10 to 14.1), and
+  // vcreateq_u64 exchanges its arguments (GCC 10 to 12.2).
   static ALWAYS_INLINE(Vec) reverse_pairs(Vec a)
   {
     Vec r = vsetq_lane_f32(vgetq_lane_f32(a, 2), a, 0);

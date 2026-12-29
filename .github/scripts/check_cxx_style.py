@@ -153,8 +153,6 @@ src/selftest/selftest_dispatch_f32.c
 src/selftest/selftest_dispatch_f64.c
 src/selftest/selftest_ops.hpp
 src/selftest/selftest_simd.hpp
-src/simd/pf_altivec_f32.h
-src/simd/pf_helium_f32.h
 src/simd/pf_rvv_f32.h
 src/simd/pf_rvv_f64.h
 src/simd/pf_rvv_impl.h
