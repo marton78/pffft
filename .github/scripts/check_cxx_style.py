@@ -112,6 +112,23 @@ class Source:
         return any(self.lines[i].endswith("\\") for i in (line - 1, line - 2) if i >= 0)
 
 
+def block_comments(source):
+    """C++ files have // comments"""
+    for offset, comment in source.comments:
+        if not comment.startswith("/*") or source.in_macro(source.line(offset)):
+            continue
+        if re.fullmatch(r"/\*\s*\w+\s*=\s*\*/", comment):  # the name of an argument
+            continue
+        # the name of an unused parameter, such as f(int /* n */)
+        after = source.text[offset + len(comment):].lstrip()
+        if re.fullmatch(r"/\*\s*\w+\s*\*/", comment) and after[:1] in (",", ")"):
+            continue
+        # the licence at the top of a file
+        if not source.code[:offset].strip() and re.search(r"Copyright|Redistribution", comment):
+            continue
+        yield source.line(offset), "/* */ comment: write //"
+
+
 def adjacent_conditions(source):
     """a blank line between two #if blocks"""
     for n, code in enumerate(source.code_lines):
@@ -198,6 +215,7 @@ def numeric_static_casts(source):
 
 
 TEXT_RULES = {
+    "block-comment": block_comments,
     "adjacent-if": adjacent_conditions,
     "class-blank-line": classes_without_blank_line,
     "define-blank-line": defines_without_blank_lines,
@@ -214,6 +232,9 @@ def text_findings(text):
 
 # pieces of code, and the rules that must find something in them
 TEXT_FIXTURES = [
+    ("int a; /* one */\n", ["block-comment"]),
+    ("// Copyright\n#define A(x) \\\n  f(x) /* in a macro */ \\\n  g(x)\n\nf(/*size=*/1);\nvoid g(int /* n */);\nchar const *s = \"/*\";\n", []),
+    ("/* Copyright (c) */\nint a; // /* no comment of its own */\n", []),
     ("#if A\n#endif\n#ifdef B\n#endif\n", ["adjacent-if"]),
     ("#  endif\n// for C\n#  if C\n#  endif\n", ["adjacent-if"]),
     ("#endif\n\n// for C\n#if C\n#endif\n", []),

@@ -93,6 +93,8 @@ for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of typ
 - an empty line between definitions, before the comment of a class, between `#endif` and `#if`,
   and around a `#define` of more than one line.
 - `<cmath>`, `<cstddef>` and so on, not the headers of C.
+- `//` comments. `/* */` stays in macros of more than one line, for `/*name=*/` and unused
+  parameters, and in the headers that C files include.
 
 The script's `NOT_CLEAN` lists the directories that do not follow these rules yet. To run the
 check of the CI:
