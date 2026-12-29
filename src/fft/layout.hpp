@@ -5,38 +5,58 @@
 // Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
 // SPDX-License-Identifier: NCL
 
-// The layout of a copy of pffft_priv_impl.hpp as a C++ type, for what is a
-// template of it: the kernels (CplxPass and RealPass in fft/) and the structs
-// of the other files in fft/ (Setup, Passes, Transform and more).
-//
-// A backend is the SIMD of the copy (simd/pf_f32.h, simd/pf_f64.h:
-// the preprocessor picked one) with its physical capabilities; a layout is
-// the backend with a number of logical lanes, from which it takes its
-// vector type and operations (BackendT::Ops<Lanes>; simd/pf_ops.h). Lanes
-// describe the data layout of the transform, not the width of a register:
-// the layout of four lanes keeps them whether a vector is one register
-// (SSE, NEON f32), two (SSE2 and NEON f64) or four scalars.
-// A copy has one or two layouts:
-//   - MainLayout, of the struct PF_OPS, with four lanes, or with one in a
-//     build without SIMD: it takes every transform;
-//   - EightLayout, of the struct PF_OPS_EIGHT, where the compiler's flags
-//     target a backend with eight lanes: it takes complex transforms, and
-//     real ones if the backend has real_transforms.
-// Kernels take the layout, and reach the backend through it. The macros of
-// the operations (VADD) use the Ops in scope, so each template of the
-// layout that uses them has a member Ops (simd/pf_ops.h).
-//
-// The vector type comes only from the member types (L::Vec), never from
-// a deduced template argument: deduction drops attributes of the type,
-// such as the 16-byte alignment of the AVX vectors of the dispatched
-// double and of the eight-lane structs (simd/pf_avx_f32.h,
-// simd/pf_avx_f64.h), and the compilers would then load and store with
-// instructions that need 32 bytes. The float vectors of NEON on 64-bit Arm
-// and of WebAssembly would be aligned to 16 bytes instead of 4, and their
-// accesses to the buffers would be undefined behaviour.
-//
-// Everything here depends on the copy (precision, SIMD), so it is in an unnamed namespace, as the
-// copy's other types are.
+/**
+@file
+@brief The layout: a C++ type that tells the templates of the transforms which vectors they compute
+with, and how many lanes these vectors have.
+
+**What a layout is.** A backend is the code for one set of SIMD instructions, such as SSE or NEON
+(`src/simd/`). The preprocessor chooses the backend of a copy of pffft from the flags of the
+compiler (`simd/pf_f32.h`, `simd/pf_f64.h`). A layout is this backend together with a number of
+lanes. All kernels, and the structs of the other files in `src/fft/`, such as `Setup` and
+`Transform`, are templates of the layout `L`. They take from `L` the type of the vectors, the
+operations, and constants that say what the layout can do. docs/glossary.md explains the terms.
+
+The number of lanes says how a transform arranges its data. It does not say how large a register is.
+In the layout with four lanes, a vector can be
+
+    one register          float with SSE or NEON
+    two registers         double with SSE2 or NEON
+    four single scalars   the build without SIMD instructions
+
+**The layouts of a copy.** A copy has one or two of them:
+
+    MainLayout    four lanes, or one lane in some builds without SIMD instructions. It can run
+                  every transform. The struct PF_OPS of the backend has its operations.
+    EightLayout   eight lanes. It runs complex transforms, and real ones only if the backend has the
+                  member real_transforms. The struct PF_OPS_EIGHT of the backend has its
+                  operations. Only some flags of the compiler give a backend this struct, for
+                  example those for AVX2.
+
+**The operations.** The code of the transforms computes with macros such as `VADD`
+(`simd/pf_ops.h`). These macros use the name `Ops` of the place where they stand. So each template
+that uses them has a line `using Ops = Ops_t<L>;`.
+
+**The type of a vector is always named, never deduced.** A function that takes a pointer to vectors
+must have the layout as its template argument:
+
+    template <class L> void f(Vec_t<L>* p);     right
+    template <class V> void f(V* p);            wrong: V is deduced from the argument
+
+When the compiler deduces a type, it drops the attributes of the type. One of them is the alignment.
+Two examples:
+- A vector of AVX has 32 bytes, but some backends declare it with an alignment of 16 bytes, because
+  the arrays of the caller need not have more (`simd/pf_avx_f32.h`, `simd/pf_avx_f64.h`). Without
+  the attribute, the compilers use instructions that fail at an address that is not a multiple of
+  32.
+- The vectors of float with NEON on 64-bit Arm and with WebAssembly are declared with an alignment
+  of 4 bytes. Without the attribute it is 16, and the access to an array of the caller is undefined
+  behaviour.
+
+Everything in this file depends on the precision and the SIMD instructions of the copy. So it is in
+an unnamed namespace, like the other types of the copy. Otherwise the linker would mix up the copies
+of a library.
+*/
 
 #ifndef PFFFT_FFT_LAYOUT_HPP
 #define PFFFT_FFT_LAYOUT_HPP
@@ -55,34 +75,50 @@ static_assert(PF_OPS_ARITHMETIC == PF_ARITHMETIC_CALLS ||
               "the macros of simd/pf_ops.h do not suit the struct with eight lanes");
 #endif
 
-// this copy's backend: its scalar, its operations per number of lanes, and
-// whether it has eight lanes too
+/// The backend of this copy.
 struct SimdBackend
 {
+  /// The type of a number: float or double.
   using Scalar = PF_OPS::Scalar;
 #ifdef PF_OPS_EIGHT
+  /// Whether the backend has operations for eight lanes too.
   static constexpr bool has_eight = true;
-  template <int Lanes> using Ops  = std::conditional_t<Lanes == 8, PF_OPS_EIGHT, PF_OPS>;
+
+  /// The struct with the operations for vectors of `Lanes` lanes.
+  template <int Lanes> using Ops = std::conditional_t<Lanes == 8, PF_OPS_EIGHT, PF_OPS>;
 #else
   static constexpr bool has_eight = false;
   template <int Lanes> using Ops  = PF_OPS;
 #endif
 };
 
-// the struct Wide of a backend's struct (simd/pf_ops.h), or for a backend
-// that has none a type for the declarations, with which nothing is built
+// Some backends have members that others lack. The templates from here to `Layout` ask a struct of
+// a backend for such a member. Each of them has two versions. The compiler takes the second one if
+// the expression in its `std::void_t<...>` is valid, that is, if the struct has the member.
+// Otherwise it takes the first one, which has the answer for a backend without the member.
+
+/// The operations on wide registers: the struct `Wide` of a backend (`simd/pf_ops.h`).
+///
+/// This version is for a backend that has no such struct. It has only the name of a type `Vec`, so
+/// that functions can be declared that take pointers to wide vectors. No code calls these
+/// functions.
+///
+/// @tparam OpsT  the struct of the backend with the operations
 template <class OpsT, class = void> struct WideOf
 {
+  /// Whether the backend has wide registers.
   static constexpr bool built = false;
   struct Vec;
 };
 
+/// The version for a backend that has the struct `Wide`.
 template <class OpsT> struct WideOf<OpsT, std::void_t<typename OpsT::Wide>> : OpsT::Wide
 {
   static constexpr bool built = true;
 };
 
-// whether a backend's struct has the function prefetch
+/// Whether a backend has the function `prefetch()`.
+/// @tparam OpsT  the struct of the backend with the operations
 template <class OpsT, class = void> struct HasPrefetch : std::false_type
 {};
 
@@ -90,8 +126,9 @@ template <class OpsT>
 struct HasPrefetch<OpsT, std::void_t<decltype(&OpsT::prefetch)>> : std::true_type
 {};
 
-// whether a backend's struct has the member interleaved_access, and so the functions
-// store_interleaved and load_interleaved
+/// Whether a backend has the member `interleaved_access`, and so the functions
+/// `store_interleaved()` and `load_interleaved()`.
+/// @tparam OpsT  the struct of the backend with the operations
 template <class OpsT, class = void> struct HasInterleavedAccess : std::false_type
 {};
 
@@ -99,8 +136,9 @@ template <class OpsT>
 struct HasInterleavedAccess<OpsT, std::void_t<decltype(OpsT::interleaved_access)>> : std::true_type
 {};
 
-// whether a backend's struct has the member real_transforms: then its eight lanes also run the real
-// transforms (steps_real8.hpp)
+/// Whether a backend has the member `real_transforms`. Then its struct with eight lanes can also
+/// run the real transforms (`steps/steps_real8.hpp`).
+/// @tparam OpsT  the struct of the backend with the operations
 template <class OpsT, class = void> struct HasRealTransforms : std::false_type
 {};
 
@@ -108,60 +146,106 @@ template <class OpsT>
 struct HasRealTransforms<OpsT, std::void_t<decltype(OpsT::real_transforms)>> : std::true_type
 {};
 
-// the member pair_access of a backend's struct (simd/pf_ops_settings.h)
+/// The member `pair_access` of a backend: whether some steps load and store pairs of scalars
+/// instead of whole vectors (`simd/pf_ops_settings.h`). Without the member, they use whole vectors.
 template <class OpsT, class = void> constexpr PairAccess pair_access_of = PairAccess::none;
+/// The version for a backend that has the member.
 template <class OpsT>
 constexpr PairAccess pair_access_of<OpsT, std::void_t<decltype(OpsT::pair_access)>> =
     OpsT::pair_access;
 
-// the member whole_lines of a backend's struct (simd/pf_ops_settings.h)
+/// The member `whole_lines` of a backend: false if its passes must not store whole lines
+/// (`simd/pf_ops.h`). Without the member, they can.
 template <class OpsT, class = void> constexpr bool whole_lines_of = true;
+/// The version for a backend that has the member.
 template <class OpsT>
 constexpr bool whole_lines_of<OpsT, std::void_t<decltype(OpsT::whole_lines)>> = OpsT::whole_lines;
 
-// the member zreorder_by_scalars of a backend's struct (simd/pf_ops_settings.h)
+/// The member `zreorder_by_scalars` of a backend: true if `zreorder()` moves single scalars
+/// (`simd/pf_ops.h`). Without the member, it moves vectors.
 template <class OpsT, class = void> constexpr bool zreorder_by_scalars_of = false;
+/// The version for a backend that has the member.
 template <class OpsT>
 constexpr bool zreorder_by_scalars_of<OpsT, std::void_t<decltype(OpsT::zreorder_by_scalars)>> =
     OpsT::zreorder_by_scalars;
 
+/// A layout: the types, the operations and the abilities of a backend with a certain number of
+/// lanes. The code of the transforms gets this struct as its template parameter `L`.
+/// @tparam BackendT  the backend: `SimdBackend`
+/// @tparam Lanes     the number of lanes: 1, 4 or 8
 template <class BackendT, int Lanes>
 struct Layout
 {
-  using Backend              = BackendT;
-  using Ops                  = typename BackendT::template Ops<Lanes>;
-  using Scalar               = typename BackendT::Scalar;
-  using Vec                  = typename Ops::Vec;
-  using Reg                  = typename Ops::Reg;
-  using Union                = typename Ops::Union;
-  using Wide                 = WideOf<Ops>;
-  using WideVec              = typename Wide::Vec;
+  /// The backend.
+  using Backend = BackendT;
+  /// The struct with the operations, such as `add()`.
+  using Ops = typename BackendT::template Ops<Lanes>;
+  /// float or double.
+  using Scalar = typename BackendT::Scalar;
+  /// A vector in memory. All pointers into arrays are pointers to `Vec`.
+  using Vec = typename Ops::Vec;
+  /// A vector in a local variable. In some backends, its alignment is larger than that of `Vec`.
+  using Reg = typename Ops::Reg;
+  /// A vector whose lanes can be read and written one by one.
+  using Union = typename Ops::Union;
+  /// The operations on wide registers. It has operations only if `has_wide` is true.
+  using Wide = WideOf<Ops>;
+  /// A wide register, which holds two vectors. An incomplete type if `has_wide` is false.
+  using WideVec = typename Wide::Vec;
+
+  /// The number of scalars in a vector.
   static constexpr int lanes = Lanes;
-  // The steps before and after the passes work on blocks of lanes x lanes complex numbers. A block
-  // has block_vecs vectors, and block_twiddles vectors of twiddles.
-  static constexpr int block_vecs     = 2 * Lanes;
+
+  /// The number of vectors in a block of the steps before and after the passes. A block has lanes *
+  /// lanes complex numbers: `lanes` vectors of real parts and as many of imaginary parts.
+  static constexpr int block_vecs = 2 * Lanes;
+
+  /// The number of vectors with twiddles that belong to such a block: a vector of cosines and a
+  /// vector of sines for each lane but the first.
   static constexpr int block_twiddles = 2 * (Lanes - 1);
-  // the passes have kernels that store whole 64-byte lines (PASS_WHOLE_LINES), of 4
-  // vectors of 16 bytes or 2 of 32
+
+  /// Whether the passes have kernels that store whole lines of 64 bytes (`PASS_WHOLE_LINES`). A
+  /// line is 4 vectors of 16 bytes or 2 vectors of 32 bytes. With eight lanes, only a backend that
+  /// also has the real transforms has such kernels.
   static constexpr bool whole_lines =
       (Lanes == 4 || HasRealTransforms<Ops>::value) && whole_lines_of<Ops>;
-  // they have kernels that prefetch their output (PASS_PREFETCH; pffft_config.h says
-  // where they do not)
+
+  /// Whether the passes have kernels that prefetch their output (`PASS_PREFETCH`).
+  /// `prefetch_output_code` is false in some builds (`pffft_config.h`).
   static constexpr bool prefetch = prefetch_output_code && HasPrefetch<Ops>::value;
-  // they have kernels with two vectors per register (PASS_TWO_ROWS and PASS_RE_IM_*)
+
+  /// Whether the passes have kernels with wide registers (`PASS_TWO_ROWS` and `PASS_RE_IM_*`).
   static constexpr bool has_wide = Wide::built;
-  // INTERLEAVE2_AT and UNINTERLEAVE2_AT use functions of the backend
+
+  /// Whether the backend has instructions that load or store interleaved complex numbers. The
+  /// macros `INTERLEAVE2_AT` and `UNINTERLEAVE2_AT` then use them.
   static constexpr bool interleaved_access = HasInterleavedAccess<Ops>::value;
-  // zreorder moves single scalars, not vectors
+
+  /// Whether `zreorder()` moves single scalars, and not vectors.
   static constexpr bool zreorder_by_scalars = zreorder_by_scalars_of<Ops>;
-  // the reorder kernels load, and store, pairs of scalars
-  static constexpr bool load_by_pairs  = pair_access_of<Ops> != PairAccess::none;
+
+  /// Whether the steps that read a spectrum in the canonical order load pairs of scalars
+  /// (`steps/pair_access.hpp`).
+  static constexpr bool load_by_pairs = pair_access_of<Ops> != PairAccess::none;
+
+  /// Whether the steps that write a spectrum in the canonical order store pairs of scalars.
   static constexpr bool store_by_pairs = pair_access_of<Ops> == PairAccess::loads_and_stores;
-  // Every layout has the complex transforms that are not split. These two say what else it has.
-  // A function with a branch for real transforms tests has_real twice:
-  //   if (L::has_real && transform == PFFFT_REAL) { if constexpr (L::has_real) ... } else ...
-  // Without real transforms, the first has_real removes the test, the second one the code.
-  static constexpr bool has_real  = Lanes != 8 || HasRealTransforms<Ops>::value;
+
+  /**
+  Whether the layout has the real transforms. Every layout has the complex ones.
+
+  A function with a branch for real transforms tests `has_real` twice:
+
+      if (L::has_real && transform == PFFFT_REAL) {
+        if constexpr (L::has_real) { ... }
+      } else { ... }
+
+  In a layout without real transforms, the first test makes the condition a constant, so the program
+  does not test `transform`. The second one removes the code in the branch, which would not compile.
+  */
+  static constexpr bool has_real = Lanes != 8 || HasRealTransforms<Ops>::value;
+
+  /// Whether the layout can split long transforms (`split.hpp`).
   static constexpr bool has_split = Lanes == 4;
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
@@ -169,49 +253,84 @@ struct Layout
                 "a valid buffer can be aligned less than the vectors in it");
 };
 
-// The types of a layout L by a short name: Vec_t<L> is typename L::Vec.
-template <class L> using Ops_t     = typename L::Ops;
-template <class L> using Vec_t     = typename L::Vec;
-template <class L> using Union_t   = typename L::Union;
-template <class L> using Reg_t     = typename L::Reg;
-template <class L> using Scalar_t  = typename L::Scalar;
-template <class L> using Wide_t    = typename L::Wide;
+// ---- The types of a layout by a short name: Vec_t<L> means typename L::Vec ----
+
+/// The struct with the operations.
+template <class L> using Ops_t = typename L::Ops;
+/// A vector in memory.
+template <class L> using Vec_t = typename L::Vec;
+/// A vector and its single lanes.
+template <class L> using Union_t = typename L::Union;
+/// A vector in a local variable.
+template <class L> using Reg_t = typename L::Reg;
+/// float or double.
+template <class L> using Scalar_t = typename L::Scalar;
+/// The operations on wide registers.
+template <class L> using Wide_t = typename L::Wide;
+/// A wide register.
 template <class L> using WideVec_t = typename L::WideVec;
 
-// The lanes of the layout that takes every transform: four, or one in a build without SIMD
+// ---- The layouts of this copy ----
+
+/// The number of lanes of the layout that can run every transform: 4, or 1 in some builds without
+/// SIMD instructions.
 constexpr int main_lanes = PF_OPS::lanes;
-// The most lanes of a layout of this copy: eight if the backend has them, else main_lanes.
+
+/// The largest number of lanes in this copy: 8 if the backend has eight lanes, else `main_lanes`.
 constexpr int most_lanes = SimdBackend::has_eight ? 8 : main_lanes;
 
-// The layouts of this copy: MainLayout takes every transform, EightLayout has eight lanes. In a
-// copy without eight lanes, EightLayout is MainLayout. So the compiler checks the code for eight
-// lanes in every copy, also in the functions that are not templates.
+/// The layout of this copy with `Lanes` lanes, which must be `main_lanes` or `most_lanes`.
 template <int Lanes> using SimdLayout = Layout<SimdBackend, Lanes>;
-using MainLayout                      = SimdLayout<main_lanes>;
-using EightLayout                     = SimdLayout<most_lanes>;
 
-// the scalar type of this copy, for the functions that are not templates:
-// float written there compiles in the f64 copies too, and loses precision
+/// The layout that can run every transform.
+using MainLayout = SimdLayout<main_lanes>;
+
+/// The layout with eight lanes. In a copy without eight lanes, this is another name for
+/// `MainLayout`. So the compiler checks the code for eight lanes in every copy, also in functions
+/// that are not templates.
+using EightLayout = SimdLayout<most_lanes>;
+
+/// The type of the numbers in this copy, for functions that are not templates. If such a function
+/// says `float` instead, it compiles for double too, but loses precision there.
 using Scalar = SimdBackend::Scalar;
 
-// The buffers and the work arrays of a transform are memory of scalars, which the kernels also
-// read and write as vectors. These two casts are all that this takes. They are allowed: the vector
-// types of the compilers alias their element type, and the backends whose vectors are structs
-// declare them may_alias (simd/pf_may_alias.h). The alignment is the promise of the caller: the
-// buffers have the alignment that the vectors need (Ops::buffer_align).
+/*
+---- Arrays of scalars as arrays of vectors, and back ----
 
-// memory of vectors seen as scalars
+A program gives pffft arrays of float or double. The kernels read and write the same memory as
+vectors. The casts below are all that this needs. They are correct for two reasons:
+- In C++, a compiler may assume that pointers to different types do not point to the same memory.
+  The vector types of the compilers are an exception: they may point to an array of their element
+  type. The backends whose vectors are structs declare these structs as such an exception too
+  (`simd/pf_may_alias.h`).
+- The caller promises that the arrays are aligned to `Ops::buffer_align` bytes, which is enough for
+  the vectors.
+*/
+
+/// Gives access to vectors as single scalars.
+/// @param p  an array of vectors
+/// @returns the same array as scalars
 ALWAYS_INLINE(Scalar*) as_scalars(void* p) { return static_cast<Scalar*>(p); }
 
+/// `as_scalars()` for an array that is only read.
+/// @param p  an array of vectors
+/// @returns the same array as scalars
 ALWAYS_INLINE(const Scalar*) as_scalars(const void* p) { return static_cast<const Scalar*>(p); }
 
-// memory of scalars seen as the vectors of the layout L. (The layout is named, and the vector type
-// is not deduced: deduction would drop its alignment.)
+/// Gives access to scalars as vectors.
+/// @tparam L  the layout. The caller must name it, because `Vec_t<L>` must not be deduced (see the
+///            top of this file).
+/// @param p   an array of scalars, aligned to `Ops::buffer_align` bytes
+/// @returns the same array as vectors
 template <class L> ALWAYS_INLINE(Vec_t<L>*) as_vectors(Scalar_t<L>* p)
 {
   return reinterpret_cast<Vec_t<L>*>(p);
 }
 
+/// `as_vectors()` for an array that is only read.
+/// @tparam L  the layout. The caller must name it.
+/// @param p   an array of scalars, aligned to `Ops::buffer_align` bytes
+/// @returns the same array as vectors
 template <class L> ALWAYS_INLINE(const Vec_t<L>*) as_vectors(const Scalar_t<L>* p)
 {
   return reinterpret_cast<const Vec_t<L>*>(p);

@@ -107,7 +107,6 @@ src/dsp/pfdsp_variant_x86v3_mixer.cpp
 src/fft/aligned_memory.hpp
 src/fft/convolution.hpp
 src/fft/factors.hpp
-src/fft/layout.hpp
 src/fft/math_constants.hpp
 src/fft/setup.hpp
 src/fft/short_lengths.hpp
