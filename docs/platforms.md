@@ -80,7 +80,7 @@ The comment at the top of `src/variants/x86_64.cmake` has the rules. The most im
   baseline has the same feature. `-march=znver4` is an example, as pffft does not detect all of its
   extensions.
 - A new id needs two sources for each precision in `src/variants/`: `<id>_f32.cpp` with the line
-  `#include "../pffft.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_double.cpp"`, and its
+  `#include "../pffft_f32.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_f64.cpp"`, and its
   self-test `selftest_<id>_f32.cpp` or `selftest_<id>_f64.cpp`. Copy the self-test of another variant
   and change the name in it.
 - There can be up to four variants per precision besides the baseline.
@@ -96,7 +96,7 @@ DEF="-DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_
 CF="-O3 -Isrc -Iinclude -Iinclude/pffft $DEF"
 CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti"   # GCC: also -ffp-contract=on
 cc $CF -std=c99 -c src/pffft_common.c src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
-c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp
+c++ $CXXF -c src/pffft_f32.cpp src/pffft_f64.cpp
 c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp
 ar rcs libpffft.a *.o
 ```

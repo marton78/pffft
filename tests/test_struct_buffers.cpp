@@ -18,7 +18,7 @@
 #include <cmath>
 #include <complex> /* the outputs that are arrays of std::complex */
 #ifdef TEST_STRUCT_BUFFERS_UNITY
-#  include "pffft.cpp" /* pffft_double.cpp is in test_struct_buffers_double.cpp */
+#  include "pffft_f32.cpp" /* pffft_f64.cpp is in test_struct_buffers_double.cpp */
 #else
 #  include "pffft.h"
 #endif

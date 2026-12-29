@@ -20,7 +20,7 @@
 #error CONV_ARCH_POST not defined
 #endif
 
-/* pffft's SIMD macros, as pffft.cpp uses them. The backends need
+/* pffft's SIMD macros, as pffft_f32.cpp uses them. The backends need
  * ALWAYS_INLINE (pffft_precision_impl.hpp). */
 #ifndef ALWAYS_INLINE
 #  if defined(_MSC_VER)

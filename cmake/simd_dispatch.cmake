@@ -15,8 +15,8 @@
 # one whose requirements the compiler's
 # own flags enable already, in some configuration built (it would be no
 # better than the baseline). It checks both with a small source on
-# src/cpu_features/pf_cpu_features.h (try_compile). The library then holds pffft.cpp and
-# pffft_double.cpp, the baseline, each followed by the sources of the
+# src/cpu_features/pf_cpu_features.h (try_compile). The library then holds pffft_f32.cpp and
+# pffft_f64.cpp, the baseline, each followed by the sources of the
 # variants of its precision with their flags, and src/dispatch/pffft_dispatch_f32.c and
 # src/dispatch/pffft_dispatch_f64.c, the public functions, after them. The self-test of each
 # copy (src/selftest/selftest_f32.cpp, src/variants/selftest_<id>_f32.cpp) is a source of its
@@ -38,7 +38,7 @@
 # provided:
 #   - function: pffft_simd_dispatch_sources(<out_front> <out_back>)  before add_library(PFFFT):
 #       decides whether this build dispatches; the sources that take the place of
-#       pffft.cpp and pffft_double.cpp, and those that go last (both empty if it does not)
+#       pffft_f32.cpp and pffft_f64.cpp, and those that go last (both empty if it does not)
 #   - function: pffft_simd_dispatch_apply(<target>)                   after add_library(PFFFT):
 #       the variants' flags and definitions; sets PFFFT_SIMD_VARIANT_COUNT_F32,
 #       _F64 (the variants of each precision, the baseline included) and
@@ -402,10 +402,10 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(_back "")
     foreach (_p f32 f64)
         if (_p STREQUAL "f32" AND PFFFT_USE_TYPE_FLOAT)
-            list(APPEND _front src/pffft.cpp src/selftest/selftest_f32.cpp)
+            list(APPEND _front src/pffft_f32.cpp src/selftest/selftest_f32.cpp)
             list(APPEND _back src/selftest/selftest_dispatch_f32.c)
         elseif (_p STREQUAL "f64" AND PFFFT_USE_TYPE_DOUBLE)
-            list(APPEND _front src/pffft_double.cpp src/selftest/selftest_f64.cpp)
+            list(APPEND _front src/pffft_f64.cpp src/selftest/selftest_f64.cpp)
             list(APPEND _back src/selftest/selftest_dispatch_f64.c)
         else()
             continue()
@@ -426,10 +426,10 @@ function(pffft_simd_dispatch_apply target)
     if (NOT PFFFT_DISPATCH_IDS)
         return()
     endif()
-    # a variant's sources and the self-tests include pffft.cpp or pffft_double.cpp,
-    # the sources *pffft_dispatch*.c pffft_dispatch_impl.h: unity builds must not
-    # merge them
-    set(_all src/pffft.cpp src/pffft_double.cpp src/selftest/selftest_f32.cpp src/selftest/selftest_f64.cpp
+    # a variant's sources and the self-tests include pffft_f32.cpp or pffft_f64.cpp,
+    # the sources pffft_dispatch_*.c and selftest_dispatch_*.c include
+    # pffft_dispatch_impl.h: unity builds must not merge them
+    set(_all src/pffft_f32.cpp src/pffft_f64.cpp src/selftest/selftest_f32.cpp src/selftest/selftest_f64.cpp
              src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
              src/selftest/selftest_dispatch_f32.c src/selftest/selftest_dispatch_f64.c)
     foreach (_id IN LISTS PFFFT_DISPATCH_IDS)

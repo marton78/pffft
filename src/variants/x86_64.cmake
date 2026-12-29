@@ -13,7 +13,7 @@
 #               the backend's, then the id (AVX/x86_64_v3)
 #   precisions  f32, f64 or f32,f64: the precisions it has, each with its
 #               source src/variants/<id>_f32.cpp or <id>_f64.cpp (one line:
-#               #include "../pffft.cpp", or "../pffft_double.cpp") and its
+#               #include "../pffft_f32.cpp", or "../pffft_f64.cpp") and its
 #               self-test src/variants/selftest_<id>_f32.cpp or
 #               selftest_<id>_f64.cpp. A precision it lacks runs its other
 #               variants only.
@@ -33,7 +33,7 @@
 # What a line makes CMake do (cmake/simd_dispatch.cmake), unless the compiler
 # does not take the flags or its own flags enable <requires> already:
 #   compile its sources with the flags and -DPFFFT_VARIANT_ID=<id>, right
-#     after pffft.cpp or pffft_double.cpp and its self-test;
+#     after pffft_f32.cpp or pffft_f64.cpp and its self-test;
 #   define PFFFT_F32_VARIANT_<k>=<id> (PFFFT_F64_VARIANT_<k>; k: its place
 #     among the variants of the precision built) and
 #     PFFFT_REQUIRES_<id>=<requires> for every source of the library.

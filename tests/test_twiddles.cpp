@@ -10,9 +10,9 @@
    computes them over the whole circle, not by the symmetry that the library uses. */
 
 #ifdef PFFFT_ENABLE_DOUBLE
-#  include "pffft_double.cpp"
+#  include "pffft_f64.cpp"
 #else
-#  include "pffft.cpp"
+#  include "pffft_f32.cpp"
 #endif
 
 #include "double_double.h"

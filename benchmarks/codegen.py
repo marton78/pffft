@@ -1653,7 +1653,7 @@ def objects(path: Path, tmp: Path) -> dict:
         names = [n.strip() for n in names if n.strip() and not n.startswith("__.SYMDEF")]
         # each member by its name, to a file of its base name: Microsoft's
         # librarian keeps the path of each object
-        # (CMakeFiles\PFFFT.dir\src\pffft.c.obj)
+        # (CMakeFiles\PFFFT.dir\src\pffft_common.c.obj)
         base = [re.split(r"[\\/]", n)[-1] for n in names]
         dup = {b for b in base if base.count(b) > 1}
         if dup:

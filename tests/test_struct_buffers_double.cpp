@@ -3,7 +3,7 @@
 #include <cmath>
 #include <complex> /* the outputs that are arrays of std::complex */
 #ifdef TEST_STRUCT_BUFFERS_UNITY
-#  include "pffft_double.cpp"
+#  include "pffft_f64.cpp"
 #else
 #  include "pffft_double.h"
 #endif

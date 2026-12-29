@@ -11,7 +11,7 @@
    are those of the self-test instead.
 
    Any other build has one variant, the backend that its compiler targets. Only
-   four functions are here, the others are in pffft.cpp and pffft_double.cpp. */
+   four functions are here, the others are in pffft_f32.cpp and pffft_f64.cpp. */
 
 #include "pffft_dispatch.h"
 
@@ -272,10 +272,10 @@ PFFFT_EXPORT int PD_VALIDATE(simd_variant_ex)(int k, FILE *DbgOut) {
 
 #elif !defined(PFFFT_VALIDATE_ONLY) /* one variant */
 
-/* The functions of pffft.cpp and pffft_double.cpp that are called here are
+/* The functions of pffft_f32.cpp and pffft_f64.cpp that are called here are
    hidden: in an ELF shared library a call to an exported one goes through
    the PLT, and a new entry there would move all the code of the library.
-   pffft.cpp gives an exported function a hidden name (an alias) for that. */
+   pffft_f32.cpp gives an exported function a hidden name (an alias) for that. */
 PD_HIDDEN PD_SETUP *PD(priv_new_setup_tuned)(int N, pffft_transform_t transform, const pffft_tuning_t *tuning);
 #if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
 PD_HIDDEN const char *PD(priv_simd_arch)(void);

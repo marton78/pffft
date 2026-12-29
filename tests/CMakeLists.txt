@@ -143,7 +143,7 @@ endif()
 
 # compiles the library's sources itself, with malloc and free replaced
 if (PFFFT_USE_TYPE_FLOAT)
-  # pffft.cpp is C++ (cmake/kernel_cxx.cmake): test_alloc_fail_pffft.cpp
+  # pffft_f32.cpp is C++ (cmake/kernel_cxx.cmake): test_alloc_fail_pffft.cpp
   # compiles it, test_alloc_fail.c the C sources
   add_executable(test_alloc_fail test_alloc_fail.c test_alloc_fail_pffft.cpp)
   pffft_kernel_cxx_flags(test_alloc_fail)
@@ -173,7 +173,7 @@ endif()
 # C++ (cmake/kernel_cxx.cmake); the other sources of the library are C
 function(pffft_struct_buffers_test name arch_flags)
   set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp)
-  set(_lib_srcs ${PFFFT_SOURCE_DIR}/src/pffft.cpp ${PFFFT_SOURCE_DIR}/src/pffft_double.cpp)
+  set(_lib_srcs ${PFFFT_SOURCE_DIR}/src/pffft_f32.cpp ${PFFFT_SOURCE_DIR}/src/pffft_f64.cpp)
   set(_c_srcs ${PFFFT_SOURCE_DIR}/src/pffft_common.c ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f32.c
               ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f64.c)
   foreach (_kind unity lto lto_c)

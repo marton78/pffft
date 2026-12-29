@@ -173,7 +173,7 @@ set( SIMD_DOUBLE_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_f64.h ${PFFFT_SOURCE_DIR}/
 # that a static link takes only the precision that the program uses
 set( PUBLIC_SOURCES )
 if (PFFFT_USE_TYPE_FLOAT)
-  set( FLOAT_SOURCES src/pffft.cpp src/selftest/selftest_f32.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
+  set( FLOAT_SOURCES src/pffft_f32.cpp src/selftest/selftest_f32.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
   list(APPEND PUBLIC_SOURCES src/dispatch/pffft_dispatch_f32.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.h)
@@ -184,7 +184,7 @@ endif()
 
 
 if (PFFFT_USE_TYPE_DOUBLE)
-  set( DOUBLE_SOURCES src/pffft_double.cpp src/selftest/selftest_f64.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
+  set( DOUBLE_SOURCES src/pffft_f64.cpp src/selftest/selftest_f64.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
   list(APPEND PUBLIC_SOURCES src/dispatch/pffft_dispatch_f64.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft_double.h)
@@ -245,7 +245,7 @@ function(pffft_library_end target static_define)
 endfunction()
 
 # a build that dispatches at run time (cmake/simd_dispatch.cmake) compiles
-# pffft.cpp and pffft_double.cpp each followed by its precision's SIMD variants
+# pffft_f32.cpp and pffft_f64.cpp each followed by its precision's SIMD variants
 # (src/variants/), and the public functions of the self-tests last
 # (selftest_dispatch_f32.c, selftest_dispatch_f64.c). The self-test of each
 # copy (src/selftest/selftest_f32.cpp and the like) comes right after the copy. It is a source
@@ -253,10 +253,10 @@ endfunction()
 pffft_simd_dispatch_sources(PFFFT_DISPATCH_FRONT PFFFT_DISPATCH_BACK)
 # (CMake before 3.14 refuses REMOVE_ITEM on an empty list)
 if (PFFFT_DISPATCH_FRONT AND FLOAT_SOURCES)
-  list(REMOVE_ITEM FLOAT_SOURCES src/pffft.cpp src/selftest/selftest_f32.cpp)
+  list(REMOVE_ITEM FLOAT_SOURCES src/pffft_f32.cpp src/selftest/selftest_f32.cpp)
 endif()
 if (PFFFT_DISPATCH_FRONT AND DOUBLE_SOURCES)
-  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.cpp src/selftest/selftest_f64.cpp)
+  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_f64.cpp src/selftest/selftest_f64.cpp)
 endif()
 # the CPU feature detection: pf_cpu_features.h and the file per architecture
 # that it includes (listed for IDEs)

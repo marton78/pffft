@@ -48,6 +48,7 @@ echo "$counts"
 variants=0
 while read -r obj n; do
   case $obj in
+    pffft_f32.cpp.o | pffft_f64.cpp.o | selftest_f32.cpp.o | selftest_f64.cpp.o) check "$obj" "$n" "$expect" ;;
     # the variants' sources are src/variants/<id>_f32.cpp (and <id>_f64.cpp)
     *_f32.cpp.o | *_f64.cpp.o) check "$obj" "$n" "$expect_variants"; variants=$((variants + 1)) ;;
     *) check "$obj" "$n" "$expect" ;;

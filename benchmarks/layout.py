@@ -39,7 +39,7 @@ ELF, Mach-O and the DLLs that MSVC links, for x86 and Arm alike).
 
 copies lists the copies of pffft_priv_impl.hpp in each library, the object
 each came from and how many functions it has. A copy is a precision and a
-tag: pffft.cpp and pffft_double.cpp are the copies f32 and f64; in a build with
+tag: pffft_f32.cpp and pffft_f64.cpp are the copies f32 and f64; in a build with
 SIMD variants every copy's external functions have the prefix
 pffft_TAG_ or pffftd_TAG_, where TAG is the variant's id (x86_64_v3:
 pffft_x86_64_v3_, the copy f32 x86_64_v3; the baseline's is baseline; in
@@ -391,7 +391,7 @@ def nm_symbols(lib: Path, kinds: bool = False) -> list:
 def elf_functions(lib: Path) -> list:
     """[Fn] of an ELF library, from its symbol table in the order of the
     file (nm -a -p, GNU nm and llvm-nm alike): each object's local symbols
-    follow an entry with the name of its source (a pffft.cpp). Static functions
+    follow an entry with the name of its source (a pffft_f32.cpp). Static functions
     so carry their object. The linker puts the hidden functions (a
     pffft_transform_internal) after an entry without a name (GNU ld; lld
     keeps them in their object's group), and the exported ones come last:
@@ -473,7 +473,7 @@ def find_map(lib: Path) -> Path:
     raise Error(f"no pffft.map for {lib}: was it built with layout_pad.cmake?")
 
 
-# " 0001:00000a40       passf4_ps                  0000000180001a40 f   pffft.obj"
+# " 0001:00000a40       passf4_ps                  0000000180001a40 f   pffft_f32.obj"
 MAP_LINE = re.compile(r"^\s*([0-9a-fA-F]{4}):[0-9a-fA-F]{8}\s+(\S+)\s+([0-9a-fA-F]{8,16})\s+(f\s+)?")
 
 

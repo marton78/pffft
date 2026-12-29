@@ -54,12 +54,12 @@
    order to take advantage of SIMD instructions of modern CPUs.
 */
 
-/* The body of pffft.cpp and pffft_double.cpp, the copies f32 and f64 of pffft
+/* The body of pffft_f32.cpp and pffft_f64.cpp, the copies f32 and f64 of pffft
    (docs/architecture.md): the compiler macros, the SIMD macros of the
    precision, the names of the copy's functions, then the implementation,
    pffft_priv_impl.hpp. Each of the two files includes it once, after
    defining
-     PFFFT_PRECISION_DOUBLE  (pffft_double.cpp only) the copy is double
+     PFFFT_PRECISION_DOUBLE  (pffft_f64.cpp only) the copy is double
      PFFFT_NAME_STEM         the prefix of its functions: pffft_, pffftd_
      SETUP_STRUCT            the public type of its setups
      PFFFT_VARIANT_TABLE_T   the type of a variant's table (pffft_dispatch.h)
@@ -128,7 +128,7 @@
 #ifdef PFFFT_DISPATCH
 /* a SIMD variant of a build that dispatches at run time (pffft_dispatch.h):
    src/variants/<id>_f32.cpp (_f64.cpp), compiled with PFFFT_VARIANT_ID=<id>,
-   includes pffft.cpp (pffft_double.cpp); without PFFFT_VARIANT_ID, that file is
+   includes pffft_f32.cpp (pffft_f64.cpp); without PFFFT_VARIANT_ID, that file is
    the baseline */
 #  include "dispatch/pffft_dispatch.h"
 #  ifdef PFFFT_VARIANT_ID
