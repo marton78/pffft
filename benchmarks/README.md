@@ -175,7 +175,7 @@ computer. [docs/codegen-gate.md](../docs/codegen-gate.md) explains both.
 | `pffft` | this source tree, ordered transform | f32, f64 | 2^a·3^b·5^c; real: multiple of 32, complex: of 16 |
 | `pffft-ip`, `pffft-un` | the same in place, or in the internal order; only with `--engines` | f32, f64 | as pffft |
 | `pffft@L` | a shared library, `--lib L=PATH` | those it has | as pffft |
-| `fftpack` | `src/fftpack.c` | f32, f64 | any |
+| `fftpack` | `benchmarks/fftpack.c` | f32, f64 | any |
 | `fftw-est`, `fftw-meas` | FFTW 3.3.10, planned with `FFTW_ESTIMATE` or `FFTW_MEASURE` | f32, f64 | any; `fftw-meas` up to 65536 (`--fftw-measure-max`) |
 | `kissfft` | KISS FFT | f32 | any, real: even |
 | `pocketfft` | PocketFFT | f32, f64 | any |

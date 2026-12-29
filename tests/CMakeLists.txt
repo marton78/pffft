@@ -16,11 +16,11 @@ function(pffft_test_precisions target)
 endfunction()
 
 if (PFFFT_USE_FFTPACK)
-  add_executable(test_fftpack_float ${PFFFT_SOURCE_DIR}/src/fftpack.c ${PFFFT_SOURCE_DIR}/src/fftpack.h)
+  add_executable(test_fftpack_float ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.c ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.h)
   target_compile_definitions(test_fftpack_float PRIVATE _USE_MATH_DEFINES TESTING_FFTPACK)
   target_link_libraries(test_fftpack_float ${MATHLIB})
 
-  add_executable(test_fftpack_double ${PFFFT_SOURCE_DIR}/src/fftpack.c ${PFFFT_SOURCE_DIR}/src/fftpack.h)
+  add_executable(test_fftpack_double ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.c ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.h)
   target_compile_definitions(test_fftpack_double PRIVATE _USE_MATH_DEFINES FFTPACK_DOUBLE_PRECISION TESTING_FFTPACK)
   target_link_libraries(test_fftpack_double ${MATHLIB})
 endif()

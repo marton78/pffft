@@ -322,7 +322,7 @@ C++ wrapper, PFFASTCONV, PFDSP, CMake, and much of the speed. It takes over chan
 
 The algorithm comes from FFTPACK v4, written in 1985 by Dr Paul Swarztrauber of NCAR and available
 on [NETLIB](http://www.netlib.org/fftpack/). Julien Pommier translated it to C with
-[f2c](http://www.netlib.org/f2c/) and gave it SIMD instructions. `src/fftpack.c` is a complete
+[f2c](http://www.netlib.org/f2c/) and gave it SIMD instructions. `benchmarks/fftpack.c` is a complete
 translation, with the discrete cosine transform. His aim was not to break speed records, but a
 decently fast FFT: at least half as fast as the fastest one.
 

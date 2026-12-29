@@ -24,7 +24,7 @@ set(bench_libs PFFFT)   # libraries of bench_fft; those that are CMake targets
 ######################################################
 
 if (PFFFT_USE_FFTPACK)
-  # not linked as a library: engines.c includes src/fftpack.c, to give the
+  # not linked as a library: engines.c includes benchmarks/fftpack.c, to give the
   # functions of each precision their own names
   list(APPEND bench_defs HAVE_FFTPACK)
 endif()
