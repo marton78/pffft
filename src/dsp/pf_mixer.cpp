@@ -28,9 +28,9 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 #ifdef PFDSP_DISPATCH
-#include "pfdsp_dispatch_names.h" /* a copy of a build that dispatches at run time */
+#include "pfdsp_dispatch_names.h"  // a copy of a build that dispatches at run time
 #endif
-/* include own header first, to see missing includes */
+// include own header first, to see missing includes
 #include "pf_mixer.h"
 
 #include <cmath>
@@ -42,25 +42,17 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define PI_D 3.14159265358979323846
 #define PI float(PI_D)
 
-/* The phase p + n*w brought into [-pi, pi], for the next call of a mixer
-   that returns it. In double: n*w is many turns for a long block, and its
-   rounding in float would be an error of the phase. The turns taken off are
-   of 2*PI_D, not 2*PI, as the error of the float PI grows with every turn. */
+// The phase p + n*w brought into [-pi, pi], for the next call of a mixer
+// that returns it. In double: n*w is many turns for a long block, and its
+// rounding in float would be an error of the phase. The turns taken off are
+// of 2*PI_D, not 2*PI, as the error of the float PI grows with every turn.
 static float next_phase(float p, int n, float w)
 {
     double a = double(p) + double(n) * double(w);
     return float(a - rint(a * (1.0 / (2 * PI_D))) * (2 * PI_D));
 }
 
-/*
-  _____   _____ _____      __                  _   _
- |  __ \ / ____|  __ \    / _|                | | (_)
- | |  | | (___ | |__) |  | |_ _   _ _ __   ___| |_ _  ___  _ __  ___
- | |  | |\___ \|  ___/   |  _| | | | '_ \ / __| __| |/ _ \| '_ \/ __|
- | |__| |____) | |       | | | |_| | | | | (__| |_| | (_) | | | \__ \
- |_____/|_____/|_|       |_|  \__,_|_| |_|\___|\__|_|\___/|_| |_|___/
-
-*/
+// ---- DSP functions ----
 
 
 #if defined(__GNUC__)
@@ -75,22 +67,22 @@ static float next_phase(float p, int n, float w)
 #endif
 
 
-/* Clang for 32-bit Arm with NEON, without VFPv4's fused multiply-add:
-   gen_recursive_osc_c stores with NEON's interleaving store (see there).
-   With FMA, Clang would then keep the phasors in vector registers, where it
-   does not fuse, while shift_recursive_osc_cc fuses: their results would
-   no longer agree bit for bit. */
+// Clang for 32-bit Arm with NEON, without VFPv4's fused multiply-add:
+// gen_recursive_osc_c stores with NEON's interleaving store (see there).
+// With FMA, Clang would then keep the phasors in vector registers, where it
+// does not fuse, while shift_recursive_osc_cc fuses: their results would
+// no longer agree bit for bit.
 #if defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && defined(__ARM_NEON) && \
     !defined(__ARM_FEATURE_FMA) && !defined(PFFFT_SIMD_DISABLE)
 #  define PF_MIXER_NEON_VST2 1
 #  include <arm_neon.h>
 #endif
 
-/* GCC for 32-bit Arm with NEON, which has 32 double registers (D32): the
-   recursive oscillators' loops spill more and are slower than with 16
-   (VFPv3-D16, Debian's and Ubuntu's armhf baseline). Their scalar code needs
-   no NEON: compiled for the 16-register FPU (with VFPv4's fused multiply-add
-   where the build has it), the same arithmetic. */
+// GCC for 32-bit Arm with NEON, which has 32 double registers (D32): the
+// recursive oscillators' loops spill more and are slower than with 16
+// (VFPv3-D16, Debian's and Ubuntu's armhf baseline). Their scalar code needs
+// no NEON: compiled for the 16-register FPU (with VFPv4's fused multiply-add
+// where the build has it), the same arithmetic.
 #if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
     defined(__ARM_NEON)
 #  if defined(__ARM_FEATURE_FMA)
@@ -102,11 +94,11 @@ static float next_phase(float p, int n, float w)
 #  define PF_MIXER_FPU_D16
 #endif
 
-/* GCC for 32-bit Arm with NEON: its straight-line (SLP) vectoriser turns
-   the eight scalar stores per iteration of shift_addfast_inp_c into two
-   128-bit stores by writing the results to the stack one float at a time
-   and reading them back as vectors, which is slower than the scalar code.
-   Without the SLP vectoriser it stores them as the scalar code does. */
+// GCC for 32-bit Arm with NEON: its straight-line (SLP) vectoriser turns
+// the eight scalar stores per iteration of shift_addfast_inp_c into two
+// 128-bit stores by writing the results to the stack one float at a time
+// and reading them back as vectors, which is slower than the scalar code.
+// Without the SLP vectoriser it stores them as the scalar code does.
 #if defined(__GNUC__) && !defined(__clang__) && defined(__arm__) && !defined(__aarch64__) && \
     defined(__ARM_NEON)
 #  define PF_MIXER_NO_SLP __attribute__((optimize("no-tree-slp-vectorize")))
@@ -114,12 +106,12 @@ static float next_phase(float p, int n, float w)
 #  define PF_MIXER_NO_SLP
 #endif
 
-/* The SIMD macros of pffft (simd/pf_f32.h), for the _sse_ mixers. Their
-   data have 4 lanes (PF_SHIFT_LIMITED_SIMD_SZ,
-   PF_SHIFT_RECURSIVE_SIMD_SSE_SZ), as every SIMD backend of pffft has; and
-   where there is none (PFFFT_SIMD_DISABLE, or no backend for the target),
-   the four-lane scalar code, which pffft takes only with
-   PFFFT_SCALVEC_ENABLED and the mixers always. */
+// The SIMD macros of pffft (simd/pf_f32.h), for the _sse_ mixers. Their
+// data have 4 lanes (PF_SHIFT_LIMITED_SIMD_SZ,
+// PF_SHIFT_RECURSIVE_SIMD_SSE_SZ), as every SIMD backend of pffft has; and
+// where there is none (PFFFT_SIMD_DISABLE, or no backend for the target),
+// the four-lane scalar code, which pffft takes only with
+// PFFFT_SCALVEC_ENABLED and the mixers always.
 #ifndef PFFFT_SCALVEC_ENABLED
 #  define PFFFT_SCALVEC_ENABLED 1
 #endif
@@ -128,21 +120,21 @@ static float next_phase(float p, int n, float w)
 #  error "pf_mixer.cpp needs SIMD vectors of 4 floats (simd/pf_f32.h)"
 #endif
 namespace {
-using Ops = PF_OPS; /* for the macros of the operations */
+using Ops = PF_OPS;  // for the macros of the operations
 }
 
-/* GCC with the four-lane scalar code: the _sse_ loops without contraction.
-   The compiler makes several copies of the same update of the phasor: one
-   that a call carries on with, and one that it stores for the next call.
-   GCC (13 to 15) groups the lanes of these copies differently (its
-   straight-line, SLP, vectoriser) and then fuses different multiply-adds, so
-   that two calls would differ from one in their last bits. Unfused, the
-   copies round alike, where floats are computed in float (not with x87's
-   excess precision). Clang contracts only within an expression by default,
-   which is safe. With contraction across statements (-ffp-contract=fast, the
-   default of icx), two calls can differ from one where the loops are inlined
-   into their caller. icc and nvc++ define __GNUC__ but warn on the
-   attribute. */
+// GCC with the four-lane scalar code: the _sse_ loops without contraction.
+// The compiler makes several copies of the same update of the phasor: one
+// that a call carries on with, and one that it stores for the next call.
+// GCC (13 to 15) groups the lanes of these copies differently (its
+// straight-line, SLP, vectoriser) and then fuses different multiply-adds, so
+// that two calls would differ from one in their last bits. Unfused, the
+// copies round alike, where floats are computed in float (not with x87's
+// excess precision). Clang contracts only within an expression by default,
+// which is safe. With contraction across statements (-ffp-contract=fast, the
+// default of icx), two calls can differ from one where the loops are inlined
+// into their caller. icc and nvc++ define __GNUC__ but warn on the
+// attribute.
 #if defined(PFFFT_SIMD_DISABLE) && defined(__GNUC__) && !defined(__clang__) && \
     !defined(__INTEL_COMPILER) && !defined(__NVCOMPILER)
 #  define PF_MIXER_SSE_NO_CONTRACT __attribute__((optimize("fp-contract=off")))
@@ -150,8 +142,8 @@ using Ops = PF_OPS; /* for the macros of the operations */
 #  define PF_MIXER_SSE_NO_CONTRACT
 #endif
 
-/* unaligned, as the callers' buffers and the states in the data structures
-   can be */
+// unaligned, as the callers' buffers and the states in the data structures
+// can be
 #define VLOAD(ptr)     VLOAD_UNALIGNED(ptr)
 #define VSTORE(ptr, v) VSTORE_UNALIGNED(ptr, v)
 
@@ -161,11 +153,11 @@ int have_sse_shift_mixer_impl()
 }
 
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO A ***/
-/**************/
+//**************
+// ---- ALGO A ----
+//**************
 
 float shift_math_cc(const complexf *input, complexf* output, int input_size, float rate, float starting_phase)
 {
@@ -192,11 +184,11 @@ float shift_math_cc(const complexf *input, complexf* output, int input_size, flo
     return phase;
 }
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO B ***/
-/**************/
+//**************
+// ---- ALGO B ----
+//**************
 
 shift_table_data_t shift_table_init(int table_size)
 {
@@ -261,11 +253,11 @@ float shift_table_cc(complexf* input, complexf* output, int input_size, float ra
     return phase;
 }
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO C ***/
-/**************/
+//**************
+// ---- ALGO C ----
+//**************
 
 shift_addfast_data_t shift_addfast_init(float rate)
 {
@@ -368,11 +360,11 @@ PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_ad
 #undef SADF_L2
 
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO D ***/
-/**************/
+//**************
+// ---- ALGO D ----
+//**************
 
 shift_unroll_data_t shift_unroll_init(float rate, int size)
 {
@@ -441,11 +433,11 @@ float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, flo
 }
 
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO E ***/
-/**************/
+//**************
+// ---- ALGO E ----
+//**************
 
 shift_limited_unroll_data_t shift_limited_unroll_init(float rate)
 {
@@ -549,11 +541,11 @@ void shift_limited_unroll_inp_c(complexf* in_out, int N_cplx, shift_limited_unro
 }
 
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO F ***/
-/**************/
+//**************
+// ---- ALGO F ----
+//**************
 
 shift_limited_unroll_A_sse_data_t shift_limited_unroll_A_sse_init(float relative_freq, float phase_start_rad)
 {
@@ -596,23 +588,23 @@ shift_limited_unroll_A_sse_data_t shift_limited_unroll_A_sse_init(float relative
 }
 
 
-/* The steps of the _sse_ mixers. They take four complex numbers at a time, the
-   real parts in one vector and the imaginary parts in the other.
-   They are macros, because GCC makes some loops longer with inline functions:
-   with the scalar backend, GCC vectorizes these lines only if they stand in the
-   loop itself. */
+// The steps of the _sse_ mixers. They take four complex numbers at a time, the
+// real parts in one vector and the imaginary parts in the other.
+// They are macros, because GCC makes some loops longer with inline functions:
+// with the scalar backend, GCC vectorizes these lines only if they stand in the
+// loop itself.
 static_assert(PF_SHIFT_LIMITED_SIMD_SZ == Ops::lanes && PF_SHIFT_RECURSIVE_SIMD_SSE_SZ == Ops::lanes &&
               PF_SHIFT_LIMITED_UNROLL_SIZE % Ops::lanes == 0, "a block of a mixer has whole vectors");
 
-/* out_re + i*out_im = (re + i*im) * (cos_vals + i*sin_vals).
-   The outputs must be other variables than the inputs. */
+// out_re + i*out_im = (re + i*im) * (cos_vals + i*sin_vals).
+// The outputs must be other variables than the inputs.
 #define ROTATE_FOUR(re, im, cos_vals, sin_vals, out_re, out_im)                    \
     do {                                                                           \
         out_re = VNMADD( im, sin_vals, VMUL(re, cos_vals) );                       \
         out_im = VMADD( im, cos_vals, VMUL(re, sin_vals) );                        \
     } while (0)
 
-/* u[0..3] *= cos_vals + i*sin_vals, for complex u */
+// u[0..3] *= cos_vals + i*sin_vals, for complex u
 #define MIX_FOUR(u, cos_vals, sin_vals)                                            \
     do {                                                                           \
         v4sf inp_re, inp_im, product_re, product_im, out_a, out_b;                 \
@@ -623,10 +615,10 @@ static_assert(PF_SHIFT_LIMITED_SIMD_SZ == Ops::lanes && PF_SHIFT_RECURSIVE_SIMD_
         VSTORE( (u)+4, out_b );                                                    \
     } while (0)
 
-/* vals /= |vals|, so that the magnitude does not fade towards 0.
-   An estimate of 1/|vals|, as from _mm_rsqrt_ps(), causes more spikes in the spectrum. With the square
-   root and the divisions, the spectrum is comparable to that of shift_math_cc(). They are slow in
-   blocks of 64 samples (PF_SHIFT_LIMITED_UNROLL_SIZE), and fast enough in blocks of 128. */
+// vals /= |vals|, so that the magnitude does not fade towards 0.
+// An estimate of 1/|vals|, as from _mm_rsqrt_ps(), causes more spikes in the spectrum. With the
+// square root and the divisions, the spectrum is comparable to that of shift_math_cc(). They are
+// slow in blocks of 64 samples (PF_SHIFT_LIMITED_UNROLL_SIZE), and fast enough in blocks of 128.
 #define NORMALIZE_FOUR(cos_vals, sin_vals)                                               \
     do {                                                                                 \
         const v4sf mag = VSQRT( VMADD( cos_vals, cos_vals, VMUL(sin_vals, sin_vals) ) ); \
@@ -677,11 +669,11 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_A_sse_inp_c(complexf* in_out,
 }
 
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO G ***/
-/**************/
+//**************
+// ---- ALGO G ----
+//**************
 
 shift_limited_unroll_B_sse_data_t shift_limited_unroll_B_sse_init(float relative_freq, float phase_start_rad)
 {
@@ -762,12 +754,12 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_B_sse_inp_c(complexf* in_out,
 }
 
 
-/*********************************************************************/
+//*********************************************************************
 
 
-/**************/
-/*** ALGO H ***/
-/**************/
+//**************
+// ---- ALGO H ----
+//**************
 
 shift_limited_unroll_C_sse_data_t shift_limited_unroll_C_sse_init(float relative_freq, float phase_start_rad)
 {
@@ -851,11 +843,11 @@ PF_MIXER_SSE_NO_CONTRACT void shift_limited_unroll_C_sse_inp_c(complexf* in_out,
 
 
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO I ***/
-/**************/
+//**************
+// ---- ALGO I ----
+//**************
 
 void shift_recursive_osc_update_rate(float rate, shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state)
 {
@@ -1010,11 +1002,11 @@ void gen_recursive_osc_c(complexf* output,
 }
 
 
-/*********************************************************************/
+//*********************************************************************
 
-/**************/
-/*** ALGO J ***/
-/**************/
+//**************
+// ---- ALGO J ----
+//**************
 
 void shift_recursive_osc_sse_update_rate(float rate, shift_recursive_osc_sse_conf_t *conf, shift_recursive_osc_sse_t* state)
 {
@@ -1086,5 +1078,5 @@ PF_MIXER_SSE_NO_CONTRACT void shift_recursive_osc_sse_inp_c(complexf* in_out,
 
 #ifdef PFDSP_DISPATCH
 #define PFDSP_DISPATCH_TABLE_MIXER 1
-#include "pfdsp_dispatch_names.h" /* this copy's table */
+#include "pfdsp_dispatch_names.h"  // this copy's table
 #endif

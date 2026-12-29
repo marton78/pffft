@@ -28,7 +28,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
-/* include own header first, to see missing includes */
+// include own header first, to see missing includes
 #include "pf_cic.h"
 
 #include <climits>
@@ -38,24 +38,22 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <cstring>
 
 #ifndef M_PI
-  #define M_PI    3.14159265358979323846  /* pi */
+  #define M_PI    3.14159265358979323846  // pi
 #endif
 
 
-/*
-   ____ ___ ____   ____  ____   ____
-  / ___|_ _/ ___| |  _ \|  _ \ / ___|
- | |    | | |     | | | | | | | |
- | |___ | | |___  | |_| | |_| | |___
-  \____|___\____| |____/|____/ \____|
-*/
+//   ____ ___ ____   ____  ____   ____
+//  / ___|_ _/ ___| |  _ \|  _ \ / ___|
+// | |    | | |     | | | | | | | |
+// | |___ | | |___  | |_| | |_| | |___
+//  \____|___\____| |____/|____/ \____|
 
 #define SINESHIFT 12
 #define SINESIZE (1<<SINESHIFT)
-/* data type used for integrators and combs: unsigned, as the integrators
-   grow without bound and are meant to wrap around (the combs undo the
-   wrap), which only unsigned arithmetic defines; an output is converted to
-   signed before it is converted to float */
+// data type used for integrators and combs: unsigned, as the integrators
+// grow without bound and are meant to wrap around (the combs undo the
+// wrap), which only unsigned arithmetic defines; an output is converted to
+// signed before it is converted to float
 typedef uint64_t cic_dt;
 
 typedef struct {
@@ -67,10 +65,10 @@ typedef struct {
     int16_t *sinetable;
 } cicddc_t;
 
-/* The phase increment per input sample, rate * 2^64 (truncated) modulo
-   2^64, for -1 < rate < 1. A negative rate is negated before the
-   conversion, as converting a negative float to an unsigned type is
-   undefined; |rate| * 2^64 is exact in float and below 2^64. */
+// The phase increment per input sample, rate * 2^64 (truncated) modulo
+// 2^64, for -1 < rate < 1. A negative rate is negated before the
+// conversion, as converting a negative float to an unsigned type is
+// undefined; |rate| * 2^64 is exact in float and below 2^64.
 static uint64_t cic_freq(float rate) {
     const float two_64 = float(1ULL << 63) * 2;
     return rate >= 0 ? uint64_t(rate * two_64) : uint64_t(0) - uint64_t(-rate * two_64);
@@ -125,10 +123,10 @@ void cicddc_s16_c(void *state, int16_t *input, complexf *output, int outsize, fl
             in_a = int32_t(inp[i]) * int32_t(sinetable[sinep + (1<<(SINESHIFT-2))]);
             in_b = int32_t(inp[i]) * int32_t(sinetable[sinep]);
             phase += freq;
-            /* integrators:
-            The calculations are ordered so that each integrator
-            takes a result from previous loop iteration
-            to make the code more "pipeline-friendly". */
+            // integrators:
+            // The calculations are ordered so that each integrator
+            // takes a result from previous loop iteration
+            // to make the code more "pipeline-friendly".
             ig2a += ig1a; ig2b += ig1b;
             ig1a += ig0a; ig1b += ig0b;
             ig0a += in_a; ig0b += in_b;
@@ -180,10 +178,10 @@ void cicddc_cs16_c(void *state, int16_t *input, complexf *output, int outsize, f
             in_a = m_a*m_c - m_b*m_d;
             in_b = m_a*m_d + m_b*m_c;
             phase += freq;
-            /* integrators:
-            The calculations are ordered so that each integrator
-            takes a result from previous loop iteration
-            to make the code more "pipeline-friendly". */
+            // integrators:
+            // The calculations are ordered so that each integrator
+            // takes a result from previous loop iteration
+            // to make the code more "pipeline-friendly".
             ig2a += ig1a; ig2b += ig1b;
             ig1a += ig0a; ig1b += ig0b;
             ig0a += in_a; ig0b += in_b;
@@ -207,7 +205,7 @@ void cicddc_cs16_c(void *state, int16_t *input, complexf *output, int outsize, f
 }
 
 
-/* The same as cicddc_cs16_c for unsigned 8-bit samples: change both together. */
+// The same as cicddc_cs16_c for unsigned 8-bit samples: change both together.
 void cicddc_cu8_c(void *state, uint8_t *input, complexf *output, int outsize, float rate) {
     cicddc_t *s = static_cast<cicddc_t *>(state);
     int k;
@@ -238,10 +236,10 @@ void cicddc_cu8_c(void *state, uint8_t *input, complexf *output, int outsize, fl
             in_a = m_a*m_c - m_b*m_d;
             in_b = m_a*m_d + m_b*m_c;
             phase += freq;
-            /* integrators:
-            The calculations are ordered so that each integrator
-            takes a result from previous loop iteration
-            to make the code more "pipeline-friendly". */
+            // integrators:
+            // The calculations are ordered so that each integrator
+            // takes a result from previous loop iteration
+            // to make the code more "pipeline-friendly".
             ig2a += ig1a; ig2b += ig1b;
             ig1a += ig0a; ig1b += ig0b;
             ig0a += in_a; ig0b += in_b;
