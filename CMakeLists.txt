@@ -287,18 +287,18 @@ set(PFFFT_FFT_HEADERS
   src/fft/passes/radix_real_2_3.hpp
   src/fft/passes/radix_real_4.hpp
   src/fft/passes/radix_real_5_8_6.hpp
-  src/fft/preprocess_block.hpp
-  src/fft/cplx_block8.hpp
+  src/fft/steps/preprocess_block.hpp
+  src/fft/steps/cplx_block8.hpp
   src/fft/split_top.hpp
   src/fft/factors.hpp
   src/fft/twiddles.hpp
   src/fft/passes/passes.hpp
   src/fft/split.hpp
   src/fft/setup.hpp
-  src/fft/reorder.hpp
-  src/fft/steps_complex.hpp
-  src/fft/steps_real.hpp
-  src/fft/steps_real8.hpp
+  src/fft/steps/reorder.hpp
+  src/fft/steps/steps_complex.hpp
+  src/fft/steps/steps_real4.hpp
+  src/fft/steps/steps_real8.hpp
   src/fft/transform.hpp
   src/fft/short_transform.hpp
   src/fft/convolution.hpp

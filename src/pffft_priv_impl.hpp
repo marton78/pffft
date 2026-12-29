@@ -83,9 +83,9 @@
 #include "fft/passes/radix_real_2_3.hpp"
 #include "fft/passes/radix_real_4.hpp"
 #include "fft/passes/radix_real_5_8_6.hpp"
-#include "fft/preprocess_block.hpp"
-#include "fft/cplx_block8.hpp"
-#include "fft/steps_real8.hpp"
+#include "fft/steps/preprocess_block.hpp"
+#include "fft/steps/cplx_block8.hpp"
+#include "fft/steps/steps_real8.hpp"
 #include "fft/split_top.hpp"
 
 /* the setup of a transform, and the drivers, which run the passes */
@@ -97,9 +97,9 @@
 #include "fft/setup.hpp"
 
 /* the steps before and after the passes, and the functions of the API */
-#include "fft/reorder.hpp"
-#include "fft/steps_complex.hpp"
-#include "fft/steps_real.hpp"
+#include "fft/steps/reorder.hpp"
+#include "fft/steps/steps_complex.hpp"
+#include "fft/steps/steps_real4.hpp"
 #include "fft/transform.hpp"
 #include "fft/short_transform.hpp"
 #include "fft/convolution.hpp"

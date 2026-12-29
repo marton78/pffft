@@ -21,7 +21,7 @@
 #  define PF_ALIGN_STACK
 #endif
 
-/* How the kernels that also reorder (fft/reorder.hpp) access their
+/* How the kernels that also reorder (fft/steps/reorder.hpp) access their
    streams: by whole vectors, or by pairs of scalars, each pair at its own place.
    A backend that has the functions for pairs says in its member pair_access where
    the kernels use them (pf_avx_f64.h). The other backends have no such
@@ -33,7 +33,7 @@ enum class PairAccess { none, loads, loads_and_stores };
 /* A backend whose passes must not store whole lines (fft/layout.hpp) says so with a member
    whole_lines = false. The other backends have no such member, which means true. */
 
-/* A backend for which zreorder moves single scalars (fft/reorder.hpp) says so with a member
+/* A backend for which zreorder moves single scalars (fft/steps/reorder.hpp) says so with a member
    zreorder_by_scalars = true. The other backends have no such member, which means false. */
 
 #endif

@@ -5,7 +5,7 @@
    the stack.
 
    Needs: the layout (layout.hpp), max_fft_size (sizes.hpp), Setup (setup.hpp), all drivers
-   (passes.hpp, split.hpp), all steps (reorder.hpp, steps_complex.hpp, steps_real.hpp,
+   (passes.hpp, split.hpp), all steps (reorder.hpp, steps_complex.hpp, steps_real4.hpp,
    steps_real8.hpp), the modes of SplitTop.
 
    License: see pffft_priv_impl.hpp. */

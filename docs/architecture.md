@@ -93,14 +93,14 @@ The kernels and the code around them are in class templates, most with a file of
 | `twiddles.hpp` | How the twiddles are computed: `Roots`, one octant of the roots of unity as the table for the others |
 | `transform.hpp` | `Transform`: which steps run, and in which array |
 | `short_lengths.hpp`, `short_transform.hpp` | the table of the shortest lengths; `ShortTransform`: a function for each of them |
-| `passes.hpp` | `Plan`, `Pass`; `Passes`: the loops over the passes of a plan |
-| `radix.hpp`, `radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
-| `pass_policy.hpp`, `butterflies.hpp` | the flags of a pass; what kernels share |
-| `steps_complex.hpp`, `steps_real.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
-| `steps_real8.hpp` | `RealSteps8`: finalize, preprocess and zreorder of real transforms with eight lanes |
-| `preprocess_block.hpp` | `PreprocessBlock`: a block of the complex preprocess, with four lanes |
-| `cplx_block8.hpp` | `CplxBlock8`: a block of finalize and preprocess, with eight lanes |
-| `reorder.hpp` | `Reorder`: between the internal and the canonical order |
+| `passes/passes.hpp` | `Plan`, `Pass`; `Passes`: the loops over the passes of a plan |
+| `passes/radix.hpp`, `passes/radix_*.hpp` | `CplxPass<L, P>`, `RealPass<L, P>`: the kernels of radix P |
+| `passes/pass_policy.hpp`, `passes/butterflies.hpp` | the flags of a pass; what kernels share |
+| `steps/steps_complex.hpp`, `steps/steps_real4.hpp` | `CplxSteps`, `RealSteps`: finalize and preprocess |
+| `steps/steps_real8.hpp` | `RealSteps8`: finalize, preprocess and zreorder of real transforms with eight lanes |
+| `steps/preprocess_block.hpp` | `PreprocessBlock`: a block of the complex preprocess, with four lanes |
+| `steps/cplx_block8.hpp` | `CplxBlock8`: a block of finalize and preprocess, with eight lanes |
+| `steps/reorder.hpp` | `Reorder`: between the internal and the canonical order |
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |
 | `sizes.hpp` | the valid lengths |

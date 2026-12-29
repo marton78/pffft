@@ -57,9 +57,9 @@ for both precisions if it applies to both. A new source or header goes into the 
 
 ## Rules for the code
 
-**Language.** The kernels (`src/*.cpp`, `src/*.hpp`, `src/fft/`, `src/simd/`) are C++17, PFDSP is
-C++11, the rest is C99. The public C headers must compile as C99, `pffft.hpp` as C++98.
-In `src/`, a header that only C++ files can include ends in `.hpp`. The SIMD backends in `src/simd/`
+**Language.** The kernels (`src/*.cpp`, `src/*.hpp`, `src/fft/`, `src/simd/`, `src/variants/`,
+`src/selftest/`) are C++17, PFDSP (`src/dsp/`) is C++11, the rest is C99. The public C headers must
+compile as C99, `pffft.hpp` as C++98. In `src/`, a header that only C++ files can include ends in `.hpp`. The SIMD backends in `src/simd/`
 are the exception.
 
 **The library links no C++ runtime.** A C program links pffft with a C compiler alone. So there are

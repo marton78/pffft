@@ -11,7 +11,7 @@
 
    Needs: the table of the lengths (short_lengths.hpp), all kernels (radix_*.hpp), Factors
    (factors.hpp), Plan (passes.hpp), Setup (setup.hpp), SplitTop, all steps (steps_complex.hpp,
-   steps_real.hpp), Transform::uninterleave (transform.hpp).
+   steps_real4.hpp), Transform::uninterleave (transform.hpp).
 
    License: see pffft_priv_impl.hpp. */
 
