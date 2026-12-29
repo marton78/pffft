@@ -1,5 +1,5 @@
-/* x86 and x86-64, for src/cpu_features/pf_cpu_features.h, which includes this file
-   there.
+/* x86 and x86-64, for pf_cpu_features.h, which includes this
+   file there. Other code includes that one.
 
    pf_x86_features() returns PF_X86_* bits. A bit means the program may use
    the instructions: the AVX-family bits (AVX, AVX2, FMA, F16C) are set only
@@ -12,14 +12,14 @@
    fault: tzcnt and lzcnt then run as bsf and bsr and give other
    results. So a level is usable only if every bit of its set is there. */
 
-#ifndef PF_CPU_FEATURES_H
-#  error "include pf_cpu_features.h, not cpu_features/x86.h"
-#endif
+#ifndef PF_CPU_FEATURES_X86_H
+#define PF_CPU_FEATURES_X86_H
 
 /* not ARM64EC, which defines _M_X64 too, and whose cpuid would describe the
    emulated x86 CPU; nor where the includer needs only the bits below
    (PF_CPU_FEATURES_NO_DETECT) */
-#if !defined(_M_ARM64EC) && !defined(PF_CPU_FEATURES_NO_DETECT)
+#if (defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)) && \
+    !defined(_M_ARM64EC) && !defined(PF_CPU_FEATURES_NO_DETECT)
 #  if defined(_MSC_VER) /* clang-cl */
 #    include <intrin.h>
 #    include <immintrin.h> /* _xgetbv */
@@ -75,10 +75,13 @@ static unsigned long long pf_xgetbv0(void) {
    compiler use (x86-64-v1, SSE2, comes with x86-64 and is not checked) */
 #define PF_X86_V2 (PF_X86_SSE3 | PF_X86_SSSE3 | PF_X86_SSE41 | PF_X86_SSE42 | PF_X86_POPCNT | \
                    PF_X86_CX16 | PF_X86_LAHF)
+
 #define PF_X86_V3 (PF_X86_V2 | PF_X86_AVX | PF_X86_AVX2 | PF_X86_FMA | PF_X86_BMI1 | PF_X86_BMI2 | \
                    PF_X86_F16C | PF_X86_LZCNT | PF_X86_MOVBE)
+
 #define PF_X86_V4 (PF_X86_V3 | PF_X86_AVX512F | PF_X86_AVX512DQ | PF_X86_AVX512CD | PF_X86_AVX512BW | \
                    PF_X86_AVX512VL)
+
 /* the features that a variant may require without its flags enabling
    them (PF_CPU_RUNTIME_ONLY): they tell CPU generations apart. AVX512-VBMI2
    comes with AVX-512 from Intel's Ice Lake and AMD's Zen 4 on, not with
@@ -197,10 +200,12 @@ static unsigned long long pf_xgetbv0(void) {
 #else
 #  define PF_XC_AVX512VBMI2 0u
 #endif
+
 #define PF_X86_COMPILED (PF_XC_SSE3 | PF_XC_SSSE3 | PF_XC_SSE41 | PF_XC_SSE42 | \
     PF_XC_POPCNT | PF_XC_CX16 | PF_XC_LAHF | PF_XC_AVX | PF_XC_FMA | PF_XC_F16C | PF_XC_MOVBE | \
     PF_XC_AVX2 | PF_XC_BMI1 | PF_XC_BMI2 | PF_XC_LZCNT | PF_XC_AVX512F | PF_XC_AVX512DQ | \
     PF_XC_AVX512CD | PF_XC_AVX512BW | PF_XC_AVX512VL | PF_XC_AVX512VBMI2)
+
 #if defined(__AVX512FP16__)
 #  define PF_XO_AVX512FP16 (1u << 0)
 #else
@@ -331,6 +336,7 @@ static unsigned long long pf_xgetbv0(void) {
 #else
 #  define PF_XO_APX_F 0u
 #endif
+
 #define PF_X86_COMPILED_OTHER (PF_XO_AVX512FP16 | PF_XO_AVX512BF16 | PF_XO_AVX512VNNI | \
     PF_XO_AVX512VBMI | PF_XO_AVX512BITALG | PF_XO_AVX512VPOPCNTDQ | \
     PF_XO_AVX512IFMA | PF_XO_AVX512ER | PF_XO_AVX512PF | PF_XO_AVX512VP2INTERSECT | PF_XO_AVX10_1 | \
@@ -393,3 +399,5 @@ static unsigned pf_x86_features(void) {
 }
 #undef PF_CPUID_BIT
 #endif
+
+#endif /* PF_CPU_FEATURES_X86_H */

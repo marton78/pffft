@@ -13,9 +13,21 @@
    Any other build has one variant, the backend that its compiler targets. Only
    four functions are here, the others are in pffft_f32.cpp and pffft_f64.cpp. */
 
+/* Without these definitions, as in an editor that shows this file alone, the functions are those for
+   float. */
+#ifndef PD_PREFIX
+#  include "pffft.h"
+#  define PD_PREFIX pffft_
+#  define PD_SETUP PFFFT_Setup
+#  define PD_SCALAR float
+#endif
+
 #include "../pf_concat.h"
 #include "../pffft_config.h"
 #include "pffft_dispatch.h"
+#include "pffft_types.h"
+
+#include <stddef.h>
 
 #define PD(name) PF_VCAT(PD_PREFIX, name)
 #define PD_VALIDATE(name) PF_VCAT3(validate_, PD_PREFIX, name)
@@ -43,8 +55,10 @@ PFFFT_HIDDEN unsigned pffft_priv_cpu_features(void);
 #  error "pffft_dispatch_impl.h: PFFFT_VARIANT_1... are now PFFFT_F32_VARIANT_1... and PFFFT_F64_VARIANT_1..., one list per precision"
 #endif
 #define PFFFT_REQUIRES_OF(id) (PF_VCAT(PFFFT_REQUIRES_, id)) /* A|B: in parentheses */
+
 #define PFFFT_COVERED(id) \
   (((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & PFFFT_REQUIRES_OF(id)) == PFFFT_REQUIRES_OF(id))
+
 /* a variant whose requirements the compiler's flags here, the baseline's,
    enable already never runs (dispatch_has below); a build by hand where
    that holds for all of them gains nothing (CMake does not dispatch then) */
@@ -230,9 +244,11 @@ const char *PD(variant_name)(int k) {
 /* the self-tests of the variants (selftest/selftest_simd.hpp), in the order of
    dispatch_tables */
 #define PD_VALIDATE_VARIANT(id, name) PF_VCAT(PF_VCAT3(validate_, PD_PREFIX, id), name)
+
 #define PD_EXTERN(id)                                             \
   PFFFT_HIDDEN void PD_VALIDATE_VARIANT(id, _simd)(void);            \
   PFFFT_HIDDEN int PD_VALIDATE_VARIANT(id, _simd_ex)(FILE *DbgOut);
+
 PD_EACH_VARIANT(PD_EXTERN)
 #undef PD_EXTERN
 typedef struct PD(self_test) {

@@ -1,5 +1,5 @@
-/* 64-bit RISC-V, for src/cpu_features/pf_cpu_features.h, which includes this file
-   there.
+/* 64-bit RISC-V, for pf_cpu_features.h, which includes this
+   file there. Other code includes that one.
 
    pf_rv_features() returns PF_RV_* bits, from the Linux kernel's
    riscv_hwprobe system call (Linux 6.4 and later; 0 before, and the kernel
@@ -24,9 +24,8 @@
    that run programs with V have the same VLEN: Linux does not start a CPU
    with another one (6.11 and later), or clears AT_HWCAP's V (before). */
 
-#ifndef PF_CPU_FEATURES_H
-#  error "include pf_cpu_features.h, not cpu_features/rv64.h"
-#endif
+#ifndef PF_CPU_FEATURES_RV64_H
+#define PF_CPU_FEATURES_RV64_H
 
 /* Linux (and Android): riscv_hwprobe, system call 258, issued directly (the
    C library's wrapper is recent), and getauxval() for AT_HWCAP; only
@@ -193,6 +192,7 @@ static long pf_rv_hwprobe(pf_rv_hwprobe_pair *pairs, unsigned long count) {
 #else
 #  define PF_RO_XTHEAD 0u
 #endif
+
 #define PF_RV_COMPILED_OTHER (PF_RO_ZVL | PF_RO_ZVE | PF_RO_B | PF_RO_ZF | PF_RO_ZICOND | PF_RO_ZC | \
     PF_RO_ZICBO | PF_RO_ZA | PF_RO_ZK | PF_RO_ZVK | PF_RO_ZVF | PF_RO_XTHEAD)
 
@@ -268,3 +268,5 @@ static unsigned pf_rv_features(void) {
   return f;
 }
 #endif
+
+#endif /* PF_CPU_FEATURES_RV64_H */

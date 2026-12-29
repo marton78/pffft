@@ -1,13 +1,12 @@
-/* 32-bit Arm (not AArch64), for src/cpu_features/pf_cpu_features.h, which includes this
-   file there.
+/* 32-bit Arm (not AArch64), for pf_cpu_features.h, which includes this
+   file there. Other code includes that one.
 
    pf_arm_features() returns PF_ARM_* bits, from the kernel's AT_HWCAP
    (Linux and Android 4.3 and later through getauxval(), FreeBSD 12 and
    later through elf_aux_info()); 0 elsewhere. */
 
-#ifndef PF_CPU_FEATURES_H
-#  error "include pf_cpu_features.h, not cpu_features/arm32.h"
-#endif
+#ifndef PF_CPU_FEATURES_ARM32_H
+#define PF_CPU_FEATURES_ARM32_H
 
 /* the hardware capabilities that the kernel passes. Only where the
    includer asks for it (PF_CPU_FEATURES_ARM_DETECT): the call imports a
@@ -95,3 +94,5 @@ static unsigned pf_arm_features(void) {
   return f;
 }
 #endif
+
+#endif /* PF_CPU_FEATURES_ARM32_H */

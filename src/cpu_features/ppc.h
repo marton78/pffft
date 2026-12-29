@@ -1,13 +1,12 @@
-/* PowerPC, 32- and 64-bit, for src/cpu_features/pf_cpu_features.h, which includes this
-   file there.
+/* PowerPC, 32- and 64-bit, for pf_cpu_features.h, which includes this
+   file there. Other code includes that one.
 
    pf_ppc_features() returns PF_PPC_* bits, from the kernel's AT_HWCAP
    (Linux through getauxval(), FreeBSD 12 and later through
    elf_aux_info()); 0 elsewhere. */
 
-#ifndef PF_CPU_FEATURES_H
-#  error "include pf_cpu_features.h, not cpu_features/ppc.h"
-#endif
+#ifndef PF_CPU_FEATURES_PPC_H
+#define PF_CPU_FEATURES_PPC_H
 
 /* the hardware capabilities that the kernel passes, as on 32-bit Arm only
    where the includer asks for it (PF_CPU_FEATURES_PPC_DETECT) */
@@ -64,3 +63,5 @@ static unsigned pf_ppc_features(void) {
   return (pf_ppc_hwcap() & (1ul << 28)) ? PF_PPC_ALTIVEC : 0u;
 }
 #endif
+
+#endif /* PF_CPU_FEATURES_PPC_H */
