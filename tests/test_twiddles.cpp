@@ -16,8 +16,8 @@
 #endif
 
 #include "double_double.h"
-#include <float.h>
-#include <stdio.h>
+#include <cfloat>
+#include <cstdio>
 
 /* The largest error that a twiddle may have, in ulps of the exact value. Rounding alone gives 0.5.
    A single precision twiddle is a rounded double, so it has hardly more. A double precision one

@@ -14,10 +14,10 @@
 
 #include "pffft/pffft.hpp"  // pffft::AlignedVector
 
-#include <stdio.h>
-#include <string.h>
-#include <math.h>
-#include <float.h>
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+#include <cfloat>
 
 #include <random>
 #include <vector>

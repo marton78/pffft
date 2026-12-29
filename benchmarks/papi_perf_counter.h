@@ -12,7 +12,7 @@
 #include <papi.h>
 #endif
 
-#include <stdio.h>
+#include <cstdio>
 
 
 struct papi_perf_counter

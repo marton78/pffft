@@ -16,13 +16,12 @@
 
 #include <algorithm>
 #include <limits>
-#include <assert.h>
+#include <cassert>
 #include <cmath>
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
 
 #if PFFFT_HPP_CXX11
 #include <type_traits>

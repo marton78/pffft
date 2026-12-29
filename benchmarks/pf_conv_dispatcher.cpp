@@ -2,7 +2,7 @@
 #include "pf_conv_dispatcher.h"
 
 #if 0
-#include <stdio.h>
+#include <cstdio>
 
 #define DPRINT(...) fprintf(stderr, __VA_ARGS__)
 
@@ -56,7 +56,7 @@ static bool x86_has_avx2_fma()
 
 #if defined(CONV_ARCH_GCC_ARM32NEON) && defined(__linux__)
 #  include <sys/auxv.h>
-#  include <string.h>
+#  include <cstring>
 
 static bool arm32_has_vfpv4()
 {

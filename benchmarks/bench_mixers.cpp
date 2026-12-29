@@ -7,12 +7,12 @@
 
 #include <pffft/pf_mixer.h>
 
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <time.h>
-#include <assert.h>
-#include <string.h>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <cassert>
+#include <cstring>
 
 #include "papi_perf_counter.h"
 

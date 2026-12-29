@@ -2,8 +2,8 @@
 
 /* before the #defines below, which must rename only the library's calls */
 #include "test_alloc_fail.h"
-#include <stdio.h>
-#include <stdlib.h>
+#include <cstdio>
+#include <cstdlib>
 
 #define malloc test_malloc
 #define free   test_free

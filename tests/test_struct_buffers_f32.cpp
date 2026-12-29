@@ -23,8 +23,8 @@
 #  include "pffft.h"
 #endif
 
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
 #include "test_struct_buffers_prelude.h"
 
