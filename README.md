@@ -314,7 +314,7 @@ precision, which the original does not have, gained 35 to 49% and 36 to 91% sinc
 | [docs/accuracy.md](docs/accuracy.md) | how the results of two versions are compared |
 | [docs/benchmarks.md](docs/benchmarks.md) | benchmark results |
 | [benchmarks/README.md](benchmarks/README.md) | running benchmarks |
-| [docs/codegen-gate.md](docs/codegen-gate.md) | checking that a change leaves the machine code as it is |
+| [docs/codegen-gate.md](docs/codegen-gate.md) | naming and checking the changes of the machine code |
 | [docs/code-layout.md](docs/code-layout.md) | speed that depends on where the linker puts the code |
 | [AGENTS.md](AGENTS.md) | contributing: the rules for changes |
 

@@ -1645,7 +1645,9 @@ def objects(path: Path, tmp: Path) -> dict:
     elif path.is_file():
         out = tmp / path.name
         out.mkdir(parents=True)
-        ar = os.environ.get("AR") or shutil.which("llvm-ar") or shutil.which("ar")
+        # Apple's ar cannot read the long names in libraries of other systems
+        tools = ("llvm-ar", *(("arm-none-eabi-ar", "emar") if sys.platform == "darwin" else ()), "ar")
+        ar = os.environ.get("AR") or next(filter(None, map(shutil.which, tools)), None)
         if ar is None:
             raise Error("no ar (set AR)")
         lib = str(path.resolve())
@@ -1842,20 +1844,34 @@ def read_object(files: list, tool: str, code_only: bool, rename, objdump_args=()
 
 
 def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sys.stdout,
-            code_only: bool = False, rename=(), objdump_args=()) -> int:
+            code_only: bool = False, rename=(), objdump_args=(), found: list | None = None) -> int:
     """Print a FAIL line for each difference and a summary; 1 if any.
     The summary counts what fails a gate (codegen_gate.py: other data,
     functions and data objects that one side lacks) apart from other code,
-    which is for review."""
+    which is for review.
+    found: a list that gets (kind, object, name, text) of each function that
+    both sides have and of each difference. The kinds: same, tolerated (accepted
+    at level 2), near (other data near its own), changed, data (changed, and it is
+    other data), added and removed; eight (only one side has functions for eight
+    lanes) and none (nothing was compared) are of no function. An object that one
+    side lacks has its name in brackets, as [pf_mixer]."""
     tool = objdump_tool()
     with tempfile.TemporaryDirectory() as td:
         oa, ob = parts(objects(a, Path(td) / "a")), parts(objects(b, Path(td) / "b"))
-        failures = []
+        failures, s = [], ""
         counts = dict(identical=0, level2=0, code=0, near=0, data=0, missing=0, local=0, objects=0, names=0, padding=0)
         formats = set()
 
+        def note(kind, name, text=""):
+            if found is not None:
+                found.append((kind, s, name, text))
+
+        def fail(kind, name, text):  # nothing else adds to failures: each has a record
+            failures.append(text)
+            note(kind, name, text)
+
         def one_side(what, key, info, other, level):
-            failures.append(f"{s}: {what} {key}: only in {'B' if info is ib else 'A'}")
+            fail("added" if info is ib else "removed", key, f"{s}: {what} {key}: only in {'B' if info is ib else 'A'}")
             # a local function or data object comes and goes with the code
             # (a static helper inlined on one side, GCC's f.cold or CSWTCH
             # tables): for review; a global one is part of the library
@@ -1869,7 +1885,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
             if only and not re.search(only, s):
                 continue
             if s not in oa or s not in ob:
-                failures.append(f"object {s}: only in {'B' if s in ob else 'A'}")
+                fail("added" if s in ob else "removed", f"[{s}]", f"object {s}: only in {'B' if s in ob else 'A'}")
                 counts["missing"] += 1
                 continue
             ia = read_object(oa[s], tool, code_only, rename, objdump_args)
@@ -1879,7 +1895,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
             # library is another one all the same
             ea, eb = (any(symbols.has_eight(f) for f in i.code) for i in (ia, ib))
             if ea != eb:
-                failures.append(f"{s}: eight lanes: only in {'B' if eb else 'A'}")
+                fail("eight", "", f"{s}: eight lanes: only in {'B' if eb else 'A'}")
                 counts["missing"] += 1
             verdict, encodings = {}, {}  # function -> the same code, padded (the same but for padding), or other
             for f in set(ia.code) & set(ib.code):
@@ -1907,16 +1923,17 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                 aligned = _alignment(_hard(ta), _hard(tb))
                 if same and aligned == "same" and _near(ta) == _near(tb):
                     counts["identical"] += 1
+                    note("same", f)
                     continue
                 if same:
                     if aligned in ("same", "review"):
                         counts["near"] += 1
-                        failures.append(f"{s}: {f}: same code and data, " + (
+                        fail("near", f, f"{s}: {f}: same code and data, " + (
                             "other data near it: " + _first_diff(_near(ta), _near(tb)) if aligned == "same" else
                             "in a section aligned otherwise: " + _first_diff(_hard(ta), _hard(tb))))
                     else:
                         counts["data"] += 1
-                        failures.append(f"{s}: {f}: same code, other data: " + _first_diff(_hard(ta), _hard(tb)))
+                        fail("data", f, f"{s}: {f}: same code, other data: " + _first_diff(_hard(ta), _hard(tb)))
                     continue
                 la, lb = ia.loops(f), ib.loops(f)
                 sa, sb = summary(ca), summary(cb)
@@ -1949,7 +1966,7 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                         [da[k] for k in sorted(set(da) - set(db))] or ["-"],
                         [db[k] for k in sorted(set(db) - set(da))] or ["-"]))
                     counts["data"] += 1
-                    failures.append(desc)
+                    fail("data", f, desc)
                     continue
                 if moved or set(_near(ta)) != set(_near(tb)):
                     desc += "; other data near it"
@@ -1959,10 +1976,11 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                     desc += f"; calls of {k}: {na.count(k)} -> {nb.count(k)}" if k else "; the same calls in another order"
                 if level >= 2 and not moved and not helpers and na == nb and la == lb and sa["stack"] == sb["stack"]:
                     counts["level2"] += 1
+                    note("tolerated", f, desc)
                     print("accepted at level 2: " + desc, file=out)
                 else:
                     counts["code"] += 1
-                    failures.append(desc)
+                    fail("changed", f, desc)
                 if f in verbose:
                     _print_diff(ca, cb, out)
             if ia.objects is not None and ib.objects is not None:
@@ -1973,15 +1991,15 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                     ta, tb = [unplaced(ia.objects[ka])], [unplaced(ib.objects[kb])]
                     aligned = _alignment(ta, tb)
                     if aligned in ("other", "less"):
-                        failures.append(f"{s}: data object {name}: differs: " + _first_diff(ta, tb))
+                        fail("data", name, f"{s}: data object {name}: differs: " + _first_diff(ta, tb))
                         counts["objects"] += 1
                     elif ib.multiple.get(kb, 0) < ia.multiple.get(ka, 0):
-                        failures.append(f"{s}: data object {name}: the same, but its address is a multiple of "
-                                        f"{ib.multiple[kb]}, not of {ia.multiple[ka]}")
+                        fail("near", name, f"{s}: data object {name}: the same, but its address is a multiple of "
+                             f"{ib.multiple[kb]}, not of {ia.multiple[ka]}")
                         counts["near"] += 1
                     elif aligned == "review":
-                        failures.append(f"{s}: data object {name}: the same, in a section aligned otherwise: "
-                                        + _first_diff(ta, tb))
+                        fail("near", name, f"{s}: data object {name}: the same, in a section aligned otherwise: "
+                             + _first_diff(ta, tb))
                         counts["near"] += 1
                 # the names: a second one of a function has no body of its own
                 for name in sorted(set(ia.names) | set(ib.names)):
@@ -1991,14 +2009,14 @@ def compare(a: Path, b: Path, level: int = 1, only: str = "", verbose=(), out=sy
                     if any(name in i.code or name in i.objects for i in (ia, ib)) and (
                             not fa or not fb or fa == fb):
                         continue  # a function or data object on one side, or a name with a body on one side: said above
-                    failures.append(f"{s}: name {name}: " + " | ".join(
+                    fail("changed" if fa and fb else "added" if fb else "removed", name, f"{s}: name {name}: " + " | ".join(
                         (f + (f", of {k}" if k not in ("", name) else "")) if f else "none"
                         for f, k in ((fa, ka), (fb, kb))))
                     counts["local" if fa.split(" ")[0] in ("", "local") and fb.split(" ")[0] in ("", "local")
                            else "names"] += 1
         compared = sum(counts[k] for k in ("identical", "level2", "code", "near", "data"))
         if compared == 0:
-            failures.append("no function compared" + (f" (objects matching '{only}')" if only else ""))
+            fail("none", "", "no function compared" + (f" (objects matching '{only}')" if only else ""))
         for f in failures:
             print("FAIL " + f, file=out)
         print(f"functions: {counts['identical']} identical, {counts['level2']} accepted at level 2, "

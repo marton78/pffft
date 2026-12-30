@@ -209,6 +209,22 @@ constexpr int first_pass_flags(int flags)
   return (flags & PASS_PREFETCH_IF_FIRST ? PASS_PREFETCH : 0) | (flags & PASS_WHOLE_LINES);
 }
 
+/**
+Computes the flags for the loops over rows with one pair (`ido` = 3) in the real passes of radix 3
+and 4.
+
+These loops prefetch their output only in single precision. In double precision, the prefetches made
+most transforms slower on Intel's CPUs (see docs/tuning.md).
+
+@tparam L     the layout
+@param flags  the flags of the pass
+@returns `flags`, in double precision without `PASS_PREFETCH`
+*/
+template <class L> constexpr int one_pair_flags(int flags)
+{
+  return sizeof(Scalar_t<L>) == sizeof(float) ? flags : flags & ~PASS_PREFETCH;
+}
+
 // ---- From the flags to a kernel ----
 
 /// The flags whose kernels exist in the layout `L`, combined into one int.

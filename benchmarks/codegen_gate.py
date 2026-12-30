@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The codegen gate: build revisions of pffft for a list of targets and
 compare their code function by function (codegen.py), their floating-point
-contraction, and the bits of their results.
+contraction, and the bits of their results. codegen_commits.py does so for each
+commit of a branch, with the changes that its message names; the CI runs that.
 
     python3 benchmarks/codegen_gate.py targets
     python3 benchmarks/codegen_gate.py build OUT --rev NAME=REV [--rev ...] --targets T,T,...
                                              [--accuracy] [--src DIR] [--work DIR]
-    python3 benchmarks/codegen_gate.py report OUT --pairs ref:head,base:head [--targets T,...]
+    python3 benchmarks/codegen_gate.py report OUT --pairs base:head[,...] [--targets T,...]
                                               [--renames FILE]
     python3 benchmarks/codegen_gate.py hashes A.csv B.csv
     python3 benchmarks/codegen_gate.py selftest [--cc CC]
@@ -145,18 +146,22 @@ def arch(a: str) -> list:
     return [f"-DTARGET_C_ARCH={a}", f"-DTARGET_CXX_ARCH={a}"]
 
 
+# test_accuracy on x86-64: the variant for x86-64-v3, in both precisions. The
+# default is the best one for the CPU, and GitHub's runners have different CPUs
+V3 = ["--variant=2"]
+
 # name: dict(level; cc: the C compiler, for the self-test and to tell whether
 # the target can be built here; cmake: its options; arch: where its code runs
 # natively (uname -m); qemu: qemu-user's command for it elsewhere, None: the
 # target's test_accuracy is not run (Clang's cross targets, which would need
-# a linker for them; bare metal);
+# a linker for them; bare metal); accuracy_args: options of test_accuracy;
 # objdump_args: options of llvm-objdump)
 TARGETS = {
     # level 1: Clang. x86-64's default build dispatches: its library holds
     # the baseline (SSE/SSE2) and the x86-64-v3 and v4 variants; the v3 and
     # v4 builds have one target each, as a build for the CPU has
     "clang-x86_64": dict(level=1, cc="clang", cmake=clang_cross("x86_64-linux-gnu", "x86_64"), arch="x86_64",
-                         qemu="qemu-x86_64 -L /usr/x86_64-linux-gnu"),
+                         qemu="qemu-x86_64 -L /usr/x86_64-linux-gnu", accuracy_args=V3),
     "clang-x86_64-v3": dict(level=1, cc="clang", cmake=clang_cross("x86_64-linux-gnu", "x86_64") + arch("x86-64-v3")),
     "clang-x86_64-v4": dict(level=1, cc="clang", cmake=clang_cross("x86_64-linux-gnu", "x86_64") + arch("x86-64-v4")),
     "clang-arm64": dict(level=1, cc="clang", cmake=clang_cross("aarch64-linux-gnu", "aarch64")),
@@ -165,7 +170,7 @@ TARGETS = {
                          windows=True),
     # level 2: GCC
     "gcc-x86_64": dict(level=2, cc="x86_64-linux-gnu-gcc-14", cmake=gcc_cross("x86_64-linux-gnu", "x86_64"),
-                       arch="x86_64", qemu="qemu-x86_64 -L /usr/x86_64-linux-gnu"),
+                       arch="x86_64", qemu="qemu-x86_64 -L /usr/x86_64-linux-gnu", accuracy_args=V3),
     "gcc-x86_64-v3": dict(level=2, cc="x86_64-linux-gnu-gcc-14",
                           cmake=gcc_cross("x86_64-linux-gnu", "x86_64") + arch("x86-64-v3")),
     "gcc-aarch64": dict(level=2, cc="aarch64-linux-gnu-gcc-14", cmake=gcc_cross("aarch64-linux-gnu", "aarch64"),
@@ -202,6 +207,8 @@ def available(t: dict) -> str:
     """'' if the target can be built here, else why not."""
     if bool(t.get("windows")) != (os.name == "nt"):
         return "Windows only" if t.get("windows") else "not on Windows"
+    if sys.platform == "darwin" and "-DCMAKE_SYSTEM_NAME=Linux" in t["cmake"]:
+        return "needs Linux"
     if not shutil.which(t["cc"].split()[0]):
         return f"no {t['cc'].split()[0]}"
     return ""
@@ -215,6 +222,11 @@ def runner(t: dict):
     if t.get("qemu") and shutil.which(t["qemu"].split()[0]):
         return shlex.split(t["qemu"])
     return None
+
+
+def accuracy_command(t: dict, program: Path) -> list:
+    """The command that runs test_accuracy for a target that has a runner."""
+    return [*runner(t), str(program), *t.get("accuracy_args", ())]
 
 
 LIBRARIES = ("pffft", "pfdsp", "pffastconv")  # what each target builds
@@ -233,11 +245,12 @@ def commit_of(rev: str, repo: Path) -> str:
     return sha
 
 
-def checkout(sha: str, src: Path, repo: Path, own: set) -> str:
+def checkout(sha: str, src: Path, repo: Path, own: set, paths=()) -> str:
     """Put a commit ('': the working tree) into the new directory src; its
     id, or worktree- and a hash of the files. The untracked files in the
     directories own, those of this script, are not part of the tree: a build
-    into the repository would else change what the next one builds."""
+    into the repository would else change what the next one builds. paths: only
+    these files and directories of the commit."""
     src.mkdir()
     if not sha:
         import hashlib
@@ -253,7 +266,8 @@ def checkout(sha: str, src: Path, repo: Path, own: set) -> str:
                 shutil.copy2(repo / f, src / f)
                 digest.update(f.encode() + b"\0" + hashlib.sha1((src / f).read_bytes()).digest())
         return "worktree-" + digest.hexdigest()[:12]
-    p = subprocess.run(["git", "archive", "--format=tar", sha], cwd=repo, stdout=subprocess.PIPE, check=True)
+    p = subprocess.run(["git", "archive", "--format=tar", sha, "--", *paths], cwd=repo, stdout=subprocess.PIPE,
+                       check=True)
     with tarfile.open(fileobj=io.BytesIO(p.stdout)) as tf:
         tf.extractall(src)
     return sha
@@ -265,8 +279,7 @@ def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy:
     bdir = work / name
     if bdir.exists():  # the revision before
         shutil.rmtree(bdir)
-    emu = runner(t) if accuracy else None
-    tests = emu is not None
+    tests = accuracy and runner(t) is not None
     opts = [o.replace("{src}", str(src)) for o in t["cmake"]]
     cfg = ["cmake", "-S", str(src), "-B", str(bdir), *COMMON, *opts,
            f"-DPFFFT_BUILD_TESTS={'ON' if tests else 'OFF'}"]
@@ -305,7 +318,7 @@ def build_target(name: str, t: dict, src: Path, work: Path, out: Path, accuracy:
         exe = next((p for p in (bdir / "tests").glob("test_accuracy*") if p.suffix in ("", ".exe", ".js")), None)
         if exe is None:
             return "no test_accuracy"
-        why = run_accuracy([*emu, str(exe)], out)
+        why = run_accuracy(accuracy_command(t, exe), out)
         # if it failed, the libraries are there: report still compares their code
         write_result(out, accuracy=why or "run")
     return ""
@@ -345,10 +358,14 @@ def run_accuracy(cmd: list, out: Path) -> str:
     """Run test_accuracy: its results into OUT/accuracy.csv, its messages into
     OUT/accuracy.log. '' or the reason it failed. The two streams are kept
     apart: the results are written in blocks, and a message between two
-    blocks would break a row."""
+    blocks would break a row. A precision that is left out, because this CPU
+    cannot run the variant that was asked for, is a failure."""
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     (out / "accuracy.csv").write_text(p.stdout)
     (out / "accuracy.log").write_text(p.stderr)
+    left_out = [l for l in p.stdout.splitlines() if l.endswith(": not tested")]
+    if left_out:
+        return "test_accuracy: " + "; ".join(left_out)
     if p.returncode:
         return f"test_accuracy failed (exit {p.returncode}, accuracy.csv, accuracy.log)"
     try:
@@ -390,6 +407,24 @@ def not_a_result(d: Path) -> str:
     return f"other files among the results: {', '.join(other)}" if other else ""
 
 
+@contextlib.contextmanager
+def own_directories(*dirs):
+    """The directories dirs, made here and deleted at the end. It fails if one
+    exists: another build may use it."""
+    for d in dirs:
+        if d.exists():
+            raise Error(f"{d} exists: of another build that runs, or of one that was killed (then delete it)")
+    made = []
+    try:
+        for d in dirs:
+            d.mkdir(parents=True)  # fails if another build made it since
+            made.append(d)
+        yield
+    finally:
+        for d in made:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def cmd_build(args) -> int:
     # everything that can be wrong with the arguments, before the first
     # directory is made or deleted
@@ -404,22 +439,12 @@ def cmd_build(args) -> int:
     for what, d in (("the repository", repo), ("the directory of the sources", src), ("the build directory", work)):
         if out == d or out in d.parents:
             raise Error(f"{what} {d} is inside {out}: the results need a directory of their own")
-    for d in (src, work):
-        if d.exists():
-            raise Error(f"{d} exists: of another build that runs, or of one that was killed (then delete it)")
     for rname in revs:
         why = not_a_result(out / rname) if os.path.lexists(out / rname) else ""
         if why:
             raise Error(f"{out / rname} exists: {why}")
-    made = []
-    try:
-        for d in (src, work):
-            d.mkdir(parents=True)  # fails if another build made it since
-            made.append(d)
+    with own_directories(src, work):
         return build_revisions(revs, shas, names, src, work, out, repo, args)
-    finally:
-        for d in made:
-            shutil.rmtree(d, ignore_errors=True)
 
 
 def build_revisions(revs: dict, shas: dict, names: list, src: Path, work: Path, out: Path, repo: Path, args) -> int:
@@ -529,6 +554,12 @@ def policy(tree: Path, obj_dir: Path, objdump_args=()) -> dict:
     return out
 
 
+def read_policy(out: Path) -> dict:
+    """What policy() found, from OUT/NAME/TARGET/contraction."""
+    f = out / "contraction"
+    return dict(l.split(": ", 1) for l in f.read_text().splitlines()) if f.exists() else {}
+
+
 def policy_text(p: dict) -> str:
     """The sources by what was found, those with the most common result
     counted: "pffft_common: e:separate s:separate; 11 others: e:fused s:separate"."""
@@ -541,14 +572,19 @@ def policy_text(p: dict) -> str:
     return "; ".join(few + [f"{len(stems)} {'others' if few else 'sources'}: {res}"])
 
 
-def compare_policy(a: dict, b: dict) -> tuple:
-    """(the report's cell, whether it fails, whether it is for review). The
+def paired_policy(a: dict, b: dict) -> tuple:
+    """(A, B, {source: (A's result, B's)} of the sources that both have). The
     sources go by their present names (symbols.current_object()). A source for
     eight lanes that B lacks is compared with the source that has its functions
     now (symbols.whole_object())."""
     a, b = ({symbols.current_object(k): v for k, v in p.items()} for p in (a, b))
     now = {k: k if k in b else symbols.whole_object(k)[0] for k in a}
-    both = {k: (a[k], b[now[k]]) for k in sorted(a) if now[k] in b}
+    return a, b, {k: (a[k], b[now[k]]) for k in sorted(a) if now[k] in b}
+
+
+def compare_policy(a: dict, b: dict) -> tuple:
+    """(the report's cell, whether it fails, whether it is for review)."""
+    a, b, both = paired_policy(a, b)
     failed = [f"{k}: {x}" + (f" → {y}" if x != y else "") for k, (x, y) in both.items()
               if x != y or "not probed" in x + y]
     failed += [f"{k}: {v}" for k, v in sorted({**a, **b}.items()) if k not in both and "not probed" in v]
@@ -845,9 +881,7 @@ def cmd_report(args) -> int:
                     cell += ", **nothing compared**"
                 code_cells.append(("❌ " if bad else "⚠️ " if rc else "✅ ") + cell)
             # contraction
-            pa, pb = [dict(l.split(": ", 1) for l in (d / "contraction").read_text().splitlines())
-                      if (d / "contraction").exists() else {} for d in (da, db)]
-            pol, h, r = compare_policy(pa, pb)
+            pol, h, r = compare_policy(read_policy(da), read_policy(db))
             hard, review = hard or h, review or r
             # bits
             ba, bb = da / "accuracy.csv", db / "accuracy.csv"
@@ -1019,6 +1053,15 @@ def selftest_accuracy(tmp: Path) -> bool:
     (tmp / "cut.py").write_text(FAKE_ACCURACY.replace('put("all checks passed")', ""))
     ok &= check("cut short" in run_accuracy([sys.executable, str(tmp / "cut.py"), "1"], c),
                 "accuracy: a program that ends early without an error")
+    (tmp / "less.py").write_text(FAKE_ACCURACY.replace('put("engine', 'put("f64: no variant 2: not tested")\nput("engine'))
+    ok &= check("f64: no variant 2" in run_accuracy([sys.executable, str(tmp / "less.py"), "1"], c),
+                "accuracy: a precision that the CPU cannot run")
+    # the same SIMD variant on each x86-64 CPU: the two sides may come from different ones
+    x86 = [n for n, t in TARGETS.items() if "qemu-x86_64" in (t.get("qemu") or "")]
+    with stubs(runner=lambda t: ["emulator"]):
+        commands = [accuracy_command(TARGETS[n], Path("program")) for n in x86]
+    ok &= check(x86 and all(c == ["emulator", "program", "--variant=2"] for c in commands),
+                f"test_accuracy: one SIMD variant for {', '.join(x86)}")
     return ok
 
 
@@ -1329,7 +1372,7 @@ def main() -> None:
     b.add_argument("--work", default=str(temp / "pffft-gate-build"), help="they are built in WORK/build")
     r = sub.add_parser("report")
     r.add_argument("out")
-    r.add_argument("--pairs", default="ref:head,base:head")
+    r.add_argument("--pairs", default="base:head")
     r.add_argument("--targets", default="all")
     r.add_argument("--strict", action="store_true", help="fail on level 1 and 2 differences too")
     r.add_argument("--renames", default=str(HERE.parent / ".github" / "codegen-renames"),

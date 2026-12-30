@@ -339,8 +339,7 @@ template <class L> struct RealPass<L, 3>
     if (ido == 1) return;
     if (ido == 3) {
       // One pair in each row: because ido is a constant here, the compiler removes the loop over i.
-      // This version never prefetches.
-      rowsf<0, false>(3, l1, cc, ch, wa1, wa2);
+      rowsf<one_pair_flags<L>(F), false>(3, l1, cc, ch, wa1, wa2);
     } else if (ido & 1) {
       rowsf<F, false>(ido, l1, cc, ch, wa1, wa2);
     } else {
@@ -441,8 +440,7 @@ template <class L> struct RealPass<L, 3>
     if (ido == 1) return;
     if (ido == 3) {
       // One pair in each row: because ido is a constant here, the compiler removes the loop over i.
-      // This version never prefetches.
-      rowsb<0, false>(3, l1, cc, ch, wa1, wa2);
+      rowsb<one_pair_flags<L>(F), false>(3, l1, cc, ch, wa1, wa2);
     } else if (ido & 1) {
       rowsb<F, false>(ido, l1, cc, ch, wa1, wa2);
     } else {
