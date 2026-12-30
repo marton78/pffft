@@ -1645,7 +1645,9 @@ def objects(path: Path, tmp: Path) -> dict:
     elif path.is_file():
         out = tmp / path.name
         out.mkdir(parents=True)
-        ar = os.environ.get("AR") or shutil.which("llvm-ar") or shutil.which("ar")
+        # Apple's ar cannot read the long names in libraries of other systems
+        tools = ("llvm-ar", *(("arm-none-eabi-ar", "emar") if sys.platform == "darwin" else ()), "ar")
+        ar = os.environ.get("AR") or next(filter(None, map(shutil.which, tools)), None)
         if ar is None:
             raise Error("no ar (set AR)")
         lib = str(path.resolve())
