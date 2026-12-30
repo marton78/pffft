@@ -187,7 +187,7 @@ _LANES_API = ("extern \"C\" int pffft_zreorder(int x) { return %s(x + 4); }\n"
 _LANES_USE = "extern \"C\" int f(int x) { return %s; }\n"
 _LANES_ONE = ("namespace { template <int N> struct Api {\n"
               "  __attribute__((always_inline)) static inline int zreorder(int x) { return Lanes<%d>::k<0>(x) + N; } };\n"
-              "template <auto F, class... A> __attribute__((noinline)) auto out_of_line(A... a) { return F(a...); } }\n")
+              "template <auto F, class... A> __attribute__((noinline, used)) auto out_of_line(A... a) { return F(a...); } }\n")
 LANES = ({"fix.cpp": _LANES + "extern \"C\" __attribute__((visibility(\"hidden\"))) int pffft_eight_zreorder(int);\n"
           + _LANES_API % "pffft_eight_zreorder",
           "fix_eight.cpp": _LANES + "extern \"C\" __attribute__((visibility(\"hidden\"))) int pffft_eight_zreorder(int x) {\n"
@@ -555,7 +555,7 @@ def selftest(cc: str, objdump_args=()) -> int:
             for side, src, ext in (("a", src_a, ext_a), ("b", src_b, ext_b)):
                 d = t / name / side
                 d.mkdir(parents=True)
-                lang = ["-x", "c++"] if ext == "cpp" else ["-x", "c"]
+                lang = ["-x", "c++", "-std=c++17"] if ext == "cpp" else ["-x", "c"]
                 for file, text in (src if isinstance(src, dict) else {f"fix.{ext}": src}).items():
                     (d / file).write_text(text)
                     subprocess.run([*cc.split(), *lang, "-O2", "-c", *pic, *extra, file, "-o", f"{file}.o"],
