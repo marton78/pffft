@@ -1285,3 +1285,9 @@ jobs:
         build_disp/tests/test_simd_variants --expect-count-f32=2 --expect-count-f64=3 \
           --expect-default-f32=SSE1/x86_64_v3 "${DEF64[@]}"
         build_disp/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3
+    # GCC for Windows cannot compile the AVX kernels with -O0 (cmake/kernel_cxx.cmake)
+    - name: Debug
+      run: |
+        CC=gcc cmake -S . -B build_dbg -DMINGW=ON -DCMAKE_BUILD_TYPE=Debug $NO_BENCH_FFTS
+        cmake --build build_dbg
+        ctest --test-dir build_dbg --output-on-failure -j 4

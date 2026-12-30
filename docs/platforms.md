@@ -84,6 +84,11 @@ The comment at the top of `src/variants/x86_64.cmake` has the rules. The most im
   self-test `selftest_<id>_f32.cpp` or `selftest_<id>_f64.cpp`. Copy the self-test of another variant
   and change the name in it.
 
+### Debug builds by hand with MinGW
+
+With GCC for 64-bit Windows, use `-Og` and not `-O0` for the C++ sources. At `-O0`, this compiler stops
+with an internal error in the code for AVX and AVX-512. CMake adds `-Og` for the build type `Debug`.
+
 ### Several variants by hand
 
 A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, and include a header
