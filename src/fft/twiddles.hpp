@@ -59,8 +59,8 @@ from this table.
 #include "layout.hpp"
 #include "math_constants.hpp"
 
+#include <math.h>
 #include <cassert>
-#include <cmath>
 
 namespace {
 

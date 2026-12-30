@@ -17,7 +17,7 @@ for strict standard code. This file defines those that are missing.
 #ifndef PFFFT_FFT_MATH_CONSTANTS_HPP
 #define PFFFT_FFT_MATH_CONSTANTS_HPP
 
-#include <cmath>  // IWYU pragma: keep
+#include <math.h>  // IWYU pragma: keep
 
 #ifndef M_PI
 #  define M_PI 3.14159265358979323846

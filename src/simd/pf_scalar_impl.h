@@ -43,7 +43,7 @@ of four scalars. Otherwise, a vector is one scalar.
 #include "pf_may_alias.h"
 #include "pf_ops_settings.h"
 
-#include <cmath>
+#include <math.h>
 
 #ifdef PFFFT_SCALVEC_ENABLED
 namespace {

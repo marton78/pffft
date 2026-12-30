@@ -47,7 +47,7 @@ tied to SSE.
 #include "pf_mixer.h"
 #include "pf_cplx.h"
 
-#include <cmath>
+#include <math.h>
 #include <cstdlib>
 
 // Standard C++ does not define M_PI, so the file defines pi: in double (PI_D), for running phases

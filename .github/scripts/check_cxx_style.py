@@ -99,8 +99,8 @@ PARAM_GROUP = re.compile(r"parameter '\w+,' not found in the function declaratio
 
 # headers about which misc-include-cleaner is wrong
 INCLUDES_IGNORED = [
-    # <cmath> includes it
-    r"math\.h",
+    # the check wants <cmath> instead, which c_headers() does not allow
+    r"math\.h", r"cmath",
     # they have template specialisations, which the check does not count as used
     r"math_constants\.hpp", r"radix_(complex|real)_.*\.hpp", r"steps_real[48]\.hpp",
     r"cplx_block[48]\.hpp",
@@ -234,11 +234,16 @@ C_HEADERS = ("assert|complex|ctype|errno|fenv|float|inttypes|limits|locale|math|
              "stdint|stdio|stdlib|string|time|uchar|wchar|wctype")
 
 
-def c_headers(source):
-    """C++ files include <cmath> and so on, not the headers of C"""
+def c_headers(source, library=True):
+    """C++ files include <cstddef> and so on, not the headers of C. The
+    exception is <math.h> in the library: with <cmath>, Microsoft's compiler
+    writes into the object that it needs the C++ library (msvcprt). Programs
+    in C could not use the static library then."""
     for n, code in enumerate(source.code_lines):
         m = re.match(rf"\s*#\s*include\s*<({C_HEADERS})\.h>", code)
-        if m:
+        if library and re.match(r"\s*#\s*include\s*<cmath>", code):
+            yield n + 1, "<cmath>: include <math.h>, or a C program needs the C++ library on Windows"
+        elif m and not (library and m.group(1) == "math"):
             yield n + 1, f"<{m.group(1)}.h>: include <c{m.group(1)}>"
 
 
@@ -632,6 +637,8 @@ def rules_of(file, described):
         return TEXT_RULES | {"file-top": public_file_top}
     if BACKENDS.fullmatch(file):
         return TEXT_RULES | {"missing-member-comment": lambda source: missing_member_comments(source, described)}
+    if not file.startswith("src/"):
+        return TEXT_RULES | {"c-header": lambda source: c_headers(source, library=False)}
     return TEXT_RULES
 
 
@@ -657,8 +664,8 @@ TEXT_FIXTURES = [
     ("int a;\n#define A(x) \\\n  f(x)\nint b;\n", 2 * ["define-blank-line"]),
     ("#define A 1\n// B\n#define B(x) \\\n  f(x)\n\n", ["define-blank-line"]),
     ("#if A && \\\n    B\n// C\n#  define C(x) \\\n    f(x)\n#else\n#  define C(x) \\\n    g(x)\n#endif\n\n#define D 1\n", []),
-    ("#include <stddef.h>\n#  include <math.h>\n", 2 * ["c-header"]),
-    ("#include <cstddef>\n#include <arm_neon.h>\n#include <xmmintrin.h>\n#include \"stdint.h\"\n", []),
+    ("#include <stddef.h>\n#  include <cmath>\n", 2 * ["c-header"]),
+    ("#include <cstddef>\n#include <math.h>\n#include <arm_neon.h>\n#include <xmmintrin.h>\n#include \"stdint.h\"\n", []),
     ("p = (float *)q;\n", ["c-cast"]),
     ("#define N ((int)sizeof(a))\n", ["c-cast"]),
     ("return (Scalar)x;\n", ["c-cast"]),

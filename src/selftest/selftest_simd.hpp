@@ -30,8 +30,8 @@ linker adds the self-test only if the program calls one of its functions. `tests
 #include "pffft_types.h"
 #include "selftest_ops.hpp"
 
+#include <math.h>
 #include <cassert>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 

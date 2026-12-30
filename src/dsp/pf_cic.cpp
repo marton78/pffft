@@ -31,7 +31,7 @@ This file has one copy only: there are no SIMD variants of it.
 #include "pf_cplx.h"
 
 #include <climits>
-#include <cmath>
+#include <math.h>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>

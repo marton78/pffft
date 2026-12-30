@@ -93,7 +93,9 @@ which C sources include, which are not C++ files in this sense):
 - a class that declares one of the destructor, the copy and the move operations declares all five.
 - an empty line between definitions, before the comment of a class, between `#endif` and `#if`,
   and around a `#define` of more than one line.
-- `<cmath>`, `<cstddef>` and so on, not the headers of C.
+- `<cstddef>`, `<cstring>` and so on, not the headers of C. The exception is `<math.h>` in `src/`:
+  with `<cmath>`, Microsoft's compiler writes into the object that it needs the C++ library, and
+  then programs in C cannot use the static library.
 - `//` comments. `/* */` stays in macros of more than one line, for `/*name=*/` and unused
   parameters, and in the headers that C files include. In `src/`, a comment of more than 12 lines is
   a `/** */` block.
