@@ -435,6 +435,8 @@ if (INSTALL_TARGETS)
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
   install( FILES  ${INSTALL_HEADERS}  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pffft)
+  # the text of the licenses that the SPDX lines name
+  install( FILES  LICENSE.txt  DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/pffft)
 
   # If ${INSTALL_TARGETS} is empty, then the export "pffft-targets" will
   # not exist and the following command will fail so we must make it conditional
