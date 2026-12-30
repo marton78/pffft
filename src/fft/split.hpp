@@ -173,9 +173,8 @@ struct SplitPos
 The place of a composed real transform in its leaf blocks, for the sweeps
 `split_real_dein_composed()` and `split_real_inter_composed()`.
 
-Such a sweep handles eight consecutive vectors of a leaf block at a time. In this struct, they are
-called a row. (This is not the row of a pass.) The sweep handles the first row of all leaf blocks,
-then the second row of all leaf blocks and so on.
+Such a sweep handles eight consecutive vectors of a leaf block at a time: first the vectors 0 to 7
+of all leaf blocks, then the vectors 8 to 15 of all leaf blocks, and so on.
 
 It does not visit the leaf blocks in their order in the array. It starts with the leaf block that
 has element 0 of the transform, then comes the one that has element 1, and so on. This means that
@@ -186,9 +185,9 @@ struct only gives the start of each group.
 For example, with p_1 = 2, p_2 = 3 and leaf blocks of 16 vectors, the leaf blocks start at 0, 16,
 32, 48, 64 and 80, and M_1 is 48. The sweep visits these places:
 
-                 group 0     group 1     group 2
-    row 0         0, 48      16, 64      32, 80
-    row 1         8, 56      24, 72      40, 88
+                      group 0     group 1     group 2
+    first eight        0, 48      16, 64      32, 80
+    second eight       8, 56      24, 72      40, 88
 */
 struct LeafGroups
 {
@@ -199,7 +198,7 @@ struct LeafGroups
   /// of the group.
   SplitPos lower;
 
-  /// Goes to the first row of the first group.
+  /// Goes to the first eight vectors of the first group.
   /// @param passes  the passes of the levels, from the top level down
   /// @param levels  the number of levels
   void init(const Pass* passes, int levels)
@@ -209,20 +208,21 @@ struct LeafGroups
     for (int l = 1; l < levels; ++l) count *= passes[l].ip;
   }
 
-  /// Finds the current row of the first leaf block in the current group.
-  /// @returns the number of its first vector, counted from the start of the array of leaf blocks
+  /// Finds the current eight vectors of the first leaf block in the current group.
+  /// @returns the number of the first of them, counted from the start of the array of leaf blocks
   ALWAYS_INLINE(size_t) offset() const { return lower.off; }
 
   /// Goes to the next group. Not for a transform with a single level.
   ALWAYS_INLINE(void) next_group() { lower.next(); }
 
-  /// Goes to the next row of the first group. To be called after the last group.
+  /// Goes back to the first group, and there to the next eight vectors of the leaf blocks. To be
+  /// called after the last group.
   ///
   /// With several levels, `next_group()` has been called after the last group too. That has gone
   /// back to the first group, one vector further. So only seven vectors are missing.
   ///
   /// @param levels  the number of levels
-  ALWAYS_INLINE(void) next_row(int levels) { lower.off += levels > 1 ? 7 : 8; }
+  ALWAYS_INLINE(void) next_eight(int levels) { lower.off += levels > 1 ? 7 : 8; }
 };
 
 /**
@@ -498,7 +498,7 @@ template <class L> struct Split
         }
         if (plan.levels > 1) groups.next_group();
       }
-      groups.next_row(plan.levels);
+      groups.next_eight(plan.levels);
     }
   }
 
@@ -542,7 +542,7 @@ template <class L> struct Split
         }
         if (plan.levels > 1) groups.next_group();
       }
-      groups.next_row(plan.levels);
+      groups.next_eight(plan.levels);
     }
   }
 

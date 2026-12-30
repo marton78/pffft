@@ -37,19 +37,19 @@ next (`split.hpp`).
 - Forward, the loop loads the p interleaved elements of a butterfly, uninterleaves them in
   registers, and computes the butterfly.
 - Backward, preprocess makes four elements at a time from a block of the step (8 vectors, see
-  `steps/cplx_block.hpp`). The code calls such a block of the step a group: the group number G makes
-  the elements 4G to 4G + 3. So M must be a multiple of 4 (`fused()`).
+  `steps/cplx_block.hpp`): block k makes the elements 4k to 4k + 3. So M must be a multiple of 4
+  (`fused()`).
 
-  The loop does not go from group to group, because this has too many streams. An ordered spectrum
-  has 4 streams for each of the p rows, and reading 4p streams in turn takes more time than the
-  fusion saves. Small chunks do not help either. So the loop divides the rows into large chunks
-  (`chunk_bytes`). It preprocesses the first chunk of row 0, then the first chunk of row 1 and so
-  on, into an array for intermediate results. Then it runs the pass over these p chunks, and goes on
-  with the second chunk of each row.
+  The loop does not preprocess one block of each row in turn, because this has too many streams. An
+  ordered spectrum has 4 streams for each of the p rows, and reading 4p streams in turn takes more
+  time than the fusion saves. Small chunks do not help either. So the loop divides the rows into
+  large chunks (`chunk_bytes`). It preprocesses the first chunk of row 0, then the first chunk of
+  row 1 and so on, into an array for intermediate results. Then it runs the pass over these p
+  chunks, and goes on with the second chunk of each row.
 
 **In place.** With `l1` = 1, the p outputs of a butterfly have the same places as its p inputs. The
 loop reads all inputs of an iteration before it writes, so the input and the output can be the same
-array. Preprocess also writes the elements of a group to the place that it has read. Only the
+array. Preprocess also writes the elements of a block to the place that it has read. Only the
 reorder reads from other places. So the ordered backward transform needs different arrays.
 
 **Why the loops are here,** and not in `CplxPass`: if the loops of the passes could also do the step
@@ -129,28 +129,28 @@ template <class L> struct SplitTop
   /// use them.
   static constexpr bool has_backward_modes = L::lanes == 4;
 
-  /// Computes four elements of the output of preprocess, from one group (a block of the step).
+  /// Computes four elements of the output of preprocess, from one block of the step.
   /// @param mode    `preprocess` or `reorder_preprocess`
   /// @param in      the spectrum, in the internal or in the canonical order
-  /// @param G       the number of the group. The results are the elements 4G to 4G + 3.
-  /// @param groups  the number of groups in the whole array
+  /// @param k       the number of the block. The results are the elements 4k to 4k + 3.
+  /// @param blocks  the number of blocks in the whole array
   /// @param e       the twiddles between the lanes
   /// @param x       gets the elements: 8 vectors, the real and the imaginary parts in turn
-  static ALWAYS_INLINE(void) pre_group(SplitTopMode mode, const Vec* in, size_t G, size_t groups,
-                                       const Vec* e, Vec* x)
+  static ALWAYS_INLINE(void) preprocess_block(SplitTopMode mode, const Vec* in, size_t k,
+                                              size_t blocks, const Vec* e, Vec* x)
   {
     CplxBlock<L> block;
     if (mode == SplitTopMode::preprocess) {
-      block.load(in + L::block_vecs * G);
+      block.load(in + L::block_vecs * k);
     } else {
       // Not with the four pointers of CplxBlock::ordered_input(): the loops would get longer.
-      const Vec* g = in + 2 * G;
-      UNINTERLEAVE2(g[0], g[1], block.r0, block.i0);
-      UNINTERLEAVE2(g[2 * groups], g[2 * groups + 1], block.r1, block.i1);
-      UNINTERLEAVE2(g[4 * groups], g[4 * groups + 1], block.r2, block.i2);
-      UNINTERLEAVE2(g[6 * groups], g[6 * groups + 1], block.r3, block.i3);
+      const Vec* from = in + 2 * k;
+      UNINTERLEAVE2(from[0], from[1], block.r0, block.i0);
+      UNINTERLEAVE2(from[2 * blocks], from[2 * blocks + 1], block.r1, block.i1);
+      UNINTERLEAVE2(from[4 * blocks], from[4 * blocks + 1], block.r2, block.i2);
+      UNINTERLEAVE2(from[6 * blocks], from[6 * blocks + 1], block.r3, block.i3);
     }
-    block.preprocess(e + L::block_twiddles * G);
+    block.preprocess(e + L::block_twiddles * k);
     block.template store_transposed<BlockStore::plain>(x);
   }
 
@@ -288,20 +288,21 @@ template <class L> struct SplitTop
         bfly<D>(p, x, ch, i, ido, wa, flags);
       }
     } else if constexpr (has_backward_modes) {
-      // The numbers of groups: in the whole array, in a row (Mg), in the current chunk (gn), and in
-      // a full chunk (C). The chunk of row j is in tmp from vector 8*j*C on.
-      size_t groups = size_t(p) * M / 4, Mg = M / 4, gn;
+      // The numbers of blocks of the step: in the whole array, in a row, in the current chunk, and
+      // in a full chunk (C). The chunk of row j is in tmp from vector 8*j*C on.
+      size_t blocks = size_t(p) * M / 4, row_blocks = M / 4, chunk_blocks;
       size_t C = chunk / (8 * sizeof(Vec));
-      if (C > Mg) C = Mg;
+      if (C > row_blocks) C = row_blocks;
       if (C < 1) C = 1;
-      for (size_t g0 = 0; g0 < Mg; g0 += gn) {
-        gn = Mg - g0 < C ? Mg - g0 : C;
+      // k0 is the first block of the chunk in its row, k a block in the chunk
+      for (size_t k0 = 0; k0 < row_blocks; k0 += chunk_blocks) {
+        chunk_blocks = row_blocks - k0 < C ? row_blocks - k0 : C;
         for (int j = 0; j < p; ++j) {
-          for (size_t g = 0; g < gn; ++g) {
-            pre_group(mode, in, j * Mg + g0 + g, groups, e, tmp + 8 * (j * C + g));
+          for (size_t k = 0; k < chunk_blocks; ++k) {
+            preprocess_block(mode, in, j * row_blocks + k0 + k, blocks, e, tmp + 8 * (j * C + k));
           }
         }
-        for (int i = 0; i < int(8 * gn); i += 2 * ne) {
+        for (int i = 0; i < int(8 * chunk_blocks); i += 2 * ne) {
           for (int s = 0; s < ne; ++s) {
             for (int j = 0; j < p; ++j) {
               const size_t from = 8 * j * C + i + 2 * s;
@@ -310,7 +311,7 @@ template <class L> struct SplitTop
               x[to + 1]         = tmp[from + 1];
             }
           }
-          bfly<D>(p, x, ch, int(8 * g0) + i, ido, wa, flags);
+          bfly<D>(p, x, ch, int(8 * k0) + i, ido, wa, flags);
         }
       }
     }
