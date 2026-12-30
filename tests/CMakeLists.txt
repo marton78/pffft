@@ -275,7 +275,9 @@ endforeach()
 # includes nothing but the header. A header that lacks an include, or a guard
 # in a cycle of includes, stops the build. The include path is that of a build by
 # hand (README.md), without src/. The headers get no definitions, as in an editor
-# that does not know the build. Most functions are unused here, and the code
+# that does not know the build. Windows is the exception: without
+# PFFFT_STATIC_DEFINE, the public functions are dllimport there, and a header of
+# the self-test defines some of them. Most functions are unused here, and the code
 # does not matter.
 set(_glob_depends "")
 if (NOT CMAKE_VERSION VERSION_LESS 3.12)
@@ -299,6 +301,9 @@ pffft_kernel_cxx_flags(pffft_headers_alone)
 target_set_cxx_arch_flags(pffft_headers_alone)
 target_activate_cxx_compiler_warnings(pffft_headers_alone)
 target_include_directories(pffft_headers_alone PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
+if (WIN32 OR CYGWIN)
+  target_compile_definitions(pffft_headers_alone PRIVATE PFFFT_STATIC_DEFINE)
+endif()
 if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
   target_compile_options(pffft_headers_alone PRIVATE -Wno-unused-function /Od)
 else()
