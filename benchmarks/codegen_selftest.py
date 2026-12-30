@@ -368,6 +368,7 @@ NAMES = {
     "??$passf4@$07@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<8>",
     "??$passf4@$0BF@@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<21>",
     "??$passf4@$0?0@?$Cplx4@H@?A0xCD73FA8F@@SAXHPEBMPEAM@Z": "passf4<-1>",
+    "?make_setup@@YAPEAUPFFFT_Setup@@HW4pffft_transform_t@@AEBUpffft_tuning_t@@@Z": "make_setup",
     "passf4_ps.constprop.0": "passf4_ps",
     "split_top_ps.part.0.isra.0": "split_top_ps",
     "radf4_ps.cold": "radf4_ps.cold",

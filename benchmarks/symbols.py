@@ -287,7 +287,9 @@ def _unqualified(text):
         elif c == ">":
             depth -= 1
         elif c == " " and depth == 0:
-            return (text[i + 1:].strip() or text) + lanes
+            # llvm-undname: "struct S * f", with the type of a function too
+            name = re.sub(r"^([\w:]+ )?[*&]\s+(?=\w)", "", text[i + 1:].strip())
+            return (name or text) + lanes
     return text + lanes
 
 
