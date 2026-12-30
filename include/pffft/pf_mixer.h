@@ -56,7 +56,7 @@ extern "C" {
 #endif
 
 
-// =================================================================================
+/* ============================================================================== */
 
 PFDSP_EXPORT int have_sse_shift_mixer_impl();
 
@@ -100,6 +100,8 @@ typedef struct shift_addfast_data_s
 } shift_addfast_data_t;
 
 PFDSP_EXPORT shift_addfast_data_t shift_addfast_init(float rate);
+/* sample n gets the phase starting_phase + (n+1) * 2*PI*rate: one sample ahead of
+ * the other algorithms */
 PFDSP_EXPORT float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_addfast_data_t* d, float starting_phase);
 PFDSP_EXPORT float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_addfast_data_t* d, float starting_phase);
 
@@ -132,7 +134,7 @@ PFDSP_EXPORT float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_d
 
 /* similar to shift_unroll_cc() - but, have fixed and limited precalc size
  * idea: smaller cache usage by table
- * size must be multiple of CSDR_SHIFT_LIMITED_SIMD (= 4)
+ * size must be multiple of PF_SHIFT_LIMITED_SIMD_SZ (= 4)
  */
 #define PF_SHIFT_LIMITED_UNROLL_SIZE  128
 #define PF_SHIFT_LIMITED_SIMD_SZ  4
@@ -233,6 +235,8 @@ PFDSP_EXPORT void shift_limited_unroll_C_sse_inp_c(complexf* in_out, int N_cplx,
 
 /* Recursive Quadrature Oscillator functions "recursive_osc"
  * see https://www.vicanek.de/articles/QuadOsc.pdf
+ * The phase advances by PI*rate per sample here and in ALGO J: only half as much as in the
+ * other algorithms.
  */
 #define PF_SHIFT_RECURSIVE_SIMD_SZ  8
 typedef struct shift_recursive_osc_s
@@ -250,7 +254,7 @@ typedef struct shift_recursive_osc_conf_s
 PFDSP_EXPORT void shift_recursive_osc_init(float rate, float starting_phase, shift_recursive_osc_conf_t *conf, shift_recursive_osc_t *state);
 PFDSP_EXPORT void shift_recursive_osc_update_rate(float rate, shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state);
 
-/* size must be multiple of PF_SHIFT_LIMITED_SIMD_SZ */
+/* size must be multiple of PF_SHIFT_RECURSIVE_SIMD_SZ */
 /* starting_phase for next call is kept internal in state */
 PFDSP_EXPORT void shift_recursive_osc_cc(const complexf *input, complexf* output, int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state);
 PFDSP_EXPORT void shift_recursive_osc_inp_c(complexf* output, int size, const shift_recursive_osc_conf_t *conf, shift_recursive_osc_t* state);
