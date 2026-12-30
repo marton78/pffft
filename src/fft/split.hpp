@@ -389,10 +389,10 @@ template <class L> struct Split
     if (in == b) {
       assert(direction == PFFFT_BACKWARD);
       SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, b, first->wa, first->flags);
-      if (leaf) return Passes<L>::cfftf1_ps(first + 1, plan.end(), b, b, a, direction);
+      if (leaf) return Passes<L>::cfftf1_ps(first + 1, plan.end(), b, b, a, sign_of(direction));
     } else {
-      if (leaf) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, direction);
-      Passes<L>::cfft_pass_ps(*first, a, b, direction);
+      if (leaf) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, sign_of(direction));
+      Passes<L>::cfft_pass_ps(*first, a, b, sign_of(direction));
     }
     Vec* res = cfft_split_sub_ps(plan, first, b, a, b, direction, composed);
     if (composed) return res;

@@ -43,7 +43,7 @@ The complex pass of radix P. Each radix has a specialisation, in one of the file
 
 All specialisations of `CplxPass` and `RealPass` have the function `call()`, which runs one pass:
 
-    CplxPass<L, P>::call(flags, ido, l1, in, out, wa, direction)
+    CplxPass<L, P>::call(flags, ido, l1, in, out, wa, sign)
     RealPass<L, P>::call<D>(flags, ido, l1, in, out, wa)
 
     flags       the flags of the pass (pass_policy.hpp)
@@ -52,10 +52,10 @@ All specialisations of `CplxPass` and `RealPass` have the function `call()`, whi
     l1          the number of blocks
     in, out     the input and the output, l1*P*ido vectors each. They must not overlap.
     wa          the twiddles of the pass. butterflies.hpp says how they are arranged.
-    direction   the direction of the transform
+    sign        the sign of the transform (sign_of()), -1 or +1
 
-A complex pass gets the direction as an argument, because its kernels serve both directions. A real
-pass has separate kernels for the two directions, so the direction is a template argument.
+A complex pass gets the sign as an argument, because its kernels serve both directions. A real pass
+has separate kernels for the two directions, so the direction is a template argument.
 
 The passes of radix 8 and 6 are always the last ones in the order of the factors (`factors.hpp`).
 There, a row has only one element, and all twiddles are 1. So these passes ignore `wa`, and `ido`
@@ -90,9 +90,11 @@ from radix to radix, because tools find a kernel in the compiled library by its 
 
 A complex kernel gets the sign of the transform at run time, -1 or +1, and has the loops for both
 directions inside. In the loops, the direction is a template argument. So a product with the sign,
-such as `sign*wa[i+1]`, is only a change of the sign, or needs no operation at all. The kernels get
-the sign (`sign_of()`) as a Scalar, and not the direction. With the direction, the compilers make
-some kernels longer, with more stack accesses.
+such as `sign*wa[i+1]`, is only a change of the sign, or needs no operation at all.
+
+The functions that run the passes get the sign and not the direction, and the kernels get it as a
+Scalar. With the direction, the compilers make some of these functions longer. In the kernels, they
+also need more stack accesses then.
 
 Other files use the parts too: `short_transform.hpp` calls `body()`, to have the loops of all passes
 in one function, and `split_top.hpp` calls the butterflies of the complex passes. `split.hpp` calls

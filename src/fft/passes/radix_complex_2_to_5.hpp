@@ -131,11 +131,11 @@ template <class L> struct CplxPass<L, 2>
   /// @param ido, l1    the vectors in a row, and the number of blocks
   /// @param cc, ch     the input and the output
   /// @param wa         the twiddles of the pass: `ido` scalars for each leg, from leg 1 on
-  /// @param direction  forward or backward
+  /// @param sign       the sign of the transform, from `sign_of()`
   static ALWAYS_INLINE(void) call(int /* flags */, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Direction direction)
+                                  Vec* RESTRICT ch, const Scalar* wa, int sign)
   {
-    passf2(ido, l1, cc, ch, wa, sign_of(direction));
+    passf2(ido, l1, cc, ch, wa, sign);
   }
 };
 }  // namespace
@@ -240,12 +240,12 @@ template <class L> struct CplxPass<L, 3>
   /// @param ido, l1    the vectors in a row, and the number of blocks
   /// @param cc, ch     the input and the output
   /// @param wa         the twiddles of the pass: `ido` scalars for each leg, from leg 1 on
-  /// @param direction  forward or backward
+  /// @param sign       the sign of the transform, from `sign_of()`
   static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Direction direction)
+                                  Vec* RESTRICT ch, const Scalar* wa, int sign)
   {
     with_flags<L, 0, PASS_PREFETCH>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
-      passf3<F>(ido, l1, cc, ch, wa, wa + ido, sign_of(direction));
+      passf3<F>(ido, l1, cc, ch, wa, wa + ido, sign);
     });
   }
 };
@@ -694,13 +694,13 @@ template <class L> struct CplxPass<L, 4>
   @param ido, l1    the vectors in a row, and the number of blocks
   @param cc, ch     the input and the output
   @param wa         the twiddles of the pass: `ido` scalars for each leg, from leg 1 on
-  @param direction  forward or backward
+  @param sign       the sign of the transform, from `sign_of()`
   */
   static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Direction direction)
+                                  Vec* RESTRICT ch, const Scalar* wa, int sign)
   {
     const auto kernel = [&](auto F) ALWAYS_INLINE_LAMBDA {
-      passf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, sign_of(direction));
+      passf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, sign);
     };
     if (L::has_wide && ido == 2 && (flags & PASS_RE_IM_4)) {
       with_flags<L, PASS_RE_IM_4, lines | PASS_PREFETCH>(flags, kernel);
@@ -863,11 +863,11 @@ template <class L> struct CplxPass<L, 5>
   /// @param ido, l1    the vectors in a row, and the number of blocks
   /// @param cc, ch     the input and the output
   /// @param wa         the twiddles of the pass: `ido` scalars for each leg, from leg 1 on
-  /// @param direction  forward or backward
+  /// @param sign       the sign of the transform, from `sign_of()`
   static ALWAYS_INLINE(void) call(int /* flags */, int ido, int l1, const Vec* RESTRICT cc,
-                                  Vec* RESTRICT ch, const Scalar* wa, Direction direction)
+                                  Vec* RESTRICT ch, const Scalar* wa, int sign)
   {
-    passf5(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido, sign_of(direction));
+    passf5(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido, wa + 3 * ido, sign);
   }
 };
 }  // namespace

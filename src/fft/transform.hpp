@@ -297,7 +297,8 @@ template <class L> struct Transform
         passed = Passes<L>::cfftf_interleaved_ps(plan.first(), plan.end(), in, a, b);
       } else {
         uninterleave(setup->Ncvec, in, b);
-        passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, out, work, PFFFT_FORWARD);
+        passed =
+            Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, out, work, sign_of(PFFFT_FORWARD));
       }
       cplx_finish(setup, passed, out, ordered);
       return out;
@@ -467,7 +468,8 @@ template <class L> struct Transform
     if (direction == PFFFT_FORWARD) {
       if (setup->transform == PFFFT_REAL)
         result = Passes<L>::rfftf1_ps(plan.first(), plan.end(), in, b, a);
-      else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, PFFFT_FORWARD);
+      else
+        result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, sign_of(PFFFT_FORWARD));
       if (ordered) {
         Reorder<L>::zreorder(setup, result, out, PFFFT_FORWARD);
         result = out;
@@ -479,7 +481,8 @@ template <class L> struct Transform
       }
       if (setup->transform == PFFFT_REAL)
         result = Passes<L>::rfftb1_ps(plan.first(), plan.end(), in, b, a);
-      else result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, PFFFT_BACKWARD);
+      else
+        result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), in, b, a, sign_of(PFFFT_BACKWARD));
     }
     if (result != out) {
       // only possible in place
@@ -527,7 +530,7 @@ template <class L> struct Transform
         }
       } else {
         uninterleave(Ncvec, in, b);
-        passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, a, b, PFFFT_FORWARD);
+        passed = Passes<L>::cfftf1_ps(plan.first(), plan.end(), b, a, b, sign_of(PFFFT_FORWARD));
         result = Passes<L>::other(passed, out, work);
         cplx_finish(setup, passed, result, ordered);
       }
@@ -544,7 +547,8 @@ template <class L> struct Transform
         // The input is never a here, also not in place: a complex transform shorter than 48 has a
         // single pass, so a is the work array.
         cplx_prepare(setup, in, a, ordered);
-        result = Passes<L>::cfftf1_ps(plan.first(), plan.end(), a, out, work, PFFFT_BACKWARD);
+        result =
+            Passes<L>::cfftf1_ps(plan.first(), plan.end(), a, out, work, sign_of(PFFFT_BACKWARD));
         for (int k = 0; k < Ncvec; ++k) {
           INTERLEAVE2_AT(result[k * 2], result[k * 2 + 1], result, k * 2);
         }

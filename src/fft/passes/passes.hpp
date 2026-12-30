@@ -204,14 +204,14 @@ template <class L> struct Passes
   /// Runs one pass of a complex transform.
   /// @param pass       the pass
   /// @param in, out    its input and its output, which must not overlap
-  /// @param direction  forward or backward
-  static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, Direction direction)
+  /// @param sign       the sign of the transform, from `sign_of()`
+  static ALWAYS_INLINE(void) cfft_pass_ps(Pass pass, const Vec* in, Vec* out, int sign)
   {
     // The number of vectors in a row. If each call below computes this number, Clang and GCC make
     // the drivers longer. The variable must not be const: GCC 7 stops with an internal error then.
     int row = 2 * pass.ido;
     CplxPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      CplxPass<L, P>::call(pass.flags, row, pass.l1, in, out, pass.wa, direction);
+      CplxPass<L, P>::call(pass.flags, row, pass.l1, in, out, pass.wa, sign);
     });
   }
 
@@ -282,12 +282,12 @@ template <class L> struct Passes
   /// @param end        the end of the range, one pass behind the last one. The range can be empty.
   /// @param arrays     the arrays of the first pass. After the call, `arrays.in` is the output of
   ///                   the last pass.
-  /// @param direction  forward or backward
+  /// @param sign       the sign of the transform, from `sign_of()`
   static ALWAYS_INLINE(void) cfft_passes(const Pass* first, const Pass* end, PassArrays& arrays,
-                                         Direction direction)
+                                         int sign)
   {
     for (const Pass* pass = first; pass != end; ++pass) {
-      cfft_pass_ps(*pass, arrays.in, arrays.out, direction);
+      cfft_pass_ps(*pass, arrays.in, arrays.out, sign);
       arrays.swap();
     }
   }
@@ -298,14 +298,15 @@ template <class L> struct Passes
   /// @param end           the end of the range, one pass behind the last one
   /// @param input         the input: a third array or one of the work arrays
   /// @param work1, work2  the two arrays that the passes write in turn
-  /// @param direction     forward or backward
+  /// @param sign          the sign of the transform, from `sign_of()`. With the direction instead,
+  ///                      GCC and Clang make this driver longer.
   /// @returns the array with the result, `work1` or `work2`
   static NEVER_INLINE(Vec*) cfftf1_ps(const Pass* first, const Pass* end, const Vec* input,
-                                      Vec* work1, Vec* work2, Direction direction)
+                                      Vec* work1, Vec* work2, int sign)
   {
     assert(first != end);
     PassArrays arrays(input, work1, work2);
-    cfft_passes(first, end, arrays, direction);
+    cfft_passes(first, end, arrays, sign);
     return arrays.result();
   }
 
@@ -335,7 +336,7 @@ template <class L> struct Passes
     SplitTop<L>::template call_mode<SplitTopMode::uninterleave>(
         first->ip, first->ido, input, x, first->wa, nullptr, nullptr, 0, first->flags);
     PassArrays arrays(x, x, y);
-    cfft_passes(first + 1, end, arrays, PFFFT_FORWARD);
+    cfft_passes(first + 1, end, arrays, sign_of(PFFFT_FORWARD));
     return arrays.result();
   }
 
@@ -354,7 +355,7 @@ template <class L> struct Passes
   {
     PassArrays  arrays(input, work1, work2);
     const Pass* last = end - 1;
-    cfft_passes(first, last, arrays, PFFFT_BACKWARD);
+    cfft_passes(first, last, arrays, sign_of(PFFFT_BACKWARD));
     // With four or eight lanes, factorize_complex() always puts an 8, a 6 or a 4 last.
     RadixList<8, 6, 4>::dispatch(last->ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
       CplxPass<L, P>::backward_interleaved(last->flags, last->l1, arrays.in, arrays.out);

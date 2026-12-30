@@ -254,14 +254,14 @@ template <class L> struct CplxPass<L, 8>
   /// @param ido        the vectors in a row, always 2
   /// @param l1         the number of blocks
   /// @param cc, ch     the input and the output
-  /// @param direction  forward or backward
+  /// @param sign       the sign of the transform, from `sign_of()`
   static ALWAYS_INLINE(void) call(int flags, [[maybe_unused]] int ido, int l1,
                                   const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* /* wa */,
-                                  Direction direction)
+                                  int sign)
   {
     assert(ido == 2);
     with_flags<L, 0, PASS_RE_IM_8 | PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf8<F>(l1, cc, ch, sign_of(direction)); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf8<F>(l1, cc, ch, sign); });
   }
 
   /// Runs the pass of a backward transform and stores the output interleaved.
@@ -480,14 +480,14 @@ template <class L> struct CplxPass<L, 6>
   /// @param ido        the vectors in a row, always 2
   /// @param l1         the number of blocks
   /// @param cc, ch     the input and the output
-  /// @param direction  forward or backward
+  /// @param sign       the sign of the transform, from `sign_of()`
   static ALWAYS_INLINE(void) call(int flags, [[maybe_unused]] int ido, int l1,
                                   const Vec* RESTRICT cc, Vec* RESTRICT ch, const Scalar* /* wa */,
-                                  Direction direction)
+                                  int sign)
   {
     assert(ido == 2);
     with_flags<L, 0, PASS_RE_IM_6 | PASS_PREFETCH>(
-        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf6<F>(l1, cc, ch, sign_of(direction)); });
+        flags, [&](auto F) ALWAYS_INLINE_LAMBDA { passf6<F>(l1, cc, ch, sign); });
   }
 
   /// Runs the pass of a backward transform and stores the output interleaved.
