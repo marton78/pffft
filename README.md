@@ -85,6 +85,11 @@ If you move from an older version:
 - **Some targets need a stricter alignment:** 16 bytes for `float` on OpenBSD for 64-bit Arm and in
   64-bit Arm builds with `-mstrict-align`. On 32-bit Arm with NEON, 8 bytes were always needed, and
   16 on Android. The headers now say so.
+- **The phase of most mixers of PFDSP is more exact.** They compute it in `double`, so that it
+  hardly drifts in a long signal. The recursive oscillators are as before. The field
+  `phase_increment` of `shift_addfast_data_t` and `shift_unroll_data_t` is now a `double`, so
+  compile programs that use them with the new header. `shift_math_cc()` and `shift_table_cc()` give
+  slightly different results if you split a signal into several calls.
 - **C++ programs that use `pffft.hpp`:** compile all objects with the new header, or functions that
   take a `pffft::Tuning` or `pffft::TransformType` do not link. Write the names of the C interface,
   such as `PFFFT_REAL`, without `pffft::detail::`.

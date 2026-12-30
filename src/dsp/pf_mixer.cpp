@@ -50,28 +50,33 @@ tied to SSE.
 #include <cmath>
 #include <cstdlib>
 
-// Standard C++ does not define M_PI, so the file defines pi: in double (PI_D), for the code that
-// takes whole turns off a phase at once, and in float (PI). The float PI is off by 8.7e-8. The
-// loops of shift_math_cc() and shift_table_cc(), and the functions that make tables, wrap their
-// running phase with PI. So their phase also drifts by 1.7e-7 radians per turn that is taken off.
+// Standard C++ does not define M_PI, so the file defines pi: in double (PI_D), for running phases
+// and for taking whole turns off a phase, and in float (PI).
 #define PI_D 3.14159265358979323846
 #define PI float(PI_D)
 
-/// Computes the phase for the next call of a mixer that returns it: p + n·w, brought into the
-/// range from -π to π.
+/// Returns the phase increment per sample in double.
 ///
-/// The computation is in double. n·w is many turns for a long block, and its rounding in float
-/// would be an error of the phase. The turns that are taken off are of 2·PI_D, not 2·PI, because
-/// the error of the float PI grows with every turn.
+/// @param rate  turns per sample
+/// @returns 2π·rate
+static double increment_of(float rate)
+{
+    return 2 * PI_D * double(rate);
+}
+
+/// Computes the phase of sample n: p + n·w, brought into the range from -π to π.
 ///
-/// @param p  the starting phase of this call
-/// @param n  the number of samples of this call
+/// The computation is in double. A sum in float that adds w for each sample would round n times.
+/// After a million samples, its error can be more than 0.1 radians.
+///
+/// @param p  the phase of sample 0
+/// @param n  the number of the sample
 /// @param w  the phase increment per sample
 /// @returns the phase
-static float next_phase(float p, int n, float w)
+static double phase_at(float p, int n, double w)
 {
-    double a = double(p) + double(n) * double(w);
-    return float(a - rint(a * (1.0 / (2 * PI_D))) * (2 * PI_D));
+    double a = double(p) + double(n) * w;
+    return a - rint(a * (1.0 / (2 * PI_D))) * (2 * PI_D);
 }
 
 // ---- the macros of the compiler and the target ----
@@ -198,24 +203,24 @@ int have_sse_shift_mixer_impl()
 /// @returns the phase of the next sample, in [0, 2π]
 float shift_math_cc(const complexf *input, complexf* output, int input_size, float rate, float starting_phase)
 {
-    rate*=2;
-    float phase=starting_phase;
-    float phase_increment=rate*PI;
+    // in double: a sum in float would round at every sample, and the phase would drift
+    double phase=starting_phase;
+    const double phase_increment=increment_of(rate);
     float cosval, sinval;
     for(int i=0;i<input_size; i++)
     {
-        cosval=cosf(phase);
-        sinval=sinf(phase);
+        cosval=cosf(float(phase));
+        sinval=sinf(float(phase));
         // the sample in, times the phasor cosval + i*sinval
         const complexf& in = input[i];
         complexf& out = output[i];
         out.i=cosval*in.i-sinval*in.q;
         out.q=sinval*in.i+cosval*in.q;
         phase+=phase_increment;
-        while(phase>2*PI) phase-=2*PI;
-        while(phase<0) phase+=2*PI;
+        while(phase>2*PI_D) phase-=2*PI_D;
+        while(phase<0) phase+=2*PI_D;
     }
-    return phase;
+    return float(phase);
 }
 
 // ---- algorithm B: a table of sines ----
@@ -261,16 +266,16 @@ void shift_table_deinit(shift_table_data_t table_data)
 /// @returns the phase of the next sample, in [0, 2π]
 float shift_table_cc(complexf* input, complexf* output, int input_size, float rate, shift_table_data_t table_data, float starting_phase)
 {
-    rate*=2;
     // The quadrant and the index below need a phase in [0, 2*PI], as the loop keeps it. So whole
-    // turns are taken off the starting phase, in double, which is exact enough and quick for a
-    // large one.
-    float phase=float(starting_phase-floor(starting_phase/(2*PI_D))*(2*PI_D));
-    float phase_increment=rate*PI;
+    // turns are taken off the starting phase. The running phase is in double, as in
+    // shift_math_cc().
+    double running_phase=starting_phase-floor(starting_phase/(2*PI_D))*(2*PI_D);
+    const double phase_increment=increment_of(rate);
     float cosval, sinval;
     for(int i=0;i<input_size; i++)
     {
         int sin_index, cos_index, temp_index, sin_sign, cos_sign;
+        const float phase=float(running_phase);
         // 0 to 3, and 4 at exactly 2*PI, where the index 0 gives sin 0 and cos about 1
         int quadrant=int(phase/(PI/2.0f));
         float vphase=phase-quadrant*(PI/2.0f);
@@ -294,11 +299,11 @@ float shift_table_cc(complexf* input, complexf* output, int input_size, float ra
         complexf& out = output[i];
         out.i=cosval*in.i-sinval*in.q;
         out.q=sinval*in.i+cosval*in.q;
-        phase+=phase_increment;
-        while(phase>2*PI) phase-=2*PI;
-        while(phase<0) phase+=2*PI;
+        running_phase+=phase_increment;
+        while(running_phase>2*PI_D) running_phase-=2*PI_D;
+        while(running_phase<0) running_phase+=2*PI_D;
     }
-    return phase;
+    return float(running_phase);
 }
 
 // ---- algorithm C: one block of 4 samples at a time ----
@@ -310,11 +315,12 @@ float shift_table_cc(complexf* input, complexf* output, int input_size, float ra
 shift_addfast_data_t shift_addfast_init(float rate)
 {
     shift_addfast_data_t output;
-    output.phase_increment=2*rate*PI;
+    output.phase_increment=increment_of(rate);
     for(int i=0;i<4;i++)
     {
-        output.dsin[i]=sinf(output.phase_increment*(i+1));
-        output.dcos[i]=cosf(output.phase_increment*(i+1));
+        const double myphase = phase_at(0, i + 1, output.phase_increment);
+        output.dsin[i]=float(sin(myphase));
+        output.dcos[i]=float(cos(myphase));
     }
     return output;
 }
@@ -373,7 +379,7 @@ float shift_addfast_cc(complexf *input, complexf* output, int input_size, shift_
         cos_start = cos_vals_3;
         sin_start = sin_vals_3;
     }
-    return next_phase(starting_phase, input_size, d->phase_increment);
+    return float(phase_at(starting_phase, input_size, d->phase_increment));
 }
 
 #undef SADF_L2
@@ -419,7 +425,7 @@ PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_ad
         cos_start = cos_vals_3;
         sin_start = sin_vals_3;
     }
-    return next_phase(starting_phase, N_cplx, d->phase_increment);
+    return float(phase_at(starting_phase, N_cplx, d->phase_increment));
 }
 
 #undef SADF_L1
@@ -438,18 +444,15 @@ PF_MIXER_NO_SLP float shift_addfast_inp_c(complexf *in_out, int N_cplx, shift_ad
 shift_unroll_data_t shift_unroll_init(float rate, int size)
 {
     shift_unroll_data_t output;
-    output.phase_increment=2*rate*PI;
+    output.phase_increment=increment_of(rate);
     output.size = size;
     output.dsin=static_cast<float*>(malloc(sizeof(float)*size));
     output.dcos=static_cast<float*>(malloc(sizeof(float)*size));
-    float myphase = 0;
     for(int i=0;i<size;i++)
     {
-        myphase += output.phase_increment;
-        while(myphase>PI) myphase-=2*PI;
-        while(myphase<-PI) myphase+=2*PI;
-        output.dsin[i]=sinf(myphase);
-        output.dcos[i]=cosf(myphase);
+        const double myphase = phase_at(0, i + 1, output.phase_increment);
+        output.dsin[i]=float(sin(myphase));
+        output.dcos[i]=float(cos(myphase));
     }
     return output;
 }
@@ -491,7 +494,7 @@ float shift_unroll_cc(complexf *input, complexf* output, int input_size, shift_u
         cos_val = cos_start * d->dcos[i] - sin_start * d->dsin[i];
         sin_val = sin_start * d->dcos[i] + cos_start * d->dsin[i];
     }
-    return next_phase(starting_phase, input_size, d->phase_increment);
+    return float(phase_at(starting_phase, input_size, d->phase_increment));
 }
 
 /// `shift_unroll_cc()` in place.
@@ -516,7 +519,7 @@ float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, flo
         cos_val = cos_start * d->dcos[i] - sin_start * d->dsin[i];
         sin_val = sin_start * d->dcos[i] + cos_start * d->dsin[i];
     }
-    return next_phase(starting_phase, size, d->phase_increment);
+    return float(phase_at(starting_phase, size, d->phase_increment));
 }
 
 
@@ -530,15 +533,13 @@ float shift_unroll_inp_c(complexf* in_out, int size, shift_unroll_data_t* d, flo
 shift_limited_unroll_data_t shift_limited_unroll_init(float rate)
 {
     shift_limited_unroll_data_t output;
-    output.phase_increment=2*rate*PI;
-    float myphase = 0;
+    const double w = increment_of(rate);
+    output.phase_increment=float(w);
     for(int i=0; i < PF_SHIFT_LIMITED_UNROLL_SIZE; i++)
     {
-        myphase += output.phase_increment;
-        while(myphase>PI) myphase-=2*PI;
-        while(myphase<-PI) myphase+=2*PI;
-        output.dcos[i] = cosf(myphase);
-        output.dsin[i] = sinf(myphase);
+        const double myphase = phase_at(0, i + 1, w);
+        output.dcos[i] = float(cos(myphase));
+        output.dsin[i] = float(sin(myphase));
     }
     output.complex_phase.i = 1.0F;
     output.complex_phase.q = 0.0F;
@@ -659,21 +660,15 @@ function sets them to 0, and no function reads them.
 shift_limited_unroll_A_sse_data_t shift_limited_unroll_A_sse_init(float relative_freq, float phase_start_rad)
 {
     shift_limited_unroll_A_sse_data_t output;
-    float myphase;
+    const double w = increment_of(relative_freq);
 
-    output.phase_increment = 2*relative_freq*PI;
+    output.phase_increment = float(w);
 
-    myphase = 0.0F;
     for (int i = 0; i < PF_SHIFT_LIMITED_UNROLL_SIZE + PF_SHIFT_LIMITED_SIMD_SZ; i += PF_SHIFT_LIMITED_SIMD_SZ)
     {
-        for (int k = 0; k < PF_SHIFT_LIMITED_SIMD_SZ; k++)
-        {
-            myphase += output.phase_increment;
-            while(myphase>PI) myphase-=2*PI;
-            while(myphase<-PI) myphase+=2*PI;
-        }
-        output.dcos[i] = cosf(myphase);
-        output.dsin[i] = sinf(myphase);
+        const double myphase = phase_at(0, i + PF_SHIFT_LIMITED_SIMD_SZ, w);
+        output.dcos[i] = float(cos(myphase));
+        output.dsin[i] = float(sin(myphase));
         for (int k = 1; k < PF_SHIFT_LIMITED_SIMD_SZ; k++)
         {
             output.dcos[i+k] = output.dcos[i];
@@ -684,14 +679,11 @@ shift_limited_unroll_A_sse_data_t shift_limited_unroll_A_sse_init(float relative
     output.dcos_blk = 0.0F;
     output.dsin_blk = 0.0F;
 
-    myphase = phase_start_rad;
     for (int i = 0; i < PF_SHIFT_LIMITED_SIMD_SZ; i++)
     {
-        output.phase_state_i[i] = cosf(myphase);
-        output.phase_state_q[i] = sinf(myphase);
-        myphase += output.phase_increment;
-        while(myphase>PI) myphase-=2*PI;
-        while(myphase<-PI) myphase+=2*PI;
+        const double myphase = phase_at(phase_start_rad, i, w);
+        output.phase_state_i[i] = float(cos(myphase));
+        output.phase_state_q[i] = float(sin(myphase));
     }
     return output;
 }
@@ -801,21 +793,15 @@ function sets them to 0, and no function reads them.
 shift_limited_unroll_B_sse_data_t shift_limited_unroll_B_sse_init(float relative_freq, float phase_start_rad)
 {
     shift_limited_unroll_B_sse_data_t output;
-    float myphase;
+    const double w = increment_of(relative_freq);
 
-    output.phase_increment = 2*relative_freq*PI;
+    output.phase_increment = float(w);
 
-    myphase = 0.0F;
     for (int i = 0; i < PF_SHIFT_LIMITED_UNROLL_SIZE + PF_SHIFT_LIMITED_SIMD_SZ; i += PF_SHIFT_LIMITED_SIMD_SZ)
     {
-        for (int k = 0; k < PF_SHIFT_LIMITED_SIMD_SZ; k++)
-        {
-            myphase += output.phase_increment;
-            while(myphase>PI) myphase-=2*PI;
-            while(myphase<-PI) myphase+=2*PI;
-        }
-        output.dtrig[i+0] = cosf(myphase);
-        output.dtrig[i+1] = sinf(myphase);
+        const double myphase = phase_at(0, i + PF_SHIFT_LIMITED_SIMD_SZ, w);
+        output.dtrig[i+0] = float(cos(myphase));
+        output.dtrig[i+1] = float(sin(myphase));
         output.dtrig[i+2] = output.dtrig[i+0];
         output.dtrig[i+3] = output.dtrig[i+1];
     }
@@ -823,14 +809,11 @@ shift_limited_unroll_B_sse_data_t shift_limited_unroll_B_sse_init(float relative
     output.dcos_blk = 0.0F;
     output.dsin_blk = 0.0F;
 
-    myphase = phase_start_rad;
     for (int i = 0; i < PF_SHIFT_LIMITED_SIMD_SZ; i++)
     {
-        output.phase_state_i[i] = cosf(myphase);
-        output.phase_state_q[i] = sinf(myphase);
-        myphase += output.phase_increment;
-        while(myphase>PI) myphase-=2*PI;
-        while(myphase<-PI) myphase+=2*PI;
+        const double myphase = phase_at(phase_start_rad, i, w);
+        output.phase_state_i[i] = float(cos(myphase));
+        output.phase_state_q[i] = float(sin(myphase));
     }
     return output;
 }
@@ -901,21 +884,15 @@ function sets them to 0, and no function reads them.
 shift_limited_unroll_C_sse_data_t shift_limited_unroll_C_sse_init(float relative_freq, float phase_start_rad)
 {
     shift_limited_unroll_C_sse_data_t output;
-    float myphase;
+    const double w = increment_of(relative_freq);
 
-    output.phase_increment = 2*relative_freq*PI;
+    output.phase_increment = float(w);
 
-    myphase = 0.0F;
     for (int i = 0; i < PF_SHIFT_LIMITED_UNROLL_SIZE + PF_SHIFT_LIMITED_SIMD_SZ; i += PF_SHIFT_LIMITED_SIMD_SZ)
     {
-        for (int k = 0; k < PF_SHIFT_LIMITED_SIMD_SZ; k++)
-        {
-            myphase += output.phase_increment;
-            while(myphase>PI) myphase-=2*PI;
-            while(myphase<-PI) myphase+=2*PI;
-        }
-        output.dinterl_trig[2*i] = cosf(myphase);
-        output.dinterl_trig[2*i+4] = sinf(myphase);
+        const double myphase = phase_at(0, i + PF_SHIFT_LIMITED_SIMD_SZ, w);
+        output.dinterl_trig[2*i] = float(cos(myphase));
+        output.dinterl_trig[2*i+4] = float(sin(myphase));
         for (int k = 1; k < PF_SHIFT_LIMITED_SIMD_SZ; k++)
         {
             output.dinterl_trig[2*i+k] = output.dinterl_trig[2*i];
@@ -926,14 +903,11 @@ shift_limited_unroll_C_sse_data_t shift_limited_unroll_C_sse_init(float relative
     output.dcos_blk = 0.0F;
     output.dsin_blk = 0.0F;
 
-    myphase = phase_start_rad;
     for (int i = 0; i < PF_SHIFT_LIMITED_SIMD_SZ; i++)
     {
-        output.phase_state_i[i] = cosf(myphase);
-        output.phase_state_q[i] = sinf(myphase);
-        myphase += output.phase_increment;
-        while(myphase>PI) myphase-=2*PI;
-        while(myphase<-PI) myphase+=2*PI;
+        const double myphase = phase_at(phase_start_rad, i, w);
+        output.phase_state_i[i] = float(cos(myphase));
+        output.phase_state_q[i] = float(sin(myphase));
     }
     return output;
 }

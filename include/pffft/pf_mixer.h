@@ -96,7 +96,7 @@ typedef struct shift_addfast_data_s
 {
     float dsin[4];
     float dcos[4];
-    float phase_increment;
+    double phase_increment; /* 2*PI*rate, in double for the phase of the next call */
 } shift_addfast_data_t;
 
 PFDSP_EXPORT shift_addfast_data_t shift_addfast_init(float rate);
@@ -116,7 +116,7 @@ typedef struct shift_unroll_data_s
 {
     float* dsin;
     float* dcos;
-    float phase_increment;
+    double phase_increment; /* 2*PI*rate, in double for the phase of the next call */
     int size;
 } shift_unroll_data_t;
 
