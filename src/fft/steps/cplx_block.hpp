@@ -88,16 +88,19 @@ enum class BlockStore {
 /**
 One block of finalize or preprocess, in registers. The top of the file explains what a block is.
 
-`CplxBlock<Layout<Backend, 4>>` and `CplxBlock<Layout<Backend, 8>>` have the same functions, with
-three exceptions: only the version for eight lanes has `load_ordered()`, `store_ordered()` and
-`finalize()`. The data members are the vectors `r0`, `r1`, ... with the real parts and `i0`, `i1`,
-... with the imaginary parts. Below, `e` points to the twiddles of the block, `L::block_twiddles`
-vectors, and `k` is the number of the block.
+`CplxBlock<Layout<Backend, 4>>` and `CplxBlock<Layout<Backend, 8>>` have the same functions for
+preprocess and for the internal order. The other functions differ, as the lists below say. The data
+members are the vectors `r0`, `r1`, ... with the real parts and `i0`, `i1`, ... with the imaginary
+parts. Below, `e` points to the twiddles of the block, `L::block_twiddles` vectors, and `k` is the
+number of the block.
 
 Functions for the arrays of the passes. A cursor is an object that goes through the elements of such
 an array in their order (`steps_complex.hpp`):
 
-    load_finalized(cursor, e)     loads the next v elements from the cursor, and does finalize
+    load_finalized(cursor, e)     loads the next v elements from the cursor, and does finalize; only
+                                  with four lanes
+    load_transposed(in)           loads the v elements at this address; only with eight lanes, whose
+                                  transforms are never split
     store_transposed<Way>(out)    stores the block as v elements for the passes, after preprocess
 
 Functions for the spectrum, in the internal order:
@@ -106,14 +109,12 @@ Functions for the spectrum, in the internal order:
 
 Functions for the spectrum, in the canonical order:
 
-    ordered_input(in, blocks), ordered_output(out, blocks)
-                                  prepare the addresses for a loop over the blocks, which calls them
+    ordered_input(in, blocks)     prepares the addresses for a loop over the blocks, which calls it
                                   once. With four lanes, the result has the starts of the four
                                   streams. With eight lanes, it is the address of the array.
+    ordered_output(out, blocks)   the same for the output, only with four lanes
     load_ordered(in, k, blocks)   block k, only with eight lanes
-    store_ordered(x, out, k, blocks)
-                                  the blocks k, k + 1, ..., which are in the array x, only with
-                                  eight lanes
+    store_ordered(out, k, blocks) block k, only with eight lanes
 
 With four lanes, the loops in `steps_complex.hpp` load and store the streams themselves. Functions
 of `CplxBlock` for this would make the loops slower on an M2 (docs/tuning.md).
@@ -121,8 +122,8 @@ of `CplxBlock` for this would make the loops slower on an M2 (docs/tuning.md).
 Functions that only compute:
 
     preprocess(e)                 preprocess
-    finalize(e)                   finalize, for a block that is loaded already. Only the real
-                                  transforms with eight lanes need this function (steps_real8.hpp).
+    finalize(e)                   finalize, for a block that is loaded already; only with eight
+                                  lanes
 
 @tparam L  the layout
 */

@@ -106,10 +106,8 @@ template <class L, bool Short = false> struct CplxSteps
     /// @returns the current element: a vector of real parts, then a vector of imaginary parts
     ALWAYS_INLINE(const Vec*) get() const { return src; }
 
-    /// Goes on in the array.
-    /// @param elements  the number of elements to go. `CplxBlock` for eight lanes loads eight
-    ///                  elements at once, and then goes on by eight.
-    ALWAYS_INLINE(void) advance(int elements = 1) { src += 2 * elements; }
+    /// Goes to the next element.
+    ALWAYS_INLINE(void) advance() { src += 2; }
   };
 
   /**
@@ -161,7 +159,8 @@ template <class L, bool Short = false> struct CplxSteps
     ALWAYS_INLINE(void) advance() { pos.next(); }
   };
 
-  /// Does finalize for all blocks. This is the loop of all functions that do finalize.
+  /// Does finalize for all blocks. This is the loop of all functions that do finalize with four
+  /// lanes. `cplx_finalize_eight_lanes()` has the loop for eight lanes.
   /// @tparam Step    the number of blocks per iteration. More than 1 is possible only with
   ///                 `reorder`.
   /// @tparam Cursor  the type of the cursor
@@ -174,6 +173,7 @@ template <class L, bool Short = false> struct CplxSteps
   static ALWAYS_INLINE(void) cplx_finalize_loop(Cursor& cursor, int blocks, Vec* out, const Vec* e,
                                                 bool reorder)
   {
+    static_assert(lanes == 4, "This loop is for four lanes only.");
     assert(Step == 1 || reorder);
     const auto ordered = Block::ordered_output(out, blocks);
     for (int k = 0; k < blocks; k += Step) {
@@ -187,15 +187,13 @@ template <class L, bool Short = false> struct CplxSteps
         block.store(x[s]);
       }
       if (reorder) {
-        if constexpr (lanes == 4) {
-          // One stream after the other, so that a stream gets the numbers of all Step blocks at
-          // once. CplxBlock has no function for these stores with four lanes, for the same reason
-          // as for the loads in cplx_reorder_preprocess_body().
-          for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][0], x[j][1], ordered.s0 + 2 * (k + j));
-          for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][2], x[j][3], ordered.s1 + 2 * (k + j));
-          for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][4], x[j][5], ordered.s2 + 2 * (k + j));
-          for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][6], x[j][7], ordered.s3 + 2 * (k + j));
-        } else Block::store_ordered(x, ordered, k, blocks);
+        // One stream after the other, so that a stream gets the numbers of all Step blocks at once.
+        // CplxBlock has no function for these stores with four lanes, for the same reason as for
+        // the loads in cplx_reorder_preprocess_body().
+        for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][0], x[j][1], ordered.s0 + 2 * (k + j));
+        for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][2], x[j][3], ordered.s1 + 2 * (k + j));
+        for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][4], x[j][5], ordered.s2 + 2 * (k + j));
+        for (int j = 0; j < Step; ++j) INTERLEAVE2_TO(x[j][6], x[j][7], ordered.s3 + 2 * (k + j));
       } else {
         Vec* to = out + block_vecs * k;
         if constexpr (Short) {
@@ -237,6 +235,32 @@ template <class L, bool Short = false> struct CplxSteps
     else cplx_finalize_loop<1>(cursor, blocks, out, e, reorder);
   }
 
+  /**
+  Does finalize for a transform with eight lanes.
+
+  Such a transform is not split, so the loop needs no cursor. It computes the addresses from the
+  number of the block, and stores each block directly. With a cursor, and with the results in an
+  array as in `cplx_finalize_loop()`, Clang 22 for Windows keeps more vectors on the stack.
+
+  @param blocks   the number of blocks
+  @param in       the output of the passes
+  @param out      the spectrum
+  @param e        the twiddles between the lanes (`Setup::e`)
+  @param reorder  whether the spectrum is in the canonical order, else it is in the internal one
+  */
+  static ALWAYS_INLINE(void) cplx_finalize_eight_lanes(int blocks, const Vec* in, Vec* out,
+                                                       const Vec* e, bool reorder)
+  {
+    static_assert(lanes == 8, "This loop is for eight lanes only.");
+    for (int k = 0; k < blocks; ++k) {
+      Block block;
+      block.load_transposed(in + block_vecs * k);
+      block.finalize(e + block_twiddles * k);
+      if (reorder) block.store_ordered(out, k, blocks);
+      else block.store(out + block_vecs * k);
+    }
+  }
+
   /// Does finalize, with the spectrum in the internal order.
   /// @param Ncvec  the number of elements
   /// @param in     the output of the passes
@@ -245,8 +269,11 @@ template <class L, bool Short = false> struct CplxSteps
   static ALWAYS_INLINE(void) cplx_finalize_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     assert(in != out);
-    ArrayCursor cursor{in};
-    cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, false, false);
+    if constexpr (lanes == 8) cplx_finalize_eight_lanes(Ncvec / lanes, in, out, e, false);
+    else {
+      ArrayCursor cursor{in};
+      cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, false, false);
+    }
   }
 
   /// Does finalize, with the spectrum in the internal order. The compiled form of
@@ -266,13 +293,17 @@ template <class L, bool Short = false> struct CplxSteps
   /// @param in     the output of the passes
   /// @param out    the spectrum
   /// @param e      the twiddles between the lanes (`Setup::e`)
-  /// @param lines  whether to write whole cache lines, see `cplx_finalize_blocks()`
+  /// @param lines  whether to write whole cache lines, see `cplx_finalize_blocks()`. Not used with
+  ///               eight lanes: there, each pair of vectors already fills a cache line, or more.
   static ALWAYS_INLINE(void) cplx_finalize_reorder_body(int Ncvec, const Vec* in, Vec* out,
-                                                        const Vec* e, bool lines)
+                                                        const Vec* e, [[maybe_unused]] bool lines)
   {
     assert(in != out);
-    ArrayCursor cursor{in};
-    cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, true, lines);
+    if constexpr (lanes == 8) cplx_finalize_eight_lanes(Ncvec / lanes, in, out, e, true);
+    else {
+      ArrayCursor cursor{in};
+      cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, true, lines);
+    }
   }
 
   /// Does finalize, with the spectrum in the canonical order. The compiled form of

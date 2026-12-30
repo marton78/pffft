@@ -47,16 +47,13 @@ template <class Backend> struct CplxBlock<Layout<Backend, 8>>
   Reg r0, r1, r2, r3, r4, r5, r6, r7;
   Reg i0, i1, i2, i3, i4, i5, i6, i7;
 
-  /// Loads the next eight elements of the output of the passes, and does finalize.
-  /// @tparam Cursor  the type of the cursor. Only `CplxSteps::ArrayCursor` is possible: transforms
-  ///                 with eight lanes are not split, so the elements follow each other in an array.
-  /// @param cursor   gives the first of the elements. After the call, it is at the next block.
-  /// @param e        the twiddles of the block
-  template <class Cursor> ALWAYS_INLINE(void) load_finalized(Cursor& cursor, const Vec* e)
+  /// Loads eight elements that follow each other in the output of the passes, and transposes the
+  /// block: the inverse of `store_transposed()`.
+  /// @param in  the first element: a vector of real parts, then a vector of imaginary parts
+  ALWAYS_INLINE(void) load_transposed(const Vec* in)
   {
-    load_transposed_array(cursor.get());
-    cursor.advance(8);
-    finalize(e);
+    VLOAD_TRANSPOSE8(in, 2, r0, r1, r2, r3, r4, r5, r6, r7);
+    VLOAD_TRANSPOSE8(in + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);
   }
 
   /**
@@ -83,7 +80,7 @@ template <class Backend> struct CplxBlock<Layout<Backend, 8>>
       alignas(Ops::stack_align) Vec rows[L::block_vecs];
       CplxBlock                     transposed;
       store(rows);
-      transposed.load_transposed_array(rows);
+      transposed.load_transposed(rows);
       transposed.store(out);
     } else {
       VSTORE_TRANSPOSE8_IN_ORDER(out, 2, r0, r1, r2, r3, r4, r5, r6, r7);
@@ -127,11 +124,6 @@ template <class Backend> struct CplxBlock<Layout<Backend, 8>>
   /// @returns `in`
   static ALWAYS_INLINE(const Vec*) ordered_input(const Vec* in, int /* blocks */) { return in; }
 
-  /// Prepares the argument `out` of `store_ordered()`, as `ordered_input()` does for the input.
-  /// @param out  the array for a spectrum in the canonical order
-  /// @returns `out`
-  static ALWAYS_INLINE(Vec*) ordered_output(Vec* out, int /* blocks */) { return out; }
-
   /// Loads a block from a spectrum in the canonical order.
   /// @param in      the array, from `ordered_input()`
   /// @param k       the number of the block
@@ -148,24 +140,20 @@ template <class Backend> struct CplxBlock<Layout<Backend, 8>>
     UNINTERLEAVE2_AT(in, 2 * (k + 7 * blocks), r7, i7);
   }
 
-  /// Stores one or more neighbouring blocks to a spectrum in the canonical order.
-  /// @tparam Count  the number of blocks to store
-  /// @param x       the blocks, each as 16 vectors in the internal order
-  /// @param out     the array, from `ordered_output()`
-  /// @param k       the number of the first block
+  /// Stores the block to a spectrum in the canonical order.
+  /// @param out     the array
+  /// @param k       the number of the block
   /// @param blocks  the number of blocks in the array
-  ///
-  /// The function stores one block after the other, because each pair of vectors already fills a
-  /// cache line, or more.
-  template <int Count>
-  static ALWAYS_INLINE(void) store_ordered(const Reg (&x)[Count][L::block_vecs], Vec* out, int k,
-                                           int blocks)
+  ALWAYS_INLINE(void) store_ordered(Vec* out, int k, int blocks) const
   {
-    for (int j = 0; j < Count; ++j) {
-      CplxBlock block;
-      block.load(x[j]);
-      block.store_ordered_block(out, k + j, blocks);
-    }
+    INTERLEAVE2_AT(r0, i0, out, 2 * (k + 0 * blocks));
+    INTERLEAVE2_AT(r1, i1, out, 2 * (k + 1 * blocks));
+    INTERLEAVE2_AT(r2, i2, out, 2 * (k + 2 * blocks));
+    INTERLEAVE2_AT(r3, i3, out, 2 * (k + 3 * blocks));
+    INTERLEAVE2_AT(r4, i4, out, 2 * (k + 4 * blocks));
+    INTERLEAVE2_AT(r5, i5, out, 2 * (k + 5 * blocks));
+    INTERLEAVE2_AT(r6, i6, out, 2 * (k + 6 * blocks));
+    INTERLEAVE2_AT(r7, i7, out, 2 * (k + 7 * blocks));
   }
 
   /// Does finalize for a block that is loaded and transposed: multiplies by the twiddles, then
@@ -203,31 +191,6 @@ template <class Backend> struct CplxBlock<Layout<Backend, 8>>
   }
 
 private:
-  /// Loads eight elements that follow each other in an array, and transposes the block: the inverse
-  /// of `store_transposed()`.
-  /// @param in  the first element
-  ALWAYS_INLINE(void) load_transposed_array(const Vec* in)
-  {
-    VLOAD_TRANSPOSE8(in, 2, r0, r1, r2, r3, r4, r5, r6, r7);
-    VLOAD_TRANSPOSE8(in + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);
-  }
-
-  /// `store_ordered()` for this block alone.
-  /// @param out     the array
-  /// @param k       the number of this block
-  /// @param blocks  the number of blocks in the array
-  ALWAYS_INLINE(void) store_ordered_block(Vec* out, int k, int blocks) const
-  {
-    INTERLEAVE2_AT(r0, i0, out, 2 * (k + 0 * blocks));
-    INTERLEAVE2_AT(r1, i1, out, 2 * (k + 1 * blocks));
-    INTERLEAVE2_AT(r2, i2, out, 2 * (k + 2 * blocks));
-    INTERLEAVE2_AT(r3, i3, out, 2 * (k + 3 * blocks));
-    INTERLEAVE2_AT(r4, i4, out, 2 * (k + 4 * blocks));
-    INTERLEAVE2_AT(r5, i5, out, 2 * (k + 5 * blocks));
-    INTERLEAVE2_AT(r6, i6, out, 2 * (k + 6 * blocks));
-    INTERLEAVE2_AT(r7, i7, out, 2 * (k + 7 * blocks));
-  }
-
   /// Exchanges the real and the imaginary parts of the block.
   ALWAYS_INLINE(void) exchange()
   {
