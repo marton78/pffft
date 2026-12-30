@@ -25,6 +25,8 @@ how large its caches are. How it does this depends on the operating system and t
   dispatch.
 */
 
+#include "pffft_config.h"
+
 #include "pffft.h"
 #include "pffft_double.h"
 
@@ -162,7 +164,6 @@ PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 #include <stdio.h>
 #include <string.h>
 
-#include "pffft_config.h"
 #include "pffft_tuning.h"
 #ifdef PFFFT_DISPATCH
 /* With runtime dispatch, the library has to know the instruction sets of the CPU. On 32-bit Arm and
@@ -587,7 +588,7 @@ Finds the default thresholds for the CPU that runs the program.
 
 @param t  gets the thresholds
 */
-void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
+PFFFT_HIDDEN void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   cpu_info c;
   const tuning_row *r;
   cpu_get(&c);
