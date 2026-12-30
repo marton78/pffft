@@ -69,12 +69,14 @@ PF_PO_ISA is for the instructions of POWER5 and later, which the PowerPC 970 doe
 #else
 #  define PF_PPC_COMPILED 0u
 #endif
+
 #if defined(__VSX__) || defined(__POWER8_VECTOR__) || defined(__POWER9_VECTOR__) || defined(__MMA__) || \
     defined(__CRYPTO__) || defined(__HTM__)
 #  define PF_PO_VSX (1u << 0)
 #else
 #  define PF_PO_VSX 0u
 #endif
+
 #if defined(_ARCH_PWR5) || \
     (!defined(__powerpc64__) && (defined(_ARCH_PWR4) || defined(_ARCH_PPCSQ) || defined(_ARCH_PPC64)))
 #  define PF_PO_ISA (1u << 1)

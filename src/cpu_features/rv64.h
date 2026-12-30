@@ -163,31 +163,37 @@ feature.
 #else
 #  define PF_RC_M 0u
 #endif
+
 #if defined(__riscv_atomic)
 #  define PF_RC_A PF_RV_A
 #else
 #  define PF_RC_A 0u
 #endif
+
 #if defined(__riscv_flen) && __riscv_flen >= 32
 #  define PF_RC_F PF_RV_F
 #else
 #  define PF_RC_F 0u
 #endif
+
 #if defined(__riscv_flen) && __riscv_flen >= 64
 #  define PF_RC_D PF_RV_D
 #else
 #  define PF_RC_D 0u
 #endif
+
 #if defined(__riscv_compressed)
 #  define PF_RC_C PF_RV_C
 #else
 #  define PF_RC_C 0u
 #endif
+
 #if defined(__riscv_v)
 #  define PF_RC_V PF_RV_V
 #else
 #  define PF_RC_V 0u
 #endif
+
 #if defined(__riscv_v_min_vlen) && __riscv_v_min_vlen >= 256
 #  define PF_RC_VLEN256 PF_RV_VLEN256
 #else
@@ -199,49 +205,58 @@ feature.
 #else
 #  define PF_RO_ZVL 0u
 #endif
+
 #if defined(__riscv_vector) && !defined(__riscv_v)
 #  define PF_RO_ZVE (1u << 1)
 #else
 #  define PF_RO_ZVE 0u
 #endif
+
 #if defined(__riscv_zba) || defined(__riscv_zbb) || defined(__riscv_zbc) || defined(__riscv_zbs) || \
       defined(__riscv_zbkb) || defined(__riscv_zbkc) || defined(__riscv_zbkx)
 #  define PF_RO_B (1u << 2)
 #else
 #  define PF_RO_B 0u
 #endif
+
 #if defined(__riscv_zfh) || defined(__riscv_zfhmin) || defined(__riscv_zfa) || defined(__riscv_zfbfmin)
 #  define PF_RO_ZF (1u << 3)
 #else
 #  define PF_RO_ZF 0u
 #endif
+
 #if defined(__riscv_zicond) || defined(__riscv_xventanacondops)
 #  define PF_RO_ZICOND (1u << 4)
 #else
 #  define PF_RO_ZICOND 0u
 #endif
+
 #if defined(__riscv_zcb) || defined(__riscv_zcmop) || defined(__riscv_zcmp) || defined(__riscv_zcmt) || \
       defined(__riscv_zimop)
 #  define PF_RO_ZC (1u << 5)
 #else
 #  define PF_RO_ZC 0u
 #endif
+
 #if defined(__riscv_zicbom) || defined(__riscv_zicboz)
 #  define PF_RO_ZICBO (1u << 6)
 #else
 #  define PF_RO_ZICBO 0u
 #endif
+
 #if defined(__riscv_zacas) || defined(__riscv_zabha) || defined(__riscv_zawrs)
 #  define PF_RO_ZA (1u << 7)
 #else
 #  define PF_RO_ZA 0u
 #endif
+
 #if defined(__riscv_zknd) || defined(__riscv_zkne) || defined(__riscv_zknh) || defined(__riscv_zksed) || \
       defined(__riscv_zksh)
 #  define PF_RO_ZK (1u << 8)
 #else
 #  define PF_RO_ZK 0u
 #endif
+
 #if defined(__riscv_zvbb) || defined(__riscv_zvbc) || defined(__riscv_zvkb) || defined(__riscv_zvkg) || \
       defined(__riscv_zvkned) || defined(__riscv_zvknha) || defined(__riscv_zvknhb) || defined(__riscv_zvksed) || \
       defined(__riscv_zvksh)
@@ -249,11 +264,13 @@ feature.
 #else
 #  define PF_RO_ZVK 0u
 #endif
+
 #if defined(__riscv_zvfh) || defined(__riscv_zvfhmin) || defined(__riscv_zvfbfmin) || defined(__riscv_zvfbfwma)
 #  define PF_RO_ZVF (1u << 10)
 #else
 #  define PF_RO_ZVF 0u
 #endif
+
 #if defined(__riscv_xtheadvector) || defined(__riscv_xtheadba) || defined(__riscv_xtheadbb) || \
       defined(__riscv_xtheadbs) || defined(__riscv_xtheadcondmov) || defined(__riscv_xtheadfmemidx) || \
       defined(__riscv_xtheadmac) || defined(__riscv_xtheadmemidx) || defined(__riscv_xtheadmempair)

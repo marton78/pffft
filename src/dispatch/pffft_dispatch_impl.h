@@ -424,6 +424,7 @@ const char *PD(variant_name)(int k) {
 
 PD_EACH_VARIANT(PD_EXTERN)
 #undef PD_EXTERN
+
 /** The functions of the self-test of one variant. */
 typedef struct PD(self_test) {
   void (*simd)(void);              /**< runs the self-test and checks it with assertions */

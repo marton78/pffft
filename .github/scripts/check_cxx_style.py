@@ -22,7 +22,7 @@ Three tools check them:
 * Rules of our own, on the text of every C++ file (TEXT_RULES below). They
   hold for the C++ files of tests/, benchmarks/ and examples/ too (other_files
   below), all but those of LIBRARY_RULES. The other tools do not check those.
-  The C headers and the C sources of src/ have only four of these rules (rules_of below).
+  The C headers and the C sources of src/ have only some of these rules (rules_of below).
 * Clang's -Wdocumentation: the @param of a comment is a parameter, a function
   with @returns returns something, HTML tags are closed.
 * clang-tidy's misc-include-cleaner, on each .hpp and .cpp file by itself: a
@@ -625,7 +625,9 @@ LIBRARY_RULES = {"repeated-type"} | DOCUMENTATION_RULES
 def rules_of(file, described):
     """the TEXT_RULES in the form for this file. described: see missing_member_comments"""
     if file in C_FILES_OF_SRC:
-        return {"refilled": refilled, "file-top": c_file_top, "missing-comment": missing_comments, "tags": tags}
+        return {"adjacent-if": adjacent_conditions, "class-blank-line": classes_without_blank_line,
+                "define-blank-line": defines_without_blank_lines, "refilled": refilled, "file-top": c_file_top,
+                "missing-comment": missing_comments, "tags": tags}
     if file == name(PUBLIC_HPP):
         return TEXT_RULES | {"file-top": public_file_top}
     if BACKENDS.fullmatch(file):

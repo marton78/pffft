@@ -132,6 +132,7 @@ so it holds twice as many vectors as the plain loop. But 32-bit Arm has only 16 
 #else
 #  define ARM_WHOLE_LINES(real, complex) real, complex
 #endif
+
 #if defined(__i386__) || defined(_M_IX86)
 #  define X86_WHOLE_LINES(real, complex) NEVER, NEVER
 #else
@@ -209,6 +210,7 @@ arrays are not larger than this threshold and `split_max_real`.
   X86_WHOLE_LINES(BYTES(32 * KIB), NEVER),             /* whole_lines_min */ \
   NEVER, NEVER,                                        /* split_level_sweeps_min */ \
   WIDE_ROWS, WIDE_RI, EIGHT_LANES
+
 #define E_CORE_THRESHOLDS \
   BYTES(1 * MIB), BYTES(1 * MIB),                      /* split_max */ \
   CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB),  /* prefetch_min */ \
@@ -216,6 +218,7 @@ arrays are not larger than this threshold and `split_max_real`.
   NEVER, NEVER,                                        /* whole_lines_min */ \
   NEVER, NEVER,                                        /* split_level_sweeps_min */ \
   NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES
+
 #define NEOVERSE_THRESHOLDS \
   NEVER, BYTES(8 * MIB),  /* split_max */ \
   NEVER, NEVER,           /* prefetch_min */ \
@@ -223,6 +226,7 @@ arrays are not larger than this threshold and `split_max_real`.
   NEVER, NEVER,           /* whole_lines_min */ \
   NEVER, NEVER,           /* split_level_sweeps_min */ \
   WIDE_ROWS, WIDE_RI, EIGHT_LANES
+
 #define CORTEX_THRESHOLDS \
   BYTES(256 * KIB), BYTES(256 * KIB),                   /* split_max */ \
   NEVER, NEVER,                                         /* prefetch_min */ \
@@ -230,6 +234,7 @@ arrays are not larger than this threshold and `split_max_real`.
   ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)),  /* whole_lines_min */ \
   BLOCKS(25), BLOCKS(0),                                /* split_level_sweeps_min */ \
   WIDE_ROWS, WIDE_RI, EIGHT_LANES
+
 /* Without the thresholds for the row kernels, the [re | im] kernels and eight lanes. The rows for
    AMD and Hygon add these thresholds, because they are not the same in all of these rows. */
 #define ZEN_THRESHOLDS \
@@ -301,6 +306,7 @@ static const tuning_row tuning_rows[] = {
 #  define NEOVERSE_N2_WHOLE_LINES ARM_WHOLE_LINES(BYTES(16 * KIB), BYTES(32 * KIB))
 #  define NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX BLOCKS(0)
 #endif
+
 #define NEOVERSE_N2_THRESHOLDS \
   NEVER, BYTES(8 * MIB),                    /* split_max */ \
   NEVER, NEVER,                             /* prefetch_min */ \
@@ -308,6 +314,7 @@ static const tuning_row tuning_rows[] = {
   NEOVERSE_N2_WHOLE_LINES,                  /* whole_lines_min */ \
   NEVER, NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX,  /* split_level_sweeps_min */ \
   WIDE_ROWS, WIDE_RI, EIGHT_LANES
+
   {"Arm Neoverse N1", PFFFT_CPU_ARM, 0x41, 0xd0c, 0xd0c, NEOVERSE_THRESHOLDS},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd40, 0xd40, NEOVERSE_THRESHOLDS},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd49, 0xd49, NEOVERSE_N2_THRESHOLDS},

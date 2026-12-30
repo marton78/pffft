@@ -69,11 +69,13 @@ feature.
 #else
 #  define PF_AC_V7 0u
 #endif
+
 #if defined(__ARM_NEON)
 #  define PF_AC_NEON PF_ARM_NEON
 #else
 #  define PF_AC_NEON 0u
 #endif
+
 #if defined(__ARM_FEATURE_FMA)
 #  define PF_AC_VFPV4 PF_ARM_VFPV4
 #else
@@ -85,21 +87,25 @@ feature.
 #else
 #  define PF_AO_V8 0u
 #endif
+
 #if defined(__ARM_FEATURE_CRC32)
 #  define PF_AO_CRC32 (1u << 1)
 #else
 #  define PF_AO_CRC32 0u
 #endif
+
 #if defined(__ARM_FEATURE_CRYPTO) || defined(__ARM_FEATURE_AES) || defined(__ARM_FEATURE_SHA2)
 #  define PF_AO_CRYPTO (1u << 2)
 #else
 #  define PF_AO_CRYPTO 0u
 #endif
+
 #if defined(__ARM_FEATURE_IDIV)
 #  define PF_AO_IDIV (1u << 3)
 #else
 #  define PF_AO_IDIV 0u
 #endif
+
 #if defined(__ARM_FP) && (__ARM_FP & 2) && !defined(__ARM_FEATURE_FMA)
 #  define PF_AO_FP16 (1u << 4)
 #else
