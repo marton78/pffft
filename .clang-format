@@ -20,6 +20,9 @@ AlignConsecutiveMacros:
 AlignEscapedNewlines: Left
 SpacesBeforeTrailingComments: 2
 
+# an empty line between functions, classes and other definitions
+SeparateDefinitionBlocks: Always
+
 # braces: own line after functions, classes, structs and extern blocks,
 # and after a control statement whose condition wraps
 BreakBeforeBraces: Custom

@@ -16,11 +16,11 @@ function(pffft_test_precisions target)
 endfunction()
 
 if (PFFFT_USE_FFTPACK)
-  add_executable(test_fftpack_float ${PFFFT_SOURCE_DIR}/src/fftpack.c ${PFFFT_SOURCE_DIR}/src/fftpack.h)
+  add_executable(test_fftpack_float ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.c ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.h)
   target_compile_definitions(test_fftpack_float PRIVATE _USE_MATH_DEFINES TESTING_FFTPACK)
   target_link_libraries(test_fftpack_float ${MATHLIB})
 
-  add_executable(test_fftpack_double ${PFFFT_SOURCE_DIR}/src/fftpack.c ${PFFFT_SOURCE_DIR}/src/fftpack.h)
+  add_executable(test_fftpack_double ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.c ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.h)
   target_compile_definitions(test_fftpack_double PRIVATE _USE_MATH_DEFINES FFTPACK_DOUBLE_PRECISION TESTING_FFTPACK)
   target_link_libraries(test_fftpack_double ${MATHLIB})
 endif()
@@ -143,7 +143,7 @@ endif()
 
 # compiles the library's sources itself, with malloc and free replaced
 if (PFFFT_USE_TYPE_FLOAT)
-  # pffft.cpp is C++ (cmake/kernel_cxx.cmake): test_alloc_fail_pffft.cpp
+  # pffft_f32.cpp is C++ (cmake/kernel_cxx.cmake): test_alloc_fail_pffft.cpp
   # compiles it, test_alloc_fail.c the C sources
   add_executable(test_alloc_fail test_alloc_fail.c test_alloc_fail_pffft.cpp)
   pffft_kernel_cxx_flags(test_alloc_fail)
@@ -155,7 +155,7 @@ if (PFFFT_USE_TYPE_FLOAT)
 endif()
 
 # pffft compiled together with callers whose buffers are members of their
-# own structs (test_struct_buffers.cpp): as a unity build (_unity), and, with
+# own structs (test_struct_buffers_f32.cpp): as a unity build (_unity), and, with
 # GCC, as sources of their own with link-time optimisation (_lto), also with
 # callers in C (_lto_c, test_struct_buffers_c.c). Not with
 # Clang: only GCC gets these cases wrong without may_alias, and Clang's LTO
@@ -172,10 +172,10 @@ endif()
 # the kernels and the tests, which include them in the unity build, are
 # C++ (cmake/kernel_cxx.cmake); the other sources of the library are C
 function(pffft_struct_buffers_test name arch_flags)
-  set(_srcs test_struct_buffers.cpp test_struct_buffers_double.cpp)
-  set(_lib_srcs ${PFFFT_SOURCE_DIR}/src/pffft.cpp ${PFFFT_SOURCE_DIR}/src/pffft_double.cpp)
-  set(_c_srcs ${PFFFT_SOURCE_DIR}/src/pffft_common.c ${PFFFT_SOURCE_DIR}/src/pffft_dispatch.c
-              ${PFFFT_SOURCE_DIR}/src/pffft_dispatch_double.c)
+  set(_srcs test_struct_buffers_f32.cpp test_struct_buffers_f64.cpp)
+  set(_lib_srcs ${PFFFT_SOURCE_DIR}/src/pffft_f32.cpp ${PFFFT_SOURCE_DIR}/src/pffft_f64.cpp)
+  set(_c_srcs ${PFFFT_SOURCE_DIR}/src/pffft_common.c ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f32.c
+              ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f64.c)
   foreach (_kind unity lto lto_c)
     if (NOT _kind STREQUAL "unity" AND NOT _struct_buffers_ipo)
       continue()
@@ -269,6 +269,46 @@ foreach (_prec float double)
     add_test(NAME ${_t} COMMAND ${_t})
   endif()
 endforeach()
+
+# Each header of src/ includes what it uses: the object library
+# pffft_headers_alone has one source file per header and precision, which
+# includes nothing but the header. A header that lacks an include, or a guard
+# in a cycle of includes, stops the build. The include path is that of a build by
+# hand (README.md), without src/. The headers get no definitions, as in an editor
+# that does not know the build. Windows is the exception: without
+# PFFFT_STATIC_DEFINE, the public functions are dllimport there, and a header of
+# the self-test defines some of them. Most functions are unused here, and the code
+# does not matter.
+set(_glob_depends "")
+if (NOT CMAKE_VERSION VERSION_LESS 3.12)
+  set(_glob_depends CONFIGURE_DEPENDS) # a new header is found without a new run of cmake
+endif()
+file(GLOB_RECURSE _headers ${_glob_depends} "${PFFFT_SOURCE_DIR}/src/*.h" "${PFFFT_SOURCE_DIR}/src/*.hpp")
+set(_header_sources "")
+foreach (_header ${_headers})
+  file(RELATIVE_PATH _name "${PFFFT_SOURCE_DIR}/src" "${_header}")
+  foreach (_prec f32 f64)
+    set(_source "${CMAKE_CURRENT_BINARY_DIR}/headers_${_prec}/${_name}.cpp")
+    configure_file(header_alone.cpp.in "${_source}" @ONLY)
+    list(APPEND _header_sources "${_source}")
+    if (_prec STREQUAL "f64")
+      set_source_files_properties("${_source}" PROPERTIES COMPILE_DEFINITIONS PFFFT_PRECISION_DOUBLE)
+    endif()
+  endforeach()
+endforeach()
+add_library(pffft_headers_alone OBJECT ${_header_sources})
+pffft_kernel_cxx_flags(pffft_headers_alone)
+target_set_cxx_arch_flags(pffft_headers_alone)
+target_activate_cxx_compiler_warnings(pffft_headers_alone)
+target_include_directories(pffft_headers_alone PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
+if (WIN32 OR CYGWIN)
+  target_compile_definitions(pffft_headers_alone PRIVATE PFFFT_STATIC_DEFINE)
+endif()
+if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+  target_compile_options(pffft_headers_alone PRIVATE -Wno-unused-function /Od)
+else()
+  target_compile_options(pffft_headers_alone PRIVATE -Wno-unused-function -O0)
+endif()
 
 # one rounding of the multiply-adds, where the backend has FMA instructions
 # (test_fused_rounding.c): a program per precision with the flags of the
@@ -470,7 +510,7 @@ function(pffft_has_eight_lanes out prec)
       OR "${PFFFT_KERNEL_FLAGS}" MATCHES "-mno-(avx|fma)")
     set(_has OFF)
   endif()
-  # older compilers do not have the RISC-V struct (src/simd/pf_rvv_float.h)
+  # older compilers do not have the RISC-V struct (src/simd/pf_rvv_f32.h)
   if (PFFFT_TARGET_PROCESSOR STREQUAL "riscv64" AND
       ((CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14) OR
        (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 17)))
@@ -651,7 +691,7 @@ endif()
 if (TARGET PFDSP)
   # pfdsp's mixers, carrier generators and CIC down-converters against
   # references, static or shared (PFDSP_STATIC_DEFINE comes from PFDSP),
-  # every SIMD variant through its tables (src/pfdsp_dispatch.h)
+  # every SIMD variant through its tables (src/dsp/pfdsp_dispatch.h)
   add_executable(test_pfdsp test_pfdsp.c test_pfdsp.h test_pfdsp_mixer.c test_pfdsp_carrier.c test_pfdsp_cic.c)
   target_include_directories(test_pfdsp PRIVATE ${PFFFT_SOURCE_DIR}/src ${PFFFT_SOURCE_DIR}/include/pffft)
   target_activate_c_compiler_warnings(test_pfdsp)

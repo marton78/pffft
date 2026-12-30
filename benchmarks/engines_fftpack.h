@@ -1,6 +1,6 @@
 /* benchmarks/engines_fftpack.h -- FFTPACK as a part of engines.c.
  *
- * src/fftpack.c builds for float or for double and exports the same function
+ * fftpack.c builds for float or for double and exports the same function
  * names either way, while bench_fft links both precisions into one program.
  * So the functions get a name per precision here, and the source is compiled
  * as a part of engines.c instead of being linked as a library.
@@ -39,6 +39,6 @@
 #define sinti BENCH_FFTPACK_NAME(sinti)
 #define sint BENCH_FFTPACK_NAME(sint)
 
-#include "../src/fftpack.c"
+#include "fftpack.c"
 
 #endif /* PFFFT_BENCH_ENGINES_FFTPACK_H */

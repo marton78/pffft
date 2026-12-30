@@ -105,6 +105,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import shlex
 import shutil
 import statistics
@@ -558,7 +559,7 @@ def ran(places, rows, base, pads, prec):
         if any(f[3] == layout.UNKNOWN and is_kernel(f) and f[0] not in known for f in e["functions"]):
             return None, f"kernels of {base}+{p} of an unknown copy: {e.get('source')}"
         if any(f[3] is None and is_kernel(f) for f in e["functions"]):
-            return None, f"kernels of {base}+{p} in no copy (their object holds no *_transform_internal)"
+            return None, f"kernels of {base}+{p} in no copy (their object holds no *_transform_main_lanes)"
         copies = [c for c, v in e["copies"].items() if v["prec"] == prec]
         if not copies:
             return None, f"{base}+{p} has no copy of {prec}"
@@ -640,7 +641,7 @@ def some(names) -> str:
 # the kernels of the short transforms by their base (layout.kernel_base(), the
 # C functions of fft/api.hpp without the copy's prefix): drivers, passes, reorderings; each
 # as it is called now (symbols.current_name() of its name in an older revision)
-KERNELS = ("transform_internal", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
+KERNELS = ("transform_main_lanes", "rfftf1_ps", "rfftb1_ps", "cfftf1_ps",
            "radf2", "radf3<0>", "radf4<0>", "radf5<0>", "radf6", "radf8",
            "radb2", "radb3<0>", "radb4<0>", "radb5<0>", "radb6<0>", "radb8<0>",
            "passf2", "passf3<0>", "passf4<0>", "passf5", "passf6<0>", "passf8<0>",
@@ -658,18 +659,17 @@ def old_kernels(syms):
     for name, addr in syms.items():
         plain = name.split("#")[0]
         base = layout.kernel_base(plain)
-        if base in ("pffft_transform_internal", "pffftd_transform_internal"):
-            base = "transform_internal"
-        now = symbols.current_name(base)
+        prefix = re.match(r"(?:pffftd?_(?=transform_(?:main_lanes|internal)$))?", base).group(0)
+        now = symbols.current_name(base[len(prefix):])
         if now in KERNELS and not layout.is_cold(plain):
-            out[now + name[len(base):] if name.startswith(base) else name] = addr
+            out[prefix + now + name[len(base):] if name.startswith(base) else name] = addr
     return out
 
 
 def selftest() -> int:
     """The report compares a kernel of C with the template instance that
     replaced the kernel, and names a kernel that only one side has."""
-    names = [("pffft_transform_internal", "transform_internal", "pffft_transform_internal", "transform_internal"),
+    names = [("pffft_transform_internal", "transform_internal", "pffft_transform_main_lanes", "transform_main_lanes"),
              ("rfftf1_ps", "rfftf1_ps", "rfftf1_ps", "rfftf1_ps"),
              ("radf4_ps", "radf4_ps", "_ZN12_GLOBAL__N_15Real4I2F4E5radf4ILi0EEEvv", "radf4<0>"),
              ("radf8_ps", "radf8_ps", "_ZN12_GLOBAL__N_15Real8I2F4E5radf8Evv", "radf8")]
@@ -679,7 +679,7 @@ def selftest() -> int:
         two formats of the layout file have it."""
         fns = [[a, n[2 * k], "pffft", "f32", n[2 * k + 1]] for a, n in zip(offsets, names)] + list(more)
         return (copy_kernels({"functions": fns}, "f32"),
-                old_kernels({f[1] if f[4] == "transform_internal" else f[4]: f[0] for f in fns}))
+                old_kernels({f[1] if f[4] in ("transform_internal", "transform_main_lanes") else f[4]: f[0] for f in fns}))
     failed = 0
     for form in (0, 1):
         a = [places(0, o)[form] for o in ((0, 128, 256, 512), (16, 144, 272, 528))]

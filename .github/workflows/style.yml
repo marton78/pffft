@@ -1,7 +1,6 @@
 name: C++ style
 
-# The format and the types of the C++ files of the kernels
-# (.github/scripts/check_cxx_style.py). Every pull request runs it, whatever
+# The style of the C++ files (.github/scripts/check_cxx_style.py). Every pull request runs it, whatever
 # its base branch, as the codegen gate.
 on:
   pull_request:

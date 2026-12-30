@@ -8,7 +8,7 @@ include_guard(GLOBAL)
 set(_pf_conv_dir ${PFFFT_SOURCE_DIR}/benchmarks)
 
 # pf_conv.cpp is compiled once per architecture option, as
-# pf_conv_arch_<opt>, with the SIMD macros of pffft (src/simd/pf_float.h)
+# pf_conv_arch_<opt>, with the SIMD macros of pffft (src/simd/pf_f32.h)
 # under the same definitions as PFFFT. pf_conv_arch_none is always scalar.
 # The libraries are static also with BUILD_SHARED_LIBS: they export nothing,
 # so Windows' linker would make no import library for them.

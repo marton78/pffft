@@ -14,7 +14,7 @@
  * once, m*(-1)^n, and generate_dc_pos_neg_fs2_s16 adds a turned dc,
  * m*(i + (-1)^n). */
 #include "pffft/pf_carrier.h"
-#include "pfdsp_dispatch_carrier.h" /* struct pfdsp_carrier_table */
+#include "dsp/pfdsp_dispatch_carrier.h" /* struct pfdsp_carrier_table */
 
 #include "test_pfdsp.h"
 

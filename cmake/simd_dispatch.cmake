@@ -1,4 +1,4 @@
-# Runtime SIMD dispatch (src/pffft_dispatch.h): one library that runs the
+# Runtime SIMD dispatch (src/dispatch/pffft_dispatch.h): one library that runs the
 # best SIMD variant the CPU has.
 #
 # The variants come from the table PFFFT_SIMD_VARIANTS_FILE (default: the
@@ -15,13 +15,13 @@
 # one whose requirements the compiler's
 # own flags enable already, in some configuration built (it would be no
 # better than the baseline). It checks both with a small source on
-# src/pf_cpu_features.h (try_compile). The library then holds pffft.cpp and
-# pffft_double.cpp, the baseline, each followed by the sources of the
-# variants of its precision with their flags, and src/pffft_dispatch.c and
-# src/pffft_dispatch_double.c, the public functions, after them. The self-test of each
-# copy (src/validate_pffft.cpp, src/variants/validate_<id>_f32.cpp) is a source of its
-# own right after the copy, with the same flags, and src/validate_pffft_dispatch.c and
-# src/validate_pffft_dispatch_double.c have the public functions of the self-tests.
+# src/cpu_features/pf_cpu_features.h (try_compile). The library then holds pffft_f32.cpp and
+# pffft_f64.cpp, the baseline, each followed by the sources of the
+# variants of its precision with their flags, and src/dispatch/pffft_dispatch_f32.c and
+# src/dispatch/pffft_dispatch_f64.c, the public functions, after them. The self-test of each
+# copy (src/selftest/selftest_f32.cpp, src/variants/selftest_<id>_f32.cpp) is a source of its
+# own right after the copy, with the same flags, and src/selftest/selftest_dispatch_f32.c and
+# src/selftest/selftest_dispatch_f64.c have the public functions of the self-tests.
 # Universal macOS builds do not dispatch: each slice builds as without.
 # pffft decides with its options (TARGET_C_ARCH, TARGET_C_EXTRA, which set
 # its C and its C++ code alike) and with the compiler and flags of its
@@ -30,24 +30,25 @@
 # applies the same rules to pfdsp, with C++'s options (TARGET_CXX_ARCH,
 # TARGET_CXX_EXTRA): its mixers and carrier generators, which PFDSP then
 # compiles twice, pf_mixer.cpp and pf_carrier.cpp for the baseline,
-# src/pfdsp_variant_x86v3_mixer.cpp and src/pfdsp_variant_x86v3_carrier.cpp
-# for the table's x86_64_v3 (32-bit Arm: src/pfdsp_variant_armv7neon_*.cpp
+# src/dsp/pfdsp_variant_x86v3_mixer.cpp and src/dsp/pfdsp_variant_x86v3_carrier.cpp
+# for the table's x86_64_v3 (32-bit Arm: src/dsp/pfdsp_variant_armv7neon_*.cpp
 # for armv7_neon). At run time pffft_common.c (pffft) and pfdsp_dispatch.cpp
-# (pfdsp) detect the CPU's features (src/pf_cpu_features.h).
+# (pfdsp) detect the CPU's features (src/cpu_features/pf_cpu_features.h).
 #
 # provided:
 #   - function: pffft_simd_dispatch_sources(<out_front> <out_back>)  before add_library(PFFFT):
 #       decides whether this build dispatches; the sources that take the place of
-#       pffft.cpp and pffft_double.cpp, and those that go last (both empty if it does not)
+#       pffft_f32.cpp and pffft_f64.cpp, and those that go last (both empty if it does not)
 #   - function: pffft_simd_dispatch_apply(<target>)                   after add_library(PFFFT):
-#       the variants' flags and definitions; sets PFFFT_SIMD_VARIANT_COUNT_F32,
+#       the variants' flags and definitions, and the header pffft_variants.h with
+#       their list (from cmake/pffft_variants.h.in); sets PFFFT_SIMD_VARIANT_COUNT_F32,
 #       _F64 (the variants of each precision, the baseline included) and
 #       PFFFT_SIMD_VARIANT_COUNT (the larger). pffft_simd_dispatch_sources() sets
 #       PFFFT_DISPATCH_IDS (the variants built), PFFFT_DISPATCH_IDS_F32 and _F64
 #       (those of each precision built, in order)
 #   - function: pffft_simd_dispatch_report()                          after the backend report
 #   - functions: pfdsp_simd_dispatch_sources(<out_var>), pfdsp_simd_dispatch_apply(<target>),
-#       pfdsp_simd_dispatch_report(): the same for PFDSP (src/pfdsp_dispatch.h),
+#       pfdsp_simd_dispatch_report(): the same for PFDSP (src/dsp/pfdsp_dispatch.h),
 #       by the rules of C++, with the table's x86_64_v3 only; apply sets
 #       PFDSP_SIMD_VARIANT_COUNT
 
@@ -149,7 +150,7 @@ endfunction()
 # (PF_CPU_RUNTIME_ONLY: AVX512-VBMI2 on x86). Cached.
 function(_pffft_variant_probe requires flags out_var)
     # pf_cpu_features.h and the files per architecture that it includes
-    file(GLOB _hdrs "${PFFFT_SOURCE_DIR}/src/pf_cpu_features.h" "${PFFFT_SOURCE_DIR}/src/cpu_features/*.h")
+    file(GLOB _hdrs "${PFFFT_SOURCE_DIR}/src/cpu_features/*.h")
     list(SORT _hdrs)
     set(_m "")
     foreach(_f IN LISTS _hdrs)
@@ -159,7 +160,7 @@ function(_pffft_variant_probe requires flags out_var)
     string(MD5 _h "${CMAKE_CXX_COMPILER};${CMAKE_CXX_FLAGS};${CMAKE_OSX_ARCHITECTURES};${flags};${requires};${_m}")
     if (NOT DEFINED PFFFT_VARIANT_PROBE_${_h})
         set(_dir "${CMAKE_BINARY_DIR}/CMakeFiles/pffft_variant_probe")
-        file(WRITE "${_dir}/probe.cpp" "#define PF_CPU_FEATURES_NO_DETECT\n#include \"pf_cpu_features.h\"\n"
+        file(WRITE "${_dir}/probe.cpp" "#define PF_CPU_FEATURES_NO_DETECT\n#include \"cpu_features/pf_cpu_features.h\"\n"
             "#if ((PF_CPU_COMPILED | PF_CPU_RUNTIME_ONLY) & (PFFFT_PROBE_REQUIRES)) != (PFFFT_PROBE_REQUIRES)\n#  error not enabled\n#endif\n"
             "int pffft_probe;\n")
         separate_arguments(_args NATIVE_COMMAND "${flags}")
@@ -360,7 +361,7 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(${out_back} "" PARENT_SCOPE)
     _pffft_simd_read_table()
     _pffft_simd_dispatch_select(PFFFT "${_pffft_table}" src/variants/<id>_<prec>.cpp
-                                src/variants/validate_<id>_<prec>.cpp)
+                                src/variants/selftest_<id>_<prec>.cpp)
     # the variants of each precision built, in order
     set(_kept "")
     foreach (_p F32 F64)
@@ -373,10 +374,6 @@ function(pffft_simd_dispatch_sources out_front out_back)
                     list(APPEND _kept ${_id})
                 endif()
             endforeach()
-            list(LENGTH PFFFT_DISPATCH_IDS_${_p} _n)
-            if (_n GREATER 4)
-                message(FATAL_ERROR "${PFFFT_SIMD_VARIANTS_FILE}: at most 4 SIMD variants per precision (src/pffft_dispatch_impl.h)")
-            endif()
         endif()
     endforeach()
     if (PFFFT_DISPATCH_IDS AND NOT _kept)
@@ -402,17 +399,17 @@ function(pffft_simd_dispatch_sources out_front out_back)
     set(_back "")
     foreach (_p f32 f64)
         if (_p STREQUAL "f32" AND PFFFT_USE_TYPE_FLOAT)
-            list(APPEND _front src/pffft.cpp src/validate_pffft.cpp)
-            list(APPEND _back src/validate_pffft_dispatch.c)
+            list(APPEND _front src/pffft_f32.cpp src/selftest/selftest_f32.cpp)
+            list(APPEND _back src/selftest/selftest_dispatch_f32.c)
         elseif (_p STREQUAL "f64" AND PFFFT_USE_TYPE_DOUBLE)
-            list(APPEND _front src/pffft_double.cpp src/validate_pffft_double.cpp)
-            list(APPEND _back src/validate_pffft_dispatch_double.c)
+            list(APPEND _front src/pffft_f64.cpp src/selftest/selftest_f64.cpp)
+            list(APPEND _back src/selftest/selftest_dispatch_f64.c)
         else()
             continue()
         endif()
         string(TOUPPER "${_p}" _up)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_up})
-            list(APPEND _front src/variants/${_id}_${_p}.cpp src/variants/validate_${_id}_${_p}.cpp)
+            list(APPEND _front src/variants/${_id}_${_p}.cpp src/variants/selftest_${_id}_${_p}.cpp)
         endforeach()
     endforeach()
     set(${out_front} "${_front}" PARENT_SCOPE)
@@ -426,29 +423,38 @@ function(pffft_simd_dispatch_apply target)
     if (NOT PFFFT_DISPATCH_IDS)
         return()
     endif()
-    # a variant's sources and the self-tests include pffft.cpp or pffft_double.cpp,
-    # the sources *pffft_dispatch*.c pffft_dispatch_impl.h: unity builds must not
-    # merge them
-    set(_all src/pffft.cpp src/pffft_double.cpp src/validate_pffft.cpp src/validate_pffft_double.cpp
-             src/pffft_dispatch.c src/pffft_dispatch_double.c
-             src/validate_pffft_dispatch.c src/validate_pffft_dispatch_double.c)
-    foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
-        target_compile_definitions(${target} PRIVATE "PFFFT_REQUIRES_${_id}=${PFFFT_DISPATCH_REQUIRES_${_id}}")
+    # a variant's sources and the self-tests include pffft_f32.cpp or pffft_f64.cpp,
+    # the sources pffft_dispatch_*.c and selftest_dispatch_*.c include
+    # pffft_dispatch_impl.h: unity builds must not merge them
+    set(_all src/pffft_f32.cpp src/pffft_f64.cpp src/selftest/selftest_f32.cpp src/selftest/selftest_f64.cpp
+             src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
+             src/selftest/selftest_dispatch_f32.c src/selftest/selftest_dispatch_f64.c)
+    # the list of the variants for the sources (src/dispatch/pffft_dispatch.h)
+    foreach (_p F32 F64)
+        set(_variants_${_p} "")
+        foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_p})
+            string(APPEND _variants_${_p} " X(${_id})")
+        endforeach()
     endforeach()
+    set(_variants_requires "")
+    foreach (_id IN LISTS PFFFT_DISPATCH_IDS)
+        string(APPEND _variants_requires "#define PFFFT_REQUIRES_${_id} (${PFFFT_DISPATCH_REQUIRES_${_id}})\n")
+    endforeach()
+    configure_file("${PFFFT_SOURCE_DIR}/cmake/pffft_variants.h.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/pffft_variants/pffft_variants.h" @ONLY)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/pffft_variants")
     set(_max 1)
     foreach (_p F32 F64)
         string(TOLOWER "${_p}" _lp)
-        set(_k 0)
         foreach (_id IN LISTS PFFFT_DISPATCH_IDS_${_p})
             # the variant and its self-test: the same flags
-            set(_src src/variants/${_id}_${_lp}.cpp src/variants/validate_${_id}_${_lp}.cpp)
+            set(_src src/variants/${_id}_${_lp}.cpp src/variants/selftest_${_id}_${_lp}.cpp)
             list(APPEND _all ${_src})
             # COMPILE_FLAGS, not COMPILE_OPTIONS: CMake 3.10 knows only that one
             set_property(SOURCE ${_src} APPEND_STRING PROPERTY COMPILE_FLAGS " ${PFFFT_DISPATCH_FLAGS_${_id}}")
             set_property(SOURCE ${_src} APPEND PROPERTY COMPILE_DEFINITIONS PFFFT_VARIANT_ID=${_id})
-            math(EXPR _k "${_k} + 1")
-            target_compile_definitions(${target} PRIVATE PFFFT_${_p}_VARIANT_${_k}=${_id})
         endforeach()
+        list(LENGTH PFFFT_DISPATCH_IDS_${_p} _k)
         math(EXPR _k "${_k} + 1")
         set(PFFFT_SIMD_VARIANT_COUNT_${_p} ${_k} PARENT_SCOPE)
         if (_k GREATER _max)
@@ -510,7 +516,7 @@ function(pfdsp_simd_dispatch_sources out_var)
     set(${out_var} "" PARENT_SCOPE)
     if (PFFFT_TARGET_IS_RISCV64 OR PFFFT_TARGET_IS_PPC_BE)
         # no variants there: the _sse_ mixers take the SIMD backend of the
-        # compiler's flags (simd/pf_float.h), the rest is scalar code
+        # compiler's flags (simd/pf_f32.h), the rest is scalar code
         set(PFDSP_DISPATCH_WHY "no variants for ${PFFFT_TARGET_PROCESSOR}" PARENT_SCOPE)
         return()
     endif()
@@ -539,7 +545,7 @@ function(pfdsp_simd_dispatch_sources out_var)
     if (NOT PFDSP_DISPATCH_IDS)
         return()
     endif()
-    set(${out_var} src/pfdsp_variant_${_file}_mixer.cpp src/pfdsp_variant_${_file}_carrier.cpp PARENT_SCOPE)
+    set(${out_var} src/dsp/pfdsp_variant_${_file}_mixer.cpp src/dsp/pfdsp_variant_${_file}_carrier.cpp PARENT_SCOPE)
     set(PFDSP_DISPATCH_TAG ${_tag} PARENT_SCOPE)
     set(PFDSP_DISPATCH_NAMES "${_names}" PARENT_SCOPE)
     set(PFDSP_DISPATCH_PREFIX ${_prefix} PARENT_SCOPE)
@@ -557,8 +563,8 @@ function(pfdsp_simd_dispatch_apply target)
     set_property(SOURCE ${PFDSP_DISPATCH_SOURCES} APPEND_STRING PROPERTY COMPILE_FLAGS " ${PFDSP_DISPATCH_FLAG}")
     # the copies rename the public functions with macros, and the
     # dispatcher defines them: each needs a translation unit of its own
-    set_source_files_properties(${PFDSP_DISPATCH_SOURCES} src/pf_mixer.cpp src/pf_carrier.cpp
-        src/pfdsp_dispatch_mixer.cpp src/pfdsp_dispatch_carrier.cpp
+    set_source_files_properties(${PFDSP_DISPATCH_SOURCES} src/dsp/pf_mixer.cpp src/dsp/pf_carrier.cpp
+        src/dsp/pfdsp_dispatch_mixer.cpp src/dsp/pfdsp_dispatch_carrier.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
     target_compile_definitions(${target} PRIVATE PFDSP_DISPATCH=1 PFDSP_VARIANT_${PFDSP_DISPATCH_TAG}=1
                                "PFDSP_REQUIRES_${PFDSP_DISPATCH_TAG}=${PFDSP_DISPATCH_REQUIRES}")

@@ -66,7 +66,7 @@ function(_pffft_check_machine_options)
     string(REPLACE ";" " " _c "${_c}")
     string(REPLACE ";" " " _cxx "${_cxx}")
     message(WARNING "pffft: its kernels are C++ and take CMAKE_CXX_FLAGS, whose machine options ('${_cxx}') "
-                    "choose its SIMD backend and variants; its C sources (pffft_common.c, pffft_dispatch.c, ...) "
+                    "choose its SIMD backend and variants; its C sources (pffft_common.c, pffft_dispatch_f32.c, ...) "
                     "take CMAKE_C_FLAGS, whose machine options ('${_c}') differ: the library then needs what "
                     "both enable. Give both the same.")
   endif()
@@ -75,7 +75,7 @@ endfunction()
 # pffft_strict_align_options(<out_var>): the option that tells the sources of
 # a build with -mstrict-align, or nothing. The float vectors of NEON on 64-bit
 # Arm are aligned to 16 bytes in such a build, to 4 in others
-# (src/simd/pf_neon_float.h). The sources see the difference by the macro
+# (src/simd/pf_neon_f32.h). The sources see the difference by the macro
 # __ARM_FEATURE_UNALIGNED: Clang defines it only without -mstrict-align, but
 # GCC always. The option is found in CMAKE_CXX_FLAGS, in the flags of the
 # configurations and in add_compile_options(), also of a parent project.

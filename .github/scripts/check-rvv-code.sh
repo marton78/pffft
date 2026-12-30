@@ -7,7 +7,7 @@
 #   the second expectation, if given, is that of the objects of the SIMD
 #   variants (src/variants/*.cpp) of a build that dispatches at run time; the
 #   first is then that of every other object. kernels: vector code in
-#   pffft.cpp.o and pffft_double.cpp.o, nothing expected of the rest
+#   pffft_f32.cpp.o and pffft_f64.cpp.o, nothing expected of the rest
 # environment:
 #   OBJDUMP  an objdump for riscv64, default riscv64-linux-gnu-objdump
 set -euo pipefail
@@ -45,9 +45,10 @@ echo "$counts"
 variants=0
 while read -r obj n; do
   case $obj in
+    pffft_f32.cpp.o | pffft_f64.cpp.o) check "$obj" "$n" "${expect/kernels/some}" ;;
+    selftest_f32.cpp.o | selftest_f64.cpp.o) check "$obj" "$n" "${expect/kernels/any}" ;;
     # the variants' sources are src/variants/<id>_f32.cpp and <id>_f64.cpp
     *_f32.cpp.o | *_f64.cpp.o) check "$obj" "$n" "$expect_variants"; variants=$((variants + 1)) ;;
-    pffft.cpp.o | pffft_double.cpp.o) check "$obj" "$n" "${expect/kernels/some}" ;;
     *) check "$obj" "$n" "${expect/kernels/any}" ;;
   esac
 done <<< "$counts"

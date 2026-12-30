@@ -3,17 +3,28 @@
 # holds for member types and for the type parameters of templates too.
 # .github/scripts/check_cxx_style.py runs the check, in CI and by hand.
 #
-# The older sources and headers (*.h, *.c) are left out: they have the names
-# of the C interface, such as PFFFT_Setup and pffft_transform_t.
+# The short names for the member types of a layout end in _t, as in the
+# standard library: Vec_t<L> is typename L::Vec (src/fft/layout.hpp).
+#
+# The C sources and the headers which they include are left out: they have the
+# names of the C interface, such as PFFFT_Setup and pffft_transform_t.
 ---
-Checks: '-*,modernize-use-using,readability-identifier-naming'
-HeaderFilterRegex: '[/\\]src[/\\].*\.hpp$'
+Checks: >-
+  -*,
+  modernize-use-using,
+  readability-identifier-naming,
+  modernize-avoid-c-style-cast,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-special-member-functions,
+  clang-diagnostic-documentation*
+HeaderFilterRegex: '[/\\](src[/\\](.*\.hpp|simd[/\\].*\.h|pffft_names\.h|dsp[/\\]pfdsp_dispatch_names\.h)|include[/\\]pffft[/\\]pffft\.hpp)$'
 CheckOptions:
   readability-identifier-naming.ClassCase: CamelCase
   readability-identifier-naming.StructCase: CamelCase
   readability-identifier-naming.UnionCase: CamelCase
   readability-identifier-naming.EnumCase: CamelCase
   readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TypeAliasIgnoredRegexp: "^(Ops|Vec|Union|Reg|Scalar|Wide|WideVec)_t$"
   readability-identifier-naming.TypedefCase: CamelCase
   readability-identifier-naming.TypeTemplateParameterCase: CamelCase
   readability-identifier-naming.TemplateTemplateParameterCase: CamelCase

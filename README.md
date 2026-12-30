@@ -85,6 +85,11 @@ If you move from an older version:
 - **Some targets need a stricter alignment:** 16 bytes for `float` on OpenBSD for 64-bit Arm and in
   64-bit Arm builds with `-mstrict-align`. On 32-bit Arm with NEON, 8 bytes were always needed, and
   16 on Android. The headers now say so.
+- **The phase of most mixers of PFDSP is more exact.** They compute it in `double`, so that it
+  hardly drifts in a long signal. The recursive oscillators are as before. The field
+  `phase_increment` of `shift_addfast_data_t` and `shift_unroll_data_t` is now a `double`, so
+  compile programs that use them with the new header. `shift_math_cc()` and `shift_table_cc()` give
+  slightly different results if you split a signal into several calls.
 - **C++ programs that use `pffft.hpp`:** compile all objects with the new header, or functions that
   take a `pffft::Tuning` or `pffft::TransformType` do not link. Write the names of the C interface,
   such as `PFFFT_REAL`, without `pffft::detail::`.
@@ -195,10 +200,10 @@ Without CMake, compile the kernels, which are C++17, and the C files. For one ki
 
 ```sh
 cc  -O3 -std=c99 -Iinclude -Iinclude/pffft \
-    -c src/pffft_common.c src/pffft_dispatch.c src/pffft_dispatch_double.c
+    -c src/pffft_common.c src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
 c++ -O3 -std=c++17 -fno-exceptions -fno-rtti -Iinclude -Iinclude/pffft \
-    -c src/pffft.cpp src/pffft_double.cpp
-ar rcs libpffft.a pffft.o pffft_double.o pffft_common.o pffft_dispatch.o pffft_dispatch_double.o
+    -c src/pffft_f32.cpp src/pffft_f64.cpp
+ar rcs libpffft.a pffft_f32.o pffft_f64.o pffft_common.o pffft_dispatch_f32.o pffft_dispatch_f64.o
 ```
 
 These are the flags for Clang. With GCC, add `-ffp-contract=on` to the C++ flags: GCC's default can
@@ -211,15 +216,15 @@ give a transform other bits in place than out of place. (Except on RISC-V, where
   otherwise.
 - For a smaller library, add `-DPFFFT_DISABLE_SHORT_TRANSFORMS` to the C++ flags (see
   [Options](#options)).
-- If you need only `float`, leave out `src/pffft_double.cpp` and `src/pffft_dispatch_double.c`. For
-  only `double`, leave out `src/pffft.cpp` and `src/pffft_dispatch.c`.
+- If you need only `float`, leave out `src/pffft_f64.cpp` and `src/dispatch/pffft_dispatch_f64.c`. For
+  only `double`, leave out `src/pffft_f32.cpp` and `src/dispatch/pffft_dispatch_f32.c`.
 - On Windows, the headers declare the functions of a DLL. For a static library, define
   `PFFFT_STATIC_DEFINE` for its sources and for the programs that use it (`PFFASTCONV_STATIC_DEFINE`
   for PFFASTCONV and `PFDSP_STATIC_DEFINE` for PFDSP). For a DLL, define `PFFFT_EXPORTS` for its
   sources (`PFFASTCONV_EXPORTS`, `PFDSP_EXPORTS`).
 - PFFASTCONV is one more C file, `src/pffastconv.c`.
 - pffft's self-test of its SIMD code (`validate_pffft_simd_ex()` and its relatives, which pffft's own
-  tests call) is in files of its own: `src/validate_pffft.cpp` and `src/validate_pffft_double.cpp`.
+  tests call) is in files of its own: `src/selftest/selftest_f32.cpp` and `src/selftest/selftest_f64.cpp`.
   Leave them out if your program does not call it. Otherwise compile them with the same flags as the
   kernels.
 
@@ -305,6 +310,7 @@ precision, which the original does not have, gained 35 to 49% and 36 to 91% sinc
 | [docs/platforms.md](docs/platforms.md) | builds for a certain architecture, SIMD variants |
 | [docs/tuning.md](docs/tuning.md) | the choices that depend on the CPU, and new CPUs |
 | [docs/architecture.md](docs/architecture.md) | finding your way in the source |
+| [docs/glossary.md](docs/glossary.md) | the terms and the names of variables in the source |
 | [docs/accuracy.md](docs/accuracy.md) | how the results of two versions are compared |
 | [docs/benchmarks.md](docs/benchmarks.md) | benchmark results |
 | [benchmarks/README.md](benchmarks/README.md) | running benchmarks |
@@ -322,7 +328,7 @@ C++ wrapper, PFFASTCONV, PFDSP, CMake, and much of the speed. It takes over chan
 
 The algorithm comes from FFTPACK v4, written in 1985 by Dr Paul Swarztrauber of NCAR and available
 on [NETLIB](http://www.netlib.org/fftpack/). Julien Pommier translated it to C with
-[f2c](http://www.netlib.org/f2c/) and gave it SIMD instructions. `src/fftpack.c` is a complete
+[f2c](http://www.netlib.org/f2c/) and gave it SIMD instructions. `benchmarks/fftpack.c` is a complete
 translation, with the discrete cosine transform. His aim was not to break speed records, but a
 decently fast FFT: at least half as fast as the fastest one.
 
@@ -345,3 +351,6 @@ pffft has the license of FFTPACK, which is BSD-like and allows use in proprietar
 is at the top of [include/pffft/pffft.h](include/pffft/pffft.h) and in [LICENSE.txt](LICENSE.txt).
 NETLIB's FFTPACK v4 has no license text, but the curators of FFTPACK v5 confirmed to Julien Pommier
 that the [same terms](http://www.cisl.ucar.edu/css/software/fftpack5/ftpk.html) apply to it.
+
+The mixers, the carrier generators and the CIC filter of PFDSP are under the BSD 3-Clause License,
+also in [LICENSE.txt](LICENSE.txt).

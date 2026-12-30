@@ -1,24 +1,41 @@
-/* PF_MAY_ALIAS: GCC's and Clang's may_alias attribute, for the vector
-   types of the backends that are structs (the four-lane scalar code, and
-   double precision with SSE2, NEON and WebAssembly SIMD) and for every
-   backend's Union.
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// SPDX-License-Identifier: NCL
 
-   pffft reads and writes its callers' buffers through pointers to Vec
-   and, for single lanes, to Union. Where these are structs or unions,
-   C's and C++'s aliasing rules let a compiler assume that such an access
-   touches no object of another aggregate type, such as a caller's struct
-   holding the buffer or an array of std::complex<float>, float _Complex or
-   {re, im} structs. GCC uses this where it compiles pffft together with the
-   caller (a unity build, LTO). It then removes the caller's writes to an
-   input as dead stores, and reads an output's old values after the call.
-   Through a lane of the union it does so even across a call that it does not
-   inline, from what it records of the callee's stores. may_alias makes the
-   accesses alias every type, as a char does. The vector types of the compilers
-   themselves alias their element type: for whole vectors the backends
-   built on them need nothing. */
+/**
+@file
+@brief `PF_MAY_ALIAS`, an attribute for types: a pointer to such a type may point to data of any
+other type.
+
+**The problem.** pffft reads and writes the arrays of its callers through pointers to `Vec`, and
+through pointers to `Union` for single lanes. In some backends, `Vec` is a struct. `Union` is always
+a union. The aliasing rules of C and C++ then allow the compiler to assume that such an access
+touches no object of another struct type. But an array of the caller can be a member of a struct, or
+an array of `std::complex<float>`, `float _Complex` or structs `{re, im}`.
+
+**What goes wrong without the attribute.** GCC uses the assumption if it compiles pffft together
+with the caller, for example in one translation unit or with link-time optimization (LTO). GCC then
+removes the code of the caller that writes the input, because nothing seems to read the input. And
+after the call, the caller reads old values of the output. If pffft writes a lane through the union,
+this happens even across a call that GCC does not inline, because GCC records what the called
+function stores.
+
+**The solution.** With the attribute, an access can touch data of every type, like an access through
+a pointer to char. These types have the attribute:
+
+- `Union`, in every backend;
+- `Vec`, where it is a struct: the scalar code with four lanes, and double with SSE2, NEON and
+  WebAssembly SIMD.
+
+The other backends use vector types of the compiler as `Vec`. An access through such a type may
+touch arrays of its scalar type anyway. So whole vectors need nothing there.
+*/
+
 #ifndef PF_MAY_ALIAS_H
 #define PF_MAY_ALIAS_H
 
+/// The attribute `may_alias` of GCC and Clang.
 #define PF_MAY_ALIAS __attribute__((__may_alias__))
 
 #endif

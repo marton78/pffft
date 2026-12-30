@@ -1,3 +1,31 @@
+/* Copyright (c) 2013 Julien Pommier
+   Copyright (c) 2020 Hayati Ayguen
+   Copyright (c) 2020 Dario Mambro
+   Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+   Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+   SPDX-License-Identifier: NCL */
+
+/**
+@file
+@brief The functions that both precisions share: aligned memory, powers of two, and the CPU with its
+thresholds.
+
+The build compiles this file once, also if it compiles the transforms several times for runtime
+dispatch. The functions here use no SIMD instructions and call no transform. Most public ones have a
+name with `pffft_` and one with `pffftd_`, which do the same.
+
+The larger part of the file is about the CPU. `cpu_get()` finds out which CPU runs the program, and
+how large its caches are. How it does this depends on the operating system and the architecture, so
+`cpu_detect()` has one version for each. `cpu_row()` looks for the CPU in the table in
+`pffft_tuning.h`. Three functions use the result:
+
+- `pffft_priv_cpu_tuning()` gives the thresholds for this CPU to `fft/api.hpp`.
+- `pffft_cpu_describe()` tells the user what was found.
+- `pffft_priv_cpu_features()` gives the instruction sets of the CPU to the code of the runtime
+  dispatch.
+*/
+
+#include "pffft_config.h"
 
 #include "pffft.h"
 #include "pffft_double.h"
@@ -5,10 +33,24 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-/* 64 bytes: a cache line, and more than any SIMD backend needs */
+/* ---- Aligned memory ---- */
+
+/** The alignment of the memory, in bytes: a cache line. No SIMD backend needs more. */
 #define MALLOC_V4SF_ALIGNMENT 64
+
+/** How many bytes more than the caller wants `Valigned_malloc()` allocates: enough to move the
+    address to the next aligned one, and to store a pointer below it. */
 #define EXTRA_BYTES_FOR_ALIGNMENT_AND_A_POINTER (MALLOC_V4SF_ALIGNMENT - 1 + sizeof(void*))
 
+/**
+Allocates memory that is aligned to a cache line.
+
+The address from malloc() is stored directly below the aligned one, where `Valigned_free()` finds
+it.
+
+@param nb_bytes  the number of bytes
+@returns the aligned address, or a null pointer if there is not enough memory
+*/
 static void * Valigned_malloc(size_t nb_bytes) {
   void *p, *p0;
   if (nb_bytes > SIZE_MAX - EXTRA_BYTES_FOR_ALIGNMENT_AND_A_POINTER) return (void *) 0;
@@ -19,13 +61,24 @@ static void * Valigned_malloc(size_t nb_bytes) {
   return p;
 }
 
+/**
+Frees memory from `Valigned_malloc()`.
+@param p  the aligned address. A null pointer is allowed.
+*/
 static void Valigned_free(void *p) {
   if (p) free(*((void **) p - 1));
 }
 
+/* ---- Powers of two ---- */
 
+/**
+Finds the smallest power of two that is not less than `N`.
+@param N  a number from 1 to 2^30
+@returns the power of two
+*/
 static int next_power_of_two(int N) {
-  /* https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2 */
+  /* The shifts copy the highest bit of N - 1 to all lower bits. The result plus 1 is the power of
+     two. See https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2 */
   unsigned v = N;
   v--;
   v |= v >> 1;
@@ -37,28 +90,75 @@ static int next_power_of_two(int N) {
   return v;
 }
 
+/**
+Says whether a number is a power of two.
+@param N  the number
+@returns 1 if `N` is a power of two, else 0
+*/
 static int is_power_of_two(int N) {
-  /* https://graphics.stanford.edu/~seander/bithacks.html#DetermineIfPowerOf2 */
+  /* N & (N - 1) is N without its lowest bit that is 1. A power of two has only one such bit. See
+     https://graphics.stanford.edu/~seander/bithacks.html#DetermineIfPowerOf2 */
   int f = N > 0 && !(N & (N - 1));
   return f;
 }
 
+/* ---- The public functions for memory and powers of two ---- */
 
-
+/**
+Allocates memory for the arrays of transforms, aligned to 64 bytes.
+@param nb_bytes  the number of bytes
+@returns the memory, or a null pointer if there is not enough. `pffft_aligned_free()` frees it.
+*/
 PFFFT_EXPORT void *pffft_aligned_malloc(size_t nb_bytes) { return Valigned_malloc(nb_bytes); }
+
+/**
+Frees memory from `pffft_aligned_malloc()`.
+@param p  the memory. A null pointer is allowed.
+*/
 PFFFT_EXPORT void pffft_aligned_free(void *p) { Valigned_free(p); }
+
+/**
+Finds the smallest power of two that is not less than `N`.
+@param N  a number from 1 to 2^30
+@returns the power of two
+*/
 PFFFT_EXPORT int pffft_next_power_of_two(int N) { return next_power_of_two(N); }
+
+/**
+Says whether a number is a power of two.
+@param N  the number
+@returns 1 if `N` is a power of two, else 0
+*/
 PFFFT_EXPORT int pffft_is_power_of_two(int N) { return is_power_of_two(N); }
 
+/**
+Does the same as `pffft_aligned_malloc()`.
+@param nb_bytes  the number of bytes
+@returns the memory, or a null pointer if there is not enough. `pffftd_aligned_free()` frees it.
+*/
 PFFFT_EXPORT void *pffftd_aligned_malloc(size_t nb_bytes) { return Valigned_malloc(nb_bytes); }
+
+/**
+Frees memory from `pffftd_aligned_malloc()`.
+@param p  the memory. A null pointer is allowed.
+*/
 PFFFT_EXPORT void pffftd_aligned_free(void *p) { Valigned_free(p); }
+
+/**
+Finds the smallest power of two that is not less than `N`.
+@param N  a number from 1 to 2^30
+@returns the power of two
+*/
 PFFFT_EXPORT int pffftd_next_power_of_two(int N) { return next_power_of_two(N); }
+
+/**
+Says whether a number is a power of two.
+@param N  the number
+@returns 1 if `N` is a power of two, else 0
+*/
 PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 
-/* ------------------------------------------------------------------------
-   The default tuning (pffft_default_tuning(), pffftd_default_tuning()): the
-   row of pffft_tuning.h that matches the CPU this runs on.
-   ------------------------------------------------------------------------ */
+/* ---- The CPU and its thresholds ---- */
 
 #include <stddef.h>
 #include <stdio.h>
@@ -66,34 +166,60 @@ PFFFT_EXPORT int pffftd_is_power_of_two(int N) { return is_power_of_two(N); }
 
 #include "pffft_tuning.h"
 #ifdef PFFFT_DISPATCH
-/* 32-bit Arm: the SIMD variants need the CPU's features (getauxval()); a
-   build with one variant does not call it, so that its shared library
-   imports nothing more (pf_cpu_features.h). 64-bit RISC-V: likewise
-   (riscv_hwprobe and getauxval()), and PowerPC (getauxval()). */
+/* With runtime dispatch, the library has to know the instruction sets of the CPU. On 32-bit Arm and
+   PowerPC, it asks getauxval() for them, on 64-bit RISC-V riscv_hwprobe and getauxval(). These
+   three macros switch that on in pf_cpu_features.h. Without runtime dispatch, they are not defined,
+   so that a shared library does not import these functions for nothing. */
 #  define PF_CPU_FEATURES_ARM_DETECT
 #  define PF_CPU_FEATURES_RISCV_DETECT
 #  define PF_CPU_FEATURES_PPC_DETECT
 #endif
-#include "pf_cpu_features.h"
+#include "cpu_features/pf_cpu_features.h"
 
+/** What the library knows about the CPU. A field is 0 if its value is unknown. */
 typedef struct cpu_info {
-  int arch;          /* PFFFT_CPU_* */
-  unsigned vendor;   /* x86: X86_*, 0 for another; Arm: the implementer; RISC-V: mvendorid; 0 if unknown */
-  unsigned id;       /* x86: family << 8 | model; Arm: the part number; RISC-V: marchid's low 32 bits; 0 if unknown */
-  size_t cache[3];   /* bytes of the L1 data cache, the L2 and the L3 of the
-                        core (of its cluster or CCD where shared); 0 if unknown */
-  char vendor_text[13]; /* x86: cpuid's vendor string */
-  int hybrid;        /* x86: cores of two kinds, whose caches differ (cache[] is 0) */
-  unsigned features; /* x86: PF_X86_*; 32-bit Arm, 64-bit RISC-V and PowerPC, in
-                        a build that dispatches at run time: PF_ARM_*, PF_RV_*,
-                        PF_PPC_* (pf_cpu_features.h); 0 if not detected */
+  /** The architecture, `PFFFT_CPU_*`. */
+  int arch;
+
+  /** The vendor. x86: `X86_*`, or 0 for a vendor without a number. Arm: the implementer. RISC-V:
+      mvendorid. */
+  unsigned vendor;
+
+  /** The model. x86: family << 8 | model. Arm: the part number. RISC-V: the low 32 bits of
+      marchid. */
+  unsigned id;
+
+  /** The sizes of the L1 data cache, the L2 and the L3, in bytes. Where the cores of a cluster (or,
+      on AMD, of a CCD) share a cache, this is the size of the shared one. */
+  size_t cache[3];
+
+  /** x86: the name of the vendor from cpuid, such as "GenuineIntel". */
+  char vendor_text[13];
+
+  /** x86: 1 if the CPU has two kinds of cores with different caches. Then the sizes in `cache` are
+      0. */
+  int hybrid;
+
+  /** The instruction sets that the program can use, as bits from pf_cpu_features.h: `PF_X86_*`,
+      `PF_ARM_*` (32-bit), `PF_RV_*` or `PF_PPC_*`. Except on x86, only a build with runtime
+      dispatch detects them. */
+  unsigned features;
 } cpu_info;
 
-/* ---- Arm and 64-bit RISC-V, Linux and Android: sysfs ---- */
+/* ---- Arm and 64-bit RISC-V, Linux and Android: the files in /sys/devices/system/cpu ---- */
 #if (defined(__aarch64__) || defined(__arm__) || (defined(__riscv) && __riscv_xlen == 64)) && defined(__linux__)
 
-/* a number from /sys/devices/system/cpu/cpu<cpu>/<leaf>, with a suffix K
-   or M multiplied in; -1 if there is none */
+/**
+Reads a number from the file /sys/devices/system/cpu/cpu<cpu>/<leaf>.
+
+The number can have the suffix K or M, for 1024 and 1048576.
+
+@param cpu   the number of the core
+@param leaf  the end of the path, such as "cache/index0/size"
+@param text  gets the first line of the file, or an empty string if there is no such file
+@param n     the size of `text`
+@returns the number, or -1 if the file does not start with one
+*/
 static long sysfs_number(int cpu, const char *leaf, char *text, size_t n) {
   char path[96];
   FILE *f;
@@ -112,7 +238,11 @@ static long sysfs_number(int cpu, const char *leaf, char *text, size_t n) {
   return v;
 }
 
-/* the cache sizes of a core */
+/**
+Finds the cache sizes of a core.
+@param cpu  the number of the core
+@param c    gets the sizes that are known, in `cache`
+*/
 static void sysfs_caches(int cpu, cpu_info *c) {
   int i;
   for (i = 0; i < 10; i++) {
@@ -133,8 +263,17 @@ static void sysfs_caches(int cpu, cpu_info *c) {
 /* ---- x86: cpuid (pf_cpu_features.h) ---- */
 #if defined(PF_X86_CPUID)
 
-/* the cache sizes from the deterministic cache parameters, leaf 4 or
-   0x8000001D: 1 if any were found */
+/**
+Finds the cache sizes with cpuid.
+
+cpuid describes one cache per subleaf, until a subleaf has the type 0. The size is the product of
+the ways, the partitions, the bytes of a line, and the sets. The registers have each of these
+numbers minus 1.
+
+@param leaf  the leaf of cpuid that describes the caches: 4, or 0x8000001D on AMD and Hygon
+@param c     gets the sizes, in `cache`
+@returns 1 if cpuid described any cache, else 0
+*/
 static int x86_caches(unsigned leaf, cpu_info *c) {
   unsigned i, r[4];
   int found = 0;
@@ -144,7 +283,7 @@ static int x86_caches(unsigned leaf, cpu_info *c) {
     type = r[0] & 0x1f;
     level = (r[0] >> 5) & 7;
     if (!type) break;
-    if (type == 2 || level < 1 || level > 3) continue; /* an instruction cache */
+    if (type == 2 || level < 1 || level > 3) continue; /* type 2: an instruction cache */
     c->cache[level - 1] = (size_t)((r[1] >> 22) + 1) * (((r[1] >> 12) & 0x3ff) + 1) *
                           ((r[1] & 0xfff) + 1) * ((size_t)r[2] + 1);
     found = 1;
@@ -152,6 +291,15 @@ static int x86_caches(unsigned leaf, cpu_info *c) {
   return found;
 }
 
+/**
+Finds out which CPU runs the program, and how large its caches are.
+
+Each architecture and operating system has its own version of this function. pffft_tuning.h says
+which numbers identify a CPU.
+
+@param c  gets the result. All fields must be 0 before. Those whose value the function does not find
+          stay 0.
+*/
 static void cpu_detect(cpu_info *c) {
   unsigned r[4], max, ext;
   pf_cpuid(0, 0, r);
@@ -169,6 +317,8 @@ static void cpu_detect(cpu_info *c) {
     pf_cpuid(1, 0, r);
     family = (r[0] >> 8) & 0xf;
     model = (r[0] >> 4) & 0xf;
+    /* The family has more bits if it is 0xf. The model has more bits if the family is 6 or at least
+       0xf. */
     if (family == 0xf) family += (r[0] >> 20) & 0xff;
     if (family == 6 || family >= 0xf) model |= ((r[0] >> 16) & 0xf) << 4;
     c->id = family << 8 | model;
@@ -176,7 +326,8 @@ static void cpu_detect(cpu_info *c) {
   pf_cpuid(0x80000000, 0, r);
   ext = r[0];
   if (c->vendor == X86_AMD || c->vendor == X86_HYGON) {
-    /* 0x8000001D with the topology extensions; the L3 is that of a CCD */
+    /* Leaf 0x8000001D describes the caches if the CPU has the topology extensions. Its L3 is the
+       one of a CCD. Older CPUs have the sizes in the leaves 0x80000005 and 0x80000006. */
     int topoext = 0;
     if (ext >= 0x80000001) {
       pf_cpuid(0x80000001, 0, r);
@@ -192,10 +343,10 @@ static void cpu_detect(cpu_info *c) {
   } else if (max >= 4) {
     x86_caches(4, c);
   }
-  /* Intel's hybrid parts (P-cores and E-cores): leaf 4 describes the core
-     this thread runs on, which may not be the one that runs the transforms,
-     and the L1 data caches of the two kinds differ (48 and 32 KiB). The
-     rows' fixed values serve them better than a size from either. */
+  /* Intel's hybrid CPUs have P-cores and E-cores, with L1 data caches of 48 and 32 KiB. Leaf 4
+     describes the core that this thread runs on. The transforms may run on a core of the other
+     kind. So the sizes count as unknown, and the thresholds get their fixed values, which suit both
+     kinds better than the size from one of them. */
   if (max >= 7) {
     pf_cpuid(7, 0, r);
     if ((r[3] >> 15) & 1) {
@@ -206,7 +357,7 @@ static void cpu_detect(cpu_info *c) {
   c->features = pf_x86_features();
 }
 
-/* ---- Arm, Linux and Android: /proc/cpuinfo and sysfs ---- */
+/* ---- Arm, Linux and Android: /proc/cpuinfo and /sys/devices/system/cpu ---- */
 #elif (defined(__aarch64__) || defined(__arm__)) && defined(__linux__)
 
 static void cpu_detect(cpu_info *c) {
@@ -217,8 +368,9 @@ static void cpu_detect(cpu_info *c) {
   unsigned imp = 0;
   c->arch = PFFFT_CPU_ARM;
   if (!f) return;
-  /* the fastest core: of the largest cpu_capacity, else of the highest
-     maximum frequency, else the first */
+  /* This version describes the fastest core. That is the one with the largest cpu_capacity. If the
+     system does not tell the capacities, it is the one with the highest maximum frequency, and if
+     it does not tell these either, the first one. */
   while (fgets(line, sizeof line, f)) {
     const char *colon = strchr(line, ':');
     if (!colon) continue;
@@ -244,22 +396,22 @@ static void cpu_detect(cpu_info *c) {
   sysfs_caches(best, c);
 }
 
-/* ---- 64-bit RISC-V, Linux and Android: /proc/cpuinfo and sysfs ---- */
+/* ---- 64-bit RISC-V, Linux and Android: /proc/cpuinfo and /sys/devices/system/cpu ---- */
 #elif defined(__riscv) && __riscv_xlen == 64 && defined(__linux__)
 
-/* The first core that /proc/cpuinfo lists: its vendor (mvendorid) and the low
-   32 bits of its marchid. Bit 63 only says that the vendor chose the number.
-   The file can be read in containers that refuse riscv_hwprobe. A kernel that
-   does not write these two lines leaves vendor and id 0. */
+/* This version describes the first core in /proc/cpuinfo: its vendor (mvendorid) and the low 32
+   bits of its marchid. Bit 63, which is missing then, only says that the vendor chose the number.
+   The system call riscv_hwprobe has these numbers too, but some containers refuse it, and show the
+   file. Some kernels do not write the two lines. Then vendor and id stay 0. */
 static void cpu_detect(cpu_info *c) {
-  char line[1024]; /* "isa" can be long */
+  char line[1024]; /* the line "isa" can be long */
   FILE *f = fopen("/proc/cpuinfo", "r");
   int proc = -1, whole = 1;
   c->arch = PFFFT_CPU_RISCV;
   if (!f) return;
   while (fgets(line, sizeof line, f)) {
     const char *colon = strchr(line, ':');
-    const int start = whole; /* of a line, not of the rest of a long one */
+    const int start = whole; /* 0 if this is the rest of a line that was too long */
     whole = strchr(line, '\n') != NULL;
     if (!start || !colon) continue;
     if (!strncmp(line, "processor", 9)) {
@@ -279,13 +431,18 @@ static void cpu_detect(cpu_info *c) {
 #elif defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
 #  include <sys/sysctl.h>
 
-/* the cache of the performance cores, if there are two kinds */
+/**
+Finds the size of a cache with sysctl. If the CPU has two kinds of cores, this is the cache of the
+performance cores.
+@param leaf  the end of the name for sysctl, such as "l2cachesize"
+@returns the size in bytes, or 0 if it is unknown
+*/
 static size_t sysctl_cache(const char *leaf) {
   static const char *const where[2] = {"hw.perflevel0.", "hw."};
   int i;
   for (i = 0; i < 2; i++) {
     char name[64];
-    int64_t v = 0; /* 4 or 8 bytes wide; little-endian */
+    int64_t v = 0; /* sysctl writes 4 or 8 bytes. The CPU is little-endian, so 4 are right too. */
     size_t len = sizeof v;
     snprintf(name, sizeof name, "%s%s", where[i], leaf);
     if (sysctlbyname(name, &v, &len, NULL, 0) == 0 && v > 0) return (size_t)v;
@@ -301,7 +458,7 @@ static void cpu_detect(cpu_info *c) {
   c->cache[2] = sysctl_cache("l3cachesize");
 }
 
-/* ---- Arm, Windows: the MIDR of each core in the registry ---- */
+/* ---- Arm, Windows: the registry ---- */
 #elif defined(_WIN32) && (defined(_M_ARM64) || defined(_M_ARM64EC) || defined(_M_ARM) || defined(__aarch64__) || \
                           defined(__arm__))
 #  include <windows.h>
@@ -313,7 +470,8 @@ static void cpu_detect(cpu_info *c) {
   DWORD best_mhz = 0;
   int i;
   c->arch = PFFFT_CPU_ARM;
-  /* the core of the highest frequency, the first of them */
+  /* The registry has the MIDR of each core as "CP 4000". This version describes the core with the
+     highest frequency, or the first of several such cores. */
   for (i = 0; i < 1024; i++) {
     char key[96];
     unsigned long long midr = 0;
@@ -330,6 +488,7 @@ static void cpu_detect(cpu_info *c) {
   }
 }
 
+/* ---- Other systems: only the architecture is known ---- */
 #else
 static void cpu_detect(cpu_info *c) {
 #  if defined(__aarch64__) || defined(__arm__) || defined(_M_ARM64) || defined(_M_ARM64EC) || defined(_M_ARM)
@@ -342,8 +501,10 @@ static void cpu_detect(cpu_info *c) {
 }
 #endif
 
-/* the CPU, and on 32-bit Arm, 64-bit RISC-V and PowerPC its features
-   where they are detected */
+/**
+Finds out which CPU runs the program, how large its caches are, and which instruction sets it has.
+@param c  gets the result. All fields must be 0 before.
+*/
 static void cpu_find(cpu_info *c) {
   cpu_detect(c);
 #if defined(PF_ARM_HWCAP)
@@ -355,11 +516,23 @@ static void cpu_find(cpu_info *c) {
 #endif
 }
 
-/* The CPU, found once per process where atomics allow it: a thread that
-   finds it first publishes it, the others use it or find it themselves. */
 #if defined(__GNUC__) || defined(__clang__)
+/** The CPU, for all threads. It is valid if `g_cpu_state` is 2. */
 static cpu_info g_cpu;
-static int g_cpu_state; /* 0: not found, 1: being published, 2: published */
+
+/** 0: no thread has found the CPU yet. 1: a thread is writing `g_cpu`. 2: `g_cpu` is valid. */
+static int g_cpu_state;
+
+/**
+Gets the CPU, as `cpu_find()` describes it.
+
+The library looks for the CPU only once per process if the compiler has atomic operations. The first
+thread that has found the CPU writes it to `g_cpu`, for all later calls. No thread waits for another
+one: if a second thread comes before `g_cpu` is valid, it finds the CPU itself. Without atomic
+operations, each call finds the CPU again.
+
+@param c  gets the CPU
+*/
 static void cpu_get(cpu_info *c) {
   int expected = 0;
   if (__atomic_load_n(&g_cpu_state, __ATOMIC_ACQUIRE) == 2) {
@@ -380,6 +553,11 @@ static void cpu_get(cpu_info *c) {
 }
 #endif
 
+/**
+Finds the row of the table of thresholds for a CPU.
+@param c  the CPU
+@returns the first row that matches, or the last row of the table if none does
+*/
 static const tuning_row *cpu_row(const cpu_info *c) {
   size_t i, n = sizeof tuning_rows / sizeof tuning_rows[0];
   for (i = 0; i < n; i++) {
@@ -391,14 +569,26 @@ static const tuning_row *cpu_row(const cpu_info *c) {
   return &tuning_rows[n - 1];
 }
 
+/**
+Computes the value of a threshold.
+@param r  the threshold, as the table has it
+@param c  the CPU, with the cache sizes
+@returns the threshold in bytes, or as a number of leaf blocks if it is one
+*/
 static size_t rule_value(const tuning_rule *r, const cpu_info *c) {
   if (r->level >= 1 && r->level <= 3 && c->cache[r->level - 1])
     return c->cache[r->level - 1] / r->den * r->num;
   return r->bytes;
 }
 
-/* for fft/api.hpp: the default thresholds on this CPU (not exported) */
-void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
+/**
+Finds the default thresholds for the CPU that runs the program.
+
+`fft/api.hpp` calls this function. It is not a part of the public interface.
+
+@param t  gets the thresholds
+*/
+PFFFT_HIDDEN void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   cpu_info c;
   const tuning_row *r;
   cpu_get(&c);
@@ -422,16 +612,32 @@ void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   t->wide_ri6_max_complex = rule_value(&r->wide_ri6_max_complex, &c);
   t->wide_ri8_max_complex = rule_value(&r->wide_ri8_max_complex, &c);
   t->eight_lanes_max_complex = rule_value(&r->eight_lanes_max_complex, &c);
-  t->variant = 0; /* the best variant this CPU runs: a tuning saved here works on any CPU */
+  /* 0 stands for the best variant that the CPU can run. So a program can save these thresholds and
+     use them on any other CPU. */
+  t->variant = 0;
   t->reserved = 0;
 }
 
+/**
+Writes the size of a cache as text, such as "L2 512 KiB".
+@param buf    gets the text
+@param n      the size of `buf`
+@param name   the name of the cache
+@param bytes  the size of the cache, or 0 if it is unknown
+*/
 static void cache_text(char *buf, size_t n, const char *name, size_t bytes) {
   if (!bytes) snprintf(buf, n, "%s unknown", name);
   else if (bytes % (1u << 20) == 0) snprintf(buf, n, "%s %u MiB", name, (unsigned)(bytes >> 20));
   else snprintf(buf, n, "%s %u KiB", name, (unsigned)(bytes >> 10));
 }
 
+/**
+Describes the CPU that runs the program: how it is identified, its caches, and the row of the table
+of thresholds that matches.
+@param buf  gets the text, or as much of it as fits
+@param len  the size of `buf`
+@returns the length of the whole text, as from snprintf()
+*/
 static int cpu_describe(char *buf, int len) {
   cpu_info c;
   char id[64], l1[24], l2[24], l3[24];
@@ -451,17 +657,30 @@ static int cpu_describe(char *buf, int len) {
                   l3, cpu_row(&c)->name);
 }
 
+/**
+Describes the CPU that runs the program, see `cpu_describe()`.
+@param buf  gets the text, or as much of it as fits
+@param len  the size of `buf`
+@returns the length of the whole text, as from snprintf()
+*/
 PFFFT_EXPORT int pffft_cpu_describe(char *buf, int len) { return cpu_describe(buf, len); }
+
+/**
+Describes the CPU that runs the program, see `cpu_describe()`.
+@param buf  gets the text, or as much of it as fits
+@param len  the size of `buf`
+@returns the length of the whole text, as from snprintf()
+*/
 PFFFT_EXPORT int pffftd_cpu_describe(char *buf, int len) { return cpu_describe(buf, len); }
 
 
 #ifdef PFFFT_DISPATCH
-/* for pffft_dispatch_impl.h: the features of the CPU, by which the public
-   functions choose a SIMD variant */
-#  if (defined(__GNUC__) || defined(__clang__)) && !defined(_WIN32)
-__attribute__((visibility("hidden")))
-#  endif
-unsigned pffft_priv_cpu_features(void) {
+/**
+Finds the instruction sets of the CPU, for the public functions in `dispatch/pffft_dispatch_impl.h`.
+They choose a SIMD variant by them.
+@returns the bits, `cpu_info::features`
+*/
+PFFFT_HIDDEN unsigned pffft_priv_cpu_features(void) {
   cpu_info c;
   cpu_get(&c);
   return c.features;

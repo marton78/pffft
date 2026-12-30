@@ -1,129 +1,204 @@
-/* The first pass of a complex transform, fused with the sweep over the array before it:
-   SplitTop.
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
 
-   Contract: The result has the same bits as that of the sweep and the pass one after the
-   other. The input and the output can be the same array, except in the mode reorder_preprocess.
+/**
+@file
+@brief `SplitTop`: the first pass of a complex transform, fused with the step before it.
 
-   Needs: the layout (layout.hpp), the flags and the prefetches (pass_policy.hpp), the
-   butterflies of the complex radices 3, 4 and 5 (radix_complex_2_to_5.hpp), PreprocessBlock
-   (preprocess_block.hpp).
+**What is fused.** Before the first pass, a complex transform has a step that reads and writes the
+whole array:
 
-   License: see pffft_priv_impl.hpp. */
+    forward               uninterleave: separates the real and the imaginary parts of the input
+    backward              preprocess: distributes the spectrum over the lanes
+    backward, ordered     reorder, then preprocess
 
-/*
-  The first pass of a split complex transform (Transform::split_cplx) fused
-  with the sweep before it (SplitTopMode). That saves a sweep over the array.
-  The butterflies are those of the passes CplxPass<L, P> with l1 == 1, for
-  the same results bit for bit (their functions bfly). SplitTop has loops of
-  its own: if the loops of these passes could do the sweep too, complex
-  transforms in the cache would be slower (docs/tuning.md).
+`SplitTop` does this step and the pass in one sweep over the array. That saves a sweep, which counts
+if the array is larger than the cache. The result has the same bits as the step and the pass one
+after the other, because the butterflies are the same functions: `bfly()` of `CplxPass<L, 3>`,
+`CplxPass<L, 4>` and `CplxPass<L, 5>`. docs/glossary.md explains the terms.
 
-  The p inputs of element m of the pass are elements m + j*M (block j) of
-  what the sweep writes. The preprocess makes 4 elements, 4G to 4G+3, from
-  the 8 vectors of its group G, so the backward pass needs M % 4 == 0
-  (fused()). It preprocesses chunk_bytes of each block
-  into tmp, the scratch array of the blocks' DFTs, then runs the pass over
-  them. To read the 4p streams of the reorder (4 per block) group by group,
-  or in small chunks, takes more time than the sweep that this saves.
+**Who calls it.** All split complex transforms (`Split::split_top_ps()`), and the forward ones of
+length 48 or more that are not split (`Passes::cfftf_interleaved_ps()`), if `fused()` is true. The
+functions for the shortest transforms use `body()` directly (`short_transform.hpp`). Backward
+transforms that are not split do not use this fusion.
 
-  With l1 == 1, the p outputs of an element have the places of its p inputs.
-  body() reads all inputs of a step before it writes, so the pass works in
-  place. The other passes do not. The preprocess keeps the elements of a group
-  in place too, but the reorder does not.
+`SplitTop` can also run the first pass alone, in place. Some backward transforms need this
+(`first_backward_pass_in_place()`).
 
-  A template of the layout L, as the passes. body is the loop. It takes the radix
-  p, the mode and the flags pf as arguments, and split_top passes constants
-  for them. With template parameters instead, GCC makes the whole-line loop
-  of split_top<4, uninterleave> for SSE2 with more stack accesses.
-  split_top<P, Mode>, out of line, is the kernel for one radix and
-  mode, and inlines body once for each set of flags that the radix has;
-  call() and call_mode() pick the kernel for p. The forward mode is built for
-  four and for eight lanes (cfftf_il_ps uses it), and so is the mode without a
-  sweep (first_backward_pass_in_place). The backward modes with a sweep, those
-  of the split transforms, are for four only. A further radix goes into has_radix()
-  (and max_radix), its butterfly into bfly(), and its kernels into
-  call_mode().
+**How it works.** The first pass has radix p, and `l1` is 1. So its input is a single block of p
+rows, and each row has M elements, where M is n/p. Butterfly m of the pass combines the elements m
+of all p rows. In a split transform, the p rows of the output are the p blocks that are transformed
+next (`split.hpp`).
+
+- Forward, the loop loads the p interleaved elements of a butterfly, uninterleaves them in
+  registers, and computes the butterfly.
+- Backward, preprocess makes four elements at a time from a block of the step (8 vectors, see
+  `steps/cplx_block.hpp`): block k makes the elements 4k to 4k + 3. So M must be a multiple of 4
+  (`fused()`).
+
+  The loop does not preprocess one block of each row in turn, because this has too many streams. An
+  ordered spectrum has 4 streams for each of the p rows, and reading 4p streams in turn takes more
+  time than the fusion saves. Small chunks do not help either. So the loop divides the rows into
+  large chunks (`chunk_bytes`). It preprocesses the first chunk of row 0, then the first chunk of
+  row 1 and so on, into an array for intermediate results. Then it runs the pass over these p
+  chunks, and goes on with the second chunk of each row.
+
+**In place.** With `l1` = 1, the p outputs of a butterfly have the same places as its p inputs. The
+loop reads all inputs of an iteration before it writes, so the input and the output can be the same
+array. Preprocess also writes the elements of a block to the place that it has read. Only the
+reorder reads from other places. So the ordered backward transform needs different arrays.
+
+**Why the loops are here,** and not in `CplxPass`: if the loops of the passes could also do the step
+before the pass, complex transforms that fit in the cache would be slower (docs/tuning.md, "Choices
+that are the same on all CPUs").
+
+**The functions.** `call()` and `call_mode()` choose the function for a radix and a mode. This is
+`split_top<P, Mode>()`, a function that is not inlined. It chooses the flags, and contains the code
+of `body()`, the loop, once for each set of flags. `body()` gets the radix, the mode and the flags
+as ordinary arguments, which are constants when it is inlined. As template arguments, they make GCC
+compile one loop (radix 4 with whole lines, for double with SSE2) with more accesses to the stack.
+
+To add a radix, change `has_radix()`, `max_radix`, `bfly()` and `call_mode()`.
 */
+
+#ifndef PFFFT_FFT_SPLIT_TOP_HPP
+#define PFFFT_FFT_SPLIT_TOP_HPP
+
+#include "../pffft_config.h"
+#include "../simd/pf_backend.h"
+#include "direction.hpp"
+#include "layout.hpp"
+#include "passes/pass_policy.hpp"
+#include "passes/radix.hpp"
+#include "passes/radix_complex_2_to_5.hpp"
+#include "steps/cplx_block.hpp"
+#include "steps/cplx_block4.hpp"
+
+#include <cassert>
+#include <cstddef>
+
 namespace {
-/* The sweep before the first pass, which SplitTop fuses with it. The benchmark scripts name the
-   kernels with the numbers of the modes, as split_top<3, 0>. */
+/// The step that `SplitTop` does before the first pass. The benchmark scripts name the compiled
+/// functions by the numbers, for example `split_top<3, 0>`.
 enum class SplitTopMode {
-  uninterleave       = 0, /* forward: the interleaved input */
-  preprocess         = 1, /* backward: cplx_preprocess */
-  reorder_preprocess = 2, /* backward, ordered: cplx_reorder_preprocess */
-  none               = 3  /* backward: no sweep, only the pass */
+  uninterleave       = 0,  // forward: the interleaved input
+  preprocess         = 1,  // backward: cplx_preprocess
+  reorder_preprocess = 2,  // backward, ordered: cplx_reorder_preprocess
+  none               = 3   // backward: no sweep, only the pass
 };
 
+/// The first pass of a complex transform with the step before it. The comment at the top of this
+/// file explains how it works.
+/// @tparam L  the layout. All modes exist with four lanes. With eight lanes, there are only the
+///            modes `uninterleave` and `none`.
 template <class L> struct SplitTop
 {
-  using Ops    = typename L::Ops;
-  using Vec    = typename L::Vec;
-  using Reg    = typename L::Reg;
-  using Scalar = typename L::Scalar;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
-  /* the radices that have kernels */
+  /// Says whether there are kernels for a radix.
+  /// @param p  the radix
+  /// @returns true for 3, 4 and 5
   static constexpr bool has_radix(int p) { return p == 3 || p == 4 || p == 5; }
-  /* the largest of them: x in body() and the chunks that
-     split_top_stack_ps() has on the stack are made for it */
+
+  /// The largest of these radices. It decides how large the array `x` in `body()` is, and the array
+  /// of `Split::split_top_stack_ps()` on the stack.
   static constexpr int max_radix = 5;
-  /* whether a kernel can do the first pass of a transform of p*M elements, of radix p, together
-     with the step before it */
+
+  /// Says whether the first pass of a transform can be fused with the step before it.
+  /// @param p  the radix of the pass
+  /// @param M  the number of elements in a row of the pass
+  /// @returns true if there is a kernel
   static constexpr bool fused(int p, int M) { return has_radix(p) && M % 4 == 0; }
-  /* the backward modes preprocess this many bytes of each block at a time */
+
+  /// The size in bytes of the chunk of each row that a backward transform preprocesses at a time
+  /// (docs/tuning.md, "Choices that are the same on all CPUs").
   static constexpr size_t chunk_bytes = 131072;
-  /* in place they have an array of this size on the stack, for the chunks of
-     all blocks together */
+
+  /// The size in bytes of the array on the stack that a backward transform in place has for the
+  /// chunks of all rows together.
   static constexpr size_t stack_bytes = 16384;
-  /* whether the layout has the backward modes with a sweep */
-  static constexpr bool backward = L::lanes == 4;
 
-  /* x[0..7]: elements 4G to 4G+3 (real and imaginary vectors) of the output of
-     cplx_preprocess or cplx_reorder_preprocess (mode) of in. A group is a block of
-     these steps. groups is the number of groups in the array. */
-  static ALWAYS_INLINE(void) pre_group(SplitTopMode mode, const Vec* in, size_t G, size_t groups,
-                                       const Vec* e, Vec* x)
+  /// Whether the layout has the modes `preprocess` and `reorder_preprocess`. Only split transforms
+  /// use them.
+  static constexpr bool has_backward_modes = L::lanes == 4;
+
+  /// Computes four elements of the output of preprocess, from one block of the step.
+  /// @param mode    `preprocess` or `reorder_preprocess`
+  /// @param in      the spectrum, in the internal or in the canonical order
+  /// @param k       the number of the block. The results are the elements 4k to 4k + 3.
+  /// @param blocks  the number of blocks in the whole array
+  /// @param e       the twiddles between the lanes
+  /// @param x       gets the elements: 8 vectors, the real and the imaginary parts in turn
+  static ALWAYS_INLINE(void) preprocess_block(SplitTopMode mode, const Vec* in, size_t k,
+                                              size_t blocks, const Vec* e, Vec* x)
   {
-    PreprocessBlock<L> block;
+    CplxBlock<L> block;
     if (mode == SplitTopMode::preprocess) {
-      block.load(in + L::block_vecs * G);
+      block.load(in + L::block_vecs * k);
     } else {
-      const Vec* g = in + 2 * G;
-      UNINTERLEAVE2(g[0], g[1], block.r0, block.i0);
-      UNINTERLEAVE2(g[2 * groups], g[2 * groups + 1], block.r1, block.i1);
-      UNINTERLEAVE2(g[4 * groups], g[4 * groups + 1], block.r2, block.i2);
-      UNINTERLEAVE2(g[6 * groups], g[6 * groups + 1], block.r3, block.i3);
+      // Not with the four pointers of CplxBlock::ordered_input(): the loops would get longer.
+      const Vec* from = in + 2 * k;
+      UNINTERLEAVE2(from[0], from[1], block.r0, block.i0);
+      UNINTERLEAVE2(from[2 * blocks], from[2 * blocks + 1], block.r1, block.i1);
+      UNINTERLEAVE2(from[4 * blocks], from[4 * blocks + 1], block.r2, block.i2);
+      UNINTERLEAVE2(from[6 * blocks], from[6 * blocks + 1], block.r3, block.i3);
     }
-    block.preprocess(e + L::block_twiddles * G);
-    block.store(x);
+    block.preprocess(e + L::block_twiddles * k);
+    block.template store_transposed<BlockStore::plain>(x);
   }
 
-  /* the butterflies of the passes of radix 3, 4 and 5 for element i/2: input j is x[2j],
-     x[2j+1], output j goes to ch[i + j*ido] */
-  template <int Sign>
+  /// Computes one butterfly of radix 3 and stores its outputs.
+  /// @tparam D          forward or backward
+  /// @param x          the inputs: input j is x[2j] (real parts) and x[2j+1] (imaginary parts)
+  /// @param ch         the output of the pass
+  /// @param i          where the element is in its row, counted in vectors
+  /// @param ido        the number of vectors in a row. Output j goes to `ch[i + j*ido]`.
+  /// @param wa1, wa2   the twiddles for the legs 1 and 2
+  /// @param flags      the flags of the pass
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly3(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
-                                   const Scalar* wa2, const int pf)
+                                   const Scalar* wa2, const int flags)
   {
-    if (pf & PF_ALL) prefetch_rows<L, 3>(ch + i, ido);
-    CplxPass<L, 3>::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
+    if (flags & PASS_PREFETCH) prefetch_rows<L, 3>(ch + i, ido);
+    CplxPass<L, 3>::template bfly<D>(x, 2, wa1 + i, wa2 + i, ch + i, ido);
   }
 
-  /* the radix-4 butterfly for the element at i. With PF_LINES also the one for the next element,
-     whose inputs are x[8] to x[15]: each output stream then gets the two elements, a whole 64-byte
-     line, at a time. */
-  template <int Sign>
+  /**
+  Computes one butterfly of radix 4 and stores its outputs, or two butterflies with
+  `PASS_WHOLE_LINES`.
+
+  With this flag, the function also computes the butterfly for the next element, whose inputs are
+  `x[8]` to `x[15]`. Then it writes four vectors to each row at once, a whole line of 64 bytes.
+
+  @tparam D          forward or backward
+  @param x          the inputs: input j is x[2j] and x[2j+1]
+  @param ch         the output of the pass
+  @param i          where the first element is in its row, counted in vectors
+  @param ido        the number of vectors in a row. Output j goes to `ch[i + j*ido]`.
+  @param wa         the twiddles of the pass
+  @param flags      the flags of the pass
+  */
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly4(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa,
-                                   const int pf)
+                                   const int flags)
   {
     Vec* y = ch + i;
-    if (pf & PF_ALL) prefetch_rows<L, 4>(y, ido);
-    if (!(pf & PF_LINES)) {
-      CplxPass<L, 4>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
+    if (flags & PASS_PREFETCH) prefetch_rows<L, 4>(y, ido);
+    if (!(flags & PASS_WHOLE_LINES)) {
+      CplxPass<L, 4>::template bfly<D>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, y, ido);
       return;
     }
     Reg o[8], q[8];
-    CplxPass<L, 4>::template bfly<Sign>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, o, 2);
-    CplxPass<L, 4>::template bfly<Sign>(x + 8, 2, wa + i + 2, wa + ido + i + 2,
-                                        wa + 2 * ido + i + 2, q, 2);
+    CplxPass<L, 4>::template bfly<D>(x, 2, wa + i, wa + ido + i, wa + 2 * ido + i, o, 2);
+    CplxPass<L, 4>::template bfly<D>(x + 8, 2, wa + i + 2, wa + ido + i + 2, wa + 2 * ido + i + 2,
+                                     q, 2);
     for (int j = 0; j < 4; ++j) {
       y[j * ido]     = o[2 * j];
       y[j * ido + 1] = o[2 * j + 1];
@@ -132,127 +207,207 @@ template <class L> struct SplitTop
     }
   }
 
-  template <int Sign>
+  /// Computes one butterfly of radix 5 and stores its outputs.
+  /// @tparam D          forward or backward
+  /// @param x          the inputs: input j is x[2j] and x[2j+1]
+  /// @param ch         the output of the pass
+  /// @param i          where the element is in its row, counted in vectors
+  /// @param ido        the number of vectors in a row. Output j goes to `ch[i + j*ido]`.
+  /// @param wa1, wa2, wa3, wa4  the twiddles for the legs 1 to 4
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly5(const Vec* x, Vec* ch, int i, int ido, const Scalar* wa1,
                                    const Scalar* wa2, const Scalar* wa3, const Scalar* wa4)
   {
-    using Pass = CplxPass<L, 5>;
-    Pass::template bfly<Sign>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, Pass::sin1 * Sign,
-                              Pass::sin2 * Sign, ch + i, ido);
+    constexpr int sign = sign_of(D);
+    using Pass         = CplxPass<L, 5>;
+    Pass::template bfly<D>(x, 2, wa1 + i, wa2 + i, wa3 + i, wa4 + i, Pass::sin1 * sign,
+                           Pass::sin2 * sign, ch + i, ido);
   }
 
-  /* the butterfly of radix p for the element at i, or for two elements (bfly4) */
-  template <int Sign>
+  /// Computes the butterfly of radix `p` for one element, or for two elements with radix 4 and
+  /// `PASS_WHOLE_LINES`, and stores the outputs.
+  /// @tparam D          forward or backward
+  /// @param p          the radix, 3, 4 or 5
+  /// @param x          the inputs: input j is x[2j] and x[2j+1]
+  /// @param ch         the output of the pass
+  /// @param i          where the first element is in its row, counted in vectors
+  /// @param ido        the number of vectors in a row
+  /// @param wa         the twiddles of the pass
+  /// @param flags      the flags of the pass
+  template <Direction D>
   static ALWAYS_INLINE(void) bfly(const int p, const Vec* x, Vec* ch, int i, int ido,
-                                  const Scalar* wa, const int pf)
+                                  const Scalar* wa, const int flags)
   {
-    if (p == 3) bfly3<Sign>(x, ch, i, ido, wa, wa + ido, pf);
-    else if (p == 4) bfly4<Sign>(x, ch, i, ido, wa, pf);
-    else bfly5<Sign>(x, ch, i, ido, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
+    if (p == 3) bfly3<D>(x, ch, i, ido, wa, wa + ido, flags);
+    else if (p == 4) bfly4<D>(x, ch, i, ido, wa, flags);
+    else bfly5<D>(x, ch, i, ido, wa, wa + ido, wa + 2 * ido, wa + 3 * ido);
   }
 
-  /* the radix-p pass with l1 == 1 over the p blocks of M elements of what the
-     sweep of mode would write from in, into ch; wa as for the kernels
-     of the passes CplxPass<L, P> */
-  template <int Sign>
+  /**
+  The loop: the step before the pass, and the pass of radix `p` with `l1` = 1.
+
+  @tparam D          the direction. It must suit `mode`.
+  @param p          the radix, 3, 4 or 5
+  @param mode       the step before the pass
+  @param M          the number of elements in a row
+  @param in         the input of the step
+  @param ch         the output of the pass
+  @param wa         the twiddles of the pass
+  @param e          the twiddles between the lanes. Used only if `mode` contains preprocess.
+  @param tmp        the array for the results of preprocess, with room for `p * chunk` bytes. Used
+                    only if `mode` contains preprocess.
+  @param chunk      the number of bytes of each row that are preprocessed at a time. Used only if
+                    `mode` contains preprocess.
+  @param flags      the flags of the pass
+  */
+  template <Direction D>
   static ALWAYS_INLINE(void) body(const int p, const SplitTopMode mode, int M, const Vec* in,
                                   Vec* ch, const Scalar* wa, [[maybe_unused]] const Vec* e,
                                   [[maybe_unused]] Vec* tmp, [[maybe_unused]] size_t chunk,
-                                  const int pf)
+                                  const int flags)
   {
     const int ido = 2 * M;
-    /* elements per step: 2 with PF_LINES (only in radix 4), so that each output stream gets a whole
-       64-byte line at a time (ido = 2M, a multiple of 8: fused()) */
-    const int ne = pf & PF_LINES ? 2 : 1;
-    Reg       x[2 * max_radix * 2];
+    // The elements per iteration. With PASS_WHOLE_LINES (only in radix 4) these are two, so that
+    // each output row gets a whole line at a time. This works because ido = 2*M is a multiple of 4.
+    const int ne = flags & PASS_WHOLE_LINES ? 2 : 1;
+    // The inputs of the butterflies: input j of element s is at 2*(p*s + j).
+    Reg x[2 * max_radix * 2];
     if (mode == SplitTopMode::uninterleave || mode == SplitTopMode::none) {
       for (int i = 0; i < ido; i += 2 * ne) {
         for (int s = 0; s < ne; ++s) {
           for (int j = 0; j < p; ++j) {
+            const int from = i + 2 * s + j * ido, to = 2 * (p * s + j);
             if (mode == SplitTopMode::uninterleave) {
-              UNINTERLEAVE2_AT(in, i + 2 * s + j * ido, x[2 * p * s + 2 * j],
-                               x[2 * p * s + 2 * j + 1]);
+              UNINTERLEAVE2_AT(in, from, x[to], x[to + 1]);
             } else {
-              x[2 * p * s + 2 * j]     = in[i + 2 * s + j * ido];
-              x[2 * p * s + 2 * j + 1] = in[i + 2 * s + j * ido + 1];
+              x[to]     = in[from];
+              x[to + 1] = in[from + 1];
             }
           }
         }
-        bfly<Sign>(p, x, ch, i, ido, wa, pf);
+        bfly<D>(p, x, ch, i, ido, wa, flags);
       }
-    } else if constexpr (backward) {
-      /* the preprocess of chunk bytes of each block into tmp, then the pass over them */
-      size_t groups = (size_t) p * M / 4, Mg = M / 4, gn;
-      size_t C = chunk / (8 * sizeof(Vec)); /* groups; tmp holds p*8*C vectors */
-      if (C > Mg) C = Mg;
+    } else if constexpr (has_backward_modes) {
+      // The numbers of blocks of the step: in the whole array, in a row, in the current chunk, and
+      // in a full chunk (C). The chunk of row j is in tmp from vector 8*j*C on.
+      size_t blocks = size_t(p) * M / 4, row_blocks = M / 4, chunk_blocks;
+      size_t C = chunk / (8 * sizeof(Vec));
+      if (C > row_blocks) C = row_blocks;
       if (C < 1) C = 1;
-      for (size_t g0 = 0; g0 < Mg; g0 += gn) {
-        gn = Mg - g0 < C ? Mg - g0 : C;
+      // k0 is the first block of the chunk in its row, k a block in the chunk
+      for (size_t k0 = 0; k0 < row_blocks; k0 += chunk_blocks) {
+        chunk_blocks = row_blocks - k0 < C ? row_blocks - k0 : C;
         for (int j = 0; j < p; ++j) {
-          for (size_t g = 0; g < gn; ++g) {
-            pre_group(mode, in, j * Mg + g0 + g, groups, e, tmp + 8 * (j * C + g));
+          for (size_t k = 0; k < chunk_blocks; ++k) {
+            preprocess_block(mode, in, j * row_blocks + k0 + k, blocks, e, tmp + 8 * (j * C + k));
           }
         }
-        for (int i = 0; i < (int) (8 * gn); i += 2 * ne) {
+        for (int i = 0; i < int(8 * chunk_blocks); i += 2 * ne) {
           for (int s = 0; s < ne; ++s) {
             for (int j = 0; j < p; ++j) {
-              x[2 * p * s + 2 * j]     = tmp[8 * j * C + i + 2 * s];
-              x[2 * p * s + 2 * j + 1] = tmp[8 * j * C + i + 2 * s + 1];
+              const size_t from = 8 * j * C + i + 2 * s;
+              const int    to   = 2 * (p * s + j);
+              x[to]             = tmp[from];
+              x[to + 1]         = tmp[from + 1];
             }
           }
-          bfly<Sign>(p, x, ch, (int) (8 * g0) + i, ido, wa, pf);
+          bfly<D>(p, x, ch, int(8 * k0) + i, ido, wa, flags);
         }
       }
     }
   }
 
-  /* The pass for radix P and mode Mode with the flags pf. Only P == 4 can store whole lines, and
-     P == 5 does not prefetch. */
+  /**
+  The compiled function for one radix and one mode. It chooses the loop for the flags of the pass.
+  Only radix 4 has loops that store whole lines, and radix 5 has none that prefetch.
+
+  @tparam P     the radix
+  @tparam Mode  the step before the pass
+  @param M      the number of elements in a row
+  @param in     the input of the step
+  @param ch     the output of the pass
+  @param wa     the twiddles of the pass
+  @param e      the twiddles between the lanes
+  @param tmp    the array for the results of preprocess
+  @param chunk  the number of bytes of each row that are preprocessed at a time
+  @param flags  the flags of the pass
+
+  `body()` describes when `e`, `tmp` and `chunk` are used.
+  */
   template <int P, SplitTopMode Mode>
   static NEVER_INLINE(void) split_top(int M, const Vec* in, Vec* ch, const Scalar* wa, const Vec* e,
-                                      Vec* tmp, size_t chunk, int pf)
+                                      Vec* tmp, size_t chunk, int flags)
   {
     static_assert(has_radix(P) && (Mode == SplitTopMode::uninterleave ||
-                                   Mode == SplitTopMode::none || backward),
+                                   Mode == SplitTopMode::none || has_backward_modes),
                   "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
-    constexpr int Sign   = Mode == SplitTopMode::uninterleave ? -1 : +1;
-    constexpr int choice = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PF_ALL);
-    with_flags<L, 0, choice>(pf, [&](auto flags) ALWAYS_INLINE_LAMBDA {
-      body<Sign>(P, Mode, M, in, ch, wa, e, tmp, chunk, flags);
+    constexpr Direction D = Mode == SplitTopMode::uninterleave ? PFFFT_FORWARD : PFFFT_BACKWARD;
+    constexpr int choice  = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PASS_PREFETCH);
+    with_flags<L, 0, choice>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
+      body<D>(P, Mode, M, in, ch, wa, e, tmp, chunk, F);
     });
   }
 
-  /* the kernel for radix p in the mode Mode */
+  /// Calls the function for a radix.
+  /// @tparam Mode  the step before the pass
+  /// @param p      the radix, 3, 4 or 5
+  /// @param M      the number of elements in a row
+  /// @param in     the input of the step
+  /// @param ch     the output of the pass
+  /// @param wa     the twiddles of the pass
+  /// @param e, tmp, chunk  as in `body()`
+  /// @param flags  the flags of the pass
   template <SplitTopMode Mode>
   static ALWAYS_INLINE(void) call_mode(int p, int M, const Vec* in, Vec* ch, const Scalar* wa,
-                                       const Vec* e, Vec* tmp, size_t chunk, int pf)
+                                       const Vec* e, Vec* tmp, size_t chunk, int flags)
   {
-    if (p == 3) split_top<3, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
-    else if (p == 4) split_top<4, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
-    else split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, pf);
+    if (p == 3) split_top<3, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
+    else if (p == 4) split_top<4, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
+    else split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
   }
 
-  /* The first pass of a backward transform, in place. The passes CplxPass<L, P> cannot do this:
-     the compiler may assume that their two arrays do not overlap. The results have the same bits.
-     The radix must have a kernel here. It has one if the transform has two passes or more, except
-     with one lane. */
+  /**
+  Runs the first pass of a backward transform in place, without a step before it.
+
+  The passes of `CplxPass` cannot work in place, because the compiler may assume that their input
+  and output do not overlap. The results have the same bits.
+
+  The radix must be 3, 4 or 5. This is always so if the layout has more than one lane and the
+  transform has at least two passes.
+
+  @param p      the radix
+  @param M      the number of elements in a row, an even number
+  @param x      the input and the output
+  @param wa     the twiddles of the pass
+  @param flags  the flags of the pass
+  */
   static ALWAYS_INLINE(void) first_backward_pass_in_place(int p, int M, Vec* x, const Scalar* wa,
-                                                          int pf)
+                                                          int flags)
   {
     assert(has_radix(p) && M % 2 == 0);
-    call_mode<SplitTopMode::none>(p, M, x, x, wa, nullptr, nullptr, 0, pf);
+    call_mode<SplitTopMode::none>(p, M, x, x, wa, nullptr, nullptr, 0, flags);
   }
 
-  /* the kernel for radix p and mode, any of those with a sweep */
+  /// Calls the function for a radix and a mode.
+  /// @param p      the radix, 3, 4 or 5
+  /// @param mode   the step before the pass, not `none`
+  /// @param M      the number of elements in a row
+  /// @param in     the input of the step
+  /// @param ch     the output of the pass
+  /// @param wa     the twiddles of the pass
+  /// @param e, tmp, chunk  as in `body()`
+  /// @param flags  the flags of the pass
   static ALWAYS_INLINE(void) call(int p, SplitTopMode mode, int M, const Vec* in, Vec* ch,
-                                  const Scalar* wa, const Vec* e, Vec* tmp, size_t chunk, int pf)
+                                  const Scalar* wa, const Vec* e, Vec* tmp, size_t chunk, int flags)
   {
     if (mode == SplitTopMode::uninterleave)
-      call_mode<SplitTopMode::uninterleave>(p, M, in, ch, wa, e, tmp, chunk, pf);
+      call_mode<SplitTopMode::uninterleave>(p, M, in, ch, wa, e, tmp, chunk, flags);
     else if (mode == SplitTopMode::preprocess)
-      call_mode<SplitTopMode::preprocess>(p, M, in, ch, wa, e, tmp, chunk, pf);
-    else call_mode<SplitTopMode::reorder_preprocess>(p, M, in, ch, wa, e, tmp, chunk, pf);
+      call_mode<SplitTopMode::preprocess>(p, M, in, ch, wa, e, tmp, chunk, flags);
+    else call_mode<SplitTopMode::reorder_preprocess>(p, M, in, ch, wa, e, tmp, chunk, flags);
   }
 };
-} /* namespace */
+}  // namespace
+
+#endif  // PFFFT_FFT_SPLIT_TOP_HPP

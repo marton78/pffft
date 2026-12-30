@@ -5,7 +5,7 @@
  * header includes none of their headers. A group calls
  * the functions through a table of pointers, opaque here: for the mixers
  * and the carrier generators the library's own (struct pfdsp_mixer_table,
- * struct pfdsp_carrier_table in src/pfdsp_dispatch_*.h), which each SIMD
+ * struct pfdsp_carrier_table in src/dsp/pfdsp_dispatch_*.h), which each SIMD
  * variant of the library has (pfdsp_variant_table()), for CIC one of
  * the test's. The group's file also fills a table from the library's
  * public symbols (pfdsp_test_*_public), and the driver, test_pfdsp.c, hands

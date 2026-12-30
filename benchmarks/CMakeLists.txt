@@ -24,7 +24,7 @@ set(bench_libs PFFFT)   # libraries of bench_fft; those that are CMake targets
 ######################################################
 
 if (PFFFT_USE_FFTPACK)
-  # not linked as a library: engines.c includes src/fftpack.c, to give the
+  # not linked as a library: engines.c includes benchmarks/fftpack.c, to give the
   # functions of each precision their own names
   list(APPEND bench_defs HAVE_FFTPACK)
 endif()
@@ -217,7 +217,7 @@ if (PFFFT_USE_TYPE_FLOAT AND PFFFT_USE_TYPE_DOUBLE)
     endif()
   endforeach()
   add_executable(split_depth split_depth.c ${PFFFT_SOURCE_DIR}/src/pffft_common.c
-                 ${PFFFT_SOURCE_DIR}/src/pffft_dispatch.c ${PFFFT_SOURCE_DIR}/src/pffft_dispatch_double.c
+                 ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f32.c ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f64.c
                  $<TARGET_OBJECTS:split_depth_f32> $<TARGET_OBJECTS:split_depth_f64>)
   target_include_directories(split_depth PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
   target_compile_definitions(split_depth PRIVATE PFFFT_STATIC_DEFINE)

@@ -1,5 +1,5 @@
 # The SIMD variants of 32- and 64-bit big-endian PowerPC builds that dispatch
-# at run time (src/pffft_dispatch.h), in order of preference: each CPU runs
+# at run time (src/dispatch/pffft_dispatch.h), in order of preference: each CPU runs
 # the last one it can. Lines as in src/variants/x86_64.cmake, which says what
 # each column holds; here the CPU features are the PF_PPC_* bits of
 # src/cpu_features/ppc.h, and only GCC and Clang have flags.

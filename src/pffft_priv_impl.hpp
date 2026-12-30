@@ -1,118 +1,42 @@
-/* Copyright (c) 2013  Julien Pommier ( pommier@modartt.com )
-   Copyright (c) 2020  Hayati Ayguen ( h_ayguen@web.de )
-   Copyright (c) 2020  Dario Mambro ( dario.mambro@gmail.com )
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
 
-   Based on original fortran 77 code from FFTPACKv4 from NETLIB
-   (http://www.netlib.org/fftpack), authored by Dr Paul Swarztrauber
-   of NCAR, in 1985.
+/**
+@file
+@brief The implementation of one copy of pffft: one precision, one set of SIMD instructions.
 
-   As confirmed by the NCAR fftpack software curators, the following
-   FFTPACKv5 license applies to FFTPACKv4 sources. My changes are
-   released under the same terms.
+`pffft_f32.cpp` and `pffft_f64.cpp` include this file, and each adds what only a build without
+runtime dispatch has (docs/architecture.md). This file has no code of its own. It includes the C
+functions of the copy (`fft/api.hpp`). With runtime dispatch, it also includes the table of these
+functions (`dispatch/pffft_dispatch_variant.hpp`).
 
-   FFTPACK license:
+With `PFFFT_VALIDATE_ONLY`, the source is the self-test of the copy instead of the transforms. The
+self-test has an object of its own (`selftest/selftest_simd.hpp` says why).
 
-   http://www.cisl.ucar.edu/css/software/fftpack5/ftpk.html
-
-   Copyright (c) 2004 the University Corporation for Atmospheric
-   Research ("UCAR"). All rights reserved. Developed by NCAR's
-   Computational and Information Systems Laboratory, UCAR,
-   www.cisl.ucar.edu.
-
-   Redistribution and use of the Software in source and binary forms,
-   with or without modification, is permitted provided that the
-   following conditions are met:
-
-   - Neither the names of NCAR's Computational and Information Systems
-   Laboratory, the University Corporation for Atmospheric Research,
-   nor the names of its sponsors or contributors may be used to
-   endorse or promote products derived from this Software without
-   specific prior written permission.
-
-   - Redistributions of source code must retain the above copyright
-   notices, this list of conditions, and the disclaimer below.
-
-   - Redistributions in binary form must reproduce the above copyright
-   notice, this list of conditions, and the disclaimer below in the
-   documentation and/or other materials provided with the
-   distribution.
-
-   THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-   EXPRESS OR IMPLIED, INCLUDING, BUT NOT LIMITED TO THE WARRANTIES OF
-   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-   NONINFRINGEMENT. IN NO EVENT SHALL THE CONTRIBUTORS OR COPYRIGHT
-   HOLDERS BE LIABLE FOR ANY CLAIM, INDIRECT, INCIDENTAL, SPECIAL,
-   EXEMPLARY, OR CONSEQUENTIAL DAMAGES OR OTHER LIABILITY, WHETHER IN AN
-   ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
-   SOFTWARE.
-
-
-   PFFFT : a Pretty Fast FFT.
-
-   This file is largely based on the original FFTPACK implementation, modified in
-   order to take advantage of SIMD instructions of modern CPUs.
+**Inlining in structs.** A function that is defined in a struct is implicitly inline, and GCC then
+inlines it more often. So the functions of the structs of the transforms have the mark
+`ALWAYS_INLINE` or `NEVER_INLINE` (`pffft_config.h`). A function has no mark if it does not matter
+whether the compiler inlines it: the function runs only a few times per transform, or only when a
+setup is made.
 */
 
-/* The implementation of one copy of pffft: one precision, one set of SIMD
-   instructions. It is one translation unit, of the files below in this order.
-   The self-test of the copy is a second one, with PFFFT_VALIDATE_ONLY defined.
-   None of them is a header of its own: each uses the macros and types of those
-   before it. Before this file come pffft_precision_impl.hpp and what it includes:
-   the names, the precision and the SIMD backend of the copy.
+#ifndef PFFFT_PRIV_IMPL_HPP
+#define PFFFT_PRIV_IMPL_HPP
 
-   A function that is defined in a struct is implicitly inline, and GCC then
-   inlines it more often. So the functions of the structs have the mark
-   ALWAYS_INLINE or NEVER_INLINE. A function has no mark if it does not matter
-   what the compiler does: it runs a few times per transform, or only when a
-   setup is made. */
+#include "pffft_config.h"  // IWYU pragma: keep (before the headers of the system)
 
-/* clang-format off */
-#ifndef PFFFT_VALIDATE_ONLY
+#ifdef PFFFT_VALIDATE_ONLY
+#  include "selftest/selftest_simd.hpp"  // IWYU pragma: keep
+#else
+#  include "fft/api.hpp"  // IWYU pragma: keep
+#endif
 
-#include "fft/short_lengths.hpp"
-#include "fft/sizes.hpp"
-#include "fft/pass_policy.hpp"
-#include "fft/butterflies.hpp"
-#include "fft/radix.hpp"
+#ifdef PFFFT_DISPATCH
+#  include "dispatch/pffft_dispatch_variant.hpp"
+#endif
 
-/* the kernels of the passes, as templates of the layout */
-#include "fft/layout.hpp"
-#include "fft/radix_complex_2_to_5.hpp"
-#include "fft/radix_complex_8_6.hpp"
-#include "fft/radix_real_2_3.hpp"
-#include "fft/radix_real_4.hpp"
-#include "fft/radix_real_5_8_6.hpp"
-#include "fft/preprocess_block.hpp"
-#include "fft/cplx_block8.hpp"
-#include "fft/steps_real8.hpp"
-#include "fft/split_top.hpp"
-
-/* the setup of a transform, and the drivers, which run the passes */
-#include "fft/factors.hpp"
-#include "fft/twiddles.hpp"
-#include "fft/passes.hpp"
-#include "fft/split.hpp"
-#include "pffft_setup_head.h"
-#include "fft/setup.hpp"
-
-/* the steps before and after the passes, and the functions of the API */
-#include "fft/reorder.hpp"
-#include "fft/steps_complex.hpp"
-#include "fft/steps_real.hpp"
-#include "fft/transform.hpp"
-#include "fft/short_transform.hpp"
-#include "fft/convolution.hpp"
-#include "fft/api.hpp"
-
-#else /* PFFFT_VALIDATE_ONLY: src/validate_pffft.cpp and the like */
-
-/* the self-test of the SIMD macros: validate_pffft_simd, validate_pffft_simd_ex,
-   after the files that it needs */
-#include "fft/pass_policy.hpp"
-#include "fft/layout.hpp"
-#include "fft/validate_ops.hpp"
-#include "fft/validate_simd.hpp"
-
-#endif /* PFFFT_VALIDATE_ONLY */
-/* clang-format on */
+#endif  // PFFFT_PRIV_IMPL_HPP

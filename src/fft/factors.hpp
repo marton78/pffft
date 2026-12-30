@@ -1,44 +1,90 @@
-/* The factors of the length of a transform.
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
 
-   Contract: The functions run when a setup is made. The length has no prime factor above 5
-   (is_valid_size).
+/**
+@file
+@brief Divides the length of a transform into factors, and chooses their order.
 
-   Needs: the layout (layout.hpp), divide_out and max_fft_size (sizes.hpp).
+An FFT whose length is a product of factors is a sequence of passes, one pass for each factor. The
+factor is the radix of its pass. When a program makes a setup, `Setup::make_setup()` calls
+`factorize_real()` or `factorize_complex()`. The result, a struct `Factors`, is the list from which
+the setup makes the plan of the passes (`setup.hpp`) and computes the twiddles (`twiddles.hpp`).
+docs/glossary.md explains the terms.
 
-   License: see pffft_priv_impl.hpp. */
+**Which length.** `n` is the length of the transform in one lane, that is, the length N of the whole
+transform divided by the number of lanes. It is also the number of elements in an array of the
+transform. An element is one vector in a real transform, and two vectors in a complex one.
 
-/*
-  The factors of a transform. n is the length in vectors: complex ones for a
-  complex transform, real ones for a real transform. It is the product of the
-  factors.
+**The factors.** A valid length has only the prime factors 2, 3 and 5 (`is_valid_size()`). The code
+first takes as many factors 4 as possible, so at most one factor 2 is left. Then it combines this 2
+with a 3 or a 4 into one factor, 6 or 8, if it can. This saves a pass over the data.
 
-  The complex transforms and the backward real one run the passes in the
-  order of the list, the forward real transform in the reverse order.
-  l1 and ido of a pass are the same in all transforms (Factors::for_each_pass).
+**There is at most one factor 8 or 6, and it is always the last one.** In the last pass of the list,
+`ido` is 1, and such a pass needs no twiddles. An 8 at the end takes the place of a 2 and a 4.
+Without the 8, the 2 would be the first factor, with the longest rows, and its pass would need
+twiddles. More passes of radix 8 would need twiddles, and transforms with them are slower
+(docs/tuning.md, "Choices that are the same on all CPUs"). The reason is probably that a butterfly
+of radix 8 with twiddles needs about 40 vectors at a time, more than the CPU has registers.
+
+**The order of the passes.** The complex transforms and the backward real transform run the passes
+in the order of the list. The forward real transform runs them in the reverse order. `l1` and `ido`
+of a pass are the same in all of them.
+
+**The order of the factors decides how the results are rounded.** So a change of the order changes
+the last bits of the results.
+
+Some examples:
+
+    n                 real               complex
+    40  = 8*5         [5, 8]             [5, 8]
+    96  = 2*4*4*3     [4, 4, 6]          [4, 4, 6]
+    480 = 2*4*4*3*5   [4, 4, 5, 6]       [5, 4, 4, 6]
+                      [4, 3, 5, 8] if the arrays are larger than radix6_max
 */
+
+#ifndef PFFFT_FFT_FACTORS_HPP
+#define PFFFT_FFT_FACTORS_HPP
+
+#include "layout.hpp"
+#include "sizes.hpp"
+
+#include <cassert>
+#include <cstddef>
 
 namespace {
 
-/* The factors of the length of a transform: 2, 3, 4, 5, 6 or 8 each. Each factor is the radix of a
-   pass. */
+/// The factors of the length of a transform. Each factor is 2, 3, 4, 5, 6 or 8.
 struct Factors
 {
-  /* A transform has at most 16 factors: at most one of them is a 2 (RadixCounts), and 2 * 3^16 is
-     more than max_fft_size. The list has more places than that: with 16, GCC unrolls the loops over
-     the list. */
+  /// The number of places in the list. A transform has at most 16 factors: at most one of them is a
+  /// 2, and 2 * 3^16 is more than `max_fft_size`. The list has more places than that, because GCC
+  /// unrolls the loops over a list of 16 places.
   static constexpr int max_count = 23;
   static_assert(max_fft_size < 2 * 43046721LL,
                 "3^16 = 43046721: a transform can have more factors");
 
+  /// The product of the factors, and the number of factors.
   int length, count = 0;
-  int radix[max_count] = {}; /* A constant needs a value in each element. */
 
-  /* a factor and how often it is in the list one after the other */
+  /// The factors. The first `count` places are used.
+  int radix[max_count] = {};  // a constexpr object needs a value in each place
+
+  /// A factor that stands in the list several times, one after the other.
   struct Repeated
   {
+    /// The factor, and how often it stands there: 0 times or more.
     int radix, copies;
   };
-  /* the factors of n in the order of `parts`. Their product is n. */
+
+  /// Makes the list from its parts.
+  ///
+  /// @tparam Parts  the number of elements of `parts`
+  /// @param n       the length. It must be the product of the factors.
+  /// @param parts   the factors, in the order of the list
   template <int Parts> constexpr Factors(int n, const Repeated (&parts)[Parts]) : length(n)
   {
     [[maybe_unused]] int product = 1;
@@ -52,10 +98,16 @@ struct Factors
     assert(product == n);
   }
 
-  /* Calls visit(ip, l1, ido) for each pass, in the order of the factors:
-       ip   the radix of the pass
-       l1   the product of the factors before ip
-       ido  the product of the factors after ip */
+  /**
+  Calls a function for each pass, in the order of the factors.
+
+  @tparam Visit  the type of the function
+  @param visit   the function. It is called as `visit(ip, l1, ido)`: `ip` is the radix of the pass,
+                 `l1` the product of the factors before `ip`, and `ido` the product of the factors
+                 after `ip`.
+
+  For example, the factors [4, 3, 8] give the calls (4, 1, 24), (3, 4, 8) and (8, 12, 1).
+  */
   template <class Visit> constexpr void for_each_pass(const Visit& visit) const
   {
     int l1 = 1;
@@ -67,11 +119,14 @@ struct Factors
   }
 };
 
-/* How often 4, 2, 3 and 5 divide n, in this order: the 4s come first, so at most one 2 is left. */
+/// The number of factors 4, 2, 3 and 5 of a length.
 struct RadixCounts
 {
+  /// How often the factor is in the length. The 4s are counted first, so `twos` is 0 or 1.
   int fours, twos, threes, fives;
 
+  /// Counts the factors.
+  /// @param n  the length. It must have no prime factor above 5.
   constexpr explicit RadixCounts(int n)
   : fours(divide_out(n, 4))
   , twos(divide_out(n, 2))
@@ -82,32 +137,31 @@ struct RadixCounts
   }
 };
 
-/*
-  The order of the factors, of a real transform and of a complex one.
+/**
+Chooses the factors of a real transform.
 
-  A radix-8 pass takes the place of a 2 and a 4, and a radix-6 pass that of a 2 and a 3. This saves
-  one pass over the data. There is at most one such pass, and it is always the last one. There ido
-  is 1, so the pass needs no twiddles. More radix-8 passes would have twiddles, and transforms with
-  them are slower (docs/tuning.md). The reason is probably that a butterfly of radix 8 with 7
-  products by twiddles needs about 40 vectors at a time.
+The order is: a 2 that is in no 6 or 8, then the 4s, the 3s, the 5s, and a 6 or an 8 at the end. A 2
+alone is possible only in a layout with one lane, for example in [2, 3] or [2, 5]. In the other
+layouts, a length with a factor 2 always has a factor 4 too. The rows of the 3s and 5s have an even
+`ido` if an 8 or a 6 follows, else an odd one.
 
-  The order decides how the results are rounded. A change of the order changes their last bits.
+If the length has a 2 and a 4, the last pass has radix 8 or 6. It has radix 6 if there is a 3 and
+the arrays of the transform are small enough. As long as the arrays fit in the cache, 6 is faster,
+otherwise 8 is (docs/tuning.md, "Radix 6 as the last pass").
+
+@tparam L          the layout
+@param n           the length in one lane
+@param radix6_max  the size in bytes of the largest array for which the last pass has radix 6
+                   (`pffft_tuning_t`)
+@returns the factors
 */
-
-/* The factors of a real transform of n vectors, for example [4, 3, 5, 8]. If there is a 2 and a 4,
-   the last pass has radix 8 or 6. It has radix 6 if there is a 3 and an array of the transform
-   takes at most radix6_max bytes (pffft_tuning_t). In the cache the 6 is faster, out of the cache
-   slower (docs/tuning.md).
-
-   The 3s and 5s come after the 4s. Their ido is even if an 8 or a 6 follows, else odd. A 2 without
-   a 4, which only one lane has, is the first factor. */
 template <class L>
 constexpr Factors factorize_real(int n, size_t radix6_max)
 {
-  const RadixCounts c(n);
-  const bool        merge = c.twos && c.fours;
-  const bool        six   = merge && c.threes && (size_t) n * sizeof(typename L::Vec) <= radix6_max;
-  const bool        eight = merge && !six;
+  const RadixCounts       c(n);
+  const bool              merge   = c.twos && c.fours;
+  const bool              six     = merge && c.threes && size_t(n) * sizeof(Vec_t<L>) <= radix6_max;
+  const bool              eight   = merge && !six;
   const Factors::Repeated order[] = {
       {2, c.twos - six - eight},
       {4,      c.fours - eight},
@@ -119,21 +173,30 @@ constexpr Factors factorize_real(int n, size_t radix6_max)
   return Factors(n, order);
 }
 
-/* The factors of a complex transform of n vectors, for example [5, 3, 4, 6]. The last pass has
-   radix 6 if there is a 2 and a 3, and radix 8 if there is a 2 and a 4 but no 3. Only one lane has
-   lengths with a 2 but neither a 3 nor a 4: the 2 is the first factor then. */
+/**
+Chooses the factors of a complex transform.
+
+The order is: a 2 that is in no 6 or 8, then the 5s, the 3s, the 4s, and a 6 or an 8 at the end. The
+last pass has radix 6 if the length has a 2 and a 3, and radix 8 if it has a 2 and a 4 but no 3. A 2
+alone is possible only in a layout with one lane, and with eight lanes just before a 6.
+
+@tparam L  the layout
+@param n   the length in one lane
+@returns the factors
+*/
 template <class L>
 constexpr Factors factorize_complex(int n)
 {
   RadixCounts c(n);
-  /* Eight lanes: a 4 becomes two 2s if there is a 3 but no 2. One of them makes a radix-6 pass with
-     a 3, the other stays, before the 6: n = 144 is [3, 4, 2, 6] and not [3, 3, 4, 4]. The number
-     of passes is the same, but one fewer is a radix-3 pass with twiddles. With that pass, these
-     lengths are less accurate than with four lanes (docs/accuracy.md). */
+  // With eight lanes, a 4 becomes two 2s if there is a 3 but no 2. One of these 2s makes a factor 6
+  // with a 3, the other one stays, just before the 6. For example, n = 144 is [3, 4, 2, 6] and not
+  // [3, 3, 4, 4]. The number of passes is the same, but one pass of radix 3 with twiddles less.
+  // With that pass, these lengths are less accurate than with four lanes (docs/accuracy.md, "Eight
+  // lanes").
   const bool split4 = L::lanes == 8 && c.threes && c.fours && !c.twos;
   if (split4) {
     c.fours -= 1;
-    c.twos   = 1; /* the one for the 6 */
+    c.twos   = 1;  // the one for the 6
   }
   const bool              six     = c.twos && c.threes;
   const bool              eight   = c.twos && c.fours && !six;
@@ -149,4 +212,6 @@ constexpr Factors factorize_complex(int n)
   return Factors(n, order);
 }
 
-} /* namespace */
+}  // namespace
+
+#endif  // PFFFT_FFT_FACTORS_HPP

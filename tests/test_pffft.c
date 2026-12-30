@@ -834,13 +834,13 @@ static int test_zerophase(int N)
 }
 
 
-/* small functions inside pffft.cpp that will detect (compiler) bugs with respect to simd instructions */
+/* small functions inside pffft_f32.cpp that will detect (compiler) bugs with respect to simd instructions */
 void validate_pffft_simd();
 int  validate_pffft_simd_ex(FILE * DbgOut);
 void validate_pffftd_simd();
 int  validate_pffftd_simd_ex(FILE * DbgOut); /* the number of errors; -1 with one lane: no test */
 /* validate_*_simd_ex() of the k-th SIMD variant: -1 if the build lacks it,
-   -2 if this CPU cannot run it (validate_simd.hpp) */
+   -2 if this CPU cannot run it (selftest_simd.hpp) */
 int  validate_pffft_simd_variant_ex(int k, FILE * DbgOut);
 int  validate_pffftd_simd_variant_ex(int k, FILE * DbgOut);
 

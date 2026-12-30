@@ -57,9 +57,9 @@ for both precisions if it applies to both. A new source or header goes into the 
 
 ## Rules for the code
 
-**Language.** The kernels (`src/*.cpp`, `src/*.hpp`, `src/fft/`, `src/simd/`) are C++17, PFDSP is
-C++11, the rest is C99. The public C headers must compile as C99, `pffft.hpp` as C++98.
-In `src/`, a header that only C++ files can include ends in `.hpp`. The SIMD backends in `src/simd/`
+**Language.** The kernels (`src/*.cpp`, `src/*.hpp`, `src/fft/`, `src/simd/`, `src/variants/`,
+`src/selftest/`) are C++17, PFDSP (`src/dsp/`) is C++11, the rest is C99. The public C headers must
+compile as C99, `pffft.hpp` as C++98. In `src/`, a header that only C++ files can include ends in `.hpp`. The SIMD backends in `src/simd/`
 are the exception.
 
 **The library links no C++ runtime.** A C program links pffft with a C compiler alone. So there are
@@ -83,9 +83,36 @@ Never let a template deduce the vector type. `src/fft/layout.hpp` says why.
 (`-ffp-contract=on`). Two ways to compute the same result must have the same expressions, so that
 they have the same bits.
 
-**Style.** `.clang-format` and `.clang-tidy` have the rules for the C++ files of the kernels: types
-in CamelCase, `using` instead of `typedef`, 100 columns. Older files keep their format. To run the
-check of the CI:
+**Style.** `.clang-format`, `.clang-tidy` and `.github/scripts/check_cxx_style.py` have the rules
+for the C++ files. The C++ files of the kernels (`*.hpp`) also have names of types in CamelCase,
+`using` instead of `typedef`, 100 columns. In all C++ files (the script lists the headers of `src/`
+which C sources include, which are not C++ files in this sense):
+
+- no C casts. Numbers are converted as `T(x)`, pointers with `static_cast`, `reinterpret_cast` or
+  `const_cast`.
+- a class that declares one of the destructor, the copy and the move operations declares all five.
+- an empty line between definitions, before the comment of a class, between `#endif` and `#if`,
+  and around a `#define` of more than one line.
+- `<cstddef>`, `<cstring>` and so on, not the headers of C. The exception is `<math.h>` in `src/`:
+  with `<cmath>`, Microsoft's compiler writes into the object that it needs the C++ library, and
+  then programs in C cannot use the static library.
+- `//` comments. `/* */` stays in macros of more than one line, for `/*name=*/` and unused
+  parameters, and in the headers that C files include. In `src/`, a comment of more than 12 lines is
+  a `/** */` block.
+- each file of `src/` starts with its copyright and SPDX lines, then a `/** */` block with `@file`
+  and `@brief`.
+- each function, class and constant of `src/` has a `///` or `/** */` comment, a function with
+  `@tparam`, `@param` and `@returns`. Use the terms of [docs/glossary.md](docs/glossary.md).
+- a `using` for a type such as `typename L::Vec` that a function or class spells twice. For the
+  types of a layout, `src/fft/layout.hpp` has short names: `Vec_t<L>`, `Reg_t<L>` and so on. Only
+  these end in `_t`, like those of the standard library.
+- a `.hpp` or `.cpp` file includes the headers of all that it uses, and no others. A header that is
+  needed but not seen as used gets `// IWYU pragma: keep`.
+
+The C++ files of `tests/`, `benchmarks/` and `examples/` follow the rules on casts, comments,
+empty lines and the names of the C headers.
+
+To run the check of the CI:
 
 ```sh
 python3 -m venv ~/clang-tools && . ~/clang-tools/bin/activate
@@ -103,16 +130,16 @@ place and link to it.
 
 ## Rules for SIMD variants
 
-[docs/platforms.md](docs/platforms.md#simd-variants) says what variants are, `src/pffft_dispatch.h`
+[docs/platforms.md](docs/platforms.md#simd-variants) says what variants are, `src/dispatch/pffft_dispatch.h`
 how they are built.
 
 - Only pointers and scalars pass between the copies of the kernels. A vector would be passed in
   different ways.
-- In an ELF library, `pffft_dispatch.c` and `pffft_dispatch_double.c` call only hidden functions of the
+- In an ELF library, `pffft_dispatch_f32.c` and `pffft_dispatch_f64.c` call only hidden functions of the
   kernels.
 - No object refers to the kernels of both precisions, and `pffft_common.c` to none: a program that
   links the static library would contain both. The tests `check_one_precision_*` look for that.
-- Nothing outside the files `validate_*` refers to the self-test, not even the table of a variant:
+- Nothing outside the files `selftest_*` refers to the self-test, not even the table of a variant:
   every program that links the static library would contain it. The test `check_no_self_test` looks
   for that.
 - **A variant's object must not define a symbol that another object defines too,** and no weak one.
@@ -123,8 +150,8 @@ how they are built.
 - CPU features and their detection are in `src/cpu_features/`. Builds without variants must not
   detect anything on Arm, RISC-V and PowerPC.
 - PFDSP: a function added to `pf_mixer.cpp` or `pf_carrier.cpp` also goes into the list in
-  `src/pfdsp_dispatch_mixer.h` or `src/pfdsp_dispatch_carrier.h`, and into
-  `src/pfdsp_dispatch_names.h`.
+  `src/dsp/pfdsp_dispatch_mixer.h` or `src/dsp/pfdsp_dispatch_carrier.h`, and into
+  `src/dsp/pfdsp_dispatch_names.h`.
 
 To test and measure them:
 

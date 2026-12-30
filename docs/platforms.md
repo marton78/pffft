@@ -80,41 +80,50 @@ The comment at the top of `src/variants/x86_64.cmake` has the rules. The most im
   baseline has the same feature. `-march=znver4` is an example, as pffft does not detect all of its
   extensions.
 - A new id needs two sources for each precision in `src/variants/`: `<id>_f32.cpp` with the line
-  `#include "../pffft.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_double.cpp"`, and its
-  self-test `validate_<id>_f32.cpp` or `validate_<id>_f64.cpp`. Copy the self-test of another variant
+  `#include "../pffft_f32.cpp"`, or `<id>_f64.cpp` with `#include "../pffft_f64.cpp"`, and its
+  self-test `selftest_<id>_f32.cpp` or `selftest_<id>_f64.cpp`. Copy the self-test of another variant
   and change the name in it.
-- There can be up to four variants per precision besides the baseline.
 
 ### Several variants by hand
 
-A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, the ids of the
-variants of each precision in order, and the features of each. The sources of a variant also get its
-flags and its id. For x86-64 with Clang:
+A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, and include a header
+that you write, `pffft_variants.h`: the variants of each precision, the best one last, and the features
+that each needs. The sources of a variant also get its flags and its id. For x86-64 with Clang:
 
 ```sh
-DEF="-DPFFFT_DISPATCH -DPFFFT_F32_VARIANT_1=x86_64_v3 -DPFFFT_F64_VARIANT_1=x86_64_v3 -DPFFFT_REQUIRES_x86_64_v3=PF_X86_V3"
-CF="-O3 -Isrc -Iinclude -Iinclude/pffft $DEF"
+mkdir -p variants
+cat > variants/pffft_variants.h << 'EOF'
+#define PFFFT_F32_VARIANTS(X) X(x86_64_v3)
+#define PFFFT_F64_VARIANTS(X) X(x86_64_v3) X(x86_64_v4)
+#define PFFFT_REQUIRES_x86_64_v3 (PF_X86_V3)
+#define PFFFT_REQUIRES_x86_64_v4 (PF_X86_V4|PF_X86_AVX512VBMI2)
+EOF
+CF="-O3 -DPFFFT_DISPATCH -Ivariants -Isrc -Iinclude -Iinclude/pffft"
 CXXF="$CF -std=c++17 -fno-exceptions -fno-rtti"   # GCC: also -ffp-contract=on
-cc $CF -std=c99 -c src/pffft_common.c src/pffft_dispatch.c src/pffft_dispatch_double.c
-c++ $CXXF -c src/pffft.cpp src/pffft_double.cpp
+cc $CF -std=c99 -c src/pffft_common.c src/dispatch/pffft_dispatch_f32.c src/dispatch/pffft_dispatch_f64.c
+c++ $CXXF -c src/pffft_f32.cpp src/pffft_f64.cpp
 c++ $CXXF -march=x86-64-v3 -DPFFFT_VARIANT_ID=x86_64_v3 -c src/variants/x86_64_v3_f32.cpp src/variants/x86_64_v3_f64.cpp
+c++ $CXXF -march=x86-64-v4 -DPFFFT_VARIANT_ID=x86_64_v4 -c src/variants/x86_64_v4_f64.cpp
 ar rcs libpffft.a *.o
 ```
 
-`pffft_dispatch.c` has the public functions for `float`, `pffft_dispatch_double.c` those for `double`.
+Every variant in the lists needs its object. A precision without variants has an empty list, as in
+`#define PFFFT_F64_VARIANTS(X)`.
+
+`pffft_dispatch_f32.c` has the public functions for `float`, `pffft_dispatch_f64.c` those for `double`.
 Without the second one, programs that use `double` do not link.
 
 The self-test of the SIMD code is left out here. A program that calls it (`validate_pffft_simd_ex()`
-and its relatives) needs for each of these files, except `pffft_common.c`, the one with `validate_` at
-the start of its name, with the same flags: `src/validate_pffft.cpp`,
-`src/variants/validate_x86_64_v3_f32.cpp`, `src/validate_pffft_dispatch.c` and so on.
+and its relatives) needs for each of these files, except `pffft_common.c`, the one with `selftest_` at
+the start of its name, with the same flags: `src/selftest/selftest_f32.cpp`,
+`src/variants/selftest_x86_64_v3_f32.cpp`, `src/selftest/selftest_dispatch_f32.c` and so on.
 
 Where the baseline is scalar code (32-bit Arm, RISC-V, PowerPC), all C++ sources also need
 `-DPFFFT_SCALVEC_ENABLED=1`. Otherwise the baseline has one lane and the variants have four.
 
-PFDSP needs its three `src/pf_*.cpp` and `src/pfdsp_dispatch*.cpp`. For variants on x86-64, all of
+PFDSP needs its three `src/dsp/pf_*.cpp` and `src/dsp/pfdsp_dispatch*.cpp`. For variants on x86-64, all of
 its sources get `-DPFDSP_DISPATCH -DPFDSP_VARIANT_X86V3 -DPFDSP_REQUIRES_X86V3=PF_X86_V3`, and
-`src/pfdsp_variant_x86v3_mixer.cpp` and `src/pfdsp_variant_x86v3_carrier.cpp` are added with the
+`src/dsp/pfdsp_variant_x86v3_mixer.cpp` and `src/dsp/pfdsp_variant_x86v3_carrier.cpp` are added with the
 flags of the variant. With GCC, `-fno-math-errno` makes three of its mixers faster on RISC-V.
 
 ## x86 and x86-64

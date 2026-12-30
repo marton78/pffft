@@ -1,7 +1,7 @@
 /* The setup functions return NULL, and free what they allocated, when an
    allocation fails. The library's sources are compiled into this program with
    malloc and free replaced, so that any one allocation can be made to fail:
-   the C ones here, pffft.cpp, which is C++, in test_alloc_fail_pffft.cpp. */
+   the C ones here, pffft_f32.cpp, which is C++, in test_alloc_fail_pffft.cpp. */
 
 /* The aligned allocators and pffastconv_new_setup() also return NULL for a size
    that is too large, without an allocation. */
@@ -33,7 +33,7 @@ void test_free(void *p) {
 #define malloc test_malloc
 #define free test_free
 #include "pffft_common.c"
-#include "pffft_dispatch.c"
+#include "dispatch/pffft_dispatch_f32.c"
 #include "pffastconv.c"
 #undef malloc
 #undef free

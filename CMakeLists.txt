@@ -166,15 +166,15 @@ if (MINGW)
 endif()
 
 
-set( SIMD_FLOAT_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops_settings.h ${PFFFT_SOURCE_DIR}/src/simd/pf_sse1_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_altivec_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_neon_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_wasm_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_helium_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_float.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_may_alias.h )
-set( SIMD_DOUBLE_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops_settings.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx512_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_sse2_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_neon_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_wasm_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_double.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_may_alias.h )
+set( SIMD_FLOAT_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_backend.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops_settings.h ${PFFFT_SOURCE_DIR}/src/simd/pf_sse1_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_altivec_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_neon_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_wasm_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_helium_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_f32.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_may_alias.h )
+set( SIMD_DOUBLE_HDRS ${PFFFT_SOURCE_DIR}/src/simd/pf_f64.h ${PFFFT_SOURCE_DIR}/src/simd/pf_backend.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops.h ${PFFFT_SOURCE_DIR}/src/simd/pf_ops_settings.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx_f64.h ${PFFFT_SOURCE_DIR}/src/simd/pf_avx512_f64.h ${PFFFT_SOURCE_DIR}/src/simd/pf_sse2_f64.h ${PFFFT_SOURCE_DIR}/src/simd/pf_neon_f64.h ${PFFFT_SOURCE_DIR}/src/simd/pf_wasm_f64.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_f64.h ${PFFFT_SOURCE_DIR}/src/simd/pf_rvv_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_f64.h ${PFFFT_SOURCE_DIR}/src/simd/pf_scalar_impl.h ${PFFFT_SOURCE_DIR}/src/simd/pf_may_alias.h )
 
 # the public functions that deal with the SIMD variants: a source per precision, so
 # that a static link takes only the precision that the program uses
 set( PUBLIC_SOURCES )
 if (PFFFT_USE_TYPE_FLOAT)
-  set( FLOAT_SOURCES src/pffft.cpp src/validate_pffft.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
-  list(APPEND PUBLIC_SOURCES src/pffft_dispatch.c)
+  set( FLOAT_SOURCES src/pffft_f32.cpp src/selftest/selftest_f32.cpp include/pffft/pffft.h ${SIMD_FLOAT_HDRS} )
+  list(APPEND PUBLIC_SOURCES src/dispatch/pffft_dispatch_f32.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft.h)
   endif()
@@ -184,8 +184,8 @@ endif()
 
 
 if (PFFFT_USE_TYPE_DOUBLE)
-  set( DOUBLE_SOURCES src/pffft_double.cpp src/validate_pffft_double.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
-  list(APPEND PUBLIC_SOURCES src/pffft_dispatch_double.c)
+  set( DOUBLE_SOURCES src/pffft_f64.cpp src/selftest/selftest_f64.cpp include/pffft/pffft_double.h ${SIMD_DOUBLE_HDRS} )
+  list(APPEND PUBLIC_SOURCES src/dispatch/pffft_dispatch_f64.c)
   if (INSTALL_PFFFT)
     set(INSTALL_HEADERS ${INSTALL_HEADERS} include/pffft/pffft_double.h)
   endif()
@@ -245,22 +245,22 @@ function(pffft_library_end target static_define)
 endfunction()
 
 # a build that dispatches at run time (cmake/simd_dispatch.cmake) compiles
-# pffft.cpp and pffft_double.cpp each followed by its precision's SIMD variants
+# pffft_f32.cpp and pffft_f64.cpp each followed by its precision's SIMD variants
 # (src/variants/), and the public functions of the self-tests last
-# (validate_pffft_dispatch.c, validate_pffft_dispatch_double.c). The self-test of each
-# copy (src/validate_pffft.cpp and the like) comes right after the copy. It is a source
+# (selftest_dispatch_f32.c, selftest_dispatch_f64.c). The self-test of each
+# copy (src/selftest/selftest_f32.cpp and the like) comes right after the copy. It is a source
 # of its own, so that a static link takes it only if the program calls it
 pffft_simd_dispatch_sources(PFFFT_DISPATCH_FRONT PFFFT_DISPATCH_BACK)
 # (CMake before 3.14 refuses REMOVE_ITEM on an empty list)
 if (PFFFT_DISPATCH_FRONT AND FLOAT_SOURCES)
-  list(REMOVE_ITEM FLOAT_SOURCES src/pffft.cpp src/validate_pffft.cpp)
+  list(REMOVE_ITEM FLOAT_SOURCES src/pffft_f32.cpp src/selftest/selftest_f32.cpp)
 endif()
 if (PFFFT_DISPATCH_FRONT AND DOUBLE_SOURCES)
-  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_double.cpp src/validate_pffft_double.cpp)
+  list(REMOVE_ITEM DOUBLE_SOURCES src/pffft_f64.cpp src/selftest/selftest_f64.cpp)
 endif()
 # the CPU feature detection: pf_cpu_features.h and the file per architecture
 # that it includes (listed for IDEs)
-set(PF_CPU_FEATURES_HEADERS src/pf_cpu_features.h src/cpu_features/x86.h src/cpu_features/arm32.h
+set(PF_CPU_FEATURES_HEADERS src/cpu_features/pf_cpu_features.h src/cpu_features/x86.h src/cpu_features/arm32.h
     src/cpu_features/rv64.h src/cpu_features/ppc.h)
 # The private object library PFFFT_objects compiles the sources, and PFFFT
 # takes its objects, so that programs link the library without the C++
@@ -273,39 +273,44 @@ set(PFFFT_HEADERS ${PFFFT_OBJECT_SOURCES})
 list(FILTER PFFFT_OBJECT_SOURCES INCLUDE REGEX "[.](c|cpp)$")
 list(FILTER PFFFT_HEADERS EXCLUDE REGEX "[.](c|cpp)$")
 pffft_staged_objects(PFFFT_STAGED_OBJECTS PFFFT_objects ${PFFFT_OBJECT_SOURCES})
-# the implementation, in the order in which src/pffft_priv_impl.hpp includes it,
-# and the two files of the self-test
+# the headers of the implementation, and those of the self-test
 set(PFFFT_FFT_HEADERS
   src/fft/short_lengths.hpp
   src/fft/sizes.hpp
-  src/fft/pass_policy.hpp
-  src/fft/butterflies.hpp
-  src/fft/radix.hpp
+  src/fft/math_constants.hpp
+  src/fft/direction.hpp
+  src/fft/passes/pass_policy.hpp
+  src/fft/passes/butterflies.hpp
+  src/fft/passes/radix.hpp
   src/fft/layout.hpp
-  src/fft/radix_complex_2_to_5.hpp
-  src/fft/radix_complex_8_6.hpp
-  src/fft/radix_real_2_3.hpp
-  src/fft/radix_real_4.hpp
-  src/fft/radix_real_5_8_6.hpp
-  src/fft/preprocess_block.hpp
-  src/fft/cplx_block8.hpp
+  src/fft/passes/radix_complex_2_to_5.hpp
+  src/fft/passes/radix_complex_8_6.hpp
+  src/fft/passes/radix_real_2_3.hpp
+  src/fft/passes/radix_real_4.hpp
+  src/fft/passes/radix_real_5_8_6.hpp
+  src/fft/steps/pair_access.hpp
+  src/fft/steps/cplx_block.hpp
+  src/fft/steps/cplx_block4.hpp
+  src/fft/steps/cplx_block8.hpp
   src/fft/split_top.hpp
   src/fft/factors.hpp
   src/fft/twiddles.hpp
-  src/fft/passes.hpp
+  src/fft/passes/passes.hpp
   src/fft/split.hpp
+  src/fft/aligned_memory.hpp
   src/fft/setup.hpp
-  src/fft/reorder.hpp
-  src/fft/steps_complex.hpp
-  src/fft/steps_real.hpp
-  src/fft/steps_real8.hpp
+  src/fft/steps/reorder.hpp
+  src/fft/steps/steps_complex.hpp
+  src/fft/steps/steps_real.hpp
+  src/fft/steps/steps_real4.hpp
+  src/fft/steps/steps_real8.hpp
   src/fft/transform.hpp
   src/fft/short_transform.hpp
   src/fft/convolution.hpp
   src/fft/api.hpp
-  src/fft/validate_ops.hpp
-  src/fft/validate_simd.hpp)
-add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/pffft_dispatch.h src/pffft_dispatch_impl.h src/pffft_dispatch_variant.hpp src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pffft_precision_impl.hpp src/pf_stack_array.hpp src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} include/pffft/pffft_types.h include/pffft/pffft.hpp )
+  src/selftest/selftest_ops.hpp
+  src/selftest/selftest_simd.hpp)
+add_library(PFFFT ${PFFFT_STAGED_OBJECTS} ${PFFFT_HEADERS} src/dispatch/pffft_dispatch.h src/dispatch/pffft_dispatch_impl.h src/dispatch/pffft_dispatch_variant.hpp src/pffft_config.h src/pffft_setup_head.h src/pffft_names.h ${PF_CPU_FEATURES_HEADERS} src/pffft_tuning.h src/pf_concat.h src/pf_stack_array.hpp src/pffft_priv_impl.hpp ${PFFFT_FFT_HEADERS} include/pffft/pffft_types.h include/pffft/pffft.hpp )
 add_library(PFFFT::PFFFT ALIAS PFFFT)
 if (PFFFT_STAGE)
   add_library(PFFFT_objects OBJECT ${PFFFT_OBJECT_SOURCES})
@@ -367,14 +372,14 @@ endif()
 ######################################################
 
 if (PFFFT_USE_TYPE_FLOAT)
-  # the SIMD variants (src/pfdsp_dispatch.h) after the functions, which
+  # the SIMD variants (src/dsp/pfdsp_dispatch.h) after the functions, which
   # keep their place in the library: those of a build that dispatches at
   # run time (cmake/simd_dispatch.cmake), then the dispatcher
   pfdsp_simd_dispatch_sources(PFDSP_DISPATCH_SOURCES)
-  add_library(PFDSP src/pf_mixer.cpp include/pffft/pf_mixer.h include/pffft/pf_cplx.h src/pf_carrier.cpp include/pffft/pf_carrier.h src/pf_cic.cpp include/pffft/pf_cic.h
+  add_library(PFDSP src/dsp/pf_mixer.cpp include/pffft/pf_mixer.h include/pffft/pf_cplx.h src/dsp/pf_carrier.cpp include/pffft/pf_carrier.h src/dsp/pf_cic.cpp include/pffft/pf_cic.h
               ${PFDSP_DISPATCH_SOURCES}
-              src/pfdsp_dispatch.cpp src/pfdsp_dispatch_mixer.cpp src/pfdsp_dispatch_carrier.cpp
-              src/pfdsp_dispatch.h src/pfdsp_dispatch_mixer.h src/pfdsp_dispatch_carrier.h src/pfdsp_dispatch_names.h ${PF_CPU_FEATURES_HEADERS} include/pffft/pfdsp.h )
+              src/dsp/pfdsp_dispatch.cpp src/dsp/pfdsp_dispatch_mixer.cpp src/dsp/pfdsp_dispatch_carrier.cpp
+              src/dsp/pfdsp_dispatch.h src/dsp/pfdsp_dispatch_mixer.h src/dsp/pfdsp_dispatch_carrier.h src/dsp/pfdsp_dispatch_names.h ${PF_CPU_FEATURES_HEADERS} include/pffft/pfdsp.h )
   set_property(TARGET PFDSP PROPERTY CXX_STANDARD 11)
   set_property(TARGET PFDSP PROPERTY CXX_STANDARD_REQUIRED ON)
   pffft_library_begin(PFDSP CXX)
@@ -430,6 +435,8 @@ if (INSTALL_TARGETS)
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
   install( FILES  ${INSTALL_HEADERS}  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pffft)
+  # the text of the licenses that the SPDX lines name
+  install( FILES  LICENSE.txt  DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/pffft)
 
   # If ${INSTALL_TARGETS} is empty, then the export "pffft-targets" will
   # not exist and the following command will fail so we must make it conditional

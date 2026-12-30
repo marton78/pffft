@@ -1,5 +1,5 @@
 # The SIMD variants of 64-bit RISC-V builds that dispatch at run time
-# (src/pffft_dispatch.h), in order of preference: each CPU runs the last one
+# (src/dispatch/pffft_dispatch.h), in order of preference: each CPU runs the last one
 # it can. Lines as in src/variants/x86_64.cmake, which says what each
 # column holds; here the CPU features are the PF_RV_* bits of
 # src/cpu_features/rv64.h, and only GCC and Clang have flags.

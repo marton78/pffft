@@ -4,3 +4,27 @@
 
 # Format the files of the implementation with clang-format
 cab6d5d695987423e7c3b5177ea5eaebfb7995b4
+
+# PFDSP: blank lines between #if blocks, before a struct and around macros
+98f39d7caa667d3ef14474a63fb8d68cc7873f04
+
+# PFDSP: // comments in the C++ files
+a16801bc117ef85c970da2c94e89c25a0f62be40
+
+# Blank lines between definitions, #if blocks and around macros
+ea4908bfb9fe2f4926a365c9acef872cb83a19de
+
+# // comments in the C++ files
+7c08bd16a169d89864c1b8570cdec42e532e31d7
+
+# An empty line between definitions in the headers of src/
+1e90feb32cb76cf2fabbeaa9feeab32ed1b3fb46
+
+# Blank lines in the C++ tests and benchmarks
+2fd7eed1ccdead7d1eff05b308ad2387aa368328
+
+# // comments in the C++ tests and benchmarks
+8ab44a3096cd2de0a49d1a7a09252fad772ff705
+
+# Blank lines in the C headers of src/
+15402c4fe051aa46594888379261fb00b35ffd78

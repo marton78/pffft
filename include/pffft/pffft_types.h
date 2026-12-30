@@ -1,9 +1,12 @@
 /*
    What pffft.h (single precision) and pffft_double.h (double precision)
    have in common: the export macros, the enums, the tuning of a setup,
-   and the functions that serve both. Both headers include this file. Same
-   license as pffft.h.
-*/
+   and the functions that serve both. Both headers include this file.
+
+   Copyright (c) 2013 Julien Pommier
+   Copyright (c) 2020 Hayati Ayguen
+   Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
 
 #ifndef PFFFT_TYPES_H
 #define PFFFT_TYPES_H

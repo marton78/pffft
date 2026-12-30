@@ -8,8 +8,8 @@
 
 A and B are static libraries (.a, .lib) or directories of objects, built
 from two revisions with the same compiler, flags and configuration. The
-objects are paired by name (pffft.c.o and pffft.cpp.o are the same object,
-pffft), their functions and data objects by the function of the source they
+objects are paired by name (pffft.c.o, pffft.cpp.o and pffft_f32.cpp.o are
+the same object, pffft_f32: symbols.current_object()), their functions and data objects by the function of the source they
 belong to (symbols.py): a C++ name demangled, without its scope and
 parameters, and without the suffixes of compiler clones, so that a function
 compiled as C pairs with the same function compiled as C++ in an unnamed
@@ -1653,7 +1653,7 @@ def objects(path: Path, tmp: Path) -> dict:
         names = [n.strip() for n in names if n.strip() and not n.startswith("__.SYMDEF")]
         # each member by its name, to a file of its base name: Microsoft's
         # librarian keeps the path of each object
-        # (CMakeFiles\PFFFT.dir\src\pffft.c.obj)
+        # (CMakeFiles\PFFFT.dir\src\pffft_common.c.obj)
         base = [re.split(r"[\\/]", n)[-1] for n in names]
         dup = {b for b in base if base.count(b) > 1}
         if dup:
@@ -1676,12 +1676,12 @@ def objects(path: Path, tmp: Path) -> dict:
 
 def parts(objs: dict) -> dict:
     """{object: [(path, whether it is the part with eight lanes)]} of
-    objects(): the files of older revisions that one file replaced
+    objects(), each by its present name (symbols.current_object()): the files of older revisions that one file replaced
     (symbols.whole_object()) are one object, the file for four lanes first."""
     out = {}
     for s, p in objs.items():
         whole, eight = symbols.whole_object(s)
-        out.setdefault(whole, []).append((p, eight))
+        out.setdefault(symbols.current_object(whole), []).append((p, eight))
     return {s: sorted(ps, key=lambda x: x[1]) for s, ps in out.items()}
 
 
