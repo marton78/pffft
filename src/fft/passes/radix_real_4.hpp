@@ -564,6 +564,7 @@ template <class L> struct RealPass<L, 4>
     if (ido == 3) {
       // one pair in each row: i = 2, ic = 1
       for (int k = 0; k < leg_size; k += 3) {
+        if (one_pair_flags<L>(flags) & PASS_PREFETCH) prefetch_rows<L, 4>(ch + 4 * k + 1, 3);
         bflyf(cc + k + 1, leg_size, wa1, wa2, wa3, ch + 4 * k + 1, ch + 4 * k + 3, ch + 4 * k + 7,
               ch + 4 * k + 9);
       }
@@ -858,6 +859,7 @@ template <class L> struct RealPass<L, 4>
     if (ido == 3) {
       // one pair in each row: i = 2, ic = 1
       for (int k = 0; k < leg_size; k += 3) {
+        if (one_pair_flags<L>(flags) & PASS_PREFETCH) prefetch_rows<L, 4>(ch + k + 1, leg_size);
         bflyb(cc + 4 * k, 3, 2, wa1, wa2, wa3, ch + k + 1, leg_size);
       }
       return;
