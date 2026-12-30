@@ -149,7 +149,11 @@ Some code does not have these prefetches (the 256-bit elements below have one of
 - builds whose compiler targets Zen (`-march=znver3`, or `native` on such a CPU);
 - complex radix 5: f32 lost up to 2.6% (Xeon 6975P-C), about what f64 gained;
 - f64 with eight lanes: 1 to 32% slower with them, at any distance from 128 to 512 bytes (Xeon
-  8573C, 24 KiB to 1 MiB). There, each vector is a cache line.
+  8573C, 24 KiB to 1 MiB). There, each vector is a cache line;
+- f64 real radix 3 and 4, in rows with one pair (`ido` = 3): most transforms of 6912 points and more
+  were slower with them, by up to 3.3% (Xeon 6975P-C, 8573C, 8370C, i7-8700B). Only 3072 points
+  gained, 0.9 to 4.1%. f32 has them there and gained from 6912 to 786432 points: 4 to 6.7% on the
+  8573C, 0.8 to 4.9% on the 8370C (Ice Lake), 1.4 to 3.2% on the 6975P-C and 0.5 to 3.9% on the i7.
 
 ### Whole-line stores: `whole_lines_min_real`, `whole_lines_min_complex`
 
