@@ -23,8 +23,6 @@ Three tools check them:
   hold for the C++ files of tests/, benchmarks/ and examples/ too (other_files
   below), all but those of LIBRARY_RULES. The other tools do not check those.
   The C headers and the C sources of src/ have only four of these rules (rules_of below).
-  The rules about documentation (DOCUMENTATION_RULES) do not hold yet for the
-  files of COMMENTS_TO_DO: --all checks these files too.
 * Clang's -Wdocumentation: the @param of a comment is a parameter, a function
   with @returns returns something, HTML tags are closed.
 * clang-tidy's misc-include-cleaner, on each .hpp and .cpp file by itself: a
@@ -80,11 +78,6 @@ src/selftest/selftest_dispatch_f32.c
 src/selftest/selftest_dispatch_f64.c
 """.split()
 C_FILES_OF_SRC = [*C_HEADERS_OF_SRC, *C_SOURCES_OF_SRC]
-
-# Files whose comments do not have the new form yet: remove a line when its file
-# follows the DOCUMENTATION_RULES.
-COMMENTS_TO_DO = """
-""".split()
 
 # the public C++ header, which works with C++98: typedef and its names stay
 PUBLIC_HPP = ROOT / "include" / "pffft" / "pffft.hpp"
@@ -620,7 +613,7 @@ TEXT_RULES = {
 }
 
 
-# the rules which do not hold yet for the files of COMMENTS_TO_DO
+# the rules about documentation
 DOCUMENTATION_RULES = {"long-line-comment", "file-top", "missing-comment", "missing-member-comment", "tags"}
 # the SIMD backends: OPERATIONS describes the functions which several of them have, and a backend its own ones
 OPERATIONS = "src/simd/pf_ops.h"
@@ -916,7 +909,7 @@ def tidy_public_header():
     return run(["clang-tidy", "--quiet", PUBLIC_HPP, "--", *header_flags(PUBLIC_HPP)])
 
 
-def check(build, sources, files, everything):
+def check(build, sources, files):
     headers = [f for f in files if f.suffix == ".hpp" and is_in_src(f)]
     result = run([*FORMAT, *headers])
     print(result.stdout, end="")
@@ -940,8 +933,6 @@ def check(build, sources, files, everything):
 
     others = other_files()
     without = {f: LIBRARY_RULES for f in others}
-    if not everything:
-        without |= {ROOT / f: DOCUMENTATION_RULES for f in COMMENTS_TO_DO}
     described = operations((ROOT / OPERATIONS).read_text(encoding="utf-8"))
     texts = [*files, *(ROOT / f for f in C_FILES_OF_SRC), *others]
     bad = [f"{name(f)}:{line}: {message} [{rule}]" for f in texts
@@ -950,10 +941,6 @@ def check(build, sources, files, everything):
     print("".join(f"{b}\n" for b in bad), end="")
     print(f"rules of our own: {'FAILED' if bad else 'nothing to report'} ({len(texts)} files)")
     ok = ok and not bad
-    gone = [f for f in COMMENTS_TO_DO if ROOT / f not in texts]
-    if gone:
-        print(f"COMMENTS_TO_DO names files which are not checked: {gone}")
-        ok = False
 
     own = [f for f in files if f.suffix in (".hpp", ".cpp")]
     return check_includes(build, own) and ok
@@ -1043,7 +1030,6 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("build", metavar="BUILD", type=Path, help="build directory with a compile_commands.json")
     p.add_argument("--self-test", action="store_true", help="show that the check can fail")
-    p.add_argument("--all", action="store_true", help="check the comments of the files of COMMENTS_TO_DO too")
     args = p.parse_args()
 
     # Apple's compiler finds the SDK by itself, clang-tidy does not
@@ -1054,7 +1040,7 @@ def main():
     build = args.build.resolve()
     sources = included_sources(build)
     files = cxx_files()
-    ok = self_test(build, sources, files) if args.self_test else check(build, sources, files, args.all)
+    ok = self_test(build, sources, files) if args.self_test else check(build, sources, files)
     sys.exit(0 if ok else 1)
 
 
