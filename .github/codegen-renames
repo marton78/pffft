@@ -1,13 +1,15 @@
-# Functions renamed since the pinned reference of the codegen gate
-# (.github/codegen-reference): kernels that became template instances.
+# Functions that older versions have under another name: kernels that became
+# template instances. It is for the tools that compare or order the code of
+# such versions: benchmarks/codegen_gate.py report, compare_many.py and
+# function_order.py. The check of commits (codegen_commits.py) does not read it:
+# there, the message of a commit has its renames (docs/codegen-gate.md).
 # One line per function, OLD=NEW: OLD a regular expression for its name in
-# an older revision (benchmarks/symbols.py: a C++ name without its scope,
-# parameters and clone suffixes), NEW its name since. The gate
-# (benchmarks/codegen_gate.py report) renames the older side of each pair
-# with them, its functions and the targets of its calls, so that a kernel
-# is compared with the instance that replaced it. A name here has no /8 (the
-# mark of a function for eight lanes): a line applies to four and to eight
-# lanes. Drop a line once no revision that the gate compares has the old name.
+# an older version (benchmarks/symbols.py: a C++ name without its scope,
+# parameters and clone suffixes), NEW its name since. The tools rename the
+# older side with them, its functions and the targets of its calls, so that a
+# kernel is compared with the instance that replaced it. A name here has no /8
+# (the mark of a function for eight lanes): a line applies to four and to eight
+# lanes. Drop a line once nobody compares a version that has the old name.
 
 # complex radix 2 and 5: CplxPass<L, 2>::passf2, CplxPass<L, 5>::passf5, without flags
 ^passf2_ps$=passf2

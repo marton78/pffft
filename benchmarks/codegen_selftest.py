@@ -562,8 +562,8 @@ def selftest(cc: str, objdump_args=()) -> int:
                     subprocess.run([*cc.split(), *lang, "-O2", "-c", *pic, *extra, file, "-o", f"{file}.o"],
                                    cwd=d, check=True)
                 dirs.append(d)
-            buf = io.StringIO()
-            rc = compare(dirs[0], dirs[1], out=buf, code_only=code_only,
+            buf, found = io.StringIO(), []
+            rc = compare(dirs[0], dirs[1], out=buf, code_only=code_only, found=found,
                          level=2 if name in AT_LEVEL_2 else 1,
                          rename=RENAMED if name == "renamed" else (), objdump_args=objdump_args)
             text = buf.getvalue()
@@ -617,6 +617,13 @@ def selftest(cc: str, objdump_args=()) -> int:
                 m = re.search(r"accepted at level 2: .*loops \[(\d+)[^]]*\] -> \[(\d+)", text)
                 ok = ok and bool(m)
                 text += "" if m else "(the loop must be accepted at level 2, its length found)\n"
+            # the records are the failures, with their kinds
+            n = SUMMARY.search(text)
+            kinds = [kind for kind, *_ in found]
+            if ["FAIL " + r[3] for r in found if r[0] not in ("same", "tolerated")] != fails or n and (
+                    kinds.count("near") != int(n.group(4)) or kinds.count("data") != int(n.group(5)) + int(n.group(8))):
+                ok = False
+                text += f"(other records: {found})\n"
             print(f"{'ok' if ok else 'FAILED'}: {name}: " + (fails[0] if fails else text.strip().splitlines()[-1]))
             if not ok:
                 print(text)

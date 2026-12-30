@@ -30,7 +30,7 @@ for both precisions if it applies to both. A new source or header goes into the 
 | moves data, but computes nothing new: order, loads and stores, prefetches, loops, most thresholds | `python3 benchmarks/accuracy.py master . --bits`: the results must have master's bits |
 | arithmetic: fused operations, radices, the order of the factors, twiddles, scaling | `python3 benchmarks/accuracy.py master .`: the results must not be less accurate |
 | any code that a transform runs | `python3 benchmarks/compare.py master .`: the speed |
-| structure only, with the same machine code | `python3 benchmarks/codegen_gate.py`, see [docs/codegen-gate.md](docs/codegen-gate.md) |
+| any code of the library | `python3 benchmarks/codegen_commits.py check HEAD~`: only the functions that the commit message names may change |
 
 **Accuracy** ([docs/accuracy.md](docs/accuracy.md)):
 
@@ -45,6 +45,14 @@ for both precisions if it applies to both. A new source or header goes into the 
   largely cancel.
 - Do not judge double precision against another library in double precision. Its errors are as large
   as pffft's.
+
+**Machine code** ([docs/codegen-gate.md](docs/codegen-gate.md)):
+
+- CI compares each commit of a pull request with its parent. A commit that changes machine code names
+  the functions in its message, exactly: `Codegen: x86 f32: radf3<1>, radb3<1>`.
+- Write these lines from what you expect, before you run the check. If it fails, find out why. Do not
+  just copy the lines that it proposes.
+- Do not merge the base into a branch. Rebase the branch.
 
 **Speed** ([benchmarks/README.md](benchmarks/README.md)):
 

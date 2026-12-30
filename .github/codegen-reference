@@ -1,8 +1,0 @@
-# The pinned reference of the codegen gate (docs/codegen-gate.md). The gate
-# compares every pull request's head with this commit, as well as with its
-# merge base, so that small accepted differences cannot add up.
-# Change this commit only to re-pin: for a new compiler on the runners, if the
-# commit itself was replaced on merging, or after a change of the code that is
-# accepted as a whole. Do that with the change that makes it necessary or in a
-# pull request of its own.
-1433c0cd753b331aecfa9fff9a2da4a8fcfe76a4

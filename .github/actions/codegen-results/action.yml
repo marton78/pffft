@@ -1,0 +1,76 @@
+name: Results of the codegen gate
+description: >-
+  Builds and tests the versions of some commits for the targets of a job
+  (JOBS in benchmarks/codegen_commits.py), or takes them from the cache. The
+  results are an artifact for the job that judges the commits.
+inputs:
+  job:
+    description: "linux, wasm or clang-cl"
+    required: true
+  part:
+    description: "the number of the part, for the name of the artifact"
+    required: true
+  commits:
+    description: "the commits whose versions are built"
+    required: true
+  compilers:
+    description: "a text that tells the versions of the compilers, if they are not installed yet"
+    default: ""
+  packages:
+    description: "the packages of Ubuntu that are installed if something must be built"
+    default: ""
+  python:
+    description: "the name of Python"
+    default: python3
+runs:
+  using: composite
+  steps:
+  - name: which results the cache may have
+    id: want
+    shell: bash
+    run: |
+      ${{ inputs.python }} benchmarks/codegen_commits.py cache --store gate --job ${{ inputs.job }} \
+        --commits "${{ inputs.commits }}" --compilers "${{ inputs.compilers }}"
+  - uses: actions/cache/restore@v6
+    id: cache
+    with:
+      path: gate
+      key: ${{ steps.want.outputs.key }}
+      restore-keys: ${{ steps.want.outputs.restore }}
+  - name: which results it has
+    id: have
+    shell: bash
+    run: |
+      ${{ inputs.python }} benchmarks/codegen_commits.py cache --store gate --job ${{ inputs.job }} \
+        --commits "${{ inputs.commits }}" --compilers "${{ inputs.compilers }}"
+  - name: install the packages
+    if: inputs.packages != '' && steps.have.outputs.complete != 'true'
+    shell: bash
+    run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ${{ inputs.packages }}
+  - name: build and test
+    if: steps.have.outputs.complete != 'true'
+    shell: bash
+    run: >-
+      ${{ inputs.python }} benchmarks/codegen_commits.py build --store gate --job ${{ inputs.job }}
+      --commits "${{ inputs.commits }}"
+  # also after a build that failed or was cancelled: the versions that are complete
+  - name: which results are complete
+    id: done
+    if: ${{ always() && steps.have.conclusion == 'success' }}
+    shell: bash
+    run: |
+      ${{ inputs.python }} benchmarks/codegen_commits.py cache --store gate --job ${{ inputs.job }} \
+        --commits "${{ inputs.commits }}" --compilers "${{ inputs.compilers }}"
+  - uses: actions/cache/save@v6
+    if: >-
+      ${{ always() && steps.done.outputs.finished != ''
+      && steps.done.outputs.finished != steps.cache.outputs.cache-matched-key }}
+    with:
+      path: gate
+      key: ${{ steps.done.outputs.finished }}
+  - uses: actions/upload-artifact@v7
+    if: ${{ !cancelled() }}
+    with:
+      name: results-${{ inputs.job }}-${{ inputs.part }}
+      path: gate
+      retention-days: 7

@@ -59,11 +59,11 @@ _renames = None
 # object have eight lanes. The tools read both objects as one, as if one file
 # had made them. All rules for these files and their names are here.
 #
-# The rules for two files can go once no revision that is compared has them:
-# neither the pinned reference nor the base of an open branch. These are, here,
+# The rules for two files can go once no revision that is compared has them,
+# such as the base of an open branch. These are, here,
 # whole_object(), _EIGHT_CALLED and the argument eight of source_name(). In
 # codegen.py, parts(), Parts, join_calls() and what they use. In codegen_gate.py,
-# the rule of compare_policy() for a source that B lacks. In layout.py,
+# the rule of paired_policy() for a source that B lacks. In layout.py,
 # one_copy(), and the rule of elf_functions() for an object without a copy. In
 # function_order.py, the argument eight. Their self-tests go with them.
 

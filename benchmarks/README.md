@@ -14,7 +14,7 @@ compare the results.
 | measure pfdsp | [The mixers: bench_pfdsp](#the-mixers-bench_pfdsp) |
 | find the best thresholds for a CPU | [docs/tuning.md](../docs/tuning.md#how-to-measure-and-choose) |
 | know whether a loss comes from the place of the code | [docs/code-layout.md](../docs/code-layout.md) |
-| check that the machine code did not change | [Codegen gate](#codegen-gate) |
+| know which machine code a commit changes | [Codegen gate](#codegen-gate) |
 
 ## Quick start
 
@@ -54,7 +54,7 @@ The tools need Python 3.9 or later, and only plot.py needs a package (matplotlib
 | `accuracy.py` | compares the results of two versions ([docs/accuracy.md](../docs/accuracy.md)) |
 | `tune.py`, `split_sim.py` | find thresholds ([docs/tuning.md](../docs/tuning.md#how-to-measure-and-choose)) |
 | `layout.py`, `function_order.py` | show and change the place of the code ([docs/code-layout.md](../docs/code-layout.md)) |
-| `codegen.py`, `codegen_gate.py` | compare machine code ([docs/codegen-gate.md](../docs/codegen-gate.md)) |
+| `codegen_commits.py`, `codegen_gate.py`, `codegen.py` | compare machine code: of the commits of a branch, of two versions, of two libraries ([docs/codegen-gate.md](../docs/codegen-gate.md)) |
 | `plot.py` | draws the charts |
 | `build_fftw.py` | builds FFTW with SIMD |
 | `ci_dispatch.py` | runs measurements on GitHub's runners |
@@ -164,9 +164,9 @@ the kernel. PocketFFT allocates memory in every transform, so this concerns it a
 
 ## Codegen gate
 
-A change that must not change the machine code is checked by comparing the code itself.
-`.github/workflows/codegen-gate.yml` does it for every pull request, `codegen_gate.py` on a Linux
-computer. [docs/codegen-gate.md](../docs/codegen-gate.md) explains both.
+A commit message names the functions whose machine code changes. `.github/workflows/codegen-gate.yml`
+checks that for every commit of a pull request, `codegen_commits.py` on a Linux computer.
+[docs/codegen-gate.md](../docs/codegen-gate.md) explains both.
 
 ## The libraries
 
