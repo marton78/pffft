@@ -15,7 +15,8 @@
 #   - -Werror=align-mismatch where the compiler has it (Clang);
 #   - GCC with -mstrict-align: -U__ARM_FEATURE_UNALIGNED
 #     (pffft_strict_align_options below);
-#   - GCC for 64-bit Windows: -Og in Debug builds (pffft_gcc_win64 below).
+#   - GCC for 64-bit Windows: -Og in Debug builds, and the option
+#     -muse-unaligned-vector-move for the assembler (pffft_gcc_win64 below).
 # The SIMD backend and variants follow the kernels' compiler and flags
 # (CMAKE_CXX_FLAGS; TARGET_C_ARCH and TARGET_C_EXTRA set pffft's C and C++
 # code alike); the C sources take CMAKE_C_FLAGS. The C
@@ -100,6 +101,13 @@ endfunction()
 #   void f(const V* a, V* b) { V c = *a; *b = c + c; }
 # The AVX and AVX-512 backends have such types, so that a transform accepts
 # arrays that are aligned to 16 bytes. With -Og, the error does not occur.
+#
+# This compiler has a second problem, with every -O option. The stack is
+# aligned to 16 bytes only. The compiler puts copies of vectors of 32 or 64
+# bytes there, and uses vmovaps for some of them, which needs an aligned
+# address. The program then crashes or not, depending on the caller. With
+# -muse-unaligned-vector-move, the assembler makes vmovups from vmovaps. Both
+# take the same time on aligned data. binutils 2.38 and later have the option.
 function(pffft_gcc_win64 out_var)
   if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND (WIN32 OR CYGWIN) AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(${out_var} TRUE PARENT_SCOPE)
@@ -142,5 +150,9 @@ function(pffft_kernel_cxx_flags target)
   pffft_gcc_win64(_gcc_win64)
   if (_gcc_win64)
     target_compile_options(${target} PRIVATE "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Debug>>:-Og>")
+    check_cxx_compiler_flag(-Wa,-muse-unaligned-vector-move PFFFT_CXX_HAS_UNALIGNED_VECTOR_MOVE)
+    if (PFFFT_CXX_HAS_UNALIGNED_VECTOR_MOVE)
+      target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wa,-muse-unaligned-vector-move>")
+    endif()
   endif()
 endfunction()
