@@ -84,6 +84,15 @@ The comment at the top of `src/variants/x86_64.cmake` has the rules. The most im
   self-test `selftest_<id>_f32.cpp` or `selftest_<id>_f64.cpp`. Copy the self-test of another variant
   and change the name in it.
 
+### Builds by hand with MinGW
+
+With GCC for 64-bit Windows, use `-Og` and not `-O0` for the C++ sources. At `-O0`, this compiler stops
+with an internal error in the code for AVX and AVX-512. CMake adds `-Og` for the build type `Debug`.
+
+In all builds with this compiler, give the C++ sources `-Wa,-muse-unaligned-vector-move` (binutils 2.38 or
+later), as CMake does. Some versions of the compiler write AVX vectors to the stack as if it were aligned
+to 32 bytes. It is aligned to 16 only, so a program can crash.
+
 ### Several variants by hand
 
 A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, and include a header
