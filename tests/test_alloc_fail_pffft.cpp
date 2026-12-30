@@ -3,7 +3,8 @@
 // before the #defines below, which must rename only the library's calls
 #include "test_alloc_fail.h"
 #include <cstdio>
-#include <cstdlib>
+// not <cstdlib>: <immintrin.h> can include <stdlib.h>, whose `using std::malloc` must come first
+#include <stdlib.h>
 
 #define malloc test_malloc
 #define free   test_free

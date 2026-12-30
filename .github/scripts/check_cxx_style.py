@@ -623,6 +623,8 @@ DOCUMENTATION_RULES = {"long-line-comment", "file-top", "missing-comment", "miss
 # the SIMD backends: OPERATIONS describes the functions which several of them have, and a backend its own ones
 OPERATIONS = "src/simd/pf_ops.h"
 BACKENDS = re.compile(r"src/simd/pf_\w+_(f32|f64|impl)\.h")
+# it needs <stdlib.h>, for the reason that it states
+C_HEADER_ALLOWED = "tests/test_alloc_fail_pffft.cpp"
 # the text rules which hold only for include/ and src/
 LIBRARY_RULES = {"repeated-type"} | DOCUMENTATION_RULES
 
@@ -637,6 +639,8 @@ def rules_of(file, described):
         return TEXT_RULES | {"file-top": public_file_top}
     if BACKENDS.fullmatch(file):
         return TEXT_RULES | {"missing-member-comment": lambda source: missing_member_comments(source, described)}
+    if file == C_HEADER_ALLOWED:
+        return {rule: check for rule, check in TEXT_RULES.items() if rule != "c-header"}
     if not file.startswith("src/"):
         return TEXT_RULES | {"c-header": lambda source: c_headers(source, library=False)}
     return TEXT_RULES
