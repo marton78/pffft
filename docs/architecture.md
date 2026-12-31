@@ -66,8 +66,8 @@ preprocessor picked.
 
 | Layout | Lanes | Transforms |
 |---|---|---|
-| `MainLayout` | 4, or 1 in the one-lane scalar code | all. Long ones are split with four lanes only |
-| `EightLayout` | 8: f32 with AVX2 and FMA or with 256-bit registers on RISC-V, f64 with AVX-512 | complex, length a multiple of 64, up to a limit; f32 also real, length a multiple of 128; never split |
+| `MainLayout` | 4, or 1 in the one-lane scalar code | all. Long ones are split |
+| `EightLayout` | 8: f32 with AVX2 and FMA or with 256-bit registers on RISC-V, f64 with AVX-512 | complex, length a multiple of 64. Long ones are split in f32 on x86-64; the others have a limit. f32 also real, length a multiple of 128, up to a limit, never split |
 
 ## What happens in a transform
 

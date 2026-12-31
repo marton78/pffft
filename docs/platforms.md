@@ -164,9 +164,10 @@ gives, but do not rely on that.
 **Eight lanes** need no option: every source that is compiled for x86-64 with AVX2 and FMA (float) or
 AVX-512F and FMA (double) has them. They run the complex transforms whose length is a multiple of
 64, and in single precision the real ones whose length is a multiple of 128. The limit is
-`eight_lanes_max_complex` in the tuning, by default the split limit. To get the
-results and the order of four lanes, set this field to 0. `PFFFT_DISABLE_WIDE` does so too, but makes
-single precision slower, because it also leaves out the 256-bit passes.
+`eight_lanes_max_complex` in the tuning. By default, complex float transforms have no limit, and the
+others have the split limit. To get the results and the order of four lanes, set this field to 0.
+`PFFFT_DISABLE_WIDE` does so too, but makes single precision slower, because it also leaves out the
+256-bit passes.
 
 ## 32-bit Arm
 
