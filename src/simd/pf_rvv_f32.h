@@ -55,6 +55,7 @@ There are two versions of these functions:
     !defined(PFFFT_DISABLE_WIDE) &&                                               \
     ((defined(__clang__) && __clang_major__ >= 17) || (!defined(__clang__) && __GNUC__ >= 14))
 #  include <cstddef>  // ptrdiff_t
+#  include <cstdint>  // uintptr_t
 #  if defined(__clang__)
 #    include <riscv_vector.h>
 #  endif
@@ -115,7 +116,7 @@ struct RvvF32x8
   // then 8 imaginary parts. b.r0 to b.r7 are the columns of the real parts, b.i0 to b.i7 those of
   // the imaginary parts. Each call moves four columns: r0 to r3, r4 to r7, i0 to i3, i4 to i7. The
   // first number between < and > chooses the registers for GCC, see load_columns_in(). With From1,
-  // row 0 is left out.
+  // v points to row 1, and row 0 is left out.
   template <bool From1, class Block> static ALWAYS_INLINE(void) load_block8(const Vec* v, Block& b)
   {
     constexpr ptrdiff_t stride = 2 * sizeof(Vec);
@@ -150,7 +151,33 @@ struct RvvF32x8
 #  endif
   }
 
+  // The next two functions copy the seven pairs to or from an array that has room for the eighth.
+  template <int Group> static ALWAYS_INLINE(void) store_pairs_from1(Scalar* p, Vec a, Vec b)
+  {
+    alignas(2 * sizeof(Scalar)) Scalar pairs[16];
+    store_pairs<Group, true>(pairs, a, b);
+    for (int j = 0; j < 14; ++j) p[j] = pairs[j];
+  }
+  static ALWAYS_INLINE(void) load_pairs_from1(const Scalar* p, Vec& a, Vec& b)
+  {
+    alignas(2 * sizeof(Scalar)) Scalar pairs[16];
+    for (int j = 0; j < 14; ++j) pairs[j] = p[j];
+    pairs[14] = pairs[15] = 0;
+    load_pairs<true>(pairs, a, b);
+  }
+
   // ---- The functions with segment instructions ----
+
+  /// The address of row 0, for the functions with `From1`. A segment instruction needs this address
+  /// even if the mask leaves out row 0. Row 0 can be outside the array, and C++ does not allow to
+  /// compute a pointer that is before an array. So the result is an integer.
+  /// @param row1    the address of row 1
+  /// @param stride  the distance of two rows in bytes
+  /// @returns the address of row 0
+  static ALWAYS_INLINE(uintptr_t) row0_address(const Scalar* row1, ptrdiff_t stride)
+  {
+    return reinterpret_cast<uintptr_t>(row1) - uintptr_t(stride);
+  }
 
 #  if defined(__clang__)
   // The version for Clang. Clang makes the segment instructions vlseg2e32 and vsseg2e32 of the
@@ -172,8 +199,8 @@ struct RvvF32x8
   }
   // Stores the pairs of scalars [a0 b0], [a1 b1], ... If Reversed, [a7 b7] comes first in memory.
   // This version does not use the parameter Group, which chooses registers for GCC.
-  template <int Group, bool Reversed> static ALWAYS_INLINE(void) store_pairs(Scalar* p, Vec a,
-                                                                             Vec b)
+  template <int Group, bool Reversed, bool Whole = false> static ALWAYS_INLINE(void)
+  store_pairs(Scalar* p, Vec a, Vec b)
   {
     if (Reversed) store_interleaved(reinterpret_cast<Vec*>(p), reverse8(a), reverse8(b));
     else store_interleaved(reinterpret_cast<Vec*>(p), a, b);
@@ -256,7 +283,8 @@ private:
   /// Loads four columns as `load_columns()`, for `load_block8()`.
   /// @tparam Group  0 to 3, chooses the registers for the columns. Only the version for GCC uses
   ///                the parameter.
-  /// @tparam From1  If true, the function does not read row 0, and sets lane 0 of the columns to 0.
+  /// @tparam From1  If true, p points to row 1. The function does not read row 0, and sets lane 0 of
+  ///                the columns to 0.
   /// @param p, stride, c0, c1, c2, c3  as in `load_columns()`
   template <int Group, bool From1>
   static ALWAYS_INLINE(void) load_columns_in(const Scalar* p, ptrdiff_t stride, Vec& c0, Vec& c1,
@@ -265,7 +293,8 @@ private:
     if (From1) {
       const vfloat32m1_t   zero = __riscv_vfmv_v_f_f32m1(0, lanes);
       const vfloat32m1x4_t c    = __riscv_vlsseg4e32_v_f32m1x4_mu(
-          mask_from1(), __riscv_vcreate_v_f32m1x4(zero, zero, zero, zero), p, stride, lanes);
+          mask_from1(), __riscv_vcreate_v_f32m1x4(zero, zero, zero, zero),
+          reinterpret_cast<const Scalar*>(row0_address(p, stride)), stride, lanes);
       c0 = to_vec(__riscv_vget_v_f32m1x4_f32m1(c, 0));
       c1 = to_vec(__riscv_vget_v_f32m1x4_f32m1(c, 1));
       c2 = to_vec(__riscv_vget_v_f32m1x4_f32m1(c, 2));
@@ -275,7 +304,8 @@ private:
   /// Stores four columns as `store_columns()`, for `store_block8()`.
   /// @tparam Group  0 to 3, chooses the registers for the columns. Only the version for GCC uses
   ///                the parameter.
-  /// @tparam From1  If true, the function does not write row 0, and ignores lane 0 of the columns.
+  /// @tparam From1  If true, p points to row 1. The function does not write row 0, and ignores lane
+  ///                0 of the columns.
   /// @param p, stride, c0, c1, c2, c3  as in `store_columns()`
   template <int Group, bool From1>
   static ALWAYS_INLINE(void) store_columns_in(Scalar* p, ptrdiff_t stride, Vec c0, Vec c1, Vec c2,
@@ -284,7 +314,8 @@ private:
     if (From1) {
       const vfloat32m1x4_t c =
           __riscv_vcreate_v_f32m1x4(from_vec(c0), from_vec(c1), from_vec(c2), from_vec(c3));
-      __riscv_vssseg4e32_v_f32m1x4_m(mask_from1(), p, stride, c, lanes);
+      __riscv_vssseg4e32_v_f32m1x4_m(
+          mask_from1(), reinterpret_cast<Scalar*>(row0_address(p, stride)), stride, c, lanes);
     } else store_columns(p, stride, c0, c1, c2, c3);
   }
 #  else
@@ -319,8 +350,8 @@ private:
   // Stores the pairs of scalars as in the version for Clang. Group, 0 to 7, chooses the two
   // registers of the store: v8 and v9, v10 and v11, up to v22 and v23. If the eight stores of a
   // matrix use different registers, GCC moves fewer vectors between registers.
-  template <int Group, bool Reversed> static ALWAYS_INLINE(void) store_pairs(Scalar* p, Vec a,
-                                                                             Vec b)
+  template <int Group, bool Reversed, bool Whole = false> static ALWAYS_INLINE(void)
+  store_pairs(Scalar* p, Vec a, Vec b)
   {
     if (Group == 0) store_pairs_0<Reversed>(p, a, b);
     if (Group == 1) store_pairs_1<Reversed>(p, a, b);
@@ -392,7 +423,8 @@ private:
           __asm__("vsetivli zero, 8, e32, m1, ta, mu\n\tvmv.s.x v0, %6\n\t"                       \
                   "vlsseg4e32.v " #a ", (%4), %5, v0.t"                                           \
                   : "+vr"(x0), "+vr"(x1), "+vr"(x2), "+vr"(x3)                                    \
-                  : "r"(p), "r"(stride), "r"(254), "m"(*reinterpret_cast<const Scalar(*)[]>(p))   \
+                  : "r"(row0_address(p, stride)), "r"(stride), "r"(254),                          \
+                    "m"(*reinterpret_cast<const Scalar(*)[]>(p))                                  \
                   : "vl", "vtype", "v0");                                                         \
           c0 = x0, c1 = x1, c2 = x2, c3 = x3;                                                     \
         } else {                                                                                  \
@@ -418,7 +450,8 @@ private:
         if (From1)                                                                                \
           __asm__(PF_RVV_ASM("vmv.s.x v0, %2\n\tvssseg4e32.v " #a ", (%0), %1, v0.t")             \
                   :                                                                               \
-                  : "r"(p), "r"(stride), "r"(254), "vr"(x0), "vr"(x1), "vr"(x2), "vr"(x3)         \
+                  : "r"(row0_address(p, stride)), "r"(stride), "r"(254), "vr"(x0), "vr"(x1),      \
+                    "vr"(x2), "vr"(x3)                                                            \
                   : "vl", "vtype", "v0", "memory");                                               \
         else                                                                                      \
           __asm__(PF_RVV_ASM("vssseg4e32.v " #a ", (%0), %1")                                     \
@@ -469,7 +502,8 @@ private:
 
   /// Loads four columns as `load_columns()`, for `load_block8()`.
   /// @tparam Group  0 to 3, chooses the registers for the columns
-  /// @tparam From1  If true, the function does not read row 0, and sets lane 0 of the columns to 0.
+  /// @tparam From1  If true, p points to row 1. The function does not read row 0, and sets lane 0 of
+  ///                the columns to 0.
   /// @param p, stride, c0, c1, c2, c3  as in `load_columns()`
   template <int Group, bool From1>
   static ALWAYS_INLINE(void) load_columns_in(const Scalar* p, ptrdiff_t stride, Vec& c0, Vec& c1,
@@ -482,7 +516,8 @@ private:
   }
   /// Stores four columns as `store_columns()`, for `store_block8()`.
   /// @tparam Group  0 to 3, chooses the registers for the columns
-  /// @tparam From1  If true, the function does not write row 0, and ignores lane 0 of the columns.
+  /// @tparam From1  If true, p points to row 1. The function does not write row 0, and ignores lane
+  ///                0 of the columns.
   /// @param p, stride, c0, c1, c2, c3  as in `store_columns()`
   template <int Group, bool From1>
   static ALWAYS_INLINE(void) store_columns_in(Scalar* p, ptrdiff_t stride, Vec c0, Vec c1, Vec c2,

@@ -202,27 +202,37 @@ and q point to scalars, and are aligned to the size of a pair.
 
 ## Functions for real transforms with eight lanes
 
-Only with `real_transforms`, that is, for RISC-V. `src/fft/steps/steps_real8.hpp` uses them. The
-template parameter From1 means "from row 1 on".
+Only with `real_transforms`, that is, for float with AVX2 and FMA, and for float on RISC-V with
+256-bit registers. `src/fft/steps/steps_real8.hpp` uses them. The template parameter From1 means
+"from row 1 on".
 
     load_block8<From1>(p, b)
                              loads and transposes a complex 8x8 matrix. Row k is the vector of real
                              parts p[2*k] and the vector of imaginary parts p[2*k + 1]. Column j
                              goes to the members b.rj (real) and b.ij (imaginary) of the struct b.
-                             With From1, the function does not read row 0, and sets lane 0 of all
-                             results to 0.
+                             With From1, p points to row 1, because row 0 can be outside the array.
+                             The function does not read row 0, and sets lane 0 of all results to 0.
     store_block8<From1>(p, b)
-                             the inverse. With From1, the function does not write row 0.
-    store_pairs<Group, Reversed>(p, a, b)
+                             the inverse. With From1, p points to row 1, and the function does not
+                             write row 0.
+    store_pairs<Group, Reversed, Whole>(p, a, b)
                              stores the 8 pairs of scalars [a0 b0], [a1 b1], ... to p, which points
                              to a scalar. If Reversed, the first pair in memory is [a7 b7]. p must
                              be aligned to 8 bytes, the size of a pair. Group, 0 to 7, does not
                              change the result. It says in which registers GCC puts a and b. A
                              caller with several stores in a row gives each store another number,
-                             because GCC then moves fewer vectors between registers.
+                             because GCC then moves fewer vectors between registers. Whole, false by
+                             default, is a hint: true in a loop that only moves numbers. Then the
+                             backend can choose stores of whole vectors.
     load_pairs<Reversed>(p, a, b)
                              the inverse. There is no Group, because the results can be in any
                              registers. This is not the load_pairs(p, q) of the section above.
+    store_pairs_from1<Group>(p, a, b)
+                             like store_pairs<Group, true>(p, a, b), but without the pair
+                             [a0 b0]. So it stores 14 scalars.
+    load_pairs_from1(p, a, b)
+                             like load_pairs<true>(p, a, b), but loads only 14 scalars. a0 and b0
+                             are 0.
     shift_in(a, s)           [a1 a2 a3 a4 a5 a6 a7 s]
 
 ## The struct Wide

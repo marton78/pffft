@@ -109,11 +109,11 @@ to give the same bits.
 
 ## Eight lanes
 
-On x86-64 and on RISC-V with 256-bit registers, some complex transforms use eight lanes, on RISC-V
-also some real ones ([tuning.md](tuning.md) has the conditions). They compute in another order than
-four lanes, so their bits differ. Split transforms always use four lanes. So the split library gives
-other bits than the default library at these lengths, and the comparison between the two fails.
-Check the two kinds of code separately:
+On x86-64 and on RISC-V with 256-bit registers, some transforms use eight lanes: complex ones, and in
+single precision also real ones ([tuning.md](tuning.md) has the conditions). They compute in another
+order than four lanes, so their bits differ. Split transforms always use four lanes. So the split
+library gives other bits than the default library at these lengths, and the comparison between the two
+fails. Check the two kinds of code separately:
 
 ```sh
 # The four-lane code, split transforms included
@@ -124,13 +124,16 @@ python3 benchmarks/accuracy.py master . --bits --no-split
 python3 benchmarks/accuracy.py . . --no-split --tune A=eight=0
 ```
 
-On x86-64, `--xform cplx` saves time in the last two: no real transform has eight lanes there.
+In double precision, `--xform cplx` saves time in the last two: no real transform has eight lanes
+there.
 
 Eight lanes are as accurate as four. Over 95 complex lengths up to 2^22, the error was 0.996 times
 (float) and 0.997 to 1.000 times (double) that of four lanes on average, and at most 1.029 times at
 one length (Xeon 6975P-C and Xeon Platinum 8573C). Over 80 real float lengths up to 2^20 on RISC-V,
 it was 0.999 to 1.000 times on average, and at most 1.039 times (GCC 14 and Clang 19, under QEMU).
-Of these lengths, 60 have eight lanes. Three choices in the code keep it so:
+Of these lengths, 60 have eight lanes. Over 90 real float lengths on x86-64, of which 50 have eight
+lanes, it was 0.999 to 1.003 times on average, and at most 1.051 times (Clang, under Rosetta). Three
+choices in the code keep it so:
 
 - The 8x8 blocks fuse the products by 1/√2 into the additions (`cplx_block8.hpp`). Without this,
   some lengths were 3 to 5% less accurate than with four lanes.

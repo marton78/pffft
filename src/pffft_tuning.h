@@ -195,8 +195,8 @@ than it gains: other lengths would become slower, and float too, which has the s
 `NO_EIGHT_LANES` is for the CPUs of `NO_WIDE_ROWS`. There, the transpose of 8x8 numbers takes twice
 as many shuffles as two transposes of 4x4 numbers.
 
-On RISC-V, real transforms can have eight lanes too, if their length is a multiple of 128 and their
-arrays are not larger than this threshold and `split_max_real`.
+Real transforms with float can have eight lanes too, on the same CPUs, if their length is a multiple
+of 128 and their arrays are not larger than this threshold and `split_max_real`.
 */
 #define EIGHT_LANES NEVER
 #define NO_EIGHT_LANES BYTES(0)

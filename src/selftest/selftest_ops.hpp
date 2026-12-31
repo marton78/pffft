@@ -193,6 +193,9 @@ template <class L> struct OpsTest
     Ops::template load_pairs<true>(x + 2, p, q);
     expect("load_pairs reversed, first", p, {17, 15, 13, 11, 9, 7, 5, 3});
     expect("load_pairs reversed, second", q, {18, 16, 14, 12, 10, 8, 6, 4});
+    Ops::load_pairs_from1(x + 2, p, q);
+    expect("load_pairs_from1 first", p, {0, 15, 13, 11, 9, 7, 5, 3});
+    expect("load_pairs_from1 second", q, {0, 16, 14, 12, 10, 8, 6, 4});
     store_pairs<0>();
     store_pairs<1>();
     store_pairs<2>();
@@ -205,7 +208,7 @@ template <class L> struct OpsTest
     block8<true>();
   }
 
-  /// Tests `store_pairs()`, in the normal and in the reversed order.
+  /// Tests `store_pairs()`, in the normal and in the reversed order, and `store_pairs_from1()`.
   /// @tparam Group  0 to 7, chooses the registers of the backend
   template <int Group> void store_pairs()
   {
@@ -215,6 +218,14 @@ template <class L> struct OpsTest
     expect("store_pairs", y + 2, {1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15, 8, 16});
     Ops::template store_pairs<Group, true>(y + 2, a, b);
     expect("store_pairs reversed", y + 2, {8, 16, 7, 15, 6, 14, 5, 13, 4, 12, 3, 11, 2, 10, 1, 9});
+    Ops::template store_pairs<Group, false, true>(y + 2, b, a);
+    expect("store_pairs whole", y + 2, {9, 1, 10, 2, 11, 3, 12, 4, 13, 5, 14, 6, 15, 7, 16, 8});
+    Ops::template store_pairs<Group, true, true>(y + 2, b, a);
+    expect("store_pairs whole reversed", y + 2,
+           {16, 8, 15, 7, 14, 6, 13, 5, 12, 4, 11, 3, 10, 2, 9, 1});
+    y[16] = y[17] = -1;  // not written
+    Ops::template store_pairs_from1<Group>(y + 2, b, a);
+    expect("store_pairs_from1", y + 2, {16, 8, 15, 7, 14, 6, 13, 5, 12, 4, 11, 3, 10, 2, -1, -1});
   }
 
   /// Tests `load_block8()` and `store_block8()`.
@@ -234,14 +245,14 @@ template <class L> struct OpsTest
       rows[s] = VADD(VLOAD_ALIGNED(x + 8 * (s % 8)), LD_PS1(Scalar(s / 8 * 64)));
       back[s] = VZERO();
     }
-    Ops::template load_block8<From1>(rows, b);
+    Ops::template load_block8<From1>(From1 ? rows + 2 : rows, b);
     const Vec* column = &b.r0;
     for (int s = 0; s < 16; ++s)
       for (int k = 0; k < 8; ++k) {
         const int row = 2 * k + s % 2;
         expect("load_block8", k, lane(column[s], k), From1 && k == 0 ? 0 : 8 * row + s / 2 + 1);
       }
-    Ops::template store_block8<From1>(back, b);
+    Ops::template store_block8<From1>(From1 ? back + 2 : back, b);
     for (int s = 0; s < 16; ++s)
       for (int k = 0; k < 8; ++k)
         expect("store_block8", k, lane(back[s], k), From1 && s < 2 ? 0 : 8 * s + k + 1);

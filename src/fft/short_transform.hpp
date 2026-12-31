@@ -244,6 +244,42 @@ template <class L> struct ShortTransform
   }
 
   /**
+  `hidden()` for GCC only.
+
+  It is for the array between the last pass and finalize with eight lanes. The first step of
+  finalize loads halves of vectors. If GCC knows the array, it takes the halves out of the registers
+  that still have the vectors, and moves some of them through general-purpose registers. This is
+  slower than a store and two loads. For Clang, `RealSteps::block_start()` does the same. With both,
+  the code of Clang would be slower again. The function is there for the speed only: the results are
+  right without it.
+
+  @param p  the pointer
+  @returns the same pointer
+  */
+  static ALWAYS_INLINE(const Vec*) hidden_from_gcc(const Vec* p)
+  {
+#  if defined(__clang__)
+    return p;
+#  else
+    return hidden(p);
+#  endif
+  }
+
+  /// Makes Clang align the stack of the function that calls this one. This is no instruction.
+  ///
+  /// Clang can keep all vectors of the two arrays in registers. Then there are no arrays in memory,
+  /// and their `alignas` does not align the stack. But Clang also saves some registers on the
+  /// stack, and every second one of them could cross a cache line. `PF_ALIGN_STACK` would align the
+  /// stack too, but it would also change the code of the other lengths.
+  static ALWAYS_INLINE(void) align_stack()
+  {
+#  if defined(__clang__) && defined(__AVX__)
+    alignas(Ops::stack_align) Scalar place;
+    __asm__("" : "=m"(place));
+#  endif
+  }
+
+  /**
   Runs the passes number K, K + 1 and so on, up to the last one. The passes write `a` and `b` in
   turn, and the last one writes `last`.
 
@@ -303,10 +339,11 @@ template <class L> struct ShortTransform
       run_passes<P>(in, a, b, passed, [&](auto k, const Vec* x, Vec* y) ALWAYS_INLINE_LAMBDA {
         real_forward<P, P::count - 1 - k>(e, x, y);
       });
-      if (ordered) RealSteps<L>::real_finalize_reorder_body(Ncvec, passed, out, hidden(e), false);
+      const Vec* spectra = L::lanes == 8 ? hidden_from_gcc(passed) : passed;
+      if (ordered) RealSteps<L>::real_finalize_reorder_body(Ncvec, spectra, out, hidden(e), false);
       else {
-        assume(passed != out);  // so real_finalize_body has no code for the case in place
-        RealSteps<L>::real_finalize_body(Ncvec, passed, out, e);
+        assume(spectra != out);  // so real_finalize_body has no code for the case in place
+        RealSteps<L>::real_finalize_body(Ncvec, spectra, out, e);
       }
     } else {
       constexpr auto first = P::pass(0);
@@ -347,8 +384,16 @@ template <class L> struct ShortTransform
 
     assert(VALIGNED(input) && VALIGNED(output));
     if constexpr (Real) {
-      if (ordered) RealSteps<L>::real_reorder_preprocess_body(Ncvec, hidden(in), b, hidden(e));
-      else RealSteps<L>::real_preprocess_body(Ncvec, in, b, e);
+      if constexpr (L::lanes == 8) {
+        align_stack();
+        if (ordered)
+          RealSteps<L>::template real_reorder_preprocess_body<true>(Ncvec, hidden(in), b,
+                                                                    hidden(e));
+        else RealSteps<L>::template real_preprocess_body<true>(Ncvec, in, b, e);
+      } else {
+        if (ordered) RealSteps<L>::real_reorder_preprocess_body(Ncvec, hidden(in), b, hidden(e));
+        else RealSteps<L>::real_preprocess_body(Ncvec, in, b, e);
+      }
       keep_stores<P::vectors>(b);
       run_passes<P>(b, a, b, out, [&](auto k, const Vec* x, Vec* y) ALWAYS_INLINE_LAMBDA {
         real_backward<P, k>(e, x, y);
@@ -391,10 +436,12 @@ private:
   static ALWAYS_INLINE(bool) take([[maybe_unused]] const Plan&        plan,
                                   [[maybe_unused]] ShortFunctions<L>& found)
   {
-    // The layout whose setups have this length, see make_setup() in api.hpp. Only this layout gets
-    // the functions.
-    using Taker = SimdLayout<!Real && N % (8 * 8) == 0 ? most_lanes : main_lanes>;
-    if constexpr (std::is_same_v<L, Taker>) {
+    // Which layout can have a setup of this length? make_setup() in api.hpp says it. For complex
+    // lengths that both can have, only the layout with the most lanes gets functions. Real lengths
+    // have functions in both, for the CPUs without eight lanes and for a tuning that sets a limit.
+    constexpr bool eight =
+        most_lanes != main_lanes && (Real ? EightLayout::has_real && N % 128 == 0 : N % 64 == 0);
+    if constexpr (L::lanes == main_lanes ? Real || !eight : eight) {
       if (ShortPlan<L, Real, N>::matches(plan)) {
         found = {short_forward<Real, N>, short_backward<Real, N>};
         return true;
