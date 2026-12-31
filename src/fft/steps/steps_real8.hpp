@@ -515,8 +515,10 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   /// The address where the backend functions for a block start, on the side of the passes. For
   /// block 0, this is vector 1, because these functions leave out the first element.
   ///
-  /// The address is always inside the array. It is computed as an integer, because the loops of
-  /// Clang for RISC-V have fewer instructions then.
+  /// The address is always inside the array. It is computed as an integer for Clang. In the
+  /// functions for the shortest transforms, the array is a local one. If Clang sees which vectors
+  /// finalize loads, it keeps them in registers and takes the halves out of these. That is slower
+  /// than a store and two loads.
   /// @tparam First  true for block 0, else false
   /// @param array   the input or the output of the passes
   /// @param k       the number of the block
@@ -546,15 +548,45 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   /// @tparam First  true for block 0, else false. In block 0, the function leaves out the element m
   ///                = 0: its first vector would be before the array, and its second one belongs to
   ///                the edges.
+  /// @tparam Short  true in a function for a short length, see `real_preprocess_body()`
   /// @param b       the block. The function changes it.
   /// @param out     the whole input of the passes. The block starts one vector before `out + 16*k`.
   /// @param k       the number of the block
   /// @param e       the twiddles between the lanes, those of all blocks
-  template <bool First>
+  template <bool First, bool Short>
   static ALWAYS_INLINE(void) preprocess_block(Block& b, Vec* out, ptrdiff_t k, const Vec* e)
   {
     b.preprocess(e + block_twiddles * k);
-    Ops::template store_block8<First>(reinterpret_cast<Vec*>(block_start<First>(out, k)), b);
+    if constexpr (Short && First) {
+      alignas(Ops::stack_align) Vec rows[block_vecs];
+      b.template store_transposed<BlockStore::whole>(rows);
+      // Single assignments and no loop: GCC 11 to 13 make a slow `rep movsq` of a loop.
+      out[1] = rows[2], out[2] = rows[3];
+      out[3] = rows[4], out[4] = rows[5];
+      out[5] = rows[6], out[6] = rows[7];
+      out[7] = rows[8], out[8] = rows[9];
+      out[9] = rows[10], out[10] = rows[11];
+      out[11] = rows[12], out[12] = rows[13];
+      out[13] = rows[14], out[14] = rows[15];
+    } else if constexpr (Short) {
+      b.template store_transposed<BlockStore::whole>(out + block_vecs * k - 1);
+    } else Ops::template store_block8<First>(reinterpret_cast<Vec*>(block_start<First>(out, k)), b);
+  }
+
+  /// Computes the two vectors of the edges for the input of the passes, and stores them.
+  /// @tparam Short  true in a function for a short length, see `real_preprocess_body()`
+  /// @param edges   the edges
+  /// @param first   gets F_q(0): the first vector of the array
+  /// @param last    gets F_q(n/2): the last vector of the array
+  template <bool Short>
+  static ALWAYS_INLINE(void) preprocess_edges(const Edges& edges, Vec* first, Vec* last)
+  {
+    if constexpr (Short) {
+      Scalar x[lanes], y[lanes];
+      edges.preprocess(x, y);
+      *first = Vec{x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
+      *last  = Vec{y[0], y[1], y[2], y[3], y[4], y[5], y[6], y[7]};
+    } else edges.preprocess(as_scalars(first), as_scalars(last));
   }
 
   /// Does finalize. The spectrum is in the internal order.
@@ -644,14 +676,22 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     real_finalize_reorder_body(Ncvec, in, out, e, lines);
   }
 
-  /// Does preprocess for a spectrum in the internal order.
-  /// @param Ncvec  the number of complex vectors in the array
-  /// @param in     the spectrum
-  /// @param out    gets the input of the passes. It can be the same array as `in`.
-  /// @param e      the twiddles between the lanes
-  ///
-  /// In place, each block writes over the last vector of the block before it, which was read
-  /// already. The edges are stored at the end, because one of them is the last vector of the input.
+  /**
+  Does preprocess for a spectrum in the internal order.
+
+  In place, each block writes over the last vector of the block before it, which was read already.
+  The edges are stored at the end, because one of them is the last vector of the input.
+
+  @tparam Short  true in the functions of `ShortTransform`. There, the first pass loads the vectors
+                 right after this step has stored them. A load of a whole vector has to wait if the
+                 parts of the vector were stored one by one (see "store forwarding" in
+                 docs/glossary.md). So the step stores whole vectors.
+  @param Ncvec   the number of complex vectors in the array
+  @param in      the spectrum
+  @param out     gets the input of the passes. It can be the same array as `in`.
+  @param e       the twiddles between the lanes
+  */
+  template <bool Short = false>
   static ALWAYS_INLINE(void) real_preprocess_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     const ptrdiff_t blocks = Ncvec / lanes;
@@ -660,14 +700,14 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     {
       Block b;
       b.load(in);
-      preprocess_block<true>(b, out, 0, e);
+      preprocess_block<true, Short>(b, out, 0, e);
     }
     for (ptrdiff_t k = 1; k < blocks; ++k) {
       Block b;
       b.load(in + block_vecs * k);
-      preprocess_block<false>(b, out, k, e);
+      preprocess_block<false, Short>(b, out, k, e);
     }
-    edges.preprocess(as_scalars(out), as_scalars(out + 2 * Ncvec - 1));
+    preprocess_edges<Short>(edges, out, out + 2 * Ncvec - 1);
   }
 
   /// The compiled function with the code of `real_preprocess_body()`.
@@ -682,10 +722,12 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   }
 
   /// Does preprocess for a spectrum in the canonical order.
-  /// @param Ncvec  the number of complex vectors in the array
-  /// @param in     the spectrum
-  /// @param out    gets the input of the passes. Must be another array.
-  /// @param e      the twiddles between the lanes
+  /// @tparam Short  as for `real_preprocess_body()`
+  /// @param Ncvec   the number of complex vectors in the array
+  /// @param in      the spectrum
+  /// @param out     gets the input of the passes. Must be another array.
+  /// @param e       the twiddles between the lanes
+  template <bool Short = false>
   static ALWAYS_INLINE(void) real_reorder_preprocess_body(int Ncvec, const Vec* in, Vec* out,
                                                           const Vec* e)
   {
@@ -696,14 +738,14 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     {
       Block b;
       load_ordered<true>(b, in, 0, blocks);
-      preprocess_block<true>(b, out, 0, e);
+      preprocess_block<true, Short>(b, out, 0, e);
     }
     for (ptrdiff_t k = 1; k < blocks; ++k) {
       Block b;
       load_ordered<false>(b, in, k, blocks);
-      preprocess_block<false>(b, out, k, e);
+      preprocess_block<false, Short>(b, out, k, e);
     }
-    edges.preprocess(as_scalars(out), as_scalars(out + 2 * Ncvec - 1));
+    preprocess_edges<Short>(edges, out, out + 2 * Ncvec - 1);
   }
 
   /// The compiled function with the code of `real_reorder_preprocess_body()`.
