@@ -66,7 +66,7 @@ python3 benchmarks/run.py -- --sizes 1024,4096 --prec f32 --trials 3   # after -
 uv run --with matplotlib python3 benchmarks/plot.py local.csv phone.csv -o devices.png
 ```
 
-run.py and compare.py build for this computer's CPU (`TARGET_C_ARCH=native`). For the default build
+run.py and compare.py build for this computer's CPU (`TARGET_C_ARCH=native`, `auto` on RISC-V). For the default build
 with several SIMD variants, give `--cmake`: `run.py --cmake=-DTARGET_C_ARCH=none`, `compare.py
 --cmake '*=-DTARGET_C_ARCH=none'`. On Windows, the tools use clang-cl.
 
