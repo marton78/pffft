@@ -234,9 +234,9 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     ALWAYS_INLINE(void) store(Vec* block0) const
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
-        Scalar* x = as_scalars(block0 + 2 * S);
-        x[0]      = re[S];
-        x[lanes]  = im[S];
+        Scalar* x = as_scalars(block0 + 2 * S.value);
+        x[0]      = re[S.value];
+        x[lanes]  = im[S.value];
       });
     }
 
@@ -245,9 +245,9 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     ALWAYS_INLINE(void) load(const Vec* block0)
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
-        const Scalar* x = as_scalars(block0 + 2 * S);
-        re[S]           = x[0];
-        im[S]           = x[lanes];
+        const Scalar* x = as_scalars(block0 + 2 * S.value);
+        re[S.value]     = x[0];
+        im[S.value]     = x[lanes];
       });
     }
 
@@ -258,9 +258,9 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     ALWAYS_INLINE(void) store_ordered(Vec* out, ptrdiff_t blocks) const
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
-        Scalar* x = as_scalars(out) + place<S> * (16 * blocks);
-        x[0]      = re[S];
-        x[1]      = S < 4 ? im[S] : -im[S];
+        Scalar* x = as_scalars(out) + place<S.value> * (16 * blocks);
+        x[0]      = re[S.value];
+        x[1]      = S.value < 4 ? im[S.value] : -im[S.value];
       });
     }
 
@@ -270,9 +270,9 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     ALWAYS_INLINE(void) load_ordered(const Vec* in, ptrdiff_t blocks)
     {
       for_pairs([&](auto S) ALWAYS_INLINE_LAMBDA {
-        const Scalar* x = as_scalars(in) + place<S> * (16 * blocks);
-        re[S]           = x[0];
-        im[S]           = S < 4 ? x[1] : -x[1];
+        const Scalar* x = as_scalars(in) + place<S.value> * (16 * blocks);
+        re[S.value]     = x[0];
+        im[S.value]     = S.value < 4 ? x[1] : -x[1];
       });
     }
 
