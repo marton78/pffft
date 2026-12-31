@@ -280,12 +280,13 @@ def lib_options(libs: dict) -> list:
 
 def local_arch() -> str:
     """TARGET_C_ARCH for the best code for this computer's CPU: native for
-    GCC and Clang. On Windows (clang-cl, which takes the /arch values):
+    GCC and Clang, but auto on RISC-V, where many versions of them have no
+    -march=native. On Windows (clang-cl, which takes the /arch values):
     AVX512 or AVX2 where the CPU has them (x64), else its default."""
-    if os.name != "nt":
-        return "native"
-    import ctypes
     import platform
+    if os.name != "nt":
+        return "auto" if platform.machine() == "riscv64" else "native"
+    import ctypes
     if platform.machine().lower() in ("amd64", "x86_64"):
         present = ctypes.windll.kernel32.IsProcessorFeaturePresent
         if present(41):  # PF_AVX512F_INSTRUCTIONS_AVAILABLE
@@ -296,10 +297,10 @@ def local_arch() -> str:
 
 
 class LocalTarget(Target):
-    """This computer. Everything is built for its CPU (-march=native or the
-    best /arch), pffft, the other engines and FFTW alike: a benchmark that
-    only runs here may use all of it, and a comparison should give every
-    library the same chance."""
+    """This computer. Everything is built for its CPU (-march=native, auto on
+    RISC-V, or the best /arch), pffft, the other engines and FFTW alike: a
+    benchmark that only runs here may use all of it, and a comparison should
+    give every library the same chance."""
 
     name = "local"
 
