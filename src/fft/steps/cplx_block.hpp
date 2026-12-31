@@ -99,8 +99,9 @@ an array in their order (`steps_complex.hpp`):
 
     load_finalized(cursor, e)     loads the next v elements from the cursor, and does finalize; only
                                   with four lanes
-    load_transposed(in)           loads the v elements at this address; only with eight lanes, whose
-                                  transforms are never split
+    load_transposed(in)           loads the v elements at this address; only with eight lanes
+    load_transposed_from(cursor)  loads the next v elements from the cursor; only with eight lanes,
+                                  for split transforms
     store_transposed<Way>(out)    stores the block as v elements for the passes, after preprocess
 
 Functions for the spectrum, in the internal order:

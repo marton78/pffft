@@ -178,7 +178,25 @@ template <class L> struct OpsTest
     for (int s = 0; s < 8; ++s)
       for (int k = 0; k < 8; ++k)
         expect("VSTORE_TRANSPOSE8", k, lane(back[2 * s], k), 8 * s + k + 1);
+    if constexpr (L::has_split) gather();
     if constexpr (L::has_real) eight_lanes_real();
+  }
+
+  /// Tests `gather_transpose8()`. The function is not inlined, so that the code of `eight_lanes()`
+  /// stays short.
+  NEVER_INLINE(void) gather()
+  {
+    // The rows of the matrix are in the vectors 1, 3, ... of the array, from the last to the first.
+    Vec        rows[16], r[8];
+    const Vec* row[8];
+    for (int s = 0; s < 8; ++s) {
+      rows[2 * s]     = VZERO();
+      rows[2 * s + 1] = VLOAD_ALIGNED(x + 8 * (7 - s));
+      row[s]          = rows + 2 * (7 - s);
+    }
+    Ops::gather_transpose8(row, 1, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+    for (int s = 0; s < 8; ++s)
+      for (int k = 0; k < 8; ++k) expect("gather_transpose8", k, lane(r[s], k), 8 * k + s + 1);
   }
 
   /// Tests the functions that the steps of the real transforms with eight lanes need

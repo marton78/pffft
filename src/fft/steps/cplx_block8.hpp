@@ -56,6 +56,20 @@ template <class Backend> struct CplxBlock<Layout<Backend, 8>>
     VLOAD_TRANSPOSE8(in + 1, 2, i0, i1, i2, i3, i4, i5, i6, i7);
   }
 
+  /// Loads the next eight elements of a cursor, and transposes the block.
+  /// @tparam Cursor  the type of the cursor (`steps_complex.hpp`)
+  /// @param cursor   gives the first of the elements. After the call, it is at the next block.
+  template <class Cursor> ALWAYS_INLINE(void) load_transposed_from(Cursor& cursor)
+  {
+    const Vec* element[8];
+    for (int q = 0; q < 8; ++q) {
+      element[q] = cursor.get();
+      cursor.advance();
+    }
+    Ops::gather_transpose8(element, 0, r0, r1, r2, r3, r4, r5, r6, r7);
+    Ops::gather_transpose8(element, 1, i0, i1, i2, i3, i4, i5, i6, i7);
+  }
+
   /**
   Stores the block as eight elements for the passes, one after the other. This is the last part of
   preprocess.

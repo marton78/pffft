@@ -39,8 +39,8 @@ for different instruction sets. So each copy has its own struct.
 - The functions take vectors by value. A function with one result returns it. A function with
   several results writes them to references.
 - A result can be written to the variable of an input, as in `interleave2(a, b, a, b)`.
-  `load_transpose8()` is different, because it reads memory: its results must not be in the memory
-  that it reads.
+  `load_transpose8()` and `gather_transpose8()` are different, because they read memory: their
+  results must not be in the memory that they read.
 - In some backends, `interleave2()` and `uninterleave2()` take their inputs by const reference.
   There, a vector is two registers, or the shuffle goes through memory. The function then chooses
   the order in which it loads the halves of the inputs. It writes a result only after it has read
@@ -96,6 +96,9 @@ that stands here in parentheses.
   transforms. This constant is true if the struct can also run real transforms. Then it has the
   functions for `steps_real8.hpp` below. (A struct with four lanes always runs both kinds, and does
   not have the constant.)
+- `split_transforms` (false): only for a struct with eight lanes. This constant is true if long
+  complex transforms with eight lanes are split (`src/fft/split.hpp`). Then the struct has
+  `gather_transpose8()`. (A struct with four lanes always splits, and does not have the constant.)
 - `pair_access` (`PairAccess::none`): says where the transforms use the functions for pairs of
   scalars below. `pf_ops_settings.h` has the values.
 - `whole_lines` (true): false if the passes must never store whole cache lines with this backend,
@@ -165,11 +168,15 @@ Only with eight lanes:
                              The 8 vectors at p, p + st, ..., p + 7*st are the rows of a matrix. The
                              function writes its columns to r0, ..., r7. p points to a Vec, and st
                              counts vectors.
+    gather_transpose8(row, part, r0, r1, ..., r7)
+                             the same for rows that are anywhere in memory: row j is the vector
+                             row[j][part]. Only with split_transforms.
     store_transpose8(p, st, r0, r1, ..., r7, in_order)
-                             the inverse. in_order is for float with AVX2 only: if it is true, GCC
-                             does not move the stores of the function. Then the two halves of each
-                             vector are stored one directly after the other. pf_avx_f32.h says why.
-                             The default is false. The other backends ignore in_order.
+                             the inverse of load_transpose8(). in_order is for float with AVX2 only:
+                             if it is true, GCC does not move the stores of the function. Then the
+                             two halves of each vector are stored one directly after the other.
+                             pf_avx_f32.h says why. The default is false. The other backends ignore
+                             in_order.
 
 ## Functions for prefetches
 

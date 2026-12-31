@@ -15,7 +15,9 @@ If the two arrays do not fit in the cache, every pass has to load them from memo
 transform goes through the whole array only three or four times. The rest of the work is done in
 blocks that stay in the cache. Transforms are split if their arrays are larger than the thresholds
 `split_max_real` and `split_max_complex` (`pffft_tuning_t`). The best values differ a lot between
-CPUs (docs/tuning.md). Only a layout with four lanes can split. docs/glossary.md explains the terms.
+CPUs (docs/tuning.md). The layout with four lanes can split all transforms. The one with eight lanes
+can split complex transforms if the backend allows it (`L::has_split`), and never real ones.
+docs/glossary.md explains the terms.
 
 **One level.** Take a transform of n = p*M elements in each lane. The pass of radix p for which `l1`
 is 1 combines p Fourier transforms of length M into one of length n, or divides one into p. Each of
@@ -244,7 +246,7 @@ of a level.
 Functions that call themselves are not inlined. Otherwise GCC would inline several levels of such
 calls, and `transform_long()` would become several times as long.
 
-@tparam L  the layout, with four lanes
+@tparam L  the layout. `L::has_split` must be true, and `L::has_split_real` for the real transforms.
 */
 template <class L> struct Split
 {
@@ -266,6 +268,11 @@ template <class L> struct Split
     int          n          = factors.length;  // the length of a block of the lowest level so far
     int          levels     = 0;
     while (factors.count - levels > 2 && n * elem_bytes > split_max) {
+      // With eight lanes, a plan can end with the radices 2 and 6. There is no kernel that can do
+      // the pass of radix 2 in place, so these two do not become a leaf block. This also keeps the
+      // rows of the first pass at a multiple of eight elements, which SplitTop needs: without it,
+      // the factors [4, 2, 6] would give rows of 12.
+      if (L::lanes == 8 && factors.radix[levels + 1] == 2) break;
       n /= factors.radix[levels];
       ++levels;
     }
