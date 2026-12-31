@@ -214,16 +214,24 @@ template parameter From1 means "from row 1 on".
     store_block8<From1>(p, b)
                              the inverse. With From1, p points to row 1, and the function does not
                              write row 0.
-    store_pairs<Group, Reversed>(p, a, b)
+    store_pairs<Group, Reversed, Whole>(p, a, b)
                              stores the 8 pairs of scalars [a0 b0], [a1 b1], ... to p, which points
                              to a scalar. If Reversed, the first pair in memory is [a7 b7]. p must
                              be aligned to 8 bytes, the size of a pair. Group, 0 to 7, does not
                              change the result. It says in which registers GCC puts a and b. A
                              caller with several stores in a row gives each store another number,
-                             because GCC then moves fewer vectors between registers.
+                             because GCC then moves fewer vectors between registers. Whole, false by
+                             default, is a hint: true in a loop that only moves numbers. Then the
+                             backend can choose stores of whole vectors.
     load_pairs<Reversed>(p, a, b)
                              the inverse. There is no Group, because the results can be in any
                              registers. This is not the load_pairs(p, q) of the section above.
+    store_pairs_from1<Group>(p, a, b)
+                             like store_pairs<Group, true>(p, a, b), but without the pair
+                             [a0 b0]. So it stores 14 scalars.
+    load_pairs_from1(p, a, b)
+                             like load_pairs<true>(p, a, b), but loads only 14 scalars. a0 and b0
+                             are 0.
     shift_in(a, s)           [a1 a2 a3 a4 a5 a6 a7 s]
 
 ## The struct Wide

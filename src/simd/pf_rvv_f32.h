@@ -151,6 +151,21 @@ struct RvvF32x8
 #  endif
   }
 
+  // The next two functions copy the seven pairs to or from an array that has room for the eighth.
+  template <int Group> static ALWAYS_INLINE(void) store_pairs_from1(Scalar* p, Vec a, Vec b)
+  {
+    alignas(2 * sizeof(Scalar)) Scalar pairs[16];
+    store_pairs<Group, true>(pairs, a, b);
+    for (int j = 0; j < 14; ++j) p[j] = pairs[j];
+  }
+  static ALWAYS_INLINE(void) load_pairs_from1(const Scalar* p, Vec& a, Vec& b)
+  {
+    alignas(2 * sizeof(Scalar)) Scalar pairs[16];
+    for (int j = 0; j < 14; ++j) pairs[j] = p[j];
+    pairs[14] = pairs[15] = 0;
+    load_pairs<true>(pairs, a, b);
+  }
+
   // ---- The functions with segment instructions ----
 
   /// The address of row 0, for the functions with `From1`. A segment instruction needs this address
@@ -184,8 +199,8 @@ struct RvvF32x8
   }
   // Stores the pairs of scalars [a0 b0], [a1 b1], ... If Reversed, [a7 b7] comes first in memory.
   // This version does not use the parameter Group, which chooses registers for GCC.
-  template <int Group, bool Reversed> static ALWAYS_INLINE(void) store_pairs(Scalar* p, Vec a,
-                                                                             Vec b)
+  template <int Group, bool Reversed, bool Whole = false> static ALWAYS_INLINE(void)
+  store_pairs(Scalar* p, Vec a, Vec b)
   {
     if (Reversed) store_interleaved(reinterpret_cast<Vec*>(p), reverse8(a), reverse8(b));
     else store_interleaved(reinterpret_cast<Vec*>(p), a, b);
@@ -335,8 +350,8 @@ private:
   // Stores the pairs of scalars as in the version for Clang. Group, 0 to 7, chooses the two
   // registers of the store: v8 and v9, v10 and v11, up to v22 and v23. If the eight stores of a
   // matrix use different registers, GCC moves fewer vectors between registers.
-  template <int Group, bool Reversed> static ALWAYS_INLINE(void) store_pairs(Scalar* p, Vec a,
-                                                                             Vec b)
+  template <int Group, bool Reversed, bool Whole = false> static ALWAYS_INLINE(void)
+  store_pairs(Scalar* p, Vec a, Vec b)
   {
     if (Group == 0) store_pairs_0<Reversed>(p, a, b);
     if (Group == 1) store_pairs_1<Reversed>(p, a, b);
