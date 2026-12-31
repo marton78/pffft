@@ -52,7 +52,8 @@ struct AvxF32x8
   static constexpr int buffer_align = alignof(Vec);
   static constexpr int stack_align  = 64;  // a cache line, more than Vec asks for
 
-  static constexpr bool real_transforms = true;  // the functions for steps_real8.hpp
+  static constexpr bool real_transforms  = true;  // the functions for steps_real8.hpp
+  static constexpr bool split_transforms = true;  // gather_transpose8()
 
   // The comment at the top of `pf_ops.h` describes each of the functions below.
 
@@ -103,6 +104,24 @@ struct AvxF32x8
     r5 = load_halves(p + 4, p + 4 * s + 4);
     r6 = load_halves(p + s + 4, p + 5 * s + 4);
     r7 = load_halves(p + 2 * s + 4, p + 6 * s + 4);
+    transpose4_in_lanes(r0, r1, r2, r3, r4, r5, r6, r7);
+  }
+
+  // The same loads and shuffles, for rows anywhere in memory.
+  static ALWAYS_INLINE(void) gather_transpose8(const Vec* const* row, int part, Vec& r0, Vec& r1,
+                                               Vec& r2, Vec& r3, Vec& r4, Vec& r5, Vec& r6, Vec& r7)
+  {
+    const auto at = [&](int k) ALWAYS_INLINE_LAMBDA {
+      return reinterpret_cast<const Scalar*>(row[k] + part);
+    };
+    r0 = load_halves(at(0), at(4));
+    r1 = load_halves(at(1), at(5));
+    r2 = load_halves(at(2), at(6));
+    r3 = load_halves(at(3), at(7));
+    r4 = load_halves(at(0) + 4, at(4) + 4);
+    r5 = load_halves(at(1) + 4, at(5) + 4);
+    r6 = load_halves(at(2) + 4, at(6) + 4);
+    r7 = load_halves(at(3) + 4, at(7) + 4);
     transpose4_in_lanes(r0, r1, r2, r3, r4, r5, r6, r7);
   }
 

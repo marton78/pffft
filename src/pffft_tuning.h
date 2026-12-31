@@ -188,9 +188,11 @@ the number of lanes.
 
 Complex transforms can have eight lanes if their length is a multiple of 64: with float on CPUs with
 AVX2 or with RISC-V vector registers of 256 bits, with double on CPUs with AVX-512. `EIGHT_LANES`
-sets no limit of its own, so all of them up to `split_max_complex` have eight lanes. In double
-precision, some Xeons are slower with eight lanes at a few lengths. A lower limit would cost more
-than it gains: other lengths would become slower, and float too, which has the same threshold.
+sets no limit of its own. With float on x86-64, all of them have eight lanes then, and those longer
+than `split_max_complex` are split. In the other two cases, eight lanes cannot be split, so the
+transforms up to `split_max_complex` have eight lanes, and longer ones are split with four. In
+double precision, some Xeons are slower with eight lanes at a few lengths. A lower limit would cost
+more than it gains: other lengths would become slower, and float too, which has the same threshold.
 
 `NO_EIGHT_LANES` is for the CPUs of `NO_WIDE_ROWS`. There, the transpose of 8x8 numbers takes twice
 as many shuffles as two transposes of 4x4 numbers.
