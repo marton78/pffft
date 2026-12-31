@@ -142,7 +142,7 @@ flags of the variant. With GCC, `-fno-math-errno` makes three of its mixers fast
 | Variant | Runs on | What it adds |
 |---|---|---|
 | baseline, `SSE1` and `SSE2` | every x86-64 CPU | |
-| `x86_64_v3` | Intel from Haswell (2013), AMD from Excavator (2015) | fused multiply-add. float: 256-bit passes, eight lanes for complex transforms. double: AVX |
+| `x86_64_v3` | Intel from Haswell (2013), AMD from Excavator (2015) | fused multiply-add. float: 256-bit passes, eight lanes. double: AVX |
 | `x86_64_v4`, double only | Intel from Ice Lake (2019), but not hybrid CPUs (Alder Lake and later), AMD from Zen 4 (2022) | eight lanes for complex transforms, 32 registers |
 
 - `x86_64_v4` needs AVX512-VBMI2 besides the level x86-64-v4. So it does not run on Skylake-SP,
@@ -163,7 +163,8 @@ gives, but do not rely on that.
 
 **Eight lanes** need no option: every source that is compiled for x86-64 with AVX2 and FMA (float) or
 AVX-512F and FMA (double) has them. They run the complex transforms whose length is a multiple of
-64, up to `eight_lanes_max_complex` in the tuning, by default up to the split limit. To get the
+64, and in single precision the real ones whose length is a multiple of 128. The limit is
+`eight_lanes_max_complex` in the tuning, by default the split limit. To get the
 results and the order of four lanes, set this field to 0. `PFFFT_DISABLE_WIDE` does so too, but makes
 single precision slower, because it also leaves out the 256-bit passes.
 

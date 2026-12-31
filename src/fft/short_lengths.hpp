@@ -35,7 +35,7 @@ template <int... N> struct Lengths
 
 // The table: ShortReal has the lengths of the real transforms, ShortComplex those of the complex
 // ones. docs/tuning.md ("The shortest transforms") has the reasons for them. Each length costs 1 to
-// 12 KiB of code.
+// 12 KiB of code with four lanes, and up to 21 KiB with eight.
 //
 // A length can stand here if the passes of its transform have only the radices 4, 6 and 8 (real) or
 // 3, 4, 6 and 8 (complex). `factors.hpp` says which radices a length has. The functions need room

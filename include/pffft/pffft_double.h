@@ -255,9 +255,8 @@ extern "C" {
      pffftd_is_valid_size() give: 4 with a SIMD backend or the four-lane
      scalar code (4xScalar), 1 with the one-lane scalar code. It does not say
      whether a setup runs with eight lanes. Some do:
-     - complex setups of 32-bit floats with AVX2 and FMA;
-     - complex and real setups of 32-bit floats with RISC-V vector registers
-       of 256 bits;
+     - complex and real setups of 32-bit floats with AVX2 and FMA, or with
+       RISC-V vector registers of 256 bits;
      - complex setups of 64-bit floats with AVX-512. */
   PFFFT_EXPORT int pffftd_simd_size(void);
 

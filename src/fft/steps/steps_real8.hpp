@@ -15,9 +15,9 @@ table of the internal order with eight lanes. Read it first. `transform.hpp` run
 passes of a forward transform, and preprocess before those of a backward one. `reorder.hpp` calls
 `zreorder()`. `steps_real4.hpp` has the same functions for four lanes.
 
-Real transforms run with eight lanes only if the backend can do that (`L::has_real`). So far, only
-the backend for float on RISC-V with 256-bit registers can. This file needs these functions of the
-backend (`simd/pf_rvv_f32.h`):
+Real transforms run with eight lanes only if the backend can do that (`L::has_real`). Two backends
+for float can: `simd/pf_avx_f32.h` for x86-64, and `simd/pf_rvv_f32.h` for RISC-V with 256-bit
+registers. This file needs these functions of the backend:
 
     load_block8<First>(p, b)     loads eight elements from p on and transposes them into the block
                                  b: r_q and i_q get F_q(m) for eight values of m

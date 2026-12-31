@@ -202,8 +202,9 @@ and q point to scalars, and are aligned to the size of a pair.
 
 ## Functions for real transforms with eight lanes
 
-Only with `real_transforms`, that is, for RISC-V. `src/fft/steps/steps_real8.hpp` uses them. The
-template parameter From1 means "from row 1 on".
+Only with `real_transforms`, that is, for float with AVX2 and FMA, and for float on RISC-V with
+256-bit registers. `src/fft/steps/steps_real8.hpp` uses them. The template parameter From1 means
+"from row 1 on".
 
     load_block8<From1>(p, b)
                              loads and transposes a complex 8x8 matrix. Row k is the vector of real

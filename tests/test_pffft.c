@@ -933,7 +933,7 @@ static int test_tuning(void)
 
 /* Setups with and without eight lanes (eight_lanes_max_complex;
    x86-64 builds for AVX2 and FMA, or AVX-512F and FMA for double; float in
-   64-bit RISC-V builds for vector registers of 256 bits, there also real
+   64-bit RISC-V builds for vector registers of 256 bits; float also real
    transforms): the same ordered transform up to rounding, both directions, for
    complex lengths that are multiples of 64 (with the factors 3 and 5 of the
    radix-6 plan) and real lengths that are multiples of 128. The setup
@@ -952,11 +952,7 @@ static int test_eight_lanes(void)
   const double tol = sizeof(pffft_scalar) == 4 ? 1e-5 : 1e-13;
   const int count = (int)(sizeof sizes / sizeof sizes[0]);
   int i, four_lanes, k, d, ret = 0;
-#ifdef __riscv
   const int expect_real = g_expect_eight_lanes && sizeof(pffft_scalar) == 4;
-#else
-  const int expect_real = 0;
-#endif
   for (i = 0; i < 2 * count; ++i) {
     const int real = i >= count; /* a real transform with an array of the same size */
     const pffft_transform_t transform = real ? PFFFT_REAL : PFFFT_COMPLEX;

@@ -272,8 +272,46 @@ separate or interleave the real and imaginary parts. With shuffles instead, GCC 
   10 lengths from 25600 to 64000 points: by 37% on average with GCC 14, by 63% with Clang 19. At
   65536 points GCC lost 19% and Clang gained 12%. At 98304 and 131072 points both lost, up to 52%.
 
-**Real transforms** use eight lanes on RISC-V only (f32), if their length is a multiple of 128 and
-they are not longer than this threshold and `split_max_real`. Longer ones are split, with four lanes.
+**Real transforms** use eight lanes in single precision only, if their length is a multiple of 128
+and they are not longer than this threshold and `split_max_real`. Longer ones are split, with four
+lanes. Gain on x86-64 against four lanes with the 256-bit kernels, on average over 17 and 20 lengths,
+ordered and unordered transforms, transforms in place and convolutions:
+
+| CPU, GCC 14 / Clang 21 | 128 to 4096 points | 4608 to 131072 points |
+|---|---|---|
+| Xeon 6975P-C | 58 / 52% | 43 / 33% |
+| Xeon 8573C | 59 / 53% | 40 / 31% |
+| Xeon 8370C | 62 / 51% | 54 / 43% |
+| i7-8700B (Apple Clang) | 55% | 36% |
+| EPYC 7763 | 54 / 50% | 43 / 43% |
+| EPYC 9V74 | 55 / 50% | 39 / 40% |
+| EPYC 9V45 | 61 / 55% | 52 / 51% |
+
+- With clang-cl on Windows, the gains are similar: 46 and 39% (EPYC 7763), 49 and 39% (EPYC 9V74).
+- All of these lengths gain in both directions and with all compilers. The gain is the smallest at 128
+  points: 15 to 36% on average, and 3 to 12% in place with GCC on the EPYCs.
+- The limit fits. On AMD (10 MiB), eight lanes still gain 13 to 26% at 2621440 points. At 4194304
+  points, eight lanes without a split would be 9% slower to 6% faster than four lanes with one. On
+  Intel (1 MiB), they gain 19 to 41% at 196608 and 262144 points. Without a split, the i7-8700B
+  would also gain up to 524288 points (13 to 37%), but lose up to 27% above. The Xeons would change by
+  −9 to +15% at 327680 points, and lose up to 32% from 393216 points on.
+- The prefetches and whole-line stores of the CPU's row fit eight lanes too. Without the prefetches,
+  the Xeon 8573C lost 6%. Without the whole-line stores it lost 3 to 4%, and without both 30%.
+- A setup takes 5 to 16% longer at most lengths, because the table of the roots ends at pi/8 there.
+- `pffft_zreorder()` gains 15 to 57% on average from 1024 points on, depending on the CPU, the
+  compiler and the direction, and up to twice the speed. It loses at the shortest lengths, because
+  eight numbers of the spectrum are moved one by one. At 128 points it takes up to twice as long: up
+  to 8 ns more with GCC and Clang, and up to 13 ns more with clang-cl. Backward, it also loses at 256
+  and 384 points (up to 35%), and on the EPYC 9V45 up to 1024 points. At 7680 points it loses up to
+  22% on the Xeons, and 5 to 7% with Clang on the EPYC 9V45. A few other cases lose 3 to 12%, all
+  forward: 256 and 512 points with clang-cl on the EPYC 7763, 256 points with GCC on the EPYC 9V45,
+  and 5120 points on the i7-8700B.
+- The loops of `pffft_zreorder()` load two vectors and store them before they load the next two. Loops
+  that loaded a whole block first lost up to 30% outside the L1 cache with GCC on the Xeons, because
+  GCC changed the order of the stores. The two stores to a cache line must follow each other.
+- `pffft_zconvolve()` is up to twice as fast in the L1 cache. On the EPYC 7763 it loses 2 to 5% at
+  65536 and 262144 points.
+
 On the X60, against four lanes:
 
 - All 38 lengths from 128 to 16384 points gain. On average, up to 4096 points: 57 to 76% with GCC 14
@@ -285,8 +323,14 @@ On the X60, against four lanes:
   points it depended on the direction: −24 to +14% with GCC, −8 to +79% with Clang.
 - A setup takes 8 to 19% longer, because the table of the roots ends at pi/8 there.
 
+In f64, real transforms with eight lanes (AVX-512) were only a trial. Up to 4096 points they gained
+45% on the EPYC 9V45, 25% on the Xeon 6973P-C and 12% on the Xeon 8370C. The EPYC 9V74 gained nothing
+on average, and lost 18 to 23% at 128 points. Above 4096 points, the EPYCs gained 9 to 15%. The
+Xeons changed by −2 to +6%, and the Xeon 6973P-C lost 10 to 16% at 8192 points. So f64 would need a
+range of lengths for each CPU.
+
 This threshold changes the order of the unordered spectrum and the last bits of the results. So does
-`split_max_complex` where it is the limit of the eight lanes, and on RISC-V `split_max_real`.
+`split_max_complex` where it is the limit of the eight lanes, and for f32 `split_max_real`.
 
 ## Choices that are the same on all CPUs
 
@@ -299,7 +343,7 @@ These are constants in the sources. The measurements are here for someone who wa
 | `RealPass<L, 4>::block_loop_min_bytes` | 64 KiB on 64-bit Arm, else 0 | In the L1 cache these loops cost f32 1 to 3.4% with Clang (Neoverse N2, V3, a phone) and f64 1 to 5% on Apple. A few gained there: f64 up to 3.2% with GCC (Neoverse), f32 1.7% (M2) and 2.9% (the phone, below 256 points). Beyond it they gained 2 to 10% (Neoverse V3). On x86 they pay in the cache too, up to 11% (EPYC 7763, GCC) |
 | `SplitTop::chunk_bytes` (`split_top.hpp`) | 128 KiB | The backward pass at the top of a split preprocesses this much of each block at a time. 64 to 512 KiB were equally fast on the M2, 16 to 256 KiB on the MT6878. Without chunks it was up to 12% slower than two sweeps (M2). With chunks of 2 KiB it was also slower than two sweeps |
 | `Split::end_write_streaming` (`split.hpp`) | 128 stores to 16 lines, before each block of 256 KiB or more, from two split levels on | Without it, a Cortex-A78 (MT6878, Clang) ran complex f64 transforms of 196608, 262144, 393216, 552960 and 1048576 points 10 to 18% slower, and 98304 points about 5%. 96 stores were enough. 64 stores, or 128 to one line, had no effect. Before blocks of 96 and 128 KiB the stores cost 4 to 8% (f32 196608 and 262144, f64 98304), and with one split level up to 12% (f64 65536). A call takes 0.12 µs on the A78, 0.2 µs on the A55 and 0.05 µs on the M2. Cortex-A55, Neoverse N2 and EPYC 7763: no difference |
-| the limit for eight streams in `CplxSteps::zreorder` and `RealSteps::zreorder` (`steps_complex.hpp`, `steps_real8.hpp`) | 32 KiB, RISC-V only | `pffft_zreorder()` backward with eight lanes reads one stream after the other if the array is larger. The loop over eight streams took 2.5 times as long at 8192 points (X60, GCC, complex) and lost to four lanes there. Real transforms lost 16% at 16384 points, and gain 48% now |
+| the limit for eight streams in `CplxSteps::zreorder` and `RealSteps::zreorder` (`steps_complex.hpp`, `steps_real8.hpp`) | 32 KiB, RISC-V only | `pffft_zreorder()` backward with eight lanes reads one stream after the other if the array is larger. The loop over eight streams took 2.5 times as long at 8192 points (X60, GCC, complex) and lost to four lanes there. Real transforms lost 16% at 16384 points, and gain 48% now. On x86-64, eight streams were faster at most lengths (f32 real) |
 | `Setup::top_interleaved_min_length` (`setup.hpp`) | 48 points | From this length on, the first or last pass of a complex transform also separates or interleaves the real and imaginary parts. At 48 points that gained up to 22% (i7-8700B). At 32 it lost 3 to 8% (i7-8700B, Neoverse N2), but gained 6% on the Xeon 6975P-C and, in f64, on the Cobalt 100 (cl.exe) |
 
 - **One radix-8 pass, the last one** (`factors.hpp`). It needs no twiddles there. As 8, 8, 8, 8,
@@ -345,21 +389,22 @@ functions. In three cases, a setup runs the general code instead:
 - Its tuning leads to other factors: real 96 with a small `radix6_max`.
 - It has four lanes, but the function is for [eight lanes](#eight-lanes-eight_lanes_max_complex):
   complex 64, f32 with AVX2 or with 256-bit RISC-V vectors, and f64 with AVX-512. CPUs for which
-  `eight_lanes_max_complex` is 0 by default have no function there.
+  `eight_lanes_max_complex` is 0 by default have no function there. Real 128 and 256 have functions
+  for both, in f32 on x86-64.
 
 Time saved against the general code in percent, GCC 14 / Clang 21: the mean of forward and backward,
 ordered and unordered, in place and out of place. A negative number is a loss, "–" a length without
 a function. EPYC runs the variant with AVX2 for f32 and with AVX-512 for f64. The X60 (`-march`
 `rv64gcv_zvl256b`) has Clang 19. The M2 has Apple Clang, and its mean leaves out the unordered
-transforms in place.
+transforms in place. For f32 real 128 and 256, both EPYCs run eight lanes.
 
 | f32 | EPYC 9V74 | EPYC 9V45 | Neoverse N2 | M2 | SpacemiT X60 |
 |---|---|---|---|---|---|
 | real 32 | 19 / 27 | 17 / 23 | 8 / 9 | 27 | 22 / 23 |
 | real 64 | 37 / 43 | 26 / 33 | 13 / 11 | 40 | 31 / 36 |
 | real 96 | 28 / 31 | 18 / 23 | – | – | – |
-| real 128 | 21 / 23 | 14 / 20 | – | – | – |
-| real 256 | 15 / 15 | 11 / 14 | – | – | – |
+| real 128 | 24 / 32 | 24 / 30 | – | – | – |
+| real 256 | 11 / 13 | 11 / 13 | – | – | – |
 | complex 16 | 37 / 39 | 37 / 39 | 25 / 23 | 43 | 35 / 34 |
 | complex 32 | 22 / 23 | 19 / 19 | 13 / 11 | 32 | 27 / 17 |
 | complex 48 | 21 / 23 | 17 / 17 | 8 / 4 | 23 | 12 / 13 |
@@ -384,23 +429,27 @@ transforms in place.
 - **RISC-V, f64:** only for targets with vectors of at least 256 bits, such as `rv64gcv_zvl256b`. With
   `rv64gcv` and GCC 14, complex 16 took 27% longer and real 32 took 20% longer (SpacemiT X60). With
   `rv64gcv`, f32 saves 7 to 35%.
-- **Longer ones** save too little for their code, 4 to 17 KiB each: 1 to 15% at real 512 and complex
-  96, 128 and 256 on x86-64.
+- **Longer ones** save too little for their code, 4 to 17 KiB each with four lanes: 1 to 15% at real
+  512 and complex 96, 128 and 256 on x86-64.
 - **SSE2** would save about as much as AVX2, but the functions are twice as large in f64. CPUs with
   AVX2 run that variant anyway.
 - **Other targets** were not measured.
 
-The code of all functions of a precision takes 50 to 58 KiB on x86-64, 18 to 24 KiB on 64-bit Arm
-and 20 to 34 KiB on RISC-V. A library that dispatches at run time has this in each variant with functions.
+The code of all functions takes 79 to 88 KiB for f32 and 50 to 58 KiB for f64 on x86-64, 18 to 24 KiB
+per precision on 64-bit Arm and 20 to 34 KiB on RISC-V. A library that dispatches at run time has this
+in each variant with functions.
 
-After a change of these functions, look at the code that GCC makes. Four details cost up to 40% at
-single lengths. The comments at their places in the source say what to avoid:
+After a change of these functions, look at the code that GCC and Clang make. Seven details cost up to
+40% at single lengths. The comments at their places in the source say what to avoid:
 
 | Place | Without it |
 |---|---|
 | `alignas` of the arrays (`ShortTransform::short_forward`), AVX | loads and stores cross cache lines |
 | one function per direction, `ShortTransform::hidden` | GCC loads all twiddles before a test and saves them on the stack |
-| `BlockStore::whole` (`cplx_block8.hpp`) | a load waits for two stores of half a vector |
+| `BlockStore::whole` (`cplx_block8.hpp`), and `Short` in `steps_real8.hpp` | a load waits for two stores of half a vector, or for eight stores of a scalar |
+| `ShortTransform::hidden_from_gcc`, real transforms with eight lanes | GCC 14 moves the halves of vectors through general-purpose registers, and real 128 forward takes 8 to 18% longer (EPYC 9V45) |
+| `RealSteps::block_start` (`steps_real8.hpp`) computes with integers, the same transforms | Clang keeps the array in registers, and real 128 forward takes 6 to 12% longer |
+| `ShortTransform::align_stack`, the same transforms | Clang, not GCC: saved registers can cross cache lines |
 | `CplxBlock::load` and `store`, not a loop (`CplxSteps::cplx_finalize_loop`) | GCC makes a `memcpy`, and its loads wait for smaller stores |
 
 ## How to measure and choose
@@ -422,7 +471,7 @@ python3 benchmarks/compare_many.py base=HEAD x=HEAD --tune x=split=8m --sizes 10
   measures 1, 3, 5, 9 and 15 times a power of two. With such lengths only, losses of 5 to 15% once
   went unseen.
 - **Test the bits.** `radix6_max` and `eight_lanes_max_complex` change them, and so does
-  `split_max_complex` where it is the limit of the eight lanes, and on RISC-V `split_max_real`.
+  `split_max_complex` where it is the limit of the eight lanes, and for f32 `split_max_real`.
   These need the accuracy run in [accuracy.md](accuracy.md). All other thresholds must leave the
   bits equal: `accuracy.py master . --bits`.
 
