@@ -72,7 +72,9 @@ cache (M2). The best size differs a lot between CPUs, and not with the cache siz
 | Row | Real | Complex | Measured (against never splitting, unless noted) |
 |---|---|---|---|
 | Intel, other x86 | 1 MiB | 1 MiB | 65536 to 4194304 points: Xeon 6975P-C +31%, 8573C +20% (cl.exe), 8370C +17% (cl.exe), i7-8700B +14% |
-| Xeon 6975P-C (models 0xad, 0xae) | 1 MiB | 1 MiB − 1 | splits arrays of exactly 1 MiB too: +14% there. The 8573C lost 4.4 to 4.8% that way at f32 complex 524288 |
+| Ice Lake server (Xeon Platinum 8370C) | 1 MiB | 512 KiB | against 1 MiB, at the lengths that change: f32 +17 to +19% on average (−2 to +42%), f64 +19 to +21% (−1 to +35%) |
+| Xeon 6975P-C (models 0xad, 0xae) | 1 MiB | 1 MiB − 1 | splits arrays of exactly 1 MiB too: +14% there |
+| Xeon Platinum 8573C (model 0xcf) | 1 MiB | 1 MiB − 1 | against 1 MiB, at the lengths that change: f32 +9 to +12% on average (+4 to +28%), f64 +10 to +13% (−2 to +31%) |
 | AMD Zen, Hygon | 10 MiB | 8 MiB | 8 MiB: EPYC 7763 +7.0% (cl.exe), 9V74 +10.3%, 9V45 +7.9% |
 | Apple | 8 MiB | 8 MiB | M2: real +10.7%, complex +17.0% |
 | Arm Neoverse | never | 8 MiB | complex +1.3 to +4.3%. No size from 256 KiB to 16 MiB gained for real transforms |
@@ -81,8 +83,8 @@ cache (M2). The best size differs a lot between CPUs, and not with the cache siz
 
 What a change has to beat:
 
-- Intel, 512 KiB: as good on average, but real arrays of 512 KiB to 1 MiB lost 5 to 15%, mostly at
-  mixed-radix lengths (f64 73728 to 98304, f32 147456 to 192000).
+- Intel, 512 KiB: as good on average, except on Ice Lake server. But real arrays of 512 KiB to 1 MiB
+  lost 5 to 15%, mostly at mixed-radix lengths (f64 73728 to 98304, f32 147456 to 192000).
 - Intel, 2 MiB and more: the Xeons lost 5 to 11% on average, and up to 42% at single lengths. The
   i7-8700B was 2.5% (real) and 1.5% (complex) faster from 3 MiB on, but Xeons without a row of their
   own share its row.
@@ -282,6 +284,9 @@ and 15 times a power of two. Two values are two runs.
   out of place, and a convolution. Of the single lengths, only 3932160 points lost, and only on the
   8370C: 3 to 5% with GCC. In place, forward and ordered, this length lost 9 to 15% there, and 4 to
   11% on the 8573C with Clang.
+- On the Xeons 8370C and 8573C, a lower limit is better than with four lanes
+  ([Splitting](#splitting-split_max_real-split_max_complex)). On the EPYCs, half and twice the limit
+  were slower.
 - A setup for eight lanes takes 11 to 18% longer on average at these lengths, and 28% longer on the
   EPYC 7763 with GCC. The table of twiddles has the same size.
 
