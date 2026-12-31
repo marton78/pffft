@@ -111,15 +111,17 @@ to give the same bits.
 
 On x86-64 and on RISC-V with 256-bit registers, some transforms use eight lanes: complex ones, and in
 single precision also real ones ([tuning.md](tuning.md) has the conditions). They compute in another
-order than four lanes, so their bits differ. Split transforms always use four lanes. So the split
-library gives other bits than the default library at these lengths, and the comparison between the two
-fails. Check the two kinds of code separately:
+order than four lanes, so their bits differ. Split transforms always use four lanes, except complex
+ones in f32 on x86-64. So the split library gives other bits than the default library at these
+lengths, and the comparison between the two fails. Check the two kinds of code separately:
 
 ```sh
 # The four-lane code, split transforms included
 python3 benchmarks/accuracy.py master . --bits --tune '*=eight=0'
-# The eight-lane code
-python3 benchmarks/accuracy.py master . --bits --no-split
+# The eight-lane code. split=never keeps the number of lanes the same if the split limits differ
+python3 benchmarks/accuracy.py master . --bits --no-split --tune '*=split=never'
+# The split transforms with eight lanes (complex f32 on x86-64) give the bits of the ones that are not split
+python3 benchmarks/accuracy.py . . --bits --prec f32 --xform cplx --tune '*=split=never'
 # The accuracy of eight lanes against four lanes, in one version
 python3 benchmarks/accuracy.py . . --no-split --tune A=eight=0
 ```

@@ -91,11 +91,11 @@ first pass writes `out`. If `a` is `work`, this sweep works in place.
         transform_many_lanes()             four or eight lanes. It runs these itself: real
                                            transforms that are not split, and complex ones
                                            shorter than 48.
-          transform_long()                 four lanes, all other transforms. It runs the split
-                                           real ones itself.
+          transform_long()                 four lanes: all other transforms. Eight lanes: the
+                                           split ones. It runs the split real ones itself.
             split_cplx()                   split complex transforms
             transform_top_interleaved()    complex ones of length 48 or more, not split
-          transform_top_interleaved()      eight lanes, complex transforms: called directly
+          transform_top_interleaved()      eight lanes, not split: called directly
 
 The setup knows in advance which of them runs, and whether the number of passes is odd (`Route` in
 `setup.hpp`). In a split transform, this is the number of passes of a leaf block.
@@ -146,7 +146,8 @@ The transforms of one layout.
 What the layouts can do differs:
 - With four lanes, there are all transforms, and long ones are split.
 - With eight lanes, there are the complex transforms, and the real ones if the backend has them
-  (`L::has_real`). They are never split.
+  (`L::has_real`). Long complex ones are split if the backend can do that (`L::has_split`). Real
+  ones are never split.
 - With one lane, there are all transforms. They are never split, and have no finalize and no
   preprocess.
 
@@ -320,7 +321,7 @@ template <class L> struct Transform
 
   /**
   Runs the transforms for which `Route::long_path` is true: the split ones, and those of
-  `transform_top_interleaved()`.
+  `transform_top_interleaved()`. With eight lanes, only the split ones come here.
 
   The function is not inlined, because `transform_many_lanes()` has to stay small. In a short
   transform, that function takes a large part of the time.
@@ -338,7 +339,11 @@ template <class L> struct Transform
   {
     const Route& route = setup->route;
     const Plan&  plan  = setup->plan;
-    if (!plan.levels) return transform_top_interleaved(setup, in, out, work, direction, ordered);
+    // With eight lanes, transform_many_lanes() calls transform_top_interleaved() itself. A second
+    // call here, which needs the result, would cost that function its tail calls with Clang.
+    if (lanes == 4 && !plan.levels)
+      return transform_top_interleaved(setup, in, out, work, direction, ordered);
+    assert(plan.levels);
 
     // An ordered real transform in place may have to copy its result at the end (case 3 at the top
     // of this file). Whether this is so depends on the number of its steps, and the number is
@@ -346,7 +351,7 @@ template <class L> struct Transform
     // composed transform would have to copy, compose_in_place is false, and the transform is not
     // composed.
     const bool forward = direction == PFFFT_FORWARD;
-    const bool cplx    = setup->transform == PFFFT_COMPLEX;
+    const bool cplx    = !L::has_split_real || setup->transform == PFFFT_COMPLEX;
     const bool composed =
         route.composed && (cplx || !ordered || in != out || route.compose_in_place);
     // a is the array for the first step of a real transform. If composed_flip is true, a composed
@@ -356,22 +361,24 @@ template <class L> struct Transform
     Vec* b = Passes<L>::other(a, out, work);
     if (cplx) return split_cplx(setup, in, a, b, direction, ordered, composed);
 
-    // The first step of a real transform would write over its input. Preprocess can do that, but
-    // only in a backward transform that is not ordered. In the others, the first step writes the
-    // work array. Then the passes of a forward transform end in out. If it is not ordered, finalize
-    // works in place there. An ordered transform ends in the work array.
-    if (in == a && (forward || ordered)) {
-      a = b;
-      b = out;
+    if constexpr (L::has_split_real) {
+      // The first step of a real transform would write over its input. Preprocess can do that, but
+      // only in a backward transform that is not ordered. In the others, the first step writes the
+      // work array. Then the passes of a forward transform end in out. If it is not ordered,
+      // finalize works in place there. An ordered transform ends in the work array.
+      if (in == a && (forward || ordered)) {
+        a = b;
+        b = out;
+      }
+      if (forward) {
+        const Vec* passed = Split<L>::rfftf_split_ps(plan, plan.first(), in, a, b, composed);
+        Vec*       result = ordered ? Passes<L>::other(passed, out, work) : out;
+        real_finish(setup, passed, result, ordered);
+        return result;
+      }
+      real_prepare(setup, in, a, ordered);
+      return Split<L>::rfftb_split_ps(plan, plan.first(), a, b, composed);
     }
-    if (forward) {
-      const Vec* passed = Split<L>::rfftf_split_ps(plan, plan.first(), in, a, b, composed);
-      Vec*       result = ordered ? Passes<L>::other(passed, out, work) : out;
-      real_finish(setup, passed, result, ordered);
-      return result;
-    }
-    real_prepare(setup, in, a, ordered);
-    return Split<L>::rfftb_split_ps(plan, plan.first(), a, b, composed);
   }
 
   /**
@@ -517,8 +524,12 @@ template <class L> struct Transform
     assert(VALIGNED(finput) && VALIGNED(foutput));
 
     if (setup->route.long_path) {
-      if constexpr (L::has_split) result = transform_long(setup, in, out, work, direction, ordered);
-      else result = transform_top_interleaved(setup, in, out, work, direction, ordered);
+      // With eight lanes, the transforms that are not split are called directly. Many of them are
+      // short, and the call of transform_long() would cost time.
+      if (L::has_split && (lanes == 4 || plan.levels)) {
+        if constexpr (L::has_split)
+          result = transform_long(setup, in, out, work, direction, ordered);
+      } else result = transform_top_interleaved(setup, in, out, work, direction, ordered);
     } else if (direction == PFFFT_FORWARD) {
       Vec*       b = Passes<L>::other(a, out, work);
       const Vec* passed;

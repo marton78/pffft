@@ -93,6 +93,9 @@ In all builds with this compiler, give the C++ sources `-Wa,-muse-unaligned-vect
 later), as CMake does. Some versions of the compiler write AVX vectors to the stack as if it were aligned
 to 32 bytes. It is aligned to 16 only, so a program can crash.
 
+The GCC project has fixed both problems in the development version of GCC 17. GCC 15 and 16 still have
+them. We have not tested GCC 17 yet, so use both options with every version, also with GCC 17.
+
 ### Several variants by hand
 
 A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, and include a header
@@ -164,9 +167,10 @@ gives, but do not rely on that.
 **Eight lanes** need no option: every source that is compiled for x86-64 with AVX2 and FMA (float) or
 AVX-512F and FMA (double) has them. They run the complex transforms whose length is a multiple of
 64, and in single precision the real ones whose length is a multiple of 128. The limit is
-`eight_lanes_max_complex` in the tuning, by default the split limit. To get the
-results and the order of four lanes, set this field to 0. `PFFFT_DISABLE_WIDE` does so too, but makes
-single precision slower, because it also leaves out the 256-bit passes.
+`eight_lanes_max_complex` in the tuning. By default, complex float transforms have no limit, and the
+others have the split limit. To get the results and the order of four lanes, set this field to 0.
+`PFFFT_DISABLE_WIDE` does so too, but makes single precision slower, because it also leaves out the
+256-bit passes.
 
 ## 32-bit Arm
 

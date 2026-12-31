@@ -236,29 +236,45 @@ template <class L, bool Short = false> struct CplxSteps
   }
 
   /**
-  Does finalize for a transform with eight lanes.
+  Does finalize for all blocks of a transform with eight lanes.
 
-  Such a transform is not split, so the loop needs no cursor. It computes the addresses from the
-  number of the block, and stores each block directly. With a cursor, and with the results in an
-  array as in `cplx_finalize_loop()`, Clang 22 for Windows keeps more vectors on the stack.
+  The loop computes the addresses in the spectrum from the number of the block, and stores each
+  block directly. With the results in an array as in `cplx_finalize_loop()`, Clang 22 for Windows
+  keeps more vectors on the stack.
 
+  How a block is loaded depends on the transform, so the caller gives a function for it. If the
+  transform is not split, this function computes the address from the number of the block. A cursor
+  would have the same effect on Clang for Windows as the array.
+
+  @tparam Load    the type of `load`
   @param blocks   the number of blocks
-  @param in       the output of the passes
+  @param load     `load(block, k)` loads the elements of block k from the output of the passes, and
+                  transposes the block
   @param out      the spectrum
   @param e        the twiddles between the lanes (`Setup::e`)
   @param reorder  whether the spectrum is in the canonical order, else it is in the internal one
   */
-  static ALWAYS_INLINE(void) cplx_finalize_eight_lanes(int blocks, const Vec* in, Vec* out,
+  template <class Load>
+  static ALWAYS_INLINE(void) cplx_finalize_eight_lanes(int blocks, Load load, Vec* out,
                                                        const Vec* e, bool reorder)
   {
     static_assert(lanes == 8, "This loop is for eight lanes only.");
     for (int k = 0; k < blocks; ++k) {
       Block block;
-      block.load_transposed(in + block_vecs * k);
+      load(block, k);
       block.finalize(e + block_twiddles * k);
       if (reorder) block.store_ordered(out, k, blocks);
       else block.store(out + block_vecs * k);
     }
+  }
+
+  /// Makes the function `load` of `cplx_finalize_eight_lanes()` for a transform that is not split.
+  /// @param in  the output of the passes
+  /// @returns the function
+  static ALWAYS_INLINE(auto) load_from(const Vec* in)
+  {
+    return [in](Block& block, int k)
+               ALWAYS_INLINE_LAMBDA { block.load_transposed(in + block_vecs * k); };
   }
 
   /// Does finalize, with the spectrum in the internal order.
@@ -269,7 +285,8 @@ template <class L, bool Short = false> struct CplxSteps
   static ALWAYS_INLINE(void) cplx_finalize_body(int Ncvec, const Vec* in, Vec* out, const Vec* e)
   {
     assert(in != out);
-    if constexpr (lanes == 8) cplx_finalize_eight_lanes(Ncvec / lanes, in, out, e, false);
+    if constexpr (lanes == 8)
+      cplx_finalize_eight_lanes(Ncvec / lanes, load_from(in), out, e, false);
     else {
       ArrayCursor cursor{in};
       cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, false, false);
@@ -299,7 +316,7 @@ template <class L, bool Short = false> struct CplxSteps
                                                         const Vec* e, [[maybe_unused]] bool lines)
   {
     assert(in != out);
-    if constexpr (lanes == 8) cplx_finalize_eight_lanes(Ncvec / lanes, in, out, e, true);
+    if constexpr (lanes == 8) cplx_finalize_eight_lanes(Ncvec / lanes, load_from(in), out, e, true);
     else {
       ArrayCursor cursor{in};
       cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, true, lines);
@@ -418,7 +435,7 @@ template <class L, bool Short = false> struct CplxSteps
   template <class Cursor>
   static ALWAYS_INLINE(void) split_cplx_last_sweep(Cursor& cursor, int Ncvec, Vec* out,
                                                    const Vec* e, Direction direction, bool reorder,
-                                                   bool lines)
+                                                   [[maybe_unused]] bool lines)
   {
     // The backward direction comes first. In the other order, and also with == PFFFT_BACKWARD, GCC
     // 14 for 32-bit Arm keeps more values of the forward direction on the stack.
@@ -428,6 +445,10 @@ template <class L, bool Short = false> struct CplxSteps
         INTERLEAVE2(element[0], element[1], out[2 * k], out[2 * k + 1]);
         cursor.advance();
       }
+    } else if constexpr (lanes == 8) {
+      const auto load = [&](Block& block, int)
+                            ALWAYS_INLINE_LAMBDA { block.load_transposed_from(cursor); };
+      cplx_finalize_eight_lanes(Ncvec / lanes, load, out, e, reorder);
     } else cplx_finalize_blocks(cursor, Ncvec / lanes, out, e, reorder, lines);
   }
 

@@ -931,6 +931,14 @@ static int test_tuning(void)
   return ret;
 }
 
+/* Whether complex transforms with eight lanes can be split: only in single
+   precision on x86-64. Without eight lanes, the value does not matter. */
+#ifdef __riscv
+#define EIGHT_LANES_SPLIT 0
+#else
+#define EIGHT_LANES_SPLIT (sizeof(pffft_scalar) == 4)
+#endif
+
 /* Setups with and without eight lanes (eight_lanes_max_complex;
    x86-64 builds for AVX2 and FMA, or AVX-512F and FMA for double; float in
    64-bit RISC-V builds for vector registers of 256 bits; float also real
@@ -944,8 +952,10 @@ static int test_tuning(void)
    The order of the unordered output tells the two apart. With
    --eight-lanes, a setup must run eight lanes up to eight_lanes_max_complex,
    even if split_max_complex is smaller. In every build, a setup must run four
-   lanes above eight_lanes_max_complex, and above split_max_complex or
-   split_max_real if eight_lanes_max_complex is SIZE_MAX. Returns 1 on failure. */
+   lanes above eight_lanes_max_complex. If eight_lanes_max_complex is SIZE_MAX,
+   real transforms must have four lanes above split_max_real. Complex ones must
+   have them above split_max_complex, but only in double precision and on
+   RISC-V, where eight lanes cannot be split. Returns 1 on failure. */
 static int test_eight_lanes(void)
 {
   static const int sizes[] = {64, 128, 192, 320, 960, 1536, 1920, 4096, 15360, 65536};
@@ -966,7 +976,7 @@ static int test_eight_lanes(void)
     if (g_tuning) eight.variant = g_tuning->variant;
     eight.eight_lanes_max_complex = bytes;
     eight.split_max_real = bytes;
-    eight.split_max_complex = i % 2 ? bytes : bytes - 1; /* no effect on eight lanes */
+    eight.split_max_complex = i % 2 ? bytes : bytes - 1; /* does not change the bits of eight lanes */
     /* a real transform without any limit: split_max_complex is not its limit */
     if (real && i % 2 == 0) eight.eight_lanes_max_complex = eight.split_max_real = (size_t)-1;
     four = eight;
@@ -1027,8 +1037,8 @@ static int test_eight_lanes(void)
         ret = 1;
       }
       /* four lanes for arrays one byte too large for eight_lanes_max_complex,
-         or if this is SIZE_MAX for split_max_complex */
-      for (d = 0; d < 2; ++d) {
+         or if this is SIZE_MAX for the split limit */
+      for (d = 0; d < (real || !EIGHT_LANES_SPLIT ? 2 : 1); ++d) {
         setup_t *split8, *split4;
         eight.eight_lanes_max_complex = d ? (size_t)-1 : bytes - 1;
         eight.split_max_complex = four.split_max_complex = d ? bytes - 1 : bytes;
@@ -1073,6 +1083,77 @@ static int test_eight_lanes(void)
     PF(destroy_setup)(s4);
   }
   if (!ret) printf("setups with and without eight lanes agreed.\n");
+  return ret;
+}
+
+/* Split complex transforms with eight lanes give the bits of the ones that are
+   not split: with one split level and with several, with one sweep for all
+   levels and with a sweep per level, both directions, ordered and unordered,
+   in place and out of place, and the convolution. The lengths are multiples of
+   64, with the factors 3 and 5, and some whose plan ends with the radices 2 and
+   6 (384, 1152, 6144). eight_lanes_max_complex is SIZE_MAX or the size of the
+   array. SIZE_MAX is left out where eight lanes cannot be split, because long
+   transforms have four lanes then. Without eight lanes, all setups run four
+   lanes and agree too. Returns 1 on failure. */
+static int test_eight_lanes_split(void)
+{
+  static const int sizes[] = {128, 192, 384, 576, 960, 1152, 1600, 4096, 6144, 15360, 65536};
+  const int count = (int)(sizeof sizes / sizeof sizes[0]);
+  int i, c, mode, k, ret = 0;
+  for (i = 0; i < count; ++i) {
+    const int N = sizes[i], len = 2 * N;
+    const size_t bytes = (size_t)len * sizeof(pffft_scalar); /* of the array */
+    const size_t splits[] = {1, 2048, 16384, bytes - 1};
+    pffft_tuning_t t;
+    setup_t *whole;
+    pffft_scalar *x = PF(aligned_malloc)(bytes), *y = PF(aligned_malloc)(bytes);
+    pffft_scalar *z = PF(aligned_malloc)(bytes), *w = PF(aligned_malloc)(bytes);
+    PF(default_tuning)(&t, sizeof t);
+    if (g_tuning) t.variant = g_tuning->variant;
+    t.eight_lanes_max_complex = t.split_max_complex = (size_t)-1;
+    whole = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &t);
+    if (!whole || !x || !y || !z || !w) { printf("split eight lanes: no setup for %d\n", N); ret = 1; }
+    else {
+      for (k = 0; k < len; ++k) x[k] = (pffft_scalar)(k * 7919 % 2003 - 1001) / 1001;
+      for (c = 0; c < 16; ++c) {
+        setup_t *split;
+        t.eight_lanes_max_complex = c & 1 && EIGHT_LANES_SPLIT ? (size_t)-1 : bytes;
+        t.split_level_sweeps_min_complex = c & 2 ? (size_t)-1 : 0;
+        t.split_max_complex = splits[c / 4];
+        split = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &t);
+        if (!split) { printf("split eight lanes: no setup for %d\n", N); ret = 1; continue; }
+        for (mode = 0; mode < 9; ++mode) {
+          const int in_place = mode & 4;
+          pffft_direction_t dir = mode & 2 ? PFFFT_BACKWARD : PFFFT_FORWARD;
+          if (mode == 8) { /* the convolution of x with itself */
+            PF(transform)(whole, x, w, y, PFFFT_FORWARD);
+            PF(zconvolve_scale)(whole, w, w, y, (pffft_scalar)0.5);
+            PF(transform)(whole, y, y, w, PFFFT_BACKWARD);
+            PF(transform)(split, x, w, z, PFFFT_FORWARD);
+            PF(zconvolve_scale)(split, w, w, z, (pffft_scalar)0.5);
+            PF(transform)(split, z, z, w, PFFFT_BACKWARD);
+          } else {
+            if (in_place) memcpy(z, x, bytes);
+            if (mode & 1) {
+              PF(transform_ordered)(whole, x, y, w, dir);
+              PF(transform_ordered)(split, in_place ? z : x, z, w, dir);
+            } else {
+              PF(transform)(whole, x, y, w, dir);
+              PF(transform)(split, in_place ? z : x, z, w, dir);
+            }
+          }
+          if (memcmp(y, z, bytes)) {
+            printf("complex %d, split setting %d, mode %d: the split changes the bits of eight lanes\n", N, c, mode);
+            ret = 1;
+          }
+        }
+        PF(destroy_setup)(split);
+      }
+    }
+    PF(aligned_free)(x); PF(aligned_free)(y); PF(aligned_free)(z); PF(aligned_free)(w);
+    PF(destroy_setup)(whole);
+  }
+  if (!ret) printf("split transforms with eight lanes gave the bits of the ones that are not split.\n");
   return ret;
 }
 
@@ -1261,7 +1342,8 @@ static int print_hashes(void)
                          --test-simd tests its macros; exits 77 (skipped) if
                          this CPU cannot run it
      --eight-lanes       only test_eight_lanes(), which then fails if a setup
-                         does not run eight lanes where the tuning allows them
+                         does not run eight lanes where the tuning allows them,
+                         and test_eight_lanes_split()
      --hash              only print the hashes of the outputs (print_hashes) */
 int main(int argc, char **argv)
 {
@@ -1366,9 +1448,9 @@ int main(int argc, char **argv)
   }
 
   if (hash) return print_hashes();
-  if (g_expect_eight_lanes) return test_eight_lanes();
+  if (g_expect_eight_lanes) return test_eight_lanes() | test_eight_lanes_split();
 
-  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes() | test_cpu_describe();
+  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes() | test_eight_lanes_split() | test_cpu_describe();
 
   resNextPw2 = 0;
   resIsPw2 = 0;

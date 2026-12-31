@@ -72,7 +72,9 @@ cache (M2). The best size differs a lot between CPUs, and not with the cache siz
 | Row | Real | Complex | Measured (against never splitting, unless noted) |
 |---|---|---|---|
 | Intel, other x86 | 1 MiB | 1 MiB | 65536 to 4194304 points: Xeon 6975P-C +31%, 8573C +20% (cl.exe), 8370C +17% (cl.exe), i7-8700B +14% |
-| Xeon 6975P-C (models 0xad, 0xae) | 1 MiB | 1 MiB − 1 | splits arrays of exactly 1 MiB too: +14% there. The 8573C lost 4.4 to 4.8% that way at f32 complex 524288 |
+| Ice Lake server (Xeon Platinum 8370C) | 1 MiB | 512 KiB | against 1 MiB, at the lengths that change: f32 +17 to +19% on average (−2 to +42%), f64 +19 to +21% (−1 to +35%) |
+| Xeon 6975P-C (models 0xad, 0xae) | 1 MiB | 1 MiB − 1 | splits arrays of exactly 1 MiB too: +14% there |
+| Xeon Platinum 8573C (model 0xcf) | 1 MiB | 1 MiB − 1 | against 1 MiB, at the lengths that change: f32 +9 to +12% on average (+4 to +28%), f64 +10 to +13% (−2 to +31%) |
 | AMD Zen, Hygon | 10 MiB | 8 MiB | 8 MiB: EPYC 7763 +7.0% (cl.exe), 9V74 +10.3%, 9V45 +7.9% |
 | Apple | 8 MiB | 8 MiB | M2: real +10.7%, complex +17.0% |
 | Arm Neoverse | never | 8 MiB | complex +1.3 to +4.3%. No size from 256 KiB to 16 MiB gained for real transforms |
@@ -81,8 +83,8 @@ cache (M2). The best size differs a lot between CPUs, and not with the cache siz
 
 What a change has to beat:
 
-- Intel, 512 KiB: as good on average, but real arrays of 512 KiB to 1 MiB lost 5 to 15%, mostly at
-  mixed-radix lengths (f64 73728 to 98304, f32 147456 to 192000).
+- Intel, 512 KiB: as good on average, except on Ice Lake server. But real arrays of 512 KiB to 1 MiB
+  lost 5 to 15%, mostly at mixed-radix lengths (f64 73728 to 98304, f32 147456 to 192000).
 - Intel, 2 MiB and more: the Xeons lost 5 to 11% on average, and up to 42% at single lengths. The
   i7-8700B was 2.5% (real) and 1.5% (complex) faster from 3 MiB on, but Xeons without a row of their
   own share its row.
@@ -250,13 +252,47 @@ The last pass of a complex transform holds an element [re, im] in a 256-bit regi
 
 ### Eight lanes: `eight_lanes_max_complex`
 
-Complex transforms up to this size run with eight lanes, if their length is a multiple of 64. They
-are not split, whatever `split_max_complex` says. "Never" sets no limit of its own: then
-`split_max_complex` is the limit. With 0, no transform has eight lanes. f32 needs AVX2 and FMA, or
-RISC-V vector registers of 256 bits. f64 needs AVX-512.
+Complex transforms up to this size run with eight lanes, if their length is a multiple of 64. With 0,
+no transform has eight lanes. f32 needs AVX2 and FMA, or RISC-V vector registers of 256 bits. f64
+needs AVX-512.
 
-Against four lanes on x86-64: f32 +24 to +48% on average per machine (i7-8700B to EPYC 9V74), f64
-+10 to +37% (EPYC 9V74, 9V45).
+- **f32 on x86-64:** eight lanes are split above `split_max_complex`, as four lanes are. "Never" means
+  no limit.
+- **f64, and f32 on RISC-V:** eight lanes are not split, whatever `split_max_complex` says. "Never"
+  sets no limit of its own: then `split_max_complex` is the limit, and longer transforms have four
+  lanes.
+
+Against four lanes on x86-64, up to the split limit: f32 +24 to +48% on average per machine (i7-8700B
+to EPYC 9V74), f64 +10 to +37% (EPYC 9V74, 9V45).
+
+**Split f32 transforms on x86-64** gain less, because most of their time goes into memory. This table
+compares them with four lanes that are split at the same limit (1 MiB on Intel, 8 MiB on AMD). It has
+the average over the lengths from there to 4194304 points (Intel) or 8388608 points (AMD), 1, 3, 5, 9
+and 15 times a power of two. Two values are two runs.
+
+| CPU | GCC 14 | Clang 22 | Other compilers |
+|---|---|---|---|
+| i7-8700B | | | +19, +19% (Apple Clang) |
+| Xeon Platinum 8370C | +18, +18% | +24, +24% | |
+| Xeon Platinum 8573C | +12, +15% | +9, +12% | |
+| Xeon 6973P-C | +15% | +13% | |
+| EPYC 7763 | +9, +15% | +8, +12% | +12% (clang-cl) |
+| EPYC 9V74 | +14% | +14% | |
+| EPYC 9V45 | +11, +12% | +13, +12% | |
+
+- The averages are over nine kinds of transform: both directions, ordered and unordered, in place and
+  out of place, and a convolution. Of the single lengths, only 3932160 points lost, and only on the
+  8370C: 3 to 5% with GCC. In place, forward and ordered, this length lost 9 to 15% there, and 4 to
+  11% on the 8573C with Clang.
+- On the Xeons 8370C and 8573C, a lower limit is better than with four lanes
+  ([Splitting](#splitting-split_max_real-split_max_complex)). On the EPYCs, half and twice the limit
+  were slower.
+- A setup for eight lanes takes 11 to 18% longer on average at these lengths, and 28% longer on the
+  EPYC 7763 with GCC. The table of twiddles has the same size.
+
+**Split f64 transforms** stay with four lanes. On the EPYC 9V45, eight lanes gained 3% on average and
+lost up to 5% at single lengths. On the Xeon 8573C they gained up to 17% with one or two split
+levels, but lost 4 to 22% with three, from 1179648 points on: −2% on average.
 
 On RISC-V (X60, f32): +55% with GCC 14 and +107% with Clang 19 on average over 21 lengths from 64 to
 16384 points. All of these lengths gain. The gain is largest at 64 to 1024 points (GCC +65 to +120%,

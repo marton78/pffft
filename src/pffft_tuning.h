@@ -188,9 +188,11 @@ the number of lanes.
 
 Complex transforms can have eight lanes if their length is a multiple of 64: with float on CPUs with
 AVX2 or with RISC-V vector registers of 256 bits, with double on CPUs with AVX-512. `EIGHT_LANES`
-sets no limit of its own, so all of them up to `split_max_complex` have eight lanes. In double
-precision, some Xeons are slower with eight lanes at a few lengths. A lower limit would cost more
-than it gains: other lengths would become slower, and float too, which has the same threshold.
+sets no limit of its own. With float on x86-64, all of them have eight lanes then, and those longer
+than `split_max_complex` are split. In the other two cases, eight lanes cannot be split, so the
+transforms up to `split_max_complex` have eight lanes, and longer ones are split with four. In
+double precision, some Xeons are slower with eight lanes at a few lengths. A lower limit would cost
+more than it gains: other lengths would become slower, and float too, which has the same threshold.
 
 `NO_EIGHT_LANES` is for the CPUs of `NO_WIDE_ROWS`. There, the transpose of 8x8 numbers takes twice
 as many shuffles as two transposes of 4x4 numbers.
@@ -261,18 +263,19 @@ static const tuning_row tuning_rows[] = {
   {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
   {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
   /* Intel's Ice Lake server cores: the Xeon 8370C has model 0x6a, others have 0x6c. They differ
-     from the later Xeons below in complex transforms, which prefetch only from 1 MiB on and store
-     whole lines. The limits of the row kernels are those of Zen 3. */
+     from the later Xeons below in complex transforms, which prefetch only from 1 MiB on, store
+     whole lines, and are split above 512 KiB: their L2 cache is smaller. The limits of the row
+     kernels are those of Zen 3. */
   {"Intel Ice Lake server", PFFFT_CPU_X86, X86_INTEL, 0x066a, 0x066c,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(1 * MIB), BYTES(512 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
   /* Intel's server cores from Sapphire Rapids on (models 0x8f, 0xad, 0xae and 0xcf). Prefetches
      make them faster from half of the L1 data cache on. Whole-line stores help only real
      transforms. Arrays larger than split_max_complex are split. So with 1 MiB - 1, a complex
-     transform with arrays of exactly 1 MiB is split too. That is faster on model 0xad (Xeon
-     6975P-C) and slower on 0xcf. Model 0xae was not measured. */
+     transform with arrays of exactly 1 MiB is split too. That is faster on the models 0xad (Xeon
+     6975P-C) and 0xcf (Xeon Platinum 8573C). The models 0x8f and 0xae were not measured. */
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x068f, 0x068f, XEON_THRESHOLDS(BYTES(1 * MIB))},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06ad, 0x06ae, XEON_THRESHOLDS(BYTES(1 * MIB - 1))},
-  {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06cf, 0x06cf, XEON_THRESHOLDS(BYTES(1 * MIB))},
+  {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06cf, 0x06cf, XEON_THRESHOLDS(BYTES(1 * MIB - 1))},
   /* Intel's CPUs that have only E-cores. They have the thresholds of the row "x86" below, but no
      row kernels and no eight lanes. */
   {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06af, 0x06af, E_CORE_THRESHOLDS},

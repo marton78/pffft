@@ -38,6 +38,8 @@ static const tuning_change changes[] = {
   {"split at 2 KiB, a sweep per level",  2048,        0, 0, 1},
   {"split at 256 B, composed, large",     256, SIZE_MAX, 1, 1},
   {"split at 256 B, a sweep per level",   256,        0, 0, 1},
+  {"split at 2 KiB, eight lanes, composed, large",     2048, SIZE_MAX, 1, 0},
+  {"split at 256 B, eight lanes, a sweep per level",    256,        0, 0, 0},
 };
 #define NCHANGES ((int)(sizeof changes / sizeof changes[0]))
 

@@ -359,11 +359,17 @@ jobs:
         esac
         if [ "$machine" = x86 ]; then
           # x86-64 runs complex lengths of multiples of 64 with eight lanes,
-          # but never split, and eight lanes give other bits than four
+          # which give other bits than four, and splits them only in f32
           # (docs/accuracy.md, "Eight lanes"): the split libraries are held
-          # to the four-lane code, the eight lanes are checked unsplit
+          # to the four-lane code. The eight lanes are checked unsplit, with
+          # split=never on both sides: else the split limit decides which
+          # lengths have eight lanes, and a change of it changes the bits
           python3 benchmarks/accuracy.py $base . $bits --tune '*=eight=0'
-          python3 benchmarks/accuracy.py $base . $bits --no-split
+          python3 benchmarks/accuracy.py $base . $bits --no-split --tune '*=split=never'
+          # The split transforms with eight lanes (complex, f32): they must have
+          # the bits of the ones that are not split. Both are of the head, so
+          # the base need not be able to split them
+          python3 benchmarks/accuracy.py . . --bits --prec f32 --xform cplx --tune '*=split=never'
         else
           python3 benchmarks/accuracy.py $base . $bits
         fi

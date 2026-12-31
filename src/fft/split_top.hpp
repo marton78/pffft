@@ -36,12 +36,13 @@ next (`split.hpp`).
 
 - Forward, the loop loads the p interleaved elements of a butterfly, uninterleaves them in
   registers, and computes the butterfly.
-- Backward, preprocess makes four elements at a time from a block of the step (8 vectors, see
-  `steps/cplx_block.hpp`): block k makes the elements 4k to 4k + 3. So M must be a multiple of 4
-  (`fused()`).
+- Backward, preprocess makes v elements at a time from a block of the step (2v vectors, see
+  `steps/cplx_block.hpp`), where v is the number of lanes: block k makes the elements v*k to
+  v*k + v - 1. So M must be a multiple of v. This is so in every split transform
+  (`Split::split_levels()`).
 
   The loop does not preprocess one block of each row in turn, because this has too many streams. An
-  ordered spectrum has 4 streams for each of the p rows, and reading 4p streams in turn takes more
+  ordered spectrum has v streams for each of the p rows, and reading v*p streams in turn takes more
   time than the fusion saves. Small chunks do not help either. So the loop divides the rows into
   large chunks (`chunk_bytes`). It preprocesses the first chunk of row 0, then the first chunk of
   row 1 and so on, into an array for intermediate results. Then it runs the pass over these p
@@ -93,8 +94,8 @@ enum class SplitTopMode {
 
 /// The first pass of a complex transform with the step before it. The comment at the top of this
 /// file explains how it works.
-/// @tparam L  the layout. All modes exist with four lanes. With eight lanes, there are only the
-///            modes `uninterleave` and `none`.
+/// @tparam L  the layout. If it cannot split transforms (`L::has_split`), there are only the modes
+///            `uninterleave` and `none`.
 template <class L> struct SplitTop
 {
   using Ops    = Ops_t<L>;
@@ -127,21 +128,24 @@ template <class L> struct SplitTop
 
   /// Whether the layout has the modes `preprocess` and `reorder_preprocess`. Only split transforms
   /// use them.
-  static constexpr bool has_backward_modes = L::lanes == 4;
+  static constexpr bool has_backward_modes = L::has_split;
 
-  /// Computes four elements of the output of preprocess, from one block of the step.
+  /// Computes one block of the output of preprocess: as many elements as the layout has lanes.
   /// @param mode    `preprocess` or `reorder_preprocess`
   /// @param in      the spectrum, in the internal or in the canonical order
-  /// @param k       the number of the block. The results are the elements 4k to 4k + 3.
+  /// @param k       the number of the block. The first result is the element k * `L::lanes`.
   /// @param blocks  the number of blocks in the whole array
   /// @param e       the twiddles between the lanes
-  /// @param x       gets the elements: 8 vectors, the real and the imaginary parts in turn
+  /// @param x       gets the elements: `L::block_vecs` vectors, the real and the imaginary parts in
+  ///                turn
   static ALWAYS_INLINE(void) preprocess_block(SplitTopMode mode, const Vec* in, size_t k,
                                               size_t blocks, const Vec* e, Vec* x)
   {
     CplxBlock<L> block;
     if (mode == SplitTopMode::preprocess) {
       block.load(in + L::block_vecs * k);
+    } else if constexpr (L::lanes == 8) {
+      block.load_ordered(CplxBlock<L>::ordered_input(in, int(blocks)), int(k), int(blocks));
     } else {
       // Not with the four pointers of CplxBlock::ordered_input(): the loops would get longer.
       const Vec* from = in + 2 * k;
@@ -289,9 +293,11 @@ template <class L> struct SplitTop
       }
     } else if constexpr (has_backward_modes) {
       // The numbers of blocks of the step: in the whole array, in a row, in the current chunk, and
-      // in a full chunk (C). The chunk of row j is in tmp from vector 8*j*C on.
-      size_t blocks = size_t(p) * M / 4, row_blocks = M / 4, chunk_blocks;
-      size_t C = chunk / (8 * sizeof(Vec));
+      // in a full chunk (C). The chunk of row j is in tmp from vector block_vecs*j*C on.
+      assert(M % L::lanes == 0);
+      constexpr int block_vecs = L::block_vecs;
+      size_t        blocks = size_t(p) * M / L::lanes, row_blocks = M / L::lanes, chunk_blocks;
+      size_t        C = chunk / (block_vecs * sizeof(Vec));
       if (C > row_blocks) C = row_blocks;
       if (C < 1) C = 1;
       // k0 is the first block of the chunk in its row, k a block in the chunk
@@ -299,19 +305,20 @@ template <class L> struct SplitTop
         chunk_blocks = row_blocks - k0 < C ? row_blocks - k0 : C;
         for (int j = 0; j < p; ++j) {
           for (size_t k = 0; k < chunk_blocks; ++k) {
-            preprocess_block(mode, in, j * row_blocks + k0 + k, blocks, e, tmp + 8 * (j * C + k));
+            preprocess_block(mode, in, j * row_blocks + k0 + k, blocks, e,
+                             tmp + block_vecs * (j * C + k));
           }
         }
-        for (int i = 0; i < int(8 * chunk_blocks); i += 2 * ne) {
+        for (int i = 0; i < int(block_vecs * chunk_blocks); i += 2 * ne) {
           for (int s = 0; s < ne; ++s) {
             for (int j = 0; j < p; ++j) {
-              const size_t from = 8 * j * C + i + 2 * s;
+              const size_t from = block_vecs * j * C + i + 2 * s;
               const int    to   = 2 * (p * s + j);
               x[to]             = tmp[from];
               x[to + 1]         = tmp[from + 1];
             }
           }
-          bfly<D>(p, x, ch, int(8 * k0) + i, ido, wa, flags);
+          bfly<D>(p, x, ch, int(block_vecs * k0) + i, ido, wa, flags);
         }
       }
     }

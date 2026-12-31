@@ -29,7 +29,8 @@ In the layout with four lanes, a vector can be
     MainLayout    four lanes, or one lane in some builds without SIMD instructions. It can run
                   every transform. The struct PF_OPS of the backend has its operations.
     EightLayout   eight lanes. It runs complex transforms, and real ones only if the backend has the
-                  member real_transforms. The struct PF_OPS_EIGHT of the backend has its
+                  member real_transforms. It splits long complex transforms only if the backend has
+                  the member split_transforms. The struct PF_OPS_EIGHT of the backend has its
                   operations. Only some flags of the compiler give a backend this struct, for
                   example those for AVX2.
 
@@ -146,6 +147,16 @@ template <class OpsT>
 struct HasRealTransforms<OpsT, std::void_t<decltype(OpsT::real_transforms)>> : std::true_type
 {};
 
+/// Whether a backend has the member `split_transforms`. Then its struct with eight lanes can also
+/// split long transforms (`split.hpp`).
+/// @tparam OpsT  the struct of the backend with the operations
+template <class OpsT, class = void> struct HasSplitTransforms : std::false_type
+{};
+
+template <class OpsT>
+struct HasSplitTransforms<OpsT, std::void_t<decltype(OpsT::split_transforms)>> : std::true_type
+{};
+
 /// The member `pair_access` of a backend: whether some steps load and store pairs of scalars
 /// instead of whole vectors (`simd/pf_ops_settings.h`). Without the member, they use whole vectors.
 template <class OpsT, class = void> constexpr PairAccess pair_access_of = PairAccess::none;
@@ -245,8 +256,13 @@ struct Layout
   */
   static constexpr bool has_real = Lanes != 8 || HasRealTransforms<Ops>::value;
 
-  /// Whether the layout can split long transforms (`split.hpp`).
-  static constexpr bool has_split = Lanes == 4;
+  /// Whether the layout can split long transforms (`split.hpp`). With eight lanes, only complex
+  /// ones are split.
+  static constexpr bool has_split = Lanes == 4 || HasSplitTransforms<Ops>::value;
+
+  /// Whether the layout can split long real transforms.
+  static constexpr bool has_split_real = Lanes == 4;
+
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");
   static_assert(Ops::buffer_align % alignof(Vec) == 0 && Ops::buffer_align % alignof(Union) == 0,

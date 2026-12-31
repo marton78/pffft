@@ -368,9 +368,9 @@ PF_EXTERN_C void PF_VNAME(default_tuning)(pffft_tuning_t* tuning, size_t size)
 /**
 Makes a setup, and chooses between eight lanes and the main layout.
 
-Eight lanes are faster on most CPUs that have them. But they cannot run every transform, and the
-longest transforms are faster with four lanes and a split. In a debug build, an assertion stops the
-program if `N` is larger than `max_fft_size`.
+Eight lanes are faster on most CPUs that have them. But they cannot run every transform. Long
+transforms have to be split, and only some backends split transforms with eight lanes. In a debug
+build, an assertion stops the program if `N` is larger than `max_fft_size`.
 
 @param N          the length
 @param transform  real or complex
@@ -388,8 +388,9 @@ static SETUP_STRUCT* make_setup(int N, pffft_transform_t transform, const pffft_
     - its length is a multiple of 8 * 8 = 64, because the steps before and after the passes work on
       blocks of lanes * lanes complex numbers;
     - its array has at most eight_lanes_max_complex bytes. In most tunings this threshold is
-      SIZE_MAX, which stands for split_max_complex: longer transforms are split, and only four lanes
-      can do that. Any other value is the limit itself, even if it is larger than split_max_complex.
+      SIZE_MAX. If eight lanes can be split (float with AVX2), there is no limit then. If they
+      cannot, SIZE_MAX stands for split_max_complex: longer transforms are split, with four lanes.
+      Any other value is the limit itself, even if it is larger than split_max_complex.
 
     A real transform gets eight lanes if
     - the layout with eight lanes has real transforms;
@@ -404,7 +405,7 @@ static SETUP_STRUCT* make_setup(int N, pffft_transform_t transform, const pffft_
       size_t bytes = (real ? 1 : 2) * size_t(N) * sizeof(Scalar);
       size_t limit = t.eight_lanes_max_complex;
       if (real) limit = limit < t.split_max_real ? limit : t.split_max_real;
-      else if (limit == size_t(-1)) limit = t.split_max_complex;
+      else if (limit == size_t(-1) && !EightLayout::has_split) limit = t.split_max_complex;
       if (bytes <= limit) return EightApi::make_setup(N, transform, t);
     }
   }

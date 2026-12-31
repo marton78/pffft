@@ -66,6 +66,7 @@ S/lanes - v scalars, so the last v scalars of the memory are not used.
 #include "split_top.hpp"
 #include "twiddles.hpp"
 
+#include <cassert>
 #include <cstddef>
 #include <cstdlib>
 
@@ -76,7 +77,8 @@ namespace {
 struct Route
 {
   /// True if the transform is split, or if `transform_top_interleaved()` runs it. In a layout with
-  /// four lanes, `transform_long()` is called for both.
+  /// four lanes, `transform_long()` is called for both. With eight lanes, it is called for the
+  /// split ones only.
   bool long_path;
 
   /// Only for `transform_top_interleaved()`: true if the first pass of the forward transform can
@@ -337,6 +339,8 @@ template <class L> struct Setup : SETUP_STRUCT
     int  flags  = 0;  // the flags for such a part
     plan.levels =
         L::has_split ? Split<L>::split_levels(factors, kind.vec_per_elem, kind.split_max) : 0;
+    // make_setup() in api.hpp gives longer real transforms to the layout with four lanes.
+    assert(!plan.levels || !kind.real || L::has_split_real);
     factors.for_each_pass([&](int ip, int l1, int ido) {
       if (plan.count <= plan.levels) {
         blocks = l1;

@@ -67,9 +67,9 @@ extern "C" {
 
     Results. Most fields choose between ways that give the same bits. These
     can change the last bits: radix6_max, eight_lanes_max_complex,
-    split_max_complex (if eight_lanes_max_complex is SIZE_MAX, only transforms
-    that are not split run with eight lanes), in single precision also
-    split_max_real (for the same reason), and variant.
+    split_max_complex in double precision and on RISC-V, split_max_real in
+    single precision (if eight_lanes_max_complex is SIZE_MAX, transforms above
+    these limits run with four lanes), and variant.
   */
   typedef struct pffft_tuning_t {
     /* The size of the struct in bytes, as far as both the caller and the
@@ -148,8 +148,10 @@ extern "C" {
        256 bits (single precision), or for AVX-512F and FMA (double
        precision), 64-bit code only: transforms up to this size run with
        eight lanes per vector instead of four:
-       - complex ones, if their length is a multiple of 64. They are not
-         split, whatever split_max_complex says. SIZE_MAX: all that are not
+       - complex ones, if their length is a multiple of 64. In single
+         precision on x86-64, those longer than split_max_complex are split,
+         and SIZE_MAX means no limit. In the other cases, they are not split,
+         whatever split_max_complex says, and SIZE_MAX means all that are not
          longer than split_max_complex.
        - in single precision also real ones, if their length is a multiple of
          128 and they are not longer than split_max_real. SIZE_MAX:
