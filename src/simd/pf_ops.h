@@ -209,10 +209,11 @@ template parameter From1 means "from row 1 on".
                              loads and transposes a complex 8x8 matrix. Row k is the vector of real
                              parts p[2*k] and the vector of imaginary parts p[2*k + 1]. Column j
                              goes to the members b.rj (real) and b.ij (imaginary) of the struct b.
-                             With From1, the function does not read row 0, and sets lane 0 of all
-                             results to 0.
+                             With From1, p points to row 1, because row 0 can be outside the array.
+                             The function does not read row 0, and sets lane 0 of all results to 0.
     store_block8<From1>(p, b)
-                             the inverse. With From1, the function does not write row 0.
+                             the inverse. With From1, p points to row 1, and the function does not
+                             write row 0.
     store_pairs<Group, Reversed>(p, a, b)
                              stores the 8 pairs of scalars [a0 b0], [a1 b1], ... to p, which points
                              to a scalar. If Reversed, the first pair in memory is [a7 b7]. p must

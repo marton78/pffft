@@ -234,14 +234,14 @@ template <class L> struct OpsTest
       rows[s] = VADD(VLOAD_ALIGNED(x + 8 * (s % 8)), LD_PS1(Scalar(s / 8 * 64)));
       back[s] = VZERO();
     }
-    Ops::template load_block8<From1>(rows, b);
+    Ops::template load_block8<From1>(From1 ? rows + 2 : rows, b);
     const Vec* column = &b.r0;
     for (int s = 0; s < 16; ++s)
       for (int k = 0; k < 8; ++k) {
         const int row = 2 * k + s % 2;
         expect("load_block8", k, lane(column[s], k), From1 && k == 0 ? 0 : 8 * row + s / 2 + 1);
       }
-    Ops::template store_block8<From1>(back, b);
+    Ops::template store_block8<From1>(From1 ? back + 2 : back, b);
     for (int s = 0; s < 16; ++s)
       for (int k = 0; k < 8; ++k)
         expect("store_block8", k, lane(back[s], k), From1 && s < 2 ? 0 : 8 * s + k + 1);

@@ -21,8 +21,9 @@ backend (`simd/pf_rvv_f32.h`):
 
     load_block8<First>(p, b)     loads eight elements from p on and transposes them into the block
                                  b: r_q and i_q get F_q(m) for eight values of m
-    store_block8<First>(p, b)    the inverse. With First = true, both functions do not access the
-                                 first element. load_block8() sets lane 0 of the results to 0 then.
+    store_block8<First>(p, b)    the inverse. With First = true, both functions leave out the first
+                                 element, and p is the address of the second one. load_block8() sets
+                                 lane 0 of the results to 0 then.
     store_pairs<Group, Reversed>(p, re, im)
                                  stores eight complex numbers at p, interleaved. If Reversed is
                                  true, lane 7 comes first, and lane 0 is at the highest address.
@@ -65,7 +66,8 @@ lane is in the FFTPACK order:
 
 So the element m is at the vectors 2m - 1 and 2m, and block k starts at vector 16*k - 1. For block 0
 this would be vector -1, which does not exist. The element m = 0 would be the vectors -1 and 0, but
-vector 0 belongs to the edges. So the functions for block 0 (`First` = true) leave out this element.
+vector 0 belongs to the edges. So the functions for block 0 (`First` = true) leave out this element,
+and start at vector 1.
 
 ## The names in the code
 
@@ -492,22 +494,20 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
     }
   }
 
-  /// The address of the vector before `p`, computed as an integer. `p` can be the start of an
-  /// array, and C++ does not allow to compute a pointer that is before an array. The functions of
-  /// the backend with `First` = true do not access this vector.
-  /// @param p  a vector
-  /// @returns the address p - 1
-  static ALWAYS_INLINE(const Vec*) vector_before(const Vec* p)
+  /// The address where the backend functions for a block start, on the side of the passes. For
+  /// block 0, this is vector 1, because these functions leave out the first element.
+  ///
+  /// The address is always inside the array. It is computed as an integer, because the loops of
+  /// Clang for RISC-V have fewer instructions then.
+  /// @tparam First  true for block 0, else false
+  /// @param array   the input or the output of the passes
+  /// @param k       the number of the block
+  /// @returns the address
+  template <bool First> static ALWAYS_INLINE(uintptr_t) block_start(const Vec* array,
+                                                                    [[maybe_unused]] ptrdiff_t k)
   {
-    return reinterpret_cast<const Vec*>(reinterpret_cast<uintptr_t>(p) - sizeof(Vec));
-  }
-
-  /// `vector_before()` for a vector in an output array.
-  /// @param p  a vector
-  /// @returns the address p - 1
-  static ALWAYS_INLINE(Vec*) vector_before(Vec* p)
-  {
-    return reinterpret_cast<Vec*>(reinterpret_cast<uintptr_t>(p) - sizeof(Vec));
+    if constexpr (First) return reinterpret_cast<uintptr_t>(array) + sizeof(Vec);
+    else return reinterpret_cast<uintptr_t>(array + block_vecs * k) - sizeof(Vec);
   }
 
   /// Loads a block from the output of the passes, and does finalize. In block 0, the results in
@@ -520,8 +520,7 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   template <bool First>
   static ALWAYS_INLINE(void) finalize_block(Block& b, const Vec* in, ptrdiff_t k, const Vec* e)
   {
-    in += block_vecs * k;
-    Ops::template load_block8<First>(vector_before(in), b);
+    Ops::template load_block8<First>(reinterpret_cast<const Vec*>(block_start<First>(in, k)), b);
     b.finalize(e + block_twiddles * k);
   }
 
@@ -536,9 +535,8 @@ template <class Backend> struct RealSteps<Layout<Backend, 8>>
   template <bool First>
   static ALWAYS_INLINE(void) preprocess_block(Block& b, Vec* out, ptrdiff_t k, const Vec* e)
   {
-    out += block_vecs * k;
     b.preprocess(e + block_twiddles * k);
-    Ops::template store_block8<First>(vector_before(out), b);
+    Ops::template store_block8<First>(reinterpret_cast<Vec*>(block_start<First>(out, k)), b);
   }
 
   /// Does finalize. The spectrum is in the internal order.
