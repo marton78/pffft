@@ -93,6 +93,9 @@ In all builds with this compiler, give the C++ sources `-Wa,-muse-unaligned-vect
 later), as CMake does. Some versions of the compiler write AVX vectors to the stack as if it were aligned
 to 32 bytes. It is aligned to 16 only, so a program can crash.
 
+The GCC project has fixed both problems in the development version of GCC 17. GCC 15 and 16 still have
+them. We have not tested GCC 17 yet, so use both options with every version, also with GCC 17.
+
 ### Several variants by hand
 
 A build without CMake does what the table says. All sources get `PFFFT_DISPATCH`, and include a header
