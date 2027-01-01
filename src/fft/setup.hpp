@@ -417,8 +417,12 @@ template <class L> struct Setup : SETUP_STRUCT
     const int     n    = N / L::lanes;
     AlignedMemory twiddles(size_t(n) * kind.vec_per_elem * sizeof(Vec));
     if (!twiddles) return nullptr;
-    const Factors factors =
-        kind.real ? factorize_real<L>(n, kind.radix6_max) : factorize_complex<L>(n);
+    Factors factors = kind.real ? factorize_real<L>(n, kind.radix6_max) : factorize_complex<L>(n);
+    if constexpr (L::has_split_radix8) {
+      if (!kind.real &&
+          size_t(n) * kind.vec_per_elem * sizeof(Vec) >= tuning.split_radix8_min_complex)
+        factors = Split<L>::split_factors(factors, kind.split_max);
+    }
     return new Setup(N, kind, factors, static_cast<AlignedMemory&&>(twiddles));
   }
 };

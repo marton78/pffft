@@ -63,6 +63,10 @@ struct AvxF64x4
 
   static constexpr int buffer_align = 32;
 
+#if defined(__x86_64__) && defined(__AVX2__) && defined(__FMA__)
+  static constexpr bool split_radix8 = true;
+#endif
+
   // The comment at the top of `pf_ops.h` describes each of the functions below.
 
   static ALWAYS_INLINE(Vec) zero() { return _mm256_setzero_pd(); }

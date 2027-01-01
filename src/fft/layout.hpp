@@ -180,6 +180,14 @@ template <class OpsT>
 constexpr bool zreorder_by_scalars_of<OpsT, std::void_t<decltype(OpsT::zreorder_by_scalars)>> =
     OpsT::zreorder_by_scalars;
 
+/// The member `split_radix8` of a backend: true if split complex transforms can begin with passes
+/// of radix 8 (`simd/pf_ops.h`). Without the member, they cannot.
+template <class OpsT, class = void> constexpr bool split_radix8_of = false;
+/// The version for a backend that has the member.
+template <class OpsT>
+constexpr bool split_radix8_of<OpsT, std::void_t<decltype(OpsT::split_radix8)>> =
+    OpsT::split_radix8;
+
 /// A layout: the types, the operations and the abilities of a backend with a certain number of
 /// lanes. The code of the transforms gets this struct as its template parameter `L`.
 /// @tparam BackendT  the backend: `SimdBackend`
@@ -259,6 +267,9 @@ struct Layout
   /// Whether the layout can split long transforms (`split.hpp`). With eight lanes, only complex
   /// ones are split.
   static constexpr bool has_split = Lanes == 4 || HasSplitTransforms<Ops>::value;
+
+  /// Whether split complex transforms can begin with passes of radix 8 (`Split::split_factors()`).
+  static constexpr bool has_split_radix8 = has_split && split_radix8_of<Ops>;
 
   /// Whether the layout can split long real transforms.
   static constexpr bool has_split_real = Lanes == 4;

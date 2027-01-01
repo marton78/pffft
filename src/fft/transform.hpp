@@ -386,8 +386,8 @@ template <class L> struct Transform
 
   1. The step before the passes and the first pass, in one sweep from the input to `b`
      (`split_top.hpp`). `SplitTop` can do this for every split transform: such a transform has at
-     least three passes, so its first radix is 3, 4 or 5, and the `ido` of this pass is a multiple
-     of 4.
+     least three passes, so its first radix is 3, 4, 5 or 8, and the `ido` of this pass is a
+     multiple of 4.
   2. The transforms of the blocks (`split.hpp`). All of them end in the same array, `a` or `b`.
   3. The last sweep, into the other array. It merges the blocks, fused with the step after the
      passes.
@@ -420,9 +420,11 @@ template <class L> struct Transform
       const SplitTopMode mode =
           ordered ? SplitTopMode::reorder_preprocess : SplitTopMode::preprocess;
       if (in == b && ordered) top = a;
-      // Preprocess needs an array for intermediate results. This is a, or an array on the stack if
-      // the transform is in place.
-      if (in == a || in == b) Split<L>::split_top_stack_ps(*first, mode, in, top, setup->e);
+      // Preprocess needs an array for intermediate results, except before radix 8. This is a, or an
+      // array on the stack if the transform is in place.
+      if (SplitTop<L>::is_radix8(first->ip))
+        Split<L>::split_top_ps(*first, mode, in, top, setup->e, nullptr, 0);
+      else if (in == a || in == b) Split<L>::split_top_stack_ps(*first, mode, in, top, setup->e);
       else Split<L>::split_top_ps(*first, mode, in, b, setup->e, a, SplitTop<L>::chunk_bytes);
     }
 

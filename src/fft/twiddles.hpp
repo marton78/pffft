@@ -335,6 +335,10 @@ turn:
     i = 0 ... ido-1          in a complex transform
     i = 1 ... (ido-1)/2      in a real one
 
+In a pass of radix 8 with twiddles, the 7 twiddles of element i follow each other instead, and then
+come those of element i+1. Only the first passes of split complex transforms are such passes
+(`Split::split_factors()`). `SplitTop` reads their twiddles as one stream, and not as seven.
+
 The twiddles of a leg take ido * vec_per_elem scalars in the memory. So in a real transform, one
 scalar at the end of each leg is not used, or two if `ido` is even.
 
@@ -352,6 +356,16 @@ void pass_twiddles(Roots<L>& roots, const Factors& factors, int vec_per_elem, Sc
   const bool real = vec_per_elem == 1;
   factors.for_each_pass([&](int ip, int l1, int ido) {
     const int first = real ? 1 : 0, pairs = real ? (ido - 1) / 2 : ido;
+    if constexpr (L::has_split_radix8) {
+      if (ip == 8 && ido > 1) {
+        for (int j = 1; j < 8; ++j) {
+          for (int i = 0; i < ido; ++i)
+            roots.get(i * j * l1 * L::lanes, &wa[14 * i + 2 * j - 2], &wa[14 * i + 2 * j - 1]);
+        }
+        wa += 14 * ido;
+        return;
+      }
+    }
     for (int j = 1; j < ip; ++j) {
       // The twiddle for i is the root w(i*step), because N = n*lanes.
       const int step = j * l1 * L::lanes;

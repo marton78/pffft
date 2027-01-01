@@ -408,6 +408,7 @@ foreach( _t test_pffft_cpp test_pffft_cpp_11 test_fft_factors test_cpu_features 
   add_test(NAME ${_t} COMMAND ${_t})
 endforeach()
 add_test(NAME test_accuracy_split COMMAND test_accuracy --split)
+add_test(NAME test_accuracy_split_radix8 COMMAND test_accuracy --radix8)
 
 add_executable( test_simd_variants test_simd_variants.c test_simd_variants_impl.h )
 pffft_test_precisions(test_simd_variants)
@@ -531,6 +532,13 @@ pffft_has_eight_lanes(_eight F64)
 if (_eight AND TARGET test_pffft_double)
   add_test(NAME test_eight_lanes_double COMMAND test_pffft_double --eight-lanes)
 endif()
+# Code for AVX2 and FMA has radix 8 at the beginning of split transforms in
+# both precisions. test_eight_lanes_float tests this for single precision. In
+# double precision AVX2 has no eight lanes, so it needs a test of its own.
+pffft_has_eight_lanes(_avx2 F32)
+if (_avx2 AND NOT PFFFT_TARGET_PROCESSOR STREQUAL "riscv64" AND TARGET test_pffft_double)
+  add_test(NAME test_split_radix8_double COMMAND test_pffft_double --split-radix8)
+endif()
 
 # the variants of an x86-64 build that dispatches at run time (all AVX:
 # x86-64-v3 and up; unless PFFFT_DISABLE_WIDE is defined, single precision runs
@@ -618,6 +626,11 @@ if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
           if (_eight)
             pffft_add_variant_test(test_eight_lanes_${prec} ${k} test_pffft_${prec} --eight-lanes)
           endif()
+          # as for the baseline
+          pffft_has_eight_lanes(_avx2 F32 ${_id})
+          if (_avx2 AND prec STREQUAL "double" AND NOT PFFFT_TARGET_PROCESSOR STREQUAL "riscv64")
+            pffft_add_variant_test(test_split_radix8_double ${k} test_pffft_double --split-radix8)
+          endif()
         endif()
       endif()
     endforeach()
@@ -625,6 +638,7 @@ if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
     pffft_add_variant_test(test_pffft_cpp_11 ${k} test_pffft_cpp_11)
     pffft_add_variant_test(test_accuracy ${k} test_accuracy)
     pffft_add_variant_test(test_accuracy_split ${k} test_accuracy --split)
+    pffft_add_variant_test(test_accuracy_split_radix8 ${k} test_accuracy --radix8)
   endforeach()
 endif()
 

@@ -551,6 +551,7 @@ TuningTest(int N)
     return true;
   }
   base.eight_lanes_max_complex = 0;
+  base.split_radix8_min_complex = size_t(-1);
   pffft::Tuning tuning = base;
   tuning.split_max_real = tuning.split_max_complex = 1024;
 

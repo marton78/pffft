@@ -30,6 +30,10 @@ twiddles. More passes of radix 8 would need twiddles, and transforms with them a
 (docs/tuning.md, "Choices that are the same on all CPUs"). The reason is probably that a butterfly
 of radix 8 with twiddles needs about 40 vectors at a time, more than the CPU has registers.
 
+There is one exception. On x86-64, `Split::split_factors()` can put factors 8 in front of the list
+of a split complex transform. The passes of these factors go over data that is not in the cache. So
+fewer of them save more time than their butterflies cost.
+
 **The order of the passes.** The complex transforms and the backward real transform run the passes
 in the order of the list. The forward real transform runs them in the reverse order. `l1` and `ido`
 of a pass are the same in all of them.
@@ -96,6 +100,16 @@ struct Factors
       }
     }
     assert(product == n);
+  }
+
+  /// Puts a factor 8 in front of the list. The length is 8 times as large then.
+  constexpr void prepend_eight()
+  {
+    assert(count < max_count);
+    for (int k = count; k > 0; --k) radix[k] = radix[k - 1];
+    radix[0]  = 8;
+    count    += 1;
+    length   *= 8;
   }
 
   /**

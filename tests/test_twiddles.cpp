@@ -33,9 +33,10 @@ static double worst  = 0;  // the largest error so far, in ulps
 // With eight lanes, Roots has a second table then.
 template <int Lanes, bool HasReal> struct TestLayout
 {
-  static constexpr int  lanes          = Lanes;
-  static constexpr int  block_twiddles = 2 * (Lanes - 1);
-  static constexpr bool has_real       = HasReal;
+  static constexpr int  lanes            = Lanes;
+  static constexpr int  block_twiddles   = 2 * (Lanes - 1);
+  static constexpr bool has_real         = HasReal;
+  static constexpr bool has_split_radix8 = true;
 
   struct Vec
   {
@@ -114,6 +115,12 @@ static void check_lanes(const ExactRoots& roots, int lanes, int Ncvec, const Sca
 static const Scalar* check_pass(const ExactRoots& roots, int lanes, bool real, int ip, int l1,
                                 int ido, const Scalar* wa)
 {
+  if (!real && ip == 8 && ido > 1) {  // the 7 twiddles of an element follow each other
+    for (int i = 0; i < ido; ++i)
+      for (int j = 1; j < 8; ++j, wa += 2)
+        check(roots, i * j * l1 * lanes, wa[0], wa[1], false);
+    return wa;
+  }
   for (int j = 1; j < ip; ++j) {
     for (int i = real ? 1 : 0; i < (real ? (ido + 1) / 2 : ido); ++i) {
       const Scalar* pair = wa + 2 * (real ? i - 1 : i);
@@ -124,9 +131,10 @@ static const Scalar* check_pass(const ExactRoots& roots, int lanes, bool real, i
   return wa;
 }
 
-// setup_twiddles() for a layout that this build need not have
+// setup_twiddles() for a layout that this build need not have. The complex transform begins with
+// `eights` passes of radix 8, as Split::split_factors() can choose them.
 template <int Lanes, bool HasReal = true>
-static void test_functions(const ExactRoots& roots, bool real, size_t six_max)
+static void test_functions(const ExactRoots& roots, bool real, size_t six_max, int eights = 0)
 {
   using L         = TestLayout<Lanes, HasReal>;
   const int N     = roots.N;
@@ -135,7 +143,9 @@ static void test_functions(const ExactRoots& roots, bool real, size_t six_max)
   const int Ncvec = n * elem / 2;
   if (N % ((real ? 2 : 1) * Lanes * Lanes) != 0) return;
 
-  const Factors factors = real ? factorize_real<L>(n, six_max) : factorize_complex<L>(n);
+  if (n % (1 << 3 * eights) != 0) return;
+  Factors factors = real ? factorize_real<L>(n, six_max) : factorize_complex<L>(n >> 3 * eights);
+  for (int k = 0; k < eights; ++k) factors.prepend_eight();
 
   // The address sanitizer sees an access after the end. What no function writes is not a number.
   const size_t size   = size_t(N) * elem;
@@ -170,15 +180,16 @@ template <class L> static void test_setup(const ExactRoots& roots, const Setup<L
 static void test_setups(const ExactRoots& roots, pffft_transform_t transform)
 {
   if (!is_valid_size(roots.N, transform)) return;
-  // bit 0: no radix 6 in real transforms, no eight lanes; bit 1: split
-  for (int options = 0; options < 4; ++options) {
+  // bit 0: no radix 6 in real transforms, no eight lanes; bit 1: split; bit 2: radix 8 first
+  for (int options = 0; options < 8; ++options) {
     pffft_tuning_t tuning;
     PF_VNAME(default_tuning)(&tuning, sizeof tuning);
-    tuning.radix6_max              = options & 1 ? 0 : size_t(-1);
-    tuning.split_max_real          = options & 2 ? 1024 : size_t(-1);
-    tuning.split_max_complex       = tuning.split_max_real;
-    tuning.eight_lanes_max_complex = options & 1 ? 0 : size_t(-1);
-    SETUP_STRUCT* setup            = make_setup(roots.N, transform, tuning);
+    tuning.radix6_max               = options & 1 ? 0 : size_t(-1);
+    tuning.split_max_real           = options & 2 ? 1024 : size_t(-1);
+    tuning.split_max_complex        = tuning.split_max_real;
+    tuning.eight_lanes_max_complex  = options & 1 ? 0 : size_t(-1);
+    tuning.split_radix8_min_complex = options & 4 ? 0 : size_t(-1);
+    SETUP_STRUCT* setup             = make_setup(roots.N, transform, tuning);
     if (!setup) {
       printf("N %d: no setup\n", roots.N);
       ++errors;
@@ -200,6 +211,10 @@ static void test_length(int N)
       test_functions<4>(roots, real != 0, six_max);
       test_functions<8>(roots, real != 0, six_max);
       if (!real) test_functions<8, false>(roots, false, six_max);
+      for (int eights = 1; !real && eights <= 2; ++eights) {
+        test_functions<4>(roots, false, six_max, eights);
+        test_functions<8>(roots, false, six_max, eights);
+      }
     }
     test_setups(roots, real ? PFFFT_REAL : PFFFT_COMPLEX);
   }
