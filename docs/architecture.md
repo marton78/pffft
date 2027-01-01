@@ -172,7 +172,13 @@ array into *p* blocks. A block that is still larger than the threshold (`split_m
 each division is a **level**. The blocks at the end are the **leaf blocks**. The elements are put in
 order in one sweep for all levels together (**composed**), or in one sweep per level
 (`split_level_sweeps_min_real`, `_complex`). `SplitTop` fuses the top pass of a complex transform
-with the step before it. The results have the same bits as without the split.
+with the step before it. The results have the same bits as without the split, with one exception:
+
+**Radix 8 at the top.** On x86-64 with AVX2, a split complex transform can begin with one or more
+passes of radix 8 (`split_radix8_min_complex`, [tuning.md](tuning.md)). `Split::split_factors()`
+chooses the factors then, and not `factorize_complex()`. The blocks are smaller, or the transform
+has fewer levels. The other factors change the last bits. This is a second kind of radix-8 pass: it
+has twiddles, and is part of `SplitTop`. `CplxPass<L, 8>` has none and can only be the last pass.
 
 ## How to add ...
 

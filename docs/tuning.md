@@ -85,6 +85,12 @@ What a change has to beat:
 
 - Intel, 512 KiB: as good on average, except on Ice Lake server. But real arrays of 512 KiB to 1 MiB
   lost 5 to 15%, mostly at mixed-radix lengths (f64 73728 to 98304, f32 147456 to 192000).
+- Intel, 1 MiB − 1 on the 6975P-C and 8573C: this depends on the pages. Without radix 8, the lengths
+  that it changes gained 4 to 11% with pages of 4 KiB on Linux, and lost 1 to 5% with pages of 2 MiB.
+  On Windows they changed by −3 to +0.3%. With [radix 8](#radix-8-in-split-transforms-split_radix8_min_complex),
+  only arrays of 1 and 8 MiB depend on it. Arrays of 1 MiB gain 1 to 23% then, with both page sizes.
+- Ice Lake server, 512 KiB: +16 to +17% against 1 MiB on Windows too, with pages of 4 KiB. Arrays of
+  576 KiB lose 4 to 12%.
 - Intel, 2 MiB and more: the Xeons lost 5 to 11% on average, and up to 42% at single lengths. The
   i7-8700B was 2.5% (real) and 1.5% (complex) faster from 3 MiB on, but Xeons without a row of their
   own share its row.
@@ -250,6 +256,57 @@ The last pass of a complex transform holds an element [re, im] in a 256-bit regi
 - On all CPUs, also where a 256-bit operation takes two halves. None of those was measured. On Zen
   1, llvm-mca expects 7% fewer to 14% more cycles than with four lanes.
 
+### Radix 8 in split transforms: `split_radix8_min_complex`
+
+Split complex transforms of this size or more begin with radix 8 if they can
+([architecture.md](architecture.md#split-transforms)). They need AVX2 and FMA. f32 also needs eight
+lanes and a multiple of 512 points, and f64 a multiple of 128 points. The passes above the blocks go
+through arrays that are not in the cache. There, one pass of radix 8 is faster than more passes of
+radix 4, and it makes smaller blocks.
+
+The rows for Intel (except CPUs with only E-cores) and for other x86 CPUs have 0 (always). All other
+rows have "never". The row for other x86 CPUs was measured only on the i7-8700B.
+
+This table compares radix 8 with "never", in one library and with the same split limit. It has the
+average over the 21 to 26 lengths from 73728 to 4194304 points (f32) or from 36864 to 2097152 points
+(f64) that change, for nine kinds of transform as [below](#eight-lanes-eight_lanes_max_complex). The
+ranges are over GCC 14 and Clang 22. Windows has clang-cl, and macOS Apple Clang.
+
+| CPU | Pages | f32 | f64 |
+|---|---|---|---|
+| Core i7-8700B, macOS | 4 KiB | +7.0% | +7.4% |
+| Xeon 8370C, Linux | 4 KiB | +10.1 to +10.2% | +10.4 to +11.0% |
+| Xeon 8370C, Linux | 2 MiB | +9.1 to +10.0% | +10.0 to +10.1% |
+| Xeon 8573C, Linux | 4 KiB | +10.7 to +10.8% | +10.0 to +10.3% |
+| Xeon 8573C, Linux | 2 MiB | +10.2 to +11.3% | +10.6 to +10.7% |
+| Xeon 8573C, Windows | 4 KiB | +9.6% | +9.5% |
+| Xeon 6973P-C, Linux | 4 KiB | +8.7 to +9.3% | +9.0 to +9.8% |
+| Xeon 6973P-C, Linux | 2 MiB | +8.6 to +10.7% | +9.5 to +10.0% |
+
+- Over all lengths that are split, also those whose factors stay the same, this is a gain of 5 to 9%.
+- The best length of each run gains 16 to 31%. Seven lengths lose 2 to 4% on average: on the 8370C f32
+  524288 and f64 192000 with pages of 4 KiB, and f32 983040 and 1310720 with pages of 2 MiB. On the
+  6973P-C f32 983040 and f64 491520 with pages of 4 KiB, and f64 655360 with pages of 2 MiB.
+- Every kind of transform gains on average on each CPU: 4 to 15%. Single lengths of one kind lose up to
+  13%, most of them in place.
+- **What decides the gain** is mostly what radix 8 saves: a level and a pass 12% on average, a pass 9 to
+  10%. A level alone gains 11% with pages of 2 MiB on Linux and on Windows, but only 2% with pages of
+  4 KiB on Linux and on macOS. If radix 8 only makes the blocks smaller, transforms gained 10% with
+  pages of 4 KiB on Linux, and nothing with pages of 2 MiB.
+- **The factors** (`Split::split_factors()`). A transform with one split level gets radix 8 only if
+  this saves the level or a pass. Without this rule, f32 262144 was 5 to 7% slower on the 8573C
+  (Windows), and such lengths did not gain on average. If the blocks are larger than 512 KiB, a second
+  factor 8 takes the place of a factor 3, 4 or 5. Without it, f32 arrays of 18, 24 and 30 MiB
+  changed by −12 to +12% on the 8573C. With it, arrays of these sizes gain 8 to 31%.
+- **The split limit stays as it is.** With radix 8 and a limit of 512 KiB, the i7-8700B gained 6 to
+  27% at arrays of 576, 640, 768 and 960 KiB. But arrays of 640 and 750 KiB lost up to 13% on the 8573C
+  and the 6975P-C.
+- **AMD:** the EPYCs split only above 8 MiB. Radix 8 gained 2 to 5% at four lengths there (EPYC 7763
+  and 9V45) and nothing on the 9V74. Smaller blocks were slower.
+- **Arm:** in a trial on the M2, radix 8 gained up to 3.5% at some f32 and f64 lengths and lost 8.5% at
+  f64 4194304. Arm has no such passes.
+- A setup takes 1 to 4% (f32) or 3 to 15% (f64) longer on average.
+
 ### Eight lanes: `eight_lanes_max_complex`
 
 Complex transforms up to this size run with eight lanes, if their length is a multiple of 64. With 0,
@@ -378,13 +435,15 @@ These are constants in the sources. The measurements are here for someone who wa
 | `RealPass<L, 4>::row_max_bytes` (`radix_real_4.hpp`) | 2 KiB | Up to this row length, a pass finishes a block before it starts the next, instead of three sweeps. 2 KiB was up to 3.4% faster than 512 bytes and 1 KiB (EPYC 7763, 9V45, 8192 and 16384 points) |
 | `RealPass<L, 4>::block_loop_min_bytes` | 64 KiB on 64-bit Arm, else 0 | In the L1 cache these loops cost f32 1 to 3.4% with Clang (Neoverse N2, V3, a phone) and f64 1 to 5% on Apple. A few gained there: f64 up to 3.2% with GCC (Neoverse), f32 1.7% (M2) and 2.9% (the phone, below 256 points). Beyond it they gained 2 to 10% (Neoverse V3). On x86 they pay in the cache too, up to 11% (EPYC 7763, GCC) |
 | `SplitTop::chunk_bytes` (`split_top.hpp`) | 128 KiB | The backward pass at the top of a split preprocesses this much of each block at a time. 64 to 512 KiB were equally fast on the M2, 16 to 256 KiB on the MT6878. Without chunks it was up to 12% slower than two sweeps (M2). With chunks of 2 KiB it was also slower than two sweeps |
+| `SplitTop::chunk8_bytes` (`split_top.hpp`) | 64 KiB | The same for passes of radix 8. Their chunks are in the output array, so they need no other one. This matters most for ordered f32 transforms in place. Against radix 3 to 5, these gained 9 to 15% on average with chunks of 64 KiB, 7 to 14% with 16 KiB, and −6 to +10% with 4 KiB (Xeon 8573C on Windows, 6975P-C on Linux). With an array of 16 KiB on the stack for the chunks of all rows, as radix 3 to 5 have it, the change was −16 to +8%. With 64 KiB on the stack it was 0 to +11%, and with two sweeps +6 to +13% |
 | `Split::end_write_streaming` (`split.hpp`) | 128 stores to 16 lines, before each block of 256 KiB or more, from two split levels on | Without it, a Cortex-A78 (MT6878, Clang) ran complex f64 transforms of 196608, 262144, 393216, 552960 and 1048576 points 10 to 18% slower, and 98304 points about 5%. 96 stores were enough. 64 stores, or 128 to one line, had no effect. Before blocks of 96 and 128 KiB the stores cost 4 to 8% (f32 196608 and 262144, f64 98304), and with one split level up to 12% (f64 65536). A call takes 0.12 µs on the A78, 0.2 µs on the A55 and 0.05 µs on the M2. Cortex-A55, Neoverse N2 and EPYC 7763: no difference |
 | the limit for eight streams in `CplxSteps::zreorder` and `RealSteps::zreorder` (`steps_complex.hpp`, `steps_real8.hpp`) | 32 KiB, RISC-V only | `pffft_zreorder()` backward with eight lanes reads one stream after the other if the array is larger. The loop over eight streams took 2.5 times as long at 8192 points (X60, GCC, complex) and lost to four lanes there. Real transforms lost 16% at 16384 points, and gain 48% now. On x86-64, eight streams were faster at most lengths (f32 real) |
 | `Setup::top_interleaved_min_length` (`setup.hpp`) | 48 points | From this length on, the first or last pass of a complex transform also separates or interleaves the real and imaginary parts. At 48 points that gained up to 22% (i7-8700B). At 32 it lost 3 to 8% (i7-8700B, Neoverse N2), but gained 6% on the Xeon 6975P-C and, in f64, on the Cobalt 100 (cl.exe) |
 
-- **One radix-8 pass, the last one** (`factors.hpp`). It needs no twiddles there. As 8, 8, 8, 8,
-  complex transforms of 16384 points ran 15 to 27% slower: a radix-8 butterfly with twiddles needs
-  about 40 vectors at a time.
+- **In the cache, one radix-8 pass, the last one** (`factors.hpp`). It needs no twiddles there. As
+  8, 8, 8, 8, complex transforms of 16384 points ran 15 to 27% slower: a radix-8 butterfly with
+  twiddles needs about 40 vectors at a time. At the top of a split, a pass takes most of its time for
+  memory, and [radix 8 pays](#radix-8-in-split-transforms-split_radix8_min_complex) on Intel.
 - **The top pass of a split transform is fused with the step before it** (`split_top.hpp`). The
   sweep that this saves took 4 to 7% of a transform out of the cache.
 - **A split that keeps streams, and not the four-step algorithm** (`split.hpp`). That one needs
@@ -491,7 +550,7 @@ After a change of these functions, look at the code that GCC and Clang make. Sev
 ## How to measure and choose
 
 ```sh
-python3 benchmarks/tune.py                    # all thresholds but eight lanes; prints the table row
+python3 benchmarks/tune.py                    # the thresholds (see --help); prints the table row
 python3 benchmarks/tune.py --only split       # one of them
 python3 benchmarks/compare_many.py base=HEAD x=HEAD --tune x=split=8m --sizes 1048576
 ```
@@ -500,14 +559,16 @@ python3 benchmarks/compare_many.py base=HEAD x=HEAD --tune x=split=8m --sizes 10
   run the same code. One build per value would also measure where the linker puts the code.
 - **Split thresholds that were not measured** follow from those that were. A transform depends on
   the threshold only through its number of split levels, so `benchmarks/split_sim.py` computes other
-  thresholds from the results of a sweep. `--cases` lists the lengths that change.
+  thresholds from the results of a sweep. `--cases` lists the lengths that change. For complex
+  transforms this needs a sweep without radix 8 (`radix8=never` in each `--tune`).
 - **Change a row only for a clear gain:** more than half a percent of the geometric mean. All
   machines that share the row count the same.
 - **Test mixed lengths before you decide,** such as 96000, 192000, 209952 and 1500000. `tune.py`
   measures 1, 3, 5, 9 and 15 times a power of two. With such lengths only, losses of 5 to 15% once
   went unseen.
-- **Test the bits.** `radix6_max` and `eight_lanes_max_complex` change them, and so does
-  `split_max_complex` where it is the limit of the eight lanes, and for f32 `split_max_real`.
+- **Test the bits.** `radix6_max`, `eight_lanes_max_complex` and `split_radix8_min_complex` change
+  them. So does `split_max_complex` where it is the limit of the eight lanes or where split transforms
+  have radix 8, and for f32 `split_max_real`.
   These need the accuracy run in [accuracy.md](accuracy.md). All other thresholds must leave the
   bits equal: `accuracy.py master . --bits`.
 
