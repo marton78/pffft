@@ -120,13 +120,15 @@ def build_cmake(prefix, configure_args, cmake_args=()):
     return prefix
 
 
-def build(prefix, *, cc="cc", cflags="-O3", host=None, configure_args=(), cmake_args=()):
+def build(prefix, *, cc="cc", cflags="-O3", host=None, configure_args=(), cmake_args=(),
+          precisions=("float", "double")):
     """Build libfftw3f.a and libfftw3.a and fftw3.h into prefix (lib/, include/)
     unless they are already there; return prefix. host is the autoconf --host
     triplet for cross builds, None for native. configure_args carries the SIMD
     flags, chosen by the caller (the target). On Windows (native only) FFTW's
     CMake build makes fftw3f.lib and fftw3.lib instead; cc and cflags do not
-    apply there, cmake_args only there."""
+    apply there, cmake_args only there. precisions leaves out a precision, e.g.
+    double on 32-bit Arm, where FFTW refuses NEON for it (not on Windows)."""
     prefix = Path(prefix).resolve()
     if os.name == "nt" and not host:
         return build_cmake(prefix, configure_args, cmake_args)
@@ -134,6 +136,7 @@ def build(prefix, *, cc="cc", cflags="-O3", host=None, configure_args=(), cmake_
               "--disable-doc"] + ([f"--host={host}"] if host else [])
     args = {"float": common + ["--enable-float", *configure_args],
             "double": common + [a for a in configure_args if a not in FLOAT_ONLY]}
+    args = {prec: args[prec] for prec in precisions}
     # A prefix built with other settings is rebuilt, never measured unnoticed.
     stamp = prefix / "build_fftw.txt"
     recipe = "".join(f"CC={cc} CFLAGS={cflags} configure {' '.join(a)}\n"
