@@ -117,11 +117,11 @@ lengths, and the comparison between the two fails. Check the two kinds of code s
 
 ```sh
 # The four-lane code, split transforms included
-python3 benchmarks/accuracy.py master . --bits --tune '*=eight=0'
+python3 benchmarks/accuracy.py master . --bits --tune '*=eight=0,radix8=never'
 # The eight-lane code. split=never keeps the number of lanes the same if the split limits differ
 python3 benchmarks/accuracy.py master . --bits --no-split --tune '*=split=never'
 # The split transforms with eight lanes (complex f32 on x86-64) give the bits of the ones that are not split
-python3 benchmarks/accuracy.py . . --bits --prec f32 --xform cplx --tune '*=split=never'
+python3 benchmarks/accuracy.py . . --bits --prec f32 --xform cplx --tune '*=split=never,radix8=never'
 # The accuracy of eight lanes against four lanes, in one version
 python3 benchmarks/accuracy.py . . --no-split --tune A=eight=0
 ```
@@ -144,6 +144,27 @@ choices in the code keep it so:
 - If the factors have a 3 and a 4 but no 2, one 4 becomes two 2s, so that the last pass has radix 6
   (`factorize_complex()` in `factors.hpp`). Without this, such lengths were up to 6% less accurate
   (f64, 1920 points).
+
+## Split transforms with a radix 8
+
+On x86-64 with AVX2, split complex transforms can begin with radix 8
+(`split_radix8_min_complex`, [tuning.md](tuning.md#radix-8-in-split-transforms-split_radix8_min_complex)).
+Then they have other factors than without the split, and other bits. So the split library fails its
+check against the default library, unless `radix8=never` is in `--tune`. The accuracy is a check of
+its own:
+
+```sh
+# The accuracy with radix 8 against the same split without it, in one version
+python3 benchmarks/accuracy.py . . --no-split --xform cplx --tune A=split=256k,radix8=never \
+    --tune B=split=256k,radix8=0
+```
+
+Radix 8 is as accurate as the other radices. Over 95 complex lengths up to 2^22, split above 256 KiB,
+the error was 1.001 to 1.003 times (float) and 0.998 to 1.000 times (double) that without it on
+average. At one length it was at most 1.020 times (float) and 1.044 times (double) that (Clang, under
+Rosetta). With blocks of 1 KiB, which no CPU uses, up to half of the passes have radix 8. Then two
+lengths in double precision fail this check (7680 and 4194304 points): their error is 4 to 6% larger
+in one direction, and up to 12% larger forward and backward.
 
 ## Contraction
 

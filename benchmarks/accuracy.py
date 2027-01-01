@@ -37,9 +37,11 @@ of the tolerances.
 On x86-64 with AVX2, and on RISC-V with 256-bit registers, some transforms run
 with eight lanes (real ones in f32 only). Split ones run with four, except
 complex ones in f32 on x86-64. Four lanes give other bits, so the check of the
-split library fails. Check in two runs: the four lanes with --tune '*=eight=0',
-the eight lanes with --no-split --tune '*=split=never' (docs/accuracy.md, "Eight
-lanes").
+split library fails. Check in two runs: the four lanes with
+--tune '*=eight=0,radix8=never', the eight lanes with
+--no-split --tune '*=split=never' (docs/accuracy.md, "Eight lanes"). A radix 8
+at the top of split complex transforms (x86-64 with AVX2) also gives other bits
+than no split. "Split transforms with a radix 8" there has its check.
 
 --cmake A="ARGS" builds A's libraries with these CMake arguments added (B,
 or * for both, likewise): e.g. --cmake B="-DPFFFT_DISABLE_PREFETCH=ON" checks a

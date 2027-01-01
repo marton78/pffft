@@ -363,13 +363,19 @@ jobs:
           # (docs/accuracy.md, "Eight lanes"): the split libraries are held
           # to the four-lane code. The eight lanes are checked unsplit, with
           # split=never on both sides: else the split limit decides which
-          # lengths have eight lanes, and a change of it changes the bits
-          python3 benchmarks/accuracy.py $base . $bits --tune '*=eight=0'
+          # lengths have eight lanes, and a change of it changes the bits.
+          # radix8=never: a radix 8 at the top of a split changes the bits
+          # ("Split transforms with a radix 8" there)
+          python3 benchmarks/accuracy.py $base . $bits --tune '*=eight=0,radix8=never'
           python3 benchmarks/accuracy.py $base . $bits --no-split --tune '*=split=never'
           # The split transforms with eight lanes (complex, f32): they must have
           # the bits of the ones that are not split. Both are of the head, so
           # the base need not be able to split them
-          python3 benchmarks/accuracy.py . . --bits --prec f32 --xform cplx --tune '*=split=never'
+          python3 benchmarks/accuracy.py . . --bits --prec f32 --xform cplx --tune '*=split=never,radix8=never'
+          # A radix 8 at the top of a split (complex) must be as accurate as
+          # the radices of a transform that is not split
+          python3 benchmarks/accuracy.py . . --no-split --xform cplx --tune A=split=256k,radix8=never \
+            --tune B=split=256k,radix8=0
         else
           python3 benchmarks/accuracy.py $base . $bits
         fi
