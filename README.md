@@ -77,6 +77,9 @@ If you move from an older version:
   (`validate_pffft_simd()`, ...) also needs the files of the self-test.
 - **The unordered spectrum can have another order,** also on another CPU with the same library. Do
   not store it or compare it. The ordered spectrum is as before.
+- **`pffft_zreorder()` is slower at a few lengths** on x86-64 CPUs with AVX2, mainly for real
+  transforms of 128 to 384 points in single precision. At 128 points it can take twice as long.
+  Ordered transforms are not slower.
 - **Results can differ in the last bits,** also between CPUs ([The same results
   everywhere](#the-same-results-everywhere)).
 - **Lengths above 2^26 are not valid.** `pffft_is_valid_size()` is false for them. For *N* above
