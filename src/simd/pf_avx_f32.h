@@ -54,6 +54,7 @@ struct AvxF32x8
 
   static constexpr bool real_transforms  = true;  // the functions for steps_real8.hpp
   static constexpr bool split_transforms = true;  // gather_transpose8()
+  static constexpr bool split_radix8     = true;
 
   // The comment at the top of `pf_ops.h` describes each of the functions below.
 

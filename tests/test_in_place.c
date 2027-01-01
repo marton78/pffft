@@ -7,7 +7,8 @@
    passes and with all radices. It takes each length in every SIMD variant that this CPU runs, and
    with the tunings in the list below: with four and with eight lanes, not split and split over one
    or more levels, composed and with a sweep per level, with and without the kernels for large
-   arrays. test_accuracy tests that the results are right. */
+   arrays, with and without radix 8 at the beginning of a split. test_accuracy tests that the
+   results are right. */
 #include "pffft/pffft.h"
 #include "pffft/pffft_double.h"
 
@@ -20,26 +21,32 @@
 
 /* The changes of the default tuning. split: split_max_real and split_max_complex, 0: no change.
    level_sweeps: both split_level_sweeps_min_ fields. large: the thresholds of the kernels for large
-   arrays are 0, so that all arrays count as large. four_lanes: no transform has eight lanes. */
+   arrays are 0, so that all arrays count as large. four_lanes: no transform has eight lanes.
+   radix8: split complex transforms begin with radix 8 where they can, otherwise none does. */
 typedef struct tuning_change {
   const char *name;
   size_t split;
   size_t level_sweeps;
   int large;
   int four_lanes;
+  int radix8;
 } tuning_change;
 
 static const tuning_change changes[] = {
-  {"default",                               0,        0, 0, 0},
-  {"large",                                 0,        0, 1, 0},
-  {"four lanes",                            0,        0, 0, 1},
-  {"four lanes, large",                     0,        0, 1, 1},
-  {"split at 2 KiB, composed",           2048, SIZE_MAX, 0, 1},
-  {"split at 2 KiB, a sweep per level",  2048,        0, 0, 1},
-  {"split at 256 B, composed, large",     256, SIZE_MAX, 1, 1},
-  {"split at 256 B, a sweep per level",   256,        0, 0, 1},
-  {"split at 2 KiB, eight lanes, composed, large",     2048, SIZE_MAX, 1, 0},
-  {"split at 256 B, eight lanes, a sweep per level",    256,        0, 0, 0},
+  {"default",                               0,        0, 0, 0, 0},
+  {"large",                                 0,        0, 1, 0, 0},
+  {"four lanes",                            0,        0, 0, 1, 0},
+  {"four lanes, large",                     0,        0, 1, 1, 0},
+  {"split at 2 KiB, composed",           2048, SIZE_MAX, 0, 1, 0},
+  {"split at 2 KiB, a sweep per level",  2048,        0, 0, 1, 0},
+  {"split at 256 B, composed, large",     256, SIZE_MAX, 1, 1, 0},
+  {"split at 256 B, a sweep per level",   256,        0, 0, 1, 0},
+  {"split at 2 KiB, eight lanes, composed, large",     2048, SIZE_MAX, 1, 0, 0},
+  {"split at 256 B, eight lanes, a sweep per level",    256,        0, 0, 0, 0},
+  {"split at 2 KiB, radix 8, composed, large",         2048, SIZE_MAX, 1, 0, 1},
+  {"split at 2 KiB, radix 8, a sweep per level",       2048,        0, 0, 0, 1},
+  {"split at 256 B, radix 8, composed",                 256, SIZE_MAX, 0, 0, 1},
+  {"split at 256 B, radix 8, a sweep per level, large", 256,        0, 1, 0, 1},
 };
 #define NCHANGES ((int)(sizeof changes / sizeof changes[0]))
 
@@ -54,6 +61,7 @@ static void change_tuning(pffft_tuning_t *t, const tuning_change *c, int variant
     t->whole_lines_min_real = t->whole_lines_min_complex = 0;
   }
   if (c->four_lanes) t->eight_lanes_max_complex = 0;
+  t->split_radix8_min_complex = c->radix8 ? 0 : SIZE_MAX;
 }
 
 #ifdef PFFFT_ENABLE_FLOAT

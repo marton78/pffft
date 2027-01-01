@@ -39,9 +39,9 @@ for both precisions if it applies to both. A new source or header goes into the 
 - Do it once per instruction set whose code changed, and once with GCC, whose code differs most from
   Clang's. The CPU model does not matter. An Apple Mac does NEON, and x86 up to AVX2 under Rosetta.
 - On x86-64 with AVX2, and on RISC-V with 256-bit registers, run the check twice: with
-  `--tune '*=eight=0'` for four lanes, and with `--no-split --tune '*=split=never'` for eight lanes.
-  Without these options it fails. docs/accuracy.md has a third run, for split transforms with eight
-  lanes. Eight lanes of double need a CPU with AVX-512.
+  `--tune '*=eight=0,radix8=never'` for four lanes, and with `--no-split --tune '*=split=never'` for
+  eight lanes. Without these options it fails. docs/accuracy.md has two more runs for split
+  transforms: with eight lanes, and with a radix 8. Eight lanes of double need a CPU with AVX-512.
 - Judge the forward and the backward error, not the round trip: there, the errors of the twiddles
   largely cancel.
 - Do not judge double precision against another library in double precision. Its errors are as large

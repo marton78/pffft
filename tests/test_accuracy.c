@@ -3,13 +3,17 @@
  * on short lengths of every kind of pass. A test program of its own rather
  * than bench_fft --accuracy, so that it runs wherever the tests do, without
  * the benchmarks: in CI on every SIMD backend, emulators included, also
- * with --split (test_accuracy_split). Exits 1 if a check fails.
+ * with --split (test_accuracy_split) and with --radix8
+ * (test_accuracy_split_radix8). Exits 1 if a check fails.
  *
- *   test_accuracy [--split] [--variant=K] [N ...]    (default: the lengths below)
+ *   test_accuracy [--split | --radix8] [--variant=K] [N ...]    (default: the lengths below)
  *
  * --split: every setup splits arrays of more than 1 KiB into blocks
  * (pffft_new_setup_tuned()), so that the split transforms run at every
- * length, as deep as they go.
+ * length, as deep as they go. None of them begins with radix 8, on any CPU:
+ * the results must not depend on the CPU.
+ * --radix8: the same, but complex transforms begin with radix 8 where they can
+ * (split_radix8_min_complex: x86-64 with AVX2 and FMA).
  * --variant=K: every setup runs the K-th SIMD variant built in. A precision
  * that has fewer variants (on 32-bit Arm, double has one), or whose variant K
  * this CPU cannot run, is not tested then. Exits 77 (skipped) if that leaves
@@ -54,7 +58,7 @@ int main(int argc, char **argv) {
   static const int defaults[] = {16,  32,  48,  64,   96,   128,  160,  192,  256,  320,  384,
                                  480, 512, 640, 768, 1024, 1152, 1440, 2048, 2400, 3072, 3200, 4096};
   int sizes[64], nsizes = 0, prec[2] = {0, 0}, xform[2] = {1, 1}, failed;
-  bench_tune tune; /* --split and --variant= */
+  bench_tune tune; /* --split, --radix8 and --variant= */
   char err[256];
   bench_accuracy_lib lib = {"pffft", NULL, NULL};
 #ifdef BENCH_HAVE_F32
@@ -65,8 +69,9 @@ int main(int argc, char **argv) {
 #endif
   memset(&tune, 0, sizeof tune);
   for (int i = 1; i < argc && nsizes < 64; i++) {
-    if (!strcmp(argv[i], "--split")) {
-      tune.set |= BENCH_TUNE_SPLIT_REAL | BENCH_TUNE_SPLIT_COMPLEX;
+    if (!strcmp(argv[i], "--split") || !strcmp(argv[i], "--radix8")) {
+      tune.set |= BENCH_TUNE_SPLIT_REAL | BENCH_TUNE_SPLIT_COMPLEX | BENCH_TUNE_SPLIT_RADIX8;
+      tune.tuning.split_radix8_min_complex = strcmp(argv[i], "--radix8") ? BENCH_TUNE_NEVER : 0;
       tune.tuning.split_max_real = tune.tuning.split_max_complex = 1024;
       lib.tune = &tune;
     } else if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {

@@ -50,7 +50,8 @@ pass of the plan a call begins.
 
 **The results have the same bits as without the split.** The passes are the same, and only the order
 in which they compute the elements is another one. The twiddles are the same too, because those of a
-pass depend only on `ip*ido`.
+pass depend only on `ip*ido`. There is one exception: split complex transforms that begin with radix
+8 have other factors than without the split (`split_factors()`), so their last bits differ.
 
 **One sweep for all levels ("composed").** In the scheme above, each level has a sweep that only
 moves elements: step 3 in the left column, step 1 in the right one. So with three levels, each
@@ -279,6 +280,60 @@ template <class L> struct Split
     return levels;
   }
 
+  /// Blocks of more bytes than this get another factor 8 if the number of levels stays the same
+  /// (`split_factors()`). Intel's CPUs were slower with larger blocks there, although these fit
+  /// into the L2 caches of the Xeons (docs/tuning.md).
+  static constexpr size_t large_block_bytes = 524288;
+
+  /**
+  Chooses the factors of a complex transform that begins with radix 8 if it is split. Only for
+  layouts with `L::has_split_radix8`.
+
+  If the transform is split, its first factors are the radices of the levels. A factor 8 there makes
+  the blocks smaller than a factor 4 or 5, and with factors 8 a transform can have fewer levels or
+  passes.
+
+  A split transform gets one factor 8. There is one exception: if the transform has one level with
+  and without the factor, the factor must save a pass. Otherwise it was not faster. The transform
+  gets more factors 8 if this saves levels, or if its blocks would be larger than
+  `large_block_bytes` and the number of levels stays the same.
+
+  The other factors are those that `factorize_complex()` chooses for the rest of the length.
+
+  For example, a length of 32768 elements is [4, 4, 4, 4, 4, 4, 8]. If it needs blocks of 2048
+  elements, these factors give two levels, 4 and 4. With a factor 8, the list is [8, 4, 4, 4, 4, 4].
+  It has two levels too, 8 and 4, and blocks of 1024 elements. If blocks of 4096 elements are small
+  enough, the factor 8 saves a level.
+
+  After the factors 8, the length must still be a multiple of the number of lanes. `SplitTop` needs
+  this, and it also means that the rest of the list never has a single factor 2 before its last
+  factor.
+
+  @param factors    the factors that `factorize_complex()` chose for the length
+  @param split_max  the size in bytes of the largest array that is not split
+  @returns the new factors, or the same ones
+  */
+  static Factors split_factors(Factors factors, size_t split_max)
+  {
+    static_assert(L::has_split_radix8, "no kernels for these factors");
+    const int n      = factors.length;
+    int       levels = split_levels(factors, 2, split_max);
+    if (!levels) return factors;
+    for (int eights = 1; n % (L::lanes << 3 * eights) == 0; ++eights) {
+      Factors with_eights = factorize_complex<L>(n >> 3 * eights);
+      for (int k = 0; k < eights; ++k) with_eights.prepend_eight();
+      const int l = split_levels(with_eights, 2, split_max);
+      if (l < eights) break;  // a factor 8 behind the levels
+      const bool faster = eights == 1 ? l > 1 || with_eights.count < factors.count
+                                      : split_levels(factors, 2, large_block_bytes) > levels;
+      if (l < levels || (l == levels && faster)) {
+        factors = with_eights;
+        levels  = l;
+      }
+    }
+    return factors;
+  }
+
   /**
   Merges p blocks: `dst[p*m + j] = block j [m]`. For example, with p = 3 and M = 2:
 
@@ -395,11 +450,17 @@ template <class L> struct Split
     const bool leaf = first == plan.leaf();
     if (in == b) {
       assert(direction == PFFFT_BACKWARD);
-      SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, b, first->wa, first->flags);
+      if (SplitTop<L>::is_radix8(first->ip))
+        SplitTop<L>::pass8(first->ido, b, b, first->wa, first->flags, direction);
+      else
+        SplitTop<L>::first_backward_pass_in_place(first->ip, first->ido, b, first->wa,
+                                                  first->flags);
       if (leaf) return Passes<L>::cfftf1_ps(first + 1, plan.end(), b, b, a, sign_of(direction));
     } else {
       if (leaf) return Passes<L>::cfftf1_ps(first, plan.end(), a, a, b, sign_of(direction));
-      Passes<L>::cfft_pass_ps(*first, a, b, sign_of(direction));
+      if (SplitTop<L>::is_radix8(first->ip))
+        SplitTop<L>::pass8(first->ido, a, b, first->wa, first->flags, direction);
+      else Passes<L>::cfft_pass_ps(*first, a, b, sign_of(direction));
     }
     Vec* res = cfft_split_sub_ps(plan, first, b, a, b, direction, composed);
     if (composed) return res;
@@ -692,24 +753,28 @@ template <class L> struct Split
   @param e      the twiddles between the lanes. Not used in the mode `uninterleave`.
   @param tmp    an array for intermediate results. It is neither `in` nor `ch`, and has room for
                 p*chunk bytes, where p is the radix of the pass. An array as large as `in` is always
-                enough. Not used in the mode `uninterleave`.
+                enough. Not used in the mode `uninterleave` and with radix 8.
   @param chunk  the pass has p input rows. The step computes a chunk of each row, so many bytes, and
                 writes it to `tmp`. Then the pass reads these p chunks, and the step goes on with
-                the next ones (`split_top.hpp`). Not used in the mode `uninterleave`.
+                the next ones (`split_top.hpp`). Not used in the mode `uninterleave` and with
+                radix 8.
   */
   static NEVER_INLINE(void) split_top_ps(const Pass& pass, SplitTopMode mode, const Vec* in,
                                          Vec* ch, const Vec* e, Vec* tmp, size_t chunk)
   {
     assert(SplitTop<L>::fused(pass.ip, pass.ido));
     assert(in != ch || mode != SplitTopMode::reorder_preprocess);
-    SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.flags);
+    if (SplitTop<L>::is_radix8(pass.ip))
+      SplitTop<L>::call8(mode, pass.ido, in, ch, pass.wa, e, pass.flags);
+    else SplitTop<L>::call(pass.ip, mode, pass.ido, in, ch, pass.wa, e, tmp, chunk, pass.flags);
   }
 
   /**
   Runs `split_top_ps()` for a backward transform in place.
 
   `in` and `ch` are then the two arrays of the transform, so there is no third one for the
-  intermediate results. They are on the stack, in smaller chunks.
+  intermediate results. They are on the stack, in smaller chunks. Radix 8 needs no array for them,
+  so it does not use this function.
 
   The function is not inlined. Otherwise the array on the stack would belong to every transform, and
   each call of a transform would have to check that the stack is large enough. Short transforms

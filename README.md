@@ -301,8 +301,8 @@ two to four times slower without it. Do not add `-mstrict-align` to other builds
 pffft was faster than PocketFFT, KISS FFT, FFTPACK, Green FFT and Ooura's FFT at nearly every length
 on ten machines from phones to servers, one of them a RISC-V board. FFTW and Apple's vDSP are faster
 in some cases and slower in others. Against Julien Pommier's original, single-precision transforms
-are on average 32 to 56% faster on three Arm devices, and 57 to 97% on three x86 machines. Double
-precision, which the original does not have, gained 35 to 49% and 35 to 90% since version 1.1.0.
+are on average 32 to 56% faster on three Arm devices, and 57 to 98% on three x86 machines. Double
+precision, which the original does not have, gained 35 to 49% and 35 to 92% since version 1.1.0.
 [docs/benchmarks.md](docs/benchmarks.md) has the results and how they were measured,
 [benchmarks/README.md](benchmarks/README.md) how to run the benchmarks yourself.
 

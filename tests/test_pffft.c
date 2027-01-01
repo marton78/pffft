@@ -60,6 +60,8 @@ static const pffft_tuning_t *g_tuning = NULL;
 static const char *g_variant = NULL;
 /* --eight-lanes: see test_eight_lanes() */
 static int g_expect_eight_lanes = 0;
+/* --eight-lanes and --split-radix8: see test_split_radix8() */
+static int g_expect_split_radix8 = 0;
 #define TEST_NEW_SETUP(N, kind) \
   (g_tuning ? PF(new_setup_tuned)(N, kind, g_tuning) : PF(new_setup)(N, kind))
 
@@ -939,6 +941,14 @@ static int test_tuning(void)
 #define EIGHT_LANES_SPLIT (sizeof(pffft_scalar) == 4)
 #endif
 
+/* Whether every build with eight lanes also has radix 8 at the beginning of
+   split transforms: only on x86-64. */
+#ifdef __riscv
+#define SPLIT_RADIX8 0
+#else
+#define SPLIT_RADIX8 1
+#endif
+
 /* Setups with and without eight lanes (eight_lanes_max_complex;
    x86-64 builds for AVX2 and FMA, or AVX-512F and FMA for double; float in
    64-bit RISC-V builds for vector registers of 256 bits; float also real
@@ -977,6 +987,7 @@ static int test_eight_lanes(void)
     eight.eight_lanes_max_complex = bytes;
     eight.split_max_real = bytes;
     eight.split_max_complex = i % 2 ? bytes : bytes - 1; /* does not change the bits of eight lanes */
+    eight.split_radix8_min_complex = (size_t)-1; /* radix 8 would change them */
     /* a real transform without any limit: split_max_complex is not its limit */
     if (real && i % 2 == 0) eight.eight_lanes_max_complex = eight.split_max_real = (size_t)-1;
     four = eight;
@@ -1110,7 +1121,7 @@ static int test_eight_lanes_split(void)
     pffft_scalar *z = PF(aligned_malloc)(bytes), *w = PF(aligned_malloc)(bytes);
     PF(default_tuning)(&t, sizeof t);
     if (g_tuning) t.variant = g_tuning->variant;
-    t.eight_lanes_max_complex = t.split_max_complex = (size_t)-1;
+    t.eight_lanes_max_complex = t.split_max_complex = t.split_radix8_min_complex = (size_t)-1;
     whole = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &t);
     if (!whole || !x || !y || !z || !w) { printf("split eight lanes: no setup for %d\n", N); ret = 1; }
     else {
@@ -1154,6 +1165,101 @@ static int test_eight_lanes_split(void)
     PF(destroy_setup)(whole);
   }
   if (!ret) printf("split transforms with eight lanes gave the bits of the ones that are not split.\n");
+  return ret;
+}
+
+/* Split complex transforms that begin with radix 8 (split_radix8_min_complex;
+   x86-64 builds for AVX2 and FMA). They give the results of the transform that
+   is not split up to rounding: with one split level and with several, both
+   directions, ordered and unordered, in place and out of place, and the
+   convolution. One sweep for all levels, a sweep per level, and the kernels
+   for large arrays all give the same bits. The lengths have a factor of 512 or
+   more, so that eight lanes in single precision and four in double can have
+   radix 8, most of them also twice.
+   Below split_radix8_min_complex, no transform has radix 8: it has the bits of
+   the one that is not split. With --eight-lanes or --split-radix8, the build
+   must have radix 8: then the bits must differ from those at some length. In
+   builds without radix 8, the threshold has no effect. Returns 1 on failure. */
+static int test_split_radix8(void)
+{
+  static const int sizes[] = {512, 1024, 1536, 2560, 4096, 7680, 8192, 12288, 20480, 32768, 61440, 65536, 98304};
+  const int count = (int)(sizeof sizes / sizeof sizes[0]);
+  const double tol = sizeof(pffft_scalar) == 4 ? 1e-6 : 2e-15;
+  int i, c, mode, k, other_bits = 0, ret = 0;
+  for (i = 0; i < count; ++i) {
+    const int N = sizes[i], len = 2 * N;
+    const size_t bytes = (size_t)len * sizeof(pffft_scalar); /* of the array */
+    const size_t splits[] = {1, 2048, 16384, bytes / 9, bytes / 2, bytes - 1};
+    const int nsplits = (int)(sizeof splits / sizeof splits[0]);
+    pffft_tuning_t t;
+    setup_t *whole;
+    pffft_scalar *x = PF(aligned_malloc)(bytes), *y = PF(aligned_malloc)(bytes), *z = PF(aligned_malloc)(bytes);
+    pffft_scalar *w = PF(aligned_malloc)(bytes), *first = PF(aligned_malloc)(bytes);
+    PF(default_tuning)(&t, sizeof t);
+    if (g_tuning) t.variant = g_tuning->variant;
+    /* the same number of lanes in all setups */
+    t.eight_lanes_max_complex = EIGHT_LANES_SPLIT ? (size_t)-1 : 0;
+    t.split_max_complex = (size_t)-1;
+    whole = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &t);
+    if (!whole || !x || !y || !z || !w || !first) { printf("split radix 8: no setup for %d\n", N); ret = 1; }
+    else {
+      for (k = 0; k < len; ++k) x[k] = (pffft_scalar)(k * 7919 % 2003 - 1001) / 1001;
+      for (mode = 0; mode < 9; ++mode) {
+        const int in_place = mode & 4;
+        pffft_direction_t dir = mode & 2 ? PFFFT_BACKWARD : PFFFT_FORWARD;
+        double ref = 0;
+        if (mode == 8) { /* the convolution of x with itself */
+          PF(transform)(whole, x, w, y, PFFFT_FORWARD);
+          PF(zconvolve_scale)(whole, w, w, y, (pffft_scalar)0.5);
+          PF(transform)(whole, y, y, w, PFFFT_BACKWARD);
+        }
+        else if (mode & 1) PF(transform_ordered)(whole, x, y, w, dir);
+        else PF(transform)(whole, x, y, w, dir);
+        for (k = 0; k < len; ++k) ref += (double)y[k] * y[k];
+        for (c = 0; c < 5 * nsplits; ++c) {
+          const int kind = c % 5; /* 4: one byte below the threshold */
+          setup_t *split;
+          double err = 0;
+          t.split_max_complex = splits[c / 5];
+          t.split_level_sweeps_min_complex = kind & 1 ? (size_t)-1 : 0;
+          t.prefetch_min_complex = t.whole_lines_min_complex = kind & 2 ? 0 : (size_t)-1;
+          t.split_radix8_min_complex = kind == 4 ? bytes + 1 : c / 5 % 2 ? bytes : 0;
+          split = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &t);
+          if (!split) { printf("split radix 8: no setup for %d\n", N); ret = 1; continue; }
+          if (mode == 8) {
+            PF(transform)(split, x, w, z, PFFFT_FORWARD);
+            PF(zconvolve_scale)(split, w, w, z, (pffft_scalar)0.5);
+            PF(transform)(split, z, z, w, PFFFT_BACKWARD);
+          } else {
+            if (in_place) memcpy(z, x, bytes);
+            if (mode & 1) PF(transform_ordered)(split, in_place ? z : x, z, w, dir);
+            else PF(transform)(split, in_place ? z : x, z, w, dir);
+          }
+          PF(destroy_setup)(split);
+          for (k = 0; k < len; ++k) err += ((double)z[k] - y[k]) * ((double)z[k] - y[k]);
+          if (!(err <= tol * tol * ref)) { /* also if err is NaN */
+            printf("complex %d, split setting %d, mode %d: radix 8 is off by %g\n", N, c, mode, sqrt(err / ref));
+            ret = 1;
+          }
+          if (kind == 4 ? memcmp(y, z, bytes) : kind && memcmp(first, z, bytes)) {
+            printf("complex %d, split setting %d, mode %d: other bits than %s\n", N, c, mode, kind == 4 ? "without a split" : "with a sweep per level");
+            ret = 1;
+          }
+          if (kind == 0) {
+            memcpy(first, z, bytes);
+            other_bits |= memcmp(y, z, bytes) != 0;
+          }
+        }
+      }
+    }
+    PF(aligned_free)(x); PF(aligned_free)(y); PF(aligned_free)(z); PF(aligned_free)(w); PF(aligned_free)(first);
+    PF(destroy_setup)(whole);
+  }
+  if (g_expect_split_radix8 && SPLIT_RADIX8 && !other_bits) {
+    printf("split radix 8: no transform had it\n");
+    ret = 1;
+  }
+  if (!ret) printf("split transforms that begin with radix 8 are right%s.\n", other_bits ? "" : " (this build has none)");
   return ret;
 }
 
@@ -1244,7 +1350,9 @@ static int test_rows_bits(void)
    lines: CI compares a build with the 256-bit kernels (x86-64, AVX2 and FMA,
    float) with one built with PFFFT_DISABLE_WIDE. Always the default tuning
    and variant (the other options do not apply), with four lanes
-   (eight_lanes_max_complex 0): PFFFT_DISABLE_WIDE leaves out eight lanes too. */
+   (eight_lanes_max_complex 0): PFFFT_DISABLE_WIDE leaves out eight lanes too.
+   No transform begins with radix 8, so that the hashes do not depend on the
+   CPU. */
 static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t n)
 {
   const unsigned char *b = (const unsigned char *)p;
@@ -1269,6 +1377,7 @@ static int print_hashes(void)
       pffft_scalar *x, *y, *z, *w;
       PF(default_tuning)(&tu, sizeof tu);
       tu.eight_lanes_max_complex = 0;
+      tu.split_radix8_min_complex = (size_t)-1;
       if (t == 1) {
         tu.wide_rows_min_real = tu.wide_rows_min_complex = 0;
         tu.wide_rows_max_real = tu.wide_rows_max_complex = (size_t)-1;
@@ -1343,7 +1452,9 @@ static int print_hashes(void)
                          this CPU cannot run it
      --eight-lanes       only test_eight_lanes(), which then fails if a setup
                          does not run eight lanes where the tuning allows them,
-                         and test_eight_lanes_split()
+                         test_eight_lanes_split() and test_split_radix8()
+     --split-radix8      only test_split_radix8(), which then fails if no
+                         transform has radix 8 where the tuning asks for it
      --hash              only print the hashes of the outputs (print_hashes) */
 int main(int argc, char **argv)
 {
@@ -1371,7 +1482,11 @@ int main(int argc, char **argv)
       continue;
     }
     if (!strcmp(argv[i], "--eight-lanes")) {
-      g_expect_eight_lanes = 1;
+      g_expect_eight_lanes = g_expect_split_radix8 = 1;
+      continue;
+    }
+    if (!strcmp(argv[i], "--split-radix8")) {
+      g_expect_split_radix8 = 1;
       continue;
     }
     if (!g_tuning) {
@@ -1448,9 +1563,10 @@ int main(int argc, char **argv)
   }
 
   if (hash) return print_hashes();
-  if (g_expect_eight_lanes) return test_eight_lanes() | test_eight_lanes_split();
+  if (g_expect_eight_lanes) return test_eight_lanes() | test_eight_lanes_split() | test_split_radix8();
+  if (g_expect_split_radix8) return test_split_radix8();
 
-  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes() | test_eight_lanes_split() | test_cpu_describe();
+  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes() | test_eight_lanes_split() | test_split_radix8() | test_cpu_describe();
 
   resNextPw2 = 0;
   resIsPw2 = 0;

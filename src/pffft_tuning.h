@@ -106,7 +106,8 @@ typedef struct tuning_row {
   tuning_rule split_max_real, split_max_complex, prefetch_min_real, prefetch_min_complex, radix6_max,
       whole_lines_min_real, whole_lines_min_complex, split_level_sweeps_min_real, split_level_sweeps_min_complex,
       wide_rows_min_real, wide_rows_min_complex, wide_rows_max_real, wide_rows_max_complex, wide_ri_min_complex,
-      wide_ri4_max_complex, wide_ri6_max_complex, wide_ri8_max_complex, eight_lanes_max_complex;
+      wide_ri4_max_complex, wide_ri6_max_complex, wide_ri8_max_complex, eight_lanes_max_complex,
+      split_radix8_min_complex;
 } tuning_row;
 
 /**
@@ -203,6 +204,20 @@ of 128 and their arrays are not larger than this threshold and `split_max_real`.
 #define EIGHT_LANES NEVER
 #define NO_EIGHT_LANES BYTES(0)
 
+/**
+The threshold for passes of radix 8 at the beginning of split complex transforms,
+`split_radix8_min_complex`. Only x86-64 with AVX2 and FMA has these passes
+(`L::has_split_radix8` in `fft/layout.hpp`). Elsewhere the threshold has no effect.
+
+With `SPLIT_RADIX8`, `Split::split_factors()` can choose radix 8 for split complex transforms of all
+sizes. Intel's CPUs have this value, except those with only E-cores, and so has the row for all
+other x86 CPUs. Of these rows, only Ice Lake server, Xeon and a Core i7-8700B (row "x86") were
+measured. They split above 512 KiB or 1 MiB. `NO_SPLIT_RADIX8` is for all other rows. The AMD EPYCs
+split only above 8 MiB, and gained little with radix 8 there (docs/tuning.md).
+*/
+#define SPLIT_RADIX8 BYTES(0)
+#define NO_SPLIT_RADIX8 NEVER
+
 /** The thresholds that several rows share. Where a line has two values, the first is for real and
     the second for complex transforms. */
 #define XEON_THRESHOLDS(split_max_complex) \
@@ -211,7 +226,7 @@ of 128 and their arrays are not larger than this threshold and `split_max_real`.
   BYTES(32 * KIB),                                     /* radix6_max */ \
   X86_WHOLE_LINES(BYTES(32 * KIB), NEVER),             /* whole_lines_min */ \
   NEVER, NEVER,                                        /* split_level_sweeps_min */ \
-  WIDE_ROWS, WIDE_RI, EIGHT_LANES
+  WIDE_ROWS, WIDE_RI, EIGHT_LANES, SPLIT_RADIX8
 
 #define E_CORE_THRESHOLDS \
   BYTES(1 * MIB), BYTES(1 * MIB),                      /* split_max */ \
@@ -219,7 +234,7 @@ of 128 and their arrays are not larger than this threshold and `split_max_real`.
   BYTES(32 * KIB),                                     /* radix6_max */ \
   NEVER, NEVER,                                        /* whole_lines_min */ \
   NEVER, NEVER,                                        /* split_level_sweeps_min */ \
-  NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES
+  NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES, NO_SPLIT_RADIX8
 
 #define NEOVERSE_THRESHOLDS \
   NEVER, BYTES(8 * MIB),  /* split_max */ \
@@ -227,7 +242,7 @@ of 128 and their arrays are not larger than this threshold and `split_max_real`.
   BYTES(32 * KIB),        /* radix6_max */ \
   NEVER, NEVER,           /* whole_lines_min */ \
   NEVER, NEVER,           /* split_level_sweeps_min */ \
-  WIDE_ROWS, WIDE_RI, EIGHT_LANES
+  WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_SPLIT_RADIX8
 
 #define CORTEX_THRESHOLDS \
   BYTES(256 * KIB), BYTES(256 * KIB),                   /* split_max */ \
@@ -235,7 +250,7 @@ of 128 and their arrays are not larger than this threshold and `split_max_real`.
   BYTES(32 * KIB),                                      /* radix6_max */ \
   ARM_WHOLE_LINES(BYTES(128 * KIB), BYTES(128 * KIB)),  /* whole_lines_min */ \
   BLOCKS(25), BLOCKS(0),                                /* split_level_sweeps_min */ \
-  WIDE_ROWS, WIDE_RI, EIGHT_LANES
+  WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_SPLIT_RADIX8
 
 /* Without the thresholds for the row kernels, the [re | im] kernels and eight lanes. The rows for
    AMD and Hygon add these thresholds, because they are not the same in all of these rows. */
@@ -257,17 +272,17 @@ static const tuning_row tuning_rows[] = {
      slower with so many blocks. Zen 3 has two rows of its own because of the row kernels
      (ZEN3_WIDE_ROWS). Zen 1 and Hygon have neither row kernels nor eight lanes (NO_WIDE_ROWS,
      NO_EIGHT_LANES). */
-  {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1900, 0x190F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
-  {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1920, 0x195F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
-  {"AMD Zen 1", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x172F, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
-  {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
-  {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES},
+  {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1900, 0x190F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_SPLIT_RADIX8},
+  {"AMD Zen 3", PFFFT_CPU_X86, X86_AMD, 0x1920, 0x195F, ZEN_THRESHOLDS, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_SPLIT_RADIX8},
+  {"AMD Zen 1", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x172F, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES, NO_SPLIT_RADIX8},
+  {"AMD Zen", PFFFT_CPU_X86, X86_AMD, 0x1700, 0x1FFF, ZEN_THRESHOLDS, WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_SPLIT_RADIX8},
+  {"Hygon Dhyana", PFFFT_CPU_X86, X86_HYGON, 0x1800, 0x18FF, ZEN_THRESHOLDS, NO_WIDE_ROWS, WIDE_RI, NO_EIGHT_LANES, NO_SPLIT_RADIX8},
   /* Intel's Ice Lake server cores: the Xeon 8370C has model 0x6a, others have 0x6c. They differ
      from the later Xeons below in complex transforms, which prefetch only from 1 MiB on, store
      whole lines, and are split above 512 KiB: their L2 cache is smaller. The limits of the row
      kernels are those of Zen 3. */
   {"Intel Ice Lake server", PFFFT_CPU_X86, X86_INTEL, 0x066a, 0x066c,
-   BYTES(1 * MIB), BYTES(512 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(1 * MIB), BYTES(512 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(1 * MIB), BYTES(32 * KIB), X86_WHOLE_LINES(BYTES(32 * KIB), BYTES(32 * KIB)), NEVER, NEVER, ZEN3_WIDE_ROWS, WIDE_RI, EIGHT_LANES, SPLIT_RADIX8},
   /* Intel's server cores from Sapphire Rapids on (models 0x8f, 0xad, 0xae and 0xcf). Prefetches
      make them faster from half of the L1 data cache on. Whole-line stores help only real
      transforms. Arrays larger than split_max_complex are split. So with 1 MiB - 1, a complex
@@ -277,7 +292,7 @@ static const tuning_row tuning_rows[] = {
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06ad, 0x06ae, XEON_THRESHOLDS(BYTES(1 * MIB - 1))},
   {"Intel Xeon", PFFFT_CPU_X86, X86_INTEL, 0x06cf, 0x06cf, XEON_THRESHOLDS(BYTES(1 * MIB - 1))},
   /* Intel's CPUs that have only E-cores. They have the thresholds of the row "x86" below, but no
-     row kernels and no eight lanes. */
+     row kernels, no eight lanes and no radix 8 in split transforms. */
   {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06af, 0x06af, E_CORE_THRESHOLDS},
   {"Intel Xeon E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06b6, 0x06b6, E_CORE_THRESHOLDS},
   {"Intel E-cores", PFFFT_CPU_X86, X86_INTEL, 0x06be, 0x06be, E_CORE_THRESHOLDS},
@@ -286,7 +301,7 @@ static const tuning_row tuning_rows[] = {
      is also for server Xeons that have no row of their own, and the Xeons that were measured were
      slower with a limit of 2 MiB or more. So the limit is 1 MiB. */
   {"x86", PFFFT_CPU_X86, 0, 0, 0xFFFFFFFF,
-   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES, SPLIT_RADIX8},
 
   /* ---- Arm ---- */
 
@@ -294,7 +309,7 @@ static const tuning_row tuning_rows[] = {
      Complex transforms are not faster with whole lines. With 25 or more leaf blocks, they sweep
      once per level, as on AMD Zen. */
   {"Apple", PFFFT_CPU_ARM, 0x61, 0, 0xFFFFFFFF,
-   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(128 * KIB), NEVER, NEVER, BLOCKS(25), WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(128 * KIB), NEVER, NEVER, BLOCKS(25), WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_SPLIT_RADIX8},
   /* Arm's Neoverse cores for servers: N1 (0xd0c), V1 (0xd40), N2 (0xd49), V2 (0xd4f), V3AE and V3
      (0xd83 and 0xd84) and N3 (0xd8e). Microsoft's Cobalt 100 is an N2. These servers have a large
      and fast system cache. So real transforms are never split, and complex ones only above 8 MiB.
@@ -316,7 +331,7 @@ static const tuning_row tuning_rows[] = {
   BYTES(32 * KIB),                          /* radix6_max */ \
   NEOVERSE_N2_WHOLE_LINES,                  /* whole_lines_min */ \
   NEVER, NEOVERSE_N2_LEVEL_SWEEPS_COMPLEX,  /* split_level_sweeps_min */ \
-  WIDE_ROWS, WIDE_RI, EIGHT_LANES
+  WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_SPLIT_RADIX8
 
   {"Arm Neoverse N1", PFFFT_CPU_ARM, 0x41, 0xd0c, 0xd0c, NEOVERSE_THRESHOLDS},
   {"Arm Neoverse", PFFFT_CPU_ARM, 0x41, 0xd40, 0xd40, NEOVERSE_THRESHOLDS},
@@ -359,11 +374,11 @@ static const tuning_row tuning_rows[] = {
 
      Other RISC-V CPUs get the last row of the table. None of them was measured. */
   {"SpacemiT X60", PFFFT_CPU_RISCV, 0x710, 0x58000001, 0x58000001,
-   BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, BYTES(512 * KIB - 1)},
+   BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, BYTES(512 * KIB - 1), NO_SPLIT_RADIX8},
 
   /* ---- All other CPUs ---- */
   {"other", PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF,
-   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES},
+   BYTES(8 * MIB), BYTES(8 * MIB), NEVER, NEVER, BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES, NO_SPLIT_RADIX8},
 };
 
 #endif /* PFFFT_TUNING_H */

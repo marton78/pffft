@@ -99,6 +99,8 @@ that stands here in parentheses.
 - `split_transforms` (false): only for a struct with eight lanes. This constant is true if long
   complex transforms with eight lanes are split (`src/fft/split.hpp`). Then the struct has
   `gather_transpose8()`. (A struct with four lanes always splits, and does not have the constant.)
+- `split_radix8` (false): true if split complex transforms can begin with passes of radix 8
+  (`src/fft/split.hpp`). Such a pass needs many registers and FMA instructions.
 - `pair_access` (`PairAccess::none`): says where the transforms use the functions for pairs of
   scalars below. `pf_ops_settings.h` has the values.
 - `whole_lines` (true): false if the passes must never store whole cache lines with this backend,
