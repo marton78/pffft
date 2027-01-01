@@ -67,9 +67,11 @@ extern "C" {
 
     Results. Most fields choose between ways that give the same bits. These
     can change the last bits: radix6_max, eight_lanes_max_complex,
-    split_max_complex in double precision and on RISC-V, split_max_real in
-    single precision (if eight_lanes_max_complex is SIZE_MAX, transforms above
-    these limits run with four lanes), and variant.
+    split_radix8_min_complex, split_max_complex in double precision and on
+    RISC-V, split_max_real in single precision (if eight_lanes_max_complex is
+    SIZE_MAX, transforms above these limits run with four lanes), and variant.
+    If split_radix8_min_complex is not SIZE_MAX, split_max_complex changes the
+    bits in single precision too.
   */
   typedef struct pffft_tuning_t {
     /* The size of the struct in bytes, as far as both the caller and the
@@ -159,6 +161,16 @@ extern "C" {
        Their unordered spectrum has another order (pffft.h). Without effect
        in other builds, and with PFFFT_DISABLE_WIDE. */
     size_t eight_lanes_max_complex;
+    /* x86-64 builds or variants for AVX2 and FMA: split complex transforms
+       from this size on can begin with one or more passes of radix 8. The
+       library chooses these passes only for some lengths (docs/tuning.md).
+       In single precision, only transforms with eight lanes can have them,
+       and only if the length is a multiple of 512. In double precision, only
+       transforms with four lanes can have them, and only if the length is a
+       multiple of 128.
+       Without effect in other builds, and in single precision with
+       PFFFT_DISABLE_WIDE. */
+    size_t split_radix8_min_complex;
   } pffft_tuning_t;
 
   /* The smallest power of 2 that is not below N, for N from 1 to 2^30. */

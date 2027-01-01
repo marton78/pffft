@@ -25,6 +25,7 @@ int SPLIT_DEPTH_FN(int n, int cplx, size_t split_max_real, size_t split_max_comp
   SPLIT_DEFAULT(&t, sizeof t);
   t.split_max_real = split_max_real;
   t.split_max_complex = split_max_complex;
+  t.split_radix8_min_complex = size_t(-1);  // with radix 8, the same depth can have other factors
   s = SPLIT_NEW(n, cplx ? PFFFT_COMPLEX : PFFFT_REAL, &t);
   if (!s) return -1;
   depth = MainApi::as_setup(s)->plan.levels;

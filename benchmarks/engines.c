@@ -67,7 +67,8 @@ typedef char bench_tuning_layout_matches_pffft_tuning_t[
   offsetof(bench_tuning, split_level_sweeps_min_complex) == offsetof(pffft_tuning_t, split_level_sweeps_min_complex) &&
   offsetof(bench_tuning, wide_rows_max_complex) == offsetof(pffft_tuning_t, wide_rows_max_complex) &&
   offsetof(bench_tuning, wide_ri8_max_complex) == offsetof(pffft_tuning_t, wide_ri8_max_complex) &&
-  offsetof(bench_tuning, eight_lanes_max_complex) == offsetof(pffft_tuning_t, eight_lanes_max_complex)
+  offsetof(bench_tuning, eight_lanes_max_complex) == offsetof(pffft_tuning_t, eight_lanes_max_complex) &&
+  offsetof(bench_tuning, split_radix8_min_complex) == offsetof(pffft_tuning_t, split_radix8_min_complex)
   ? 1 : -1];
 
 /* the array in which a pair leaves its result */
@@ -133,6 +134,7 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   b.wide_ri6_max_complex = t.wide_ri6_max_complex;
   b.wide_ri8_max_complex = t.wide_ri8_max_complex;
   b.eight_lanes_max_complex = t.eight_lanes_max_complex;
+  b.split_radix8_min_complex = t.split_radix8_min_complex;
   bench_tune_apply(tune, &b);
   t.split_max_real = b.split_max_real;
   t.split_max_complex = b.split_max_complex;
@@ -153,6 +155,7 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   t.wide_ri6_max_complex = b.wide_ri6_max_complex;
   t.wide_ri8_max_complex = b.wide_ri8_max_complex;
   t.eight_lanes_max_complex = b.eight_lanes_max_complex;
+  t.split_radix8_min_complex = b.split_radix8_min_complex;
   return t;
 }
 

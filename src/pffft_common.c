@@ -612,6 +612,7 @@ PFFFT_HIDDEN void pffft_priv_cpu_tuning(pffft_tuning_t *t) {
   t->wide_ri6_max_complex = rule_value(&r->wide_ri6_max_complex, &c);
   t->wide_ri8_max_complex = rule_value(&r->wide_ri8_max_complex, &c);
   t->eight_lanes_max_complex = rule_value(&r->eight_lanes_max_complex, &c);
+  t->split_radix8_min_complex = rule_value(&r->split_radix8_min_complex, &c);
   /* 0 stands for the best variant that the CPU can run. So a program can save these thresholds and
      use them on any other CPU. */
   t->variant = 0;
