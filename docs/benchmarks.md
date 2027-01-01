@@ -1,8 +1,8 @@
 # Benchmark results
 
-These are measurements from December 2026: pffft against other FFT libraries on ten machines, and
-against pffft 1.1.0. The page [benchmarks/README.md](../benchmarks/README.md) says how to measure
-yourself.
+These are measurements from December 2026 and January 2027: pffft against other FFT libraries on ten
+machines, and against pffft 1.1.0. The page [benchmarks/README.md](../benchmarks/README.md) says how
+to measure yourself.
 
 - [Compared with other libraries](#compared-with-other-libraries)
 - [Compared with Julien Pommier's original (pffft 1.1.0)](#compared-with-julien-pommiers-original-pffft-110)
@@ -22,10 +22,10 @@ that there is no such library on the machine.
 | MediaTek MT6878, Android | 1.29 | 1.71 | - | 2.41 | 5.34 | 2.70 | 2.90 | 2.32 |
 | Arm Neoverse N2, Linux | 1.36 | 1.85 | - | 2.10 | 5.40 | 3.04 | 5.37 | 2.60 |
 | Microsoft Cobalt 100 (Neoverse N2), Windows, clang-cl | - | - | - | 2.71 | 5.19 | 2.87 | - | 2.56 |
-| Intel Xeon 6975P-C, Linux | 0.88 | 1.35 | - | 2.43 | 8.51 | 3.43 | 5.66 | 3.46 |
-| Intel Xeon Platinum 8573C, Windows, clang-cl | 1.10 | 2.00 | - | 4.22 | 6.98 | 3.33 | - | 2.91 |
-| AMD EPYC 9V45, Linux | 0.97 | 1.87 | - | 2.15 | 9.53 | 3.94 | 7.27 | 4.05 |
-| Intel Core i7-8700B, macOS (VM) | 1.14 | 1.87 | 1.03 | 2.90 | 6.58 | 3.14 | 4.11 | 2.14 |
+| Intel Xeon 6975P-C, Linux | 0.93 | 1.43 | - | 2.57 | 9.52 | 3.62 | 6.49 | 3.70 |
+| Intel Xeon Platinum 8573C, Windows, clang-cl | 1.13 | 2.09 | - | 4.48 | 7.61 | 3.52 | - | 3.10 |
+| AMD EPYC 9V45, Linux | 1.03 | 1.97 | - | 2.27 | 10.72 | 4.18 | 8.56 | 4.38 |
+| Intel Core i7-8700B, macOS (VM) | 1.15 | 1.93 | 1.07 | 2.99 | 6.87 | 3.27 | 4.52 | 2.25 |
 | SpacemiT X60 (RISC-V), Linux | 1.23 | 2.44 | - | 2.27 | 5.66 | 3.04 | 4.16 | 1.89 |
 
 The means cover fewer cases for some libraries. KISS FFT and Green FFT were measured in single
@@ -36,11 +36,12 @@ The numbers in the following paragraphs cover the first nine machines. [RISC-V](
 section below.
 
 **The portable libraries.** pffft was faster than PocketFFT, KISS FFT, FFTPACK, Green FFT and
-Ooura's FFT in 4759 of 4760 cases. In the other one, Ooura's FFT was 5.7% faster: double precision
-on the Core i7, at complex n = 524288. Results at such lengths vary from run to run there.
+Ooura's FFT in 4756 of 4760 cases. In the other four, Ooura's FFT was 2.0 to 6.1% faster: double
+precision on the Core i7, at complex n = 262144, 524288 and 2^20, and at real n = 2^20. Results at
+such lengths vary from run to run there.
 
 Three of the five have double precision. For long transforms (powers of two from 2^18), Ooura's FFT
-is the closest of these on eight of the nine machines: on average, pffft was 1.04 to 1.85 times as
+is the closest of these on eight of the nine machines: on average, pffft was 1.03 to 1.85 times as
 fast. On the EPYC 9V45, PocketFFT is the closest (1.50).
 
 **FFTW** can plan a transform in different ways. `FFTW_ESTIMATE` plans at once, as pffft does.
@@ -48,15 +49,16 @@ fast. On the EPYC 9V45, PocketFFT is the closest (1.50).
 This time is not in the results, so they favour `FFTW_MEASURE`. The numbers in brackets, here and
 for vDSP, are means as in the table. Single lengths can differ much from them.
 
-- pffft was faster than `FFTW_ESTIMATE` on every machine with FFTW, in real (1.48 to 2.01) and
-  complex transforms (1.24 to 2.01).
-- Real transforms: pffft was faster than `FFTW_MEASURE` on the Arm machines (1.22 to 1.55), on the
-  Core i7 (1.29), on the Xeon Platinum 8573C (1.18) and on the EPYC 9V45 (1.04). `FFTW_MEASURE` was
-  faster on the Xeon 6975P-C (0.98).
+- pffft was faster than `FFTW_ESTIMATE` on every machine with FFTW, in real (1.54 to 2.27) and
+  complex transforms (1.24 to 2.07).
+- Real transforms: pffft was faster than `FFTW_MEASURE` on every machine with FFTW: on the Arm
+  machines (1.22 to 1.55), on the Core i7 (1.32), on the Xeon Platinum 8573C (1.26), on the EPYC
+  9V45 (1.20) and on the Xeon 6975P-C (1.10). In double precision alone, they were as fast as each
+  other on the Xeon 6975P-C (1.01).
 - Complex transforms: `FFTW_MEASURE` was faster on the M2 (0.95), on the Xeon 6975P-C (0.79) and on
-  the EPYC 9V45 (0.90). pffft was faster on the MediaTek phone (1.12), the Neoverse N2 (1.19) and
-  the Xeon Platinum 8573C (1.04). On the iPhone (0.99) and the Core i7 (1.01) they were as fast as
-  each other.
+  the EPYC 9V45 (0.89). pffft was faster on the MediaTek phone (1.12) and the Neoverse N2 (1.19). On
+  the Xeon Platinum 8573C (1.02), the iPhone (0.99) and the Core i7 (0.99), they were about as fast
+  as each other.
 
 **vDSP** is Apple's FFT.
 
@@ -64,10 +66,10 @@ for vDSP, are means as in the table. Single lengths can differ much from them.
   the iPhone (1.04). It uses their AMX matrix unit, which all cores of a cluster share. So one
   thread at a time gains from AMX, while pffft runs on every core. AMX can also lower the clock of
   the chip: by up to 8% on the M2 and on the iPhone. The results count that against vDSP ([How it
-  was measured](#how-it-was-measured)). On the Intel Mac, they were nearly as fast as each other
-  (0.98 and 0.99).
+  was measured](#how-it-was-measured)). On the Intel Mac, pffft was faster in real transforms
+  (1.11), and they were as fast as each other in complex ones (1.01).
 - Double precision: pffft was faster on Apple's chips (1.28 to 1.70). On the Intel Mac, pffft was
-  faster in real transforms (1.25) and slower in complex ones (0.91).
+  faster in real transforms (1.25) and slower in complex ones (0.93).
 
 ### RISC-V
 
@@ -114,13 +116,13 @@ double. The last column is the smallest gain of a single case.
 | Apple M2 | 51.7% faster | 33.8% faster | 5.9% (f64 complex 524288) |
 | iPhone 11 Pro | 46.6% | 36.2% | 13.8% (f32 real 737280) |
 | MediaTek MT6878 | 39.3% | 48.2% | 10.5% (f64 complex 65536) |
-| Intel Xeon 6975P-C, GCC | 81.1% | 75.5% | 19.2% (f32 real 1024) |
-| Intel Core i7-8700B, Clang | 80.9% | 57.5% | 18.6% (f64 real 1024) |
-| AMD EPYC 7763, GCC | 67.5% | 39.8% | 13.4% (f64 real 737280) |
+| Intel Xeon 6975P-C, GCC | 87.7% | 82.5% | 24.2% (f32 real 4000) |
+| Intel Core i7-8700B, Clang | 83.0% | 57.4% | 17.4% (f64 complex 96000) |
+| AMD EPYC 7763, GCC | 72.4% | 45.9% | 12.5% (f64 real 737280) |
 | SpacemiT X60, GCC (scalar code in 1.1.0) | 193.7% | 178.4% | 51.5% (f64 real 1024) |
 
-For single precision alone, these averages are 32 to 56% on the Arm devices and 43 to 90% on the x86
-machines. For double precision they are 35 to 49% and 36 to 91%.
+For single precision alone, these averages are 32 to 56% on the Arm devices and 57 to 97% on the x86
+machines. For double precision they are 35 to 49% and 35 to 90%.
 
 The SpacemiT X60 is a special case. Version 1.1.0 has no vector code for RISC-V, so its row compares
 vectors with scalar code. The charts, the averages for single and double precision and the largest
@@ -129,15 +131,20 @@ gains below leave it out.
 The Core i7 and the EPYC are shared virtual machines, and their results at long lengths vary from
 run to run. In five earlier runs on the Core i7, all of the same code, the averages from n = 4096
 differed by up to 5 percentage points and the gains at single lengths by up to 36. The table shows
-one run per machine. On the EPYC 7763, complex transforms in single precision from n = 48000 to 2^20
-were 6 to 17% slower in this run than in an earlier one with older code. Timed side by side on such
-a machine, both versions are equally fast, so the code is not the cause.
+one run per machine.
+
+The EPYC 7763 had two runs. The table and the chart show the second one. The first one gave 50.0%
+from n = 4096. But above 2^20 points, its times were longer, on average by 36% for 1.1.0 and by 23%
+for the new version, and they varied more between the trials. In the second run, complex transforms
+in single precision from n = 48000 to 2^20 were up to 17% slower than in an earlier run with older
+code. Timed side by side on such a machine, the versions are equally fast at these lengths, so the
+code is not the cause.
 
 Some of the largest gains:
 
-- 291% at f32 real 32 and 288% at f64 real 32, both on the Core i7;
+- 291% at f32 real 32 and 256% at f64 real 32, both on the Core i7;
 - 224% at f64 real 32 on the EPYC 7763, and 187% at f32 real 32 on the M2;
-- 165% at f64 complex 256 on the Xeon, which uses eight lanes there;
+- 163% at f64 complex 256 on the Xeon, which uses eight lanes there;
 - 152% at f32 real 524288 on the Xeon, where pffft now splits the transform into blocks;
 - 136% at f32 real 2^20 on the MediaTek phone, for the same reason.
 
@@ -148,7 +155,8 @@ What made the difference:
 - a radix-8 or radix-6 last pass, which saves one pass at many lengths;
 - the reordering of the spectrum in the same sweep as the first or last pass;
 - long transforms that run in blocks, so that each block stays in the cache;
-- 256-bit and 512-bit vectors on x86-64, with eight lanes for many complex transforms;
+- 256-bit and 512-bit vectors on x86-64, with eight lanes for many complex transforms, and in single
+  precision for many real ones;
 - prefetches and stores of whole cache lines, chosen for the CPU ([tuning.md](tuning.md));
 - NEON code for double precision, where 1.1.0 emulated AVX;
 - vector code for RISC-V, with eight lanes for many transforms in single precision;
@@ -167,7 +175,7 @@ The charts show the speed in GFLOPS on a logarithmic scale over the length n. Hi
   points.
 - **Grey vertical lines** mark the lengths at which four arrays of n samples fill the L1, L2 and L3
   caches. That is about what a transform works on. They are missing where the cache sizes are not
-  known.
+  known, or where the length is not on the chart.
 
 If cycles were counted, the subtitle gives the clock that converted them to time.
 
@@ -242,7 +250,8 @@ The versions of pffft:
 | iPhone 11 Pro | 529a7aa |
 | SpacemiT X60, real float transforms | ccadbef |
 | SpacemiT X60, the others | cba52fc |
-| the other machines | aea74f8 |
+| MediaTek MT6878, Neoverse N2 and Cobalt 100 | aea74f8 |
+| the x86 machines | ffc4adf |
 
 2a5d736 adds one change to aea74f8, in ordered backward complex transforms. The M2 ran a slightly
 older state of 2a5d736, which has the same machine code on Apple's CPUs. 529a7aa adds only changes
@@ -250,6 +259,14 @@ for RISC-V to 2a5d736. The chart for the Arm devices calls all three versions "m
 the same code as aea74f8. ccadbef adds eight lanes for real transforms in single precision on
 RISC-V. The measured code was a slightly older state of it, which is as fast (0.2% difference on
 average).
+
+ffc4adf adds changes for x86-64: eight lanes for real transforms in single precision and for split
+complex ones, earlier splits of complex transforms on the Xeon Platinum 8573C (and on the 8370C,
+which is not on this page), and more prefetches in single-precision real transforms on Intel CPUs.
+On 64-bit Arm, these changes do not alter the machine code of the transforms. On RISC-V, some loops
+of real transforms with eight lanes use other registers, and one loop has two instructions less.
+This was not timed. ffc4adf also contains a clean-up of the source code, which changed the machine
+code of some functions around the passes.
 
 To repeat a measurement:
 
