@@ -65,6 +65,8 @@ of a library.
 #include "../pffft_config.h"
 #include "../simd/pf_backend.h"
 #include "chosen_kernels.hpp"
+#include "named_lengths.hpp"
+#include "pffft_types.h"
 
 #include <type_traits>
 
@@ -216,6 +218,21 @@ struct Layout
   /// The number of scalars in a vector.
   static constexpr int lanes = Lanes;
 
+  /// Whether the layout with eight lanes of this copy can run real transforms.
+  static constexpr bool eight_real = HasRealTransforms<typename BackendT::template Ops<8>>::value;
+
+  /// What the lengths of this library need from the layout (`named_lengths.hpp`).
+  static constexpr NamedNeeds needs = named_needs<Scalar>(Lanes, BackendT::has_eight, eight_real);
+
+  /// Says whether the layout can get a transform, as `layout_can_get()` describes it.
+  /// @param N     the length
+  /// @param real  true for a real transform
+  /// @returns true if it can
+  static constexpr bool can_get(int N, bool real)
+  {
+    return layout_can_get(Lanes, BackendT::has_eight, eight_real, N, real);
+  }
+
   /// The number of vectors in a block of the steps before and after the passes. A block has lanes *
   /// lanes complex numbers: `lanes` vectors of real parts and as many of imaginary parts.
   static constexpr int block_vecs = 2 * Lanes;
@@ -262,7 +279,7 @@ struct Layout
   static constexpr bool store_by_pairs = pair_access_of<Ops> == PairAccess::loads_and_stores;
 
   /**
-  Whether the layout has the real transforms. Every layout has the complex ones.
+  Whether the layout has the real transforms.
 
   A function with a branch for real transforms tests `has_real` twice:
 
@@ -273,18 +290,27 @@ struct Layout
   In a layout without real transforms, the first test makes the condition a constant, so the program
   does not test `transform`. The second one removes the code in the branch, which would not compile.
   */
-  static constexpr bool has_real = Lanes != 8 || HasRealTransforms<Ops>::value;
+  static constexpr bool has_real = (Lanes != 8 || HasRealTransforms<Ops>::value) && needs.real;
+
+  /// Whether the layout has the complex transforms. Only a library for named lengths can lack them.
+  static constexpr bool has_complex = needs.complex;
+
+  /// The type of a variable that says whether a transform is real or complex. If the named lengths
+  /// need only one kind, the variable is a constant for the compiler.
+  using TransformKind = std::conditional_t<needs.real && needs.complex, pffft_transform_t,
+                                           OnlyKind<needs.real ? PFFFT_REAL : PFFFT_COMPLEX>>;
 
   /// Whether the layout can split long transforms (`split.hpp`). With eight lanes, only complex
   /// ones are split. `long_transform_code` is false in some builds (`pffft_config.h`).
   static constexpr bool has_split =
-      long_transform_code && (Lanes == 4 || HasSplitTransforms<Ops>::value);
+      long_transform_code && ((Lanes == 4 && (needs.split_real || needs.split_complex)) ||
+                              (HasSplitTransforms<Ops>::value && needs.split_complex));
 
   /// Whether split complex transforms can begin with passes of radix 8 (`Split::split_factors()`).
   static constexpr bool has_split_radix8 = has_split && split_radix8_of<Ops>;
 
   /// Whether the layout can split long real transforms.
-  static constexpr bool has_split_real = has_split && Lanes == 4;
+  static constexpr bool has_split_real = has_split && Lanes == 4 && needs.split_real;
 
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");

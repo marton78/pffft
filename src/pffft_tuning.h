@@ -56,6 +56,10 @@ kernels, but no eight lanes.
 
 docs/tuning.md has the measurements behind the values. Its section "How to measure and choose" says
 how to add a CPU. A new row must stand above the rows that match the CPU without it.
+
+Libraries for named lengths leave out code by some limits of this table: named_radix6_max and
+named_split_max in fft/named_lengths.hpp, and small_array_length in pffft_config.h.
+tests/named_lengths/test_named_limits.cpp checks that these limits fit all rows.
 */
 
 #ifndef PFFFT_TUNING_H

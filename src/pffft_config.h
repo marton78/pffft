@@ -47,6 +47,10 @@ switches. Brackets show the option of CMake that sets the switch.
     PFFFT_ALL_KERNELS               The library also has the kernels that no row of pffft_tuning.h
                                     chooses in this build (fft/chosen_kernels.hpp)
                                     [PFFFT_ALL_KERNELS].
+    PFFFT_REAL_LENGTHS = 256,1024   The only lengths that the library can transform. The code that
+    PFFFT_COMPLEX_LENGTHS = 512     no such length needs is left out (fft/named_lengths.hpp). With
+                                    only one of the two switches, the library has no transforms of
+                                    the other kind [PFFFT_LENGTHS].
     PFFFT_ENABLE_HELIUM             pffft uses the SIMD backend for Helium (MVE) of the Cortex-M
                                     CPUs where the compiler's flags have Helium.
 
@@ -152,6 +156,48 @@ constexpr bool zen_target = true;
 constexpr bool zen_target = false;
 #endif
 
+#if defined(PFFFT_REAL_LENGTHS) || defined(PFFFT_COMPLEX_LENGTHS)
+/** Whether the library can run transforms of all valid lengths. If not, the builder has named the
+    lengths. */
+constexpr bool all_lengths = false;
+
+#  ifndef PFFFT_REAL_LENGTHS
+#    define PFFFT_REAL_LENGTHS 0
+#  endif
+
+#  ifndef PFFFT_COMPLEX_LENGTHS
+#    define PFFFT_COMPLEX_LENGTHS 0
+#  endif
+
+/** Says whether all numbers of a list are below a limit.
+    @tparam N     the numbers
+    @param limit  the limit
+    @returns true if they are */
+template <int... N> constexpr bool all_below(int limit) { return (... && (N < limit)); }
+
+#  ifdef PFFFT_PRECISION_DOUBLE
+/** The number of scalars in an array of 16 KiB, in double precision. */
+constexpr int small_array_length = 16 * 1024 / 8;
+#  else
+/** The number of scalars in an array of 16 KiB, in single precision. */
+constexpr int small_array_length = 16 * 1024 / 4;
+#  endif
+
+/** Whether the arrays of all named lengths are smaller than 16 KiB. No threshold in pffft_tuning.h
+    for the code for long transforms is lower, except one: prefetches in backward real transforms
+    start at 8 KiB on some Intel CPUs. */
+constexpr bool named_arrays_small = all_below<PFFFT_REAL_LENGTHS>(small_array_length) &&
+                                    all_below<PFFFT_COMPLEX_LENGTHS>(small_array_length / 2);
+#else
+#  define PFFFT_REAL_LENGTHS    0
+#  define PFFFT_COMPLEX_LENGTHS 0
+/** The library can run transforms of all valid lengths. */
+constexpr bool all_lengths = true;
+
+/** No lengths are named, so this is never true. */
+constexpr bool named_arrays_small = false;
+#endif
+
 #if defined(PFFFT_DISABLE_LONG_TRANSFORMS)
 /**
 Whether the library has the code that helps only transforms whose data do not fit in the L1 cache:
@@ -167,10 +213,12 @@ small loops for arrays above 32 KiB, which stay too.
 Without the code for long transforms, all lengths still work. The thresholds split_*,
 prefetch_min_* and whole_lines_min_* of the tuning then select no kernels. But
 find_short_functions() (fft/short_transform.hpp) still reads the last two.
+
+A library for named lengths does not have this code either if all arrays are small.
 */
 constexpr bool long_transform_code = false;
 #else
-constexpr bool long_transform_code = true;
+constexpr bool long_transform_code = !named_arrays_small;
 #endif
 
 #if defined(PFFFT_DISABLE_PREFETCH) || defined(__EMSCRIPTEN__) || defined(__wasm__)
