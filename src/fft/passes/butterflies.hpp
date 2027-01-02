@@ -112,7 +112,7 @@ namespace {
 /// @param a, b  the operands
 /// @returns a - b for the forward transform, a + b for the backward one
 template <class L, Direction D>
-ALWAYS_INLINE(Reg_t<L>) add_signed(Reg_t<L> a, Reg_t<L> b)
+ALWAYS_INLINE(Result_t<L>) add_signed(Arg_t<L> a, Arg_t<L> b)
 {
   using Ops [[maybe_unused]] = Ops_t<L>;
   return D == PFFFT_FORWARD ? VSUB(a, b) : VADD(a, b);
@@ -124,7 +124,7 @@ ALWAYS_INLINE(Reg_t<L>) add_signed(Reg_t<L> a, Reg_t<L> b)
 /// @param a, b  the operands
 /// @returns a + b for the forward transform, a - b for the backward one
 template <class L, Direction D>
-ALWAYS_INLINE(Reg_t<L>) sub_signed(Reg_t<L> a, Reg_t<L> b)
+ALWAYS_INLINE(Result_t<L>) sub_signed(Arg_t<L> a, Arg_t<L> b)
 {
   using Ops [[maybe_unused]] = Ops_t<L>;
   return D == PFFFT_FORWARD ? VADD(a, b) : VSUB(a, b);
@@ -153,7 +153,7 @@ more values on the stack in one kernel of radix 8 (`passb8_interleaved()`, for d
 Arm).
 */
 template <class L, bool Interleaved>
-ALWAYS_INLINE(void) store_element(Vec_t<L>* ch, int at, Reg_t<L> re, Reg_t<L> im)
+ALWAYS_INLINE(void) store_element(Vec_t<L>* ch, int at, Arg_t<L> re, Arg_t<L> im)
 {
   using Ops = Ops_t<L>;
   if constexpr (Interleaved) {

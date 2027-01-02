@@ -64,6 +64,36 @@ struct PF_SCALAR_OPS
   };
   using Reg = Vec;
 
+#  if PFFFT_CLANG_RISCV_SCALAR
+  // The calling convention of 64-bit RISC-V puts a struct of four floats into two integer
+  // registers. Clang keeps these conversions in the code even where it inlines a function. So the
+  // functions take references, and return a struct with a copy constructor of its own. The calling
+  // convention passes such a struct in memory, and Clang removes this memory when it inlines.
+
+  /// How the functions take a vector.
+  using Arg = const Vec&;
+
+  /// What the functions return.
+  struct Result : Vec
+  {
+    /// Makes a vector of four scalars.
+    /// @param a, b, c, d  the lanes 0 to 3
+    ALWAYS_INLINE() Result(Scalar a, Scalar b, Scalar c, Scalar d) : Vec{a, b, c, d} {}
+
+    /// Copies a vector.
+    /// @param r  the vector
+    ALWAYS_INLINE() Result(const Result& r) : Vec{r.a, r.b, r.c, r.d} {}
+
+    Result(Result&&)                 = default;
+    Result& operator=(const Result&) = default;
+    Result& operator=(Result&&)      = default;
+    ~Result()                        = default;
+  };
+#  else
+  using Arg    = Vec;  ///< How the functions take a vector.
+  using Result = Vec;  ///< What the functions return.
+#  endif
+
   /// A vector and its lanes.
   union PF_MAY_ALIAS Union
   {
@@ -83,41 +113,51 @@ struct PF_SCALAR_OPS
 
   // The comment at the top of `pf_ops.h` describes each of the functions below.
 
-  static ALWAYS_INLINE(Vec) zero() { return {0, 0, 0, 0}; }
-  static ALWAYS_INLINE(Vec) set1(Scalar s) { return {s, s, s, s}; }
-  static ALWAYS_INLINE(Vec) add(Vec x, Vec y)
+  static ALWAYS_INLINE(Result) zero() { return {0, 0, 0, 0}; }
+
+  static ALWAYS_INLINE(Result) set1(Scalar s) { return {s, s, s, s}; }
+
+  static ALWAYS_INLINE(Result) add(Arg x, Arg y)
   {
     return {x.a + y.a, x.b + y.b, x.c + y.c, x.d + y.d};
   }
-  static ALWAYS_INLINE(Vec) sub(Vec x, Vec y)
+
+  static ALWAYS_INLINE(Result) sub(Arg x, Arg y)
   {
     return {x.a - y.a, x.b - y.b, x.c - y.c, x.d - y.d};
   }
-  static ALWAYS_INLINE(Vec) mul(Vec x, Vec y)
+
+  static ALWAYS_INLINE(Result) mul(Arg x, Arg y)
   {
     return {x.a * y.a, x.b * y.b, x.c * y.c, x.d * y.d};
   }
-  static ALWAYS_INLINE(Vec) madd(Vec x, Vec y, Vec z)
+
+  static ALWAYS_INLINE(Result) madd(Arg x, Arg y, Arg z)
   {
     return {x.a * y.a + z.a, x.b * y.b + z.b, x.c * y.c + z.c, x.d * y.d + z.d};
   }
-  static ALWAYS_INLINE(Vec) nmadd(Vec x, Vec y, Vec z)
+
+  static ALWAYS_INLINE(Result) nmadd(Arg x, Arg y, Arg z)
   {
     return {z.a - x.a * y.a, z.b - x.b * y.b, z.c - x.c * y.c, z.d - x.d * y.d};
   }
-  static ALWAYS_INLINE(Vec) div(Vec x, Vec y)
+
+  static ALWAYS_INLINE(Result) div(Arg x, Arg y)
   {
     return {x.a / y.a, x.b / y.b, x.c / y.c, x.d / y.d};
   }
-  static ALWAYS_INLINE(Vec) sqrt(Vec x)
+
+  static ALWAYS_INLINE(Result) sqrt(Arg x)
   {
     return {::PF_SCALAR_SQRT(x.a), ::PF_SCALAR_SQRT(x.b), ::PF_SCALAR_SQRT(x.c),
             ::PF_SCALAR_SQRT(x.d)};
   }
 
-  static ALWAYS_INLINE(Vec) load(const Scalar* p) { return {p[0], p[1], p[2], p[3]}; }
-  static ALWAYS_INLINE(Vec) loadu(const Scalar* p) { return load(p); }
-  static ALWAYS_INLINE(void) storeu(Scalar* p, Vec v)
+  static ALWAYS_INLINE(Result) load(const Scalar* p) { return {p[0], p[1], p[2], p[3]}; }
+
+  static ALWAYS_INLINE(Result) loadu(const Scalar* p) { return load(p); }
+
+  static ALWAYS_INLINE(void) storeu(Scalar* p, Arg v)
   {
     p[0] = v.a;
     p[1] = v.b;
@@ -125,10 +165,13 @@ struct PF_SCALAR_OPS
     p[3] = v.d;
   }
 
-  static ALWAYS_INLINE(Vec) swap_hl(Vec x, Vec y) { return {y.a, y.b, x.c, x.d}; }
-  static ALWAYS_INLINE(Vec) set_lane0(Vec x, Scalar s) { return {s, x.b, x.c, x.d}; }
-  static ALWAYS_INLINE(Vec) reverse(Vec x) { return {x.d, x.c, x.b, x.a}; }
-  static ALWAYS_INLINE(Vec) reverse_pairs(Vec x) { return {x.c, x.d, x.a, x.b}; }
+  static ALWAYS_INLINE(Result) swap_hl(Arg x, Arg y) { return {y.a, y.b, x.c, x.d}; }
+
+  static ALWAYS_INLINE(Result) set_lane0(Arg x, Scalar s) { return {s, x.b, x.c, x.d}; }
+
+  static ALWAYS_INLINE(Result) reverse(Arg x) { return {x.d, x.c, x.b, x.a}; }
+
+  static ALWAYS_INLINE(Result) reverse_pairs(Arg x) { return {x.c, x.d, x.a, x.b}; }
 };
 }  // namespace
 #  define PF_OPS PF_SCALAR_OPS

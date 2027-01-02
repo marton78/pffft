@@ -231,8 +231,10 @@ access](../README.md#targets-without-unaligned-memory-access).
   and 10 to 11% less with Clang 19. These are means over 16 to 16384 points, real and complex.
 - **Double with registers of 128 bits runs the baseline.** Each vector would take two registers. On
   the K1, such code was 38% slower than the scalar baseline with GCC 14, and only 4 and 2% faster
-  with GCC 15 and Clang 19. A build whose compiler enables V, for example with `-march=rv64gcv`, has
-  this code as its baseline. If your CPU has registers of 256 bits, add `_zvl256b`.
+  with GCC 15 and Clang 19. The scalar code from Clang 19 is now 15% faster than in this comparison,
+  so the baseline is the better choice there too. A build whose compiler enables V, for example with
+  `-march=rv64gcv`, has the vector code as its baseline. If your CPU has registers of 256 bits, add
+  `_zvl256b`.
 - A variant with `zvl512b` or more never runs, because pffft does not detect longer registers.
 
 **`-DTARGET_C_ARCH=auto`** (and `TARGET_CXX_ARCH`) is the `native` of RISC-V: it enables V if the
