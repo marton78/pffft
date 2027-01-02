@@ -72,8 +72,15 @@ struct AltivecF32x4
 #  else
   static ALWAYS_INLINE(Vec) set1(const Scalar& s)
   {
+#    ifndef __clang__
+    // GCC keeps a constant vector in a register for the whole loop. It would repeat the
+    // instructions below in each iteration. Clang does not need this line.
+    if (__builtin_constant_p(s)) return Vec{s, s, s, s};
+#    endif
     const Vec v = vec_lde(0, &s);
-    return vec_splat(vec_perm(v, v, vec_lvsl(0, &s)), 0);
+    const Vec x = vec_perm(v, v, vec_lvsl(0, &s));
+    // vec_splat(x, 0) gives the same vector. But GCC then writes x to the stack and reads it again.
+    return permute<0, 0, 0, 0>(x, x);
   }
   static ALWAYS_INLINE(Vec) loadu(const Scalar* p)
   {
