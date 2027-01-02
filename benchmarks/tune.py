@@ -30,21 +30,13 @@ effect.
             from 262144 to 4194304 that this CPU's split threshold splits
             (complex: about twice, as one level has nothing to compose); a
             kind with none keeps its default;
-  rows_min, rows_max
-            wide_rows_min_real/_complex (0 to 16 KiB and never, at 64 to
-            16384 points) and wide_rows_max_real/_complex (8 KiB to 128 KiB
-            and no limit, at 2048 to 262144), single precision only: the
-            256-bit row kernels of x86-64 builds with AVX2 and FMA. They
-            are for four lanes, so these two sweeps run without eight lanes
-            (eight_lanes_max_complex 0), also for the default. A default
-            library has no row kernels: see docs/tuning.md;
   ri_min, ri4_max, ri6_max, ri8_max
             wide_ri_min_complex (0 to 4 KiB and never, at complex 32 to
             2048 points) and wide_ri4_max_complex, wide_ri6_max_complex,
             wide_ri8_max_complex (16 KiB to 1 MiB and no limit, at the
             complex lengths from 2048 to 4194304 whose last pass has that
-            radix), single precision only: the [re | im] kernels of those
-            builds.
+            radix), single precision only: the [re | im] kernels of x86-64
+            builds with AVX2 and FMA.
 
 eight_lanes_max_complex and split_radix8_min_complex are not swept: the row keeps
 the default. On RISC-V, eight_lanes_max_complex is a limit for real transforms too,
@@ -108,10 +100,6 @@ THRESHOLDS = (
     Threshold("whole_lines_min_complex", "whole_lines_complex", "whole_lines", "cplx"),
     Threshold("split_level_sweeps_min_real", "level_sweeps_real", "level_sweeps", "real"),
     Threshold("split_level_sweeps_min_complex", "level_sweeps_complex", "level_sweeps", "cplx"),
-    Threshold("wide_rows_min_real", "rows_min_real", "rows_min", "real"),
-    Threshold("wide_rows_min_complex", "rows_min_complex", "rows_min", "cplx"),
-    Threshold("wide_rows_max_real", "rows_max_real", "rows_max", "real"),
-    Threshold("wide_rows_max_complex", "rows_max_complex", "rows_max", "cplx"),
     Threshold("wide_ri_min_complex", "ri_min", "ri_min", "cplx"),
     Threshold("wide_ri4_max_complex", "ri4_max", "ri4_max", "cplx"),
     Threshold("wide_ri6_max_complex", "ri6_max", "ri6_max", "cplx"),
@@ -126,8 +114,6 @@ PREFETCH_VALUES = [8 * KIB, 12 * KIB, 16 * KIB, 24 * KIB, 32 * KIB, 48 * KIB, 64
 RADIX6_VALUES = [0, 8 * KIB, 16 * KIB, 32 * KIB, 64 * KIB]
 WHOLE_LINES_VALUES = [32 * KIB, 64 * KIB, 128 * KIB, 256 * KIB, 512 * KIB, MIB, 4 * MIB, 16 * MIB, NEVER]
 LEVEL_SWEEPS_VALUES = [0, 8, 16, 32, 64, 128, 256, NEVER]  # leaf blocks, not bytes
-ROWS_MIN_VALUES = [0, 1 * KIB, 2 * KIB, 4 * KIB, 8 * KIB, 16 * KIB, NEVER]
-ROWS_MAX_VALUES = [8 * KIB, 16 * KIB, 32 * KIB, 64 * KIB, 128 * KIB, NEVER]
 RI_MIN_VALUES = [0, 384, 640, 1 * KIB, 2 * KIB, 4 * KIB, NEVER]
 RI_MAX_VALUES = [16 * KIB, 32 * KIB, 64 * KIB, 256 * KIB, MIB, NEVER]
 RI_KNOBS = ("ri_min", "ri4_max", "ri6_max", "ri8_max")
@@ -175,7 +161,7 @@ def c_value(v: int, blocks=False) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("rev", nargs="?", default=".", help="git revision, or . for the working tree (default)")
-    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines,level_sweeps,rows_min,rows_max,"
+    ap.add_argument("--only", default="split,prefetch,radix6,whole_lines,level_sweeps,"
                     + ",".join(RI_KNOBS), help="thresholds to sweep (default: all)")
     ap.add_argument("--target", default="local", help="local, android[:serial] or ios[:udid] (default: local)")
     ap.add_argument("--launches", type=int, default=2)
@@ -194,7 +180,7 @@ def main() -> None:
         args.launches = args.trials = 1
     knobs = [k.strip() for k in args.only.split(",") if k.strip()]
     for k in knobs:
-        if k not in ("split", "prefetch", "radix6", "whole_lines", "level_sweeps", "rows_min", "rows_max") + RI_KNOBS:
+        if k not in ("split", "prefetch", "radix6", "whole_lines", "level_sweeps") + RI_KNOBS:
             ap.error(f"--only: unknown threshold '{k}'")
 
     target = targets.make_target(args.target)
@@ -227,9 +213,6 @@ def main() -> None:
             sweep = dict(values=PREFETCH_VALUES, sizes=lengths(1024, 262144), xforms="real,cplx")
         elif knob == "whole_lines":
             sweep = dict(values=WHOLE_LINES_VALUES, sizes=lengths(8192, 4194304), xforms="real,cplx")
-        elif knob in ("rows_min", "rows_max"):
-            lo, hi, values = (64, 16384, ROWS_MIN_VALUES) if knob == "rows_min" else (2048, 262144, ROWS_MAX_VALUES)
-            sweep = dict(values=values, sizes=lengths(lo, hi), xforms="real,cplx", prec="f32")
         elif knob in RI_KNOBS:
             values, sizes = ((RI_MIN_VALUES, cplx_lengths(32, 2048, 0)) if knob == "ri_min" else
                              (RI_MAX_VALUES, cplx_lengths(2048, 4194304, int(knob[2]))))
@@ -284,20 +267,15 @@ def generic_x86_args() -> list:
 def run_sweep(target, harness, lib, knob, sweep, sizes, args):
     """One library under a label per value, plus the default; returns (meta, rows)."""
     libs = {"default": lib}
-    common = ""  # settings of all values and of the default
-    if knob in ("rows_min", "rows_max"):  # with eight lanes, no pass can use the row kernels
-        common = "eight=0"
     bench_args = ["--sizes", ",".join(map(str, sizes)), "--xform", sweep["xforms"], "--trials", str(args.trials)]
-    if sweep.get("prec"):  # a knob of one precision (rows_*: f32) measures that one, whatever --prec says
+    if sweep.get("prec"):  # a knob of one precision (ri_*: f32) measures that one, whatever --prec says
         bench_args += ["--prec", sweep["prec"]]
     elif args.prec:
         bench_args += ["--prec", args.prec]
-    if common:
-        bench_args += ["--tune", f"default={common}"]
     for v in sweep["values"]:
         label = f"{knob}-{format_size(v)}"
         libs[label] = lib
-        settings = ",".join([f"{t.key}={format_size(v)}" for t in THRESHOLDS if t.knob == knob] + [common] * bool(common))
+        settings = ",".join(f"{t.key}={format_size(v)}" for t in THRESHOLDS if t.knob == knob)
         bench_args += ["--tune", f"{label}={settings}"]
     rows, meta = [], {}
     for launch in range(args.launches):
