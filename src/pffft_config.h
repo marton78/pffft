@@ -91,10 +91,33 @@ Two more macros select what a source has. The sources of pffft define them, not 
 /* ALWAYS_INLINE for a lambda. The macro stands between the parameters and the body. */
 #define ALWAYS_INLINE_LAMBDA __attribute__((always_inline))
 
+/* PFFFT_CLANG_RISCV_SCALAR is 1 if Clang compiles scalar code with four lanes for 64-bit RISC-V
+   without the vector extension V.
+   Clang then needs some help to keep the values in registers:
+
+   - The functions of the backend pass vectors in another way (simd/pf_scalar_impl.h).
+   - RESTRICT promises nothing. A butterfly with four lanes needs most of the 32 registers. If
+     Clang knows that the stores of a butterfly do not change its inputs, Clang moves loads before
+     these stores. Then the registers are too few, and Clang keeps many values on the stack.
+   - The backward pass of radix 4 stores in another order (fft/passes/radix_real_4.hpp).
+
+   Scalar code with one lane has enough registers and needs none of this. */
+#if defined(__clang__) && defined(__riscv) && __riscv_xlen == 64 && !defined(__riscv_vector) && \
+    defined(PFFFT_SCALVEC_ENABLED)
+#  define PFFFT_CLANG_RISCV_SCALAR 1
+#else
+#  define PFFFT_CLANG_RISCV_SCALAR 0
+#endif
+
 /* RESTRICT promises that no other pointer reaches the data of this pointer. The macro is not
-   __restrict: in C++, <sys/cdefs.h> of macOS defines __restrict as nothing. */
+   __restrict: in C++, <sys/cdefs.h> of macOS defines __restrict as nothing. The comment of
+   PFFFT_CLANG_RISCV_SCALAR says why the macro is empty there. */
 #ifndef RESTRICT
-#  define RESTRICT __restrict__
+#  if PFFFT_CLANG_RISCV_SCALAR
+#    define RESTRICT
+#  else
+#    define RESTRICT __restrict__
+#  endif
 #endif
 
 /* PFFFT_HIDDEN marks a function or a variable that a shared library does not export. Other
