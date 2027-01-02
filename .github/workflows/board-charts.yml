@@ -1,7 +1,7 @@
-name: RISC-V charts
+name: RISC-V split
 on:
   push:
-    branches: [scratch/board-charts]
+    branches: [scratch/board-split]
 permissions:
   contents: read
 jobs:
@@ -24,11 +24,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [milkv-jupiter2, banana-pi-f3, visionfive2, milkv-pioneer]
-        part: [sweep, v110]
+        board: [visionfive2, milkv-pioneer]
+        part: [split]
         include:
-        - {board: milkv-jupiter2, kind: v256}
-        - {board: banana-pi-f3, kind: v256}
         - {board: visionfive2, kind: scalar}
         - {board: milkv-pioneer, kind: scalar}
     runs-on: [self-hosted, "${{ matrix.board }}"]
