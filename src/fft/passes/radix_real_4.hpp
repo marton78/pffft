@@ -644,12 +644,20 @@ template <class L> struct RealPass<L, 4>
     Reg ci2       = VSUB(ti2, ti3);
     Reg ci1       = VADD(ti1, ti4);
     Reg ci3       = VSUB(ti1, ti4);
+    // In scalar code for RISC-V, Clang keeps less on the stack if leg 2 comes before leg 1.
+    if constexpr (PFFFT_CLANG_RISCV_SCALAR) {
+      VCPLXMUL(cr2, ci2, LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]));
+      d[2 * ds]     = cr2;
+      d[2 * ds + 1] = ci2;
+    }
     VCPLXMUL(cr1, ci1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
     d[ds]     = cr1;
     d[ds + 1] = ci1;
-    VCPLXMUL(cr2, ci2, LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]));
-    d[2 * ds]     = cr2;
-    d[2 * ds + 1] = ci2;
+    if constexpr (!PFFFT_CLANG_RISCV_SCALAR) {
+      VCPLXMUL(cr2, ci2, LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]));
+      d[2 * ds]     = cr2;
+      d[2 * ds + 1] = ci2;
+    }
     VCPLXMUL(cr3, ci3, LD_PS1(wa3[i - 2]), LD_PS1(wa3[i - 1]));
     d[3 * ds]     = cr3;
     d[3 * ds + 1] = ci3;
@@ -718,6 +726,12 @@ template <class L> struct RealPass<L, 4>
         for (int i = 2; i < ido; i += 2) {
           if (flags & PASS_PREFETCH)
             prefetch<L, +1>(ch0 + i - 1, ch1 + i - 1, ch2 + i - 1, ch3 + i - 1);
+          if constexpr (PFFFT_CLANG_RISCV_SCALAR) {
+            // The array o would hold all outputs until the last one is computed. These are 32
+            // scalars, and Clang would keep many of them on the stack.
+            bflyb(block, ido, i, wa1, wa2, wa3, ch0 + i - 1, leg_size);
+            continue;
+          }
           bflyb(block, ido, i, wa1, wa2, wa3, o, 2);
           Vec *y0 = ch0 + i - 1, *y1 = ch1 + i - 1, *y2 = ch2 + i - 1, *y3 = ch3 + i - 1;
           y0[0] = o[0];

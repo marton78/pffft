@@ -36,8 +36,9 @@ for different instruction sets. So each copy has its own struct.
 ## Rules for all functions
 
 - The functions are static and always inlined.
-- The functions take vectors by value. A function with one result returns it. A function with
-  several results writes them to references.
+- The functions take vectors by value. With Clang for RISC-V, those of the scalar backend take them
+  by const reference, and `pf_scalar_impl.h` says why. A function with one result returns it. A
+  function with several results writes them to references.
 - A result can be written to the variable of an input, as in `interleave2(a, b, a, b)`.
   `load_transpose8()` and `gather_transpose8()` are different, because they read memory: their
   results must not be in the memory that they read.
