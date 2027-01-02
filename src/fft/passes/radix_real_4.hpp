@@ -81,7 +81,7 @@ With `PASS_WHOLE_LINES` the limits do not count: the pass goes block by block fo
 
     0                   no flags
     PASS_WHOLE_LINES    only if L::whole_lines
-    PASS_TWO_ROWS       only if L::has_wide and wide_real_rows
+    PASS_TWO_ROWS       only if L::has_wide_rows and wide_real_rows
 
 If `L::prefetch` is set, `PASS_PREFETCH` can be added to each of the three. These are three more
 kernels in each direction.
@@ -106,7 +106,7 @@ template <class L> struct RealPass<L, 4>
   static constexpr int per_line = 64 / sizeof(Vec);
 
   /// Whether the kernels with `PASS_TWO_ROWS` are built.
-  static constexpr bool wide_rows = L::has_wide && wide_real_rows;
+  static constexpr bool wide_rows = L::has_wide_rows && wide_real_rows;
 
   /// `bodyf()` and `bodyb()` go block by block if `ido` is even, a row has at most `row_max_bytes`,
   /// and the input of the pass has at least `block_loop_min_bytes`. The comment of the struct gives

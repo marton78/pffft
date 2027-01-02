@@ -747,20 +747,33 @@ jobs:
         fi
         build/tests/test_simd_variants "${COUNTS[@]}" "${DEF32[@]}" "${DEF64[@]}"
         build/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3
+    - name: only the build with all kernels has the row kernels
+      if: contains(matrix.opts, 'BUILD_SHARED_LIBS=ON') == false
+      run: |
+        # passf4<PASS_TWO_ROWS>, a kernel that no CPU chooses (src/fft/chosen_kernels.hpp)
+        nm build/libpffft.a > pffft.syms  # under -e, a failing nm fails the step
+        rows=$(grep -c passf4ILi8E pffft.syms || true)
+        echo "$rows row kernels"
+        case "$OPTS" in
+          *PFFFT_ALL_KERNELS=ON*) test "$rows" -gt 0 || { echo "::error::PFFFT_ALL_KERNELS has no row kernels"; exit 1; } ;;
+          *) test "$rows" -eq 0 || { echo "::error::the default build has row kernels"; exit 1; } ;;
+        esac
     - name: the 256-bit kernels give the bits of the 128-bit loops
       if: matrix.v4 == false && matrix.opts == ''
       run: |
         # Single precision with the 256-bit kernels, and without them
         # (PFFFT_DISABLE_WIDE). Both do the same operations per element, so the
-        # hashes of the outputs are the same (test_pffft --hash). The first
-        # library must hold the row kernels, the second must not. The search is
-        # for the mangled name of passf4<PASS_TWO_ROWS> (PASS_TWO_ROWS = 8):
+        # hashes of the outputs are the same (test_pffft --hash). With
+        # PFFFT_ALL_KERNELS, the first library must hold the row kernels, and the
+        # second must not. The search is for the mangled name of
+        # passf4<PASS_TWO_ROWS> (PASS_TWO_ROWS = 8):
         # ...6passf4ILi8E... or, with clang-cl, ...passf4@$07@...
         for w in OFF ON; do
           # NO_BENCH_FFTS is split into words on purpose
           # shellcheck disable=SC2086
           cmake -S . -B build_wide_$w -DCMAKE_BUILD_TYPE=$BUILD_TYPE $NO_BENCH_FFTS \
-            -DTARGET_C_ARCH=haswell -DTARGET_CXX_ARCH=haswell -DPFFFT_DISABLE_WIDE=$w > configure_wide_$w.log \
+            -DTARGET_C_ARCH=haswell -DTARGET_CXX_ARCH=haswell -DPFFFT_ALL_KERNELS=ON \
+            -DPFFFT_DISABLE_WIDE=$w > configure_wide_$w.log \
             || { cat configure_wide_$w.log; exit 1; }
           cmake --build build_wide_$w --parallel --target test_pffft_float
           build_wide_$w/tests/test_pffft_float --hash | tee hash_$w.txt
@@ -831,7 +844,8 @@ jobs:
           # TOOLSET and NO_BENCH_FFTS are split into words on purpose
           # shellcheck disable=SC2086
           cmake -S . -B build_wide_$w -G "Visual Studio 18 2026" -A x64 $TOOLSET $NO_BENCH_FFTS \
-            -DTARGET_C_ARCH=AVX2 -DTARGET_CXX_ARCH=AVX2 -DPFFFT_DISABLE_WIDE=$w > configure_wide_$w.log \
+            -DTARGET_C_ARCH=AVX2 -DTARGET_CXX_ARCH=AVX2 -DPFFFT_ALL_KERNELS=ON \
+            -DPFFFT_DISABLE_WIDE=$w > configure_wide_$w.log \
             || { cat configure_wide_$w.log; exit 1; }
           cmake --build build_wide_$w --config $BUILD_TYPE --target test_pffft_float
           build_wide_$w/tests/$BUILD_TYPE/test_pffft_float.exe --hash | tee hash_$w.txt

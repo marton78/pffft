@@ -180,8 +180,9 @@ constexpr int PASS_WHOLE_LINES = 4;
 /// A pass of radix 4 with twiddles works on two blocks at a time. Each 256-bit register holds a
 /// vector of the first block and the same vector of the second block (`butterflies.hpp`). Set for
 /// arrays of `rows_min` to `rows_max` bytes. The flag has no effect if the pass has
-/// `PASS_WHOLE_LINES` too, or if the number of blocks (`l1`) is odd. The passes of real transforms
-/// have such kernels only if `wide_real_rows` is true (`pffft_config.h`).
+/// `PASS_WHOLE_LINES` too, or if the number of blocks (`l1`) is odd. Only layouts with
+/// `L::has_wide_rows` have such kernels, and the passes of real transforms only if `wide_real_rows`
+/// is true too (`pffft_config.h`).
 constexpr int PASS_TWO_ROWS = 8;
 
 /// The last pass of a complex transform holds the real and the imaginary vector of an element in
@@ -236,7 +237,8 @@ template <class L> constexpr int one_pair_flags(int flags)
 template <class L>
 constexpr int layout_flags =
     (L::prefetch ? PASS_PREFETCH : 0) | (L::whole_lines ? PASS_WHOLE_LINES : 0) |
-    (L::has_wide ? PASS_TWO_ROWS | PASS_RE_IM_4 | PASS_RE_IM_6 | PASS_RE_IM_8 : 0);
+    (L::has_wide_rows ? PASS_TWO_ROWS : 0) |
+    (L::has_wide ? PASS_RE_IM_4 | PASS_RE_IM_6 | PASS_RE_IM_8 : 0);
 
 /// A set of flags as a type. An object of this type converts to the int `F`. This int is a
 /// compile-time constant even if the object is a function parameter, so the object can be used as a

@@ -144,12 +144,13 @@ so it holds twice as many vectors as the plain loop. But 32-bit Arm has only 16 
 The limits of the row kernels: `wide_rows_min_real`, `wide_rows_min_complex`, `wide_rows_max_real`
 and `wide_rows_max_complex`. `WIDE_ROWS_MAX` has only the last two.
 
-The row kernels are for float on x86-64 with AVX2 and FMA (`L::has_wide` in `fft/layout.hpp`).
-Elsewhere these four thresholds have no effect. A row kernel holds two rows of four lanes in one
-256-bit register. So it works on 16 streams at the same time, 8 inputs and 8 outputs. The loop with
-four lanes has half as many. If the arrays are larger than the L1 cache, the stores to so many
-streams have to wait for each other. So the upper limit is 32 KiB. On CPUs that store whole lines
-from 32 KiB on, an array of exactly 32 KiB gets whole-line stores and not the row kernels.
+The row kernels are for float on x86-64 with AVX2 and FMA, and only in a library with
+`PFFFT_ALL_KERNELS` (`L::has_wide_rows` in `fft/layout.hpp`). Elsewhere these four thresholds have
+no effect. A row kernel holds two rows of four lanes in one 256-bit register. So it works on 16
+streams at the same time, 8 inputs and 8 outputs. The loop with four lanes has half as many. If the
+arrays are larger than the L1 cache, the stores to so many streams have to wait for each other. So
+the upper limit is 32 KiB. On CPUs that store whole lines from 32 KiB on, an array of exactly 32 KiB
+gets whole-line stores and not the row kernels.
 */
 #define WIDE_ROWS_MAX BYTES(32 * KIB), BYTES(32 * KIB)
 #define WIDE_ROWS BYTES(0), BYTES(0), WIDE_ROWS_MAX

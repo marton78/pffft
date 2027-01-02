@@ -267,9 +267,9 @@ the way in which they use the registers and the memory:
                               ri2()      the same, two elements at a time
 
 Each of them also exists with `PASS_PREFETCH`. The layout decides which of these kernels are
-compiled: those with 256-bit registers need `L::has_wide`, those for whole lines `L::whole_lines`,
-and the prefetches `L::prefetch`. The function `call()` chooses the kernel of a pass.
-`passb4_interleaved()` is the kernel for a last pass whose output is interleaved.
+compiled: those with 256-bit registers need `L::has_wide` or `L::has_wide_rows`, those for whole
+lines `L::whole_lines`, and the prefetches `L::prefetch`. The function `call()` chooses the kernel
+of a pass. `passb4_interleaved()` is the kernel for a last pass whose output is interleaved.
 
 @tparam L  the layout
 */
@@ -704,7 +704,7 @@ template <class L> struct CplxPass<L, 4>
     };
     if (L::has_wide && ido == 2 && (flags & PASS_RE_IM_4)) {
       with_flags<L, PASS_RE_IM_4, lines | PASS_PREFETCH>(flags, kernel);
-    } else if (L::has_wide && (flags & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS &&
+    } else if (L::has_wide_rows && (flags & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS &&
                ido > 2 && l1 % 2 == 0)
     {
       with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(flags, kernel);

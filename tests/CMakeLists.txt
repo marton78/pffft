@@ -397,18 +397,27 @@ endif()
 # The whole-line stores start at hundreds of KiB, or never: --whole-lines=all
 # and --whole-lines=none likewise. Split transforms with many blocks move
 # their data level by level on some CPUs, in one sweep elsewhere:
-# --level-sweeps=all and =none run each way at every size. The 256-bit row
-# kernels (x86-64, AVX2 and FMA, float) run up to 32 KiB: --rows=all and
-# --rows=none at every size and at none; the [re | im] kernels from 640 bytes:
-# --ri=all and --ri=none likewise.
+# --level-sweeps=all and =none run each way at every size. The [re | im]
+# kernels (x86-64, AVX2 and FMA, float) run from 640 bytes: --ri=all and
+# --ri=none at every size and at none.
 # In a build with PFFFT_DISABLE_LONG_TRANSFORMS, --split, --prefetch, --whole-lines
 # and --level-sweeps select no other kernels.
+#
+# A default library leaves out most of the kernels that no CPU chooses in it
+# (src/fft/chosen_kernels.hpp). Where a test asks for such a kernel, another one
+# runs, and the test checks that the result is right. Only a build with
+# PFFFT_ALL_KERNELS tests all kernels. It also has the tests of the 256-bit row
+# kernels (x86-64, AVX2 and FMA, float), which no other build has: --rows=all
+# and --rows=none.
 foreach( prec float double )
   if (TARGET test_pffft_${prec})
     foreach( option split prefetch=all prefetch=none "split;--prefetch=all"
              whole-lines=all whole-lines=none "split;--whole-lines=all" "prefetch=all;--whole-lines=all"
-             "split;--level-sweeps=all" "split;--level-sweeps=none" rows=all rows=none "split;--rows=all"
-             ri=all ri=none "split;--ri=all" )
+             "split;--level-sweeps=all" "split;--level-sweeps=none" ri=all ri=none "split;--ri=all"
+             rows=all rows=none "split;--rows=all" "rows=all;--prefetch=all" )
+      if (option MATCHES "rows=" AND NOT PFFFT_ALL_KERNELS)
+        continue()
+      endif()
       string( REPLACE "=" "_" name "${option}" )
       string( REPLACE ";--" "_" name "${name}" )
       add_test(NAME test_pffft_${prec}_${name} COMMAND test_pffft_${prec} --${option})

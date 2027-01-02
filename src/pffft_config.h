@@ -207,7 +207,8 @@ Whether the real passes of radix 4 have kernels with two rows per 256-bit regist
 kernels, the thresholds wide_rows_min_real and wide_rows_max_real do nothing. With GCC, the kernels
 are slower than the four-lane loops. With Clang, they are faster (docs/tuning.md, "256-bit rows").
 The kernels with two rows of the complex passes are faster with both compilers, so this constant
-does not concern them.
+does not concern them. A copy has any of these kernels only if its layout has has_wide_rows
+(fft/layout.hpp).
 */
 constexpr bool wide_real_rows = PFFFT_WIDE_REAL_ROWS;
 #elif defined(__GNUC__) && !defined(__clang__)

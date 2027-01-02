@@ -301,7 +301,7 @@ template <class L> struct Setup : SETUP_STRUCT
            (bytes >= t.prefetch_min / 2 ? PASS_PREFETCH_IF_FIRST : 0);
     if (L::whole_lines && bytes >= t.whole_lines_min) f |= PASS_WHOLE_LINES;
     if constexpr (L::has_wide) {
-      if (bytes >= t.rows_min && bytes <= t.rows_max) f |= PASS_TWO_ROWS;
+      if (L::has_wide_rows && bytes >= t.rows_min && bytes <= t.rows_max) f |= PASS_TWO_ROWS;
       if (bytes >= t.ri_min)
         f |= (bytes <= t.ri4_max ? PASS_RE_IM_4 : 0) | (bytes <= t.ri6_max ? PASS_RE_IM_6 : 0) |
              (bytes <= t.ri8_max ? PASS_RE_IM_8 : 0);
