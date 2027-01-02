@@ -39,7 +39,8 @@ tried for the split thresholds, and fitted no better than fixed ones.
 Three build options leave code out: `PFFFT_DISABLE_PREFETCH` the prefetches, `PFFFT_DISABLE_WIDE` the
 256-bit kernels of single precision on x86-64 and the eight lanes, and
 `PFFFT_DISABLE_LONG_TRANSFORMS` [the code that helps only outside the L1
-cache](#a-library-without-the-code-for-long-transforms).
+cache](#a-library-without-the-code-for-long-transforms). A default build leaves out most of [the
+kernels that no CPU chooses](#kernels-that-no-cpu-chooses).
 
 ## The machines
 
@@ -220,6 +221,10 @@ This threshold changes the last bits of the results.
 
 The radix-4 passes with twiddles hold two rows of four lanes in a 256-bit register. That keeps 16
 streams going instead of 8. Where whole-line stores apply, those run instead.
+
+Since the transforms have eight lanes, no CPU uses these kernels, and [a default library does not
+have them](#kernels-that-no-cpu-chooses). The thresholds are for four lanes, and were measured
+without eight lanes.
 
 - Up to 32 KiB. Beyond the L1 cache the streams fill the store buffer: without a limit, complex
   transforms of 6144 to 65536 points lost 4 to 18% (Xeon 6975P-C), 5 to 11% (8573C, clang-cl) and up
@@ -475,6 +480,31 @@ simpler, but slower:
 | GCC orders the half-vector stores of `store_transpose8` as it likes (`pf_avx_f32.h`) | 8 to 11% for unordered backward f32 complex transforms from 4096 points (Xeon 8370C and 8573C). The fixed order costs about 1% at 512 to 1536 points (Xeon 8573C, 6975P-C). In order for both parts it would cost 2 to 3.5% there |
 | A function of its own loads the complex block for four lanes, apart from its arithmetic (`cplx_block4.hpp`) | up to 2.6% for f64 split transforms on 32-bit Arm without NEON (Cortex-A55), 1.1% on a Cortex-A78. GCC 14 schedules the scalar code in another way then, and the last step has up to 49 more stack accesses per 16 elements |
 
+## Kernels that no CPU chooses
+
+The thresholds of a CPU choose the kernels that run there. Some kernels run on no CPU, whatever the
+length is. A default library leaves out most of them. The rules are in `src/fft/chosen_kernels.hpp`:
+
+| Left out | Where | Why no CPU chooses them |
+|---|---|---|
+| all whole-line stores | in a library with several [SIMD variants](platforms.md#simd-variants) for x86-64: the variant for SSE2 | only Intel's servers from Ice Lake on store whole lines. They have AVX2, so they run another variant |
+| real passes of radix 4 with whole lines, but without prefetches | x86, builds with prefetches | on these servers, real transforms prefetch from half the L1 data cache on, and store whole lines only from 32 KiB on |
+| the [256-bit rows](#256-bit-rows-wide_rows_min_-wide_rows_max_-x86-64-f32-with-avx2-and-fma) | x86-64 with AVX2 and FMA, `float` | every transform whose passes could use them has [eight lanes](#eight-lanes-eight_lanes_max_complex). The CPUs without eight lanes have no 256-bit rows either |
+| complex passes of radix 4 with four lanes, whole lines and prefetches | the same | the long transforms that could use them have eight lanes, too |
+| whole-line stores in the first pass of complex transforms with four lanes, if the pass is fused with the step before it | the same | the transforms with such a pass of radix 4 have eight lanes, too, except the one of 96 points, which is too short for whole lines. The CPUs without eight lanes do not store whole lines in complex transforms |
+
+On Linux, x86-64, with GCC 14, this makes a program 75 KiB (`float`) or 28 KiB (`double`) smaller.
+
+- **Your own thresholds** (`pffft_new_setup_tuned()`) can ask for a kernel that the library does not
+  have. Then a similar kernel runs, with the same results to the last bit.
+- **A virtual machine** can hide AVX2. Then the library runs the SSE2 variant, which has no
+  whole-line stores.
+- **All kernels:** the CMake option `PFFFT_ALL_KERNELS` keeps them. Without this option, `tune.py`
+  would compare a kernel with itself.
+
+If the thresholds change, other kernels can be needed. `tests/test_tuning_table.c` checks that the
+rows for x86 fit all of these rules, except the one for the SSE2 variant.
+
 ## A library without the code for long transforms
 
 The build option `PFFFT_DISABLE_LONG_TRANSFORMS` leaves out the code that makes transforms faster
@@ -487,17 +517,16 @@ all lengths still work. Long transforms only get slower. This code is left out:
 | [the prefetches](#prefetches-prefetch_min_real-prefetch_min_complex-x86) | in the L1 cache they cost time. The option leaves out all that `PFFFT_DISABLE_PREFETCH` leaves out, so nobody needs both |
 | [the whole-line stores](#whole-line-stores-whole_lines_min_real-whole_lines_min_complex) | they save reads from memory |
 
-The other kernels stay. The 256-bit rows are for arrays up to 32 KiB, and the 256-bit elements,
-radix 6 and the eight lanes help short transforms too. On 64-bit Arm, real passes of radix 4 have
-loops that run only from 64 KiB on (`block_loop_min_bytes`
-[above](#choices-that-are-the-same-on-all-cpus)). They take 1 to 2 KiB per precision. Without them,
-GCC changes the loops for short transforms in the same functions, so they stay too. Complex
-transforms that are not split use some functions of `SplitTop`, so these stay as well. On RISC-V,
-`pffft_zreorder()` with eight lanes has loops for arrays above 32 KiB. They take less than 1 KiB, and
-stay.
+The other kernels stay. The 256-bit elements, radix 6 and the eight lanes help short transforms too.
+On 64-bit Arm, real passes of radix 4 have loops that run only from 64 KiB on
+(`block_loop_min_bytes` [above](#choices-that-are-the-same-on-all-cpus)). They take 1 to 2 KiB per
+precision. Without them, GCC changes the loops for short transforms in the same functions, so they
+stay too. Complex transforms that are not split use some functions of `SplitTop`, so these stay as
+well. On RISC-V, `pffft_zreorder()` with eight lanes has loops for arrays above 32 KiB. They take
+less than 1 KiB, and stay.
 
 A program that links the static library gets smaller. On Linux, x86-64, with GCC 14, pffft then adds
-265 KiB to a program in single precision instead of 555, and 62 instead of 161 in a build for SSE2
+256 KiB to a program in single precision instead of 473, and 55 instead of 145 in a build for SSE2
 only. [The builds of pffft](benchmarks.md#the-builds-of-pffft) has more numbers.
 
 The default build uses this code from the array sizes in the next table on. Below them, both builds
@@ -634,6 +663,16 @@ python3 benchmarks/compare_many.py base=HEAD x=HEAD --tune x=split=8m --sizes 10
   These need the accuracy run in [accuracy.md](accuracy.md). All other thresholds must leave the
   bits equal: `accuracy.py master . --bits`.
 
-**To add a CPU,** run `tune.py` twice on it. Put the row that it prints above the rows that match
-the CPU now, and add to this page the machine, the compiler, the date and the numbers. Please send
-both outputs with the pull request.
+**To add a CPU,** run `tune.py` twice on it. It builds a library with all kernels, so it also finds
+thresholds that have no effect in a default library. Put the row that it prints above the rows that
+match the CPU now, and add to this page the machine, the compiler, the date and the numbers. Please
+send both outputs with the pull request.
+
+Then run `ctest -R test_tuning_table` in a build for x86. If the test fails, a default library [does
+not have](#kernels-that-no-cpu-chooses) a kernel that the new row asks for. The test says which rule
+the row breaks. For example, a row with 256-bit rows, but no eight lanes, needs kernels that only
+`PFFFT_ALL_KERNELS` keeps. Change the rule in `src/fft/chosen_kernels.hpp`. The test does not know
+which CPUs have AVX2. So if a CPU without AVX2 gets whole lines, change the rule for them, too.
+
+`tune.py` measures the 256-bit rows without eight lanes, because no pass can use them otherwise.
+Their thresholds matter only if the row also switches eight lanes off.
