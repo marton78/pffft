@@ -62,6 +62,29 @@ using ShortComplex = Lengths<16, 32, 48, 64>;
 #  define PF_SHORT_TRANSFORMS 0
 #endif
 
+#if !PF_SHORT_TRANSFORMS
+using ShortReal    = Lengths<>;
+using ShortComplex = Lengths<>;
+#endif
+
+/// Says whether a list has a length. The first argument is the list, a `Lengths` object.
+/// @tparam N      the lengths of the list
+/// @param length  the length
+/// @returns true if the list has it
+template <int... N> constexpr bool in_list(Lengths<N...>, [[maybe_unused]] int length)
+{
+  return (... || (length == N));
+}
+
+/// Says whether a length has functions of its own.
+/// @param N     the length
+/// @param real  true for a real transform
+/// @returns true if it has
+constexpr bool has_short_functions(int N, bool real)
+{
+  return real ? in_list(ShortReal{}, N) : in_list(ShortComplex{}, N);
+}
+
 #if PF_SHORT_TRANSFORMS
 /// The two functions of a setup that run its whole transform. Both pointers are null if the length
 /// has no such functions, or if the setup cannot use them.
