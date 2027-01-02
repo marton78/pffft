@@ -18,17 +18,8 @@
 #include <assert.h>
 #include <string.h>
 
-/* benchmark duration: 250 ms */
+/* how long the benchmark repeats one convolution */
 #define BENCH_TEST_DURATION_IN_SEC      0.5
-
-/* 
-   vector support macros: the rest of the code is independant of
-   SSE/Altivec/NEON -- adding support for other platforms with 4-element
-   vectors should be limited to these macros 
-*/
-#if 0
-#include "simd/pf_float.h"
-#endif
 
 #if defined(_MSC_VER)
 #  define RESTRICT __restrict
@@ -64,13 +55,11 @@ double uclock_sec(void)
 
 typedef int            (*pfnConvolution)  (void * setup, const float * X, int len, float *Y, const float *Yref, int applyFlush);
 typedef void*          (*pfnConvSetup)    (float *Hfwd, int Nf, int * BlkLen, int flags);
-typedef pfnConvolution (*pfnGetConvFnPtr) (void * setup);
 typedef void           (*pfnConvDestroy)  (void * setup);
 
 
 struct ConvSetup
 {
-  pfnConvolution pfn;
   int N;
   int B;
   float * H;
@@ -85,7 +74,6 @@ void * convSetupRev( float * H, int N, int * BlkLen, int flags )
   if (flags & PFFASTCONV_CPLX_INP_OUT)
     Nr *= 2;
   Nr += 4;
-  s->pfn = NULL;
   s->N = N;
   s->B = *BlkLen;
   s->H = pffastconv_malloc((unsigned)Nr * sizeof(float));
@@ -121,21 +109,6 @@ void convDestroyRev( void * setup )
   struct ConvSetup * s = (struct ConvSetup*)setup;
   pffastconv_free(s->H);
   pffastconv_free(setup);
-}
-
-
-pfnConvolution ConvGetFnPtrRev( void * setup )
-{
-  struct ConvSetup * s = (struct ConvSetup*)setup;
-  if (!s)
-    return NULL;
-  return s->pfn;
-}
-
-
-void convSimdDestroy( void * setup )
-{
-  convDestroyRev(setup);
 }
 
 
@@ -273,7 +246,6 @@ int slow_conv_A(void * setup, const float * input, int len, float *output, const
     else
     {
       const int M = Nr & (~3);
-      /* printf("A: Nr = %d, M = %d, H[M] = %f, H[M+1] = %f, H[M+2] = %f, H[M+3] = %f\n", Nr, M, Hrev[M], Hrev[M+1], Hrev[M+2], Hrev[M+3] ); */
       for ( i = 0; i <= lenNr; ++i )
       {
         float tailSum = 0.0;
@@ -359,18 +331,24 @@ int slow_conv_B(void * setup, const float * input, int len, float *output, const
 
     if (p->flags & PFFASTCONV_CPLX_INP_OUT)
     {
+      const int M = Nr & (~3);  /* an odd filter length leaves one coefficient */
       for ( i = 0; i <= lenNr; i += 2 )
       {
+        float tailSumRe = 0.0F, tailSumIm = 0.0F;
         sum[0] = sum[1] = sum[2] = sum[3] = 0.0F;
-        for (j = 0; j < Nr; j += 4 )
+        for (j = 0; j < M; j += 4 )
         {
           sum[0] += X[i+j]   * Hrev[j];
           sum[1] += X[i+j+1] * Hrev[j+1];
           sum[2] += X[i+j+2] * Hrev[j+2];
           sum[3] += X[i+j+3] * Hrev[j+3];
         }
-        Y[i  ] = sum[0] + sum[2];
-        Y[i+1] = sum[1] + sum[3];
+        for ( ; j < Nr; j += 2 ) {
+          tailSumRe += X[i+j  ] * Hrev[j  ];
+          tailSumIm += X[i+j+1] * Hrev[j+1];
+        }
+        Y[i  ] = ( sum[0] + sum[2] ) + tailSumRe;
+        Y[i+1] = ( sum[1] + sum[3] ) + tailSumIm;
       }
       return i/2;
     }
@@ -395,7 +373,6 @@ int slow_conv_B(void * setup, const float * input, int len, float *output, const
       else
       {
         const int M = Nr & (~3);
-        /* printf("B: Nr = %d\n", Nr ); */
         for ( i = 0; i <= lenNr; ++i )
         {
           float tailSum = 0.0;
@@ -427,40 +404,48 @@ int fast_conv(void * setup, const float * X, int len, float *Y, const float *Yre
 
 
 
-void printFirst( const float * V, const char * st, const int N, const int perLine )
+/* The convolutions that test() compares and times, in the order of the columns
+   of the CSV output. The first one gives the reference values. */
+struct ConvCase
 {
-  (void)V;  (void)st;  (void)N;  (void)perLine;
-  return;
-#if 0
-  int i;
-  for ( i = 0; i < N; ++i )
-  {
-    if ( (i % perLine) == 0 )
-      printf("\n%s[%d]", st, i);
-    printf("\t%.1f", V[i]);
-  }
-  printf("\n");
-#endif
-}
+  const char *   text;
+  pfnConvSetup   setup;
+  pfnConvDestroy destroy;
+  pfnConvolution conv;
+  int            isFast;  /* the fast ones run only for filters shorter than blkLen */
+  int            blkLen;
+};
 
+static const struct ConvCase convCases[] = {
+  { "R(non-simd)",   convSetupRev,  convDestroyRev,  slow_conv_R, 0, 8192 },
+  { "A(non-simd)",   convSetupRev,  convDestroyRev,  slow_conv_A, 0, 8192 },
+  { "B(non-simd)",   convSetupRev,  convDestroyRev,  slow_conv_B, 0, 8192 },
+  { "fast_conv_64",  fastConvSetup, fastConvDestroy, fast_conv,   1, 64 },
+  { "fast_conv_128", fastConvSetup, fastConvDestroy, fast_conv,   1, 128 },
+  { "fast_conv_256", fastConvSetup, fastConvDestroy, fast_conv,   1, 256 },
+  { "fast_conv_512", fastConvSetup, fastConvDestroy, fast_conv,   1, 512 },
+  { "fast_conv_1K",  fastConvSetup, fastConvDestroy, fast_conv,   1, 1024 },
+  { "fast_conv_2K",  fastConvSetup, fastConvDestroy, fast_conv,   1, 2048 },
+  { "fast_conv_4K",  fastConvSetup, fastConvDestroy, fast_conv,   1, 4096 },
+  { "fast_conv_8K",  fastConvSetup, fastConvDestroy, fast_conv,   1, 8192 },
+  { "fast_conv_16K", fastConvSetup, fastConvDestroy, fast_conv,   1, 16384 },
+  { "fast_conv_32K", fastConvSetup, fastConvDestroy, fast_conv,   1, 32768 },
+  { "fast_conv_64K", fastConvSetup, fastConvDestroy, fast_conv,   1, 65536 },
+};
 
-
-#define NUMY       15
+#define NUM_CASES  ((int)( sizeof(convCases) / sizeof(convCases[0]) ))
 
 
 int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int printSpeed, int abortFirstFastAlgo, int printErrValues, int printAsCSV, int *pIsFirstFilterLen) {
   double t0, t1, tstop, td, tdref;
   float *X, *H;
-  float *Y[NUMY];
-  int64_t outN[NUMY];
+  float *Y[NUM_CASES];
+  int64_t outN[NUM_CASES];
+  int64_t cmpN[NUM_CASES];     /* number of outputs in Y[] that were written and are compared */
+  int64_t wrongN[NUM_CASES];   /* the wrong number of outputs that a call returned */
+  int isWrongN[NUM_CASES];     /* whether wrongN[] holds such a number */
   /* 256 KFloats or 16 MFloats data */
-#if 1
   const int len = testOutLen ? (1 << 18) : (1 << 24);
-#elif 0
-  const int len = testOutLen ? (1 << 18) : (1 << 13);
-#else
-  const int len = testOutLen ? (1 << 18) : (1024);
-#endif
   const int cplxFactor = ( convFlags & PFFASTCONV_CPLX_INP_OUT ) ? 2 : 1;
   const int lenC = len / cplxFactor;
 
@@ -469,35 +454,21 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   int i, j, numErrOverLimit, iter;
   int retErr = 0;
 
-  /*                                  0               1               2               3                   4                   5                   6                   7                   8                      9,                   10,                  11,                   12,                   13                     */
-  pfnConvSetup   aSetup[NUMY]     = { convSetupRev,   convSetupRev,   convSetupRev,   fastConvSetup,      fastConvSetup,      fastConvSetup,      fastConvSetup,      fastConvSetup,      fastConvSetup,         fastConvSetup,       fastConvSetup,       fastConvSetup,        fastConvSetup,        fastConvSetup,         };
-  pfnConvDestroy aDestroy[NUMY]   = { convDestroyRev, convDestroyRev, convDestroyRev, fastConvDestroy,    fastConvDestroy,    fastConvDestroy,    fastConvDestroy,    fastConvDestroy,    fastConvDestroy,       fastConvDestroy,     fastConvDestroy,     fastConvDestroy,      fastConvDestroy,      fastConvDestroy,       };
-  pfnGetConvFnPtr aGetFnPtr[NUMY] = { NULL,           NULL,           NULL,           NULL,               NULL,               NULL,               NULL,               NULL,               NULL,                  NULL,                NULL,                NULL,                 NULL,                 NULL,                  };
-  pfnConvolution aConv[NUMY]      = { slow_conv_R,    slow_conv_A,    slow_conv_B,    fast_conv,          fast_conv,          fast_conv,          fast_conv,          fast_conv,          fast_conv,             fast_conv,           fast_conv,           fast_conv,            fast_conv,            fast_conv,             };
-  const char * convText[NUMY]     = { "R(non-simd)",  "A(non-simd)",  "B(non-simd)",  "fast_conv_64",     "fast_conv_128",    "fast_conv_256",    "fast_conv_512",    "fast_conv_1K",     "fast_conv_2K",        "fast_conv_4K",      "fast_conv_8K",      "fast_conv_16K",      "fast_conv_32K",      "fast_conv_64K",       };
-  int    aFastAlgo[NUMY]          = { 0,              0,              0,              1,                  1,                  1,                  1,                  1,                  1,                     1,                   1,                   1,                    1,                    1,                     };
-  void * aSetupCfg[NUMY]          = { NULL,           NULL,           NULL,           NULL,               NULL,               NULL,               NULL,               NULL,               NULL,                  NULL,                NULL,                NULL,                 NULL,                 NULL,                  };
-//int    aBlkLen[NUMY]            = { 1024,           1024,           1024,           64,                 128,                256,                512,                1024,               2048,                  4096,                8192,                16384,                32768,                65536,                 };
-  int    aBlkLen[NUMY]            = { 8192,           8192,           8192,           64,                 128,                256,                512,                1024,               2048,                  4096,                8192,                16384,                32768,                65536,                 };
-#if 1
-  int    aRunAlgo[NUMY]           = { 1,              1,              1,              FILTERLEN<64,       FILTERLEN<128,      FILTERLEN<256,      FILTERLEN<512,      FILTERLEN<1024,     FILTERLEN<2048,        FILTERLEN<4096,      FILTERLEN<8192,      FILTERLEN<16384,      FILTERLEN<32768,      FILTERLEN<65536,       };
-#elif 0
-  int    aRunAlgo[NUMY]           = { 1,              0,              0,              0 && FILTERLEN<64,  1 && FILTERLEN<128, 1 && FILTERLEN<256, 0 && FILTERLEN<512, 0 && FILTERLEN<1024, 0 && FILTERLEN<2048,  0 && FILTERLEN<4096, 0 && FILTERLEN<8192, 0 && FILTERLEN<16384, 0 && FILTERLEN<32768, 0 && FILTERLEN<65536,  };
-#else
-  int    aRunAlgo[NUMY]           = { 1,              1,              1,              0 && FILTERLEN<64,  0 && FILTERLEN<128, 1 && FILTERLEN<256, 0 && FILTERLEN<512, 0 && FILTERLEN<1024, 0 && FILTERLEN<2048,  0 && FILTERLEN<4096, 0 && FILTERLEN<8192, 0 && FILTERLEN<16384, 0 && FILTERLEN<32768, 0 && FILTERLEN<65536,  };
-#endif
-  double aSpeedFactor[NUMY], aDuration[NUMY], procSmpPerSec[NUMY];
-  int aNumIters[NUMY], aNumLoops[NUMY];
+  void * aSetupCfg[NUM_CASES];
+  int aBlkLen[NUM_CASES];   /* the block length that the setup chose */
+  int aRunAlgo[NUM_CASES];
+  double aSpeedFactor[NUM_CASES], aDuration[NUM_CASES], procSmpPerSec[NUM_CASES];
+  int aNumIters[NUM_CASES], aNumLoops[NUM_CASES];
 
   X = pffastconv_malloc( (unsigned)(len+4) * sizeof(float) );
-  for ( i=0; i < NUMY; ++i)
+  for ( i=0; i < NUM_CASES; ++i)
   {
-    if ( 1 || i < 2 )
-      Y[i] = pffastconv_malloc( (unsigned)len * sizeof(float) );
-    else
-      Y[i] = Y[1];
-
-    Y[i][0] = 123.F;  /* test for pffft_zconvolve_scale() */
+    Y[i] = pffastconv_malloc( (unsigned)len * sizeof(float) );
+    aSetupCfg[i] = NULL;
+    aBlkLen[i] = convCases[i].blkLen;
+    aRunAlgo[i] = !convCases[i].isFast || FILTERLEN < convCases[i].blkLen;
+    outN[i] = cmpN[i] = 0;
+    wrongN[i] = isWrongN[i] = 0;
     aSpeedFactor[i] = -1.0;
     aDuration[i] = -1.0;
     procSmpPerSec[i] = -1.0;
@@ -512,26 +483,22 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   {
     for ( i = 0; i < lenC; ++i )
     {
-      X[2*i  ] = (float)(i % 4093);  /* 4094 is a prime number. see https://en.wikipedia.org/wiki/List_of_prime_numbers */
+      X[2*i  ] = (float)(i % 4093);  /* 4093 is a prime number. see https://en.wikipedia.org/wiki/List_of_prime_numbers */
       X[2*i+1] = (float)((i+2048) % 4093);
     }
   }
   else
   {
     for ( i = 0; i < len; ++i )
-      X[i] = (float)(i % 4093);  /* 4094 is a prime number. see https://en.wikipedia.org/wiki/List_of_prime_numbers */
+      X[i] = (float)(i % 4093);  /* 4093 is a prime number. see https://en.wikipedia.org/wiki/List_of_prime_numbers */
   }
   X[ len    ] = INVALID_FLOAT_VAL;
   X[ len +1 ] = INVALID_FLOAT_VAL;
   X[ len +2 ] = INVALID_FLOAT_VAL;
   X[ len +3 ] = INVALID_FLOAT_VAL;
 
-  if (!testOutLen)
-    printFirst( X, "X", 64, 8 );
-
   /* filter coeffs */
   memset( H, 0, FILTERLEN * sizeof(float) );
-#if 1
   if ( convFlags & PFFASTCONV_SYMMETRIC )
   {
     const int half = FILTERLEN / 2;
@@ -553,12 +520,6 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
       }
     }
   }
-#else
-  H[0] = 1.0F;
-  H[FILTERLEN -1] = 1.0F;
-#endif
-  if (!testOutLen)
-    printFirst( H, "H", FILTERLEN, 8 );
 
   if (!printAsCSV)
   {
@@ -574,38 +535,45 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   while (1)
   {
 
-    for ( yi = 0; yi < NUMY; ++yi )
+    for ( yi = 0; yi < NUM_CASES; ++yi )
     {
       if (!aRunAlgo[yi])
         continue;
 
-      if ( aFastAlgo[yi] && abortFirstFastAlgo && hadFastAlgo )
+      if ( convCases[yi].isFast && abortFirstFastAlgo && hadFastAlgo )
       {
         aRunAlgo[yi] = 0;
         continue;
       }
 
-      hadFastAlgo = hadFastAlgo | aFastAlgo[yi];
+      hadFastAlgo = hadFastAlgo | convCases[yi].isFast;
 
-      aSetupCfg[yi] = aSetup[yi]( H, FILTERLEN, &aBlkLen[yi], convFlags );
+      /* an output that is not written stays invalid */
+      for ( i = 0; i < len; ++i )
+        Y[yi][i] = INVALID_FLOAT_VAL;
 
-      /* get effective apply function ptr */
-      if ( aSetupCfg[yi] && aGetFnPtr[yi] )
-        aConv[yi] = aGetFnPtr[yi]( aSetupCfg[yi] );
+      aSetupCfg[yi] = convCases[yi].setup( H, FILTERLEN, &aBlkLen[yi], convFlags );
 
-      if ( aSetupCfg[yi] && aConv[yi] )
+      if ( aSetupCfg[yi] )
       {
         if (testOutLen)
         {
           t0 = uclock_sec();
-          outN[yi] = aConv[yi]( aSetupCfg[yi], X, lenC, Y[yi], Y[0], 1 /* applyFlush */ );
+          outN[yi] = convCases[yi].conv( aSetupCfg[yi], X, lenC, Y[yi], Y[0], 1 /* applyFlush */ );
           t1 = uclock_sec();
           td = t1 - t0;
+          cmpN[yi] = outN[yi];
+          if ( outN[yi] != lenC - FILTERLEN + 1 )
+          {
+            wrongN[yi] = outN[yi];
+            isWrongN[yi] = 1;
+          }
         }
         else
         {
-          //const int blkLen = 4096;  /* required for 'fast_conv_4K' */
           const int blkLen = aBlkLen[yi];
+          /* the slow algorithms give no output, if the filter is longer than their block */
+          const int expN = ( blkLen >= FILTERLEN ) ? ( blkLen - FILTERLEN + 1 ) : 0;
           int64_t offC = 0, offS, Nout;
           int k;
           iter = 0;
@@ -619,15 +587,20 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
             for ( k = 0; k < 128 && offC +blkLen < lenC; ++k )
             {
               offS = cplxFactor * offC;
-              Nout = aConv[yi]( aSetupCfg[yi], X +offS, blkLen, Y[yi] +offS, Y[0], 0 /* applyFlush */ );
-              offC += Nout;
+              Nout = convCases[yi].conv( aSetupCfg[yi], X +offS, blkLen, Y[yi] +offS, Y[0], 0 /* applyFlush */ );
               ++iter;
-              if ( !Nout )
+              if ( Nout != expN )
+              {
+                wrongN[yi] = Nout;
+                isWrongN[yi] = 1;
+              }
+              if ( Nout <= 0 )
                 break;
+              offC += Nout;
             }
-            //if ( !Nout )
-            //  break;
             t1 = uclock_sec();
+            if ( cmpN[yi] < offC )
+              cmpN[yi] = offC;
             if ( prev_iter == iter )    // restart from begin of input?
             {
                 offC = 0;
@@ -639,25 +612,22 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
           procSmpPerSec[yi] = cplxFactor * (double)outN[yi] * (1.0 / td);
           aNumIters[yi] = iter;
           aDuration[yi] = td;
-
-          //printf("algo '%s':\t%.2f MSmp\tin\t%.1f ms\t= %g kSmpPerSec\t%d iters\t%.1f ms\n",
-          //  convText[yi], (double)outN[yi]/(1000.0 * 1000.0), 1000.0 * aDuration[yi], procSmpPerSec[yi] * 0.001, aNumIters[yi], 1000.0 * td );
         }
       }
       else
       {
-        outN[yi] = 0;
+        printf("no setup for '%s' (FILTERLEN %d, flags %d)\n", convCases[yi].text, FILTERLEN, convFlags);
+        retErr = 1;
       }
       if ( yi == 0 ) {
         const float * Yvals = Y[0];
-        const int64_t refOutLen = cplxFactor * outN[0];
+        const int64_t refOutLen = cplxFactor * cmpN[0];
         tdref = td;
         if (printDbg) {
-          printf("convolution '%s' took: %f ms\n", convText[yi], td*1000.0);
-          printf("  convolution '%s' output size %ld == (cplx) len %d + %ld\n", convText[yi], (long)outN[yi], len / cplxFactor, (long)(outN[yi] - len / cplxFactor));
+          printf("convolution '%s' took: %f ms\n", convCases[yi].text, td*1000.0);
+          printf("  convolution '%s' output size %ld == (cplx) len %d + %ld\n", convCases[yi].text, (long)outN[yi], len / cplxFactor, (long)(outN[yi] - len / cplxFactor));
         }
         aSpeedFactor[yi] = 1.0;
-        /*  */
         yRangeMin = FLT_MAX;
         yRangeMax = FLT_MIN;
         for ( i = 0; i < refOutLen; ++i )
@@ -665,22 +635,20 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
           if ( yRangeMax < Yvals[i] )  yRangeMax = Yvals[i];
           if ( yRangeMin > Yvals[i] )  yRangeMin = Yvals[i];
         }
-        yErrLimit = fabsf(yRangeMax - yRangeMin) / ( 100.0F * 1000.0F );
-        /* yErrLimit = 0.01F; */
+        /* Rounding errors grow with the values, not with their range: the outputs of a filter of 4096
+           coefficients, about one period of X, lie between 1391000 and 1398000. */
+        yErrLimit = fmaxf( fabsf(yRangeMin), fabsf(yRangeMax) ) / ( 100.0F * 1000.0F );
         if (testOutLen) {
-          if (1) {
-            printf("reference output len = %ld smp\n", (long)outN[0]);
-            printf("reference output range |%.1f ..%.1f| = %.1f ==> err limit = %f\n", yRangeMin, yRangeMax, yRangeMax - yRangeMin, yErrLimit);
-          }
-          printFirst( Yvals, "Yref", 64, 8 );
+          printf("reference output len = %ld smp\n", (long)outN[0]);
+          printf("reference output range |%.1f ..%.1f| = %.1f ==> err limit = %f\n", yRangeMin, yRangeMax, yRangeMax - yRangeMin, yErrLimit);
         }
       }
       else
       {
         aSpeedFactor[yi] = tdref / td;
         if (printDbg) {
-          printf("\nconvolution '%s' took: %f ms == %f %% == %f X\n", convText[yi], td*1000.0, td * 100 / tdref, tdref / td);
-          printf("  convolution '%s' output size %ld == (cplx) len %d + %ld\n", convText[yi], (long)outN[yi], len / cplxFactor, (long)(outN[yi] - len / cplxFactor));
+          printf("\nconvolution '%s' took: %f ms == %f %% == %f X\n", convCases[yi].text, td*1000.0, td * 100 / tdref, tdref / td);
+          printf("  convolution '%s' output size %ld == (cplx) len %d + %ld\n", convCases[yi].text, (long)outN[yi], len / cplxFactor, (long)(outN[yi] - len / cplxFactor));
         }
       }
     }
@@ -688,13 +656,12 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
     int iMaxSpeedSlowAlgo = -1;
     int iFirstFastAlgo = -1;
     int iMaxSpeedFastAlgo = -1;
-    int iPrintedRefOutLen = 0;
     {
-      for ( yc = 1; yc < NUMY; ++yc )
+      for ( yc = 1; yc < NUM_CASES; ++yc )
       {
         if (!aRunAlgo[yc])
           continue;
-        if (aFastAlgo[yc]) {
+        if (convCases[yc].isFast) {
           if ( iMaxSpeedFastAlgo < 0 || aSpeedFactor[yc] > aSpeedFactor[iMaxSpeedFastAlgo] )
             iMaxSpeedFastAlgo = yc;
             
@@ -713,21 +680,21 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
         if (testOutLen)
         {
           if (iMaxSpeedSlowAlgo >= 0 )
-            printf("fastest slow algorithm is '%s' at speed %f X ; abs duration %f ms\n", convText[iMaxSpeedSlowAlgo], aSpeedFactor[iMaxSpeedSlowAlgo], 1000.0 * aDuration[iMaxSpeedSlowAlgo]);
+            printf("fastest slow algorithm is '%s' at speed %f X ; abs duration %f ms\n", convCases[iMaxSpeedSlowAlgo].text, aSpeedFactor[iMaxSpeedSlowAlgo], 1000.0 * aDuration[iMaxSpeedSlowAlgo]);
           if (0 != iMaxSpeedSlowAlgo && aRunAlgo[0])
-            printf("slow algorithm '%s' at speed %f X ; abs duration %f ms\n", convText[0], aSpeedFactor[0], 1000.0 * aDuration[0]);
+            printf("slow algorithm '%s' at speed %f X ; abs duration %f ms\n", convCases[0].text, aSpeedFactor[0], 1000.0 * aDuration[0]);
           if (1 != iMaxSpeedSlowAlgo && aRunAlgo[1])
-            printf("slow algorithm '%s' at speed %f X ; abs duration %f ms\n", convText[1], aSpeedFactor[1], 1000.0 * aDuration[1]);
+            printf("slow algorithm '%s' at speed %f X ; abs duration %f ms\n", convCases[1].text, aSpeedFactor[1], 1000.0 * aDuration[1]);
 
           if (iFirstFastAlgo >= 0 && iFirstFastAlgo != iMaxSpeedFastAlgo && aRunAlgo[iFirstFastAlgo])
-            printf("first   fast algorithm is '%s' at speed %f X ; abs duration %f ms\n", convText[iFirstFastAlgo],    aSpeedFactor[iFirstFastAlgo],    1000.0 * aDuration[iFirstFastAlgo]);
-          if (iFirstFastAlgo >= 0 && iFirstFastAlgo+1 != iMaxSpeedFastAlgo && iFirstFastAlgo+1 < NUMY && aRunAlgo[iFirstFastAlgo+1])
-            printf("2nd     fast algorithm is '%s' at speed %f X ; abs duration %f ms\n", convText[iFirstFastAlgo+1],  aSpeedFactor[iFirstFastAlgo+1],  1000.0 * aDuration[iFirstFastAlgo+1]);
+            printf("first   fast algorithm is '%s' at speed %f X ; abs duration %f ms\n", convCases[iFirstFastAlgo].text,    aSpeedFactor[iFirstFastAlgo],    1000.0 * aDuration[iFirstFastAlgo]);
+          if (iFirstFastAlgo >= 0 && iFirstFastAlgo+1 != iMaxSpeedFastAlgo && iFirstFastAlgo+1 < NUM_CASES && aRunAlgo[iFirstFastAlgo+1])
+            printf("2nd     fast algorithm is '%s' at speed %f X ; abs duration %f ms\n", convCases[iFirstFastAlgo+1].text,  aSpeedFactor[iFirstFastAlgo+1],  1000.0 * aDuration[iFirstFastAlgo+1]);
 
-          if ( 0 <= iMaxSpeedFastAlgo && iMaxSpeedFastAlgo < NUMY && aRunAlgo[iMaxSpeedFastAlgo] )
+          if ( 0 <= iMaxSpeedFastAlgo && iMaxSpeedFastAlgo < NUM_CASES && aRunAlgo[iMaxSpeedFastAlgo] )
           {
-            printf("fastest fast algorithm is '%s' at speed %f X ; abs duration %f ms\n", convText[iMaxSpeedFastAlgo], aSpeedFactor[iMaxSpeedFastAlgo], 1000.0 * aDuration[iMaxSpeedFastAlgo]);
-            if ( 0 <= iMaxSpeedSlowAlgo && iMaxSpeedSlowAlgo < NUMY && aRunAlgo[iMaxSpeedSlowAlgo] )
+            printf("fastest fast algorithm is '%s' at speed %f X ; abs duration %f ms\n", convCases[iMaxSpeedFastAlgo].text, aSpeedFactor[iMaxSpeedFastAlgo], 1000.0 * aDuration[iMaxSpeedFastAlgo]);
+            if ( 0 <= iMaxSpeedSlowAlgo && iMaxSpeedSlowAlgo < NUM_CASES && aRunAlgo[iMaxSpeedSlowAlgo] )
               printf("fast / slow ratio: %f X\n", aSpeedFactor[iMaxSpeedFastAlgo] / aSpeedFactor[iMaxSpeedSlowAlgo] );
           }
           printf("\n");
@@ -738,17 +705,17 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
           if (printAsCSV && *pIsFirstFilterLen)
           {
             printf("\n# filterLen, filterOrder, Re/Cx, type, sym, ");
-            for ( yc = 0; yc < NUMY; ++yc )
+            for ( yc = 0; yc < NUM_CASES; ++yc )
             {
               if (!aRunAlgo[yc] || procSmpPerSec[yc] <= 0.0)
                 continue;
               if (printAsCSV)
-                printf("%s, ", convText[yc]);
+                printf("%s, ", convCases[yc].text);
             }
             *pIsFirstFilterLen = 0;
           }
 
-          for ( yc = 0; yc < NUMY; ++yc )
+          for ( yc = 0; yc < NUM_CASES; ++yc )
           {
             if (!yc)
             {
@@ -765,7 +732,7 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
               printf("%.0f, ", procSmpPerSec[yc] * 0.001);
             else
               printf("algo '%s':\t%.2f MSmp\tin\t%.1f ms\t= %g kSmpPerSec\t%d iters\t%d loops\n",
-                     convText[yc], (double)outN[yc]/(1000.0 * 1000.0), 1000.0 * aDuration[yc], procSmpPerSec[yc] * 0.001, aNumIters[yc], aNumLoops[yc] );
+                     convCases[yc].text, (double)outN[yc]/(1000.0 * 1000.0), 1000.0 * aDuration[yc], procSmpPerSec[yc] * 0.001, aNumIters[yc], aNumLoops[yc] );
           }
         }
 
@@ -773,11 +740,11 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
     }
 
 
-    for ( yc = 1; yc < NUMY; ++yc )
+    for ( yc = 0; yc < NUM_CASES; ++yc )
     {
       const float * Yref;
       const float * Ycurr;
-      int outMin;
+      int outMin, posNotFinite;
 
       if (!aRunAlgo[yc])
         continue;
@@ -785,35 +752,33 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
       if (printDbg)
         printf("\n");
 
-      if ( outN[yc] == 0 )
+      if ( isWrongN[yc] )
       {
-        if (!printAsCSV)
-          printf("output size 0: '%s' not implemented\n", convText[yc]);
-      }
-      else if ( outN[0] != outN[yc] /* && aFastAlgo[yc] */ && testOutLen )
-      {
-        if (!iPrintedRefOutLen)
-        {
-          printf("reference output size = %ld, delta to (cplx) input length = %ld smp\n", (long)outN[0], (long)((len / cplxFactor) - outN[0]));
-          iPrintedRefOutLen = 1;
-        }
-        printf("output size doesn't match!: ref (FILTERLEN %d) returned %ld smp, '%s' returned %ld smp : delta = %ld smp\n",
-          FILTERLEN, (long)outN[0], convText[yc], (long)outN[yc], (long)(outN[yc] - outN[0]) );
+        printf("output size doesn't match!: '%s' (FILTERLEN %d, flags %d) returned %ld smp for one call\n",
+          convCases[yc].text, FILTERLEN, convFlags, (long)wrongN[yc] );
         retErr = 1;
       }
 
       posMaxErr = 0;
+      posNotFinite = -1;
       maxErr = -1.0;
       Yref = Y[0];
       Ycurr = Y[yc];
-      outMin = ( outN[yc] < outN[0] ) ? outN[yc] : outN[0];
+      outMin = cplxFactor * (int)( ( cmpN[yc] < cmpN[0] ) ? cmpN[yc] : cmpN[0] );
       numErrOverLimit = 0;
       for ( i = 0; i < outMin; ++i )
       {
+        /* all comparisons with NaN are false: look for it first */
+        if ( !isfinite(Ycurr[i]) )
+        {
+          posNotFinite = i;
+          break;
+        }
+
         if ( numErrOverLimit < 6 && fabs(Ycurr[i] - Yref[i]) >= yErrLimit && printErrValues )
         {
           printf("algo '%s': at %d: ***ERROR*** = %f, errLimit = %f, ref = %f, actual = %f\n",
-            convText[yc], i, fabs(Ycurr[i] - Yref[i]), yErrLimit, Yref[i], Ycurr[i] );
+            convCases[yc].text, i, fabs(Ycurr[i] - Yref[i]), yErrLimit, Yref[i], Ycurr[i] );
           ++numErrOverLimit;
         }
 
@@ -824,13 +789,20 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
         }
       }
 
-      if ( printDbg || (iMaxSpeedSlowAlgo == i) || (iMaxSpeedFastAlgo == i) )
-        printf("max difference for '%s' is %g at sample idx %d of max inp 4093-1 == %f %%\n", convText[yc], maxErr, posMaxErr, maxErr * 100.0 / 4092.0 );
+      if ( posNotFinite >= 0 )
+      {
+        printf("algo '%s' (FILTERLEN %d, flags %d): value %d of the output is %g\n",
+          convCases[yc].text, FILTERLEN, convFlags, posNotFinite, Ycurr[posNotFinite] );
+        retErr = 1;
+      }
+
+      if ( printDbg )
+        printf("max difference for '%s' is %g at sample idx %d of max inp 4093-1 == %f %%\n", convCases[yc].text, maxErr, posMaxErr, maxErr * 100.0 / 4092.0 );
 
       if ( outMin > 0 && maxErr >= yErrLimit )
       {
         printf("algo '%s' (FILTERLEN %d, flags %d): max difference %g at sample %d exceeds err limit %g\n",
-          convText[yc], FILTERLEN, convFlags, maxErr, posMaxErr, yErrLimit );
+          convCases[yc].text, FILTERLEN, convFlags, maxErr, posMaxErr, yErrLimit );
         retErr = 1;
       }
     }
@@ -839,13 +811,12 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   }
 
   pffastconv_free(X);
-  for ( i=0; i < NUMY; ++i)
+  for ( i=0; i < NUM_CASES; ++i)
   {
-    if ( 1 || i < 2 )
-      pffastconv_free( Y[i] );
+    pffastconv_free( Y[i] );
     if (!aRunAlgo[i])
       continue;
-    aDestroy[i]( aSetupCfg[i] );
+    convCases[i].destroy( aSetupCfg[i] );
   }
 
   pffastconv_free(H);
@@ -853,7 +824,7 @@ int test(int FILTERLEN, int convFlags, const int testOutLen, int printDbg, int p
   return retErr;
 }
 
-/* small functions inside pffft.c that will detect (compiler) bugs with respect to simd instructions */
+/* small functions inside pffft_f32.cpp that will detect (compiler) bugs with respect to simd instructions */
 void validate_pffft_simd();
 int  validate_pffft_simd_ex(FILE * DbgOut);
 
@@ -913,7 +884,7 @@ int main(int argc, char **argv)
       printf("==========\n");
       flagsA = (k == 0) ? 0 : PFFASTCONV_CPLX_INP_OUT;
       flagsB = flagsA | ( testSymetric ? PFFASTCONV_SYMMETRIC : 0 );
-      flagsC = flagsB | PFFASTCONV_CPLX_SINGLE_FFT;
+      flagsC = flagsB | ( k == 2 ? PFFASTCONV_CPLX_SINGLE_FFT : 0 );
       testOutLen = 1;
       printDbg = 0;
       printSpeed = 0;
@@ -921,7 +892,7 @@ int main(int argc, char **argv)
       {
         if ( (M % 16) != 0 && testSymetric )
           continue;
-        result |= test(M, flagsB, testOutLen, printDbg, printSpeed, abortFirstFastAlgo, printErrValues, 0, &isFirstFilterLen);
+        result |= test(M, flagsC, testOutLen, printDbg, printSpeed, abortFirstFastAlgo, printErrValues, 0, &isFirstFilterLen);
       }
     }
   }

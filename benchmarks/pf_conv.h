@@ -1,26 +1,25 @@
 #pragma once
 
-/* pf_conv.h/.cpp implements linear "slow" convolution.
- * this code is primarily for test/demonstration of runtime dispatching.
- * each "kernel" is compiled with different compiler/architecture options,
- * with pffft's own SIMD macros (src/simd/pf_float.h).
- *
- * the dispatcher library 'pf_conv_dispatcher' collects (links agains)
- * all the pf_conv_arch_<opt> libraries ..
- * and provides the  get_all_conv_arch_ptrs() function,
- * which delivers an array of pointers to the struct (conv_f_ptrs)
- * containing the function pointers for the different implementations.
- *
- * requirement(s):
- * - compiler definitions for the different architecture types:
- *   see pf_conv.cmake CONV_ARCH_MSVC_AMD64, CONV_ARCH_GCC_ARM32NEON, ..
- * - one cmake library target pf_conv_arch_<opt> for each architecture option.
- *   each one gets it's specific  architecture/compiler  options
- *    utilizing the target_set_cxx_arch_option() macro in pf_conv.cmake
- *
- * the filter must be aligned for SIMD (pffft_aligned_malloc()), and its
- * length a multiple of conv_float_simd_size().
- */
+// pf_conv.h/.cpp implements linear "slow" convolution.
+// this code is primarily for test/demonstration of runtime dispatching.
+// each "kernel" is compiled with different compiler/architecture options,
+// with pffft's own SIMD macros (src/simd/pf_f32.h).
+//
+// the dispatcher library 'pf_conv_dispatcher' collects (links agains)
+// all the pf_conv_arch_<opt> libraries ..
+// and provides the  get_all_conv_arch_ptrs() function,
+// which delivers an array of pointers to the struct (conv_f_ptrs)
+// containing the function pointers for the different implementations.
+//
+// requirement(s):
+// - compiler definitions for the different architecture types:
+//   see pf_conv.cmake CONV_ARCH_GCC_AMD64, CONV_ARCH_GCC_ARM32NEON, ..
+// - one cmake library target pf_conv_arch_<opt> for each architecture option.
+//   each one gets it's specific  architecture/compiler  options
+//    utilizing the target_set_cxx_arch_option() macro in pf_conv.cmake
+//
+// the filter must be aligned for SIMD (pffft_aligned_malloc()), and its
+// length a multiple of conv_float_simd_size().
 
 #include "pffft/pf_cplx.h"
 

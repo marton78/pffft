@@ -11,25 +11,26 @@
  *   p0 + n*w/2          shift_recursive_osc_*, gen_recursive_osc_c (which
  *                       outputs exp(i*phase(n)) itself)
  *
- * with w = 2*rate*PI, the phase increment that the functions compute in
- * single precision with a single-precision PI (taken exactly as they do,
- * so that the reference does not count the rounding of PI against them).
+ * with w = 2*rate*PI, in double precision as in the functions. Only the
+ * recursive oscillators compute w in single precision with a
+ * single-precision PI. Their reference takes w exactly as they do, so that
+ * it does not count the rounding of PI against them.
  *
  * The state is carried from call to call: each function runs on n samples
  * in one call, and in two calls of about n/2, both against the same
  * reference over n. Where the second call continues the same arithmetic
- * (shift_math_cc and shift_table_cc return their own running phase; the
- * limited unroll loops
- * renormalise every 128 samples, so a split there changes nothing; the
- * oscillators never renormalise), the two must also agree bit for bit
- * (but see below). So must the in-place and out-of-place versions of
- * shift_unroll and of the recursive oscillator. Those of shift_addfast and
+ * (the limited unroll loops renormalise every 128 samples, so a split
+ * there changes nothing; the oscillators never renormalise), the two must
+ * also agree bit for bit (but see below). shift_math_cc and shift_table_cc
+ * keep their running phase in double precision and return it in single
+ * precision, so two calls of them need not give the bits of one.
+ *
+ * The in-place and out-of-place versions of shift_unroll and of the
+ * recursive oscillator must agree bit for bit. Those of shift_addfast and
  * of shift_limited_unroll, and the three _sse_ loops (which differ in the
  * layout of their tables), are checked against the reference only: their
- * loops are written differently, and compilers fuse or schedule them
- * differently (clang with -ffp-contract=fast; Apple clang's Debug build
- * with the address sanitizer on arm64 for the _sse_ loops), so the source
- * does not promise the same bits. The
+ * loops are written differently, and compilers may fuse or schedule them
+ * differently, so the source does not promise the same bits. The
  * addfast and unroll pairs compute the phase they return for the next call
  * with the same expression, outside the loop: that must be the same.
  *
@@ -41,12 +42,10 @@
  * samples. Without that they would barely drift at these lengths, so they
  * also start once from a phasor of modulus 1.01: from sample 128 on they
  * must be back on the reference, within their bound. The modulus of their
- * phasor (their output for an input of 1) has a much tighter bound of its
- * own, which the drift of the phase does not enter.
+ * phasor (their output for an input of 1) has a bound of its own.
  *
  * The recursive oscillators also change their rate in the middle
  * (..._update_rate): the phase goes on from where it was, at the new rate.
- * The bounds below were measured.
  *
  * shift_table_cc looks its sines up in a table of TABLE_SIZE entries over a
  * quarter turn: the sine at the phase rounded down to an entry, the cosine
@@ -70,7 +69,7 @@
 #  pragma clang diagnostic ignored "-Wstrict-prototypes"
 #endif
 #include "pffft/pf_mixer.h"
-#include "pfdsp_dispatch_mixer.h" /* struct pfdsp_mixer_table */
+#include "dsp/pfdsp_dispatch_mixer.h" /* struct pfdsp_mixer_table */
 #if defined(__clang__)
 #  pragma clang diagnostic pop
 #endif
@@ -132,101 +131,75 @@ typedef struct mixer_info {
 
 /* Bounds: about 4 times the largest error |out - reference| measured, over
  * all rates, starting phases and lengths below (the input of modulus <= 1).
- * Measured in 26 builds (Release unless -O0 is named), whose results fall
- * into two groups:
+ * The errors of GCC and Clang on x86-64, arm64, RISC-V, Cortex-M55 and
+ * WebAssembly fall into two groups:
  *
  *   fused:   multiplies and adds fused, by the code (_mm_fmadd_ps) or by
- *            the compiler: arm64 with NEON (Apple clang 21, clang 21,
- *            gcc 15) and without (PFFFT_USE_SIMD=OFF: Apple clang, gcc
- *            15), x86-64-v3 (gcc 13, gcc 15, clang 21; Apple clang with
- *            TARGET_CXX_ARCH=haswell under Rosetta), clang with
- *            -ffp-contract=fast (Apple clang 21 and clang 21 on arm64,
- *            clang 21 at x86-64-v3), Cortex-M55 (gcc arm-none-eabi 14.2
- *            and 15.3, scalar), RISC-V under qemu (gcc 15 RVA23; gcc 14
- *            rv64gc; gcc 13 and 14 rv64gcv)
- *   unfused: x86-64 baseline, SSE (gcc 15, clang 21, Apple clang under
- *            Rosetta), WebAssembly (Emscripten, scalar), arm64 gcc 15
- *            with -ffp-contract=off, gcc 15 at -O0 (arm64, x86-64,
- *            x86-64-v3)
+ *            the compiler
+ *   unfused: no fused multiply-add, as on the x86-64 baseline, or with
+ *            -ffp-contract=off
  *
  *   function                            fused     unfused   bound
- *   shift_math_cc                       3.40e-4   3.40e-4   1.5e-3
- *   shift_table_cc (*)                  3.48e-4   3.48e-4   1.5e-3
- *   shift_addfast_cc, _inp_c            2.99e-5   2.97e-5   1.5e-4
- *   shift_unroll_cc, _inp_c             3.40e-4   3.40e-4   1.5e-3
- *   returned phase (addfast, unroll)    1.18e-7   1.18e-7   1e-6
- *   shift_limited_unroll_cc, _inp_c     3.41e-4   3.42e-4   1.5e-3
- *     from 1.01                         3.41e-4   3.42e-4   1.5e-3
- *     modulus                           1.58e-7   1.55e-7   1e-6
- *   shift_limited_unroll_{A,B,C}_sse    3.42e-4   3.42e-4   1.5e-3
- *     from 1.01                         3.42e-4   3.42e-4   1.5e-3
- *     modulus                           1.85e-7   1.85e-7   1e-6
+ *   shift_math_cc                       4.25e-7   4.25e-7   2e-6
+ *   shift_table_cc (*)                  2.32e-5   2.32e-5   1e-4
+ *   shift_addfast_cc, _inp_c            3.27e-5   3.29e-5   1.5e-4
+ *   shift_unroll_cc, _inp_c             1.56e-7   1.76e-7   1e-6
+ *   returned phase (all of the above)   2.35e-7   2.35e-7   1e-6
+ *   shift_limited_unroll_cc, _inp_c     5.94e-7   6.36e-7   3e-6
+ *     from 1.01                         5.94e-7   6.36e-7   3e-6
+ *     modulus                           1.62e-7   1.81e-7   1e-6
+ *   shift_limited_unroll_{A,B,C}_sse    6.79e-7   6.47e-7   3e-6
+ *     from 1.01                         6.64e-7   6.47e-7   3e-6
+ *     modulus                           1.85e-7   1.86e-7   1e-6
  *   shift_recursive_osc_cc, _inp_c      1.94e-4   1.95e-4   8e-4
  *   gen_recursive_osc_c                 2.01e-4   2.02e-4   1e-3
  *   shift_recursive_osc_sse_inp_c       2.10e-4   2.59e-4   1.5e-3
  *   shift_recursive_osc_update_rate     9.47e-5   9.47e-5   4e-4
  *   shift_recursive_osc_sse_update_rate 1.09e-4   1.69e-4   8e-4
  *
- * The _sse_ loops with pffft's other SIMD backends, under QEMU or Node.js:
- * 32-bit Arm NEON (gcc 13, clang 18; also the four-lane scalar code),
- * AltiVec with and without VSX (gcc 14; clang 19 without), RVV (gcc 14 and
- * 15), WebAssembly with and without relaxed SIMD (Emscripten), Helium (gcc
- * arm-none-eabi): their errors are those above, except the modulus of the
- * limited unroll loops where the division and square root are estimates
- * refined by Newton steps: 32-bit Arm NEON 1.96e-7 (1.88e-7 with VFPv4 or
- * ARMv8), AltiVec without VSX 2.00e-7. With GCC, the four-lane scalar
- * code's _sse_ loops never fuse (see pf_mixer.cpp): the modulus of the
- * limited unroll loops is then 1.78e-7, as with Clang where the target
- * has no FMA. Where it has FMA, the recursive oscillator's errors with
- * GCC stay close to the fused column (2.09e-4, 1.11e-4 after an update
- * of the rate), as its update of the rate, which sets its state and
- * constants, still fuses.
+ * The _sse_ loops have the same errors with every SIMD backend. The modulus
+ * of the limited unroll loops is the exception: up to 2.00e-7 where the
+ * division and square root are estimates refined by Newton steps (32-bit Arm
+ * NEON, AltiVec without VSX).
  *
- * (*) measured in two builds only, Apple clang 21 on arm64 and under Rosetta
- * at x86-64; as for shift_math_cc,
- * the phase sets the error (the table adds at most one step,
- * pi/2/TABLE_SIZE = 2.4e-5).
+ * (*) the table sets the error, at most one step, pi/2/TABLE_SIZE = 2.4e-5.
  *
  *   shift_table_cc, table of 16 (*)     9.18e-2   9.18e-2   1.08e-1
  *
  * that is 0.93 of a step (pi/32); bound 1.1 steps.
  *
- * Most of the error is the phase in single precision: accumulated sample
- * by sample (shift_math_cc, the tables of the unroll loops) or the
- * increment of a block (the recursive oscillators); it grows with n. The
- * addfast and unroll loops return the phase for the next call as p0 + n*w
- * brought into [-pi, pi], computed in double: "returned phase" is its
- * distance from that value, modulo 2*pi, after the first of two calls
- * (computed in float, it was off by up to 0.016 after 2048 samples near
- * rate 0.5, which made two calls far worse than one).
+ * The functions keep the phase in double precision, or take their phasors
+ * from tables that are computed in double precision. So the phase does not
+ * drift: a sum in single precision, sample by sample, has an error of 3.4e-4
+ * at these lengths, far above the bounds. The addfast loops multiply their
+ * phasor once per block of 4 samples and never renormalise it, and the
+ * recursive oscillators have the increment of a block in single precision.
+ * Their errors grow with n. "returned phase" is the distance of the phase for
+ * the next call from p0 + n*w, modulo 2*pi, after the first of two calls.
  *
  * "from 1.01" is the error from sample 128 on of a run whose phasor starts
  * with modulus 1.01 (see above): the first renormalisation brings back the
  * state of the plain run, so it has the plain run's bound. "modulus" is
- * max | |phasor| - 1 |, the output for an input of 1: the phase, and so its
- * drift, does not enter, and the renormalisation keeps it to a few units in
- * the last place. A gain or start magnitude off by 1e-4 stays far within
- * the bound of the error, which the drift at sample 4095 sets, but not
- * within this one.
+ * max | |phasor| - 1 |, the output for an input of 1: the phase does not
+ * enter, and the renormalisation keeps the modulus to a few units in the last
+ * place.
  *
  * Two calls must give the bits of one where split_bits says so, which it
- * does not for shift_recursive_osc_cc and _inp_c: built by gcc for
- * Cortex-M55, two calls of them differ from one in the last bits from the
- * first sample of the second call on (within the bound). That is gcc's
- * Helium code with fused multiply-adds: neither -ffp-contract=off nor
- * -fno-tree-vectorize shows it. */
+ * does not for shift_recursive_osc_cc and _inp_c: with gcc's code for
+ * Cortex-M55 (Helium, fused multiply-adds), two calls of them differ from
+ * one in the last bits (within the bound). */
 static const mixer_info mixers[M_COUNT] = {
-    {"shift_math_cc", 1, 0, 1, PHASE_N, 1, 0, 1.5e-3, 0},
-    {"shift_table_cc", 1, 0, 1, PHASE_N, 1, 0, 1.5e-3, 0},
+    {"shift_math_cc", 1, 0, 1, PHASE_N, 0, 0, 2e-6, 0},
+    {"shift_table_cc", 1, 0, 1, PHASE_N, 0, 0, 1e-4, 0},
     {"shift_addfast_cc", 4, 0, 1, PHASE_N_AHEAD, 0, 0, 1.5e-4, 0},
     {"shift_addfast_inp_c", 4, 0, 1, PHASE_N_AHEAD, 0, 0, 1.5e-4, 0},
-    {"shift_unroll_cc", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 0},
-    {"shift_unroll_inp_c", 1, 0, 1, PHASE_N, 0, 0, 1.5e-3, 0},
-    {"shift_limited_unroll_cc", 4, 0, 0, PHASE_N, 128, 1, 1.5e-3, 0},
-    {"shift_limited_unroll_inp_c", 4, 0, 0, PHASE_N, 128, 1, 1.5e-3, 0},
-    {"shift_limited_unroll_A_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 1.5e-3, 0},
-    {"shift_limited_unroll_B_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 1.5e-3, 0},
-    {"shift_limited_unroll_C_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 1.5e-3, 0},
+    {"shift_unroll_cc", 1, 0, 1, PHASE_N, 0, 0, 1e-6, 0},
+    {"shift_unroll_inp_c", 1, 0, 1, PHASE_N, 0, 0, 1e-6, 0},
+    {"shift_limited_unroll_cc", 4, 0, 0, PHASE_N, 128, 1, 3e-6, 0},
+    {"shift_limited_unroll_inp_c", 4, 0, 0, PHASE_N, 128, 1, 3e-6, 0},
+    {"shift_limited_unroll_A_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 3e-6, 0},
+    {"shift_limited_unroll_B_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 3e-6, 0},
+    {"shift_limited_unroll_C_sse_inp_c", 4, 1, 1, PHASE_N, 128, 1, 3e-6, 0},
     {"shift_recursive_osc_cc", 8, 0, 1, PHASE_N_HALF, 0, 0, 8e-4, 0},
     {"shift_recursive_osc_inp_c", 8, 0, 1, PHASE_N_HALF, 0, 0, 8e-4, 0},
     {"gen_recursive_osc_c", 8, 0, 1, PHASE_N_HALF, 1, 0, 1e-3, 0},
@@ -265,12 +238,15 @@ static const int lengths[] = {4096, 1000};
 #define SMALL_TABLE_BOUND (1.1 * PI_D / 2 / SMALL_TABLE_SIZE)
 static const float small_table_starts[] = {0.0f, 1.1f, -2.7f, 1000.3f, 3.0e8f};
 
-/* The phase increment w as the functions compute it. */
-static double increment(float rate) {
+/* The phase increment w as the recursive oscillators compute it, twice. */
+static double increment_single(float rate) {
   float twice = 2.0f * rate;
   float w = twice * PI_F;
   return (double)w;
 }
+
+/* The phase increment w as the other functions compute it. */
+static double increment(float rate) { return 2 * PI_D * (double)rate; }
 
 /* ref[k] = x[k] * exp(i*(p0 + (first + k)*w)), k < n; x NULL: x[k] = 1 */
 static void reference(const complexf *x, double *ref, int n, double p0, double w, int first) {
@@ -439,7 +415,7 @@ static int run(const struct pfdsp_mixer_table *f, int id, float rate, float phas
  * largest error. */
 static double rate_change(const struct pfdsp_mixer_table *f, int sse, float rate1, float rate2, float phase,
                           const complexf *in, complexf *out, double *ref, int n, int s) {
-  double w1 = increment(rate1) / 2, w2 = increment(rate2) / 2;
+  double w1 = increment_single(rate1) / 2, w2 = increment_single(rate2) / 2;
   memcpy(out, in, (size_t)n * sizeof(complexf));
   if (sse) {
     shift_recursive_osc_sse_conf_t conf;
@@ -507,12 +483,11 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
           int n = lengths[li] / m->multiple * m->multiple;
           int split = n / 2 / m->multiple * m->multiple;
           complexf *o = out + (size_t)id * MAX_LEN;
-          double w = increment(rate);
+          double w = m->phase == PHASE_N_HALF ? increment_single(rate) / 2 : increment(rate);
           float p0 = m->has_phase ? phase : 0.0f;
           len[id] = 0;
           if ((m->sse && !have_sse) || (!m->has_phase && pi > 0)) continue;
           len[id] = n;
-          if (m->phase == PHASE_N_HALF) w /= 2;
           reference(id == M_GEN ? NULL : in, ref, n, p0, w, m->phase == PHASE_N_AHEAD);
           if (run(f, id, rate, phase, in, o, n, 0, 1.0f, NULL) ||
               run(f, id, rate, phase, in, tmp, n, split, 1.0f, &ret[id])) {
@@ -528,7 +503,7 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
             if (!same_bits(tmp, unal, n)) unal_ok[id] = 0;
           }
           err[id] = pfdsp_test_max(err[id], max_error(o, ref, n));
-          if (id == M_ADDFAST || id == M_ADDFAST_INP || id == M_UNROLL || id == M_UNROLL_INP)
+          if (id <= M_UNROLL_INP) /* returns a phase */
             err_ret = pfdsp_test_max(err_ret, fabs(remainder((double)ret[id] - (p0 + split * w), 2 * PI_D)));
           if (m->bound_two_calls > 0)
             err2[id] = pfdsp_test_max(err2[id], max_error(tmp, ref, n));
@@ -612,7 +587,7 @@ int pfdsp_test_mixer(const struct pfdsp_mixer_table *f, const char *variant) {
     }
   }
   failures += pfdsp_test_error(variant, "shift_table_cc, table of 16", err_small_table, SMALL_TABLE_BOUND);
-  failures += pfdsp_test_error(variant, "addfast, unroll: returned phase", err_ret, RETURNED_PHASE_BOUND);
+  failures += pfdsp_test_error(variant, "math, table, addfast, unroll: returned phase", err_ret, RETURNED_PHASE_BOUND);
   failures += pfdsp_test_error(variant, "shift_recursive_osc_update_rate", rec_change, REC_RATE_CHANGE_BOUND);
   if (have_sse)
     failures +=

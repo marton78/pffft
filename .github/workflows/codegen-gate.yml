@@ -1,0 +1,413 @@
+name: Codegen gate
+
+# Compares the code that the compilers generate for each commit of a pull
+# request with that of its parent, function by function, and the bits of the
+# results. The message of the commit must say what changes
+# (docs/codegen-gate.md). Every pull request runs it, whatever its base branch,
+# so that a pull request stacked on another one is checked too;
+# workflow_dispatch runs it for any branch against a base of choice.
+#
+# The job revisions chooses the commits. linux, wasm and clang-cl build and test
+# their versions, in parts, and keep them in the cache
+# (.github/actions/codegen-results). commits compares and judges them.
+# benchmarks/codegen_commits.py has the rules.
+#
+# GitHub skips a job if one that it needs fails, and a skipped job passes as a
+# required check. commits and bits run all the same, and fail then. A build that
+# is skipped makes commits fail.
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "the branch or commit to compare with (its merge base with the head)"
+        default: master
+
+concurrency:
+  group: codegen-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # the head: the pull request's own commit, not GitHub's merge of it
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  BASE_REF: ${{ github.event.pull_request.base.sha || inputs.base }}
+  # for the targets of the job linux, and to run them
+  PACKAGES: >-
+    ninja-build qemu-user clang lld llvm gcc-14 g++-14
+    gcc-14-aarch64-linux-gnu g++-14-aarch64-linux-gnu gcc-14-arm-linux-gnueabihf g++-14-arm-linux-gnueabihf
+    gcc-14-powerpc64le-linux-gnu g++-14-powerpc64le-linux-gnu gcc-14-riscv64-linux-gnu g++-14-riscv64-linux-gnu
+    gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+
+jobs:
+  # the commits, their versions, and the parts of the matrices
+  revisions:
+    runs-on: ubuntu-24.04
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      head: ${{ steps.plan.outputs.head }}
+      build: ${{ steps.plan.outputs.build }}
+      bits: ${{ steps.plan.outputs.bits }}
+      linux: ${{ steps.plan.outputs.linux }}
+      wasm: ${{ steps.plan.outputs.wasm }}
+      clang_cl: ${{ steps.plan.outputs.clang_cl }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ env.HEAD_SHA }}
+    - id: plan
+      run: python3 benchmarks/codegen_commits.py plan "$BASE_REF" HEAD
+
+  selftest:
+    name: self-tests of the gate, with every compiler
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ env.HEAD_SHA }}
+    - name: install the compilers
+      run: |
+        sudo apt-get -qq update
+        # shellcheck disable=SC2086  # a list
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $PACKAGES
+    - name: self-test of the comparison, with every compiler
+      run: |
+        set -e
+        for cc in "clang --target=x86_64-linux-gnu" "clang --target=aarch64-linux-gnu" x86_64-linux-gnu-gcc-14 \
+                  aarch64-linux-gnu-gcc-14 arm-linux-gnueabihf-gcc-14 powerpc64le-linux-gnu-gcc-14 \
+                  riscv64-linux-gnu-gcc-14 "clang --target=x86_64-pc-windows-msvc" \
+                  "arm-none-eabi-gcc -mcpu=cortex-m55 -mfloat-abi=hard"; do
+          echo "== $cc"
+          case "$cc" in
+            *cortex-m55*) python3 benchmarks/codegen.py selftest --cc "$cc" --objdump-arg=--mcpu=cortex-m55 ;;
+            *) python3 benchmarks/codegen.py selftest --cc "$cc" ;;
+          esac
+        done
+    - name: self-tests of the gate and of the layout tools
+      run: |
+        python3 benchmarks/codegen_gate.py selftest
+        python3 benchmarks/codegen_commits.py selftest
+        python3 benchmarks/function_order.py selftest
+        python3 benchmarks/compare_many.py --selftest
+        python3 benchmarks/layout.py selftest
+        python3 benchmarks/tune.py --selftest
+
+  linux:
+    name: build Clang and GCC, bits under qemu (${{ matrix.part }})
+    needs: revisions
+    if: needs.revisions.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include: ${{ fromJSON(needs.revisions.outputs.linux) }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - name: the versions of the compilers
+      run: |
+        # of the packages and of what they need: clang alone has no version of
+        # Clang, it needs clang-18. Installing them takes a minute, and only a
+        # build needs them
+        sudo apt-get -qq update
+        # shellcheck disable=SC2086  # a list
+        needs=$(apt-cache depends $PACKAGES | awk '/^  Depends:/ && $2 !~ /</ {print $2}')
+        versions=$(echo "$PACKAGES $needs" | tr ' ' '\n' | sort -u | xargs apt-cache policy | grep -E '^[^ ]|Candidate:')
+        echo "$versions"
+        echo "COMPILERS=$(echo "$versions" | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
+    - name: build and test, or take the results from the cache
+      uses: ./.github/actions/codegen-results
+      with:
+        job: linux
+        part: ${{ matrix.part }}
+        commits: ${{ matrix.commits }}
+        compilers: ${{ env.COMPILERS }}
+        packages: ${{ env.PACKAGES }}
+
+  wasm:
+    name: build WebAssembly (${{ matrix.part }})
+    needs: revisions
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.revisions.outputs.wasm) }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - uses: emscripten-core/setup-emsdk@v16
+    - name: install ninja and llvm
+      run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends ninja-build llvm
+    - name: self-test
+      if: matrix.part == 0
+      run: python3 benchmarks/codegen.py selftest --cc "emcc -msimd128"
+    - name: build and test, or take the results from the cache
+      uses: ./.github/actions/codegen-results
+      with:
+        job: wasm
+        part: ${{ matrix.part }}
+        commits: ${{ matrix.commits }}
+
+  clang-cl:
+    name: build clang-cl x64 (${{ matrix.part }})
+    needs: revisions
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.revisions.outputs.clang_cl) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+    - name: Visual Studio's LLVM on the path, before the runner's own
+      run: |
+        # Visual Studio's C++ library takes only its own Clang (-T ClangCL
+        # in c-cpp.yml), which the runner's LLVM (C:\Program Files\LLVM,
+        # first on the path) may be older than; llvm-objdump and llvm-ar
+        # come from whichever has them
+        vc="$(cygpath -u "$VCINSTALLDIR")"
+        llvm="${vc%/}/Tools/Llvm/x64/bin"
+        test -x "$llvm/clang-cl.exe"
+        cygpath -w "$llvm" >> "$GITHUB_PATH"
+        "$llvm/clang-cl.exe" --version | head -1
+    - name: self-test
+      if: matrix.part == 0
+      run: python benchmarks/codegen.py selftest --cc "clang --target=x86_64-pc-windows-msvc"
+    - name: build and test, or take the results from the cache
+      uses: ./.github/actions/codegen-results
+      with:
+        job: clang-cl
+        part: ${{ matrix.part }}
+        commits: ${{ matrix.commits }}
+        python: python
+    - name: link checks (COFF)
+      if: ${{ !cancelled() && matrix.part == 0 }}
+      run: |
+        cmake -S . -B build_link -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl \
+          -DCMAKE_CXX_COMPILER=clang-cl -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF -DPFFFT_BUILD_EXAMPLES=OFF
+        cmake --build build_link
+        ctest --test-dir build_link --output-on-failure -R "^check_" | tee ctest.log
+        grep -q "100% tests passed" ctest.log
+        for t in check_variant_comdat_pffft check_runtime_refs check_runtime_refs_fixture \
+                 check_variant_comdat_fixture_template_ab check_variant_comdat_fixture_template_ba; do
+          grep -qE "$t \.+ +Passed" ctest.log || { echo "::error::$t did not pass"; exit 1; }
+        done
+
+  # the verdict: every commit against its parent, for all targets
+  commits:
+    name: each commit changes the code that its message names
+    needs: [revisions, linux, wasm, clang-cl]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+    - name: the job revisions chose the commits
+      run: test "${{ needs.revisions.result }}" = success
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - name: install llvm
+      run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends llvm
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: results-*
+        path: gate
+        merge-multiple: true
+    - name: compare and judge
+      run: |
+        python3 benchmarks/codegen_commits.py check --store gate --no-build \
+          ${{ needs.revisions.outputs.base }} ${{ needs.revisions.outputs.head }}
+    - uses: actions/upload-artifact@v7
+      if: ${{ !cancelled() }}
+      with:
+        name: codegen-gate
+        path: |
+          gate/report.md
+          gate/*/*/*.log
+          gate/*/*/result.json
+          gate/*/*/accuracy.csv
+
+  # programs in C use the libraries with C alone (tests/consumer/): the
+  # installed package and add_subdirectory, in projects of C and of C and
+  # C++, and the C compiler alone; static, shared, Debug, link-time
+  # optimisation; and the fixture with an object of C++ in the library fails
+  consumers:
+    name: C consumers (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux GCC, os: ubuntu-24.04, cc: gcc, cxx: g++, lto_static: true }
+          - { name: Linux Clang, os: ubuntu-24.04, cc: clang, cxx: clang++, lto_static: true }
+          - { name: macOS, os: macos-15, cc: cc, cxx: c++, lto_static: true }
+          - { name: Windows clang-cl, os: windows-2025, cc: clang-cl, cxx: clang-cl, lto_static: false }
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ env.HEAD_SHA }}
+    - if: runner.os == 'Windows'
+      uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: x64
+    - name: Visual Studio's LLVM on the path, before the runner's own
+      if: runner.os == 'Windows'
+      run: |
+        # as in the job clang-cl
+        vc="$(cygpath -u "$VCINSTALLDIR")"
+        llvm="${vc%/}/Tools/Llvm/x64/bin"
+        test -x "$llvm/clang-cl.exe"
+        cygpath -w "$llvm" >> "$GITHUB_PATH"
+        "$llvm/clang-cl.exe" --version | head -1
+    - if: runner.os == 'Linux'
+      run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends ninja-build lld llvm
+    - if: runner.os == 'macOS'
+      run: brew install ninja
+    - name: consumers
+      env:
+        CC_: ${{ matrix.cc }}
+        CXX_: ${{ matrix.cxx }}
+      run: |
+        configs=("Release" "Release -DSHARED=ON" "Debug" "Release -DLTO=ON -DSHARED=ON")
+        if [ "${{ matrix.lto_static }}" = true ]; then configs+=("Release -DLTO=ON"); fi
+        fail=0
+        for c in "${configs[@]}"; do
+          read -r config opts <<< "$c"
+          dir="$RUNNER_TEMP/consumers/$config${opts//[^A-Z]/}"
+          echo "::group::$config $opts"
+          # opts is split into words on purpose
+          # shellcheck disable=SC2086
+          cmake -DSRC=. "-DWORK=$dir" "-DCC=$CC_" "-DCXX=$CXX_" -DCONFIG=$config $opts \
+            -P tests/consumer/check_consumers.cmake || { fail=1; echo "::error::consumers, $config $opts"; }
+          echo "::endgroup::"
+        done
+        # the fixture: an object of C++ in the library must fail, static and
+        # shared; but not a DLL of clang-cl: the fixture's operator new[] and
+        # delete[] come from the static part of the C runtime's import
+        # library, so the DLL imports no DLL that a DLL of C does not (and a
+        # C program that uses it needs no C++ at all)
+        sharedcases="OFF ON"
+        if [ "$RUNNER_OS" = Windows ]; then sharedcases=OFF; fi
+        for shared in $sharedcases; do
+          log="$RUNNER_TEMP/inject-$shared.log"
+          if cmake -DSRC=. "-DWORK=$RUNNER_TEMP/consumers/inject$shared" "-DCC=$CC_" "-DCXX=$CXX_" -DSHARED=$shared \
+               -DINJECT_CXX=ON -P tests/consumer/check_consumers.cmake > "$log" 2>&1; then
+            echo "::error::the fixture with C++ in the library passed (shared $shared)"; fail=1
+          elif ! grep -qE "C\+\+ runtime|loads a C\+\+ library|CXX among the link languages" "$log"; then
+            cat "$log"; echo "::error::the fixture failed for another reason (shared $shared)"; fail=1
+          fi
+        done
+        exit $fail
+    - uses: actions/upload-artifact@v7
+      if: failure()
+      with:
+        name: consumers-${{ matrix.os }}-${{ matrix.cc }}
+        path: ${{ runner.temp }}/consumers/**/*.log
+
+  # the results natively: the bits of the merge base and the head, every case
+  # of accuracy.py, and the tests of the head
+  bits:
+    name: bits and tests on ${{ matrix.os }}
+    needs: revisions
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+    - name: the job revisions chose the commits
+      run: test "${{ needs.revisions.result }}" = success
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        ref: ${{ needs.revisions.outputs.head }}
+    - name: install ninja
+      run: sudo apt-get -qq update && sudo apt-get install -y -qq --no-install-recommends ninja-build
+    # where a commit accepts other bits on this instruction set (Codegen: x86:
+    # [bits]), the head need not have the bits of the base. Then it must not be
+    # less accurate, which is the check for a change of the arithmetic
+    - name: accuracy.py BASE HEAD, --bits if no commit accepts other bits
+      env:
+        ACCEPTED: ${{ needs.revisions.outputs.bits }}
+      run: |
+        base=${{ needs.revisions.outputs.base }}
+        machine=$(uname -m | sed 's/x86_64/x86/; s/aarch64/arm64/')
+        bits=--bits
+        case " $ACCEPTED " in
+          *" $machine "*)
+            bits=
+            echo "::notice::A commit accepts other bits on $machine: the results are compared by their accuracy" ;;
+        esac
+        if [ "$machine" = x86 ]; then
+          # x86-64 runs complex lengths of multiples of 64 with eight lanes,
+          # which give other bits than four, and splits them only in f32
+          # (docs/accuracy.md, "Eight lanes"): the split libraries are held
+          # to the four-lane code. The eight lanes are checked unsplit, with
+          # split=never on both sides: else the split limit decides which
+          # lengths have eight lanes, and a change of it changes the bits.
+          # radix8=never: a radix 8 at the top of a split changes the bits
+          # ("Split transforms with a radix 8" there)
+          python3 benchmarks/accuracy.py $base . $bits --tune '*=eight=0,radix8=never'
+          python3 benchmarks/accuracy.py $base . $bits --no-split --tune '*=split=never'
+          # The split transforms with eight lanes (complex, f32): they must have
+          # the bits of the ones that are not split. Both are of the head, so
+          # the base need not be able to split them
+          python3 benchmarks/accuracy.py . . --bits --prec f32 --xform cplx --tune '*=split=never,radix8=never'
+          # A radix 8 at the top of a split (complex) must be as accurate as
+          # the radices of a transform that is not split
+          python3 benchmarks/accuracy.py . . --no-split --xform cplx --tune A=split=256k,radix8=never \
+            --tune B=split=256k,radix8=0
+        else
+          python3 benchmarks/accuracy.py $base . $bits
+        fi
+    - name: ctest
+      run: |
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF \
+          -DPFFFT_BUILD_EXAMPLES=OFF -DPFFFT_USE_BENCH_GREEN=OFF -DPFFFT_USE_BENCH_KISS=OFF \
+          -DPFFFT_USE_BENCH_POCKET=OFF -DPFFFT_USE_BENCH_OOURA=OFF
+        cmake --build build
+        ctest --test-dir build --output-on-failure -E "^bench_" | tee ctest.log
+        grep -q "100% tests passed" ctest.log
+    - name: the link checks ran
+      run: |
+        # the runtime references and the fixtures of every check everywhere;
+        # the variant objects and their moves where the build dispatches
+        need="check_runtime_refs check_runtime_refs_fixture check_variant_comdat_fixture_template_ab
+              check_variant_comdat_fixture_template_ba check_variant_comdat_fixture_duplicate
+              check_one_precision_float check_one_precision_double
+              check_one_precision_fixture_float check_one_precision_fixture_double
+              check_lto_odr_fixture_mismatch check_lto_odr_fixture_odr"
+        if [ "$(uname -m)" = x86_64 ]; then
+          need="$need check_variant_comdat_pffft check_avx_moves_x86_64_v3_f32 check_avx_moves_x86_64_v3_f64"
+        fi
+        for t in $need; do
+          grep -qE "$t \.+ +Passed" ctest.log || { echo "::error::$t did not pass"; exit 1; }
+        done
+    - name: GCC with link-time optimisation, -Werror=odr -Werror=lto-type-mismatch
+      run: |
+        cmake -S . -B build_lto -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+          -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF \
+          -DPFFFT_BUILD_EXAMPLES=OFF
+        cmake --build build_lto
+        ctest --test-dir build_lto --output-on-failure -R "^check_lto_odr_" | tee ctest_lto.log
+        grep -q "100% tests passed" ctest_lto.log
+        grep -qE "check_lto_odr_pffft \.+ +Passed" ctest_lto.log || { echo "::error::the link of the library's objects did not run"; exit 1; }

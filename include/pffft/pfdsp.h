@@ -3,7 +3,10 @@
    The mixers (pf_mixer.h) and the carrier generators (pf_carrier.h) are
    compiled for the instruction set that the build targets: "x86-64",
    "x86-64-v3" (AVX2 and FMA), "x86", "NEON", "AltiVec", "RVV",
-   "WASM-SIMD", "Helium" or "scalar". These functions say which. */
+   "WASM-SIMD", "Helium" or "scalar". These functions say which.
+
+   Copyright (c) 2026 Marton Danoczy
+   SPDX-License-Identifier: NCL */
 
 #pragma once
 

@@ -41,11 +41,9 @@ POW2_ONLY = {"vdsp", "green", "ooura"}  # engines that support powers of two onl
 # what it is: Green FFT green, vDSP (Apple only) gray, FFTW orange with
 # fftw-meas as a pale fftw-est (45% of the way to the surface), pffft the
 # strongest blue. The others were then picked, within a hue each (PocketFFT
-# brown, KISS FFT pink, FFTPACK crimson, Ooura navy, MKL teal), to be as
-# different as possible in OKLab, for every pair, since any two lines can
-# cross: without MKL the worst pair is 15.2 apart (x100) to normal vision and
-# 7.8 under simulated protan or deutan vision (Machado et al. 2009); MKL,
-# x86 only and never next to vDSP, is at least 14.0 and 9.5 from the others.
+# brown, KISS FFT pink, FFTPACK crimson, Ooura navy, MKL teal), so that every
+# pair is easy to tell apart, as any two lines can cross. The measure is the
+# distance in OKLab, for normal and for simulated protan and deutan vision.
 # pffft@LABEL engines take the colors of the libraries that are absent.
 SERIES = {"pffft": "#2a78d6", "fftw-est": "#e16037", "fftw-meas": "#eda68f", "vdsp": "#848380",
           "pocketfft": "#633416", "kissfft": "#cf76bb", "fftpack": "#c1154f", "green": "#42660a",
@@ -69,7 +67,7 @@ def bytes_label(b: int) -> str:
 
 
 DEVICES = {"iPhone12,3": "iPhone 11 Pro (A13)", "iPhone12,1": "iPhone 11 (A13)", "MT6878": "MediaTek MT6878",
-           "Cobalt 100": "Microsoft Cobalt 100 (Arm Neoverse N2)"}
+           "Cobalt 100": "Microsoft Cobalt 100 (Arm Neoverse N2)", "Spacemit(R) X60": "SpacemiT X60"}
 
 
 def device(cpu):
@@ -267,7 +265,9 @@ def plot_engines(args, files, plt) -> None:
     layout = Layout(plt, precs, xforms, 0 if single else math.ceil(len(engines) / ncol), key_rows,
                     right=0.8 if labelled else None)
     fig, axes = layout.fig, layout.axes
-    trials = max(len(v) for cases, _ in costs for v in cases.values())
+    counts = [len(v) for cases, _ in costs for v in cases.values()]
+    trials = max(counts)  # a joined file can have more trials at some lengths
+    trials_label = f"{trials}" if min(counts) == trials else f"{min(counts)} to {trials}"
     same = len({tuple(m.get(key) for _, key in CACHES) for _, m, _ in files}) == 1
     caches = [(lv, int(files[0][1][key])) for lv, key in CACHES if same and files[0][1].get(key, "").isdigit()]
     cached = other_n = padded = False
@@ -294,7 +294,6 @@ def plot_engines(args, files, plt) -> None:
                     v = cases.get((e, prec, xform, m))
                     if not v:
                         continue
-                    # floating-point log2, see commit 419a7e60cd1
                     flops = (5 if xform == "cplx" else 2.5) * n * math.log2(n)
                     vals = [flops / x for x in v]  # per cycle, or per ns: GFLOPS
                     pts[0 if results.is_pow2(n) else 1].append((n, *results.summary(vals)))
@@ -357,7 +356,7 @@ def plot_engines(args, files, plt) -> None:
         keys.append(Line2D([], [], color=INK2, lw=1.2, ls=DOTTED,
                            label=f"n not a power of two, padded to the next one ({only})"))
     if trials > 1:
-        keys.append(Patch(color=MUTED, alpha=0.25, lw=0, label=f"range over {trials} trials"))
+        keys.append(Patch(color=MUTED, alpha=0.25, lw=0, label=f"range over {trials_label} trials"))
     if cached:
         keys.append(Line2D([], [], color=AXIS, lw=0.9, label="cache filled by 4 arrays of n samples"))
     if len(files) > 1:
@@ -381,7 +380,7 @@ def plot_engines(args, files, plt) -> None:
         sub = f"GFLOPS: {flops}, ÷ CPU cycles per transform at {clocks[0]:.2f} GHz, the median clock of the run"
     else:
         sub = f"GFLOPS: {flops}, ÷ CPU cycles per transform at the median clock of each run where counted, else time"
-    sub += f"; fastest batch{', median of %d trials' % trials if trials > 1 else ''}"
+    sub += f"; fastest batch{f', median of {trials_label} trials' if trials > 1 else ''}"
     os_name = files[0][1].get("os") or ""
     if len(files) == 1 and os_name != system(files[0][1]):  # the title has it, but not Linux's kernel
         sub = f"{os_name}  ·  " + sub
@@ -457,15 +456,18 @@ def plot_compare(args, files, plt) -> None:
     keys = [Line2D([], [], color=INK2, lw=1.8, label="n a power of two")]
     if other_n:
         keys.append(Line2D([], [], color=INK2, lw=1.2, ls=(0, (3.5, 2)), label="n not a power of two"))
-    launches = files[0][1].get("launches", "?")
-    per = int(files[0][1].get("trials", 0)) // max(1, int(files[0][1].get("launches", 1) or 1))
-    keys.append(Patch(color=MUTED, alpha=0.25, lw=0, label=f"range over {launches} launches × {per} trials"))
+    # one file can hold more launches than the others
+    counts = [int(meta.get("launches", 1) or 1) for _, meta, _ in files]
+    each = {int(meta.get("trials", 0)) // max(1, n) for (_, meta, _), n in zip(files, counts)}
+    span = lambda v: f"{min(v)}" if min(v) == max(v) else f"{min(v)} to {max(v)}"
+    runs = f"{span(counts)} launches × {span(each)} trials"
+    keys.append(Patch(color=MUTED, alpha=0.25, lw=0, label=f"range over {runs}"))
     layout.key(keys, 3)
     unit = "CPU cycles" if all(r["cycles"] is not None for r in every) else "time"
     title = f"pffft {names['B']} vs {names['A']}: speed-up; higher is better"
     sub = (f"change in transforms per {'cycle' if unit == 'CPU cycles' else 'second'} "
            f"(pffft_transform_ordered), {names['B']} relative to {names['A']}, measured side by side in one "
-           f"process; median of {launches} launches × {per} trials")
+           f"process; median of {runs}")
     if len(files) == 1:
         sub = f"{machine(files[0][1])}  ·  " + sub
     layout.header(title, sub, handles if len(files) > 1 else [], max(1, len(files)))

@@ -1,5 +1,5 @@
 # The SIMD variants of 32- and 64-bit big-endian PowerPC builds that dispatch
-# at run time (src/pffft_dispatch.h), in order of preference: each CPU runs
+# at run time (src/dispatch/pffft_dispatch.h), in order of preference: each CPU runs
 # the last one it can. Lines as in src/variants/x86_64.cmake, which says what
 # each column holds; here the CPU features are the PF_PPC_* bits of
 # src/cpu_features/ppc.h, and only GCC and Clang have flags.
@@ -12,8 +12,8 @@
 # powerpc port) and of Debian's for 64-bit big-endian PowerPC (POWER4) has
 # no AltiVec: pffft's 4xScalar code. Compilers whose default CPU has AltiVec
 # already (Ubuntu's cross compiler for ppc64, POWER7) build the AltiVec
-# backend as before, and so does Clang for 64-bit big-endian PowerPC, which
-# enables AltiVec whatever -mcpu says (only -mno-altivec turns it off).
+# backend without dispatch, and so does Clang for 64-bit big-endian PowerPC,
+# which enables AltiVec whatever -mcpu says (only -mno-altivec turns it off).
 # AltiVec runs float only: there is no AltiVec backend for double.
 #
 # -maltivec is added to the baseline's flags (a -mcpu there stays). Without

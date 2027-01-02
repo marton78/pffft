@@ -1,43 +1,78 @@
-/* Internal: the names of the functions of one copy of pffft_priv_impl.h:
-   every function takes the prefix PFFFT_PREFIX. A build without runtime
-   dispatch has one copy per precision, with the public prefix pffft_ or
-   pffftd_ (pffft.c, pffft_double.c). A build that dispatches has one copy
-   per SIMD variant, each with the prefix pffft_<tag>_ or pffftd_<tag>_
-   (pffft_dispatch.h), so that the copies can be linked together and the
-   tools tell them apart; the public names are then pffft_dispatch.c's. */
-#ifndef PF_VCAT
-#  define PF_VCAT_(a, b) a##b
-#  define PF_VCAT(a, b) PF_VCAT_(a, b)
-#  define PF_VCAT3_(a, b, c) a##b##c
-#  define PF_VCAT3(a, b, c) PF_VCAT3_(a, b, c)
+// Copyright (c) 2013 Julien Pommier
+// Copyright (c) 2020 Hayati Ayguen
+// Copyright (c) 2020 Dario Mambro
+// Copyright (c) 2004 the University Corporation for Atmospheric Research ("UCAR")
+// Based on FFTPACK v4 by Dr Paul Swarztrauber of NCAR (1985)
+// SPDX-License-Identifier: NCL
+
+/**
+@file
+@brief The names of one copy of pffft: the macros that make the names of its functions.
+
+A library can contain several copies of the same source (docs/architecture.md). A copy has one
+precision and one set of SIMD instructions, and is one compilation of `pffft_priv_impl.hpp`.
+The sources of the copy define their functions with the macros of this file, so that each copy has
+names of its own.
+
+`PFFFT_PRECISION_DOUBLE`, `PFFFT_DISPATCH` and `PFFFT_VARIANT_ID` (`pffft_config.h`) say which copy
+this is. Without them it is the copy for float in a library that does not dispatch at run time. The
+prefix of the functions of a copy is `PFFFT_PREFIX`:
+
+    Library                 Copy                 float                double
+    one copy per precision  the only one         pffft_               pffftd_
+    several SIMD variants   the baseline         pffft_baseline_      pffftd_baseline_
+    several SIMD variants   the variant <id>     pffft_<id>_          pffftd_<id>_
+
+All functions of a copy with C linkage have this prefix. So the copies can be linked together, and
+tools can tell them apart. The public names are those of the only copy. With several copies, the
+public names belong to the functions in `dispatch/pffft_dispatch_impl.h`, which call a copy.
+*/
+
+#ifndef PFFFT_NAMES_H
+#define PFFFT_NAMES_H
+
+#include "pf_concat.h"
+#include "pffft_config.h"
+
+// Per precision: the public header, the prefix of the public functions (PFFFT_NAME_STEM), and the
+// public type of a setup (SETUP_STRUCT).
+#ifdef PFFFT_PRECISION_DOUBLE
+#  include "pffft_double.h"
+#  define PFFFT_NAME_STEM pffftd_
+#  define SETUP_STRUCT PFFFTD_Setup
+#else
+#  include "pffft.h"
+#  define PFFFT_NAME_STEM pffft_
+#  define SETUP_STRUCT PFFFT_Setup
 #endif
+
+#if !defined(PFFFT_DISPATCH) && defined(PFFFT_VARIANT_ID)
+#  error "src/variants/: a build that dispatches at run time defines PFFFT_DISPATCH"
+#elif !defined(PFFFT_DISPATCH)
+#  define PFFFT_PREFIX PFFFT_NAME_STEM
+#elif defined(PFFFT_VARIANT_ID)
+#  define PFFFT_PREFIX PF_VCAT3(PFFFT_NAME_STEM, PFFFT_VARIANT_ID, _)
+#else
+#  define PFFFT_PREFIX PF_VCAT(PFFFT_NAME_STEM, baseline_)
+#endif
+
+// The name of a function of this copy: PF_VNAME(new_setup)
 #define PF_VNAME(name) PF_VCAT(PFFFT_PREFIX, name)
 
-#define FUNC_NEW_SETUP             PF_VNAME(new_setup)
-#define FUNC_DESTROY               PF_VNAME(destroy_setup)
-#ifndef FUNC_NEW_SETUP_TUNED
-#  define FUNC_NEW_SETUP_TUNED     PF_VNAME(new_setup_tuned)
+// The name of a function of the self-test of this copy: PF_VALIDATE_NAME(simd)
+#define PF_VALIDATE_NAME(name) PF_VCAT3(validate_, PFFFT_PREFIX, name)
+
+// The name of a function that all copies of a precision share: PF_PUBLIC_NAME(aligned_malloc)
+#define PF_PUBLIC_NAME(name) PF_VCAT(PFFFT_NAME_STEM, name)
+
+// PF_EXTERN_C stands before each function and variable of this copy that has C linkage. It also
+// stands before the declarations of what the copy uses from other sources. With several copies, all
+// of these functions and variables are hidden: only the functions of pffft_dispatch_impl.h are
+// public. With one copy, the public header says which functions a shared library exports.
+#ifdef PFFFT_DISPATCH
+#  define PF_EXTERN_C extern "C" PFFFT_HIDDEN
+#else
+#  define PF_EXTERN_C extern "C"
 #endif
-#define FUNC_DEFAULT_TUNING        PF_VNAME(default_tuning)
-#define FUNC_TRANSFORM_UNORDRD     PF_VNAME(transform)
-#define FUNC_TRANSFORM_ORDERED     PF_VNAME(transform_ordered)
-#define FUNC_ZREORDER              PF_VNAME(zreorder)
-#define FUNC_ZCONVOLVE_ACCUMULATE  PF_VNAME(zconvolve_accumulate)
-#define FUNC_ZCONVOLVE             PF_VNAME(zconvolve)
-#define FUNC_ZCONVERT_ZP           PF_VNAME(zconvert_zp)
-#define FUNC_ZCONVOLVE_ZP          PF_VNAME(zconvolve_zp)
-#define FUNC_ZCONVOLVE_SCALE       PF_VNAME(zconvolve_scale)
-#define FUNC_SIMD_SIZE             PF_VNAME(simd_size)
-#define FUNC_MIN_FFT_SIZE          PF_VNAME(min_fft_size)
-#define FUNC_IS_VALID_SIZE         PF_VNAME(is_valid_size)
-#define FUNC_NEAREST_SIZE          PF_VNAME(nearest_transform_size)
-#define FUNC_SIMD_ARCH             PF_VNAME(simd_arch)
-#define FUNC_VALIDATE_SIMD_A       PF_VCAT3(validate_, PFFFT_PREFIX, simd)
-#define FUNC_VALIDATE_SIMD_EX      PF_VCAT3(validate_, PFFFT_PREFIX, simd_ex)
-#define FUNC_CPLX_FINALIZE         PF_VNAME(cplx_finalize)
-#define FUNC_CPLX_PREPROCESS       PF_VNAME(cplx_preprocess)
-#define FUNC_REAL_PREPROCESS_4X4   PF_VNAME(real_preprocess_4x4)
-#define FUNC_REAL_PREPROCESS       PF_VNAME(real_preprocess)
-#define FUNC_REAL_FINALIZE_4X4     PF_VNAME(real_finalize_4x4)
-#define FUNC_REAL_FINALIZE         PF_VNAME(real_finalize)
-#define FUNC_TRANSFORM_INTERNAL    PF_VNAME(transform_internal)
+
+#endif  // PFFFT_NAMES_H

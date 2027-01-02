@@ -5,14 +5,14 @@
 # provided:
 #   - function: target_set_c_arch_flags(<target>)    # uses options TARGET_C_ARCH and TARGET_C_EXTRA
 #   - function: target_set_cxx_arch_flags(<target>)  # uses options TARGET_CXX_ARCH and TARGET_CXX_EXTRA
-#   - macro:    target_set_cxx_arch_option(<target> <gcc/clang_march> <gcc/clang_extra> <msvc_arch>)
+#   - macro:    target_set_cxx_arch_option(<target> <gcc/clang_march> <gcc/clang_extra>)
 #
 # see https://en.wikichip.org/wiki/x86/extensions
 # and https://gcc.gnu.org/onlinedocs/gcc/x86-Options.html
 #   for gcc specific architecture options
 # and https://docs.microsoft.com/en-us/cpp/build/reference/arch-x64
 # or  https://docs.microsoft.com/en-us/cpp/build/reference/arch-x86
-#   for msvc specific architecture options
+#   for the /arch values that clang-cl takes
 
 # https://en.wikichip.org/wiki/arm/versions
 # https://en.wikipedia.org/wiki/Raspberry_Pi
@@ -20,22 +20,10 @@
 # https://en.wikipedia.org/wiki/Comparison_of_ARMv7-A_cores
 # https://en.wikipedia.org/wiki/Comparison_of_ARMv8-A_cores
 
-# arm32_rpi1 untested
-#   -mcpu=arm1176jzf-s -mfloat-abi=hard -mfpu=vfp         -mtune=arm1176jzf-s
-# arm32_rpi2 untested
-#   "-march=armv7-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4"
-#   "-march=armv8-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4"
-# arm32_rpi3 with "armv7-a" tested on Raspbian GNU/Linux 10 (buster), 32-bit: NEON, 128 bits
-#   "-march=armv7-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4"
-# arm32_rpi3 with "armv8-a" tested on Raspbian GNU/Linux 10 (buster), 32-bit: NEON, 128 bits
-#   "-march=armv8-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4"
-# arm32_rpi3 with "armv8-a" tested on Raspbian GNU/Linux 10 (buster), 32-bit: NEON, 128 bits
-#   "-march=armv8-a"   "-mfloat-abi=hard" "-mfpu=neon-vfpv4" "-mtune=cortex-a53"
-# arm32_rpi4 untested
-#   RPi 4 Model B:    Cortex-A72  =>  "-mtune=cortex-a72"  ?
-#   "-mcpu=cortex-a72 -mfloat-abi=hard -mfpu=neon-fp-armv8 -mneon-for-64bits  -mtune=cortex-a72"
+# The presets of TARGET_C_EXTRA and TARGET_CXX_EXTRA. The neon_* ones are for
+# 32-bit Arm, together with TARGET_C_ARCH=armv7-a or armv8-a. neon_vfpv4 and
+# neon_rpi3_a53 were tested on a Raspberry Pi 3, neon_rpi4_a72 on no board.
 
-set(MSVC_EXTRA_OPT_none "")
 set(GCC_EXTRA_OPT_none "")
 set(GCC_EXTRA_OPT_neon_vfpv4    "-mfloat-abi=hard" "-mfpu=neon-vfpv4")
 set(GCC_EXTRA_OPT_neon_rpi3_a53 "-mfloat-abi=hard" "-mfpu=neon-vfpv4" "-mtune=cortex-a53")
@@ -45,7 +33,7 @@ set(GCC_EXTRA_OPT_apple_m1      "-mcpu=apple-m1")
 # pffft is compiled with the toolchain's default target flags, plus
 # TARGET_C_ARCH / TARGET_C_EXTRA if set. On WebAssembly,
 # target_set_c_arch_flags() adds its own flags instead (see the list below).
-# pf_float.h / pf_double.h select the
+# pf_f32.h / pf_f64.h select the
 # SIMD backend from the compiler's predefined macros (__SSE__, __ARM_NEON,
 # __ALTIVEC__, ...), and pffft_report_simd_backend() prints which one. E.g.
 # the Android NDK enables NEON for armeabi-v7a by default, so pffft uses NEON
@@ -56,14 +44,14 @@ set(GCC_EXTRA_OPT_apple_m1      "-mcpu=apple-m1")
 #     and -mrelaxed-simd with PFFFT_USE_WASM_RELAXED_SIMD, in place of
 #     TARGET_C_ARCH / TARGET_C_EXTRA. Checked first, as Emscripten's
 #     toolchain file reports "x86".
-#   - x86: the FMA reminder below, and the /arch choices offered for MSVC.
+#   - x86: the FMA reminder below.
 #   - 32-bit ARM A-profile, i.e. Cortex-A cores: the note on gcc's NEON
 #     loads and stores below.
 #   - 64-bit RISC-V: TARGET_C_ARCH=auto, which enables the vector extension
 #     if the build machine has it (see _pffft_riscv_auto_march() below).
 #
 # PFFFT_TARGET_PROCESSOR is the lower-case name of the target processor:
-#   - compilers for the MSVC ABI (cl, clang-cl, clang --target=*-windows-msvc):
+#   - compilers for the MSVC ABI (clang-cl, clang --target=*-windows-msvc):
 #     the compiler's own target, CMAKE_C_COMPILER_ARCHITECTURE_ID: "x64",
 #     "x86", "arm64", "arm64ec", "armv7". Unless a toolchain file sets it,
 #     CMAKE_SYSTEM_PROCESSOR is the host's there, e.g. "AMD64" in a Visual
@@ -79,8 +67,7 @@ set(GCC_EXTRA_OPT_apple_m1      "-mcpu=apple-m1")
 #     uname -p on FreeBSD ("amd64", "i386"), "armv7-a" / "i686" for the
 #     Android NDK, "armv8l" for 32-bit ARM code on a 64-bit Linux kernel.
 list(LENGTH CMAKE_OSX_ARCHITECTURES _pffft_n_osx_archs)
-if ((CMAKE_C_COMPILER_ID STREQUAL "MSVC" OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
-    AND CMAKE_C_COMPILER_ARCHITECTURE_ID)
+if (CMAKE_C_SIMULATE_ID STREQUAL "MSVC" AND CMAKE_C_COMPILER_ARCHITECTURE_ID)
     string(TOLOWER "${CMAKE_C_COMPILER_ARCHITECTURE_ID}" PFFFT_TARGET_PROCESSOR)
 elseif (APPLE AND _pffft_n_osx_archs EQUAL 1)
     string(TOLOWER "${CMAKE_OSX_ARCHITECTURES}" PFFFT_TARGET_PROCESSOR)
@@ -108,7 +95,6 @@ endif()
 # HELPSTRING and STRINGS are set explicitly, as set(... CACHE ...) keeps
 # those of an existing build directory.
 set(GCC_EXTRA_VALUES "none;neon_vfpv4;neon_rpi3_a53;neon_rpi4_a72;apple_m1")
-set(MSVC_ARCH_VALUES "none;SSE2;AVX;AVX2;AVX512")
 set(_pffft_march_desc "target architecture (-march; -mcpu on PowerPC), e.g. native, haswell, armv7-a, rv64gcv, 7400, power8; none: the compiler's default; auto (64-bit RISC-V only): the vector extension if the build machine has it")
 set(_pffft_extra_desc "preset of additional options: neon_vfpv4, neon_rpi3_a53, neon_rpi4_a72 for 32-bit ARM hard-float; apple_m1 for Apple arm64; none")
 
@@ -125,46 +111,42 @@ macro(_pffft_drop_choice_list entry)
     endif()
 endmacro()
 
+# _pffft_none_option(<name> <help text>)
+# A cache entry with the default "none". A project that includes pffft may
+# have set an ordinary variable of the name, which wins over the entry.
+# set(... CACHE) deletes that variable when it creates the entry, so the
+# value is kept and set again. The policy CMP0126 would do that too, but it
+# also changes try_compile() and the checks of features, and needs CMake 3.21.
+macro(_pffft_none_option name help)
+    set(_pffft_given none)
+    if (DEFINED ${name})
+        set(_pffft_given "${${name}}")
+    endif()
+    _pffft_drop_choice_list(${name})
+    set(${name} "none" CACHE STRING "")
+    set_property(CACHE ${name} PROPERTY HELPSTRING "${help}")
+    set(${name} "${_pffft_given}")
+endmacro()
+
 # _pffft_gcc_clang_options(<C|CXX> <display name>)
 # WebAssembly gets neither option, as target_set_c_arch_flags() applies its
 # own flags there.
 macro(_pffft_gcc_clang_options lang langname)
     if (NOT PFFFT_TARGET_IS_WASM)
-        _pffft_drop_choice_list(TARGET_${lang}_ARCH)
-        set(TARGET_${lang}_ARCH "none" CACHE STRING "")
-        set_property(CACHE TARGET_${lang}_ARCH PROPERTY HELPSTRING "gcc/clang ${langname} ${_pffft_march_desc}")
-        set(TARGET_${lang}_EXTRA "none" CACHE STRING "")
-        set_property(CACHE TARGET_${lang}_EXTRA PROPERTY HELPSTRING "gcc/clang ${langname} ${_pffft_extra_desc}")
+        _pffft_none_option(TARGET_${lang}_ARCH "gcc/clang ${langname} ${_pffft_march_desc}")
+        _pffft_none_option(TARGET_${lang}_EXTRA "gcc/clang ${langname} ${_pffft_extra_desc}")
         set_property(CACHE TARGET_${lang}_EXTRA PROPERTY STRINGS ${GCC_EXTRA_VALUES})
     endif()
 endmacro()
 
-# _pffft_msvc_options(<C|CXX> <display name>)
-# The /arch choices are offered for x86 only.
-macro(_pffft_msvc_options lang langname)
-    if (NOT PFFFT_TARGET_IS_X86)
-        _pffft_drop_choice_list(TARGET_${lang}_ARCH)
-    endif()
-    set(TARGET_${lang}_ARCH "none" CACHE STRING "")
-    set_property(CACHE TARGET_${lang}_ARCH PROPERTY HELPSTRING "msvc target ${langname} architecture (/arch), e.g. AVX2 on x86, armv8.2 on ARM64")
-    if (PFFFT_TARGET_IS_X86)
-        set_property(CACHE TARGET_${lang}_ARCH PROPERTY STRINGS ${MSVC_ARCH_VALUES})
-    endif()
-    set(TARGET_${lang}_EXTRA "none" CACHE STRING "msvc additional options")
-endmacro()
-
 if (CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     _pffft_gcc_clang_options(C "C")
-elseif (CMAKE_C_COMPILER_ID MATCHES "MSVC")
-    _pffft_msvc_options(C "C")
 else()
     message(WARNING "unsupported C compiler '${CMAKE_C_COMPILER_ID}', see https://cmake.org/cmake/help/latest/variable/CMAKE_LANG_COMPILER_ID.html")
 endif()
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     _pffft_gcc_clang_options(CXX "C++")
-elseif (CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-    _pffft_msvc_options(CXX "C++")
 else()
     message(WARNING "unsupported C++ compiler '${CMAKE_CXX_COMPILER_ID}', see https://cmake.org/cmake/help/latest/variable/CMAKE_LANG_COMPILER_ID.html")
 endif()
@@ -182,12 +164,10 @@ endforeach()
 ######################################################
 # x86: FMA is opt-in and easy to miss.
 #
-# The SSE-float and AVX-double VMADD/VMSUB macros lower to true FMA only when
-# the compiler guarantees FMA3 -- gcc/clang via -march=haswell or later, MSVC
-# via /arch:AVX2. Without it every fused op costs a separate multiply plus add,
-# which in the frequency-domain multiply loops means 20 floating point
-# operations per iteration instead of 12 (measured on gcc 12 and clang 14,
-# x86-64 and i686, float and double alike).
+# The SSE-float and AVX-double VMADD/VNMADD macros lower to true FMA only when
+# the compiler guarantees FMA3 -- gcc/clang via -march=haswell or later,
+# clang-cl via /arch:AVX2. Without it every fused op costs a separate multiply
+# plus add (docs/platforms.md says what that means for the convolution loops).
 #
 # The default is deliberately left alone: FMA3 needs Haswell (2013) or
 # Piledriver, and raising the baseline would break older CPUs. On x86-64,
@@ -197,19 +177,12 @@ endforeach()
 set(PFFFT_NO_FMA_HINT "")
 if (PFFFT_TARGET_IS_X86)
     set(_pffft_have_fma FALSE)
-    if (CMAKE_C_COMPILER_ID MATCHES "MSVC")
-        set(_pffft_fma_arch "AVX2")
-        if ("${TARGET_C_ARCH}" MATCHES "AVX2|AVX512|AVX10")
-            set(_pffft_have_fma TRUE)
-        endif()
-    else()
-        set(_pffft_fma_arch "haswell")
-        # "native" is resolved by the compiler on the build machine, so whether
-        # it implies FMA is unknown here -- stay quiet rather than guess wrong
-        if ( ("${TARGET_C_ARCH}" MATCHES "^(haswell|native|x86-64-v[34])$")
-             OR ("${CMAKE_C_COMPILER_FRONTEND_VARIANT}" STREQUAL "MSVC" AND "${TARGET_C_ARCH}" MATCHES "AVX2|AVX512|AVX10") )
-            set(_pffft_have_fma TRUE)
-        endif()
+    set(_pffft_fma_arch "haswell")
+    # "native" is resolved by the compiler on the build machine, so whether
+    # it implies FMA is unknown here -- stay quiet rather than guess wrong
+    if ( ("${TARGET_C_ARCH}" MATCHES "^(haswell|native|x86-64-v[34])$")
+         OR ("${CMAKE_C_COMPILER_FRONTEND_VARIANT}" STREQUAL "MSVC" AND "${TARGET_C_ARCH}" MATCHES "AVX2|AVX512|AVX10") )
+        set(_pffft_have_fma TRUE)
     endif()
     if (NOT _pffft_have_fma)
         string(CONCAT PFFFT_NO_FMA_HINT "TARGET_C_ARCH='${TARGET_C_ARCH}' has no FMA;"
@@ -229,12 +202,10 @@ endif()
 # pointer more than once per iteration hits the latter. clang takes a different
 # position and uses vld1.32 for the same code. See GCC PR43725 comment 1.
 #
-# Measured with gcc 12.2 over the whole float translation unit: 1600 vldr/vstr
-# and 344 vld1/vst1, against clang 14's 181 and 797 -- about twice the
-# load/store operations for the same bytes, spread over ~19 functions. No flag
-# changes it (14 combinations tried), and gcc 16.1.0 behaves like 12.2. The
-# alternative to switching compilers would be to load/store through
-# vld1q_f32()/vst1q_f32() intrinsics, which this library does not do.
+# That is about twice the load/store operations for the same bytes (gcc 12 to
+# 16), and no flag changes it. The alternative to switching compilers would be
+# to load/store through vld1q_f32()/vst1q_f32() intrinsics, which this library
+# does not do.
 if (PFFFT_TARGET_IS_ARMV7 AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
     message(STATUS "gcc moves 128-bit NEON vectors in 64-bit pieces on ARMv7"
                    " (see GCC PR43725), roughly doubling load/store work across the"
@@ -487,8 +458,17 @@ function(_pffft_resolve_arch lang target out_arch)
         set(_arch "")
         # elsewhere "auto" acts as "none", with a warning at configure time
         if (PFFFT_TARGET_IS_RISCV64 AND CMAKE_${lang}_COMPILER_ID MATCHES "^(GNU|Clang)$")
-            # auto chooses the -march itself: one from elsewhere contradicts it
+            # auto chooses the -march itself: one from elsewhere contradicts it,
+            # also one for C++ where <target> compiles C++ with these flags
+            # (property PFFFT_ARCH_ALSO_CXX: pffft's kernels)
             _pffft_find_march(${lang} ${target} _flag _where)
+            get_target_property(_also_cxx ${target} PFFFT_ARCH_ALSO_CXX)
+            if (NOT _flag AND lang STREQUAL "C" AND _also_cxx)
+                _pffft_find_march(CXX ${target} _flag _where)
+                if (_flag)
+                    string(APPEND _where " (for C++, which ${target}'s kernels are)")
+                endif()
+            endif()
             if (_flag)
                 message(FATAL_ERROR "TARGET_${lang}_ARCH=auto conflicts with ${_flag} in ${_where}:"
                                     " auto chooses the -march itself. Set TARGET_${lang}_ARCH=none to"
@@ -507,20 +487,20 @@ endfunction()
 
 # _pffft_march_option(<C|CXX> <arch> <out_option>)
 # The option that selects arch: -march=arch for gcc and clang (-mcpu=arch on
-# PowerPC, where they have no -march), /arch:arch for MSVC. clang-cl (Clang with MSVC's command line, e.g. Visual Studio's
+# PowerPC, where they have no -march). clang-cl (Clang with MSVC's command line, e.g. Visual Studio's
 # -T ClangCL) takes /arch: for x86's AVX, AVX2, AVX512(F), AVX10.1 and
 # AVX10.2 only (and for IA32, SSE and SSE2 on 32-bit x86) and ignores any
-# other /arch: with a warning, so MSVC's other values are translated: SSE2
+# other /arch: with a warning, so the other /arch values are translated: SSE2
 # on x64 is the default (no option), SSE4.2 is -msse4.2, AVX10.N/256 and /512
 # are AVX10.N, and ARM's armvX.Y is gcc's armvX.Y-a (armv8.0: armv8-a). Any
 # other value, e.g. native or haswell, is gcc's -march. clang-cl gets gcc's
 # options behind /clang:. Empty: no option.
+# clang-cl before version 22 ignores AVX10.1 and AVX10.2 too, so the build is
+# then one for plain x86-64.
 function(_pffft_march_option lang arch out_option)
     set(_opt "-march=${arch}")
     if (PFFFT_TARGET_IS_PPC)
         set(_opt "-mcpu=${arch}")
-    elseif (CMAKE_${lang}_COMPILER_ID MATCHES "MSVC")
-        set(_opt "/arch:${arch}")
     elseif ("${CMAKE_${lang}_COMPILER_FRONTEND_VARIANT}" STREQUAL "MSVC")
         if (arch MATCHES "^(AVX|AVX2|AVX512|AVX512F|AVX10\\.[12])$")
             set(_opt "/arch:${arch}")
@@ -585,9 +565,6 @@ function(_pffft_set_arch_flags lang langname target)
                 target_compile_options(${target} PRIVATE "${_opt}")
             endif()
             message(STATUS "${langname} ARCH for target ${target} set: ${_arch}")
-        elseif (CMAKE_${lang}_COMPILER_ID MATCHES "MSVC")
-            target_compile_options(${target} PRIVATE "/arch:${_arch}")
-            message(STATUS "${langname} ARCH for target ${target} set: ${_arch}")
         else()
             message(WARNING "unsupported ${langname} compiler '${CMAKE_${lang}_COMPILER_ID}' for ${_caller}(), see https://cmake.org/cmake/help/latest/variable/CMAKE_LANG_COMPILER_ID.html")
         endif()
@@ -600,9 +577,6 @@ function(_pffft_set_arch_flags lang langname target)
         if (_supported)
             target_compile_options(${target} PRIVATE "${GCC_EXTRA_OPT_${_extra}}")
             message(STATUS "${langname} additional options for target ${target} set: ${GCC_EXTRA_OPT_${_extra}}")
-        elseif (CMAKE_${lang}_COMPILER_ID MATCHES "MSVC")
-            # target_compile_options(${target} PRIVATE "${MSVC_EXTRA_OPT_${_extra}}")
-            message(STATUS "${langname} additional options for target ${target} not usable with MSVC")
         else()
             message(WARNING "unsupported ${langname} compiler '${CMAKE_${lang}_COMPILER_ID}' for ${_caller}(), see https://cmake.org/cmake/help/latest/variable/CMAKE_LANG_COMPILER_ID.html")
         endif()
@@ -618,7 +592,7 @@ function(target_set_cxx_arch_flags target)
 endfunction()
 
 
-macro(target_set_cxx_arch_option target gcc_clang_arch gcc_clang_extra msvc_arch )
+macro(target_set_cxx_arch_option target gcc_clang_arch gcc_clang_extra)
     if ( (CMAKE_CXX_COMPILER_ID STREQUAL "GNU") OR (CMAKE_CXX_COMPILER_ID STREQUAL "Clang") OR (CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang") )
 
         if ( NOT (("${gcc_clang_arch}" STREQUAL "") OR ("${gcc_clang_arch}" STREQUAL "none") ) )
@@ -631,11 +605,6 @@ macro(target_set_cxx_arch_option target gcc_clang_arch gcc_clang_extra msvc_arch
         if (NOT ( ("${gcc_clang_extra}" STREQUAL "") OR ("${gcc_clang_extra}" STREQUAL "none") ) )
             target_compile_options(${target} PRIVATE "${GCC_EXTRA_OPT_${gcc_clang_extra}}")
             message(STATUS "C++ additional options for target ${target}: ${GCC_EXTRA_OPT_${gcc_clang_extra}}")
-        endif()
-    elseif (CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-        if ( NOT (("${msvc_arch}" STREQUAL "") OR ("${msvc_arch}" STREQUAL "none") ) )
-            target_compile_options(${target} PRIVATE "/arch:${msvc_arch}")
-            message(STATUS "C++ ARCH for target ${target} set: ${msvc_arch}")
         endif()
     else()
         message(WARNING "unsupported C++ compiler '${CMAKE_CXX_COMPILER_ID}' for target_set_cxx_arch_option(), see https://cmake.org/cmake/help/latest/variable/CMAKE_LANG_COMPILER_ID.html")

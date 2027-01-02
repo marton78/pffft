@@ -1,18 +1,16 @@
 #pragma once
 
-/* for measurement of CPU cycles ..
- *
- * requires
- *   sudo apt-get install libpapi-dev papi-tools
- * on debian/ubuntu linux distributions
- *
- */
+// for measurement of CPU cycles ..
+//
+// requires
+//   sudo apt-get install libpapi-dev papi-tools
+// on debian/ubuntu linux distributions
 
 #ifdef HAVE_PAPI
 #include <papi.h>
 #endif
 
-#include <stdio.h>
+#include <cstdio>
 
 
 struct papi_perf_counter

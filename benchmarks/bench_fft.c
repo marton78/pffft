@@ -324,8 +324,7 @@ static void run_trial(const options *o, const registry *reg, int prec, int cplx,
   }
 
   /* In a random order: at small n an engine can be a few percent faster just
-   * for being created after another (2.5% for f32 real n=64 on an M2, with
-   * two copies of one library), presumably through where its tables fall.
+   * for being created after another, presumably through where its tables fall.
    * A fixed order would hand that to the same engine in every trial. */
   for (int c = 0; c < reg->nsel; c++) order[c] = c;
   shuffle(order, reg->nsel);
@@ -587,8 +586,9 @@ static void usage(FILE *f) {
           "                      wide_rows_max_*; never: no limit for rows_max), ri_min,\n"
           "                      ri_max (all three), ri4_max, ri6_max or ri8_max\n"
           "                      (wide_ri_min_complex, wide_ri*_max_complex; never: no\n"
-          "                      limit for the maxima) or eight\n"
-          "                      (eight_lanes_max_complex; 0: never, never: no limit)\n"
+          "                      limit for the maxima), eight\n"
+          "                      (eight_lanes_max_complex; 0: never, never: no limit) or\n"
+          "                      radix8 (split_radix8_min_complex; 0: always)\n"
           "                      and VALUE bytes; a\n"
           "                      library without the tuning ignores it. variant=K forces\n"
           "                      the K-th SIMD variant built in (0: the default); the run\n"

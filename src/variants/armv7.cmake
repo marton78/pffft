@@ -1,9 +1,9 @@
 # The SIMD variants of 32-bit Arm builds that dispatch at run time
-# (src/pffft_dispatch.h), in order of preference: each CPU runs the last one
+# (src/dispatch/pffft_dispatch.h), in order of preference: each CPU runs the last one
 # it can. Lines as in src/variants/x86_64.cmake, which says what each
 # column holds; here the CPU features are the PF_ARM_* bits of
-# src/cpu_features/arm32.h, and only GCC and Clang have flags (MSVC for 32-bit
-# Arm always targets NEON).
+# src/cpu_features/arm32.h, and only GCC and Clang have flags (Windows on
+# 32-bit Arm always has NEON).
 #
 # Only builds for an operating system that reports the CPU's features
 # (Linux, Android, FreeBSD) dispatch.

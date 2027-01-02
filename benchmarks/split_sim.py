@@ -14,6 +14,11 @@ there, in the same run (the median, if several have it): no new measurement and
 no model. split_depth, a
 program built from the library's own sources (split_depth.c), gives the depths.
 
+This does not hold for complex transforms that begin with radix 8 if they are split
+(split_radix8_min_complex): the threshold also decides which levels have a radix 8.
+Labels with these transforms do not stand in for others there. On CPUs whose tuning
+has radix 8, make the sweep with radix8=never in each --tune.
+
 A candidate is NAME=SPEC with SPEC as for --tune (split, split_real,
 split_complex; bytes with k or m, or never), applied to the base label's
 tuning. Prints, per candidate and per measured label, the geometric mean of
@@ -61,6 +66,12 @@ def label_thresholds(meta: dict, label: str):
     if not real or not cplx:
         return None
     return apply_spec(meta.get(f"tune {label}", ""), parse_size(real.group(1)), parse_size(cplx.group(1)))
+
+
+def has_radix8(meta: dict, label: str) -> bool:
+    """Whether split complex transforms of this label can begin with radix 8."""
+    found = re.findall(r"\bradix8=(\w+)", meta.get(f"tuning {label}", "") + " " + meta.get(f"tune {label}", ""))
+    return bool(found) and parse_size(found[-1]) != NEVER
 
 
 def build_split_depth() -> Path:
@@ -118,6 +129,9 @@ def main() -> None:
         base = args.base or next((l for l in labels if th[l] == (NEVER, NEVER)), None)
         if base is None:
             raise SystemExit("split_sim.py: no label never splits: give --base")
+        radix8 = {l for l in labels if has_radix8(meta, l)}
+        if radix8:
+            print(f"(complex transforms may begin with radix 8, no stand-ins there: {', '.join(sorted(radix8))})")
         ratios = case_ratios(rows, base)
         cands = {}
         for c in args.candidate:
@@ -139,7 +153,8 @@ def main() -> None:
         def stand_ins(p, x, n, pair):
             """the measured labels with pair's depth at this case"""
             want = depth(p, x, n, pair)
-            return [l for l in measured if depth(p, x, n, th[l]) == want and (p, x, n) in ratios.get(l, {})]
+            return [l for l in measured if depth(p, x, n, th[l]) == want and (p, x, n) in ratios.get(l, {})
+                    and not (x == "cplx" and l in radix8)]
 
         def simulated(p, x, n, pair):
             """the median over the stand-ins (labels of the same depth run the same code)"""

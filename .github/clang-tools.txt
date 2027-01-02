@@ -1,0 +1,5 @@
+# The versions of the tools that check the C++ files, as packages of PyPI
+# (.github/scripts/check_cxx_style.py). Another version can format a file
+# differently, so the script refuses it.
+clang-format==23.1.8
+clang-tidy==23.1.8

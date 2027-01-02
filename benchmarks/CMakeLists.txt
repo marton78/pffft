@@ -24,7 +24,7 @@ set(bench_libs PFFFT)   # libraries of bench_fft; those that are CMake targets
 ######################################################
 
 if (PFFFT_USE_FFTPACK)
-  # not linked as a library: engines.c includes src/fftpack.c, to give the
+  # not linked as a library: engines.c includes benchmarks/fftpack.c, to give the
   # functions of each precision their own names
   list(APPEND bench_defs HAVE_FFTPACK)
 endif()
@@ -48,8 +48,9 @@ macro(bench_submodule dir lib definition)
     # the same -march / /arch as pffft (TARGET_C_ARCH), for a fair comparison
     target_set_c_arch_flags(${lib})
     if (MSVC)
-      # Their CMakeLists.txt are written for GCC and Clang: MSVC rejects their
-      # warning options (-Werror) and has no libm to link.
+      # Their CMakeLists.txt are written for GCC and Clang. clang-cl reads
+      # -Wall as -Weverything, so that their -Werror would stop the build, and
+      # Windows has no libm to link.
       set_property(TARGET ${lib} PROPERTY COMPILE_OPTIONS "")
       foreach (prop LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
         get_target_property(deps ${lib} ${prop})
@@ -67,7 +68,7 @@ macro(bench_submodule dir lib definition)
 endmacro()
 
 if (PFFFT_USE_BENCH_GREEN AND PFFFT_USE_TYPE_FLOAT AND WIN32)
-  # It crashes there (MSVC, x64 and ARM64), probably through its use of long,
+  # It crashes there (x64 and ARM64), probably through its use of long,
   # which has 32 bits on Windows also on 64-bit systems.
   message(STATUS "Green FFT is left out of bench_fft on Windows, where it crashes")
 elseif (PFFFT_USE_BENCH_GREEN AND PFFFT_USE_TYPE_FLOAT)  # single precision only
@@ -198,23 +199,25 @@ endif()
 ######################################################
 
 # split_depth (split_sim.py): the split depth that pffft's setup chooses per
-# length and threshold, from the library's sources (split_depth_prec.c
+# length and threshold, from the library's sources (split_depth_prec.cpp
 # includes them, once per precision, to see the setup's fields)
 if (PFFFT_USE_TYPE_FLOAT AND PFFFT_USE_TYPE_DOUBLE)
-  add_library(split_depth_f32 OBJECT split_depth_prec.c)
-  add_library(split_depth_f64 OBJECT split_depth_prec.c)
+  add_library(split_depth_f32 OBJECT split_depth_prec.cpp)
+  add_library(split_depth_f64 OBJECT split_depth_prec.cpp)
   target_compile_definitions(split_depth_f64 PRIVATE SPLIT_DEPTH_F64)
   foreach (obj split_depth_f32 split_depth_f64)
+    pffft_kernel_cxx_flags(${obj})
     target_include_directories(${obj} PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft ${PFFFT_SOURCE_DIR}/src)
     target_compile_definitions(${obj} PRIVATE PFFFT_STATIC_DEFINE)
     # the library's SIMD choice: else they compile the default one (SSE2 on
-    # x86-64) in every build, which with MSVC is the slowest to compile
+    # x86-64), and give the split depths of another build
     target_set_c_arch_flags(${obj})
     if (NOT PFFFT_USE_SIMD)
       target_compile_definitions(${obj} PRIVATE PFFFT_SIMD_DISABLE=1)
     endif()
   endforeach()
   add_executable(split_depth split_depth.c ${PFFFT_SOURCE_DIR}/src/pffft_common.c
+                 ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f32.c ${PFFFT_SOURCE_DIR}/src/dispatch/pffft_dispatch_f64.c
                  $<TARGET_OBJECTS:split_depth_f32> $<TARGET_OBJECTS:split_depth_f64>)
   target_include_directories(split_depth PRIVATE ${PFFFT_SOURCE_DIR}/include/pffft)
   target_compile_definitions(split_depth PRIVATE PFFFT_STATIC_DEFINE)

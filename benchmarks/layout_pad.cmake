@@ -7,9 +7,10 @@
 # and CMake runs it right after pffft's project(). With a pad of 0 it changes
 # nothing in the library: the build is the plain one.
 #
-# GCC and Clang: the first C file of the library gets a header forced in
-# (-include) whose top-level asm puts PFFFT_LAYOUT_PAD bytes at the start of
-# its object's code section. The functions after it, in this object and the
+# GCC and Clang: the first C or C++ file of the library (of the object
+# library PFFFT_objects where that compiles the library's sources) gets a
+# header forced in (-include) whose top-level asm puts PFFFT_LAYOUT_PAD bytes
+# at the start of its object's code section. The functions after it, in this object and the
 # ones linked after it, move by the pad, rounded up only to their own
 # alignment. A pad in front of the objects, as a
 # separate object, would not do: the linker starts each object's code
@@ -73,12 +74,8 @@ if (PFFFT_LAYOUT_PAD GREATER 0)
   if (MSVC)
     if (CMAKE_C_COMPILER_ARCHITECTURE_ID MATCHES "ARM" OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM|arm|aarch)")
       math(EXPR nops "${PFFFT_LAYOUT_PAD} / 4 - 1")  # 4 bytes each, and the return
-    elseif (CMAKE_C_COMPILER_ID STREQUAL "Clang")
-      math(EXPR nops "${PFFFT_LAYOUT_PAD} - 1")  # 1 byte each, and the return
     else()
-      # 1 byte each, and the return; MSVC begins an x64 function with an
-      # instruction of 2 bytes at least (here 66 90), so that it can be patched
-      math(EXPR nops "${PFFFT_LAYOUT_PAD} - 3")
+      math(EXPR nops "${PFFFT_LAYOUT_PAD} - 1")  # 1 byte each, and the return
     endif()
     if (nops LESS 0)
       set(nops 0)
@@ -137,26 +134,33 @@ function(pffft_layout_pad_apply)
     get_target_property(srcs PFFFT SOURCES)
     set_property(TARGET PFFFT PROPERTY SOURCES "${PFFFT_LAYOUT_PAD_FILE}" ${srcs})
   elseif (PFFFT_LAYOUT_PAD_FILE)
-    # the first object only: everything after it moves by the pad
-    get_target_property(srcs PFFFT SOURCES)
+    # the first object only: everything after it moves by the pad. Where the
+    # private object library PFFFT_objects compiles the library's sources
+    # (the kernels compiled as C++, whose objects PFFFT takes as its sources:
+    # cmake/staged_objects.cmake), the first object is that of its first
+    # source, a C++ file; before, PFFFT compiled them itself, its first
+    # object that of its first C file.
+    set(compiles PFFFT)
+    if (TARGET PFFFT_objects)
+      set(compiles PFFFT_objects)
+    endif()
+    get_target_property(srcs ${compiles} SOURCES)
     set(first "")
     foreach (src ${srcs})
-      if (src MATCHES "\\.c$" AND NOT first)
+      if (src MATCHES "\\.(c|cpp)$" AND NOT first)
         set(first "${src}")
       endif()
     endforeach()
     if (NOT first)
-      message(FATAL_ERROR "layout_pad.cmake: the library target PFFFT has no C source of its own for the pad")
+      message(FATAL_ERROR "layout_pad.cmake: the library target ${compiles} has no C or C++ source of its own for the pad")
     endif()
     set_property(SOURCE "${first}" APPEND PROPERTY COMPILE_OPTIONS -include "${PFFFT_LAYOUT_PAD_FILE}")
   endif()
-  if (MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+  if (MSVC)
     # clang-cl: Visual Studio links with lld-link (-T ClangCL) and gives it no
     # /MAP from the project's map settings, which is where CMake puts /MAP;
     # in lower case CMake passes it on as it is
     target_link_options(PFFFT PRIVATE "/map:${CMAKE_BINARY_DIR}/pffft.map")
-  elseif (MSVC)
-    target_link_options(PFFFT PRIVATE "/MAP:${CMAKE_BINARY_DIR}/pffft.map")
   elseif (APPLE)
     # ld64 and ld-prime take it; the library stays the same
     target_link_options(PFFFT PRIVATE "LINKER:-map,${CMAKE_BINARY_DIR}/pffft.map")

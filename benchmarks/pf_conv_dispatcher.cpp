@@ -2,7 +2,7 @@
 #include "pf_conv_dispatcher.h"
 
 #if 0
-#include <stdio.h>
+#include <cstdio>
 
 #define DPRINT(...) fprintf(stderr, __VA_ARGS__)
 
@@ -11,21 +11,21 @@
 #endif
 
 
-/* Which of the architecture variants can this CPU run? Each is compiled
- * with its own -march / /arch (benchmarks/pf_conv.cmake), so the compiler
- * may use every instruction that implies. A variant the CPU lacks is left
- * as nullptr: running it would end in an illegal instruction. */
+// Which of the architecture variants can this CPU run? Each is compiled
+// with its own -march / /arch (benchmarks/pf_conv.cmake), so the compiler
+// may use every instruction that implies. A variant the CPU lacks is left
+// as nullptr: running it would end in an illegal instruction.
 
-#if defined(CONV_ARCH_GCC_AMD64) || defined(CONV_ARCH_MSVC_AMD64)
+#if defined(CONV_ARCH_GCC_AMD64)
 #  if defined(_MSC_VER)
 #    include <intrin.h>
 #    include <immintrin.h>
 #  endif
 
-/* -march=haswell, /arch:AVX2: AVX2 and FMA, BMI1/2, POPCNT and the
- * SSE4.2 below them, and AVX's register state saved by the OS. Haswell
- * also has F16C, LZCNT and MOVBE, which every CPU with AVX2, FMA and BMI2
- * has too, and which not every compiler can ask for. */
+// -march=haswell, /arch:AVX2: AVX2 and FMA, BMI1/2, POPCNT and the
+// SSE4.2 below them, and AVX's register state saved by the OS. Haswell
+// also has F16C, LZCNT and MOVBE, which every CPU with AVX2, FMA and BMI2
+// has too, and which not every compiler can ask for.
 static bool x86_has_avx2_fma()
 {
 #  if defined(_MSC_VER)
@@ -56,7 +56,7 @@ static bool x86_has_avx2_fma()
 
 #if defined(CONV_ARCH_GCC_ARM32NEON) && defined(__linux__)
 #  include <sys/auxv.h>
-#  include <string.h>
+#  include <cstring>
 
 static bool arm32_has_vfpv4()
 {
@@ -65,12 +65,12 @@ static bool arm32_has_vfpv4()
     return (hwcap & HWCAP_NEON_) && (hwcap & HWCAP_VFPv4_);
 }
 
-/* -mfpu=neon-fp-armv8 needs an ARMv8 core. A 32-bit kernel reports those as
- * "v7l" (AT_PLATFORM), but sets the HWCAP2 bits of the ARMv8 extensions,
- * AES, PMULL, SHA1, SHA2 and CRC32, where the core has one: CRC32 is in
- * every Cortex-A53 and A72 (Raspberry Pi 3 and 4). A 64-bit kernel running
- * 32-bit code reports "v8l". An ARMv8.0 core with none of the extensions
- * under a 32-bit kernel is taken for ARMv7, which is safe. */
+// -mfpu=neon-fp-armv8 needs an ARMv8 core. A 32-bit kernel reports those as
+// "v7l" (AT_PLATFORM), but sets the HWCAP2 bits of the ARMv8 extensions,
+// AES, PMULL, SHA1, SHA2 and CRC32, where the core has one: CRC32 is in
+// every Cortex-A53 and A72 (Raspberry Pi 3 and 4). A 64-bit kernel running
+// 32-bit code reports "v8l". An ARMv8.0 core with none of the extensions
+// under a 32-bit kernel is taken for ARMv7, which is safe.
 static bool arm32_is_armv8()
 {
     const char * platform = reinterpret_cast<const char *>(getauxval(AT_PLATFORM));
@@ -100,7 +100,7 @@ ptr_to_conv_f_ptrs * get_all_conv_arch_ptrs(int * p_num_arch)
     if (!all_arches)
     {
         n_arch = N_DEFAULT_ARCHES;
-#if defined(CONV_ARCH_GCC_AMD64) || defined(CONV_ARCH_MSVC_AMD64)
+#if defined(CONV_ARCH_GCC_AMD64)
         static const conv_f_ptrs *conv_arch_ptrs[N_DEFAULT_ARCHES+1] = {0};
         DPRINT("CONV_ARCH_*_AMD64: avx2\n");
         conv_arch_ptrs[n_arch++] = x86_has_avx2_fma() ? CONV_FN_ARCH(conv_ptrs, avx2)() : nullptr;

@@ -1,0 +1,2 @@
+// This source file checks that the header compiles alone (pffft_headers_alone in CMakeLists.txt).
+#include "@_header@"

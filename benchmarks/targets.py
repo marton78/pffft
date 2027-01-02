@@ -129,11 +129,13 @@ class Target:
             raise Error(f"{e}\nif {src.name} is older than commit fde5014 (February 2026): pffft builds "
                         "as a shared library with its own CMake only from that commit on") from None
 
+    status = 0  # the exit status of bench_fft in the last run()
+
     def run(self, harness: object, bench_args: list, libs: dict = None) -> str:
         """Run bench_fft with bench_args and --csv -, plus --lib label=<path
         there> for each label -> library file in libs. Its stderr (progress,
-        warnings) goes to the user as it comes. Returns the CSV text; raises
-        Error if bench_fft produced none."""
+        warnings) goes to the user as it comes. Returns the CSV text and sets
+        status; raises Error if bench_fft produced no CSV."""
         raise NotImplementedError
 
 
@@ -242,8 +244,16 @@ def cmake_build(src: Path, build: Path, args, cmake_target: str) -> None:
     shown only if they fail."""
     first = not (build / "CMakeCache.txt").exists()
     # Ninja where there is one, but not on Windows: there it would take whatever
-    # compiler the PATH has; the default generator is Visual Studio, with MSVC
+    # compiler the PATH has; the default generator is Visual Studio, with
+    # clang-cl (-T ClangCL) unless args or the environment (CMAKE_GENERATOR)
+    # choose the toolset, the generator, the compiler or a toolchain file:
+    # pffft is not built with MSVC (cl.exe)
     gen = ["-G", "Ninja"] if first and shutil.which("ninja") and os.name != "nt" else []
+    chosen = ("-T", "-G", "-DCMAKE_C_COMPILER=", "-DCMAKE_CXX_COMPILER=", "-DCMAKE_TOOLCHAIN_FILE=", "--toolchain",
+              "-DCMAKE_GENERATOR", "-DCMAKE_TOOLCHAIN")
+    if (first and os.name == "nt" and not any(a.startswith(chosen) for a in args)
+            and not os.environ.get("CMAKE_GENERATOR") and not os.environ.get("CMAKE_GENERATOR_TOOLSET")):
+        gen = ["-T", "ClangCL"]
     log(f"building {cmake_target} in {build}")
     for cmd in (["cmake", "-S", str(src), "-B", str(build), *gen, *args],
                 ["cmake", "--build", str(build), "--target", cmake_target, "--config", "Release",
@@ -270,12 +280,13 @@ def lib_options(libs: dict) -> list:
 
 def local_arch() -> str:
     """TARGET_C_ARCH for the best code for this computer's CPU: native for
-    GCC and Clang. MSVC has no such flag: AVX512 or AVX2 where the CPU has
-    them (x64), else its default."""
-    if os.name != "nt":
-        return "native"
-    import ctypes
+    GCC and Clang, but auto on RISC-V, where many versions of them have no
+    -march=native. On Windows (clang-cl, which takes the /arch values):
+    AVX512 or AVX2 where the CPU has them (x64), else its default."""
     import platform
+    if os.name != "nt":
+        return "auto" if platform.machine() == "riscv64" else "native"
+    import ctypes
     if platform.machine().lower() in ("amd64", "x86_64"):
         present = ctypes.windll.kernel32.IsProcessorFeaturePresent
         if present(41):  # PF_AVX512F_INSTRUCTIONS_AVAILABLE
@@ -286,10 +297,10 @@ def local_arch() -> str:
 
 
 class LocalTarget(Target):
-    """This computer. Everything is built for its CPU (-march=native or the
-    best /arch), pffft, the other engines and FFTW alike: a benchmark that
-    only runs here may use all of it, and a comparison should give every
-    library the same chance."""
+    """This computer. Everything is built for its CPU (-march=native, auto on
+    RISC-V, or the best /arch), pffft, the other engines and FFTW alike: a
+    benchmark that only runs here may use all of it, and a comparison should
+    give every library the same chance."""
 
     name = "local"
 
@@ -306,6 +317,7 @@ class LocalTarget(Target):
     def run(self, harness, bench_args, libs=None):
         cmd = [str(harness), *bench_args, *lib_options(libs), "--csv", "-"]
         p = subprocess.run(cmd, stdout=subprocess.PIPE, text=True)
+        self.status = p.returncode
         return console_csv(p.stdout, p.returncode, cmd)
 
 
@@ -332,6 +344,7 @@ class RosettaTarget(Target):
         cmd = [str(harness), *bench_args, *lib_options(libs), "--csv", "-"]
         env = dict(os.environ, ROSETTA_ADVERTISE_AVX="1")
         p = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, env=env)
+        self.status = p.returncode
         return console_csv(p.stdout, p.returncode, cmd)
 
 

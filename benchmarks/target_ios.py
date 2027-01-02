@@ -151,4 +151,5 @@ class IosTarget(targets.Target):
         finally:
             if p.poll() is None:
                 p.kill()
+        self.status = p.returncode
         return targets.console_csv(out, p.returncode, cmd)

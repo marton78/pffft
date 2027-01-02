@@ -6,10 +6,10 @@
 GitHub's runner labels land on several CPUs: ubuntu-26.04 on Intel Xeon and AMD
 EPYC machines of several generations, windows-2025 likewise. A run gets, as
 the workflow's input by_cpu, what every CPU still missing on its label should
-do, and does the part of the CPU it lands on: a run on a wanted CPU is never
-wasted, one on another CPU ends after a few seconds. Several runs per label go
-out at once (one per missing CPU, at most -k). Give each CPU everything it
-should measure in one entry: some CPUs come up once in 30 runs.
+do, and does the part of the CPU it lands on. A run on another CPU ends after
+a few seconds. Several runs per label go out at once (one per missing CPU, at
+most -k). Give each CPU everything it should measure in one entry, as some
+CPUs come up rarely.
 
 TABLE.json:
 
@@ -25,10 +25,10 @@ TABLE.json:
 
 "cpu" is a regex for the model name, "cycles" asks for a cycle counter.
 "sweep_cmake" gives the sweep's build CMake arguments (run.py --cmake, e.g.
-"-T ClangCL"). A
-compare may have options of its own, "args", after the entry's
-"compare_args" (e.g. "--cmake 'B=-T ClangCL'", quoted, as the runner splits
-it into words). A round is one more
+"-DPFFFT_DISABLE_WIDE=ON"). A compare may have options of its own, "args",
+after the entry's "compare_args" (e.g. "--cmake
+'B=-DPFFFT_DISABLE_WIDE=ON -DPFFFT_DISABLE_PREFETCH=ON'", quoted, as the
+runner splits it into words). A round is one more
 compare_many.py run (its LABEL=REV list in "many", its options in "args"),
 and an accuracy check one accuracy.py run ({"revs": "A B", "name", "args"}),
 so that a CPU does everything it needs in one landing.

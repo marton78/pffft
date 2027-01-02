@@ -1,14 +1,12 @@
 
 #include "pf_conv.h"
 
-#include <string.h>
-#include <assert.h>
-
-#include <algorithm>
+#include <cassert>
+#include <cstring>
 #include <type_traits>
 
 #if 0
-#include <stdio.h>
+#include <cstdio>
 
 #define DPRINT(...) fprintf(stderr, __VA_ARGS__)
 
@@ -21,18 +19,11 @@
 #error CONV_ARCH_POST not defined
 #endif
 
-/* pffft's SIMD macros, as pffft.c uses them. Some backends (4xScalar,
- * 32-bit NEON, Helium, RVV) need ALWAYS_INLINE (pffft_precision_impl.h). */
-#ifndef ALWAYS_INLINE
-#  if defined(_MSC_VER)
-#    define ALWAYS_INLINE(return_type) __forceinline return_type
-#  elif defined(__GNUC__)
-#    define ALWAYS_INLINE(return_type) inline return_type __attribute__ ((always_inline))
-#  else
-#    define ALWAYS_INLINE(return_type) inline return_type
-#  endif
-#endif
-#include "simd/pf_float.h"
+// pffft's SIMD macros, as pffft_f32.cpp uses them
+#include "simd/pf_f32.h"
+namespace {
+using Ops = PF_OPS;  // for the macros of the operations
+}
 
 #define PP_STRINGIFY(X) #X
 #define PP_TOSTRING(X)  PP_STRINGIFY(X)
@@ -59,8 +50,10 @@ void ARCHFUNCNAME(conv_float_move_rest)(float * RESTRICT s, conv_buffer_state * 
     int R = state->size - state->offset;    // this many samples from prev conv_float were not processed
     if (R > 0)
     {
-        // memmove(s, &s[state->offset], R * sizeof(s[0]));   // move them to the begin
-        ::std::copy(&s[state->offset], &s[state->size], s);
+        // move them to the begin; not std::copy: a build without optimisation
+        // compiles its templates into every architecture's object, and the
+        // linker keeps one copy of them for all
+        memmove(s, &s[state->offset], R * sizeof(s[0]));
     }
     else
         R = 0;
@@ -74,8 +67,7 @@ void ARCHFUNCNAME(conv_cplx_move_rest)(complexf * RESTRICT s, conv_buffer_state 
     int R = state->size - state->offset;    // this many samples from prev conv_float were not processed
     if (R > 0)
     {
-        // memmove(s, &s[state->offset], R * sizeof(s[0]));   // move them to the begin
-        ::std::copy(&s[state->offset], &s[state->size], s);
+        memmove(s, &s[state->offset], R * sizeof(s[0]));   // move them to the begin
     }
     else
         R = 0;
@@ -84,7 +76,7 @@ void ARCHFUNCNAME(conv_cplx_move_rest)(complexf * RESTRICT s, conv_buffer_state 
 }
 
 
-/* the sum of the SIMD_SZ lanes of a vector */
+// the sum of the SIMD_SZ lanes of a vector
 static inline float hsum(v4sf v)
 {
     v4sf_union u;
@@ -96,19 +88,19 @@ static inline float hsum(v4sf v)
 }
 
 
-/* The signal is loaded at every sample offset, so unaligned; the filter is
- * loaded from the start, so aligned. The filter length is a multiple of
- * SIMD_SZ, which conv_float_simd_size() returns.
- *
- * The kernels are limited by the loads, two per multiply-add if each output
- * is computed by itself. So they compute eight real outputs (four complex
- * ones) per pass, which share each load of the filter: 9 loads for 8
- * multiply-adds. Their accumulators also keep eight multiply-adds in flight.
- * The outputs left over at the end are computed one at a time, each with
- * four accumulators. */
+// The signal is loaded at every sample offset, so unaligned; the filter is
+// loaded from the start, so aligned. The filter length is a multiple of
+// SIMD_SZ, which conv_float_simd_size() returns.
+//
+// The kernels are limited by the loads, two per multiply-add if each output
+// is computed by itself. So they compute eight real outputs (four complex
+// ones) per pass, which share each load of the filter: 9 loads for 8
+// multiply-adds. Their accumulators also keep eight multiply-adds in flight.
+// The outputs left over at the end are computed one at a time, each with
+// four accumulators.
 
 
-/* out[j] = the sum of the lanes of a<j>, for j < 4 */
+// out[j] = the sum of the lanes of a<j>, for j < 4
 static inline void hsum4(v4sf a0, v4sf a1, v4sf a2, v4sf a3, float * RESTRICT out)
 {
 #if SIMD_SZ == 4
@@ -122,7 +114,7 @@ static inline void hsum4(v4sf a0, v4sf a1, v4sf a2, v4sf a3, float * RESTRICT ou
 }
 
 
-/* out[j] = sum_k s[j+k] * filter[k], for k < sz_filter, for j < 8 */
+// out[j] = sum_k s[j+k] * filter[k], for k < sz_filter, for j < 8
 static inline void dot8(const float * RESTRICT s, const float * RESTRICT filter, const int sz_filter, float * RESTRICT out)
 {
     v4sf a0 = VZERO(), a1 = VZERO(), a2 = VZERO(), a3 = VZERO();
@@ -145,7 +137,7 @@ static inline void dot8(const float * RESTRICT s, const float * RESTRICT filter,
 }
 
 
-/* sum_k s[k] * filter[k], for k < sz_filter */
+// sum_k s[k] * filter[k], for k < sz_filter
 static inline float dot(const float * RESTRICT s, const float * RESTRICT filter, const int sz_filter)
 {
     v4sf accu0 = VZERO(), accu1 = VZERO(), accu2 = VZERO(), accu3 = VZERO();
@@ -214,8 +206,8 @@ int ARCHFUNCNAME(conv_float_oop)(
 
 
 #if SIMD_SZ > 1
-/* *y = the sums of the even lanes (real parts) and of the odd lanes
- * (imaginary parts) of v */
+// *y = the sums of the even lanes (real parts) and of the odd lanes
+// (imaginary parts) of v
 static inline void cplx_sum(v4sf v, complexf * RESTRICT y)
 {
     v4sf_union u;
@@ -260,11 +252,11 @@ int ARCHFUNCNAME(conv_cplx_float_oop)(
         y_cplx[offset].q = accu_im;
     }
 #else
-    /* SIMD_SZ complex samples are two vectors of interleaved real and
-     * imaginary parts, which are multiplied with SIMD_SZ filter taps, each
-     * duplicated: the even lanes accumulate real parts, the odd lanes
-     * imaginary parts. Four outputs per pass share the filter, eight
-     * accumulators; one output at a time at the end, with four. */
+    // SIMD_SZ complex samples are two vectors of interleaved real and
+    // imaginary parts, which are multiplied with SIMD_SZ filter taps, each
+    // duplicated: the even lanes accumulate real parts, the odd lanes
+    // imaginary parts. Four outputs per pass share the filter, eight
+    // accumulators; one output at a time at the end, with four.
     const float * RESTRICT s = &(s_cplx[0].i);
 
     for ( offset = off0; offset + 4 + sz_filter <= sz_s + 1; offset += 4)

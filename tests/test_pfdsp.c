@@ -13,7 +13,7 @@
  *
  * The mixers and the carrier generators run once per SIMD variant built in
  * (pfdsp.h; skipped where the CPU cannot run it), through the variant's
- * tables (src/pfdsp_dispatch.h). The variants must give the carriers'
+ * tables (src/dsp/pfdsp_dispatch.h). The variants must give the carriers'
  * bits, as the first variant; the mixers may differ beyond the last bit,
  * within the bounds. The public functions must give the bits of the
  * variant that pfdsp_default_variant() names. CIC has one copy, which runs
@@ -28,12 +28,11 @@
  * bit-for-bit check; exits 1 if a check fails, 2 if memory runs out. */
 #include "test_pfdsp.h"
 
-#include "pfdsp_dispatch.h"
+#include "dsp/pfdsp_dispatch.h"
 
-/* The public headers go together in one file, as they once could not: each
- * defined complexf. (pf_mixer.h declares a function
- * without a prototype, as C++ code does; recent clang warns about that in
- * C under -pedantic.) */
+/* The public headers must work together in one file, as they do here.
+ * (pf_mixer.h declares a function without a prototype, as C++ code does;
+ * recent clang warns about that in C under -pedantic.) */
 #if defined(__clang__)
 #  pragma clang diagnostic push
 #  pragma clang diagnostic ignored "-Wstrict-prototypes"

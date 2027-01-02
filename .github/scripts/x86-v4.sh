@@ -63,17 +63,18 @@ x86_v4_runs() {
 #           where the CPU runs x86_64_v4, else of the variant named; empty
 #           (no expectation) if the system does not say
 #   SKIP    an extended regular expression of the tests the CPU may skip:
-#           those of variant 3 (x86_64_v4) where it does not run it, else
-#           none (it matches no ctest line)
+#           those of variant 3 (x86_64_v4) and test_fused_rounding of
+#           x86_64_v4 where it does not run it, else none (it matches no
+#           ctest line)
 # shellcheck disable=SC2034 # V4RUNS, DEF64 and SKIP are the caller's
 x86_v4_expect() {
   V4RUNS=$(x86_v4_runs)
   case $V4RUNS in
     yes) DEF64=(--expect-default-f64=AVX/x86_64_v4) SKIP="^$" ;;
-    no) DEF64=(--expect-default-f64="$1") SKIP="_variant3 " ;;
+    no) DEF64=(--expect-default-f64="$1") SKIP="_variant3 |test_fused_rounding_[a-z]+_x86_64_v4 " ;;
     *)
       echo "::notice::the system does not list the CPU's AVX-512 features: the default variant of double is not checked"
-      DEF64=() SKIP="_variant3 " ;;
+      DEF64=() SKIP="_variant3 |test_fused_rounding_[a-z]+_x86_64_v4 " ;;
   esac
   echo "this CPU runs x86_64_v4: $V4RUNS"
 }

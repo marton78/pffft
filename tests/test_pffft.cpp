@@ -16,28 +16,27 @@
 
 #include <algorithm>
 #include <limits>
-#include <assert.h>
+#include <cassert>
 #include <cmath>
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
 
 #if PFFFT_HPP_CXX11
 #include <type_traits>
 #include <utility>
 #endif
 
-/* define own constants required to turn off g++ extensions .. */
+// math.h of strict C++ need not have M_PI
 #ifndef M_PI
-  #define M_PI    3.14159265358979323846  /* pi */
+  #define M_PI    3.14159265358979323846  // pi
 #endif
 
-/* maximum allowed phase error in degree */
+// maximum allowed phase error in degree
 #define DEG_ERR_LIMIT 1E-4
 
-/* maximum allowed magnitude error in amplitude (of 1.0 or 1.1) */
+// maximum allowed magnitude error in amplitude (of 1.0 or 1.1)
 #define MAG_ERR_LIMIT 1E-6
 
 #define PRINT_SPEC 0
@@ -46,12 +45,17 @@
 static int g_variant = 0;
 
 // the variant that the Ffts of type T run: --variant's, or the default (0)
-// where T has fewer variants (on 32-bit Arm, double has one)
+// where T has fewer variants (on 32-bit Arm, double has one) or this CPU
+// cannot run T's variant K
 template<typename T>
 int
 testVariant()
 {
-  return g_variant && pffft::Fft<T>::variant_name(g_variant) ? g_variant : 0;
+  if (!g_variant || !pffft::Fft<T>::variant_name(g_variant))
+    return 0;
+  pffft::Tuning t = pffft::Fft<T>::defaultTuning();
+  t.variant = g_variant;
+  return pffft::Fft<T>(64, t).isValid() ? g_variant : 0;
 }
 
 // the tuning of every Fft of the tests: the default one, with --variant's variant
@@ -65,22 +69,21 @@ testTuning()
   return t;
 }
 
-// --variant=K for the Ffts of type T: 1 if T has variant K (and prints the
-// one it runs), 0 if not; sets *cannot if this CPU cannot run it
+// --variant=K for the Ffts of type T: 1 if T has variant K, 0 if not. Prints
+// the variant that they run, and sets *runs if it is variant K
 template<typename T>
 int
-probeVariant(int* cannot)
+probeVariant(int* runs)
 {
   typedef pffft::Fft<T> Probe;
-  if (!Probe::variant_name(g_variant))
+  const char* name = Probe::variant_name(g_variant);
+  if (!name)
     return 0;
+  if (testVariant<T>())
+    *runs = 1;
+  else
+    printf("--variant=%d: this CPU cannot run %s\n", g_variant, name);
   Probe probe(64, testTuning<T>());
-  if (!probe.isValid()) {
-    printf("--variant=%d: this CPU cannot run variant %d (%s): skipped\n", g_variant, g_variant,
-           Probe::variant_name(g_variant));
-    *cannot = 1;
-    return 1;
-  }
   printf("SIMD variant %d (%s): %s\n", g_variant, sizeof(T) == 4 ? "float" : "double", probe.variant_in_use());
   return 1;
 }
@@ -130,7 +133,7 @@ Ttest(int N, bool useOrdered)
   FftScalar* Ys = reinterpret_cast<FftScalar*>(Y.data()); // for Y = forward(X)
   FftScalar* Zs = reinterpret_cast<FftScalar*>(Z.data()); // for Z = inverse(Y) = inverse( forward(X) )
 
-  int k, j, m, iter, kmaxOther;
+  int k, j, m, iter, kmaxOther = -1;
   bool retError = false;
   double freq, dPhi, phi, phi0;
   double pwr, pwrCar, pwrOther, err, errSum, mag, expextedMag;
@@ -138,7 +141,7 @@ Ttest(int N, bool useOrdered)
 
   for (k = m = 0; k < (cplx ? N : (1 + N / 2)); k += N / 16, ++m) {
     amp = ((m % 3) == 0) ? 1.0F : 1.1F;
-    freq = (k < N / 2) ? ((double)k / N) : ((double)(k - N) / N);
+    freq = (k < N / 2) ? (double(k) / N) : (double(k - N) / N);
     dPhi = 2.0 * M_PI * freq;
     if (dPhi < 0.0)
       dPhi += 2.0 * M_PI;
@@ -150,41 +153,41 @@ Ttest(int N, bool useOrdered)
       if (iter)
         printf("bin %d: dphi = %f for freq %f\n", k, dPhi, freq);
 
-      /* generate cosine carrier as time signal - start at defined phase phi0 */
+      // generate cosine carrier as time signal - start at defined phase phi0
       phi = phi0 =
-        (m % 4) * 0.125 * M_PI; /* have phi0 < 90 deg to be normalized */
+        (m % 4) * 0.125 * M_PI;  // have phi0 < 90 deg to be normalized
       for (j = 0; j < N; ++j) {
         if (cplx) {
-          Xs[2 * j] = (FftScalar)( amp * cos(phi) );     /* real part */
-          Xs[2 * j + 1] = (FftScalar)( amp * sin(phi) ); /* imag part */
+          Xs[2 * j] = FftScalar(amp * cos(phi));  // real part
+          Xs[2 * j + 1] = FftScalar(amp * sin(phi));  // imag part
         } else
-          Xs[j] = (FftScalar)( amp * cos(phi) ); /* only real part */
+          Xs[j] = FftScalar(amp * cos(phi));  // only real part
 
-        /* phase increment .. stay normalized - cos()/sin() might degrade! */
+        // phase increment .. stay normalized - cos()/sin() might degrade!
         phi += dPhi;
         if (phi >= M_PI)
           phi -= 2.0 * M_PI;
       }
 
-      /* forward transform from X --> Y  .. using work buffer W */
+      // forward transform from X --> Y  .. using work buffer W
       if (useOrdered)
         fft.forward(X, Y);
       else {
-        fft.forwardToInternalLayout(X, R); /* use R for reordering */
-        fft.reorderSpectrum(R, Y); /* have canonical order in Y[] for power calculations */
+        fft.forwardToInternalLayout(X, R);  // use R for reordering
+        fft.reorderSpectrum(R, Y);  // have canonical order in Y[] for power calculations
       }
 
       pwrOther = -1.0;
       pwrCar = 0;
 
-      /* for positive frequencies: 0 to 0.5 * samplerate */
-      /* and also for negative frequencies: -0.5 * samplerate to 0 */
+      // for positive frequencies: 0 to 0.5 * samplerate
+      // and also for negative frequencies: -0.5 * samplerate to 0
       for (j = 0; j < (cplx ? N : (1 + N / 2)); ++j) {
-        if (!cplx && !j) /* special treatment for DC for real input */
+        if (!cplx && !j)  // special treatment for DC for real input
           pwr = Ys[j] * Ys[j];
-        else if (!cplx && j == N / 2) /* treat 0.5 * samplerate */
+        else if (!cplx && j == N / 2)  // treat 0.5 * samplerate
           pwr = Ys[1] *
-                Ys[1]; /* despite j (for freq calculation) we have index 1 */
+                Ys[1];  // despite j (for freq calculation) we have index 1
         else
           pwr = Ys[2 * j] * Ys[2 * j] + Ys[2 * j + 1] * Ys[2 * j + 1];
         if (iter || PRINT_SPEC)
@@ -202,7 +205,8 @@ Ttest(int N, bool useOrdered)
         }
       }
 
-      if (PWR2LOG(pwrCar) - PWR2LOG(pwrOther) < EXPECTED_DYN_RANGE) {
+      // !(a >= b), here and below, is also true for NaN, a < b is not
+      if (!(PWR2LOG(pwrCar) - PWR2LOG(pwrOther) >= EXPECTED_DYN_RANGE)) {
         printf("%s fft %d amp %f iter %d:\n",
                (cplx ? "cplx" : "real"),
                N,
@@ -226,7 +230,7 @@ Ttest(int N, bool useOrdered)
 
       if (k > 0 && k != N / 2) {
         phi = atan2(Ys[2 * k + 1], Ys[2 * k]);
-        if (fabs(phi - phi0) > DEG_ERR_LIMIT * M_PI / 180.0) {
+        if (!(fabs(phi - phi0) <= DEG_ERR_LIMIT * M_PI / 180.0)) {
           retError = true;
           printf("%s fft %d  bin %d amp %f : phase mismatch! phase = %f deg   "
                  "expected = %f deg\n",
@@ -241,7 +245,7 @@ Ttest(int N, bool useOrdered)
 
       expextedMag = cplx ? amp : ((k == 0 || k == N / 2) ? amp : (amp / 2));
       mag = sqrt(pwrCar) / N;
-      if (fabs(mag - expextedMag) > MAG_ERR_LIMIT) {
+      if (!(fabs(mag - expextedMag) <= MAG_ERR_LIMIT)) {
         retError = true;
         printf("%s fft %d  bin %d amp %f : mag = %g   expected = %g\n",
                (cplx ? "cplx" : "real"),
@@ -252,22 +256,22 @@ Ttest(int N, bool useOrdered)
                expextedMag);
       }
 
-      /* now convert spectrum back */
+      // now convert spectrum back
       if (useOrdered)
         fft.inverse(Y, Z);
       else
-        fft.inverseFromInternalLayout(R, Z); /* inverse() from internal Layout */
+        fft.inverseFromInternalLayout(R, Z);  // inverse() from internal Layout
 
       errSum = 0.0;
       for (j = 0; j < (cplx ? (2 * N) : N); ++j) {
-        /* scale back */
+        // scale back
         Zs[j] /= N;
-        /* square sum errors over real (and imag parts) */
+        // square sum errors over real (and imag parts)
         err = (Xs[j] - Zs[j]) * (Xs[j] - Zs[j]);
         errSum += err;
       }
 
-      if (errSum > N * 1E-7) {
+      if (!(errSum <= N * 1E-7)) {
         retError = true;
         printf("%s fft %d  bin %d : inverse FFT doesn't match original signal! "
                "errSum = %g ; mean err = %g\n",
@@ -323,7 +327,7 @@ ZPRejectTest(int N)
 }
 
 // exercise the public wrapper surface for the unscaled and zero-phase
-// convolutions added to Fft<T>: unscaled convolve must match
+// convolutions of Fft<T>: unscaled convolve must match
 // convolve(.., 1.0), the zero-phase path must reproduce a time-domain
 // circular convolution, and COMPLEX setups must reject zp conversion.
 template<typename T>
@@ -385,7 +389,7 @@ ZPtest(int N)
     double ref = 0;
     for (k = -4; k <= 4; ++k)
       ref += double(ht[4 + k]) * double(X[(j - k + N) % N]);
-    if (std::abs(double(Y[j]) - ref) > 1e-3) {
+    if (!(std::abs(double(Y[j]) - ref) <= 1e-3)) {
       printf("zp wrapper: circular convolution mismatch at %d : %g vs %g\n",
              j, double(Y[j]), ref);
       retError = true;
@@ -547,6 +551,7 @@ TuningTest(int N)
     return true;
   }
   base.eight_lanes_max_complex = 0;
+  base.split_radix8_min_complex = size_t(-1);
   pffft::Tuning tuning = base;
   tuning.split_max_real = tuning.split_max_complex = 1024;
 
@@ -584,9 +589,11 @@ test(int N, bool useComplex, bool useOrdered)
 #ifdef PFFFT_ENABLE_FLOAT
            Ttest< ::std::complex<float> >(N, useOrdered)
 #endif
+
 #if defined(PFFFT_ENABLE_FLOAT) && defined(PFFFT_ENABLE_DOUBLE)
         |
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
            Ttest< ::std::complex<double> >(N, useOrdered)
 #endif
@@ -596,9 +603,11 @@ test(int N, bool useComplex, bool useOrdered)
 #ifdef PFFFT_ENABLE_FLOAT
            Ttest<float>(N, useOrdered)
 #endif
+
 #if defined(PFFFT_ENABLE_FLOAT) && defined(PFFFT_ENABLE_DOUBLE)
         |
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
            Ttest<double>(N, useOrdered)
 #endif
@@ -613,7 +622,7 @@ main(int argc, char** argv)
   int resZP = 0;
 
   // --variant=K: the K-th SIMD variant built in; exits 77 (skipped) if this CPU
-  // cannot run it
+  // can run it in neither precision
   for (int i = 1; i < argc; ++i) {
     if (!strncmp(argv[i], "--variant=", 10) && atoi(argv[i] + 10) >= 1) {
       g_variant = atoi(argv[i] + 10);
@@ -623,20 +632,33 @@ main(int argc, char** argv)
     }
   }
   if (g_variant) {
-    // each precision runs variant K, or its default if it has fewer
-    int has = 0, cannot = 0;
+    // each precision runs variant K, or its default if it has fewer or if this
+    // CPU cannot run it
+    int has = 0, runs = 0;
 #ifdef PFFFT_ENABLE_FLOAT
-    has += probeVariant<float>(&cannot);
+    has += probeVariant<float>(&runs);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
-    has += probeVariant<double>(&cannot);
+    has += probeVariant<double>(&runs);
 #endif
     if (!has) {
       printf("--variant=%d: the build has no variant %d\n", g_variant, g_variant);
       return 1;
     }
-    if (cannot)
+    if (!runs)
       return 77;
+  }
+
+  // the size in bytes of so many elements overflows. As an int, their number is 8.
+#ifdef PFFFT_ENABLE_FLOAT
+  void* tooLarge = pffft::PFAlloc<float>().allocate(size_t(-1) / sizeof(float) + 9);
+#else
+  void* tooLarge = pffft::PFAlloc<double>().allocate(size_t(-1) / sizeof(double) + 9);
+#endif
+  if (tooLarge) {
+    printf("PFAlloc: returned memory for a number of elements that is too large\n");
+    return 1;
   }
 
   int inp_power_of_two[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 511, 512, 513 };
@@ -686,19 +708,19 @@ main(int argc, char** argv)
 
   resFFT = 0;
   for (N = 32; N <= 65536; N *= 2) {
-    result = test(N, 1 /* cplx fft */, 1 /* useOrdered */);
+    result = test(N, /*useComplex=*/1, /*useOrdered=*/1);
     resN = result;
     resFFT |= result;
 
-    result = test(N, 0 /* cplx fft */, 1 /* useOrdered */);
+    result = test(N, /*useComplex=*/0, /*useOrdered=*/1);
     resN |= result;
     resFFT |= result;
 
-    result = test(N, 1 /* cplx fft */, 0 /* useOrdered */);
+    result = test(N, /*useComplex=*/1, /*useOrdered=*/0);
     resN |= result;
     resFFT |= result;
 
-    result = test(N, 0 /* cplx fft */, 0 /* useOrdered */);
+    result = test(N, /*useComplex=*/0, /*useOrdered=*/0);
     resN |= result;
     resFFT |= result;
 
@@ -711,9 +733,11 @@ main(int argc, char** argv)
 #ifdef PFFFT_ENABLE_FLOAT
            "float"
 #endif
+
 #if defined(PFFFT_ENABLE_FLOAT) && defined(PFFFT_ENABLE_DOUBLE)
             "/"
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
            "double"
 #endif
@@ -724,6 +748,7 @@ main(int argc, char** argv)
   resZP |= ZPRejectTest< ::std::complex<float> >(64);
   resZP |= ZPtest<float>(64);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   resZP |= ZPRejectTest<double>(64);
   resZP |= ZPRejectTest< ::std::complex<double> >(64);
@@ -737,6 +762,7 @@ main(int argc, char** argv)
   resAcc |= AccumulateTest<float>(64);
   resAcc |= AccumulateTest< ::std::complex<float> >(64);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   resAcc |= AccumulateTest<double>(64);
   resAcc |= AccumulateTest< ::std::complex<double> >(64);
@@ -750,6 +776,7 @@ main(int argc, char** argv)
   resMove |= MoveTest<float>(64);
   resMove |= MoveTest< ::std::complex<float> >(64);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   resMove |= MoveTest<double>(64);
   resMove |= MoveTest< ::std::complex<double> >(64);
@@ -763,6 +790,7 @@ main(int argc, char** argv)
   resTuning |= TuningTest<float>(4096);
   resTuning |= TuningTest< ::std::complex<float> >(4096);
 #endif
+
 #ifdef PFFFT_ENABLE_DOUBLE
   resTuning |= TuningTest<double>(4096);
   resTuning |= TuningTest< ::std::complex<double> >(4096);

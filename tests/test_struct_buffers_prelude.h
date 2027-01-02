@@ -4,10 +4,7 @@
 #ifndef TEST_STRUCT_BUFFERS_PRELUDE_H
 #define TEST_STRUCT_BUFFERS_PRELUDE_H
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#  define NOINLINE __declspec(noinline)
-#  define SB_ALIGN __declspec(align(32))
-#elif defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || defined(__clang__)
 #  define NOINLINE __attribute__((noinline))
 #  define SB_ALIGN __attribute__((aligned(32)))
 #else

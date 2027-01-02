@@ -21,14 +21,10 @@
  * and includes bench.h, <limits.h>, <math.h>, <stdarg.h>, <stdlib.h> and
  * <string.h>. benchmarks/README.md describes the method. */
 
-#define BENCH_STR_(x) #x
-#define BENCH_STR(x) BENCH_STR_(x)
 #if defined(__clang__)
 #  define BENCH_COMPILER "clang " __clang_version__
 #elif defined(__GNUC__)
 #  define BENCH_COMPILER "gcc " __VERSION__
-#elif defined(_MSC_VER)
-#  define BENCH_COMPILER "msvc " BENCH_STR(_MSC_VER)
 #else
 #  define BENCH_COMPILER "unknown"
 #endif
@@ -250,12 +246,11 @@ static void clock_ratios(slot *slots, int count, const int *who, const double *g
  * slot; -1 where they were not measured.
  *
  * Cycles do not count a clock that the competitor itself slows: on Apple
- * chips the clock drops by 10-25% while the AMX matrix unit works (vDSP uses
- * it for f32 FFTs from n=256 or 512 on an M2), much as AVX-512 slows Intel
- * cores. The competitors take turns batch by batch, so a clock that differs
- * between them is their own doing, not the system's. One that runs at a lower
- * clock than the others is charged its cycles at theirs, which makes it
- * compare by time. */
+ * chips the clock drops while the AMX matrix unit works (vDSP uses it for
+ * f32 FFTs), much as AVX-512 slows Intel cores. The competitors take turns
+ * batch by batch, so a clock that differs between them is their own doing,
+ * not the system's. One that runs at a lower clock than the others is charged
+ * its cycles at theirs, which makes it compare by time. */
 static void set_costs(result *r, const slot *s, double per) {
   r->ns_median = net(median(s->ns, s->batches), g_overhead.ns) * per;
   r->ns = net(s->ns[0], g_overhead.ns) * per;
