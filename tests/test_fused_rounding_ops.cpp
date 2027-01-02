@@ -83,7 +83,7 @@ template <class Ops> int check(const char* op, typename Ops::Reg got, const Inpu
   return check(op, u.f, in, sign, Ops::lanes);
 }
 
-// The 256-bit operations of the backends that have them (the struct Wide). They round once.
+// The 256-bit multiply-add of the backends that have one (the struct Wide). It rounds once.
 template <class Ops, class = void> struct WideTest
 {
   static int errors(const Inputs&) { return 0; }
@@ -97,14 +97,9 @@ template <class Ops> struct WideTest<Ops, std::void_t<typename Ops::Wide>>
     using Vec                 = typename Wide::Vec;
     static constexpr int size = sizeof(Vec) / sizeof(Scalar);
     static_assert(ONE_ROUNDING && size <= max_lanes, "the 256-bit kernels need FMA");
-    const Vec a = Wide::load(in.a), b = Wide::load(in.b);
-    Scalar    got[max_lanes];
-    Wide::store(got, Wide::madd(a, b, Wide::load(in.minus_one)));
-    int wrong = check("Wide::madd", got, in, -1, size);
-    Wide::store(got, Wide::msub(a, b, Wide::load(in.one)));
-    wrong += check("Wide::msub", got, in, -1, size);
-    Wide::store(got, Wide::nmadd(a, b, Wide::load(in.one)));
-    return wrong + check("Wide::nmadd", got, in, 1, size);
+    Scalar got[max_lanes];
+    Wide::store(got, Wide::madd(Wide::load(in.a), Wide::load(in.b), Wide::load(in.minus_one)));
+    return check("Wide::madd", got, in, -1, size);
   }
 };
 

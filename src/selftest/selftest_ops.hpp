@@ -319,12 +319,6 @@ template <class L> struct OpsTest
     expect("Wide::mul", out, {9, 20, 33, 48, 65, 84, 105, 128});
     Wide::store(out, Wide::madd(Wide::load(a), Wide::load(b), Wide::load(c)));
     expect("Wide::madd", out, {26, 38, 52, 68, 86, 106, 128, 152});
-    Wide::store(out, Wide::msub(Wide::load(a), Wide::load(b), Wide::load(c)));
-    expect("Wide::msub", out, {-8, 2, 14, 28, 44, 62, 82, 104});
-    Wide::store(out, Wide::nmadd(Wide::load(a), Wide::load(b), Wide::load(c)));
-    expect("Wide::nmadd", out, {8, -2, -14, -28, -44, -62, -82, -104});
-    Wide::store(out, Wide::load1(x + 4));
-    expect("Wide::load1", out, {5, 5, 5, 5, 5, 5, 5, 5});
     Wide::store(out, Wide::set1(x[5]));
     expect("Wide::set1", out, {6, 6, 6, 6, 6, 6, 6, 6});
     Wide::store(out, Wide::lohi(Wide::load(a), Wide::load(b)));
@@ -335,14 +329,6 @@ template <class L> struct OpsTest
     expect("Wide::swap", out, {5, 6, 7, 8, 1, 2, 3, 4});
     Wide::store(out, Wide::permute(Wide::load(a), Wide::interleave_index()));
     expect("Wide::permute", out, {1, 5, 2, 6, 3, 7, 4, 8});
-
-    const Vec lo = VLOAD_ALIGNED(x), hi = VLOAD_ALIGNED(x + 12);
-    Wide::store(out, Wide::load2(&lo, &hi));
-    expect("Wide::load2", out, {1, 2, 3, 4, 13, 14, 15, 16});
-    Vec p, q;
-    Wide::store2(&p, &q, Wide::load(x));
-    expect("Wide::store2 lo", p, {1, 2, 3, 4});
-    expect("Wide::store2 hi", q, {5, 6, 7, 8});
   }
 
   int numErrs = 0;                     // the number of wrong lanes

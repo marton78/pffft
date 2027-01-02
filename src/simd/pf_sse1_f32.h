@@ -106,31 +106,14 @@ struct SseF32x4
   {
     using Vec   = __m256;
     using Index = __m256i;
-    using Half  = SseF32x4::Vec;  // one of the two vectors
 
     static ALWAYS_INLINE(Vec) add(Vec a, Vec b) { return _mm256_add_ps(a, b); }
     static ALWAYS_INLINE(Vec) sub(Vec a, Vec b) { return _mm256_sub_ps(a, b); }
     static ALWAYS_INLINE(Vec) mul(Vec a, Vec b) { return _mm256_mul_ps(a, b); }
     static ALWAYS_INLINE(Vec) madd(Vec a, Vec b, Vec c) { return _mm256_fmadd_ps(a, b, c); }
-    static ALWAYS_INLINE(Vec) msub(Vec a, Vec b, Vec c) { return _mm256_fmsub_ps(a, b, c); }
-    static ALWAYS_INLINE(Vec) nmadd(Vec a, Vec b, Vec c) { return _mm256_fnmadd_ps(a, b, c); }
-    // This is a load, and needs no shuffle.
-    static ALWAYS_INLINE(Vec) load1(const Scalar* p) { return _mm256_broadcast_ss(p); }
     static ALWAYS_INLINE(Vec) set1(Scalar s) { return _mm256_set1_ps(s); }
     static ALWAYS_INLINE(Vec) load(const void* p) { return _mm256_loadu_ps(static_cast<const Scalar*>(p)); }
     static ALWAYS_INLINE(void) store(void* p, Vec v) { _mm256_storeu_ps(static_cast<Scalar*>(p), v); }
-
-    // These are a load and a vinsertf128 from memory, and a store and a vextractf128 to memory. So
-    // there are no shuffles between registers.
-    static ALWAYS_INLINE(Vec) load2(const Half* lo, const Half* hi)
-    {
-      return _mm256_insertf128_ps(_mm256_castps128_ps256(*lo), *hi, 1);
-    }
-    static ALWAYS_INLINE(void) store2(Half* lo, Half* hi, Vec v)
-    {
-      *lo = _mm256_castps256_ps128(v);
-      *hi = _mm256_extractf128_ps(v, 1);
-    }
 
     static ALWAYS_INLINE(Vec) lohi(Vec a, Vec b) { return _mm256_blend_ps(a, b, 0xF0); }
     static ALWAYS_INLINE(Vec) hilo(Vec a, Vec b) { return _mm256_permute2f128_ps(a, b, 0x21); }
