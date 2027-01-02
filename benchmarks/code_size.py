@@ -242,6 +242,10 @@ NO_SHORT, NO_LONG = "-DPFFFT_DISABLE_SHORT_TRANSFORMS=ON", "-DPFFFT_DISABLE_LONG
 LESS = {"no code for long transforms": [NO_LONG]}  # where no transform has a function of its own
 LESS_CODE = {"no short transforms": [NO_SHORT], **LESS,
              "no short transforms, no code for long ones": [NO_SHORT, NO_LONG]}
+# libraries for named lengths, for programs that need nothing else. 1024 is the length of main.c
+NAMED = {"only real 1024": ["-DPFFFT_LENGTHS=real:1024", "-DCODE_SIZE_KINDS=real"],
+         "only complex 1024": ["-DPFFFT_LENGTHS=complex:1024", "-DCODE_SIZE_KINDS=complex"],
+         "only real 256, 480, 1024 and complex 512, 1024": ["-DPFFFT_LENGTHS=real:256,480,1024;complex:512,1024"]}
 ONE_VARIANT = "-DPFFFT_SIMD_VARIANTS_FILE="
 X86_FFTW = ["--enable-sse2", "--enable-avx", "--enable-avx2"]
 X86_FIXED = {"SSE2 only": [ONE_VARIANT], "AVX2 only": ["-DTARGET_C_ARCH=haswell"]}
@@ -461,6 +465,8 @@ class Measurement:
         builds += [(f"pffft, {name}", head, REPO, args) for name, args in {**p.fixed, **p.more}.items()]
         less, less_args = list(p.more.items())[-1]
         builds += [(f"pffft, {name}, {less}", head, REPO, args + less_args) for name, args in p.fixed.items()]
+        builds += [(f"pffft, {cpu}{lengths}", head, REPO, cpu_args + args) for lengths, args in NAMED.items()
+                   for cpu, cpu_args in {"": [], **{f"{name}, ": a for name, a in p.fixed.items()}}.items()]
         if p.old is not None:
             builds += [("pffft 1.1.0", old[:7], old_tree, p.old),
                        ("pffft 1.1.0, float only", old[:7], old_tree, p.old + float_only)]
@@ -528,14 +534,17 @@ def compared(sizes: list, what: str, prec: str, opt: str) -> str:
 
 
 def builds(sizes: list, opt: str) -> str:
-    """The builds of pffft, one per line."""
+    """The builds of pffft, one per line. The program has real and complex
+    transforms, or only one kind if the library has no other."""
+    both = {(r["platform"], r["library"]) for r in sizes if r["what"] == "both"}
     cells = {}
     for r in sizes:
         if r["library"].startswith("pffft") and r["opt"] == opt:
             key = "both" if r["precision"] == "f32+f64" or (r["what"], r["precision"]) == ("library", "f32") else r["precision"]
-            if r["what"] in ("both", "library"):
-                cells.setdefault((r["platform"], r["library"]), {})[r["what"], key] = r["size"]
-    columns = (("both", "f32"), ("both", "f64"), ("library", "both"))
+            build = r["platform"], r["library"]
+            if r["what"] in ("both", "library") or build not in both:
+                cells.setdefault(build, {})["library" if r["what"] == "library" else "program", key] = r["size"]
+    columns = (("program", "f32"), ("program", "f64"), ("library", "both"))
     return markdown(["Platform", "Build", "Program, float", "Program, double", "Library"],
                     [[TITLES[name], library, *(kib(c.get(column)) for column in columns)]
                      for (name, library), c in cells.items()])
