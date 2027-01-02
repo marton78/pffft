@@ -72,6 +72,14 @@ extern "C" {
     SIZE_MAX, transforms above these limits run with four lanes), and variant.
     If split_radix8_min_complex is not SIZE_MAX, split_max_complex changes the
     bits in single precision too.
+
+    PFFFT_DISABLE_LONG_TRANSFORMS. A library built with this option has no code
+    for prefetches, whole-line stores and splits. All lengths still work. The
+    fields prefetch_min_, whole_lines_min_ and split_ have no effect on the
+    passes then. The limits split_max_real and split_max_complex do not limit
+    eight_lanes_max_complex either: if that is SIZE_MAX, all transforms that
+    can have eight lanes have them. pffft_default_tuning() still gives the
+    values for the CPU.
   */
   typedef struct pffft_tuning_t {
     /* The size of the struct in bytes, as far as both the caller and the
@@ -83,7 +91,8 @@ extern "C" {
        transforms are split into blocks, which are transformed one after the
        other while they are in the cache. A transform with too few factors
        is not split either. SIZE_MAX: never split. Without effect in the
-       one-lane scalar code, which does not split. */
+       one-lane scalar code and with PFFFT_DISABLE_LONG_TRANSFORMS, which do
+       not split. */
     size_t split_max_real;
     /* the same for complex transforms */
     size_t split_max_complex;
@@ -91,7 +100,8 @@ extern "C" {
        first pass of a backward real transform that is not split, or of each
        of its blocks if it is, does so from half of this size on. Without
        effect on other CPUs, and in builds without the prefetches
-       (PFFFT_DISABLE_PREFETCH, a compiler that targets AMD Zen, no SIMD). */
+       (PFFFT_DISABLE_PREFETCH, PFFFT_DISABLE_LONG_TRANSFORMS, a compiler
+       that targets AMD Zen, no SIMD). */
     size_t prefetch_min_real;
     /* the same for complex transforms */
     size_t prefetch_min_complex;
@@ -108,7 +118,8 @@ extern "C" {
        64-byte cache lines. Otherwise they fill a line over several steps,
        between stores to other streams. Many cores read a line from memory
        before they write a part of it, and skip that for a whole line.
-       Without effect in the one-lane scalar code. */
+       Without effect in the one-lane scalar code and with
+       PFFFT_DISABLE_LONG_TRANSFORMS. */
     size_t whole_lines_min_real;
     /* the same for complex transforms */
     size_t whole_lines_min_complex;
@@ -168,8 +179,8 @@ extern "C" {
        and only if the length is a multiple of 512. In double precision, only
        transforms with four lanes can have them, and only if the length is a
        multiple of 128.
-       Without effect in other builds, and in single precision with
-       PFFFT_DISABLE_WIDE. */
+       Without effect in other builds, with PFFFT_DISABLE_LONG_TRANSFORMS, and
+       in single precision with PFFFT_DISABLE_WIDE. */
     size_t split_radix8_min_complex;
   } pffft_tuning_t;
 

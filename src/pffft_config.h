@@ -41,6 +41,9 @@ switches. Brackets show the option of CMake that sets the switch.
     PFFFT_DISABLE_PREFETCH          The code has no prefetches [PFFFT_DISABLE_PREFETCH].
     PFFFT_DISABLE_SHORT_TRANSFORMS  The shortest transforms have no functions of their own
                                     [PFFFT_DISABLE_SHORT_TRANSFORMS].
+    PFFFT_DISABLE_LONG_TRANSFORMS   There is no code that helps only transforms whose data do not
+                                    fit in the L1 cache (long_transform_code). All lengths
+                                    still work [PFFFT_DISABLE_LONG_TRANSFORMS].
     PFFFT_ENABLE_HELIUM             pffft uses the SIMD backend for Helium (MVE) of the Cortex-M
                                     CPUs where the compiler's flags have Helium.
 
@@ -146,6 +149,27 @@ constexpr bool zen_target = true;
 constexpr bool zen_target = false;
 #endif
 
+#if defined(PFFFT_DISABLE_LONG_TRANSFORMS)
+/**
+Whether the library has the code that helps only transforms whose data do not fit in the L1 cache:
+- the split into blocks (fft/split.hpp);
+- the kernels and steps that store whole lines (PASS_WHOLE_LINES in fft/passes/pass_policy.hpp);
+- all prefetches (prefetch_code).
+
+On 64-bit Arm, the real passes of radix 4 also have loops only for arrays from 64 KiB on
+(RealPass<L, 4>::block_loop_min_bytes). They stay in all builds: without them, GCC would change the
+other loops of these kernels, which short transforms use. On RISC-V, zreorder() with eight lanes has
+small loops for arrays above 32 KiB, which stay too.
+
+Without the code for long transforms, all lengths still work. The thresholds split_*,
+prefetch_min_* and whole_lines_min_* of the tuning then select no kernels. But
+find_short_functions() (fft/short_transform.hpp) still reads the last two.
+*/
+constexpr bool long_transform_code = false;
+#else
+constexpr bool long_transform_code = true;
+#endif
+
 #if defined(PFFFT_DISABLE_PREFETCH) || defined(__EMSCRIPTEN__) || defined(__wasm__)
 /**
 Whether the code has prefetches at all. WebAssembly has no instruction for them: _mm_prefetch of
@@ -153,7 +177,7 @@ Emscripten does nothing.
 */
 constexpr bool prefetch_code = false;
 #else
-constexpr bool prefetch_code = true;
+constexpr bool prefetch_code = long_transform_code;
 #endif
 
 /**

@@ -225,9 +225,10 @@ struct Layout
 
   /// Whether the passes have kernels that store whole lines of 64 bytes (`PASS_WHOLE_LINES`). A
   /// line is 4 vectors of 16 bytes or 2 vectors of 32 bytes. With eight lanes, only a backend that
-  /// also has the real transforms has such kernels.
+  /// also has the real transforms has such kernels. `long_transform_code` is false in some builds
+  /// (`pffft_config.h`).
   static constexpr bool whole_lines =
-      (Lanes == 4 || HasRealTransforms<Ops>::value) && whole_lines_of<Ops>;
+      long_transform_code && (Lanes == 4 || HasRealTransforms<Ops>::value) && whole_lines_of<Ops>;
 
   /// Whether the passes have kernels that prefetch their output (`PASS_PREFETCH`).
   /// `prefetch_output_code` is false in some builds (`pffft_config.h`).
@@ -265,14 +266,15 @@ struct Layout
   static constexpr bool has_real = Lanes != 8 || HasRealTransforms<Ops>::value;
 
   /// Whether the layout can split long transforms (`split.hpp`). With eight lanes, only complex
-  /// ones are split.
-  static constexpr bool has_split = Lanes == 4 || HasSplitTransforms<Ops>::value;
+  /// ones are split. `long_transform_code` is false in some builds (`pffft_config.h`).
+  static constexpr bool has_split =
+      long_transform_code && (Lanes == 4 || HasSplitTransforms<Ops>::value);
 
   /// Whether split complex transforms can begin with passes of radix 8 (`Split::split_factors()`).
   static constexpr bool has_split_radix8 = has_split && split_radix8_of<Ops>;
 
   /// Whether the layout can split long real transforms.
-  static constexpr bool has_split_real = Lanes == 4;
+  static constexpr bool has_split_real = has_split && Lanes == 4;
 
   static_assert(Ops::lanes == Lanes && sizeof(Vec) == Lanes * sizeof(Scalar),
                 "the vector type does not have the layout's lanes");

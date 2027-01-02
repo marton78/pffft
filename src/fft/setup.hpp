@@ -223,8 +223,12 @@ template <class L> struct Setup : SETUP_STRUCT
 
   /// Says whether the steps after the passes store whole lines. This is so if the first pass does,
   /// because it writes an array of the same size.
-  /// @returns true if they do
-  bool whole_lines() const { return (plan.first()->flags & PASS_WHOLE_LINES) != 0; }
+  /// @returns true if they do. Without `long_transform_code`, this is a constant, so that the
+  ///          compiler leaves out the steps for whole lines.
+  bool whole_lines() const
+  {
+    return long_transform_code && (plan.first()->flags & PASS_WHOLE_LINES) != 0;
+  }
 
   /// Finds the twiddles of the passes in `memory`. They follow those between the lanes, which are S
   /// - S/lanes = 2 * Ncvec * (lanes - 1) scalars.

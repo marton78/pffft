@@ -75,6 +75,14 @@ if (PFFFT_USE_TYPE_DOUBLE)
   target_link_libraries( test_pffft_double  PFFFT ${ASANLIB} )
 endif()
 
+if (PFFFT_DISABLE_LONG_TRANSFORMS)
+  foreach( _t test_pffft_float test_pffft_double )
+    if (TARGET ${_t})
+      target_compile_definitions(${_t} PRIVATE PFFFT_DISABLE_LONG_TRANSFORMS=1)
+    endif()
+  endforeach()
+endif()
+
 ######################################################
 
 ######################################################
@@ -391,6 +399,8 @@ endif()
 # kernels (x86-64, AVX2 and FMA, float) run up to 32 KiB: --rows=all and
 # --rows=none at every size and at none; the [re | im] kernels from 640 bytes:
 # --ri=all and --ri=none likewise.
+# In a build with PFFFT_DISABLE_LONG_TRANSFORMS, --split, --prefetch, --whole-lines
+# and --level-sweeps select no other kernels.
 foreach( prec float double )
   if (TARGET test_pffft_${prec})
     foreach( option split prefetch=all prefetch=none "split;--prefetch=all"
@@ -409,6 +419,13 @@ foreach( _t test_pffft_cpp test_pffft_cpp_11 test_fft_factors test_cpu_features 
 endforeach()
 add_test(NAME test_accuracy_split COMMAND test_accuracy --split)
 add_test(NAME test_accuracy_split_radix8 COMMAND test_accuracy --radix8)
+# long transforms in a build without the code for them. The arrays of the second
+# length are above every split limit of src/pffft_tuning.h, those of the first one
+# above most of them
+set(_long_lengths 1048576 2949120)
+if (PFFFT_DISABLE_LONG_TRANSFORMS)
+  add_test(NAME test_accuracy_long COMMAND test_accuracy ${_long_lengths})
+endif()
 
 add_executable( test_simd_variants test_simd_variants.c test_simd_variants_impl.h )
 pffft_test_precisions(test_simd_variants)
@@ -639,6 +656,9 @@ if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
     pffft_add_variant_test(test_accuracy ${k} test_accuracy)
     pffft_add_variant_test(test_accuracy_split ${k} test_accuracy --split)
     pffft_add_variant_test(test_accuracy_split_radix8 ${k} test_accuracy --radix8)
+    if (PFFFT_DISABLE_LONG_TRANSFORMS)
+      pffft_add_variant_test(test_accuracy_long ${k} test_accuracy ${_long_lengths})
+    endif()
   endforeach()
 endif()
 

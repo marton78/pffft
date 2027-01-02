@@ -933,9 +933,17 @@ static int test_tuning(void)
   return ret;
 }
 
+/* Whether the library splits long transforms. If not, the thresholds split_*
+   have no effect. */
+#ifdef PFFFT_DISABLE_LONG_TRANSFORMS
+#define SPLIT_TRANSFORMS 0
+#else
+#define SPLIT_TRANSFORMS 1
+#endif
+
 /* Whether complex transforms with eight lanes can be split: only in single
    precision on x86-64. Without eight lanes, the value does not matter. */
-#ifdef __riscv
+#if defined(__riscv) || !SPLIT_TRANSFORMS
 #define EIGHT_LANES_SPLIT 0
 #else
 #define EIGHT_LANES_SPLIT (sizeof(pffft_scalar) == 4)
@@ -943,7 +951,7 @@ static int test_tuning(void)
 
 /* Whether every build with eight lanes also has radix 8 at the beginning of
    split transforms: only on x86-64. */
-#ifdef __riscv
+#if defined(__riscv) || !SPLIT_TRANSFORMS
 #define SPLIT_RADIX8 0
 #else
 #define SPLIT_RADIX8 1
@@ -965,7 +973,9 @@ static int test_tuning(void)
    lanes above eight_lanes_max_complex. If eight_lanes_max_complex is SIZE_MAX,
    real transforms must have four lanes above split_max_real. Complex ones must
    have them above split_max_complex, but only in double precision and on
-   RISC-V, where eight lanes cannot be split. Returns 1 on failure. */
+   RISC-V, where eight lanes cannot be split. In a build that splits no
+   transforms, the split limits must not change the number of lanes.
+   Returns 1 on failure. */
 static int test_eight_lanes(void)
 {
   static const int sizes[] = {64, 128, 192, 320, 960, 1536, 1920, 4096, 15360, 65536};
@@ -1047,9 +1057,11 @@ static int test_eight_lanes(void)
         printf("%s %d: the setup does not run eight lanes\n", kind, N);
         ret = 1;
       }
-      /* four lanes for arrays one byte too large for eight_lanes_max_complex,
-         or if this is SIZE_MAX for the split limit */
+      /* four lanes for arrays one byte too large for eight_lanes_max_complex.
+         If this is SIZE_MAX, arrays one byte too large for the split limit have
+         four lanes too, but not in a build that splits no transforms */
       for (d = 0; d < (real || !EIGHT_LANES_SPLIT ? 2 : 1); ++d) {
+        const int keeps_lanes = d && !SPLIT_TRANSFORMS;
         setup_t *split8, *split4;
         eight.eight_lanes_max_complex = d ? (size_t)-1 : bytes - 1;
         eight.split_max_complex = four.split_max_complex = d ? bytes - 1 : bytes;
@@ -1057,9 +1069,10 @@ static int test_eight_lanes(void)
         split8 = PF(new_setup_tuned)(N, transform, &eight);
         split4 = PF(new_setup_tuned)(N, transform, &four);
         if (split8) PF(transform)(split8, x, y8, w, PFFFT_FORWARD);
-        if (split4) PF(transform)(split4, x, y4, w, PFFFT_FORWARD);
+        if (split4) PF(transform)(keeps_lanes ? s8 : split4, x, y4, w, PFFFT_FORWARD);
         if (!split8 || !split4 || memcmp(y8, y4, bytes)) {
-          printf("%s %d: the setup runs eight lanes above %s\n", kind, N, d ? "the split limit" : "eight_lanes_max_complex");
+          if (keeps_lanes) printf("%s %d: the split limit changes the number of lanes\n", kind, N);
+          else printf("%s %d: the setup runs eight lanes above %s\n", kind, N, d ? "the split limit" : "eight_lanes_max_complex");
           ret = 1;
         }
         PF(destroy_setup)(split8);
@@ -1179,7 +1192,8 @@ static int test_eight_lanes_split(void)
    Below split_radix8_min_complex, no transform has radix 8: it has the bits of
    the one that is not split. With --eight-lanes or --split-radix8, the build
    must have radix 8: then the bits must differ from those at some length. In
-   builds without radix 8, the threshold has no effect. Returns 1 on failure. */
+   builds without radix 8, the threshold has no effect. A build that splits no
+   transforms must not have it. Returns 1 on failure. */
 static int test_split_radix8(void)
 {
   static const int sizes[] = {512, 1024, 1536, 2560, 4096, 7680, 8192, 12288, 20480, 32768, 61440, 65536, 98304};
@@ -1257,6 +1271,10 @@ static int test_split_radix8(void)
   }
   if (g_expect_split_radix8 && SPLIT_RADIX8 && !other_bits) {
     printf("split radix 8: no transform had it\n");
+    ret = 1;
+  }
+  if (!SPLIT_TRANSFORMS && other_bits) {
+    printf("split radix 8: a transform had it, in a build without split transforms\n");
     ret = 1;
   }
   if (!ret) printf("split transforms that begin with radix 8 are right%s.\n", other_bits ? "" : " (this build has none)");
