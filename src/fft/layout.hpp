@@ -160,6 +160,20 @@ template <class OpsT>
 struct HasSplitTransforms<OpsT, std::void_t<decltype(OpsT::split_transforms)>> : std::true_type
 {};
 
+/// How small functions take and return a vector. In most backends, both types are `Reg`. A backend
+/// with the members `Arg` and `Result` has other types (`simd/pf_scalar_impl.h`).
+/// @tparam OpsT  the struct of the backend with the operations
+template <class OpsT, class = void> struct PassedVectors
+{
+  using Arg    = typename OpsT::Reg;  ///< A parameter.
+  using Result = Arg;                 ///< What a function returns.
+};
+
+/// The version for a backend with these members: it inherits them.
+template <class OpsT>
+struct PassedVectors<OpsT, std::void_t<typename OpsT::Arg, typename OpsT::Result>> : OpsT
+{};
+
 /// The member `pair_access` of a backend: whether some steps load and store pairs of scalars
 /// instead of whole vectors (`simd/pf_ops_settings.h`). Without the member, they use whole vectors.
 template <class OpsT, class = void> constexpr PairAccess pair_access_of = PairAccess::none;
@@ -208,6 +222,10 @@ struct Layout
   using Vec = typename Ops::Vec;
   /// A vector in a local variable. In some backends, its alignment is larger than that of `Vec`.
   using Reg = typename Ops::Reg;
+  /// A vector as the parameter of a small function.
+  using Arg = typename PassedVectors<Ops>::Arg;
+  /// A vector as the result of a small function.
+  using Result = typename PassedVectors<Ops>::Result;
   /// A vector whose lanes can be read and written one by one.
   using Union = typename Ops::Union;
   /// The operations on wide registers. It has operations only if `has_wide` is true.
@@ -325,6 +343,10 @@ template <class L> using Vec_t = typename L::Vec;
 template <class L> using Union_t = typename L::Union;
 /// A vector in a local variable.
 template <class L> using Reg_t = typename L::Reg;
+/// A vector as the parameter of a small function.
+template <class L> using Arg_t = typename L::Arg;
+/// A vector as the result of a small function.
+template <class L> using Result_t = typename L::Result;
 /// float or double.
 template <class L> using Scalar_t = typename L::Scalar;
 /// The operations on wide registers.

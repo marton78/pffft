@@ -395,9 +395,9 @@ template <class L> struct CplxPass<L, 6>
   @param m0, m1, m2    the legs for the outputs 0, 1 and 2
   */
   template <Direction D, bool Interleaved>
-  static ALWAYS_INLINE(void) dft3(Reg x0r, Reg x0i, Reg x1r, Reg x1i, Reg x2r, Reg x2i,
-                                  Vec* RESTRICT ch, int leg_size, const int m0, const int m1,
-                                  const int m2)
+  static ALWAYS_INLINE(void) dft3(Arg_t<L> x0r, Arg_t<L> x0i, Arg_t<L> x1r, Arg_t<L> x1i,
+                                  Arg_t<L> x2r, Arg_t<L> x2i, Vec* RESTRICT ch, int leg_size,
+                                  const int m0, const int m1, const int m2)
   {
     static const Scalar taur = Scalar(-0.5);                    // cos(2*pi/3)
     static const Scalar taui = Scalar(0.86602540378443864676);  // sin(2*pi/3) = sqrt(3)/2

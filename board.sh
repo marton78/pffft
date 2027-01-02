@@ -1,5 +1,5 @@
 #!/bin/bash
-# board.sh KIND PART: KIND v256 or scalar. Results go to out/.
+# board.sh KIND PART: KIND gcc or clang. Results go to out/.
 set -uo pipefail
 k=$1; part=$2; mkdir -p out; chmod +x bin/bench-*; lscpu > out/system.txt; rc=0
 cpu() {  # the CPU that worked least in 3 seconds, of those that this job may use
@@ -9,27 +9,16 @@ cpu() {  # the CPU that worked least in 3 seconds, of those that this job may us
 }
 run() {  # run NAME PROGRAM OPTIONS...
   local n=$1 b=$2 c t=$SECONDS; shift 2; c=$(cpu)
-  bin/$b "$@" --cpu "$c" --quiet --csv out/$n.csv > out/$n.txt 2>&1 || { rc=1; echo "FAILED"; tail -3 out/$n.txt; }
+  bin/$b "$@" --cpu "$c" --quiet --csv out/$k-$n.csv > out/$k-$n.txt 2>&1 || { rc=1; echo "FAILED"; tail -3 out/$k-$n.txt; }
   echo "$n: CPU $c, $((SECONDS - t)) s, $(uptime)"
 }
-if [ $part = try ]; then
-  run try bench-$k --sizes 64,96,1024 --trials 1 --rounds 10; run try-novec bench-$k-novec --sizes 64,96,1024 --trials 1 --rounds 10 --engines pffft,pocketfft
-  run try-v110 bench-lib --lib A=bin/old.so --lib B=bin/$k-new.so --sizes 64,1024 --trials 1 --rounds 10; grep -h "^# cpu\|^# counter\|^# pffft_simd" out/*.csv; head -60 out/try.txt; exit $rc
-fi
-# PocketFFT: on the boards with vectors without GCC's automatic vector code, which is slower and stops with a bus error on the X60
-E=pffft,fftpack,fftw-est,kissfft,green,ooura; [ $k = scalar ] && E=$E,pocketfft
-case $part in
-sweep) for p in f32 f64; do for x in real cplx; do
-    e=$E,fftw-meas; [ $p = f64 ] && e=${e/kissfft,green,/}  # these two have no double precision
-    run $p-$x bench-$k --prec $p --xform $x --trials 3 --engines $e
-    [ $k = v256 ] && run $p-$x-pocketfft bench-$k-novec --prec $p --xform $x --trials 3 --engines pffft,pocketfft; done; done
-  for i in 2 3; do  # the long lengths vary more
-    run long$i bench-$k --prec f32,f64 --xform real,cplx --trials 3 --min 16385 --engines $E
-    [ $k = v256 ] && run long-pocketfft$i bench-$k-novec --prec f32,f64 --xform real,cplx --trials 3 --min 16385 --engines pffft,pocketfft; done;;
-split) o=(); d=$(mktemp -d)  # the same library with other limits for the split; D2 is a second copy of the default
-  for l in D D2 s256k s512k s1m s2m s4m; do cp bin/$k-new.so $d/$l.so; o+=(--lib $l=$d/$l.so); [ $l = D ] || [ $l = D2 ] || o+=(--tune $l=split=${l#s}); done
-  for p in f32 f64; do for x in real cplx; do run split-$p-$x bench-lib "${o[@]}" --prec $p --xform $x --trials 3 --case-seconds 0.6 --sizes 32768,49152,65536,98304,131072,196608,262144,393216,524288,1048576; done; done;;
-v110) for i in 1 2 3; do d=$(mktemp -d); cp bin/old.so $d/a$i.so; cp bin/$k-new.so $d/b$i.so
-    run v110-$i bench-lib --lib A=$d/a$i.so --lib B=$d/b$i.so --trials 2 --sizes pow2,96,160,480,1152,1440,2400,4000,15360,48000,100000; done;;
-esac
-exit $rc
+libs() {  # libs LABEL[=TUNING]...: options for copies of the library, each with its tuning; the first is the reference
+  o=(); for a in "$@"; do l=${a%%=*}; cp bin/$k.so $d/$l.so; o+=(--lib $l=$d/$l.so); [ $a = $l ] || o+=(--tune "$l=${a#*=}"); done
+}
+d=$(mktemp -d)
+for p in f32 f64; do for x in real cplx; do
+  libs D D2 s128k=split=128k s192k=split=192k s256k=split=256k s384k=split=384k s512k=split=512k
+  run limit-$p-$x bench-lib "${o[@]}" --prec $p --xform $x --trials 3 --case-seconds 0.5 --sizes 20480,32768,40960,49152,57600,65536,81920,98304,131072,163840,262144
+  libs D=split=256k D2=split=256k ls0=split=256k,level_sweeps=0 ls8=split=256k,level_sweeps=8 w16k=split=256k,whole_lines=16k w64k=split=256k,whole_lines=64k w256k=split=256k,whole_lines=256k
+  run rest-$p-$x bench-lib "${o[@]}" --prec $p --xform $x --trials 3 --case-seconds 0.5 --sizes 4096,8192,16384,24576,32768,65536,98304,262144,524288,1048576
+done; done; exit $rc
