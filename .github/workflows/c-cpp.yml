@@ -1099,6 +1099,22 @@ jobs:
           echo "::endgroup::"
         done
 
+  # Libraries for named lengths (PFFFT_LENGTHS): the script builds one for all
+  # lengths and several for a few lengths, all with run-time dispatch. It runs
+  # their tests and compares the bits of the results.
+  build_named_lengths:
+    name: named lengths, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: build, test and compare
+      run: cmake -DSRC=. -DWORK=build -P tests/named_lengths/check_named_lengths.cmake
+
   cross_build_win_from_linux:
     runs-on: ubuntu-26.04
 
