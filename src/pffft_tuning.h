@@ -372,11 +372,29 @@ static const tuning_row tuning_rows[] = {
      per level.
 
      Complex transforms below 512 KiB are faster with eight lanes and no split than with four lanes
-     and a split. Real transforms are not. So they have eight lanes only up to the split limit.
-
-     Other RISC-V CPUs get the last row of the table. None of them was measured. */
+     and a split. Real transforms are not. So they have eight lanes only up to the split limit. */
   {"SpacemiT X60", PFFFT_CPU_RISCV, 0x710, 0x58000001, 0x58000001,
    BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_RI, BYTES(512 * KIB - 1), NO_SPLIT_RADIX8},
+  /* The SpacemiT X100, the core of the K3 (Milk-V Jupiter 2). It has 64 KiB of L1 data cache, and
+     four cores share an L2 of 4 MiB. Complex transforms with float are faster with eight lanes and
+     no split than with four lanes and a split, up to the longest ones that were measured (32 MiB).
+     So their limit for eight lanes is 1 GiB. Split complex transforms with double are faster if
+     they sweep once per level.
+
+     Real transforms with float have eight lanes up to the split limit, and four above it. The code
+     of Clang with eight lanes is faster than that of GCC. So its split limit is higher. Whole-line
+     stores make real transforms faster with GCC and slower with Clang.
+
+     Other RISC-V CPUs get the last row of the table. None of them was measured. */
+#  if defined(__GNUC__) && !defined(__clang__)
+#    define X100_SPLIT_MAX_REAL       BYTES(1536 * KIB)
+#    define X100_WHOLE_LINES_MIN_REAL BYTES(32 * KIB)
+#  else
+#    define X100_SPLIT_MAX_REAL       BYTES(2 * MIB)
+#    define X100_WHOLE_LINES_MIN_REAL NEVER
+#  endif
+  {"SpacemiT X100", PFFFT_CPU_RISCV, 0x710, 0x58000002, 0x58000002,
+   X100_SPLIT_MAX_REAL, BYTES(1536 * KIB), NEVER, NEVER, BYTES(32 * KIB), X100_WHOLE_LINES_MIN_REAL, NEVER, NEVER, BLOCKS(8), WIDE_RI, BYTES(1024 * MIB), NO_SPLIT_RADIX8},
 #endif
 
   /* ---- All other CPUs ---- */
