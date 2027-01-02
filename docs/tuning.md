@@ -11,6 +11,7 @@ a program that sets its own.
 - [The thresholds](#the-thresholds)
 - [Choices that are the same on all CPUs](#choices-that-are-the-same-on-all-cpus)
 - [A library without the code for long transforms](#a-library-without-the-code-for-long-transforms)
+- [A library for named lengths](#a-library-for-named-lengths)
 - [The shortest transforms](#the-shortest-transforms)
 - [How to measure and choose](#how-to-measure-and-choose)
 
@@ -562,6 +563,85 @@ their results and the order of their unordered spectrum are different. Their spe
 The last bits also differ for the transforms that the default build splits with
 [radix 8](#radix-8-in-split-transforms-split_radix8_min_complex). They can differ for other split
 complex transforms in f64 and on RISC-V.
+
+## A library for named lengths
+
+The build option `PFFFT_LENGTHS` names the lengths that a program needs. The library then has only
+the code for these lengths:
+
+```sh
+cmake -B build -DPFFFT_LENGTHS="real:256,1024;complex:512"
+```
+
+The option is for programs that build pffft themselves. A package of pffft must not set it, because
+the library would fail in programs that use other lengths. In a build by hand, define
+`PFFFT_REAL_LENGTHS=256,1024` and `PFFFT_COMPLEX_LENGTHS=512` for the kernels instead.
+
+**What the functions return.** The public headers do not change. The list is for both precisions.
+
+| Function | Named length | Other length |
+|---|---|---|
+| `pffft_new_setup()`, `pffft_new_setup_tuned()` | a setup | NULL |
+| `pffft_is_valid_size()` | 1 | 0 |
+| `pffft_nearest_transform_size()`, upwards | the length | the next named length, or 0 if there is none |
+| `pffft_nearest_transform_size()`, downwards | the length | the next named length, or the smallest one if all are longer |
+
+If the list has only real or only complex lengths, the library has no transforms of the other kind.
+The functions then treat all lengths of that kind as other lengths, and
+`pffft_nearest_transform_size()` returns 0. `pffft_min_fft_size()` returns the same number as in a
+library for all lengths.
+
+**Errors.** CMake stops if the list is not written correctly. The compiler stops if no transform can
+have a length, and its message names the length. Real lengths are multiples of 32 and complex ones
+of 16. They have no prime factors but 2, 3 and 5, and are at most 67108864. Scalar code with one lane
+also takes multiples of 2 and of 1.
+
+**What is left out.**
+
+- The kernels of radices that no named length has, and the split if no array is larger than 192 KiB.
+  This is the smallest limit for the split in the table of CPUs.
+- The layout with four or with eight lanes, if all lengths use the other one.
+- If all arrays are smaller than 16 KiB: the code for long transforms, as with
+  `PFFFT_DISABLE_LONG_TRANSFORMS`. Such an array has less than 4096 real or 2048 complex points in
+  f32, and half as many in f64. Each precision is decided on its own.
+
+**Fixed thresholds.** A library without the code for long transforms has the same thresholds on all
+CPUs. It does not read the table of CPUs, and the linker can remove the table together with other
+unused functions (`--gc-sections`, `-dead_strip`). This is different from the default build:
+
+- Eight lanes are used where the length allows them, also on CPUs that have four lanes by default:
+  Zen 1, Zen+, Hygon and Intel's CPUs with E-cores only. Nobody has measured the speed there. The
+  results can differ from those of the default build in the last bits on these CPUs.
+- Some Intel CPUs have prefetches in real backward transforms from 8 KiB on. A library with fixed
+  thresholds has none.
+- `pffft_default_tuning()` returns the fixed thresholds. `pffft_new_setup_tuned()` ignores all fields
+  but `variant`.
+
+With arrays from 16 KiB on, the table of CPUs chooses the thresholds as in the default build. Add
+`PFFFT_DISABLE_LONG_TRANSFORMS` for fixed thresholds with these arrays too. The library is smaller
+then, and [slower on some CPUs](#a-library-without-the-code-for-long-transforms).
+`PFFFT_DISABLE_SHORT_TRANSFORMS` works together with `PFFFT_LENGTHS` too.
+
+**Thresholds of the caller.** `pffft_new_setup_tuned()` ignores `radix6_max`, because another value
+can need other radices. A transform is not split if the library has no code for the split. The results
+are right with all thresholds.
+
+**Results.** With the default thresholds, the results have the same bits as those of a library for
+all lengths that is built with the same other options. There are two exceptions, because the number
+of lanes can differ: the CPUs above, and the SpacemiT X60 with `PFFFT_DISABLE_LONG_TRANSFORMS` and
+complex arrays of 512 KiB or more. `tests/named_lengths/check_named_lengths.cmake` compares both
+libraries.
+
+**PFFASTCONV** needs a real transform whose length is a power of two. Name this length N as a real
+length, and give `pffastconv_new_setup()` a `blockLen` of N. The filter can have up to N/2 + 1
+coefficients. With `PFFASTCONV_CPLX_SINGLE_FFT`, give it a `blockLen` of N/2, for filters of up to
+N/4 + 1 coefficients. If the library does not have the length, `pffastconv_new_setup()` returns NULL.
+It does not look for a longer named length.
+
+**Tests.** In a build with this option, `ctest` runs the tests in `tests/named_lengths/` and
+`tests/link/` only. The other tests need lengths that the library does not have. CMake says so.
+
+[The builds of pffft](benchmarks.md#the-builds-of-pffft) has the sizes for some lengths.
 
 ## The shortest transforms
 
