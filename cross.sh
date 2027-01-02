@@ -1,9 +1,10 @@
 #!/bin/bash
 # cross.sh: bench_fft and the libraries of both trials, with Clang 19 and 23, for riscv64. Results go to bin/.
 set -euo pipefail
-B=405571399c5588d69911b2ddf9f316c70f71e625; S=cf66506b7befd2b4b15cc927f373eae2670c1f28; T=610febbfab91925034ffbef888ccbf7cb83e7e85
+B=405571399c5588d69911b2ddf9f316c70f71e625; S=cb0e4b542f935b83ea57ea40fa322d85c86acec9; T=b40d03b752cfb04ea45f76110f3aed6c7b520fc0
 X="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_FIND_ROOT_PATH=/usr/riscv64-linux-gnu -DPFFFT_BUILD_TESTS=OFF -DPFFFT_BUILD_EXAMPLES=OFF"
 mkdir -p bin b src
+git fetch -q https://github.com/marton78/pffft $B $S $T  # also commits that no branch has any more
 for r in $B $S $T; do mkdir -p src/$r; git archive $r | tar -x -C src/$r; done
 lib() {  # lib NAME COMMIT CLANG OPTIONS...
   local n=$1 c=$2 v=$3; shift 3
