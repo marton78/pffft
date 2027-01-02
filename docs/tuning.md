@@ -218,38 +218,7 @@ were within −1.4 and +0.4% of it on six machines.
 
 This threshold changes the last bits of the results.
 
-### 256-bit rows: `wide_rows_min_…`, `wide_rows_max_…` (x86-64, f32 with AVX2 and FMA)
-
-The radix-4 passes with twiddles hold two rows of four lanes in a 256-bit register. That keeps 16
-streams going instead of 8. Where whole-line stores apply, those run instead.
-
-Since the transforms have eight lanes, no CPU uses these kernels, and [a default library does not
-have them](#kernels-that-no-cpu-chooses). The thresholds are for four lanes, and were measured
-without eight lanes.
-
-- Up to 32 KiB. Beyond the L1 cache the streams fill the store buffer: without a limit, complex
-  transforms of 6144 to 65536 points lost 4 to 18% (Xeon 6975P-C), 5 to 11% (8573C, clang-cl) and up
-  to 16% (i7-8700B). The EPYCs changed by −18 to +7%. 16 KiB lost 1 to 15% at complex 3072 and 4 to
-  12% at real 6144. At complex 4096 it gained 1.5 to 4.2% on the Xeons 6975P-C and 8573C, and lost
-  1.2 to 19% elsewhere.
-- From 0 on, except for real transforms on Zen 3 and Ice Lake server, from 4 KiB (1024 points) on.
-  At 256 to 768 points, the EPYC 7763 lost 0.5 to 6.8% and the Xeon 8370C 1.6 to 6.1%. From 1024 to
-  4096 they gained up to 9.8 and 14.1%. Zen 4 and Zen 5 gained 2 to 7% at the short lengths. Complex
-  transforms below 4 KiB changed by −1.1 to +0.4% on the EPYC 7763 with Clang, and gained with GCC.
-  On the 8370C they gained 2 to 13% from 256 points on (clang-cl).
-- Never on cores that execute a 256-bit operation as two halves: Zen 1, Zen+, Hygon, and Intel's
-  CPUs with E-cores only. None of them was measured. llvm-mca puts the row loops at 16.1 to 17.6
-  cycles per butterfly on Zen 1, against 13.6 to 15.9 for the four-lane loops. It has no model of
-  Intel's E-cores. Zen 2 takes the 256-bit rows, and was not measured either: llvm-mca expects 11.9
-  to 12.6 cycles against 13.3 to 14.6.
-- Real transforms built with GCC never take them: its code lost 4% (Xeon 6975P-C) and 12% (EPYC
-  7763) at 256 points. `PFFFT_WIDE_REAL_ROWS` (`src/pffft_config.h`) switches them, for experiments.
-
-Two rows per register need no shuffles between registers. Two elements of one row would need blended
-twiddles. Clang also joins their half stores into 256-bit ones, and such stores cost f32 complex
-transforms 2 to 8% in an experiment (Xeon 6975P-C).
-
-### 256-bit elements: `wide_ri_min_complex`, `wide_ri4_max_…`, `wide_ri6_max_…`, `wide_ri8_max_…` (as above)
+### 256-bit elements: `wide_ri_min_complex`, `wide_ri4_max_…`, `wide_ri6_max_…`, `wide_ri8_max_…` (x86-64, f32 with AVX2 and FMA)
 
 The last pass of a complex transform holds an element [re, im] in a 256-bit register.
 
@@ -264,6 +233,15 @@ The last pass of a complex transform holds an element [re, im] in a 256-bit regi
   prefetch, `PFFFT_DISABLE_PREFETCH` leaves it out.
 - On all CPUs, also where a 256-bit operation takes two halves. None of those was measured. On Zen
   1, llvm-mca expects 7% fewer to 14% more cycles than with four lanes.
+
+pffft does not use two other forms for the passes with twiddles:
+
+- Two rows of four lanes per register, in radix 4. Development versions had such kernels, and they
+  gained up to 14% against four lanes in the L1 cache. But eight lanes are faster, and every
+  transform that could use these kernels has eight lanes on the CPUs where they helped.
+- Two elements of one row per register. They would need blended twiddles. Clang also joins their half
+  stores into 256-bit ones, and such stores cost f32 complex transforms 2 to 8% in an experiment
+  (Xeon 6975P-C).
 
 ### Radix 8 in split transforms: `split_radix8_min_complex`
 
@@ -369,7 +347,8 @@ separate or interleave the real and imaginary parts. With shuffles instead, GCC 
 - Never, on all CPUs not named here. In f64 the Xeons 6975P-C and 8573C lost 2 to 10% at 7 lengths
   from 32 KiB to 1 MiB, mostly where eight lanes need as many passes as four. A lower limit would
   lose up to 15% elsewhere, and it would apply to f32 too.
-- 0 on Zen 1, Zen+, Hygon and Intel's E-cores (see the 256-bit rows). Not measured.
+- 0 on Zen 1, Zen+, Hygon and Intel's CPUs with E-cores only. Not measured. These cores execute a
+  256-bit operation as two halves.
 - 512 KiB − 1 on the X60. There, eight lanes without a split beat four lanes with one at each of
   10 lengths from 25600 to 64000 points: by 37% on average with GCC 14, by 63% with Clang 19. At
   65536 points GCC lost 19% and Clang gained 12%. At 98304 and 131072 points both lost, up to 52%.
@@ -490,9 +469,8 @@ length is. A default library leaves out most of them. The rules are in `src/fft/
 |---|---|---|
 | all whole-line stores | in a library with several [SIMD variants](platforms.md#simd-variants) for x86-64: the variant for SSE2 | only Intel's servers from Ice Lake on store whole lines. They have AVX2, so they run another variant |
 | real passes of radix 4 with whole lines, but without prefetches | x86, builds with prefetches | on these servers, real transforms prefetch from half the L1 data cache on, and store whole lines only from 32 KiB on |
-| the [256-bit rows](#256-bit-rows-wide_rows_min_-wide_rows_max_-x86-64-f32-with-avx2-and-fma) | x86-64 with AVX2 and FMA, `float` | every transform whose passes could use them has [eight lanes](#eight-lanes-eight_lanes_max_complex). The CPUs without eight lanes have no 256-bit rows either |
-| complex passes of radix 4 with four lanes, whole lines and prefetches | the same | the long transforms that could use them have eight lanes, too |
-| whole-line stores in the first pass of complex transforms with four lanes, if the pass is fused with the step before it | the same | the transforms with such a pass of radix 4 have eight lanes, too, except the one of 96 points, which is too short for whole lines. The CPUs without eight lanes do not store whole lines in complex transforms |
+| complex passes of radix 4 with four lanes, whole lines and prefetches | x86-64 with AVX2 and FMA, `float` | the long transforms that could use them have [eight lanes](#eight-lanes-eight_lanes_max_complex) |
+| whole-line stores in the first pass of complex transforms with four lanes, if the pass is fused with the step before it | the same | the transforms with such a pass of radix 4 have eight lanes, except the one of 96 points, which is too short for whole lines. The CPUs without eight lanes do not store whole lines in complex transforms |
 
 On Linux, x86-64, with GCC 14, this makes a program 71 KiB (`float`) or 28 KiB (`double`) smaller.
 
@@ -551,7 +529,7 @@ points in f32, and half as many in f64.
 Arm CPUs that the table does not name are like the Cortex cores on Android, and like the other
 Neoverse cores elsewhere. In 32-bit Arm builds, the Cortex cores use the code above 256 KiB. There is
 one more case on Zen 1 and Hygon, which have no eight lanes: f32 complex transforms of a multiple of
-4096 points lose the prefetch of the [256-bit elements](#256-bit-elements-wide_ri_min_complex-wide_ri4_max_-wide_ri6_max_-wide_ri8_max_-as-above).
+4096 points lose the prefetch of the [256-bit elements](#256-bit-elements-wide_ri_min_complex-wide_ri4_max_-wide_ri6_max_-wide_ri8_max_-x86-64-f32-with-avx2-and-fma).
 
 The thresholds `prefetch_min_*`, `whole_lines_min_*` and `split_*` select no kernels in such a
 library. Only very small values of `prefetch_min_*` and `whole_lines_min_*` have an effect: as in
@@ -750,9 +728,7 @@ send both outputs with the pull request.
 
 Then run `ctest -R test_tuning_table` in a build for x86. If the test fails, a default library [does
 not have](#kernels-that-no-cpu-chooses) a kernel that the new row asks for. The test says which rule
-the row breaks. For example, a row with 256-bit rows, but no eight lanes, needs kernels that only
-`PFFFT_ALL_KERNELS` keeps. Change the rule in `src/fft/chosen_kernels.hpp`. The test does not know
-which CPUs have AVX2. So if a CPU without AVX2 gets whole lines, change the rule for them, too.
-
-`tune.py` measures the 256-bit rows without eight lanes, because no pass can use them otherwise.
-Their thresholds matter only if the row also switches eight lanes off.
+the row breaks. For example, a row with whole lines in complex transforms, but no eight lanes, needs
+kernels that only `PFFFT_ALL_KERNELS` keeps. Change the rule in `src/fft/chosen_kernels.hpp`. The
+test does not know which CPUs have AVX2. So if a CPU without AVX2 gets whole lines, change the rule
+for them, too.

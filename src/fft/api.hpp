@@ -330,9 +330,8 @@ static pffft_tuning_t fixed_tuning()
   t.size    = sizeof t;
   t.variant = t.reserved = 0;
   t.radix6_max           = named_radix6_max;
-  t.wide_rows_min_real = t.wide_rows_min_complex = 0;
-  t.wide_rows_max_real = t.wide_rows_max_complex = 32 * 1024;
-  t.wide_ri_min_complex                          = 640;
+
+  t.wide_ri_min_complex = 640;
   return t;
 }
 

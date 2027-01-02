@@ -56,16 +56,14 @@ typedef PFFFTD_Setup pf_setup;
 #error "compile engines.c with exactly one of BENCH_PREC_F32 and BENCH_PREC_F64"
 #endif
 
-/* bench_tuning spells out pffft_tuning_t (bench.h), and accuracy.c and
-   create_lib() copy one into the other with memcpy(): their layouts must
-   agree */
+/* bench_tuning spells out pffft_tuning_t (bench.h), and bench_tuning_from_lib()
+   copies one into the other with memcpy(): their layouts must agree */
 typedef char bench_tuning_layout_matches_pffft_tuning_t[
   sizeof(bench_tuning) == sizeof(pffft_tuning_t) &&
   offsetof(bench_tuning, radix6_max) == offsetof(pffft_tuning_t, radix6_max) &&
   offsetof(bench_tuning, variant) == offsetof(pffft_tuning_t, variant) &&
   offsetof(bench_tuning, whole_lines_min_complex) == offsetof(pffft_tuning_t, whole_lines_min_complex) &&
   offsetof(bench_tuning, split_level_sweeps_min_complex) == offsetof(pffft_tuning_t, split_level_sweeps_min_complex) &&
-  offsetof(bench_tuning, wide_rows_max_complex) == offsetof(pffft_tuning_t, wide_rows_max_complex) &&
   offsetof(bench_tuning, wide_ri8_max_complex) == offsetof(pffft_tuning_t, wide_ri8_max_complex) &&
   offsetof(bench_tuning, eight_lanes_max_complex) == offsetof(pffft_tuning_t, eight_lanes_max_complex) &&
   offsetof(bench_tuning, split_radix8_min_complex) == offsetof(pffft_tuning_t, split_radix8_min_complex)
@@ -125,10 +123,6 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   b.whole_lines_min_complex = t.whole_lines_min_complex;
   b.split_level_sweeps_min_real = t.split_level_sweeps_min_real;
   b.split_level_sweeps_min_complex = t.split_level_sweeps_min_complex;
-  b.wide_rows_min_real = t.wide_rows_min_real;
-  b.wide_rows_min_complex = t.wide_rows_min_complex;
-  b.wide_rows_max_real = t.wide_rows_max_real;
-  b.wide_rows_max_complex = t.wide_rows_max_complex;
   b.wide_ri_min_complex = t.wide_ri_min_complex;
   b.wide_ri4_max_complex = t.wide_ri4_max_complex;
   b.wide_ri6_max_complex = t.wide_ri6_max_complex;
@@ -146,10 +140,6 @@ static pffft_tuning_t tuned(const bench_tune *tune)
   t.whole_lines_min_complex = b.whole_lines_min_complex;
   t.split_level_sweeps_min_real = b.split_level_sweeps_min_real;
   t.split_level_sweeps_min_complex = b.split_level_sweeps_min_complex;
-  t.wide_rows_min_real = b.wide_rows_min_real;
-  t.wide_rows_min_complex = b.wide_rows_min_complex;
-  t.wide_rows_max_real = b.wide_rows_max_real;
-  t.wide_rows_max_complex = b.wide_rows_max_complex;
   t.wide_ri_min_complex = b.wide_ri_min_complex;
   t.wide_ri4_max_complex = b.wide_ri4_max_complex;
   t.wide_ri6_max_complex = b.wide_ri6_max_complex;
@@ -297,14 +287,14 @@ static int create_lib(const bench_engine *e, int n, int cplx, const bench_bufs *
   s = malloc(sizeof *s);
   if (!s) return 1;
   if (new_setup_tuned && default_tuning) {
-    pffft_tuning_t t;
-    bench_tuning b;
-    memset(&t, 0, sizeof t);
-    default_tuning(&t, sizeof t);
-    memcpy(&b, &t, sizeof b);
-    bench_tune_apply(e->tune, &b);
-    memcpy(&t, &b, sizeof t);
-    s->setup = new_setup_tuned(n, kind, &t);
+    bench_lib_tuning lib;
+    bench_tuning t;
+    memset(&lib, 0, sizeof lib);
+    default_tuning((pffft_tuning_t *)&lib, sizeof lib);
+    bench_tuning_from_lib(&lib, &t);
+    bench_tune_apply(e->tune, &t);
+    bench_tuning_to_lib(&t, &lib);
+    s->setup = new_setup_tuned(n, kind, (const pffft_tuning_t *)&lib);
   } else if (!BENCH_TUNE_FORCED_VARIANT(e->tune)) { /* bench_variant_check() refused the forced one */
     s->setup = new_setup(n, kind);
   } else {

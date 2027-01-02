@@ -62,15 +62,8 @@ int main(void)
 #define BYTES_OF(field) bytes_of(&row->field, caches[k])
       const size_t lines_real = BYTES_OF(whole_lines_min_real), lines_complex = BYTES_OF(whole_lines_min_complex);
       const int lines = lines_real != never || lines_complex != never;
-      const int wide_rows = BYTES_OF(wide_rows_min_real) <= BYTES_OF(wide_rows_max_real) ||
-                            BYTES_OF(wide_rows_min_complex) <= BYTES_OF(wide_rows_max_complex);
       with_lines += lines && k == 0;
-      /* Rule 2. A transform with four lanes must not be one that could have eight. A leaf block of
-         a split transform is larger than a fifth of the limit, because the largest radix above it
-         is 5 with four lanes. */
-      failed += check(!wide_rows || (BYTES_OF(eight_lanes_max_complex) == never &&
-                                     BYTES_OF(wide_rows_max_real) <= BYTES_OF(split_max_real) / 5),
-                      row, "row kernels, but not eight lanes at every size");
+      /* Rule 2. A complex transform with four lanes must not be one that could have eight. */
       failed += check(lines_complex == never || (BYTES_OF(eight_lanes_max_complex) == never &&
                                                  BYTES_OF(prefetch_min_complex) > BYTES_OF(split_max_complex)),
                       row, "whole lines in complex transforms, but prefetches in leaf blocks, or not eight lanes at every size");

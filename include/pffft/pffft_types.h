@@ -75,9 +75,9 @@ extern "C" {
 
     Kernels that the library lacks. A library leaves out most of the kernels
     that the default thresholds choose on no CPU (docs/tuning.md). If the fields
-    whole_lines_min_, prefetch_min_ and wide_rows_ ask for such a kernel, a
-    similar one runs, with the same results to the last bit. So these fields can
-    have less effect, or none. A library built with the CMake option
+    whole_lines_min_ and prefetch_min_ ask for such a kernel, a similar one
+    runs, with the same results to the last bit. So these fields can have less
+    effect, or none. A library built with the CMake option
     PFFFT_ALL_KERNELS has all kernels.
 
     PFFFT_DISABLE_LONG_TRANSFORMS. A library built with this option has no code
@@ -145,23 +145,11 @@ extern "C" {
     /* The same for complex transforms that are split over 2 levels or more.
        Their one sweep includes the last step of the transform. */
     size_t split_level_sweeps_min_complex;
-    /* x86-64, single precision, builds or variants for AVX2 and FMA: the
-       radix-4 passes with twiddles of real transforms hold two rows of four
-       lanes in each 256-bit register, for arrays from this size up to
-       wide_rows_max_real. Where whole_lines_min_real applies too, it wins.
-       Only a library built with PFFFT_ALL_KERNELS has these passes. Without
-       effect in all other builds, with PFFFT_DISABLE_WIDE, and in builds with
-       GCC, which have no such passes for real transforms. */
-    size_t wide_rows_min_real;
-    /* the same for complex transforms, with GCC too */
-    size_t wide_rows_min_complex;
-    /* the largest arrays that wide_rows_min_real takes */
-    size_t wide_rows_max_real;
-    /* the same for wide_rows_min_complex */
-    size_t wide_rows_max_complex;
-    /* In the builds of wide_rows_min_complex: the last pass of a complex
-       transform holds each element [re | im] in a 256-bit register, for
-       arrays from this size up to the limit for its radix below. */
+    /* x86-64, single precision, builds or variants for AVX2 and FMA: the last
+       pass of a complex transform holds each element [re | im] in a 256-bit
+       register, for arrays from this size up to the limit for its radix
+       below. Without effect in all other builds, and with
+       PFFFT_DISABLE_WIDE. */
     size_t wide_ri_min_complex;
     /* the largest arrays for a last pass of radix 4 */
     size_t wide_ri4_max_complex;
