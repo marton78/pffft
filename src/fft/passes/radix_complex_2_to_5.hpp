@@ -16,8 +16,8 @@ and legs and the names of the variables, and `pass_policy.hpp` the flags. The dr
 `passes.hpp` call `call()`. `split_top.hpp` calls the butterflies of radix 3, 4 and 5.
 
 `butterflies.hpp` also says where the twiddles of a leg and an element are in `wa`, and it has
-`keep_pointers()`, `add_signed()`, `sub_signed()` and the functions `wide_...()`. `pass_policy.hpp`
-has `with_flags()`, `prefetch()` and `prefetch_rows()`. The macros compute with whole vectors.
+`add_signed()`, `sub_signed()` and the functions `wide_...()`. `pass_policy.hpp` has `with_flags()`,
+`prefetch()` and `prefetch_rows()`. The macros compute with whole vectors.
 `simd/pf_ops.h` defines them. For example, `SVMADD(f,v,c)` is `c+f*v` and `SVNMADD(f,v,c)` is
 `c-f*v`, where f is a scalar. `VCPLXMUL(ar,ai,br,bi)` multiplies the complex number in ar and ai by
 b and overwrites ar and ai with the product. `VCPLXMULCONJ` does the same with the conjugate of b.
@@ -38,7 +38,7 @@ backward transform, and its conjugate in the forward one. w_0 is 1.
     2        passf2                         none
     3        passf3<F>                      PASS_PREFETCH
     4        passf4<F>                      all flags but those for other radices
-             passb4_interleaved             the same, but not PASS_TWO_ROWS
+             passb4_interleaved             the same
     5        passf5                         none
 
 ## The last pass
@@ -260,7 +260,6 @@ the way in which they use the registers and the memory:
     0                         steps()    one vector per register, one element at a time
     PASS_WHOLE_LINES          steps()    two elements at a time, so that the stores fill whole
                                          64-byte lines (only if a vector has 16 bytes)
-    PASS_TWO_ROWS             rows2()    a 256-bit register holds a vector of each of two blocks
     PASS_RE_IM_4              ri2()      a 256-bit register holds one element, [re | im] (only in
                                          the last pass)
     PASS_RE_IM_4 | PASS_WHOLE_LINES
@@ -268,8 +267,8 @@ the way in which they use the registers and the memory:
 
 Each of them also exists with `PASS_PREFETCH`, but those for whole lines only in some builds
 (`with_line_flags()`). The layout decides which of these kernels are compiled: those with 256-bit
-registers need `L::has_wide` or `L::has_wide_rows`, those for whole lines `L::whole_lines`, and the
-prefetches `L::prefetch`. The function `call()` chooses the kernel of a pass.
+registers need `L::has_wide`, those for whole lines `L::whole_lines`, and the prefetches
+`L::prefetch`. The function `call()` chooses the kernel of a pass.
 `passb4_interleaved()` is the kernel for a last pass whose output is interleaved.
 
 @tparam L  the layout
@@ -441,85 +440,6 @@ template <class L> struct CplxPass<L, 4>
     }
   }
 
-  /**
-  The loops with two rows per register, for passes with twiddles (`ido` > 2) and an even number of
-  blocks. `butterflies.hpp` explains this use of the 256-bit registers.
-
-  Each step of the outer loop does the blocks k and k+1. They are 8 rows of the input, which follow
-  each other in memory. Row j of block k and row j of block k+1 go into the same registers. In the
-  output, the results of the two blocks are neighbouring rows of each leg.
-
-  These are 16 streams. The inner loop advances only 7 pointers, so that no address has to be loaded
-  from the stack again. The other addresses are at fixed distances from these:
-
-      x0          row 0 of the 8 rows. The rows 1, 2 and 4 are ido, 2*ido and 4*ido vectors later.
-      x3          row 3. The rows 5 and 7 are 2*ido and 4*ido vectors later.
-      x6          row 6
-      y0 to y3    row k of the legs 0 to 3. Row k+1 of each leg is ido vectors later.
-
-  @tparam F             the flags. Only `PASS_PREFETCH` has an effect here.
-  @tparam D             the direction of the transform
-  @param ido, l1        the vectors in a row, and the number of blocks
-  @param cc, ch         the input and the output
-  @param wa1, wa2, wa3  the twiddles of the legs 1 to 3
-  */
-  template <int F, Direction D>
-  static ALWAYS_INLINE(void) rows2(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                   const Scalar* wa1, const Scalar* wa2, const Scalar* wa3)
-  {
-    const int leg_size = l1 * ido;
-    for (int k = 0; k < leg_size; k += 2 * ido, ch += 2 * ido, cc += 8 * ido) {
-      const Vec* x0 = cc;
-      const Vec* x3 = cc + 3 * ido;
-      const Vec* x6 = cc + 6 * ido;
-      Vec*       y0 = ch;
-      Vec*       y1 = ch + leg_size;
-      Vec*       y2 = ch + 2 * leg_size;
-      Vec*       y3 = ch + 3 * leg_size;
-      for (int i  = 0; i < ido - 1;
-           i += 2, x0 += 2, x3 += 2, x6 += 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
-      {
-        if (F & PASS_PREFETCH)
-          prefetch<L, +1>(y0, y0 + ido, y1, y1 + ido, y2, y2 + ido, y3, y3 + ido);
-        const WideVec x0r = Wide::load2(x0, x0 + 4 * ido);
-        const WideVec x0i = Wide::load2(x0 + 1, x0 + 4 * ido + 1);
-        const WideVec x1r = Wide::load2(x0 + ido, x3 + 2 * ido);
-        const WideVec x1i = Wide::load2(x0 + ido + 1, x3 + 2 * ido + 1);
-        const WideVec x2r = Wide::load2(x0 + 2 * ido, x6);
-        const WideVec x2i = Wide::load2(x0 + 2 * ido + 1, x6 + 1);
-        const WideVec x3r = Wide::load2(x3, x3 + 4 * ido);
-        const WideVec x3i = Wide::load2(x3 + 1, x3 + 4 * ido + 1);
-        // From here on, the operations are those of bfly().
-        const WideVec tr1 = Wide::sub(x0r, x2r);
-        const WideVec tr2 = Wide::add(x0r, x2r);
-        const WideVec ti1 = Wide::sub(x0i, x2i);
-        const WideVec ti2 = Wide::add(x0i, x2i);
-        const WideVec tr4 = Wide::sub(x3i, x1i);
-        const WideVec ti4 = Wide::sub(x1r, x3r);
-        const WideVec tr3 = Wide::add(x1r, x3r);
-        const WideVec ti3 = Wide::add(x1i, x3i);
-        Wide::store2(y0, y0 + ido, Wide::add(tr2, tr3));
-        Wide::store2(y0 + 1, y0 + ido + 1, Wide::add(ti2, ti3));
-        WideVec cr2 = Wide::sub(tr2, tr3);
-        WideVec ci2 = Wide::sub(ti2, ti3);
-        WideVec cr1 = wide_add_signed<L, D>(tr1, tr4);
-        WideVec cr3 = wide_sub_signed<L, D>(tr1, tr4);
-        WideVec ci1 = wide_add_signed<L, D>(ti1, ti4);
-        WideVec ci3 = wide_sub_signed<L, D>(ti1, ti4);
-        wide_cplxmul<L, D>(cr1, ci1, wa1 + i);
-        Wide::store2(y1, y1 + ido, cr1);
-        Wide::store2(y1 + 1, y1 + ido + 1, ci1);
-        wide_cplxmul<L, D>(cr2, ci2, wa2 + i);
-        Wide::store2(y2, y2 + ido, cr2);
-        Wide::store2(y2 + 1, y2 + ido + 1, ci2);
-        wide_cplxmul<L, D>(cr3, ci3, wa3 + i);
-        Wide::store2(y3, y3 + ido, cr3);
-        Wide::store2(y3 + 1, y3 + ido + 1, ci3);
-        keep_pointers(x0, x3, x6, y0, y1, y2, y3);
-      }
-    }
-  }
-
   /// The butterfly for one element of the last pass, with [re | im] in one register: `bfly2()` for
   /// `ri2()`.
   /// @tparam D              the direction of the transform
@@ -596,9 +516,6 @@ template <class L> struct CplxPass<L, 4>
       assume(ido == 2);
       if ((F & PASS_WHOLE_LINES) && l1 % 2 == 0) ri2<F, D, 2, false>(l1, cc, ch);
       else ri2<F, D, 1, false>(l1, cc, ch);
-    } else if constexpr ((F & PASS_TWO_ROWS) != 0) {
-      assume(ido > 2 && l1 % 2 == 0);
-      rows2<F, D>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else if ((F & PASS_WHOLE_LINES) && (ido == 2 ? l1 % 2 == 0 : ido % 4 == 0)) {
       steps<F, D, 2>(ido, l1, cc, ch, wa1, wa2, wa3);
     } else {
@@ -687,8 +604,6 @@ template <class L> struct CplxPass<L, 4>
   /**
   Runs the pass, with one of these kernels:
   - the [re | im] kernel, if this is the last pass (`ido` is 2) and `flags` has `PASS_RE_IM_4`;
-  - else the kernel with two rows per register, if `flags` has `PASS_TWO_ROWS` and not
-    `PASS_WHOLE_LINES`, the pass has twiddles (`ido` > 2), and `l1` is even;
   - else the kernel with one vector per register.
 
   @param flags      the flags of the pass
@@ -705,10 +620,6 @@ template <class L> struct CplxPass<L, 4>
     };
     if (L::has_wide && ido == 2 && (flags & PASS_RE_IM_4)) {
       with_line_flags<L, PASS_RE_IM_4, lines, false>(flags, kernel);
-    } else if (L::has_wide_rows && (flags & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS &&
-               ido > 2 && l1 % 2 == 0)
-    {
-      with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(flags, kernel);
     } else {
       with_line_flags<L, 0, lines, false>(flags, kernel);
     }

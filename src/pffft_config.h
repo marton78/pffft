@@ -24,8 +24,8 @@ workaround for one compiler at one place stays at that place. Three other things
 
 ## The switches of the builder
 
-A switch without "= 0 or 1" is off if it is not defined. All sources of a library must have the same
-switches. Brackets show the option of CMake that sets the switch.
+A switch is off if it is not defined. All sources of a library must have the same switches. Brackets
+show the option of CMake that sets the switch.
 
     PFFFT_SIMD_DISABLE              No SIMD: the transforms are scalar code [PFFFT_USE_SIMD=OFF].
                                     simd/pf_f32.h and simd/pf_f64.h define this switch themselves
@@ -35,9 +35,6 @@ switches. Brackets show the option of CMake that sets the switch.
                                     single scalars [PFFFT_USE_SCALAR_VECT].
     PFFFT_DISABLE_WIDE              No transform has eight lanes, and no pass holds two vectors
                                     of four lanes in one 256-bit register [PFFFT_DISABLE_WIDE].
-    PFFFT_WIDE_REAL_ROWS = 0 or 1   Whether the real passes of radix 4 hold two rows per 256-bit
-                                    register. The default depends on the compiler
-                                    (wide_real_rows).
     PFFFT_DISABLE_PREFETCH          The code has no prefetches [PFFFT_DISABLE_PREFETCH].
     PFFFT_DISABLE_SHORT_TRANSFORMS  The shortest transforms have no functions of their own
                                     [PFFFT_DISABLE_SHORT_TRANSFORMS].
@@ -247,22 +244,6 @@ Whether the library also has the kernels that no row of pffft_tuning.h chooses i
 constexpr bool all_kernels = true;
 #else
 constexpr bool all_kernels = false;
-#endif
-
-#if defined(PFFFT_WIDE_REAL_ROWS)
-/**
-Whether the real passes of radix 4 have kernels with two rows per 256-bit register. Without these
-kernels, the thresholds wide_rows_min_real and wide_rows_max_real do nothing. With GCC, the kernels
-are slower than the four-lane loops. With Clang, they are faster (docs/tuning.md, "256-bit rows").
-The kernels with two rows of the complex passes are faster with both compilers, so this constant
-does not concern them. A copy has any of these kernels only if its layout has has_wide_rows
-(fft/layout.hpp).
-*/
-constexpr bool wide_real_rows = PFFFT_WIDE_REAL_ROWS;
-#elif defined(__GNUC__) && !defined(__clang__)
-constexpr bool wide_real_rows = false;
-#else
-constexpr bool wide_real_rows = true;
 #endif
 
 } /* namespace */

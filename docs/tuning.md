@@ -494,7 +494,7 @@ length is. A default library leaves out most of them. The rules are in `src/fft/
 | complex passes of radix 4 with four lanes, whole lines and prefetches | the same | the long transforms that could use them have eight lanes, too |
 | whole-line stores in the first pass of complex transforms with four lanes, if the pass is fused with the step before it | the same | the transforms with such a pass of radix 4 have eight lanes, too, except the one of 96 points, which is too short for whole lines. The CPUs without eight lanes do not store whole lines in complex transforms |
 
-On Linux, x86-64, with GCC 14, this makes a program 75 KiB (`float`) or 28 KiB (`double`) smaller.
+On Linux, x86-64, with GCC 14, this makes a program 71 KiB (`float`) or 28 KiB (`double`) smaller.
 
 - **Your own thresholds** (`pffft_new_setup_tuned()`) can ask for a kernel that the library does not
   have. Then a similar kernel runs, with the same results to the last bit.

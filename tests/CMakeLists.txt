@@ -83,15 +83,13 @@ if (PFFFT_USE_TYPE_DOUBLE)
   target_link_libraries( test_pffft_double  PFFFT ${ASANLIB} )
 endif()
 
-foreach( _option PFFFT_DISABLE_LONG_TRANSFORMS PFFFT_ALL_KERNELS )
-  if (${_option})
-    foreach( _t test_pffft_float test_pffft_double )
-      if (TARGET ${_t})
-        target_compile_definitions(${_t} PRIVATE ${_option}=1)
-      endif()
-    endforeach()
-  endif()
-endforeach()
+if (PFFFT_DISABLE_LONG_TRANSFORMS)
+  foreach( _t test_pffft_float test_pffft_double )
+    if (TARGET ${_t})
+      target_compile_definitions(${_t} PRIVATE PFFFT_DISABLE_LONG_TRANSFORMS=1)
+    endif()
+  endforeach()
+endif()
 
 ######################################################
 
@@ -417,18 +415,12 @@ endif()
 # A default library leaves out most of the kernels that no CPU chooses in it
 # (src/fft/chosen_kernels.hpp). Where a test asks for such a kernel, another one
 # runs, and the test checks that the result is right. Only a build with
-# PFFFT_ALL_KERNELS tests all kernels. It also has the tests of the 256-bit row
-# kernels (x86-64, AVX2 and FMA, float), which no other build has: --rows=all
-# and --rows=none.
+# PFFFT_ALL_KERNELS tests all kernels.
 foreach( prec float double )
   if (TARGET test_pffft_${prec})
     foreach( option split prefetch=all prefetch=none "split;--prefetch=all"
              whole-lines=all whole-lines=none "split;--whole-lines=all" "prefetch=all;--whole-lines=all"
-             "split;--level-sweeps=all" "split;--level-sweeps=none" ri=all ri=none "split;--ri=all"
-             rows=all rows=none "split;--rows=all" "rows=all;--prefetch=all" )
-      if (option MATCHES "rows=" AND NOT PFFFT_ALL_KERNELS)
-        continue()
-      endif()
+             "split;--level-sweeps=all" "split;--level-sweeps=none" ri=all ri=none "split;--ri=all" )
       string( REPLACE "=" "_" name "${option}" )
       string( REPLACE ";--" "_" name "${name}" )
       add_test(NAME test_pffft_${prec}_${name} COMMAND test_pffft_${prec} --${option})

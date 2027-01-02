@@ -20,7 +20,8 @@
 ^passf3_pf_ps$=passf3<1>
 
 # complex radix 4: CplxPass<L, 4>::passf4<F>, F the flags (PASS_PREFETCH = 1,
-# PASS_WHOLE_LINES = 4, PASS_TWO_ROWS = 8, PASS_RE_IM_4 = 16)
+# PASS_WHOLE_LINES = 4, PASS_RE_IM_4 = 16). 8 was PASS_TWO_ROWS, two rows per
+# 256-bit register. Versions from before its removal have these kernels
 ^passf4_ps$=passf4<0>
 ^passf4_pf_ps$=passf4<1>
 ^passf4_ln_ps$=passf4<4>

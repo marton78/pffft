@@ -14,14 +14,9 @@ of them never run in a certain copy. The library leaves out these kernels:
    lines. So in a library with runtime dispatch, a copy for older CPUs has no kernels for whole
    lines: see `whole_lines_chosen`. If your own list of variants has no copy with AVX2 for a
    precision, this precision has no whole lines.
-2. **Some kernels of radix 4 with four lanes, if the copy has eight lanes too**
-   (`Layout::beside_eight`). Complex transforms then have eight lanes if their length is a multiple
-   of 64, and real ones of up to `split_max_real` bytes if it is a multiple of 128. So these kernels
-   never run:
-   - Two rows per register (`Layout::has_wide_rows`). Such a pass needs an even number of blocks,
-     and real ones also rows with an even number of vectors. The transforms that stay with four
-     lanes have no such pass, except long real ones. But those are split, and their blocks are
-     larger than `wide_rows_max_real`.
+2. **Some kernels for whole lines in complex transforms with four lanes, if the copy has eight lanes
+   too** (`Layout::beside_eight`). Complex transforms then have eight lanes if their length is a
+   multiple of 64. So these kernels of radix 4 never run:
    - Complex passes with whole lines and prefetches (`with_line_flags()` in
      `passes/pass_policy.hpp`). The complex transforms that stay with four lanes have radix 4 only
      in the last two passes. These get at most a leaf block of `split_max_complex` bytes, and the
@@ -30,8 +25,8 @@ of them never run in a certain copy. The library leaves out these kernels:
      (`SplitTop::split_top()` in `split_top.hpp`). Of the complex transforms that stay with four
      lanes, only the one of 96 points has such a pass of radix 4. It is too short for whole lines.
 
-   The table switches eight lanes off on some CPUs. Their rows have neither two rows per register
-   nor whole lines in complex transforms.
+   The table switches eight lanes off on some CPUs. Their rows have no whole lines in complex
+   transforms.
 3. **Real passes of radix 4 with whole lines, but without prefetches** (`with_line_flags()`). In the
    rows with whole lines, real transforms prefetch whenever they store whole lines.
 

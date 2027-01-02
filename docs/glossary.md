@@ -162,9 +162,6 @@ below are the passes of n = 4·3·8 = 96.
   `PASS_PREFETCH` asks for the kernel that prefetches (`src/fft/passes/pass_policy.hpp`).
 - **[re | im]**: a wide register that holds one complex element: the vector of real parts in its
   lower half, the vector of imaginary parts in its upper half.
-- **row kernel**: a kernel of radix 4 with twiddles that holds two rows of four lanes in one wide
-  register. The flag `PASS_TWO_ROWS` asks for it. Only a library with `PFFFT_ALL_KERNELS` has row
-  kernels.
 - **plan**: the list of the passes in a setup. For each pass it has the radix, `l1`, `ido`, the
   twiddles and the flags.
 - **driver**: a function that runs the passes of a transform one after the other and chooses the

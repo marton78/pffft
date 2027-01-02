@@ -747,27 +747,31 @@ jobs:
         fi
         build/tests/test_simd_variants "${COUNTS[@]}" "${DEF32[@]}" "${DEF64[@]}"
         build/tests/test_pfdsp --expect-count=2 --expect-default=x86-64-v3
-    - name: only the build with all kernels has the row kernels
+    - name: only the build with all kernels has the kernels that no CPU chooses
       if: contains(matrix.opts, 'BUILD_SHARED_LIBS=ON') == false
       run: |
-        # passf4<PASS_TWO_ROWS>, a kernel that no CPU chooses (src/fft/chosen_kernels.hpp)
+        # one of these kernels (src/fft/chosen_kernels.hpp): passf4<5>, complex radix 4 with
+        # whole lines and prefetches (PASS_WHOLE_LINES = 4, PASS_PREFETCH = 1)
         nm build/libpffft.a > pffft.syms  # under -e, a failing nm fails the step
-        rows=$(grep -c passf4ILi8E pffft.syms || true)
-        echo "$rows row kernels"
+        count=$(grep -c passf4ILi5E pffft.syms || true)
+        echo "$count times passf4<5>"
         case "$OPTS" in
-          *PFFFT_ALL_KERNELS=ON*) test "$rows" -gt 0 || { echo "::error::PFFFT_ALL_KERNELS has no row kernels"; exit 1; } ;;
-          *) test "$rows" -eq 0 || { echo "::error::the default build has row kernels"; exit 1; } ;;
+          *PFFFT_ALL_KERNELS=ON*) test "$count" -gt 0 || { echo "::error::the build with PFFFT_ALL_KERNELS lacks passf4<5>"; exit 1; } ;;
+          *) test "$count" -eq 0 || { echo "::error::the default build has passf4<5>"; exit 1; } ;;
         esac
     - name: the 256-bit kernels give the bits of the 128-bit loops
       if: matrix.v4 == false && matrix.opts == ''
       run: |
         # Single precision with the 256-bit kernels, and without them
         # (PFFFT_DISABLE_WIDE). Both do the same operations per element, so the
-        # hashes of the outputs are the same (test_pffft --hash). With
-        # PFFFT_ALL_KERNELS, the first library must hold the row kernels, and the
-        # second must not. The search is for the mangled name of
-        # passf4<PASS_TWO_ROWS> (PASS_TWO_ROWS = 8):
-        # ...6passf4ILi8E... or, with clang-cl, ...passf4@$07@...
+        # hashes of the outputs are the same (test_pffft --hash). The kernels
+        # are those of the last complex pass, with one element per register. The
+        # first library must have them for the radices 4, 6 and 8, and the second
+        # must have none. The search is for the mangled names of
+        # passf4<PASS_RE_IM_4>, passf6<PASS_RE_IM_6> and passf8<PASS_RE_IM_8>
+        # (16, 32 and 64): ...passf4ILi16E... or, with clang-cl, ...passf4@$0BA@...
+        # With PFFFT_ALL_KERNELS, the first library also has the one of radix 4
+        # with both whole lines and prefetches.
         for w in OFF ON; do
           # NO_BENCH_FFTS is split into words on purpose
           # shellcheck disable=SC2086
@@ -777,10 +781,14 @@ jobs:
             || { cat configure_wide_$w.log; exit 1; }
           cmake --build build_wide_$w --parallel --target test_pffft_float
           build_wide_$w/tests/test_pffft_float --hash | tee hash_$w.txt
-          grep -a -c -E 'passf4ILi8E|passf4@\$07@' "$(find build_wide_$w -name libpffft.a)" > rows_$w.txt || true
+          lib=$(find build_wide_$w -name libpffft.a)
+          test -f "$lib" || { echo "::error::no library in build_wide_$w"; exit 1; }
+          for k in 'passf4(ILi16E|@\$0BA@)' 'passf6(ILi32E|@\$0CA@)' 'passf8(ILi64E|@\$0EA@)'; do
+            if grep -a -q -E "$k" "$lib"; then echo "$k"; fi
+          done | tee kernels_$w.txt
         done
-        test "$(cat rows_OFF.txt)" -gt 0 || { echo "::error::the build with the 256-bit kernels has none"; exit 1; }
-        test "$(cat rows_ON.txt)" -eq 0 || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
+        test "$(wc -l < kernels_OFF.txt)" -eq 3 || { echo "::error::the build with the 256-bit kernels lacks some"; exit 1; }
+        test ! -s kernels_ON.txt || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
         diff hash_OFF.txt hash_ON.txt || { echo "::error::the 256-bit kernels changed the bits"; exit 1; }
     - name: the shared library exports no variant
       if: contains(matrix.opts, 'BUILD_SHARED_LIBS=ON')
@@ -849,10 +857,14 @@ jobs:
             || { cat configure_wide_$w.log; exit 1; }
           cmake --build build_wide_$w --config $BUILD_TYPE --target test_pffft_float
           build_wide_$w/tests/$BUILD_TYPE/test_pffft_float.exe --hash | tee hash_$w.txt
-          grep -a -c -E 'passf4ILi8E|passf4@\$07@' "$(find build_wide_$w -iname pffft.lib)" > rows_$w.txt || true
+          lib=$(find build_wide_$w -iname pffft.lib)
+          test -f "$lib" || { echo "::error::no library in build_wide_$w"; exit 1; }
+          for k in 'passf4(ILi16E|@\$0BA@)' 'passf6(ILi32E|@\$0CA@)' 'passf8(ILi64E|@\$0EA@)'; do
+            if grep -a -q -E "$k" "$lib"; then echo "$k"; fi
+          done | tee kernels_$w.txt
         done
-        test "$(cat rows_OFF.txt)" -gt 0 || { echo "::error::the build with the 256-bit kernels has none"; exit 1; }
-        test "$(cat rows_ON.txt)" -eq 0 || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
+        test "$(wc -l < kernels_OFF.txt)" -eq 3 || { echo "::error::the build with the 256-bit kernels lacks some"; exit 1; }
+        test ! -s kernels_ON.txt || { echo "::error::PFFFT_DISABLE_WIDE left 256-bit kernels in"; exit 1; }
         diff hash_OFF.txt hash_ON.txt || { echo "::error::the 256-bit kernels changed the bits"; exit 1; }
     - name: x86_64_v4 for float too, x86_64_v3's requirements spelled with |
       run: |
