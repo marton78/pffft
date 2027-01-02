@@ -398,14 +398,19 @@ static SETUP_STRUCT* make_setup(int N, pffft_transform_t transform, const pffft_
     - its array has at most eight_lanes_max_complex and at most split_max_real bytes. The first
       threshold is for real transforms too, although its name says complex. Longer transforms are
       faster with four lanes and a split.
+
+    In a build that splits no transforms, split_max_real and split_max_complex are no limits: four
+    lanes have no split either.
     */
     constexpr int lanes = most_lanes;
     const bool    real  = EightLayout::has_real && transform == PFFFT_REAL;
     if ((real || transform == PFFFT_COMPLEX) && N % ((real ? 2 : 1) * lanes * lanes) == 0) {
       size_t bytes = (real ? 1 : 2) * size_t(N) * sizeof(Scalar);
       size_t limit = t.eight_lanes_max_complex;
-      if (real) limit = limit < t.split_max_real ? limit : t.split_max_real;
-      else if (limit == size_t(-1) && !EightLayout::has_split) limit = t.split_max_complex;
+      if constexpr (MainLayout::has_split) {
+        if (real) limit = limit < t.split_max_real ? limit : t.split_max_real;
+        else if (limit == size_t(-1) && !EightLayout::has_split) limit = t.split_max_complex;
+      }
       if (bytes <= limit) return EightApi::make_setup(N, transform, t);
     }
   }

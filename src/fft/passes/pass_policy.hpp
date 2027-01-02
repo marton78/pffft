@@ -157,6 +157,11 @@ two exceptions:
 - In a split transform, a pass gets only a block of the array. The passes of a leaf block all have
   the same flags, but the passes of the levels above can have others.
 - The first pass of a backward real transform runs with the flags from first_pass_flags().
+
+PASS_PREFETCH, PASS_PREFETCH_IF_FIRST and PASS_WHOLE_LINES only help if the data do not fit in the
+L1 cache. A build without long_transform_code (pffft_config.h) has no kernels for them. It keeps the
+other flags: PASS_TWO_ROWS is for arrays that fit in the L1 cache, and PASS_RE_IM_* helps at nearly
+all sizes.
 */
 
 namespace {

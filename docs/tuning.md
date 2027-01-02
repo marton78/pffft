@@ -10,6 +10,7 @@ a program that sets its own.
 - [The machines](#the-machines)
 - [The thresholds](#the-thresholds)
 - [Choices that are the same on all CPUs](#choices-that-are-the-same-on-all-cpus)
+- [A library without the code for long transforms](#a-library-without-the-code-for-long-transforms)
 - [The shortest transforms](#the-shortest-transforms)
 - [How to measure and choose](#how-to-measure-and-choose)
 
@@ -35,8 +36,10 @@ A value is a number of bytes, a fraction of a cache, or never. Bytes are the siz
 the transform: N scalars if it is real, 2·N if it is complex. Sizes as fractions of a cache were
 tried for the split thresholds, and fitted no better than fixed ones.
 
-Two build options leave code out: `PFFFT_DISABLE_PREFETCH` the prefetches, `PFFFT_DISABLE_WIDE` the
-256-bit kernels of single precision on x86-64 and the eight lanes.
+Three build options leave code out: `PFFFT_DISABLE_PREFETCH` the prefetches, `PFFFT_DISABLE_WIDE` the
+256-bit kernels of single precision on x86-64 and the eight lanes, and
+`PFFFT_DISABLE_LONG_TRANSFORMS` [the code that helps only outside the L1
+cache](#a-library-without-the-code-for-long-transforms).
 
 ## The machines
 
@@ -471,6 +474,65 @@ simpler, but slower:
 | The compiler orders the eight stores of a block in `cplx_reorder_preprocess` as it likes (`cplx_block4.hpp`) | up to 59% more time (median of 8 runs) for ordered backward f32 complex transforms of 4096 to 12288 points (M2). Apple's Clang stored the fifth and sixth vector first. The loss changes from run to run, and some runs have none. The functions for the shortest transforms do not fix the order: there, the fixed order costs up to 14% (f32, 64 points). It is only for Apple's CPUs: with Clang, it costs 1 to 3% for f32 on a Cobalt 100 and a Neoverse V3 |
 | GCC orders the half-vector stores of `store_transpose8` as it likes (`pf_avx_f32.h`) | 8 to 11% for unordered backward f32 complex transforms from 4096 points (Xeon 8370C and 8573C). The fixed order costs about 1% at 512 to 1536 points (Xeon 8573C, 6975P-C). In order for both parts it would cost 2 to 3.5% there |
 | A function of its own loads the complex block for four lanes, apart from its arithmetic (`cplx_block4.hpp`) | up to 2.6% for f64 split transforms on 32-bit Arm without NEON (Cortex-A55), 1.1% on a Cortex-A78. GCC 14 schedules the scalar code in another way then, and the last step has up to 49 more stack accesses per 16 elements |
+
+## A library without the code for long transforms
+
+The build option `PFFFT_DISABLE_LONG_TRANSFORMS` leaves out the code that makes transforms faster
+only if their data do not fit in the L1 cache. The name does not mean that long lengths are refused:
+all lengths still work. Long transforms only get slower. This code is left out:
+
+| Code | Why it is only for long transforms |
+|---|---|
+| [the split](#splitting-split_max_real-split_max_complex), with its [sweeps](#sweeps-of-a-split-transform-split_level_sweeps_min_real-split_level_sweeps_min_complex) and [radix 8](#radix-8-in-split-transforms-split_radix8_min_complex) | without it, each pass of a long transform goes through the whole array in memory |
+| [the prefetches](#prefetches-prefetch_min_real-prefetch_min_complex-x86) | in the L1 cache they cost time. The option leaves out all that `PFFFT_DISABLE_PREFETCH` leaves out, so nobody needs both |
+| [the whole-line stores](#whole-line-stores-whole_lines_min_real-whole_lines_min_complex) | they save reads from memory |
+
+The other kernels stay. The 256-bit rows are for arrays up to 32 KiB, and the 256-bit elements,
+radix 6 and the eight lanes help short transforms too. On 64-bit Arm, real passes of radix 4 have
+loops that run only from 64 KiB on (`block_loop_min_bytes`
+[above](#choices-that-are-the-same-on-all-cpus)). They take 1 to 2 KiB per precision. Without them,
+GCC changes the loops for short transforms in the same functions, so they stay too. Complex
+transforms that are not split use some functions of `SplitTop`, so these stay as well. On RISC-V,
+`pffft_zreorder()` with eight lanes has loops for arrays above 32 KiB. They take less than 1 KiB, and
+stay.
+
+A program that links the static library gets smaller. On Linux, x86-64, with GCC 14, pffft then adds
+265 KiB to a program in single precision instead of 555, and 62 instead of 161 in a build for SSE2
+only. [The builds of pffft](benchmarks.md#the-builds-of-pffft) has more numbers.
+
+The default build uses this code from the array sizes in the next table on. Below them, both builds
+run the same kernels. From them on, transforms get slower without the code. The sections above have
+the gains that were measured for each part of it. An array of 1 KiB has 256 real or 128 complex
+points in f32, and half as many in f64.
+
+| Row | Real | Complex |
+|---|---|---|
+| Intel, other x86 | half the L1 data cache (16 or 24 KiB), backward a quarter | half the L1 data cache |
+| Ice Lake server | the same | 32 KiB |
+| AMD Zen, Hygon | above 10 MiB | above 8 MiB |
+| Apple | 128 KiB | above 8 MiB |
+| Neoverse N2 | 16 KiB | 32 KiB |
+| the same with clang-cl | 64 KiB | 1 MiB |
+| other Neoverse | never | above 8 MiB |
+| Cortex, C1 | 128 KiB | 128 KiB |
+| SpacemiT X60 | 16 KiB | 16 KiB |
+| CPUs that are neither x86 nor Arm nor X60 | above 8 MiB | above 8 MiB |
+
+Arm CPUs that the table does not name are like the Cortex cores on Android, and like the other
+Neoverse cores elsewhere. In 32-bit Arm builds, the Cortex cores use the code above 256 KiB. There is
+one more case on Zen 1 and Hygon, which have no eight lanes: f32 complex transforms of a multiple of
+4096 points lose the prefetch of the [256-bit elements](#256-bit-elements-wide_ri_min_complex-wide_ri4_max_-wide_ri6_max_-wide_ri8_max_-as-above).
+
+The thresholds `prefetch_min_*`, `whole_lines_min_*` and `split_*` select no kernels in such a
+library. Only very small values of `prefetch_min_*` and `whole_lines_min_*` have an effect: as in
+every build, they turn off the functions for [the shortest transforms](#the-shortest-transforms). The
+limits `split_max_real` and `split_max_complex` do not limit the
+[eight lanes](#eight-lanes-eight_lanes_max_complex): four lanes would not be split above these
+limits. Some long transforms have eight lanes then, and four in the default build. The last bits of
+their results and the order of their unordered spectrum are different. Their speed was not measured.
+The last bits also differ for the transforms that the default build splits with
+[radix 8](#radix-8-in-split-transforms-split_radix8_min_complex). They can differ for other split
+complex transforms in f64 and on RISC-V.
 
 ## The shortest transforms
 

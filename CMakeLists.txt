@@ -44,6 +44,7 @@ option(PFFFT_USE_WASM_RELAXED_SIMD "use WebAssembly Relaxed SIMD for higher perf
 option(PFFFT_DISABLE_PREFETCH "x86: leave the prefetching code out of the build (pffft turns the prefetches off at run time where they do not pay, see README)" OFF)
 option(PFFFT_DISABLE_WIDE "x86-64: single precision keeps its passes at 128 bits where the compiler targets AVX2 and FMA (no 256-bit kernels, see README), and neither precision has eight lanes; 64-bit RISC-V: no eight lanes" OFF)
 option(PFFFT_DISABLE_SHORT_TRANSFORMS "leave the functions for the shortest transforms out of the build? The library is smaller then, but these transforms are slower (see README)" OFF)
+option(PFFFT_DISABLE_LONG_TRANSFORMS "leave out the code that helps only transforms whose data do not fit in the L1 cache? The library is smaller then. All lengths still work, but these transforms are slower (see README)" OFF)
 
 # what to install?
 option(INSTALL_PFFFT      "install pffft to CMAKE_INSTALL_PREFIX?" ON)
@@ -348,6 +349,9 @@ if (PFFFT_DISABLE_WIDE)
 endif()
 if (PFFFT_DISABLE_SHORT_TRANSFORMS)
   target_compile_definitions(PFFFT PRIVATE PFFFT_DISABLE_SHORT_TRANSFORMS=1)
+endif()
+if (PFFFT_DISABLE_LONG_TRANSFORMS)
+  target_compile_definitions(PFFFT PRIVATE PFFFT_DISABLE_LONG_TRANSFORMS=1)
 endif()
 pffft_simd_dispatch_apply(PFFFT)
 pffft_report_simd_backend(PFFFT)

@@ -205,6 +205,11 @@ def main() -> None:
                                    for a in extra):
         print("prefetch: --cmake leaves the prefetching code out: skipped\n")
         knobs.remove("prefetch")
+    if any(re.match(r"-DPFFFT_DISABLE_LONG_TRANSFORMS=(ON|1|TRUE)", a, re.I) for a in extra):
+        for knob in ("split", "prefetch", "whole_lines", "level_sweeps"):
+            if knob in knobs:
+                print(f"{knob}: --cmake leaves the code for long transforms out: skipped\n")
+                knobs.remove(knob)
     if args.o:
         args.o.mkdir(parents=True, exist_ok=True)
 

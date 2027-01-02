@@ -268,23 +268,33 @@ by up to 15%.
 |---|---|---|---|---|
 | macOS, arm64 | default | 98 | 104 | 208 |
 | macOS, arm64 | no short transforms | 79 | 81 | 166 |
+| macOS, arm64 | no code for long transforms | 63 | 78 | 147 |
+| macOS, arm64 | no short transforms, no code for long ones | 44 | 55 | 104 |
 | Linux, x86-64 | default | 555 | 623 | 1252 |
 | Linux, x86-64 | SSE2 only | 161 | 210 | 394 |
 | Linux, x86-64 | AVX2 only | 395 | 197 | 632 |
 | Linux, x86-64 | no short transforms | 476 | 513 | 1064 |
-| Linux, x86-64 | AVX2 only, no short transforms | 316 | 141 | 497 |
+| Linux, x86-64 | no code for long transforms | 265 | 353 | 695 |
+| Linux, x86-64 | no short transforms, no code for long ones | 185 | 244 | 507 |
+| Linux, x86-64 | SSE2 only, no code for long transforms | 62 | 101 | 187 |
+| Linux, x86-64 | AVX2 only, no short transforms, no code for long ones | 124 | 61 | 225 |
 | Linux, RISC-V | default | 430 | 226 | 726 |
 | Linux, RISC-V | scalar code only | 135 | 119 | 278 |
 | Linux, RISC-V | 256-bit RVV only | 175 | 111 | 324 |
 | Linux, RISC-V | no short transforms | 365 | 192 | 626 |
-| Linux, RISC-V | 256-bit RVV only, no short transforms | 145 | 77 | 259 |
+| Linux, RISC-V | no code for long transforms | 306 | 177 | 551 |
+| Linux, RISC-V | no short transforms, no code for long ones | 242 | 142 | 452 |
+| Linux, RISC-V | scalar code only, no code for long transforms | 98 | 92 | 213 |
+| Linux, RISC-V | 256-bit RVV only, no short transforms, no code for long ones | 99 | 55 | 190 |
 | Linux, 32-bit Arm | default | 322 | - | 512 |
 | Linux, 32-bit Arm | scalar code only | 159 | - | 327 |
 | Linux, 32-bit Arm | NEON with FMA only | 85 | - | 231 |
 | Cortex-M55 | default | 161 | 153 | 331 |
+| Cortex-M55 | no code for long transforms | 88 | 111 | 216 |
 | Cortex-M55 | Helium | 102 | 153 | 272 |
 | Cortex-M55 | one lane | 34 | 34 | 59 |
 | WebAssembly | default | 111 | 126 | 265 |
+| WebAssembly | no code for long transforms | 60 | 86 | 172 |
 
 - **One kind of CPU.** `TARGET_C_ARCH` builds one copy. Then the program runs only on CPUs that have
   its instructions. `PFFFT_SIMD_VARIANTS_FILE=` (empty) builds one copy for all CPUs, which is
@@ -292,6 +302,10 @@ by up to 15%.
 - **No short transforms.** `PFFFT_DISABLE_SHORT_TRANSFORMS` leaves out the functions for the
   shortest transforms. These lengths get slower. Only the code for AVX2, AVX-512, 64-bit Arm and
   RISC-V vectors has these functions.
+- **No code for long transforms.** `PFFFT_DISABLE_LONG_TRANSFORMS` leaves out the code that only helps
+  if the data do not fit in the L1 cache. All lengths still work, but long ones get slower. See
+  [A library without the code for long
+  transforms](tuning.md#a-library-without-the-code-for-long-transforms).
 - **Single precision only.** `PFFFT_USE_TYPE_DOUBLE=OFF` makes the library smaller. It does not
   change a program that uses only `float`, because the linker leaves out the code for `double`
   anyway.

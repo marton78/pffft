@@ -97,6 +97,9 @@ first pass writes `out`. If `a` is `work`, this sweep works in place.
             transform_top_interleaved()    complex ones of length 48 or more, not split
           transform_top_interleaved()      eight lanes, not split: called directly
 
+With `PFFFT_DISABLE_LONG_TRANSFORMS`, no transform is split. Then there is no `transform_long()`,
+and four lanes call `transform_top_interleaved()` directly too.
+
 The setup knows in advance which of them runs, and whether the number of passes is odd (`Route` in
 `setup.hpp`). In a split transform, this is the number of passes of a leaf block.
 */
@@ -150,6 +153,7 @@ What the layouts can do differs:
   ones are never split.
 - With one lane, there are all transforms. They are never split, and have no finalize and no
   preprocess.
+- With `PFFFT_DISABLE_LONG_TRANSFORMS`, no layout splits transforms.
 
 Most functions have the parameters `out` and `work`, the output and the work array. The result of a
 function that returns a `Vec*` is in one of these two arrays, and the function returns that array.

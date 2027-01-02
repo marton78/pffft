@@ -16,8 +16,8 @@ transform goes through the whole array only three or four times. The rest of the
 blocks that stay in the cache. Transforms are split if their arrays are larger than the thresholds
 `split_max_real` and `split_max_complex` (`pffft_tuning_t`). The best values differ a lot between
 CPUs (docs/tuning.md). The layout with four lanes can split all transforms. The one with eight lanes
-can split complex transforms if the backend allows it (`L::has_split`), and never real ones.
-docs/glossary.md explains the terms.
+can split complex transforms if the backend allows it (`L::has_split`), and never real ones. With
+`PFFFT_DISABLE_LONG_TRANSFORMS`, no layout splits. docs/glossary.md explains the terms.
 
 **One level.** Take a transform of n = p*M elements in each lane. The pass of radix p for which `l1`
 is 1 combines p Fourier transforms of length M into one of length n, or divides one into p. Each of

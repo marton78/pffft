@@ -172,7 +172,9 @@ array into *p* blocks. A block that is still larger than the threshold (`split_m
 each division is a **level**. The blocks at the end are the **leaf blocks**. The elements are put in
 order in one sweep for all levels together (**composed**), or in one sweep per level
 (`split_level_sweeps_min_real`, `_complex`). `SplitTop` fuses the top pass of a complex transform
-with the step before it. The results have the same bits as without the split, with one exception:
+with the step before it. The build option `PFFFT_DISABLE_LONG_TRANSFORMS` leaves all this out
+(`long_transform_code` in `pffft_config.h`). The results have the same bits as without the split,
+with one exception:
 
 **Radix 8 at the top.** On x86-64 with AVX2, a split complex transform can begin with one or more
 passes of radix 8 (`split_radix8_min_complex`, [tuning.md](tuning.md)). `Split::split_factors()`

@@ -102,8 +102,9 @@ template <class L> struct CplxPass<L, 8>
   prefetches each output line for writing, one line ahead (docs/tuning.md, "256-bit elements").
 
   These prefetches depend on `prefetch_code` and not on `L::prefetch`. So `PFFFT_DISABLE_PREFETCH`
-  removes them, but a build for AMD Zen keeps them. Such a build has none of the prefetches for
-  `PASS_PREFETCH`, which do not help on Zen. But the prefetches here help on Zen 4.
+  and `PFFFT_DISABLE_LONG_TRANSFORMS` remove them (an array with such distances has 32 KiB or more).
+  But a build for AMD Zen keeps them. Such a build has none of the prefetches for `PASS_PREFETCH`,
+  which do not help on Zen. But the prefetches here help on Zen 4.
   */
   template <int F, Direction D, bool Interleaved>
   static ALWAYS_INLINE(void) body(int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch)
