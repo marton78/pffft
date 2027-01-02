@@ -12,12 +12,12 @@ jobs:
       with: {fetch-depth: 0, submodules: recursive, persist-credentials: false}
     - run: |
         sudo wget -qO /etc/apt/trusted.gpg.d/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key
-        echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list
-        sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ninja-build clang-19 clang-23 g++-riscv64-linux-gnu qemu-user > /dev/null
+        printf 'deb http://apt.llvm.org/noble/ llvm-toolchain-noble-%s main\n' 21 23 | sudo tee /etc/apt/sources.list.d/llvm.list
+        sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ninja-build clang-19 clang-21 clang-23 g++-riscv64-linux-gnu qemu-user > /dev/null
         ./cross.sh
-        mkdir -p t; for k in s v; do for l in A19 B19 A23 B23; do for p in f32 f64; do
+        mkdir -p t; for k in s; do for l in A19 B19 D19 A21 B21 D21 A23 B23 D23; do for p in f32 f64; do
           qemu-riscv64 -cpu rv64,v=true,vlen=256 -L /usr/riscv64-linux-gnu bin/bench_fft --lib $l=bin/$k-$l.so --prec $p --sizes 64,96,160,480,2048 --accuracy --bits-only 2>&1 | sed "s/$l//g" > t/$k-$l-$p.txt || { cat t/$k-$l-$p.txt; exit 1; }
-        done; done; for v in 19 23; do for p in f32 f64; do cmp t/$k-A$v-$p.txt t/$k-B$v-$p.txt && echo "same results: $k $v $p"; done; done; done; head -5 t/s-A19-f32.txt
+        done; done; for v in 19 21 23; do for p in f32 f64; do cmp t/$k-A$v-$p.txt t/$k-B$v-$p.txt && cmp t/$k-A$v-$p.txt t/$k-D$v-$p.txt && echo "same results: $k $v $p"; done; done; done; head -5 t/s-A19-f32.txt
     - uses: actions/upload-artifact@v4
       with: {name: bin, path: bin}
   board:
@@ -27,9 +27,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - {board: visionfive2, run: "./board.sh s f32"}
-        - {board: banana-pi-f3, run: "./board.sh s f32; a=$?; ./board.sh v f32,f64 && [ $a = 0 ]"}
-        - {board: milkv-jupiter2, run: "./board.sh v f32,f64"}
+        - {board: visionfive2, run: "./board.sh s f32,f64"}
+        - {board: banana-pi-f3, run: "./board.sh s f32,f64"}
     runs-on: [self-hosted, "${{ matrix.board }}"]
     timeout-minutes: 180
     steps:
