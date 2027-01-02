@@ -238,7 +238,10 @@ class Platform:
         self.run, self.old = (None if x is None else list(x) for x in (run, old))
 
 
-SHORT = {"no short transforms": ["-DPFFFT_DISABLE_SHORT_TRANSFORMS=ON"]}
+NO_SHORT, NO_LONG = "-DPFFFT_DISABLE_SHORT_TRANSFORMS=ON", "-DPFFFT_DISABLE_LONG_TRANSFORMS=ON"
+LESS = {"no code for long transforms": [NO_LONG]}  # where no transform has a function of its own
+LESS_CODE = {"no short transforms": [NO_SHORT], **LESS,
+             "no short transforms, no code for long ones": [NO_SHORT, NO_LONG]}
 ONE_VARIANT = "-DPFFFT_SIMD_VARIANTS_FILE="
 X86_FFTW = ["--enable-sse2", "--enable-avx", "--enable-avx2"]
 X86_FIXED = {"SSE2 only": [ONE_VARIANT], "AVX2 only": ["-DTARGET_C_ARCH=haswell"]}
@@ -270,42 +273,42 @@ def platforms() -> dict:
     root = Path(emscripten).resolve().parent if emscripten else Path()
     toolchain = next((p for p in (root / "cmake/Modules/Platform/Emscripten.cmake",
                                   root.parent / "libexec/cmake/Modules/Platform/Emscripten.cmake") if p.is_file()), "")
-    linux_x86 = dict(fftw=X86_FFTW, fixed=X86_FIXED, more=SHORT)
+    linux_x86 = dict(fftw=X86_FFTW, fixed=X86_FIXED, more=LESS_CODE)
     return {
         "macos-arm64": Platform(*mac, "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_SYSTEM_PROCESSOR=arm64",
-                                fftw=ARM64_ARGS, more=SHORT),
+                                fftw=ARM64_ARGS, more=LESS_CODE),
         "macos-x86_64": Platform(*mac, "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_SYSTEM_PROCESSOR=x86_64",
-                                 fftw=X86_FFTW, fixed=X86_FIXED, more=SHORT, env={"ROSETTA_ADVERTISE_AVX": "1"}),
+                                 fftw=X86_FFTW, fixed=X86_FIXED, more=LESS_CODE, env={"ROSETTA_ADVERTISE_AVX": "1"}),
         "ios-arm64": Platform("-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_ARCHITECTURES=arm64",
                               "-DCMAKE_SYSTEM_PROCESSOR=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
-                              "-DCMAKE_MACOSX_BUNDLE=OFF", fftw=ARM64_ARGS, more=SHORT, run=None),
-        "android-arm64": Platform(*ndk_cmake, fftw=ARM64_ARGS, more=SHORT, run=None),
+                              "-DCMAKE_MACOSX_BUNDLE=OFF", fftw=ARM64_ARGS, more=LESS_CODE, run=None),
+        "android-arm64": Platform(*ndk_cmake, fftw=ARM64_ARGS, more=LESS_CODE, run=None),
         "linux-x86_64": linux("x86_64-linux-gnu", "x86_64", "qemu-x86_64", **linux_x86),
         # pffft's CMake would find the shared math library
         "linux-x86_64-static": linux("x86_64-linux-gnu", "x86_64", "qemu-x86_64", "-DMATH_LIBRARY:STRING=-lm",
                                      link="-static", **linux_x86),
-        "linux-arm64": linux("aarch64-linux-gnu", "aarch64", "qemu-aarch64", fftw=ARM64_ARGS, more=SHORT),
-        "linux-riscv64": linux("riscv64-linux-gnu", "riscv64", "qemu-riscv64", fftw=[], more=SHORT,
+        "linux-arm64": linux("aarch64-linux-gnu", "aarch64", "qemu-aarch64", fftw=ARM64_ARGS, more=LESS_CODE),
+        "linux-riscv64": linux("riscv64-linux-gnu", "riscv64", "qemu-riscv64", fftw=[], more=LESS_CODE,
                                fixed={"scalar code only": [ONE_VARIANT],
                                       "256-bit RVV only": ["-DTARGET_C_ARCH=rv64gcv_zvl256b"]},
                                env={"QEMU_CPU": "rv64,v=true,vlen=256,vext_spec=v1.0"}),
-        "linux-armhf": linux("arm-linux-gnueabihf", "arm", "qemu-arm", fftw=["--enable-neon"], f64=False,
+        "linux-armhf": linux("arm-linux-gnueabihf", "arm", "qemu-arm", fftw=["--enable-neon"], f64=False, more=LESS,
                              fixed={"scalar code only": [ONE_VARIANT],
                                     "NEON with FMA only": ["-DTARGET_C_ARCH=armv7-a", "-DTARGET_C_EXTRA=neon_vfpv4"]},
                              env={"QEMU_CPU": "cortex-a7"}),
         "linux-ppc64le": linux("powerpc64le-linux-gnu", "ppc64le", "qemu-ppc64le", fftw=["--enable-vsx"],
-                               old=None),  # 1.1.0 does not compile there
-        "windows-x86_64": Platform("-A", "x64", fftw=X86_FFTW, more=SHORT,
+                               more=LESS, old=None),  # 1.1.0 does not compile there
+        "windows-x86_64": Platform("-A", "x64", fftw=X86_FFTW, more=LESS_CODE,
                                    fixed={"SSE2 only": [ONE_VARIANT], "AVX2 only": ["-DTARGET_C_ARCH=AVX2"]}),
-        "windows-arm64": Platform("-A", "ARM64", more=SHORT, fftw="its CMake build has no NEON",
+        "windows-arm64": Platform("-A", "ARM64", more=LESS_CODE, fftw="its CMake build has no NEON",
                                   # the CMake files of 1.1.0 do not know the name ARM64 and build scalar code
                                   old=["-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /DPFFFT_ENABLE_NEON=1"]),
         "cortex-m55": Platform(f"-DCMAKE_TOOLCHAIN_FILE={REPO}/tests/cortex-m55/toolchain.cmake", flags=m55,
-                               fftw=[], more={"Helium": ["-DPFFFT_USE_HELIUM=ON"],
+                               fftw=[], more={**LESS, "Helium": ["-DPFFFT_USE_HELIUM=ON"],
                                               "one lane": ["-DPFFFT_USE_SCALAR_VECT=OFF"]},
                                run=[f"{REPO}/tests/cortex-m55/qemu-run.sh"]),
         "webassembly": Platform(f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", flags="-msimd128", fftw=[],
-                                run=["node"]),
+                                more=LESS, run=["node"]),
     }
 
 
@@ -456,9 +459,8 @@ class Measurement:
         float_only = ["-DPFFFT_USE_TYPE_DOUBLE=OFF", "-DCODE_SIZE_PRECISIONS=f32"]
         builds = [("pffft", head, REPO, []), ("pffft, float only", head, REPO, float_only)]
         builds += [(f"pffft, {name}", head, REPO, args) for name, args in {**p.fixed, **p.more}.items()]
-        if p.fixed and "no short transforms" in p.more:  # the smaller build for the best of these CPUs
-            name, args = list(p.fixed.items())[-1]
-            builds.append((f"pffft, {name}, no short transforms", head, REPO, args + p.more["no short transforms"]))
+        less, less_args = list(p.more.items())[-1]
+        builds += [(f"pffft, {name}, {less}", head, REPO, args + less_args) for name, args in p.fixed.items()]
         if p.old is not None:
             builds += [("pffft 1.1.0", old[:7], old_tree, p.old),
                        ("pffft 1.1.0, float only", old[:7], old_tree, p.old + float_only)]
