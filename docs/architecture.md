@@ -111,6 +111,7 @@ The kernels and the code around them are in class templates, most with a file of
 | `steps/pair_access.hpp` | `PairMoves`: the canonical order by pairs of scalars, for the steps that also reorder |
 | `split.hpp`, `split_top.hpp` | `Split`, `SplitTop`: transforms that do not fit in the cache |
 | `convolution.hpp` | `Convolution`: products of two spectra |
+| `named_lengths.hpp`, `named_radices.hpp` | which code a library for named lengths (`PFFFT_LENGTHS`) needs |
 | `sizes.hpp`, `math_constants.hpp` | the valid lengths; pi and the square roots, where `math.h` lacks them |
 
 ### Setup, plan and route
@@ -183,6 +184,22 @@ chooses the factors then, and not `factorize_complex()`. The blocks are smaller,
 has fewer levels. The other factors change the last bits. This is a second kind of radix-8 pass: it
 has twiddles, and is part of `SplitTop`. `CplxPass<L, 8>` has none and can only be the last pass.
 
+### A library for named lengths
+
+With the build option `PFFFT_LENGTHS`, the library has only the lengths of a list. All decisions at
+run time stay as they are, but the compiler knows their possible results. It factorizes the named
+lengths, and the code for the other results is left out:
+
+- `named_needs()` says whether a layout has real, complex and split transforms. The members
+  `has_real`, `has_complex` and `has_split` of `layout.hpp` follow it.
+- `NamedRadices` has the radices of the named lengths. The code that chooses the kernel of a pass
+  reads it.
+- `long_transform_code` in `pffft_config.h` is false if all arrays are small. The thresholds are then
+  constants (`fixed_thresholds`).
+
+The kernels do not know about the option. In a library for all lengths, these constants say that
+everything is needed. [tuning.md](tuning.md#a-library-for-named-lengths) describes the limits.
+
 ## How to add ...
 
 After each of these, run the tests, and see [benchmarks/README.md](../benchmarks/README.md) for the
@@ -195,7 +212,7 @@ measurements.
    `PFFFT_FFT_HEADERS` in `CMakeLists.txt`.
 2. Add P to the lists of `CplxPassRadices` in `radix.hpp`: one for four lanes, one for the others.
 3. Let `factorize_real()` and `factorize_complex()` in `factors.hpp` use it. For a new prime factor,
-   also change `RadixCounts` there and `is_valid_size()` in `sizes.hpp`, and the lengths that
+   also change `RadixCounts` there and `has_valid_factors()` in `sizes.hpp`, and the lengths that
    `pffft.h` and `pffft_double.h` describe.
 4. `tests/test_fft_factors.c` tests the lengths, `tests/test_twiddles.cpp` the twiddles.
    [accuracy.md](accuracy.md) says how to test the results: a change of the factors changes their
