@@ -283,6 +283,34 @@ ALWAYS_INLINE(void) with_flags([[maybe_unused]] int flags, const Call& call)
   }
 }
 
+/**
+`with_flags()` for a pass of radix 4, whose kernels for whole lines can also prefetch.
+
+Some of these kernels never run with the rows of `pffft_tuning.h` (`../chosen_kernels.hpp`):
+- A real pass that stores whole lines always has the flag `PASS_PREFETCH`, too.
+- A complex pass that stores whole lines never has it if `L::beside_eight` is true.
+
+So the function leaves out the kernels for the other case. `all_kernels` keeps them.
+
+@tparam L         the layout
+@tparam Always    flags that the function always gets
+@tparam Lines     `PASS_WHOLE_LINES`, or 0 if the pass has no kernels for it
+@tparam Real      whether this is a pass of a real transform
+@tparam Call      the type of `call`
+@param flags      the flags of the pass. All but `Lines` and `PASS_PREFETCH` are ignored.
+@param call       the function to call. Its argument is a `FlagSet` object.
+*/
+template <class L, int Always, int Lines, bool Real, class Call>
+ALWAYS_INLINE(void) with_line_flags(int flags, const Call& call)
+{
+  constexpr int  lines    = Lines & layout_flags<L>;
+  constexpr bool one_case = L::prefetch && lines != 0 && (Real ? !all_kernels : L::beside_eight);
+  if constexpr (!one_case) with_flags<L, Always, Lines | PASS_PREFETCH>(flags, call);
+  else if (flags & lines)
+    with_flags<L, Always | lines | (Real ? PASS_PREFETCH : 0), 0>(flags, call);
+  else with_flags<L, Always, PASS_PREFETCH>(flags, call);
+}
+
 /// Tells the compiler that a condition is true, so that the compiler can leave out the code for the
 /// other case. The kernels use this function for facts that follow from the choice of the kernel,
 /// for example `assume(ido == 2)`.

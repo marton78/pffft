@@ -83,8 +83,8 @@ With `PASS_WHOLE_LINES` the limits do not count: the pass goes block by block fo
     PASS_WHOLE_LINES    only if L::whole_lines
     PASS_TWO_ROWS       only if L::has_wide_rows and wide_real_rows
 
-If `L::prefetch` is set, `PASS_PREFETCH` can be added to each of the three. These are three more
-kernels in each direction.
+If `L::prefetch` is set, `PASS_PREFETCH` can be added to each of the three. But most builds have
+the kernels for whole lines only with it (`with_line_flags()` in `pass_policy.hpp`).
 
 In the inlined functions, `flags` and `lines` are arguments and not template parameters as in the
 other passes. The callers pass constants. With template parameters, Clang changes the loops of
@@ -955,7 +955,7 @@ private:
     {
       with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(flags, call);
     } else {
-      with_flags<L, 0, PASS_WHOLE_LINES | PASS_PREFETCH>(flags, call);
+      with_line_flags<L, 0, PASS_WHOLE_LINES, true>(flags, call);
     }
   }
 };

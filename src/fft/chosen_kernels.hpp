@@ -22,6 +22,18 @@ of them never run in a certain copy. The library leaves out these kernels:
      and real ones also rows with an even number of vectors. The transforms that stay with four
      lanes have no such pass, except long real ones. But those are split, and their blocks are
      larger than `wide_rows_max_real`.
+   - Complex passes with whole lines and prefetches (`with_line_flags()` in
+     `passes/pass_policy.hpp`). The complex transforms that stay with four lanes have radix 4 only
+     in the last two passes. These get at most a leaf block of `split_max_complex` bytes, and the
+     rows with whole lines prefetch only larger arrays.
+   - Whole lines in the first pass of a complex transform, if it is fused with the step before it
+     (`SplitTop::split_top()` in `split_top.hpp`). Of the complex transforms that stay with four
+     lanes, only the one of 96 points has such a pass of radix 4. It is too short for whole lines.
+
+   The table switches eight lanes off on some CPUs. Their rows have neither two rows per register
+   nor whole lines in complex transforms.
+3. **Real passes of radix 4 with whole lines, but without prefetches** (`with_line_flags()`). In the
+   rows with whole lines, real transforms prefetch whenever they store whole lines.
 
 A program can set its own thresholds (`pffft_new_setup_tuned()`). If they ask for a kernel that the
 copy does not have, another kernel runs and gives the same bits.
