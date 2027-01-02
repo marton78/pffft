@@ -9,7 +9,10 @@ src/pffft_tuning.h that they make.
 REV is the revision to measure (default: the working tree), built once as a
 shared library. Each of these thresholds of pffft_tuning_t is swept on its own,
 every value a --tune of that one library (bench_fft --tune), so that all values run
-the same code side by side in one process:
+the same code side by side in one process. The library is built with
+PFFFT_ALL_KERNELS: a default library lacks most of the kernels that no row of the
+table chooses in it (src/fft/chosen_kernels.hpp), so their thresholds would have no
+effect.
 
   split     split_max_real and split_max_complex: 128 KiB to 16 MiB and never,
             at the lengths from 65536 to 4194304 points;
@@ -31,7 +34,10 @@ the same code side by side in one process:
             wide_rows_min_real/_complex (0 to 16 KiB and never, at 64 to
             16384 points) and wide_rows_max_real/_complex (8 KiB to 128 KiB
             and no limit, at 2048 to 262144), single precision only: the
-            256-bit row kernels of x86-64 builds with AVX2 and FMA;
+            256-bit row kernels of x86-64 builds with AVX2 and FMA. They
+            are for four lanes, so these two sweeps run without eight lanes
+            (eight_lanes_max_complex 0), also for the default. A default
+            library has no row kernels: see docs/tuning.md;
   ri_min, ri4_max, ri6_max, ri8_max
             wide_ri_min_complex (0 to 4 KiB and never, at complex 32 to
             2048 points) and wide_ri4_max_complex, wide_ri6_max_complex,
@@ -193,7 +199,7 @@ def main() -> None:
 
     target = targets.make_target(args.target)
     commit, src = targets.export_rev(args.rev)
-    extra = shlex.split(args.cmake)
+    extra = ["-DPFFFT_ALL_KERNELS=ON"] + shlex.split(args.cmake)
     # the harness as always: the CMake cache of its shared build directory
     # would keep the arguments for later runs of the other scripts
     harness = target.build_harness(targets.REPO)
@@ -278,15 +284,20 @@ def generic_x86_args() -> list:
 def run_sweep(target, harness, lib, knob, sweep, sizes, args):
     """One library under a label per value, plus the default; returns (meta, rows)."""
     libs = {"default": lib}
+    common = ""  # settings of all values and of the default
+    if knob in ("rows_min", "rows_max"):  # with eight lanes, no pass can use the row kernels
+        common = "eight=0"
     bench_args = ["--sizes", ",".join(map(str, sizes)), "--xform", sweep["xforms"], "--trials", str(args.trials)]
     if sweep.get("prec"):  # a knob of one precision (rows_*: f32) measures that one, whatever --prec says
         bench_args += ["--prec", sweep["prec"]]
     elif args.prec:
         bench_args += ["--prec", args.prec]
+    if common:
+        bench_args += ["--tune", f"default={common}"]
     for v in sweep["values"]:
         label = f"{knob}-{format_size(v)}"
         libs[label] = lib
-        settings = ",".join(f"{t.key}={format_size(v)}" for t in THRESHOLDS if t.knob == knob)
+        settings = ",".join([f"{t.key}={format_size(v)}" for t in THRESHOLDS if t.knob == knob] + [common] * bool(common))
         bench_args += ["--tune", f"{label}={settings}"]
     rows, meta = [], {}
     for launch in range(args.launches):
