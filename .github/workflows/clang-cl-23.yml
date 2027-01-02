@@ -33,7 +33,7 @@ jobs:
       run: |
         a=${{ matrix.os == 'windows-11-arm' && 'aarch64' || 'x86_64' }}; f=clang+llvm-23.1.7-$a-pc-windows-msvc
         curl -sSfL -o llvm.tar.zst "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/$f.tar.zst"
-        mkdir -p /c/llvm23; zstd -dc llvm.tar.zst | tar -x -C /c/llvm23 --strip-components=1 --wildcards "$f/bin/clang-cl.exe" "$f/bin/clang.exe" "$f/bin/lld*" "$f/bin/llvm-ar.exe" "$f/bin/llvm-lib.exe" "$f/bin/llvm-rc.exe" "$f/bin/llvm-mt.exe" "$f/bin/llvm-nm.exe" "$f/bin/llvm-objdump.exe" "$f/lib/clang/*"
+        mkdir -p /c/llvm23; zstd -dc --long=30 llvm.tar.zst | tar -x -C /c/llvm23 --strip-components=1 --wildcards "$f/bin/clang-cl.exe" "$f/bin/clang.exe" "$f/bin/lld*" "$f/bin/llvm-ar.exe" "$f/bin/llvm-lib.exe" "$f/bin/llvm-rc.exe" "$f/bin/llvm-mt.exe" "$f/bin/llvm-nm.exe" "$f/bin/llvm-objdump.exe" "$f/lib/clang/*"
         rm llvm.tar.zst; /c/llvm23/bin/clang-cl.exe --version
         echo 'C:\llvm23\bin' >> "$GITHUB_PATH"
         { echo CC=clang-cl; echo CXX=clang-cl; echo CMAKE_GENERATOR=Ninja; } >> "$GITHUB_ENV"
