@@ -25,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         board: [milkv-jupiter2, banana-pi-f3, visionfive2, milkv-pioneer]
-        part: [try]
+        part: [sweep, v110]
         include:
         - {board: milkv-jupiter2, kind: v256}
         - {board: banana-pi-f3, kind: v256}
