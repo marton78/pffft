@@ -303,6 +303,9 @@ on ten machines from phones to servers, one of them a RISC-V board. FFTW and App
 in some cases and slower in others. Against Julien Pommier's original, single-precision transforms
 are on average 32 to 56% faster on three Arm devices, and 57 to 98% on three x86 machines. Double
 precision, which the original does not have, gained 35 to 49% and 35 to 92% since version 1.1.0.
+In single precision, pffft adds about 100 KiB to a program on 64-bit Arm and 550 to 610 KiB on
+x86-64, where it has code for several kinds of CPU: less than FFTW, but more than the other portable
+libraries.
 [docs/benchmarks.md](docs/benchmarks.md) has the results and how they were measured,
 [benchmarks/README.md](benchmarks/README.md) how to run the benchmarks yourself.
 
@@ -315,7 +318,7 @@ precision, which the original does not have, gained 35 to 49% and 35 to 92% sinc
 | [docs/architecture.md](docs/architecture.md) | finding your way in the source |
 | [docs/glossary.md](docs/glossary.md) | the terms and the names of variables in the source |
 | [docs/accuracy.md](docs/accuracy.md) | how the results of two versions are compared |
-| [docs/benchmarks.md](docs/benchmarks.md) | benchmark results |
+| [docs/benchmarks.md](docs/benchmarks.md) | benchmark results, compiled size |
 | [benchmarks/README.md](benchmarks/README.md) | running benchmarks |
 | [docs/codegen-gate.md](docs/codegen-gate.md) | naming and checking the changes of the machine code |
 | [docs/code-layout.md](docs/code-layout.md) | speed that depends on where the linker puts the code |

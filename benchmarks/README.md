@@ -55,6 +55,7 @@ The tools need Python 3.9 or later, and only plot.py needs a package (matplotlib
 | `tune.py`, `split_sim.py` | find thresholds ([docs/tuning.md](../docs/tuning.md#how-to-measure-and-choose)) |
 | `layout.py`, `function_order.py` | show and change the place of the code ([docs/code-layout.md](../docs/code-layout.md)) |
 | `codegen_commits.py`, `codegen_gate.py`, `codegen.py` | compare machine code: of the commits of a branch, of two versions, of two libraries ([docs/codegen-gate.md](../docs/codegen-gate.md)) |
+| `code_size.py` | compares the compiled size of pffft with that of other libraries ([docs/benchmarks.md](../docs/benchmarks.md#compiled-size)) |
 | `plot.py` | draws the charts |
 | `build_fftw.py` | builds FFTW with SIMD |
 | `ci_dispatch.py` | runs measurements on GitHub's runners |
