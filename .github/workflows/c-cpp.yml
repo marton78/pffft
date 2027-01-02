@@ -3,7 +3,7 @@ name: C/C++ CI
 on:
   push:
     branches:
-      - master
+      - scratch/no-row-kernels-ci
   pull_request:
     branches:
       - master
