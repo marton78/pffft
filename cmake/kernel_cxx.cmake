@@ -12,6 +12,7 @@
 #     a*b+c written in one expression, so its bits are Clang's; earlier GCC
 #     takes on as off. Not for RISC-V, where CMakeLists.txt asks for
 #     -ffp-contract=fast;
+#   - -fno-wrapv for targets with the MSVC ABI, where the compiler has it;
 #   - -Werror=align-mismatch where the compiler has it (Clang);
 #   - GCC with -mstrict-align: -U__ARM_FEATURE_UNALIGNED
 #     (pffft_strict_align_options below);
@@ -133,6 +134,16 @@ function(pffft_kernel_cxx_flags target)
     list(APPEND _opts /GR- /EHs-c-)
   else()
     list(APPEND _opts -fno-exceptions -fno-rtti)
+  endif()
+  # Since version 23, Clang passes -fwrapv for targets with the MSVC ABI, as
+  # clang-cl and as clang++. Signed integers then wrap, so the compiler cannot
+  # widen the int indices of the kernels to 64 bits, and computes more
+  # addresses. No kernel relies on wrapping.
+  if (CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+    check_cxx_compiler_flag(-fno-wrapv PFFFT_CXX_HAS_NO_WRAPV)
+    if (PFFFT_CXX_HAS_NO_WRAPV)
+      list(APPEND _opts -fno-wrapv)
+    endif()
   endif()
   if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
     list(APPEND _opts -ffp-contract=on)
