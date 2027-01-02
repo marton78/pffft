@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Marton Danoczy
+// SPDX-License-Identifier: NCL
+
+/**
+@file
+@brief Which kernels this copy of pffft can leave out, because no row of the table of thresholds
+chooses them here.
+
+The table in `pffft_tuning.h` has a row of thresholds for each CPU. The thresholds choose the kernels
+of a pass (`passes/pass_policy.hpp`). Some kernels are useful only on a few CPUs, and some of them
+never run in a certain copy. The library leaves out these kernels:
+
+1. **Whole lines in a copy without AVX2.** In the rows for x86, only CPUs with AVX2 store whole
+   lines. So in a library with runtime dispatch, a copy for older CPUs has no kernels for whole
+   lines: see `whole_lines_chosen`. If your own list of variants has no copy with AVX2 for a
+   precision, this precision has no whole lines.
+
+A program can set its own thresholds (`pffft_new_setup_tuned()`). If they ask for a kernel that the
+copy does not have, another kernel runs and gives the same bits.
+
+With the switch `PFFFT_ALL_KERNELS`, the library has all kernels (`all_kernels` in
+`pffft_config.h`). `benchmarks/tune.py` needs that to find the thresholds of a CPU.
+*/
+
+#ifndef PFFFT_FFT_CHOSEN_KERNELS_HPP
+#define PFFFT_FFT_CHOSEN_KERNELS_HPP
+
+#include "../pffft_config.h"  // IWYU pragma: keep (all_kernels)
+
+#ifdef PFFFT_DISPATCH
+#  define PF_CPU_FEATURES_NO_DETECT  // the bits only: pffft_common.c detects
+#  include "../cpu_features/pf_cpu_features.h"
+#endif
+
+namespace {
+
+#if defined(PFFFT_DISPATCH) && defined(PF_X86_AVX2)
+/// Whether a CPU whose row in `pffft_tuning.h` has whole lines can run this copy.
+constexpr bool whole_lines_chosen = all_kernels || (PF_CPU_COMPILED & PF_X86_AVX2) != 0;
+#else
+/// In a build with one SIMD variant, and on other architectures, the answer is always yes.
+constexpr bool whole_lines_chosen = true;
+#endif
+
+}  // namespace
+
+#endif  // PFFFT_FFT_CHOSEN_KERNELS_HPP

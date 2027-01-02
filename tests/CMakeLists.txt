@@ -75,13 +75,15 @@ if (PFFFT_USE_TYPE_DOUBLE)
   target_link_libraries( test_pffft_double  PFFFT ${ASANLIB} )
 endif()
 
-if (PFFFT_DISABLE_LONG_TRANSFORMS)
-  foreach( _t test_pffft_float test_pffft_double )
-    if (TARGET ${_t})
-      target_compile_definitions(${_t} PRIVATE PFFFT_DISABLE_LONG_TRANSFORMS=1)
-    endif()
-  endforeach()
-endif()
+foreach( _option PFFFT_DISABLE_LONG_TRANSFORMS PFFFT_ALL_KERNELS )
+  if (${_option})
+    foreach( _t test_pffft_float test_pffft_double )
+      if (TARGET ${_t})
+        target_compile_definitions(${_t} PRIVATE ${_option}=1)
+      endif()
+    endforeach()
+  endif()
+endforeach()
 
 ######################################################
 
@@ -635,6 +637,14 @@ if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
         pffft_add_variant_test(test_pffft_${prec} ${k} test_pffft_${prec})
         pffft_add_variant_test(test_pffft_${prec}_split ${k} test_pffft_${prec} --split)
         pffft_add_variant_test(test_simd_${prec} ${k} test_pffft_${prec} --test-simd)
+        # the kernels that only this build has, mostly in the lower variants
+        if (PFFFT_ALL_KERNELS)
+          pffft_add_variant_test(test_pffft_${prec}_whole_lines_all ${k} test_pffft_${prec} --whole-lines=all)
+          pffft_add_variant_test(test_pffft_${prec}_prefetch_all_whole_lines_all ${k}
+                                 test_pffft_${prec} --prefetch=all --whole-lines=all)
+          pffft_add_variant_test(test_pffft_${prec}_split_whole_lines_all ${k}
+                                 test_pffft_${prec} --split --whole-lines=all)
+        endif()
         # the variants after the baseline, in the order of the list
         if (k GREATER 1)
           math(EXPR _i "${k} - 2")

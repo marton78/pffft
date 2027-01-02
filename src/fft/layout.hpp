@@ -64,6 +64,7 @@ of a library.
 
 #include "../pffft_config.h"
 #include "../simd/pf_backend.h"
+#include "chosen_kernels.hpp"
 
 #include <type_traits>
 
@@ -226,9 +227,10 @@ struct Layout
   /// Whether the passes have kernels that store whole lines of 64 bytes (`PASS_WHOLE_LINES`). A
   /// line is 4 vectors of 16 bytes or 2 vectors of 32 bytes. With eight lanes, only a backend that
   /// also has the real transforms has such kernels. `long_transform_code` is false in some builds
-  /// (`pffft_config.h`).
-  static constexpr bool whole_lines =
-      long_transform_code && (Lanes == 4 || HasRealTransforms<Ops>::value) && whole_lines_of<Ops>;
+  /// (`pffft_config.h`), and `whole_lines_chosen` in some copies (`chosen_kernels.hpp`).
+  static constexpr bool whole_lines = long_transform_code && whole_lines_chosen &&
+                                      (Lanes == 4 || HasRealTransforms<Ops>::value) &&
+                                      whole_lines_of<Ops>;
 
   /// Whether the passes have kernels that prefetch their output (`PASS_PREFETCH`).
   /// `prefetch_output_code` is false in some builds (`pffft_config.h`).

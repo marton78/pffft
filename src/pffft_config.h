@@ -44,6 +44,9 @@ switches. Brackets show the option of CMake that sets the switch.
     PFFFT_DISABLE_LONG_TRANSFORMS   There is no code that helps only transforms whose data do not
                                     fit in the L1 cache (long_transform_code). All lengths
                                     still work [PFFFT_DISABLE_LONG_TRANSFORMS].
+    PFFFT_ALL_KERNELS               The library also has the kernels that no row of pffft_tuning.h
+                                    chooses in this build (fft/chosen_kernels.hpp)
+                                    [PFFFT_ALL_KERNELS].
     PFFFT_ENABLE_HELIUM             pffft uses the SIMD backend for Helium (MVE) of the Cortex-M
                                     CPUs where the compiler's flags have Helium.
 
@@ -187,6 +190,16 @@ prefetches, so a build for Zen has no such kernels. A library that is built for 
 the kernels, and does not use them on Zen (pffft_tuning.h).
 */
 constexpr bool prefetch_output_code = prefetch_code && !zen_target;
+
+#if defined(PFFFT_ALL_KERNELS)
+/**
+Whether the library also has the kernels that no row of pffft_tuning.h chooses in this build
+(fft/chosen_kernels.hpp). A program reaches them only with its own thresholds.
+*/
+constexpr bool all_kernels = true;
+#else
+constexpr bool all_kernels = false;
+#endif
 
 #if defined(PFFFT_WIDE_REAL_ROWS)
 /**
