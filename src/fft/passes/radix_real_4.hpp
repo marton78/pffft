@@ -644,20 +644,12 @@ template <class L> struct RealPass<L, 4>
     Reg ci2       = VSUB(ti2, ti3);
     Reg ci1       = VADD(ti1, ti4);
     Reg ci3       = VSUB(ti1, ti4);
-    // In scalar code for RISC-V, Clang keeps less on the stack if leg 2 comes before leg 1.
-    if constexpr (PFFFT_CLANG_RISCV_SCALAR) {
-      VCPLXMUL(cr2, ci2, LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]));
-      d[2 * ds]     = cr2;
-      d[2 * ds + 1] = ci2;
-    }
     VCPLXMUL(cr1, ci1, LD_PS1(wa1[i - 2]), LD_PS1(wa1[i - 1]));
     d[ds]     = cr1;
     d[ds + 1] = ci1;
-    if constexpr (!PFFFT_CLANG_RISCV_SCALAR) {
-      VCPLXMUL(cr2, ci2, LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]));
-      d[2 * ds]     = cr2;
-      d[2 * ds + 1] = ci2;
-    }
+    VCPLXMUL(cr2, ci2, LD_PS1(wa2[i - 2]), LD_PS1(wa2[i - 1]));
+    d[2 * ds]     = cr2;
+    d[2 * ds + 1] = ci2;
     VCPLXMUL(cr3, ci3, LD_PS1(wa3[i - 2]), LD_PS1(wa3[i - 1]));
     d[3 * ds]     = cr3;
     d[3 * ds + 1] = ci3;
