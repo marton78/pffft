@@ -1,0 +1,45 @@
+name: RISC-V charts
+on:
+  push:
+    branches: [scratch/board-charts]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with: {fetch-depth: 0, submodules: recursive, persist-credentials: false}
+    - run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ninja-build g++-14-riscv64-linux-gnu > /dev/null
+        ./build-boards.sh
+    - uses: actions/upload-artifact@v4
+      with: {name: bin, path: bin}
+    - uses: actions/upload-artifact@v4
+      if: failure()
+      with: {name: logs, path: b/*.log}
+  board:
+    needs: build
+    name: ${{ matrix.part }} (${{ matrix.board }})
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [milkv-jupiter2, banana-pi-f3, visionfive2, milkv-pioneer]
+        part: [try]
+        include:
+        - {board: milkv-jupiter2, kind: v256}
+        - {board: banana-pi-f3, kind: v256}
+        - {board: visionfive2, kind: scalar}
+        - {board: milkv-pioneer, kind: scalar}
+    runs-on: [self-hosted, "${{ matrix.board }}"]
+    concurrency: {group: "charts-${{ matrix.board }}"}
+    timeout-minutes: 350
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false}
+    - uses: actions/download-artifact@v4
+      with: {name: bin, path: bin}
+    - run: ./board.sh ${{ matrix.kind }} ${{ matrix.part }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: "${{ matrix.board }}-${{ matrix.part }}", path: out}
