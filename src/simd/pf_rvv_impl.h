@@ -152,21 +152,43 @@ struct PF_RVV_OPS
 /// `transpose4()` of the struct. With a function, in any form, Clang 18 computes the rows in
 /// another order, and the loop of real_reorder_preprocess() is longer for double. Clang 21 to 23
 /// make equally good code of a function.
-#  define VTRANSPOSE4(r0, r1, r2, r3)                                                    \
-    do {                                                                                 \
-      const typename Ops::Vec row_0 = (r0);                                              \
-      const typename Ops::Vec row_1 = (r1);                                              \
-      const typename Ops::Vec row_2 = (r2);                                              \
-      const typename Ops::Vec row_3 = (r3);                                              \
-      const typename Ops::Vec lo_01 = __builtin_shufflevector(row_0, row_1, 0, 4, 1, 5); \
-      const typename Ops::Vec hi_01 = __builtin_shufflevector(row_0, row_1, 2, 6, 3, 7); \
-      const typename Ops::Vec lo_23 = __builtin_shufflevector(row_2, row_3, 0, 4, 1, 5); \
-      const typename Ops::Vec hi_23 = __builtin_shufflevector(row_2, row_3, 2, 6, 3, 7); \
-      r0                            = __builtin_shufflevector(lo_01, lo_23, 0, 1, 4, 5); \
-      r1                            = __builtin_shufflevector(lo_01, lo_23, 2, 3, 6, 7); \
-      r2                            = __builtin_shufflevector(hi_01, hi_23, 0, 1, 4, 5); \
-      r3                            = __builtin_shufflevector(hi_01, hi_23, 2, 3, 6, 7); \
-    } while (0)
+///
+/// There are two ways, with eight shuffles each. The first step takes either the even and the odd
+/// columns of two rows, or the left and the right half. Clang needs fewer instructions for the
+/// first way, and GCC for the second one.
+#  if defined(__clang__)
+#    define VTRANSPOSE4(r0, r1, r2, r3)                                                          \
+      do {                                                                                       \
+        const typename Ops::Vec row_0   = (r0);                                                  \
+        const typename Ops::Vec row_1   = (r1);                                                  \
+        const typename Ops::Vec row_2   = (r2);                                                  \
+        const typename Ops::Vec row_3   = (r3);                                                  \
+        const typename Ops::Vec even_01 = __builtin_shufflevector(row_0, row_1, 0, 4, 2, 6);     \
+        const typename Ops::Vec odd_01  = __builtin_shufflevector(row_0, row_1, 1, 5, 3, 7);     \
+        const typename Ops::Vec even_23 = __builtin_shufflevector(row_2, row_3, 0, 4, 2, 6);     \
+        const typename Ops::Vec odd_23  = __builtin_shufflevector(row_2, row_3, 1, 5, 3, 7);     \
+        r0                              = __builtin_shufflevector(even_01, even_23, 0, 1, 4, 5); \
+        r1                              = __builtin_shufflevector(odd_01, odd_23, 0, 1, 4, 5);   \
+        r2                              = __builtin_shufflevector(even_01, even_23, 2, 3, 6, 7); \
+        r3                              = __builtin_shufflevector(odd_01, odd_23, 2, 3, 6, 7);   \
+      } while (0)
+#  else
+#    define VTRANSPOSE4(r0, r1, r2, r3)                                                    \
+      do {                                                                                 \
+        const typename Ops::Vec row_0 = (r0);                                              \
+        const typename Ops::Vec row_1 = (r1);                                              \
+        const typename Ops::Vec row_2 = (r2);                                              \
+        const typename Ops::Vec row_3 = (r3);                                              \
+        const typename Ops::Vec lo_01 = __builtin_shufflevector(row_0, row_1, 0, 4, 1, 5); \
+        const typename Ops::Vec hi_01 = __builtin_shufflevector(row_0, row_1, 2, 6, 3, 7); \
+        const typename Ops::Vec lo_23 = __builtin_shufflevector(row_2, row_3, 0, 4, 1, 5); \
+        const typename Ops::Vec hi_23 = __builtin_shufflevector(row_2, row_3, 2, 6, 3, 7); \
+        r0                            = __builtin_shufflevector(lo_01, lo_23, 0, 1, 4, 5); \
+        r1                            = __builtin_shufflevector(lo_01, lo_23, 2, 3, 6, 7); \
+        r2                            = __builtin_shufflevector(hi_01, hi_23, 0, 1, 4, 5); \
+        r3                            = __builtin_shufflevector(hi_01, hi_23, 2, 3, 6, 7); \
+      } while (0)
+#  endif
 
 #  define SIMD_SZ 4
 
