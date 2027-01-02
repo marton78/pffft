@@ -136,12 +136,13 @@ A pass of radix *p* combines *p* inputs at a time. `l1` is the product of the fa
 | `PASS_PREFETCH` | prefetches its output, with a SIMD backend that can (x86) |
 | `PASS_PREFETCH_IF_FIRST` | the same in the first pass of a backward real transform, which prefetches from half the threshold on |
 | `PASS_WHOLE_LINES` | stores whole 64-byte lines. With eight lanes, the forward radix-8 pass of real transforms also loads them whole |
-| `PASS_TWO_ROWS` | holds two rows of four lanes per 256-bit register |
+| `PASS_TWO_ROWS` | holds two rows of four lanes per 256-bit register. Only a library with `PFFFT_ALL_KERNELS` has such kernels |
 | `PASS_RE_IM_4`, `PASS_RE_IM_6`, `PASS_RE_IM_8` | holds each element [re, im] in a 256-bit register, in the last complex pass of this radix |
 
 `Setup::pass_flags()` compares the size of the array with the thresholds of the tuning. All kernels of
 a pass give the same bits. `with_flags()` makes the flags a template argument, so a kernel does not
-test them in its loops.
+test them in its loops. A library leaves out most of the kernels that the thresholds choose on no
+CPU (`chosen_kernels.hpp`, [tuning.md](tuning.md#kernels-that-no-cpu-chooses)).
 
 ### The shortest transforms
 
@@ -231,3 +232,6 @@ radices run without the fusion.
    (`benchmarks/accuracy.c`, `benchmarks/engines.c`) and `THRESHOLDS` in `benchmarks/tune.py`.
    `tune.py --selftest` fails if one of them does not know the field.
 5. Say in [tuning.md](tuning.md) what it does and which measurements its values come from.
+
+If the value of an existing threshold changes, a CPU can need a kernel that the library leaves out.
+`tests/test_tuning_table.c` finds that for x86.

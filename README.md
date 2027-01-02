@@ -145,7 +145,8 @@ Give them to `cmake` as `-D<option>=<value>`; `ccmake` and `cmake-gui` list all 
 | `PFFFT_DISABLE_PREFETCH` | OFF | x86: leave out the [prefetches](docs/tuning.md#prefetches-prefetch_min_real-prefetch_min_complex-x86). pffft uses them only on CPUs where they help, so this only makes the library smaller |
 | `PFFFT_DISABLE_WIDE` | OFF | x86-64: leave out the 256-bit kernels of single precision and the [eight lanes](docs/tuning.md#eight-lanes-eight_lanes_max_complex) of both precisions. 64-bit RISC-V: leave out the eight lanes of single precision |
 | `PFFFT_DISABLE_SHORT_TRANSFORMS` | OFF | x86-64 with AVX2, 64-bit Arm, RISC-V with V: leave out the functions for [the shortest transforms](docs/tuning.md#the-shortest-transforms). They save up to 43% of the time, and take 18 to 88 KiB per precision and SIMD variant |
-| `PFFFT_DISABLE_LONG_TRANSFORMS` | OFF | leave out [the code that helps only if the data do not fit in the L1 cache](docs/tuning.md#a-library-without-the-code-for-long-transforms): the split into blocks, the whole-line stores and the prefetches (so it includes `PFFFT_DISABLE_PREFETCH`). Long lengths still work. They only get slower: on Intel's CPUs from about half the L1 data cache on (4096 to 6144 real points of `float`), on AMD Zen only above 8 MiB. On x86-64 Linux, a program gets 290 KiB (`float`) or 270 KiB (`double`) smaller |
+| `PFFFT_DISABLE_LONG_TRANSFORMS` | OFF | leave out [the code that helps only if the data do not fit in the L1 cache](docs/tuning.md#a-library-without-the-code-for-long-transforms): the split into blocks, the whole-line stores and the prefetches (so it includes `PFFFT_DISABLE_PREFETCH`). Long lengths still work. They only get slower: on Intel's CPUs from about half the L1 data cache on (4096 to 6144 real points of `float`), on AMD Zen only above 8 MiB. On x86-64 Linux, a program gets 220 KiB (`float`) or 240 KiB (`double`) smaller |
+| `PFFFT_ALL_KERNELS` | OFF | keep [the kernels that pffft chooses on no CPU](docs/tuning.md#kernels-that-no-cpu-chooses) in this build. `tune.py` needs them to measure a new CPU |
 | `INSTALL_PFFFT`, `INSTALL_PFFASTCONV`, `INSTALL_PFDSP` | ON, OFF, OFF | what `install` installs. PFFASTCONV needs PFFFT |
 | `PFFFT_BUILD_TESTS`, `PFFFT_BUILD_BENCHMARKS`, `PFFFT_BUILD_EXAMPLES` | ON; OFF inside another project | what to build besides the libraries |
 
@@ -304,7 +305,7 @@ on ten machines from phones to servers, one of them a RISC-V board. FFTW and App
 in some cases and slower in others. Against Julien Pommier's original, single-precision transforms
 are on average 32 to 56% faster on three Arm devices, and 57 to 98% on three x86 machines. Double
 precision, which the original does not have, gained 35 to 49% and 35 to 92% since version 1.1.0.
-In single precision, pffft adds about 100 KiB to a program on 64-bit Arm and 550 to 610 KiB on
+In single precision, pffft adds about 90 KiB to a program on 64-bit Arm and about 500 KiB on
 x86-64, where it has code for several kinds of CPU: less than FFTW, but more than the other portable
 libraries.
 [docs/benchmarks.md](docs/benchmarks.md) has the results and how they were measured,

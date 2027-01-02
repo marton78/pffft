@@ -174,27 +174,27 @@ length is known only at run time. Smaller is better. "-" means that the library 
 
 | Platform | pffft | pffft 1.1.0 | FFTW | PocketFFT | KISS FFT | FFTPACK | Green FFT | Ooura's FFT |
 |---|---|---|---|---|---|---|---|---|
-| macOS, arm64 | 98 | 17 | 885 | 79 | 8.4 | 69 | 21 | 15 |
-| macOS, x86-64 | 575 | 23 | 2821 | 121 | 15 | 101 | 28 | 20 |
-| iOS, arm64 | 96 | 17 | 878 | 77 | 8.3 | 65 | 15 | 15 |
-| Android, arm64 | 100 | 18 | 939 | 71 | 9.1 | 50 | 15 | 16 |
-| Linux, x86-64 | 555 | 20 | 2888 | 98 | 11 | 65 | 85 | 32 |
-| Linux, arm64 | 104 | 17 | 1154 | 73 | 7.7 | 50 | 41 | 22 |
-| Linux, RISC-V | 430 | 34 | 681 | 32 | 5.2 | 20 | 32 | 22 |
-| Linux, 32-bit Arm | 322 | 28 | 1129 | 32 | 5.0 | 20 | 36 | 20 |
-| Linux, PowerPC (ppc64le) | 106 | - | 1196 | 87 | 10 | 62 | 54 | 29 |
+| macOS, arm64 | 91 | 17 | 885 | 79 | 8.4 | 69 | 21 | 15 |
+| macOS, x86-64 | 486 | 23 | 2821 | 121 | 15 | 101 | 28 | 20 |
+| iOS, arm64 | 89 | 17 | 878 | 77 | 8.3 | 65 | 15 | 15 |
+| Android, arm64 | 92 | 18 | 939 | 71 | 9.1 | 50 | 15 | 16 |
+| Linux, x86-64 | 473 | 20 | 2888 | 98 | 11 | 65 | 85 | 32 |
+| Linux, arm64 | 97 | 17 | 1154 | 73 | 7.7 | 50 | 41 | 22 |
+| Linux, RISC-V | 412 | 34 | 681 | 32 | 5.2 | 20 | 32 | 22 |
+| Linux, 32-bit Arm | 319 | 28 | 1129 | 32 | 5.0 | 20 | 36 | 20 |
+| Linux, PowerPC (ppc64le) | 94 | - | 1196 | 87 | 10 | 62 | 54 | 29 |
 | Windows, x86-64 | 608 | 23 | 2863 | 118 | 16 | 92 | - | 21 |
 | Windows, arm64 | 97 | 16 | - | 70 | 7.8 | 56 | - | 14 |
 | Cortex-M55 | 161 | 25 | 693 | 60 | 14 | 39 | 28 | 25 |
 | WebAssembly | 111 | 30 | 597 | 108 | 16 | 79 | 26 | 25 |
 
-- **pffft is larger than every library here except FFTW.** FFTW is 1.6 to 11 times as large as
-  pffft. KISS FFT is the smallest on every platform.
+- **pffft is larger than every library here except FFTW**, and on WebAssembly about as large as
+  PocketFFT. FFTW is 1.7 to 13 times as large as pffft. KISS FFT is the smallest on every platform.
 - **x86-64, RISC-V and 32-bit Arm** have the largest sizes, because a default build there contains
   the code several times, for several kinds of CPU. [The builds of pffft](#the-builds-of-pffft)
   shows how to get one copy.
 - **pffft 1.1.0** was much smaller. The new version is 4 to 7 times as large where it has one copy,
-  and 11 to 27 times on x86-64, RISC-V and 32-bit Arm. Much of [its
+  and 11 to 26 times on x86-64, RISC-V and 32-bit Arm. Much of [its
   speed](#compared-with-julien-pommiers-original-pffft-110) comes from more code.
   [Where the size comes from](#where-the-size-comes-from) has the details.
 - **vDSP** is part of Apple's systems. A program that uses it contains no code of it, so the table
@@ -204,14 +204,14 @@ Double precision:
 
 | Platform | pffft | pffft 1.1.0 | FFTW | PocketFFT | FFTPACK | Ooura's FFT |
 |---|---|---|---|---|---|---|
-| macOS, arm64 | 104 | 21 | 852 | 78 | 66 | 15 |
-| macOS, x86-64 | 613 | 33 | 2626 | 126 | 93 | 22 |
-| iOS, arm64 | 102 | 21 | 827 | 77 | 60 | 15 |
-| Android, arm64 | 109 | 22 | 883 | 66 | 50 | 16 |
-| Linux, x86-64 | 623 | 32 | 2716 | 68 | 53 | 30 |
-| Linux, arm64 | 114 | 21 | 1057 | 57 | 38 | 20 |
-| Linux, RISC-V | 226 | 31 | 663 | 31 | 20 | 21 |
-| Linux, PowerPC (ppc64le) | 131 | - | 1087 | 64 | 48 | 25 |
+| macOS, arm64 | 97 | 21 | 852 | 78 | 66 | 15 |
+| macOS, x86-64 | 579 | 33 | 2626 | 126 | 93 | 22 |
+| iOS, arm64 | 95 | 21 | 827 | 77 | 60 | 15 |
+| Android, arm64 | 102 | 22 | 883 | 66 | 50 | 16 |
+| Linux, x86-64 | 588 | 32 | 2716 | 68 | 53 | 30 |
+| Linux, arm64 | 107 | 21 | 1057 | 57 | 38 | 20 |
+| Linux, RISC-V | 216 | 31 | 663 | 31 | 20 | 21 |
+| Linux, PowerPC (ppc64le) | 118 | - | 1087 | 64 | 48 | 25 |
 | Windows, x86-64 | 646 | 36 | 2587 | 123 | 91 | 22 |
 | Windows, arm64 | 105 | 20 | - | 61 | 54 | 14 |
 | Cortex-M55 | 153 | 37 | 762 | 35 | 25 | 30 |
@@ -244,18 +244,18 @@ AVX2. The table shows the parts of each copy, in KiB (Linux, GCC 14, built alone
 
 | Part | SSE2 | AVX2 |
 |---|---|---|
-| Kernels: one pass of the FFT each | 78 | 142 |
-| Split of long transforms into blocks that fit into the cache | 36 | 80 |
+| Kernels: one pass of the FFT each | 70 | 123 |
+| Split of long transforms into blocks that fit into the cache | 36 | 71 |
 | Functions for the shortest transforms | - | 78 |
 | Steps before and after the passes, such as reordering the spectrum | 18 | 44 |
-| Setup, tuning values, detection of the CPU | 22 | 36 |
+| Setup, tuning values, detection of the CPU | 15 | 29 |
 | The rest | 7 | 14 |
-| **Sum** | **161** | **394** |
+| **Sum** | **145** | **358** |
 
-Version 1.1.0 has 12 kernels with 12 KiB. The AVX2 copy has 93, because the same pass exists in
+Version 1.1.0 has 12 kernels with 12 KiB. The AVX2 copy has 87, because the same pass exists in
 several versions: with four and eight lanes, with and without prefetches, and with another way to
 store the results if the data is larger than the cache. The setup chooses the fastest version for
-the length and the CPU. Eight lanes take 175 KiB of this copy, and the prefetches 104. These two
+the length and the CPU. Eight lanes take 169 KiB of this copy, and the prefetches 81. These two
 numbers overlap.
 
 ### The builds of pffft
@@ -266,29 +266,29 @@ by up to 15%.
 
 | Platform | Build | Program, float | Program, double | Library |
 |---|---|---|---|---|
-| macOS, arm64 | default | 98 | 104 | 208 |
-| macOS, arm64 | no short transforms | 79 | 81 | 166 |
-| macOS, arm64 | no code for long transforms | 63 | 78 | 147 |
-| macOS, arm64 | no short transforms, no code for long ones | 44 | 55 | 104 |
-| Linux, x86-64 | default | 555 | 623 | 1252 |
-| Linux, x86-64 | SSE2 only | 161 | 210 | 394 |
-| Linux, x86-64 | AVX2 only | 395 | 197 | 632 |
-| Linux, x86-64 | no short transforms | 476 | 513 | 1064 |
-| Linux, x86-64 | no code for long transforms | 265 | 353 | 695 |
-| Linux, x86-64 | no short transforms, no code for long ones | 185 | 244 | 507 |
-| Linux, x86-64 | SSE2 only, no code for long transforms | 62 | 101 | 187 |
-| Linux, x86-64 | AVX2 only, no short transforms, no code for long ones | 124 | 61 | 225 |
-| Linux, RISC-V | default | 430 | 226 | 726 |
-| Linux, RISC-V | scalar code only | 135 | 119 | 278 |
-| Linux, RISC-V | 256-bit RVV only | 175 | 111 | 324 |
-| Linux, RISC-V | no short transforms | 365 | 192 | 626 |
-| Linux, RISC-V | no code for long transforms | 306 | 177 | 551 |
-| Linux, RISC-V | no short transforms, no code for long ones | 242 | 142 | 452 |
-| Linux, RISC-V | scalar code only, no code for long transforms | 98 | 92 | 213 |
-| Linux, RISC-V | 256-bit RVV only, no short transforms, no code for long ones | 99 | 55 | 190 |
-| Linux, 32-bit Arm | default | 322 | - | 512 |
-| Linux, 32-bit Arm | scalar code only | 159 | - | 327 |
-| Linux, 32-bit Arm | NEON with FMA only | 85 | - | 231 |
+| macOS, arm64 | default | 91 | 97 | 202 |
+| macOS, arm64 | no short transforms | 72 | 74 | 159 |
+| macOS, arm64 | no code for long transforms | 56 | 70 | 140 |
+| macOS, arm64 | no short transforms, no code for long ones | 37 | 47 | 98 |
+| Linux, x86-64 | default | 473 | 588 | 1143 |
+| Linux, x86-64 | SSE2 only | 145 | 194 | 370 |
+| Linux, x86-64 | AVX2 only | 358 | 186 | 591 |
+| Linux, x86-64 | no short transforms | 394 | 478 | 955 |
+| Linux, x86-64 | no code for long transforms | 256 | 346 | 686 |
+| Linux, x86-64 | no short transforms, no code for long ones | 176 | 237 | 498 |
+| Linux, x86-64 | SSE2 only, no code for long transforms | 55 | 94 | 180 |
+| Linux, x86-64 | AVX2 only, no short transforms, no code for long ones | 115 | 53 | 216 |
+| Linux, RISC-V | default | 412 | 216 | 708 |
+| Linux, RISC-V | scalar code only | 117 | 109 | 260 |
+| Linux, RISC-V | 256-bit RVV only | 165 | 102 | 314 |
+| Linux, RISC-V | no short transforms | 347 | 182 | 609 |
+| Linux, RISC-V | no code for long transforms | 296 | 167 | 541 |
+| Linux, RISC-V | no short transforms, no code for long ones | 232 | 132 | 443 |
+| Linux, RISC-V | scalar code only, no code for long transforms | 88 | 82 | 203 |
+| Linux, RISC-V | 256-bit RVV only, no short transforms, no code for long ones | 89 | 45 | 181 |
+| Linux, 32-bit Arm | default | 319 | - | 509 |
+| Linux, 32-bit Arm | scalar code only | 157 | - | 324 |
+| Linux, 32-bit Arm | NEON with FMA only | 83 | - | 228 |
 | Cortex-M55 | default | 161 | 153 | 331 |
 | Cortex-M55 | no code for long transforms | 88 | 111 | 216 |
 | Cortex-M55 | Helium | 102 | 153 | 272 |
@@ -317,7 +317,7 @@ by up to 15%.
 
 If the linker removes nothing, a program grows by about the whole static library. In single
 precision, pffft's library is 6 to 22% larger than the numbers in the first table, for example
-596 KiB instead of 555 on Linux, x86-64. It is still the second largest after FFTW on every
+515 KiB instead of 473 on Linux, x86-64. It is still the second largest after FFTW on every
 platform. `code_size.py` prints the sizes of all libraries.
 
 ### What the libraries can do
@@ -344,7 +344,7 @@ of FFTW's many generated functions at run time, so the linker keeps nearly all o
 - **Linking.** The libraries are static. Each function has a section of its own, and the linker
   removes the unused ones (`--gc-sections`, `-dead_strip`, `/OPT:REF`). Without a section per
   function, it can only remove whole object files. On Linux, x86-64, pffft then grows a program by
-  557 KiB instead of 555, FFTPACK by 75 instead of 65, and pffft 1.1.0 by 35 instead of 20.
+  475 KiB instead of 473, FFTPACK by 75 instead of 65, and pffft 1.1.0 by 35 instead of 20.
 - **What counts.** The sizes of the sections with code and with initialised data, which include
   tables of pointers. Unwind tables, symbols, debug information and what the dynamic linker needs do
   not count. The sizes are not rounded up to pages.
@@ -359,16 +359,20 @@ of FFTW's many generated functions at run time, so the linker keeps nearly all o
   Windows: clang-cl 22.1.3. Cortex-M55: Arm GNU 16.2.1 with newlib. WebAssembly: Emscripten 7.0.5
   with `-msimd128`. The option is `-O3`, on Windows `/O2`. Another compiler can change a size much.
   On Linux, x86-64, Clang 18 makes 28 KiB of Green FFT instead of 85, 114 of PocketFFT instead of
-  98, and 561 of pffft instead of 555.
+  98, and 472 of pffft instead of 473.
 - **Instructions.** Each library was built for all CPUs of the platform, and not for one CPU as for
   the speeds above. On x86-64, pffft has SSE2 and AVX2, and in double precision also AVX-512. FFTW
   has SSE2, AVX and AVX2 there; AVX-512 would add about 510 KiB to FFTW in double precision. FFTW
   also has NEON on Arm, VSX on PowerPC, and no vector code on RISC-V, Cortex-M55 and WebAssembly.
   For the speeds on RISC-V, FFTW had its generic SIMD code. Without NEON for double, it was built
   for single precision only on 32-bit Arm.
-- **Versions.** pffft e6ad51e, pffft 1.1.0 c14802c, FFTW 3.3.10, PocketFFT 78a0254, KISS FFT
-  bf9eadc, Green FFT 0c1fc0e, Ooura's FFT 7128542. FFTPACK is the copy in `benchmarks/`. PocketFFT
-  is its C version, as for the speeds.
+- **Versions.** pffft: the version that added `PFFFT_ALL_KERNELS`. The others: pffft 1.1.0 c14802c,
+  FFTW 3.3.10, PocketFFT 78a0254, KISS FFT bf9eadc, Green FFT 0c1fc0e, Ooura's FFT 7128542. FFTPACK
+  is the copy in `benchmarks/`. PocketFFT is its C version, as for the speeds.
+- **Older numbers.** pffft was not measured again on Windows, Cortex-M55 and WebAssembly. The
+  numbers there are for e6ad51e, and with `PFFFT_DISABLE_LONG_TRANSFORMS` for 1e6e584. The current
+  version is smaller: its table of thresholds has only the rows for one architecture, and on x86-64
+  it has [fewer kernels](tuning.md#kernels-that-no-cpu-chooses).
 - **Missing.** FFTW's CMake build, the only one for Windows, has no NEON. Green FFT crashes on
   Windows. pffft 1.1.0 does not compile for 64-bit PowerPC (little-endian).
 - **Checks.** The programs computed correct results on macOS, Linux, Windows, Cortex-M55 (QEMU) and
