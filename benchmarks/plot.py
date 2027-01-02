@@ -67,7 +67,8 @@ def bytes_label(b: int) -> str:
 
 
 DEVICES = {"iPhone12,3": "iPhone 11 Pro (A13)", "iPhone12,1": "iPhone 11 (A13)", "MT6878": "MediaTek MT6878",
-           "Cobalt 100": "Microsoft Cobalt 100 (Arm Neoverse N2)", "Spacemit(R) X60": "SpacemiT X60"}
+           "Cobalt 100": "Microsoft Cobalt 100 (Arm Neoverse N2)", "Spacemit(R) X60": "SpacemiT X60",
+           "Spacemit(R) X100": "SpacemiT X100"}
 
 
 def device(cpu):

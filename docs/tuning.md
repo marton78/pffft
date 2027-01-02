@@ -30,8 +30,8 @@ once per process and takes the first row of the table that matches:
 
 `pffft_cpu_describe()` tells what was found and which row matched. A CPU without a row gets the last
 one of its architecture. On Arm that is the values of the phones on Android, and of the servers
-elsewhere. RISC-V CPUs other than the SpacemiT X60 take the last row of the table, with thresholds
-that were not measured on RISC-V.
+elsewhere. RISC-V CPUs other than the SpacemiT X60 and X100 take the last row of the table, with
+thresholds that were not measured on RISC-V.
 
 A value is a number of bytes, a fraction of a cache, or never. Bytes are the size of one array of
 the transform: N scalars if it is real, 2·N if it is complex. Sizes as fractions of a cache were
@@ -60,6 +60,7 @@ Clang. "+5%" means 5% faster.
 | MT6878 | MediaTek phone: Cortex-A78 and Cortex-A55 | Android |
 | Pi 2 | Raspberry Pi 2, Cortex-A7 | 32 bits |
 | X60 | SpacemiT K1 (Banana Pi F3): RISC-V, 256-bit vectors, 32 KiB L1d, 512 KiB L2 for four cores | shared board, `-march=rv64gcv_zvl256b`, GCC 14 and Clang 19 |
+| X100 | SpacemiT K3 (Milk-V Jupiter 2): RISC-V, 256-bit vectors, 64 KiB L1d, 4 MiB L2 for four cores | the same |
 
 Some values rest on measurements with Microsoft's compiler (cl.exe), which pffft no longer supports.
 They are marked. Measure those again with clang-cl before you rely on them.
@@ -85,6 +86,8 @@ cache (M2). The best size differs a lot between CPUs, and not with the cache siz
 | Arm Neoverse | never | 8 MiB | complex +1.3 to +4.3%. No size from 256 KiB to 16 MiB gained for real transforms |
 | Arm Cortex, C1 | 256 KiB | 256 KiB | MT6878: real +22.6%, complex +21.1% |
 | SpacemiT X60 | 192 KiB | 192 KiB | GCC 14, 20480 to 524288 points: real f32 +12%, f64 +20%; complex f32 +15%, f64 +14%. f32 had four lanes at all lengths |
+| SpacemiT X100, GCC | 1.5 MiB | 1.5 MiB | against 8 MiB and no whole lines, above 1.5 MiB: real f32 +36% on average (+1 to +59%), f64 +37% (+24 to +44%). Complex f64 +20% (+7 to +40%) |
+| the same with Clang | 2 MiB | 1.5 MiB | Clang 19 against 8 MiB, above 2 MiB: real f32 +7% on average (−12 to +30%), f64 +28% (+17 to +42%). Complex f64 above 1.5 MiB: +16% (+4 to +28%) |
 
 What a change has to beat:
 
@@ -136,6 +139,8 @@ always takes a sweep per level.
   (f64), and 24.7% at f64 2097152.
 - X60, complex transforms: always per level. One sweep took 9% (f32) and 29% (f64) more time on
   average, with splits from 128 KiB on. Real transforms: the default was 1 to 3% faster.
+- X100, complex transforms: per level from 8 blocks on. That gained 11% on average against one sweep
+  (f64, GCC 14), and always per level was as good. Real transforms: no value changed more than 1%.
 
 ### Prefetches: `prefetch_min_real`, `prefetch_min_complex` (x86)
 
@@ -186,6 +191,8 @@ elements per step.
 | the same with clang-cl | 64 KiB | 1 MiB | Cobalt 100: real f32 +4.5%, f64 +4.2%; complex f32 +3.1%. At smaller sizes f32 lost up to 2.8% |
 | Cortex, C1 | 128 KiB | 128 KiB | MT6878: real f32 +6.8%, f64 +7.8%, complex f32 +13.1%, f64 0. From 64 KiB: real f64 −3.5% at 8192 and 12288 points |
 | SpacemiT X60 | 16 KiB | 16 KiB | GCC 14, 16384 points and less from 16 KiB on: real f32 up to +46%, f64 up to +38%, complex f32 up to +78%, complex f64 within the noise. From 8 KiB: real f32 −4% at 2048 to 3072 points |
+| SpacemiT X100, GCC | 32 KiB | never | 8192 to 4194304 points without a split: real f32 +12.6%, f64 +12.2% on average; complex f32 −0.7%, f64 +0.2% |
+| the same with Clang | never | never | Clang 19, from 32 KiB, arrays of 32 KiB to 2 MiB: real f32 −7.1% on average (−13 to +4%), f64 −3.6% |
 
 The other Neoverse cores never take them. A Neoverse V3 lost up to 18%, and the rest were not
 measured.
@@ -349,6 +356,9 @@ separate or interleave the real and imaginary parts. With shuffles instead, GCC 
   lose up to 15% elsewhere, and it would apply to f32 too.
 - 0 on Zen 1, Zen+, Hygon and Intel's CPUs with E-cores only. Not measured. These cores execute a
   256-bit operation as two halves.
+- 1 GiB on the X100, so complex transforms with eight lanes are never split. There, eight lanes
+  without a split beat four lanes with one at all ten lengths from 1179648 to 4194304 points with
+  Clang 19, by 38 to 52%. GCC 14 gained up to 24% and lost 3% at 1179648 points.
 - 512 KiB − 1 on the X60. There, eight lanes without a split beat four lanes with one at each of
   10 lengths from 25600 to 64000 points: by 37% on average with GCC 14, by 63% with Clang 19. At
   65536 points GCC lost 19% and Clang gained 12%. At 98304 and 131072 points both lost, up to 52%.
@@ -524,7 +534,9 @@ points in f32, and half as many in f64.
 | other Neoverse | never | above 8 MiB |
 | Cortex, C1 | 128 KiB | 128 KiB |
 | SpacemiT X60 | 16 KiB | 16 KiB |
-| CPUs that are neither x86 nor Arm nor X60 | above 8 MiB | above 8 MiB |
+| SpacemiT X100, GCC | 32 KiB | above 1.5 MiB (f64 only) |
+| the same with Clang | above 2 MiB | above 1.5 MiB (f64 only) |
+| CPUs that are neither x86 nor Arm nor X60 nor X100 | above 8 MiB | above 8 MiB |
 
 Arm CPUs that the table does not name are like the Cortex cores on Android, and like the other
 Neoverse cores elsewhere. In 32-bit Arm builds, the Cortex cores use the code above 256 KiB. There is
