@@ -255,13 +255,9 @@ upper half.
     Vec, Index               the type of such a register, and the type of the indices for permute
     add, sub, mul(a, b)      a + b, a - b, a * b
     madd(a, b, c)            a*b + c, rounded once
-    msub(a, b, c)            a*b - c, rounded once
-    nmadd(a, b, c)           c - a*b, rounded once
-    load1(p), set1(s)        the scalar at p in all lanes, s in all lanes
+    set1(s)                  s in all lanes
     load(p), store(p, v)     loads or stores two vectors that are next to each other at p. p needs
                              only the alignment of a scalar.
-    load2(lo, hi)            [*lo | *hi], for vectors at two places in memory
-    store2(lo, hi, v)        the inverse
     lohi(a, b)               [lower half of a | upper half of b]
     hilo(a, b)               [upper half of a | lower half of b]
     swap(a)                  [upper half of a | lower half of a]
