@@ -1,0 +1,30 @@
+name: RISC-V boards
+on:
+  push:
+    branches: [scratch/riscv-boards]
+permissions:
+  contents: read
+jobs:
+  jupiter2:
+    name: ${{ matrix.part }} ${{ matrix.cc }} (milkv-jupiter2)
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+        - {part: final2, cc: gcc14}
+        - {part: final2, cc: clang19}
+    runs-on: [self-hosted, milkv-jupiter2]
+    timeout-minutes: 350
+    steps: &steps
+    - uses: actions/checkout@v4
+      with: {fetch-depth: 0, persist-credentials: false}
+    - name: tools
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends cmake ninja-build python3 gcc-14 g++-14 clang-19 > /dev/null
+    - name: measure
+      run: ./rvv.sh "${{ matrix.part }}" "${{ matrix.cc }}"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ github.job }}-${{ matrix.part }}-${{ matrix.cc }}
+        path: out
