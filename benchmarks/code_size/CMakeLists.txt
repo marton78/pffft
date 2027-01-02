@@ -6,6 +6,7 @@
 #   CODE_SIZE_PFFFT=        the other libraries, and the program without an FFT
 #   FFTW3_ROOT=<dir>        FFTW as build_fftw.py installs it; empty: no FFTW
 #   CODE_SIZE_PRECISIONS    f32 or f32;f64
+#   CODE_SIZE_KINDS         the kinds of programs: real, complex, both
 #
 # Each library gives the programs bin/<library>-<real|complex|both>-<precision>,
 # and a static library in lib/.
@@ -15,6 +16,7 @@ project(PFFFT_CODE_SIZE C CXX)
 set(CODE_SIZE_PFFFT "" CACHE PATH "source tree of pffft; empty: the other libraries")
 set(FFTW3_ROOT "" CACHE PATH "FFTW3 install prefix, made by benchmarks/build_fftw.py; empty: no FFTW")
 set(CODE_SIZE_PRECISIONS "f32;f64" CACHE STRING "f32 or f32;f64")
+set(CODE_SIZE_KINDS "real;complex;both" CACHE STRING "the kinds of programs")
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
@@ -52,7 +54,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/compiler.txt" "${compiler}\n")
 # code_size_programs(<library> <precision> [<link library>])
 function(code_size_programs lib prec)
   string(TOUPPER "${lib}" LIB)
-  foreach (kind real complex both)
+  foreach (kind ${CODE_SIZE_KINDS})
     set(program ${lib}-${kind}-${prec})
     add_executable(${program} ${repo}/benchmarks/code_size/main.c ${repo}/benchmarks/code_size/fft.c)
     target_compile_definitions(${program} PRIVATE FFT_LIB_${LIB})

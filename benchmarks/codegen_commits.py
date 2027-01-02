@@ -750,11 +750,13 @@ def make_lines(changed: dict, results: dict) -> list:
 
 
 def printable(name: str) -> str:
-    """A name for a line of a message, with ? for what a line cannot have."""
-    with contextlib.suppress(Error):
-        if split_names(name) == [name]:
-            return name
-    return re.sub(r"[<>()\[\],\s]", "?", name)
+    """A name for a line of a message, with ? for what a line cannot have. White
+    space is left out, because matches() ignores it."""
+    for text in (name, squash(name)):
+        with contextlib.suppress(Error):
+            if split_names(text) == [text]:
+                return text
+    return re.sub(r"[<>()\[\],]", "?", squash(name))
 
 
 # ---- the report ----

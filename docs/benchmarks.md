@@ -270,14 +270,26 @@ by up to 15%.
 | macOS, arm64 | no short transforms | 72 | 74 | 159 |
 | macOS, arm64 | no code for long transforms | 56 | 70 | 140 |
 | macOS, arm64 | no short transforms, no code for long ones | 37 | 47 | 98 |
+| macOS, arm64 | only real 1024 | 11 | 14 | 48 |
+| macOS, arm64 | only complex 1024 | 7.9 | 15 | 39 |
+| macOS, arm64 | only real 256, 480, 1024 and complex 512, 1024 | 23 | 41 | 82 |
 | Linux, x86-64 | default | 473 | 588 | 1143 |
 | Linux, x86-64 | SSE2 only | 145 | 194 | 370 |
 | Linux, x86-64 | AVX2 only | 358 | 186 | 591 |
 | Linux, x86-64 | no short transforms | 394 | 478 | 955 |
 | Linux, x86-64 | no code for long transforms | 256 | 346 | 686 |
 | Linux, x86-64 | no short transforms, no code for long ones | 176 | 237 | 498 |
-| Linux, x86-64 | SSE2 only, no code for long transforms | 55 | 94 | 180 |
+| Linux, x86-64 | SSE2 only, no short transforms, no code for long ones | 55 | 94 | 180 |
 | Linux, x86-64 | AVX2 only, no short transforms, no code for long ones | 115 | 53 | 216 |
+| Linux, x86-64 | only real 1024 | 54 | 72 | 230 |
+| Linux, x86-64 | SSE2, real 1024 only | 17 | 27 | 87 |
+| Linux, x86-64 | AVX2, real 1024 only | 29 | 17 | 102 |
+| Linux, x86-64 | only complex 1024 | 38 | 96 | 217 |
+| Linux, x86-64 | SSE2, complex 1024 only | 13 | 31 | 77 |
+| Linux, x86-64 | AVX2, complex 1024 only | 20 | 25 | 82 |
+| Linux, x86-64 | only real 256, 480, 1024 and complex 512, 1024 | 129 | 266 | 486 |
+| Linux, x86-64 | SSE2, real 256, 480, 1024 and complex 512, 1024 only | 34 | 108 | 179 |
+| Linux, x86-64 | AVX2, real 256, 480, 1024 and complex 512, 1024 only | 82 | 72 | 207 |
 | Linux, RISC-V | default | 412 | 216 | 708 |
 | Linux, RISC-V | scalar code only | 117 | 109 | 260 |
 | Linux, RISC-V | 256-bit RVV only | 165 | 102 | 314 |
@@ -306,6 +318,11 @@ by up to 15%.
   if the data do not fit in the L1 cache. All lengths still work, but long ones get slower. See
   [A library without the code for long
   transforms](tuning.md#a-library-without-the-code-for-long-transforms).
+- **Only some lengths.** `PFFFT_LENGTHS` names the lengths of the library. It has no others. With
+  only real or only complex lengths, the program has only transforms of this kind. In double
+  precision, complex 1024 has an array of 16 KiB. From this size on, the library has the code for
+  long transforms and the table of CPUs (3 KiB). See [A library for named
+  lengths](tuning.md#a-library-for-named-lengths).
 - **Single precision only.** `PFFFT_USE_TYPE_DOUBLE=OFF` makes the library smaller. It does not
   change a program that uses only `float`, because the linker leaves out the code for `double`
   anyway.

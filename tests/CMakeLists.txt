@@ -15,6 +15,14 @@ function(pffft_test_precisions target)
   endif()
 endfunction()
 
+# A library for named lengths (PFFFT_LENGTHS) has tests of its own. The other
+# tests use lengths that this library does not have.
+add_subdirectory(named_lengths)
+if (NOT "${PFFFT_LENGTHS}" STREQUAL "")
+  add_subdirectory(link)
+  return()
+endif()
+
 if (PFFFT_USE_FFTPACK)
   add_executable(test_fftpack_float ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.c ${PFFFT_SOURCE_DIR}/benchmarks/fftpack.h)
   target_compile_definitions(test_fftpack_float PRIVATE _USE_MATH_DEFINES TESTING_FFTPACK)

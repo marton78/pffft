@@ -46,6 +46,11 @@ option(PFFFT_DISABLE_WIDE "x86-64: single precision keeps its passes at 128 bits
 option(PFFFT_DISABLE_SHORT_TRANSFORMS "leave the functions for the shortest transforms out of the build? The library is smaller then, but these transforms are slower (see README)" OFF)
 option(PFFFT_DISABLE_LONG_TRANSFORMS "leave out the code that helps only transforms whose data do not fit in the L1 cache? The library is smaller then. All lengths still work, but these transforms are slower (see README)" OFF)
 option(PFFFT_ALL_KERNELS "keep the kernels that pffft chooses on no CPU in this build? The library is larger then. benchmarks/tune.py needs them to measure a new CPU (see docs/tuning.md)" OFF)
+# A project that includes pffft may set this as an ordinary variable too. Without
+# the policy CMP0126, set(... CACHE) would delete that variable.
+if (NOT DEFINED PFFFT_LENGTHS)
+  set(PFFFT_LENGTHS "" CACHE STRING "the only lengths that the library can transform, for example real:256,1024;complex:512. The library is smaller then. Empty: all lengths (see docs/tuning.md)")
+endif()
 
 # what to install?
 option(INSTALL_PFFFT      "install pffft to CMAKE_INSTALL_PREFIX?" ON)
@@ -99,6 +104,7 @@ include(cmake/simd_backend_probe.cmake)
 include(cmake/simd_dispatch.cmake)
 include(cmake/staged_objects.cmake)
 include(cmake/kernel_cxx.cmake)
+include(cmake/named_lengths.cmake)
 find_package(PAPI)
 
 
@@ -281,6 +287,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/sizes.hpp
   src/fft/math_constants.hpp
   src/fft/direction.hpp
+  src/fft/named_lengths.hpp
   src/fft/passes/pass_policy.hpp
   src/fft/passes/butterflies.hpp
   src/fft/passes/radix.hpp
@@ -297,6 +304,7 @@ set(PFFFT_FFT_HEADERS
   src/fft/steps/cplx_block8.hpp
   src/fft/split_top.hpp
   src/fft/factors.hpp
+  src/fft/named_radices.hpp
   src/fft/twiddles.hpp
   src/fft/passes/passes.hpp
   src/fft/split.hpp
@@ -357,6 +365,12 @@ if (PFFFT_DISABLE_LONG_TRANSFORMS)
 endif()
 if (PFFFT_ALL_KERNELS)
   target_compile_definitions(PFFFT PRIVATE PFFFT_ALL_KERNELS=1)
+endif()
+if (NOT "${PFFFT_LENGTHS}" STREQUAL "")
+  pffft_named_lengths(_definitions "${PFFFT_LENGTHS}")
+  target_compile_definitions(PFFFT PRIVATE ${_definitions})
+  string(REPLACE ";" ", " _definitions "${_definitions}")
+  message(STATUS "INFO: PFFFT has only the transforms of PFFFT_LENGTHS (${_definitions})")
 endif()
 pffft_simd_dispatch_apply(PFFFT)
 pffft_report_simd_backend(PFFFT)

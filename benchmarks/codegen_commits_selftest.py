@@ -106,6 +106,9 @@ def selftest_parser() -> bool:
             ("radf3<?>", "radf3<1>", True), ("radf3", "radf3<1>", False), ("f[ab]", "fa", False),
             ("passf8<0>", "passf8<0>/8", False)):
         ok &= check(cc.matches(pattern, name) == want, f"parser: {pattern} {'means' if want else 'does not mean'} {name}")
+    for name in ("split_top<3, 0>", '-Cobalt 100"', "-operator<", "a, b", "a) b"):
+        line = cc.printable(name)
+        ok &= check(cc.split_names(line) == [line] and cc.matches(line, name), f"parser: {name} can be written as {line}")
     return ok
 
 

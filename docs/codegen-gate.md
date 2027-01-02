@@ -53,6 +53,8 @@ fails, the change did something else than you expected.
   lines is allowed, so a long list takes several.
 - **Wildcards** in names are `*` and `?`. Each must match something. `*` alone stands for all functions
   and data objects, but not for the names in brackets: those must be written out.
+- **White space** in names does not count. Outside of brackets, leave it out: `-Cobalt100"` means the
+  string constant `Cobalt 100`, which clang-cl shows as a data object.
 - **A function with a new name** is not a change: `Codegen-Rename: old<*> -> new<*>`.
 - **A revert** needs lines too. `git revert` does not copy them, and the same functions change back.
 - A line that the gate cannot read is an error. So is a line that looks like a misspelled `Codegen:`.

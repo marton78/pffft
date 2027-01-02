@@ -174,7 +174,7 @@ template <class L> struct Setup : SETUP_STRUCT
   int Ncvec;
 
   /// Real or complex.
-  pffft_transform_t transform;
+  typename L::TransformKind transform;
 
   /// All twiddles, as the top of this file describes them.
   AlignedMemory memory;
@@ -260,7 +260,7 @@ template <class L> struct Setup : SETUP_STRUCT
   {
     Kind kind;
     kind.transform    = transform;
-    kind.real         = L::has_real && transform == PFFFT_REAL;
+    kind.real         = L::has_real && (!L::has_complex || transform == PFFFT_REAL);
     kind.vec_per_elem = kind.real ? 1 : 2;
     kind.radix6_max   = tuning.radix6_max;
 
