@@ -277,8 +277,6 @@ template <class L> struct Setup : SETUP_STRUCT
       thr.whole_lines_min   = tuning.whole_lines_min_complex;
     }
     if constexpr (L::has_wide) {
-      thr.rows_min = kind.real ? tuning.wide_rows_min_real : tuning.wide_rows_min_complex;
-      thr.rows_max = kind.real ? tuning.wide_rows_max_real : tuning.wide_rows_max_complex;
       // real transforms have no [re | im] kernels
       thr.ri_min  = kind.real ? size_t(-1) : tuning.wide_ri_min_complex;
       thr.ri4_max = tuning.wide_ri4_max_complex;
@@ -301,7 +299,6 @@ template <class L> struct Setup : SETUP_STRUCT
            (bytes >= t.prefetch_min / 2 ? PASS_PREFETCH_IF_FIRST : 0);
     if (L::whole_lines && bytes >= t.whole_lines_min) f |= PASS_WHOLE_LINES;
     if constexpr (L::has_wide) {
-      if (L::has_wide_rows && bytes >= t.rows_min && bytes <= t.rows_max) f |= PASS_TWO_ROWS;
       if (bytes >= t.ri_min)
         f |= (bytes <= t.ri4_max ? PASS_RE_IM_4 : 0) | (bytes <= t.ri6_max ? PASS_RE_IM_6 : 0) |
              (bytes <= t.ri8_max ? PASS_RE_IM_8 : 0);

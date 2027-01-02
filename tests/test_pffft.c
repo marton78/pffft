@@ -1281,54 +1281,39 @@ static int test_split_radix8(void)
   return ret;
 }
 
-/* The row kernels and the [re | im] kernels of single precision at 256 bits
-   (wide_rows_min_* and wide_rows_max_*, wide_ri_min_complex and
+/* The [re | im] kernels of single precision at 256 bits (wide_ri_min_complex and
    wide_ri*_max_complex of the tuning; x86-64 builds with AVX2 and FMA) give
    the same bits as the four-lane loops: every length from 32 to 16384
    points with a factor 2^5 or more, transformed with them at every size and
    without them, both directions, ordered and not, also split; all with four
-   lanes (eight_lanes_max_complex 0), whose loops these kernels replace.
-   Elsewhere the fields do nothing and the two agree trivially. Only a build
-   with PFFFT_ALL_KERNELS has the row kernels, so other builds leave them out
-   here. The setups run the variant of --variant. Returns 1 on failure. */
-static int test_rows_bits(void)
+   lanes (eight_lanes_max_complex 0), whose loops these kernels replace. Only
+   complex transforms have them. In other builds the fields do nothing and the
+   two agree trivially. The setups run the variant of --variant. Returns 1 on
+   failure. */
+static int test_ri_bits(void)
 {
-  static const char *what[] = { "the row kernels", "the [re | im] kernels" };
-#if defined(PFFFT_ALL_KERNELS)
-  const int first = 0;
-#else
-  const int first = 1;
-#endif
-  int n, a3, a5, k, split, kind, which, ret = 0, cases = 0;
-  for (which = first; which < 2; ++which)
+  int n, a3, a5, k, split, ret = 0, cases = 0;
   for (split = 0; split < 2; ++split)
-  for (kind = 0; kind < 2; ++kind)
   for (n = 32; n <= 16384; n *= 2)
   for (a3 = 1; n * a3 <= 16384; a3 *= 3)
   for (a5 = 1; n * a3 * a5 <= 16384; a5 *= 5) {
-    int N = n * a3 * a5, len = kind ? 2 * N : N;
+    int N = n * a3 * a5, len = 2 * N;
     pffft_tuning_t on, off;
     setup_t *s_on, *s_off;
     pffft_scalar *x, *y_on, *y_off, *w;
     PF(default_tuning)(&on, sizeof on);
     if (g_tuning) on.variant = g_tuning->variant;
     on.eight_lanes_max_complex = 0;
-    if (split) on.split_max_real = on.split_max_complex = 1024;
+    if (split) on.split_max_complex = 1024;
     off = on;
-    if (which == 0) {
-      on.wide_rows_min_real = on.wide_rows_min_complex = 0;
-      on.wide_rows_max_real = on.wide_rows_max_complex = (size_t)-1;
-      off.wide_rows_min_real = off.wide_rows_min_complex = (size_t)-1;
-    } else {
-      on.wide_ri_min_complex = 0;
-      on.wide_ri4_max_complex = on.wide_ri6_max_complex = on.wide_ri8_max_complex = (size_t)-1;
-      off.wide_ri_min_complex = (size_t)-1;
-    }
-    s_on = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &on);
-    s_off = PF(new_setup_tuned)(N, kind ? PFFFT_COMPLEX : PFFFT_REAL, &off);
+    on.wide_ri_min_complex = 0;
+    on.wide_ri4_max_complex = on.wide_ri6_max_complex = on.wide_ri8_max_complex = (size_t)-1;
+    off.wide_ri_min_complex = (size_t)-1;
+    s_on = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &on);
+    s_off = PF(new_setup_tuned)(N, PFFFT_COMPLEX, &off);
     /* every length here is valid in every build */
     if (!s_on || !s_off || (g_variant && strcmp(PF(variant_in_use)(s_on), g_variant) != 0)) {
-      printf("%s %d: %s\n", kind ? "complex" : "real", N, s_on && s_off ? "not the forced SIMD variant" : "no setup");
+      printf("complex %d: %s\n", N, s_on && s_off ? "not the forced SIMD variant" : "no setup");
       PF(destroy_setup)(s_on);
       PF(destroy_setup)(s_off);
       ret = 1;
@@ -1349,9 +1334,8 @@ static int test_rows_bits(void)
         PF(transform)(s_off, x, y_off, w, dir);
       }
       if (memcmp(y_on, y_off, (size_t)len * sizeof *x)) {
-        printf("%s %d%s, %s %s: %s changed the bits\n", kind ? "complex" : "real", N,
-               split ? " (split)" : "", k & 1 ? "backward" : "forward", k < 2 ? "ordered" : "unordered",
-               what[which]);
+        printf("complex %d%s, %s %s: the [re | im] kernels changed the bits\n", N,
+               split ? " (split)" : "", k & 1 ? "backward" : "forward", k < 2 ? "ordered" : "unordered");
         ret = 1;
       }
     }
@@ -1363,8 +1347,7 @@ static int test_rows_bits(void)
     PF(destroy_setup)(s_on);
     PF(destroy_setup)(s_off);
   }
-  if (!ret) printf("the %s[re | im] kernels gave the same bits as the four-lane loops (%d setups)\n",
-                   first ? "" : "row and ", cases);
+  if (!ret) printf("the [re | im] kernels gave the same bits as the four-lane loops (%d setups)\n", cases);
   return ret;
 }
 
@@ -1377,7 +1360,8 @@ static int test_rows_bits(void)
    and variant (the other options do not apply), with four lanes
    (eight_lanes_max_complex 0): PFFFT_DISABLE_WIDE leaves out eight lanes too.
    No transform begins with radix 8, so that the hashes do not depend on the
-   CPU. */
+   CPU. "all" is whole-lines=all, prefetch=all and ri=all together: some
+   kernels have all three. */
 static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t n)
 {
   const unsigned char *b = (const unsigned char *)p;
@@ -1387,7 +1371,7 @@ static unsigned long long hash_bytes(unsigned long long h, const void *p, size_t
 
 static int print_hashes(void)
 {
-  static const char *names[] = { "default", "rows=all", "split", "whole-lines=all", "prefetch=all", "ri=all" };
+  static const char *names[] = { "default", "split", "whole-lines=all", "prefetch=all", "ri=all", "all" };
   int t, kind, n, a3, a5, k;
   for (t = 0; t < 6; ++t)
   for (kind = 0; kind < 2; ++kind) {
@@ -1403,16 +1387,10 @@ static int print_hashes(void)
       PF(default_tuning)(&tu, sizeof tu);
       tu.eight_lanes_max_complex = 0;
       tu.split_radix8_min_complex = (size_t)-1;
-      if (t == 1) {
-        tu.wide_rows_min_real = tu.wide_rows_min_complex = 0;
-        tu.wide_rows_max_real = tu.wide_rows_max_complex = (size_t)-1;
-      } else if (t == 2) {
-        tu.split_max_real = tu.split_max_complex = 1024;
-      } else if (t == 3) {
-        tu.whole_lines_min_real = tu.whole_lines_min_complex = 0;
-      } else if (t == 4) {
-        tu.prefetch_min_real = tu.prefetch_min_complex = 0;
-      } else if (t == 5) {
+      if (t == 1) tu.split_max_real = tu.split_max_complex = 1024;
+      if (t == 2 || t == 5) tu.whole_lines_min_real = tu.whole_lines_min_complex = 0;
+      if (t == 3 || t == 5) tu.prefetch_min_real = tu.prefetch_min_complex = 0;
+      if (t == 4 || t == 5) {
         tu.wide_ri_min_complex = 0;
         tu.wide_ri4_max_complex = tu.wide_ri6_max_complex = tu.wide_ri8_max_complex = (size_t)-1;
       }
@@ -1466,9 +1444,6 @@ static int print_hashes(void)
                          its blocks one split level at a time
      --level-sweeps=none every split transform does it in one sweep over all
                          levels where it can (with --split: at every size)
-     --rows=all          the 256-bit row kernels (x86-64, AVX2 and FMA, float)
-                         run at every size, in a build with PFFFT_ALL_KERNELS
-     --rows=none         they never run
      --ri=all            the [re | im] kernels (x86-64, AVX2 and FMA, float)
                          run at every size
      --ri=none           they never run
@@ -1531,11 +1506,6 @@ int main(int argc, char **argv)
       tuning.split_level_sweeps_min_real = tuning.split_level_sweeps_min_complex = 0;
     } else if (!strcmp(argv[i], "--level-sweeps=none")) {
       tuning.split_level_sweeps_min_real = tuning.split_level_sweeps_min_complex = (size_t)-1;
-    } else if (!strcmp(argv[i], "--rows=all")) {
-      tuning.wide_rows_min_real = tuning.wide_rows_min_complex = 0;
-      tuning.wide_rows_max_real = tuning.wide_rows_max_complex = (size_t)-1;
-    } else if (!strcmp(argv[i], "--rows=none")) {
-      tuning.wide_rows_min_real = tuning.wide_rows_min_complex = (size_t)-1;
     } else if (!strcmp(argv[i], "--ri=all")) {
       tuning.wide_ri_min_complex = 0;
       tuning.wide_ri4_max_complex = tuning.wide_ri6_max_complex = tuning.wide_ri8_max_complex = (size_t)-1;
@@ -1591,7 +1561,7 @@ int main(int argc, char **argv)
   if (g_expect_eight_lanes) return test_eight_lanes() | test_eight_lanes_split() | test_split_radix8();
   if (g_expect_split_radix8) return test_split_radix8();
 
-  resTuning = test_tuning() | test_rows_bits() | test_eight_lanes() | test_eight_lanes_split() | test_split_radix8() | test_cpu_describe();
+  resTuning = test_tuning() | test_ri_bits() | test_eight_lanes() | test_eight_lanes_split() | test_split_radix8() | test_cpu_describe();
 
   resNextPw2 = 0;
   resIsPw2 = 0;

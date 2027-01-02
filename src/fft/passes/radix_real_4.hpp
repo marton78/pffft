@@ -14,8 +14,8 @@ what a real pass computes and in which order a block is stored. `CplxPass` in `r
 `call()` and the other parts of these structs.
 
 `butterflies.hpp` explains rows, blocks, legs and pairs, the names of the variables, and where the
-twiddles of a leg and a pair are in `wa`. It also has `keep_pointers()` and the functions
-`wide_...()`. `pass_policy.hpp` has the flags, `with_flags()`, `prefetch()` and `prefetch_rows()`.
+twiddles of a leg and a pair are in `wa`. `pass_policy.hpp` has the flags, `with_line_flags()`,
+`prefetch()` and `prefetch_rows()`.
 The macros compute with whole vectors. `simd/pf_ops.h` defines them. For example, `SVMADD(f,v,c)` is
 `c+f*v` and `SVNMADD(f,v,c)` is `c-f*v`, where f is a scalar. `VCPLXMUL(ar,ai,br,bi)` multiplies the
 complex number in ar and ai by b and overwrites ar and ai with the product. `VCPLXMULCONJ` does the
@@ -32,7 +32,6 @@ same with the conjugate of b.
 #include "../direction.hpp"
 #include "../layout.hpp"
 #include "../math_constants.hpp"
-#include "butterflies.hpp"
 #include "pass_policy.hpp"
 #include "radix.hpp"
 
@@ -43,7 +42,7 @@ namespace {
 The real pass of radix 4. It handles any `ido`, odd or even.
 
 For each block, there are three parts: the first elements of the rows, the pairs, and the last
-elements if `ido` is even. FFTPACK has one loop over all blocks for each part. The pass has four
+elements if `ido` is even. FFTPACK has one loop over all blocks for each part. The pass has three
 versions of these loops. `bodyf()` and `bodyb()` choose one of them:
 
 - **the loops of FFTPACK**, in `bodyf()` and `bodyb()`
@@ -51,10 +50,8 @@ versions of these loops. `bodyf()` and `bodyb()` choose one of them:
   next block
 - **whole lines**, also in `rowsf()` and `rowsb()`: block by block, and the stores fill whole cache
   lines
-- **two rows per register**, in `rows2f()` and `rows2b()`: two blocks at a time, in registers of
-  twice the width
 
-All four versions do the same operations on the values of a lane, so their results are the same
+All three versions do the same operations on the values of a lane, so their results are the same
 bits.
 
 ## When the pass goes block by block
@@ -81,9 +78,8 @@ With `PASS_WHOLE_LINES` the limits do not count: the pass goes block by block fo
 
     0                   no flags
     PASS_WHOLE_LINES    only if L::whole_lines
-    PASS_TWO_ROWS       only if L::has_wide_rows and wide_real_rows
 
-If `L::prefetch` is set, `PASS_PREFETCH` can be added to each of the three. But most builds have
+If `L::prefetch` is set, `PASS_PREFETCH` can be added to both. But most builds have
 the kernels for whole lines only with it (`with_line_flags()` in `pass_policy.hpp`).
 
 In the inlined functions, `flags` and `lines` are arguments and not template parameters as in the
@@ -95,18 +91,13 @@ more, and the loop for longer rows gets shorter.
 */
 template <class L> struct RealPass<L, 4>
 {
-  using Ops     = Ops_t<L>;
-  using Vec     = Vec_t<L>;
-  using Reg     = Reg_t<L>;
-  using Scalar  = Scalar_t<L>;
-  using Wide    = Wide_t<L>;
-  using WideVec = WideVec_t<L>;
+  using Ops    = Ops_t<L>;
+  using Vec    = Vec_t<L>;
+  using Reg    = Reg_t<L>;
+  using Scalar = Scalar_t<L>;
 
   /// The vectors in a cache line of 64 bytes: 4 or 2 in the layouts that have `PASS_WHOLE_LINES`.
   static constexpr int per_line = 64 / sizeof(Vec);
-
-  /// Whether the kernels with `PASS_TWO_ROWS` are built.
-  static constexpr bool wide_rows = L::has_wide_rows && wide_real_rows;
 
   /// `bodyf()` and `bodyb()` go block by block if `ido` is even, a row has at most `row_max_bytes`,
   /// and the input of the pass has at least `block_loop_min_bytes`. The comment of the struct gives
@@ -451,82 +442,13 @@ template <class L> struct RealPass<L, 4>
   }
 
   /**
-  The loops of the forward pass with two rows per register, for an even `ido` > 2 and an even `l1`.
-
-  Each step handles two blocks, one after the other in the output. A register has the vectors of
-  both blocks (`L::has_wide` in `layout.hpp`). The inputs for the second block are `ido` vectors
-  after those for the first one, and its outputs 4*`ido` vectors after those of the first one. The
-  first and the last elements are computed for one block at a time, with one vector per register.
-
-  @param ido, l1        the vectors in a row, and the number of blocks
-  @param cc, ch         the input and the output
-  @param wa1, wa2, wa3  the twiddles of the legs 1 to 3
-  @param flags          the flags. Only `PASS_PREFETCH` has an effect.
-  */
-  static ALWAYS_INLINE(void) rows2f(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                    const Scalar* RESTRICT wa3, const int flags)
-  {
-    const int leg_size = l1 * ido;
-    for (int k = 0; k < leg_size; k += 2 * ido) {
-      const Vec*    leg0  = cc + k;
-      Vec* RESTRICT block = ch + 4 * k;
-      // the pairs of the legs 0 and 2; those of the legs 1 and 3 are leg_size after them
-      const Vec *x0 = leg0 + 1, *x2 = x0 + 2 * leg_size;
-      // the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3
-      Vec *y0 = block + 1, *y2 = block + 2 * ido + 1;
-      Vec *y1 = block + 2 * ido - 3, *y3 = block + 4 * ido - 3;
-      firstf(leg0, leg_size, block, ido);
-      firstf(leg0 + ido, leg_size, block + 4 * ido, ido);
-      for (int i = 2; i < ido; i += 2, x0 += 2, x2 += 2, y0 += 2, y2 += 2, y1 -= 2, y3 -= 2) {
-        if (flags & PASS_PREFETCH) {
-          prefetch<L, +1>(y0, y0 + 4 * ido, y2, y2 + 4 * ido);
-          prefetch<L, -1>(y1, y1 + 4 * ido, y3, y3 + 4 * ido);
-        }
-        // The same butterfly as in bflyf(), for two blocks.
-        WideVec cr1 = Wide::load2(x0 + leg_size, x0 + leg_size + ido);
-        WideVec ci1 = Wide::load2(x0 + leg_size + 1, x0 + leg_size + ido + 1);
-        wide_cplxmulconj<L>(cr1, ci1, wa1 + i - 2);
-        WideVec cr2 = Wide::load2(x2, x2 + ido);
-        WideVec ci2 = Wide::load2(x2 + 1, x2 + ido + 1);
-        wide_cplxmulconj<L>(cr2, ci2, wa2 + i - 2);
-        WideVec cr3 = Wide::load2(x2 + leg_size, x2 + leg_size + ido);
-        WideVec ci3 = Wide::load2(x2 + leg_size + 1, x2 + leg_size + ido + 1);
-        wide_cplxmulconj<L>(cr3, ci3, wa3 + i - 2);
-        const WideVec xr0 = Wide::load2(x0, x0 + ido);
-        const WideVec xi0 = Wide::load2(x0 + 1, x0 + ido + 1);
-        const WideVec tr1 = Wide::add(cr1, cr3);
-        const WideVec tr4 = Wide::sub(cr3, cr1);
-        const WideVec tr2 = Wide::add(xr0, cr2);
-        const WideVec tr3 = Wide::sub(xr0, cr2);
-        Wide::store2(y0, y0 + 4 * ido, Wide::add(tr1, tr2));
-        Wide::store2(y3, y3 + 4 * ido, Wide::sub(tr2, tr1));
-        const WideVec ti1 = Wide::add(ci1, ci3);
-        const WideVec ti4 = Wide::sub(ci1, ci3);
-        Wide::store2(y2, y2 + 4 * ido, Wide::add(ti4, tr3));
-        Wide::store2(y1, y1 + 4 * ido, Wide::sub(tr3, ti4));
-        const WideVec ti2 = Wide::add(xi0, ci2);
-        const WideVec ti3 = Wide::sub(xi0, ci2);
-        Wide::store2(y0 + 1, y0 + 4 * ido + 1, Wide::add(ti1, ti2));
-        Wide::store2(y3 + 1, y3 + 4 * ido + 1, Wide::sub(ti1, ti2));
-        Wide::store2(y2 + 1, y2 + 4 * ido + 1, Wide::add(tr4, ti3));
-        Wide::store2(y1 + 1, y1 + 4 * ido + 1, Wide::sub(tr4, ti3));
-        keep_pointers(x0, x2, y0, y2, y1, y3);
-      }
-      lastf(leg0, leg_size, block, ido);
-      lastf(leg0 + ido, leg_size, block + 4 * ido, ido);
-    }
-  }
-
-  /**
   The loops of the forward pass. The function takes the first of these cases that applies:
 
-  1. With `PASS_TWO_ROWS`: `rows2f()`.
-  2. With `PASS_WHOLE_LINES` and an even `ido`: `rowsf()`. It stores whole lines if `ido` is a
+  1. With `PASS_WHOLE_LINES` and an even `ido`: `rowsf()`. It stores whole lines if `ido` is a
      multiple of `per_line`. Otherwise a row does not consist of whole lines, and it stores the
      outputs of each butterfly at once.
-  3. With an even `ido` within the limits for the loops block by block: `rowsf()`.
-  4. Otherwise: one loop over all blocks for the first elements, one for the pairs and one for the
+  2. With an even `ido` within the limits for the loops block by block: `rowsf()`.
+  3. Otherwise: one loop over all blocks for the first elements, one for the pairs and one for the
      last elements. If `ido` is 1, there are only first elements. If it is 2, there are no pairs. If
      it is 3, each row has one pair, and the loop over the pairs is written without an inner loop.
 
@@ -540,13 +462,6 @@ template <class L> struct RealPass<L, 4>
                                    const Scalar* RESTRICT wa3, const int flags)
   {
     const int leg_size = l1 * ido;
-    if constexpr (wide_rows) {
-      if (flags & PASS_TWO_ROWS) {
-        assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
-        rows2f(ido, l1, cc, ch, wa1, wa2, wa3, flags);
-        return;
-      }
-    }
     if (ido % 2 == 0 && (flags & PASS_WHOLE_LINES)) {
       if (ido % per_line == 0) rowsf(ido, l1, cc, ch, wa1, wa2, wa3, flags, true);
       else rowsf(ido, l1, cc, ch, wa1, wa2, wa3, flags, false);
@@ -750,80 +665,8 @@ template <class L> struct RealPass<L, 4>
     }
   }
 
-  /**
-  The loops of the backward pass with two rows per register, for an even `ido` > 2 and an even `l1`.
-
-  Each step handles two blocks, as in `rows2f()`. The inputs for the second block are 4*`ido`
-  vectors after those for the first one, and its outputs `ido` vectors after those of the first one.
-
-  @param ido, l1        the vectors in a row, and the number of blocks
-  @param cc, ch         the input and the output
-  @param wa1, wa2, wa3  the twiddles of the legs 1 to 3
-  @param flags          the flags. Only `PASS_PREFETCH` has an effect.
-  */
-  static ALWAYS_INLINE(void) rows2b(int ido, int l1, const Vec* RESTRICT cc, Vec* RESTRICT ch,
-                                    const Scalar* RESTRICT wa1, const Scalar* RESTRICT wa2,
-                                    const Scalar* RESTRICT wa3, const int flags)
-  {
-    const int leg_size = l1 * ido;
-    for (int k = 0; k < leg_size; k += 2 * ido) {
-      const Vec* block = cc + 4 * k;
-      Vec*       leg0  = ch + k;
-      // the pairs of the rows 0 and 2 and the mirrored pairs of the rows 1 and 3
-      const Vec *x0 = block + 1, *x2 = block + 2 * ido + 1;
-      const Vec *x3 = block + 4 * ido - 3, *x1 = block + 2 * ido - 3;
-      // the pairs of the legs
-      Vec *y0 = leg0 + 1, *y1 = y0 + leg_size, *y2 = y0 + 2 * leg_size, *y3 = y0 + 3 * leg_size;
-      firstb(block, ido, leg0, leg_size);
-      firstb(block + 4 * ido, ido, leg0 + ido, leg_size);
-      for (int i  = 2; i < ido;
-           i += 2, x0 += 2, x2 += 2, x3 -= 2, x1 -= 2, y0 += 2, y1 += 2, y2 += 2, y3 += 2)
-      {
-        if (flags & PASS_PREFETCH)
-          prefetch<L, +1>(y0, y0 + ido, y1, y1 + ido, y2, y2 + ido, y3, y3 + ido);
-        const WideVec x0r = Wide::load2(x0, x0 + 4 * ido),
-                      x0i = Wide::load2(x0 + 1, x0 + 4 * ido + 1);
-        const WideVec x2r = Wide::load2(x2, x2 + 4 * ido),
-                      x2i = Wide::load2(x2 + 1, x2 + 4 * ido + 1);
-        const WideVec x3r = Wide::load2(x3, x3 + 4 * ido),
-                      x3i = Wide::load2(x3 + 1, x3 + 4 * ido + 1);
-        const WideVec x1r = Wide::load2(x1, x1 + 4 * ido),
-                      x1i = Wide::load2(x1 + 1, x1 + 4 * ido + 1);
-        // The same butterfly as in bflyb(), for two blocks.
-        const WideVec tr1 = Wide::sub(x0r, x3r);
-        const WideVec tr2 = Wide::add(x0r, x3r);
-        const WideVec ti4 = Wide::sub(x2r, x1r);
-        const WideVec tr3 = Wide::add(x2r, x1r);
-        Wide::store2(y0, y0 + ido, Wide::add(tr2, tr3));
-        WideVec       cr2 = Wide::sub(tr2, tr3);
-        const WideVec ti3 = Wide::sub(x2i, x1i);
-        const WideVec tr4 = Wide::add(x2i, x1i);
-        WideVec       cr1 = Wide::sub(tr1, tr4);
-        WideVec       cr3 = Wide::add(tr1, tr4);
-        const WideVec ti1 = Wide::add(x0i, x3i);
-        const WideVec ti2 = Wide::sub(x0i, x3i);
-        Wide::store2(y0 + 1, y0 + ido + 1, Wide::add(ti2, ti3));
-        WideVec ci2 = Wide::sub(ti2, ti3);
-        WideVec ci1 = Wide::add(ti1, ti4);
-        WideVec ci3 = Wide::sub(ti1, ti4);
-        wide_cplxmul<L, PFFFT_BACKWARD>(cr1, ci1, wa1 + i - 2);
-        Wide::store2(y1, y1 + ido, cr1);
-        Wide::store2(y1 + 1, y1 + ido + 1, ci1);
-        wide_cplxmul<L, PFFFT_BACKWARD>(cr2, ci2, wa2 + i - 2);
-        Wide::store2(y2, y2 + ido, cr2);
-        Wide::store2(y2 + 1, y2 + ido + 1, ci2);
-        wide_cplxmul<L, PFFFT_BACKWARD>(cr3, ci3, wa3 + i - 2);
-        Wide::store2(y3, y3 + ido, cr3);
-        Wide::store2(y3 + 1, y3 + ido + 1, ci3);
-        keep_pointers(x0, x2, x3, x1, y0, y1, y2, y3);
-      }
-      lastb(block, ido, leg0, leg_size);
-      lastb(block + 4 * ido, ido, leg0 + ido, leg_size);
-    }
-  }
-
-  /// The loops of the backward pass. The cases are those of `bodyf()`, with `rows2b()` and
-  /// `rowsb()`. On 64-bit Arm, there is one more loop without an inner loop, for `ido` = 4.
+  /// The loops of the backward pass. The cases are those of `bodyf()`, with `rowsb()`. On 64-bit
+  /// Arm, there is one more loop without an inner loop, for `ido` = 4.
   /// @param ido, l1        the vectors in a row, and the number of blocks
   /// @param cc, ch         the input and the output
   /// @param wa1, wa2, wa3  the twiddles of the legs 1 to 3
@@ -833,13 +676,6 @@ template <class L> struct RealPass<L, 4>
                                    const Scalar* RESTRICT wa3, const int flags)
   {
     const int leg_size = l1 * ido;
-    if constexpr (wide_rows) {
-      if (flags & PASS_TWO_ROWS) {
-        assume(ido % 2 == 0 && ido > 2 && l1 % 2 == 0);
-        rows2b(ido, l1, cc, ch, wa1, wa2, wa3, flags);
-        return;
-      }
-    }
     if (ido % 2 == 0 && (flags & PASS_WHOLE_LINES)) {
       if (ido % per_line == 0) rowsb(ido, l1, cc, ch, wa1, wa2, wa3, flags, true);
       else rowsb(ido, l1, cc, ch, wa1, wa2, wa3, flags, false);
@@ -911,7 +747,7 @@ template <class L> struct RealPass<L, 4>
     bodyb(ido, l1, cc, ch, wa1, wa2, wa3, F);
   }
 
-  /// Runs the pass, with the kernel for its flags. `with_kernel_flags()` picks the kernel.
+  /// Runs the pass, with the kernel for its flags.
   /// @tparam D          forward or backward
   /// @param flags       the flags of the pass
   /// @param ido, l1     the vectors in a row, and the number of blocks
@@ -921,42 +757,10 @@ template <class L> struct RealPass<L, 4>
   static ALWAYS_INLINE(void) call(int flags, int ido, int l1, const Vec* RESTRICT cc,
                                   Vec* RESTRICT ch, const Scalar* wa)
   {
-    with_kernel_flags(flags, ido, l1, [&](auto F) ALWAYS_INLINE_LAMBDA {
+    with_line_flags<L, 0, PASS_WHOLE_LINES, true>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
       if constexpr (D == PFFFT_FORWARD) radf4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
       else radb4<F>(ido, l1, cc, ch, wa, wa + ido, wa + 2 * ido);
     });
-  }
-
-private:
-  /**
-  Finds the flags F of the kernel for a pass and passes them to a function, like `with_flags()` in
-  `pass_policy.hpp`. The function is the argument `call`. This is not the function `call()` of the
-  struct.
-
-  F has `PASS_TWO_ROWS` if all of these conditions hold:
-  - the layout has kernels for this flag (`wide_rows`);
-  - the pass has this flag, but not `PASS_WHOLE_LINES`;
-  - the rows have pairs, and the blocks can be taken two at a time: `ido` is even and > 2, and `l1`
-    is even.
-
-  Otherwise F has `PASS_WHOLE_LINES` if the pass has it. `PASS_PREFETCH` is kept in both cases.
-
-  @tparam Call    the type of `call`
-  @param flags    the flags of the pass
-  @param ido, l1  the vectors in a row, and the number of blocks
-  @param call     the function to call. Its argument is an object of the type `FlagSet<F>`, which
-                  has F as a compile-time constant.
-  */
-  template <class Call>
-  static ALWAYS_INLINE(void) with_kernel_flags(int flags, int ido, int l1, const Call& call)
-  {
-    if (wide_rows && (flags & (PASS_TWO_ROWS | PASS_WHOLE_LINES)) == PASS_TWO_ROWS &&
-        ido % 2 == 0 && ido > 2 && l1 % 2 == 0)
-    {
-      with_flags<L, PASS_TWO_ROWS, PASS_PREFETCH>(flags, call);
-    } else {
-      with_line_flags<L, 0, PASS_WHOLE_LINES, true>(flags, call);
-    }
   }
 };
 }  // namespace

@@ -160,8 +160,7 @@ two exceptions:
 
 PASS_PREFETCH, PASS_PREFETCH_IF_FIRST and PASS_WHOLE_LINES only help if the data do not fit in the
 L1 cache. A build without long_transform_code (pffft_config.h) has no kernels for them. It keeps the
-other flags: PASS_TWO_ROWS is for arrays that fit in the L1 cache, and PASS_RE_IM_* helps at nearly
-all sizes.
+other flags: PASS_RE_IM_* helps at nearly all sizes.
 */
 
 namespace {
@@ -177,17 +176,12 @@ constexpr int PASS_PREFETCH_IF_FIRST = 2;
 /// Set for arrays of at least `whole_lines_min` bytes.
 constexpr int PASS_WHOLE_LINES = 4;
 
-/// A pass of radix 4 with twiddles works on two blocks at a time. Each 256-bit register holds a
-/// vector of the first block and the same vector of the second block (`butterflies.hpp`). Set for
-/// arrays of `rows_min` to `rows_max` bytes. The flag has no effect if the pass has
-/// `PASS_WHOLE_LINES` too, or if the number of blocks (`l1`) is odd. Only layouts with
-/// `L::has_wide_rows` have such kernels, and the passes of real transforms only if `wide_real_rows`
-/// is true too (`pffft_config.h`).
-constexpr int PASS_TWO_ROWS = 8;
-
 /// The last pass of a complex transform holds the real and the imaginary vector of an element in
 /// one 256-bit register, [re | im] (`butterflies.hpp`). There is one flag for each radix that the
 /// last pass can have. This one is for radix 4. Set for arrays of `ri_min` to `ri4_max` bytes.
+///
+/// No flag has the value 8. A flag that was deleted had it. The other flags keep their values,
+/// because the names of the kernels contain them (`passf4<16>`).
 constexpr int PASS_RE_IM_4 = 16;
 
 /// `PASS_RE_IM_4` for radix 6. Set for arrays of `ri_min` to `ri6_max` bytes.
@@ -206,9 +200,7 @@ size (docs/tuning.md).
 
 @param flags  the flags of this pass from the setup
 @returns `PASS_PREFETCH` if `flags` has `PASS_PREFETCH_IF_FIRST`, and `PASS_WHOLE_LINES` if `flags`
-         has `PASS_WHOLE_LINES`. All other flags are removed. `PASS_TWO_ROWS` would have no effect,
-         because this pass has only one block (`l1` is 1). But if `PASS_TWO_ROWS` stays, Clang
-         compiles the function that calls the passes to more instructions.
+         has `PASS_WHOLE_LINES`. All other flags are removed.
 */
 constexpr int first_pass_flags(int flags)
 {
@@ -237,7 +229,6 @@ template <class L> constexpr int one_pair_flags(int flags)
 template <class L>
 constexpr int layout_flags =
     (L::prefetch ? PASS_PREFETCH : 0) | (L::whole_lines ? PASS_WHOLE_LINES : 0) |
-    (L::has_wide_rows ? PASS_TWO_ROWS : 0) |
     (L::has_wide ? PASS_RE_IM_4 | PASS_RE_IM_6 | PASS_RE_IM_8 : 0);
 
 /// A set of flags as a type. An object of this type converts to the int `F`. This int is a
@@ -333,7 +324,6 @@ values for real and for complex transforms:
     member              flag                                   field of pffft_tuning_t
     prefetch_min        PASS_PREFETCH, PASS_PREFETCH_IF_FIRST  prefetch_min_*
     whole_lines_min     PASS_WHOLE_LINES                       whole_lines_min_*
-    rows_min, rows_max  PASS_TWO_ROWS                          wide_rows_min_*, wide_rows_max_*
     ri_min              PASS_RE_IM_4, _6 and _8                wide_ri_min_complex
     ri4_max             PASS_RE_IM_4                           wide_ri4_max_complex
     ri6_max             PASS_RE_IM_6                           wide_ri6_max_complex
@@ -343,8 +333,7 @@ The * stands for `real` or `complex`. Real transforms have no [re | im] kernels:
 is SIZE_MAX, which means never.
 
 @tparam Wide  the constant `L::has_wide` of the layout. If it is false, the layout has no kernels
-              for `PASS_TWO_ROWS` and `PASS_RE_IM_*`, and this struct lacks the members for these
-              flags.
+              for `PASS_RE_IM_*`, and this struct lacks the members for these flags.
 */
 template <bool Wide>
 struct PassThresholds
@@ -357,7 +346,6 @@ struct PassThresholds
 template <>
 struct PassThresholds<true> : PassThresholds<false>
 {
-  size_t rows_min, rows_max;
   size_t ri_min, ri4_max, ri6_max, ri8_max;
 };
 }  // namespace

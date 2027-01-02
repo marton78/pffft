@@ -261,9 +261,6 @@ struct Layout
   /// `all_kernels`.
   static constexpr bool beside_eight = !all_kernels && Lanes == 4 && BackendT::has_eight;
 
-  /// Whether the passes have kernels with two rows per wide register (`PASS_TWO_ROWS`).
-  static constexpr bool has_wide_rows = has_wide && !beside_eight;
-
   /// Whether the backend has instructions that load or store interleaved complex numbers. The
   /// macros `INTERLEAVE2_AT` and `UNINTERLEAVE2_AT` then use them.
   static constexpr bool interleaved_access = HasInterleavedAccess<Ops>::value;

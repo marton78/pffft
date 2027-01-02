@@ -17,8 +17,7 @@ parameter `L` is the layout. docs/glossary.md explains the terms.
 This file has what more than one of these structs needs:
 - `add_signed()`, `sub_signed()`: an addition whose sign depends on the direction of the transform;
 - `store_element()`: stores a complex result, interleaved or not;
-- `wide_...()`: operations on 256-bit registers that hold two vectors;
-- `keep_pointers()`: stops an optimization of Clang that makes some loops slower.
+- `wide_...()`: operations on 256-bit registers that hold two vectors.
 
 All these functions are always inlined. The butterfly of a radix is not here. It is a function in
 the struct of the radix, such as `CplxPass<L, 3>::bfly()`, and is always inlined too.
@@ -175,41 +174,22 @@ L::has_wide says whether the layout L has such kernels, and the struct L::Wide h
 the layout for float on x86-64 with AVX2 and FMA has such kernels. If the macro PFFFT_DISABLE_WIDE
 is defined, pffft has no such kernels.
 
-The data in memory is the same as for the other kernels, with four lanes per vector. There are two
-ways to choose the two vectors for a register. [a | b] is a register with the vector a in its lower
-half and b in its upper half.
+The data in memory is the same as for the other kernels, with four lanes per vector. A register
+holds one complex element, [re | im]: the real vector is in its lower half, and the imaginary vector
+in its upper half. The last pass of a complex transform uses this form, if it has radix 4, 6 or 8.
+The flags are PASS_RE_IM_4, PASS_RE_IM_6 and PASS_RE_IM_8 (pass_policy.hpp).
 
-1. Two rows per register (the flag PASS_TWO_ROWS in pass_policy.hpp), in the complex and the real
-   passes of radix 4 that have twiddles (ido > 2). Only layouts with L::has_wide_rows have them:
+The two vectors are neighbours in memory, so one 256-bit load or store is enough. To multiply an
+element by i, the two halves must change places, and one of them its sign. That takes one more
+instruction per butterfly than in the ordinary kernels in radix 4, and a few more in radix 6 and 8.
 
-       [vector i of a row of block k | vector i of the same row of block k+1]
+In the last pass, each row is only one element, and all twiddles are 1. So this pass does not
+multiply by twiddles. The other passes do. In the form [re | im], each multiplication by a twiddle
+would need three more instructions to give the same bits as in the ordinary kernels: one that swaps
+the halves of a register, and two that combine halves of two registers. So the other passes do not
+use this form.
 
-   On the side with legs, these are the neighbouring rows k and k+1 of a leg. All rows of a leg use
-   the same twiddles, so one twiddle is right for the whole register. In memory, the two vectors are
-   ido vectors apart on the side with legs, and 4*ido vectors apart on the side with blocks, because
-   a block has 4 rows. So the two halves of a register are loaded and stored separately (Wide::load2
-   and Wide::store2). On x86 this takes a normal load or store for the lower half, and vinsertf128
-   or vextractf128 with a memory operand for the upper half. No other instructions for moving data
-   are necessary. These kernels need an even number of blocks (l1), because they take two blocks at
-   a time. If l1 is odd, the pass runs an ordinary kernel, with one vector per register.
-
-2. One element per register (the flags PASS_RE_IM_4, PASS_RE_IM_6 and PASS_RE_IM_8, for the radices
-   4, 6 and 8), in the last pass of a complex transform:
-
-       [re | im]    the real and the imaginary vector of one element
-
-   The two vectors are neighbours in memory, so one 256-bit load or store is enough. To multiply an
-   element by i, the two halves must change places, and one of them its sign. That takes one more
-   instruction per butterfly than in the ordinary kernels in radix 4, and a few more in radix 6 and
-   8. In the last pass, each row is only one element, and all twiddles are 1. So this pass does not
-   multiply by twiddles. The other passes do. In the form [re | im], each multiplication by a
-   twiddle would need three more instructions to give the same bits as in the ordinary kernels: one
-   that swaps the halves of a register, and two that combine halves of two registers. So the other
-   passes do not use this form.
-
-A third way would be to combine neighbouring elements of one row: the real vectors of two elements
-in one register, their imaginary vectors in another one. But the two elements have different
-twiddles, which makes this way slower (docs/tuning.md, "256-bit rows").
+Two other forms were slower, or helped no CPU (docs/tuning.md, "256-bit elements").
 
 The kernels with 256-bit registers give the same bits as the kernels that they replace, because they
 do the same operations for each number. This is only true if the compiler fuses a product and a sum
@@ -239,66 +219,6 @@ template <class L, Direction D>
 ALWAYS_INLINE(WideVec_t<L>) wide_sub_signed(WideVec_t<L> a, WideVec_t<L> b)
 {
   return D == PFFFT_FORWARD ? L::Wide::add(a, b) : L::Wide::sub(a, b);
-}
-
-/**
-Multiplies complex numbers by a twiddle, or by its conjugate, in place:
-
-    ar + i*ai  becomes  (ar + i*ai) * (w[0] + sign*i*w[1])
-
-All lanes of both vectors in a register are multiplied by the same twiddle. So the function is for
-kernels with two rows per register.
-
-@tparam L      the layout
-@tparam D      the direction of the transform. `sign` is `sign_of(D)`: the backward
-               transform multiplies by the twiddle, the forward one by its conjugate.
-@param ar, ai  two vectors of real parts and the two vectors of imaginary parts
-@param w       the twiddle: two scalars, its real and its imaginary part
-
-The result has the same bits as that of the macro `VCPLXMUL` (`pf_ops.h`) in the kernels with one
-vector per register. The bits depend on the order of the operations. The real part is a sum or a
-difference of two products, and so is the imaginary part. The function first computes the product
-with `ar` and rounds it. Then one FMA instruction computes the product with `ai`, does not round it,
-and adds or subtracts it. `VCPLXMUL` does the same.
-*/
-template <class L, Direction D>
-ALWAYS_INLINE(void) wide_cplxmul(WideVec_t<L>& ar, WideVec_t<L>& ai, const Scalar_t<L>* w)
-{
-  using Wide            = Wide_t<L>;
-  const WideVec_t<L> wr = Wide::load1(w), wi = Wide::load1(w + 1);
-  const WideVec_t<L> ti = Wide::mul(ar, wi);
-  if (D == PFFFT_FORWARD) {
-    ar = Wide::madd(ai, wi, Wide::mul(ar, wr));
-    ai = Wide::msub(ai, wr, ti);
-  } else {
-    ar = Wide::nmadd(ai, wi, Wide::mul(ar, wr));
-    ai = Wide::madd(ai, wr, ti);
-  }
-}
-
-/**
-Multiplies complex numbers by the conjugate of a twiddle, in place:
-
-    ar + i*ai  becomes  (ar + i*ai) * (w[0] - i*w[1])
-
-The passes of the forward real transform use this function.
-
-@tparam L      the layout
-@param ar, ai  two vectors of real parts and the two vectors of imaginary parts
-@param w       the twiddle: two scalars, its real and its imaginary part
-
-The result has the same bits as that of the macro `VCPLXMULCONJ` in the kernels with one vector per
-register. `wide_cplxmul<L, PFFFT_FORWARD>()` computes the same complex number, but it rounds the
-products with `ar`, and this function rounds those with `ai`. So the last bits can differ.
-*/
-template <class L>
-ALWAYS_INLINE(void) wide_cplxmulconj(WideVec_t<L>& ar, WideVec_t<L>& ai, const Scalar_t<L>* w)
-{
-  using Wide            = Wide_t<L>;
-  const WideVec_t<L> wr = Wide::load1(w), wi = Wide::load1(w + 1);
-  const WideVec_t<L> tr = Wide::mul(ai, wi);
-  ai                    = Wide::nmadd(ar, wi, Wide::mul(ai, wr));
-  ar                    = Wide::madd(ar, wr, tr);
 }
 
 /**
@@ -338,43 +258,6 @@ ALWAYS_INLINE(void) wide_store_element(Vec_t<L>* ch, int at, WideVec_t<L> v)
   if constexpr (Interleaved) Wide::store(ch + at, Wide::permute(v, Wide::interleave_index()));
   else Wide::store(ch + at, v);
 }
-}  // namespace
-
-// ---- Pointers in the loops with two rows per register ----
-
-/*
-The kernels with two rows per register (PASS_TWO_ROWS) read 4 rows of each of two blocks, and write
-2 rows of each of 4 legs, or the other way round. These are 8 input streams and 8 output streams.
-x86-64 does not have enough registers for 16 addresses. So these loops advance only a few pointers
-and compute the other addresses from them, by adding a fixed distance.
-
-Clang would undo this with an optimization, loop strength reduction. It gives each stream a start
-address of its own, which stays the same during the loop, and adds one common index to all of them.
-Then there are not enough registers: in each iteration, Clang loads some addresses from the stack
-again and copies others between registers. keep_pointers() prevents that. GCC does not need this
-help.
-*/
-
-namespace {
-/// Makes Clang keep a pointer as a variable of the loop. Does nothing with other compilers.
-///
-/// The asm statement contains no instruction. But the compiler has to assume that the statement
-/// reads and changes `p`, so it cannot compute `p` in another way, such as from a start address and
-/// an index. `p` itself must be in a register at this place.
-///
-/// @tparam P  the type that the pointer points to
-/// @param p   the pointer
-template <class P> ALWAYS_INLINE(void) keep_pointer([[maybe_unused]] P*& p)
-{
-#if defined(__clang__)
-  __asm__("" : "+r"(p));
-#endif
-}
-
-/// Calls `keep_pointer()` for several pointers. A loop calls this function in each iteration.
-/// @tparam P  the types that the pointers point to
-/// @param p   all pointers that the loop advances
-template <class... P> ALWAYS_INLINE(void) keep_pointers(P*&... p) { (keep_pointer(p), ...); }
 }  // namespace
 
 #endif  // PFFFT_FFT_PASSES_BUTTERFLIES_HPP
