@@ -40,6 +40,9 @@ copy does not have, another kernel runs and gives the same bits.
 
 With the switch `PFFFT_ALL_KERNELS`, the library has all kernels (`all_kernels` in
 `pffft_config.h`). `benchmarks/tune.py` needs that to find the thresholds of a CPU.
+
+The rules follow from the rows of the table. `tests/test_tuning_table.c` checks that the rows fit
+rules 2 and 3.
 */
 
 #ifndef PFFFT_FFT_CHOSEN_KERNELS_HPP

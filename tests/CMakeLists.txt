@@ -105,6 +105,9 @@ target_link_libraries( test_accuracy  PFFFT ${ASANLIB} ${MATHLIB} )
 add_executable( test_cpu_features  test_cpu_features.c )
 target_include_directories( test_cpu_features PRIVATE ${PFFFT_SOURCE_DIR}/src )
 
+add_executable( test_tuning_table  test_tuning_table.c )
+target_include_directories( test_tuning_table PRIVATE ${PFFFT_SOURCE_DIR}/src )
+
 add_executable( test_fft_factors  test_fft_factors.c )
 pffft_test_precisions(test_fft_factors)
 target_link_libraries(test_fft_factors PFFFT ${ASANLIB} ${MATHLIB})
@@ -428,6 +431,10 @@ endforeach()
 foreach( _t test_pffft_cpp test_pffft_cpp_11 test_fft_factors test_cpu_features test_accuracy )
   add_test(NAME ${_t} COMMAND ${_t})
 endforeach()
+# only x86 builds have the rows that this test checks
+if (PFFFT_TARGET_IS_X86)
+  add_test(NAME test_tuning_table COMMAND test_tuning_table)
+endif()
 add_test(NAME test_accuracy_split COMMAND test_accuracy --split)
 add_test(NAME test_accuracy_split_radix8 COMMAND test_accuracy --radix8)
 # long transforms in a build without the code for them. The arrays of the second
