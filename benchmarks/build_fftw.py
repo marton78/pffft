@@ -34,6 +34,20 @@ FLOAT_ONLY = {"--enable-sse", "--enable-altivec"}  # configure rejects them in d
 # FFTW_MEASURE silently plans from estimates, and plans worse than
 # FFTW_ESTIMATE. User space may read CNTVCT_EL0 on Linux, Android and Apple.
 ARM64_ARGS = ["--enable-neon", "--enable-armv8-cntvct-el0"]
+# 32-bit Arm: NEON for float only, and the timer that corresponds to CNTVCT_EL0.
+ARM32_ARGS = ["--enable-neon", "--enable-armv7a-cntvct"]
+# FFTW has no code for RISC-V vectors. Its generic SIMD code uses the vector
+# extensions of GCC, which the compiler turns into RVV instructions.
+RISCV_V_ARGS = ["--enable-generic-simd128", "--enable-generic-simd256"]
+# FFTW has no timer on RISC-V either. This one reads the time counter.
+RISCV_TIMER = """
+#if defined(__riscv) && (__riscv_xlen == 64) && !defined(HAVE_TICK_COUNTER)
+typedef unsigned long ticks;
+static inline ticks getticks(void) { ticks r; __asm__ __volatile__("rdtime %0" : "=r" (r)); return r; }
+INLINE_ELAPSED(inline)
+#define HAVE_TICK_COUNTER
+#endif
+"""
 
 
 def sha256(path):
@@ -134,8 +148,9 @@ def build(prefix, *, cc="cc", cflags="-O3", host=None, configure_args=(), cmake_
         return build_cmake(prefix, configure_args, cmake_args)
     common = [f"--prefix={prefix}", "--disable-shared", "--disable-fortran",
               "--disable-doc"] + ([f"--host={host}"] if host else [])
+    float_only = FLOAT_ONLY | ({"--enable-neon"} if "--enable-armv7a-cntvct" in configure_args else set())
     args = {"float": common + ["--enable-float", *configure_args],
-            "double": common + [a for a in configure_args if a not in FLOAT_ONLY]}
+            "double": common + [a for a in configure_args if a not in float_only]}
     args = {prec: args[prec] for prec in precisions}
     # A prefix built with other settings is rebuilt, never measured unnoticed.
     stamp = prefix / "build_fftw.txt"
@@ -155,6 +170,8 @@ def build(prefix, *, cc="cc", cflags="-O3", host=None, configure_args=(), cmake_
     work.mkdir(parents=True)
     log = work / "log.txt"
     unpack(fetch(), work)
+    with open(work / f"fftw-{VERSION}" / "kernel/cycle.h", "a") as f:
+        f.write(RISCV_TIMER)  # no effect on other CPUs
     for prec, a in args.items():
         print(f"build_fftw: {prec}: configure {' '.join(a)}", file=sys.stderr)
         (work / prec).mkdir()
@@ -184,6 +201,8 @@ def native_simd_args():
             cpuinfo = Path("/proc/cpuinfo")
             avx512 = cpuinfo.is_file() and "avx512f" in cpuinfo.read_text().split()
         return args + ["--enable-avx512"] * avx512
+    if machine == "armv7l":
+        return ARM32_ARGS
     return []
 
 
