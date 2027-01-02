@@ -578,7 +578,7 @@ Computes the value of a threshold.
 static size_t rule_value(const tuning_rule *r, const cpu_info *c) {
   if (r->level >= 1 && r->level <= 3 && c->cache[r->level - 1])
     return c->cache[r->level - 1] / r->den * r->num;
-  return r->bytes;
+  return r->bytes == NEVER_BYTES ? (size_t)-1 : r->bytes;
 }
 
 /**
