@@ -15,7 +15,7 @@ jobs:
       matrix:
         part: [test]
         os: [windows-2025, windows-11-arm]
-        copy: [clang-cl, clang]
+        copy: [clang]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -35,7 +35,7 @@ jobs:
     - name: build and test
       if: matrix.part == 'test'
       run: |
-        mkdir -p out; git worktree add -q ../new 7b20980bd0ec7d8bea5310e16f63655fc74a4c85
+        mkdir -p out; git worktree add -q ../new 5fea8f37e99f26a3d07f66d1dfda25758b91a4c6
         echo 'int f(int a) { return a + 1 > a; }' > t.cpp; clang-cl /O2 /c t.cpp '-###' 2>&1 | tr ' ' '\n' | grep wrapv
         for c in Release Debug; do
           cmake -S ../new -B ../b-$c -DCMAKE_BUILD_TYPE=$c -DPFFFT_BUILD_TESTS=ON -DPFFFT_BUILD_BENCHMARKS=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON | tee out/cmake-$c.txt
