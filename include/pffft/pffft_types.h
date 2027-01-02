@@ -73,6 +73,13 @@ extern "C" {
     If split_radix8_min_complex is not SIZE_MAX, split_max_complex changes the
     bits in single precision too.
 
+    Kernels that the library lacks. A library leaves out most of the kernels
+    that the default thresholds choose on no CPU (docs/tuning.md). If the fields
+    whole_lines_min_, prefetch_min_ and wide_rows_ ask for such a kernel, a
+    similar one runs, with the same results to the last bit. So these fields can
+    have less effect, or none. A library built with the CMake option
+    PFFFT_ALL_KERNELS has all kernels.
+
     PFFFT_DISABLE_LONG_TRANSFORMS. A library built with this option has no code
     for prefetches, whole-line stores and splits. All lengths still work. The
     fields prefetch_min_, whole_lines_min_ and split_ have no effect on the
@@ -118,10 +125,14 @@ extern "C" {
        64-byte cache lines. Otherwise they fill a line over several steps,
        between stores to other streams. Many cores read a line from memory
        before they write a part of it, and skip that for a whole line.
-       Without effect in the one-lane scalar code and with
-       PFFFT_DISABLE_LONG_TRANSFORMS. */
+       Without effect in the one-lane scalar code, with
+       PFFFT_DISABLE_LONG_TRANSFORMS, and in some SIMD variants of a library
+       for x86-64 (docs/tuning.md). On x86, the passes of radix 4 that store
+       whole lines always prefetch too. */
     size_t whole_lines_min_real;
-    /* the same for complex transforms */
+    /* The same for complex transforms, except for the prefetches. In single
+       precision with AVX2 and four lanes, the passes of radix 4 that store
+       whole lines do not prefetch. */
     size_t whole_lines_min_complex;
     /* A number of blocks, not bytes. A split real transform with at least
        this many leaf blocks (blocks that are not split further) moves its
@@ -138,8 +149,9 @@ extern "C" {
        radix-4 passes with twiddles of real transforms hold two rows of four
        lanes in each 256-bit register, for arrays from this size up to
        wide_rows_max_real. Where whole_lines_min_real applies too, it wins.
-       Without effect in all other builds, with PFFFT_DISABLE_WIDE, and in
-       builds with GCC, which have no such passes for real transforms. */
+       Only a library built with PFFFT_ALL_KERNELS has these passes. Without
+       effect in all other builds, with PFFFT_DISABLE_WIDE, and in builds with
+       GCC, which have no such passes for real transforms. */
     size_t wide_rows_min_real;
     /* the same for complex transforms, with GCC too */
     size_t wide_rows_min_complex;

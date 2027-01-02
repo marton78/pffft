@@ -180,7 +180,7 @@ ways to choose the two vectors for a register. [a | b] is a register with the ve
 half and b in its upper half.
 
 1. Two rows per register (the flag PASS_TWO_ROWS in pass_policy.hpp), in the complex and the real
-   passes of radix 4 that have twiddles (ido > 2):
+   passes of radix 4 that have twiddles (ido > 2). Only layouts with L::has_wide_rows have them:
 
        [vector i of a row of block k | vector i of the same row of block k+1]
 

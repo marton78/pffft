@@ -1288,13 +1288,19 @@ static int test_split_radix8(void)
    points with a factor 2^5 or more, transformed with them at every size and
    without them, both directions, ordered and not, also split; all with four
    lanes (eight_lanes_max_complex 0), whose loops these kernels replace.
-   Elsewhere the fields do nothing and the two agree trivially. The setups run
-   the variant of --variant. Returns 1 on failure. */
+   Elsewhere the fields do nothing and the two agree trivially. Only a build
+   with PFFFT_ALL_KERNELS has the row kernels, so other builds leave them out
+   here. The setups run the variant of --variant. Returns 1 on failure. */
 static int test_rows_bits(void)
 {
   static const char *what[] = { "the row kernels", "the [re | im] kernels" };
+#if defined(PFFFT_ALL_KERNELS)
+  const int first = 0;
+#else
+  const int first = 1;
+#endif
   int n, a3, a5, k, split, kind, which, ret = 0, cases = 0;
-  for (which = 0; which < 2; ++which)
+  for (which = first; which < 2; ++which)
   for (split = 0; split < 2; ++split)
   for (kind = 0; kind < 2; ++kind)
   for (n = 32; n <= 16384; n *= 2)
@@ -1357,7 +1363,8 @@ static int test_rows_bits(void)
     PF(destroy_setup)(s_on);
     PF(destroy_setup)(s_off);
   }
-  if (!ret) printf("the row and [re | im] kernels gave the same bits as the four-lane loops (%d setups)\n", cases);
+  if (!ret) printf("the %s[re | im] kernels gave the same bits as the four-lane loops (%d setups)\n",
+                   first ? "" : "row and ", cases);
   return ret;
 }
 
@@ -1460,7 +1467,7 @@ static int print_hashes(void)
      --level-sweeps=none every split transform does it in one sweep over all
                          levels where it can (with --split: at every size)
      --rows=all          the 256-bit row kernels (x86-64, AVX2 and FMA, float)
-                         run at every size
+                         run at every size, in a build with PFFFT_ALL_KERNELS
      --rows=none         they never run
      --ri=all            the [re | im] kernels (x86-64, AVX2 and FMA, float)
                          run at every size

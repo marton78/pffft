@@ -44,6 +44,9 @@ switches. Brackets show the option of CMake that sets the switch.
     PFFFT_DISABLE_LONG_TRANSFORMS   There is no code that helps only transforms whose data do not
                                     fit in the L1 cache (long_transform_code). All lengths
                                     still work [PFFFT_DISABLE_LONG_TRANSFORMS].
+    PFFFT_ALL_KERNELS               The library also has the kernels that no row of pffft_tuning.h
+                                    chooses in this build (fft/chosen_kernels.hpp)
+                                    [PFFFT_ALL_KERNELS].
     PFFFT_ENABLE_HELIUM             pffft uses the SIMD backend for Helium (MVE) of the Cortex-M
                                     CPUs where the compiler's flags have Helium.
 
@@ -188,13 +191,24 @@ the kernels, and does not use them on Zen (pffft_tuning.h).
 */
 constexpr bool prefetch_output_code = prefetch_code && !zen_target;
 
+#if defined(PFFFT_ALL_KERNELS)
+/**
+Whether the library also has the kernels that no row of pffft_tuning.h chooses in this build
+(fft/chosen_kernels.hpp). A program reaches them only with its own thresholds.
+*/
+constexpr bool all_kernels = true;
+#else
+constexpr bool all_kernels = false;
+#endif
+
 #if defined(PFFFT_WIDE_REAL_ROWS)
 /**
 Whether the real passes of radix 4 have kernels with two rows per 256-bit register. Without these
 kernels, the thresholds wide_rows_min_real and wide_rows_max_real do nothing. With GCC, the kernels
 are slower than the four-lane loops. With Clang, they are faster (docs/tuning.md, "256-bit rows").
 The kernels with two rows of the complex passes are faster with both compilers, so this constant
-does not concern them.
+does not concern them. A copy has any of these kernels only if its layout has has_wide_rows
+(fft/layout.hpp).
 */
 constexpr bool wide_real_rows = PFFFT_WIDE_REAL_ROWS;
 #elif defined(__GNUC__) && !defined(__clang__)

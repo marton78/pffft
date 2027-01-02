@@ -180,8 +180,9 @@ constexpr int PASS_WHOLE_LINES = 4;
 /// A pass of radix 4 with twiddles works on two blocks at a time. Each 256-bit register holds a
 /// vector of the first block and the same vector of the second block (`butterflies.hpp`). Set for
 /// arrays of `rows_min` to `rows_max` bytes. The flag has no effect if the pass has
-/// `PASS_WHOLE_LINES` too, or if the number of blocks (`l1`) is odd. The passes of real transforms
-/// have such kernels only if `wide_real_rows` is true (`pffft_config.h`).
+/// `PASS_WHOLE_LINES` too, or if the number of blocks (`l1`) is odd. Only layouts with
+/// `L::has_wide_rows` have such kernels, and the passes of real transforms only if `wide_real_rows`
+/// is true too (`pffft_config.h`).
 constexpr int PASS_TWO_ROWS = 8;
 
 /// The last pass of a complex transform holds the real and the imaginary vector of an element in
@@ -236,7 +237,8 @@ template <class L> constexpr int one_pair_flags(int flags)
 template <class L>
 constexpr int layout_flags =
     (L::prefetch ? PASS_PREFETCH : 0) | (L::whole_lines ? PASS_WHOLE_LINES : 0) |
-    (L::has_wide ? PASS_TWO_ROWS | PASS_RE_IM_4 | PASS_RE_IM_6 | PASS_RE_IM_8 : 0);
+    (L::has_wide_rows ? PASS_TWO_ROWS : 0) |
+    (L::has_wide ? PASS_RE_IM_4 | PASS_RE_IM_6 | PASS_RE_IM_8 : 0);
 
 /// A set of flags as a type. An object of this type converts to the int `F`. This int is a
 /// compile-time constant even if the object is a function parameter, so the object can be used as a
@@ -279,6 +281,34 @@ ALWAYS_INLINE(void) with_flags([[maybe_unused]] int flags, const Call& call)
     if (flags & flag) with_flags<L, always | flag, choice - flag>(flags, call);
     else with_flags<L, always, choice - flag>(flags, call);
   }
+}
+
+/**
+`with_flags()` for a pass of radix 4, whose kernels for whole lines can also prefetch.
+
+Some of these kernels never run with the rows of `pffft_tuning.h` (`../chosen_kernels.hpp`):
+- A real pass that stores whole lines always has the flag `PASS_PREFETCH`, too.
+- A complex pass that stores whole lines never has it if `L::beside_eight` is true.
+
+So the function leaves out the kernels for the other case. `all_kernels` keeps them.
+
+@tparam L         the layout
+@tparam Always    flags that the function always gets
+@tparam Lines     `PASS_WHOLE_LINES`, or 0 if the pass has no kernels for it
+@tparam Real      whether this is a pass of a real transform
+@tparam Call      the type of `call`
+@param flags      the flags of the pass. All but `Lines` and `PASS_PREFETCH` are ignored.
+@param call       the function to call. Its argument is a `FlagSet` object.
+*/
+template <class L, int Always, int Lines, bool Real, class Call>
+ALWAYS_INLINE(void) with_line_flags(int flags, const Call& call)
+{
+  constexpr int  lines    = Lines & layout_flags<L>;
+  constexpr bool one_case = L::prefetch && lines != 0 && (Real ? !all_kernels : L::beside_eight);
+  if constexpr (!one_case) with_flags<L, Always, Lines | PASS_PREFETCH>(flags, call);
+  else if (flags & lines)
+    with_flags<L, Always | lines | (Real ? PASS_PREFETCH : 0), 0>(flags, call);
+  else with_flags<L, Always, PASS_PREFETCH>(flags, call);
 }
 
 /// Tells the compiler that a condition is true, so that the compiler can leave out the code for the

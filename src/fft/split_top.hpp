@@ -548,7 +548,9 @@ template <class L> struct SplitTop
                   "no such split top");
     static_assert(P <= max_radix, "arrays too small for this radix");
     constexpr Direction D = Mode == SplitTopMode::uninterleave ? PFFFT_FORWARD : PFFFT_BACKWARD;
-    constexpr int choice  = (P == 4 ? CplxPass<L, 4>::lines : 0) | (P == 5 ? 0 : PASS_PREFETCH);
+    // beside eight lanes, no CPU chooses whole lines here (chosen_kernels.hpp)
+    constexpr int lines  = P == 4 && !L::beside_eight ? CplxPass<L, 4>::lines : 0;
+    constexpr int choice = lines | (P == 5 ? 0 : PASS_PREFETCH);
     with_flags<L, 0, choice>(flags, [&](auto F) ALWAYS_INLINE_LAMBDA {
       body<D>(P, Mode, M, in, ch, wa, e, tmp, chunk, F);
     });

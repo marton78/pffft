@@ -75,13 +75,15 @@ if (PFFFT_USE_TYPE_DOUBLE)
   target_link_libraries( test_pffft_double  PFFFT ${ASANLIB} )
 endif()
 
-if (PFFFT_DISABLE_LONG_TRANSFORMS)
-  foreach( _t test_pffft_float test_pffft_double )
-    if (TARGET ${_t})
-      target_compile_definitions(${_t} PRIVATE PFFFT_DISABLE_LONG_TRANSFORMS=1)
-    endif()
-  endforeach()
-endif()
+foreach( _option PFFFT_DISABLE_LONG_TRANSFORMS PFFFT_ALL_KERNELS )
+  if (${_option})
+    foreach( _t test_pffft_float test_pffft_double )
+      if (TARGET ${_t})
+        target_compile_definitions(${_t} PRIVATE ${_option}=1)
+      endif()
+    endforeach()
+  endif()
+endforeach()
 
 ######################################################
 
@@ -102,6 +104,9 @@ target_link_libraries( test_accuracy  PFFFT ${ASANLIB} ${MATHLIB} )
 
 add_executable( test_cpu_features  test_cpu_features.c )
 target_include_directories( test_cpu_features PRIVATE ${PFFFT_SOURCE_DIR}/src )
+
+add_executable( test_tuning_table  test_tuning_table.c )
+target_include_directories( test_tuning_table PRIVATE ${PFFFT_SOURCE_DIR}/src )
 
 add_executable( test_fft_factors  test_fft_factors.c )
 pffft_test_precisions(test_fft_factors)
@@ -395,18 +400,27 @@ endif()
 # The whole-line stores start at hundreds of KiB, or never: --whole-lines=all
 # and --whole-lines=none likewise. Split transforms with many blocks move
 # their data level by level on some CPUs, in one sweep elsewhere:
-# --level-sweeps=all and =none run each way at every size. The 256-bit row
-# kernels (x86-64, AVX2 and FMA, float) run up to 32 KiB: --rows=all and
-# --rows=none at every size and at none; the [re | im] kernels from 640 bytes:
-# --ri=all and --ri=none likewise.
+# --level-sweeps=all and =none run each way at every size. The [re | im]
+# kernels (x86-64, AVX2 and FMA, float) run from 640 bytes: --ri=all and
+# --ri=none at every size and at none.
 # In a build with PFFFT_DISABLE_LONG_TRANSFORMS, --split, --prefetch, --whole-lines
 # and --level-sweeps select no other kernels.
+#
+# A default library leaves out most of the kernels that no CPU chooses in it
+# (src/fft/chosen_kernels.hpp). Where a test asks for such a kernel, another one
+# runs, and the test checks that the result is right. Only a build with
+# PFFFT_ALL_KERNELS tests all kernels. It also has the tests of the 256-bit row
+# kernels (x86-64, AVX2 and FMA, float), which no other build has: --rows=all
+# and --rows=none.
 foreach( prec float double )
   if (TARGET test_pffft_${prec})
     foreach( option split prefetch=all prefetch=none "split;--prefetch=all"
              whole-lines=all whole-lines=none "split;--whole-lines=all" "prefetch=all;--whole-lines=all"
-             "split;--level-sweeps=all" "split;--level-sweeps=none" rows=all rows=none "split;--rows=all"
-             ri=all ri=none "split;--ri=all" )
+             "split;--level-sweeps=all" "split;--level-sweeps=none" ri=all ri=none "split;--ri=all"
+             rows=all rows=none "split;--rows=all" "rows=all;--prefetch=all" )
+      if (option MATCHES "rows=" AND NOT PFFFT_ALL_KERNELS)
+        continue()
+      endif()
       string( REPLACE "=" "_" name "${option}" )
       string( REPLACE ";--" "_" name "${name}" )
       add_test(NAME test_pffft_${prec}_${name} COMMAND test_pffft_${prec} --${option})
@@ -417,6 +431,10 @@ endforeach()
 foreach( _t test_pffft_cpp test_pffft_cpp_11 test_fft_factors test_cpu_features test_accuracy )
   add_test(NAME ${_t} COMMAND ${_t})
 endforeach()
+# only x86 builds have the rows that this test checks
+if (PFFFT_TARGET_IS_X86)
+  add_test(NAME test_tuning_table COMMAND test_tuning_table)
+endif()
 add_test(NAME test_accuracy_split COMMAND test_accuracy --split)
 add_test(NAME test_accuracy_split_radix8 COMMAND test_accuracy --radix8)
 # long transforms in a build without the code for them. The arrays of the second
@@ -635,6 +653,14 @@ if (PFFFT_SIMD_VARIANT_COUNT GREATER 1)
         pffft_add_variant_test(test_pffft_${prec} ${k} test_pffft_${prec})
         pffft_add_variant_test(test_pffft_${prec}_split ${k} test_pffft_${prec} --split)
         pffft_add_variant_test(test_simd_${prec} ${k} test_pffft_${prec} --test-simd)
+        # the kernels that only this build has, mostly in the lower variants
+        if (PFFFT_ALL_KERNELS)
+          pffft_add_variant_test(test_pffft_${prec}_whole_lines_all ${k} test_pffft_${prec} --whole-lines=all)
+          pffft_add_variant_test(test_pffft_${prec}_prefetch_all_whole_lines_all ${k}
+                                 test_pffft_${prec} --prefetch=all --whole-lines=all)
+          pffft_add_variant_test(test_pffft_${prec}_split_whole_lines_all ${k}
+                                 test_pffft_${prec} --split --whole-lines=all)
+        endif()
         # the variants after the baseline, in the order of the list
         if (k GREATER 1)
           math(EXPR _i "${k} - 2")

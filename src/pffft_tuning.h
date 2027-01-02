@@ -12,7 +12,8 @@
 A transform can do some of its work in several ways. Which way is the fastest depends on the size of
 the arrays and on the CPU. A threshold is the size where the transform changes from one way to
 another. `pffft_tuning_t` in `pffft_types.h` says what each threshold does. The table at the end of
-this file has a row of thresholds for each kind of CPU.
+this file has a row of thresholds for each kind of CPU. A build has only the rows for its
+architecture, and the last row for all other CPUs.
 
 `pffft_common.c` is the only file that includes this one. It identifies the CPU at run time and
 takes the first row that matches. So a row for certain models stands above the row for all CPUs of
@@ -48,6 +49,11 @@ several cores share a cache, its whole size counts. `BLOCKS` is only for
 split transform. With `NEVER`, a transform is never split, never prefetches, and so on. As an upper
 limit, such as `wide_ri4_max_complex`, `NEVER` means that there is no limit.
 
+**Rows and kernels.** The library leaves out most of the kernels that no row chooses
+(`fft/chosen_kernels.hpp`). So a new or changed row can ask for a kernel that the library does not
+have. `tests/test_tuning_table.c` checks the rows for x86. For example, it fails if a row has row
+kernels, but no eight lanes.
+
 docs/tuning.md has the measurements behind the values. Its section "How to measure and choose" says
 how to add a CPU. A new row must stand above the rows that match the CPU without it.
 */
@@ -56,12 +62,25 @@ how to add a CPU. A new row must stand above the rows that match the CPU without
 #define PFFFT_TUNING_H
 
 #include <stddef.h> /* for size_t */
+#include <stdint.h> /* for uint32_t */
 
 /** The architectures, for the field `arch` of `cpu_info` and `tuning_row`. */
 #define PFFFT_CPU_OTHER 0
 #define PFFFT_CPU_X86   1
 #define PFFFT_CPU_ARM   2
 #define PFFFT_CPU_RISCV 3
+
+/** The architecture of the build. The table has only the rows for it, and the row for all other
+    CPUs. ARM64EC also defines _M_X64, so the test for Arm comes first. */
+#if defined(__aarch64__) || defined(__arm__) || defined(_M_ARM64) || defined(_M_ARM64EC) || defined(_M_ARM)
+#  define PFFFT_CPU_BUILD PFFFT_CPU_ARM
+#elif defined(__riscv) && __riscv_xlen == 64
+#  define PFFFT_CPU_BUILD PFFFT_CPU_RISCV
+#elif defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#  define PFFFT_CPU_BUILD PFFFT_CPU_X86
+#else
+#  define PFFFT_CPU_BUILD PFFFT_CPU_OTHER
+#endif
 
 /** The vendors of x86 CPUs. The numbers are our own. The vendor of an Arm CPU is the implementer in
     its MIDR, and the vendor of a RISC-V CPU is its mvendorid. */
@@ -74,16 +93,19 @@ A threshold: a number of bytes, or a fraction of a cache. The macros below write
 
 `level` is the level of the cache, from 1 to 3, or 0 for a number of bytes. The threshold is
 `num`/`den` of the size of this cache. It is `bytes` if `level` is 0 or if the size is unknown.
+`bytes` has 32 bits, so that the table is small. So a threshold must be less than 4 GiB: the
+compiler warns about a larger one. `NEVER_BYTES` stands for the largest size_t.
 */
 typedef struct tuning_rule {
   unsigned char level, num, den;
-  size_t bytes;
+  uint32_t bytes;
 } tuning_rule;
+#define NEVER_BYTES 0xFFFFFFFFu
 
 /** The ways to write a threshold. The top of the file explains them. */
-#define BYTES(b)          {0, 0, 1, (size_t)(b)}
-#define CACHE(l, n, d, b) {(l), (n), (d), (size_t)(b)}
-#define NEVER             BYTES((size_t)-1)
+#define BYTES(b)          {0, 0, 1, (b)}
+#define CACHE(l, n, d, b) {(l), (n), (d), (b)}
+#define NEVER             BYTES(NEVER_BYTES)
 #define BLOCKS(n)         BYTES(n) /* leaf blocks, not bytes */
 
 /** Units for sizes in bytes: `BYTES(8 * MIB)`. */
@@ -144,12 +166,13 @@ so it holds twice as many vectors as the plain loop. But 32-bit Arm has only 16 
 The limits of the row kernels: `wide_rows_min_real`, `wide_rows_min_complex`, `wide_rows_max_real`
 and `wide_rows_max_complex`. `WIDE_ROWS_MAX` has only the last two.
 
-The row kernels are for float on x86-64 with AVX2 and FMA (`L::has_wide` in `fft/layout.hpp`).
-Elsewhere these four thresholds have no effect. A row kernel holds two rows of four lanes in one
-256-bit register. So it works on 16 streams at the same time, 8 inputs and 8 outputs. The loop with
-four lanes has half as many. If the arrays are larger than the L1 cache, the stores to so many
-streams have to wait for each other. So the upper limit is 32 KiB. On CPUs that store whole lines
-from 32 KiB on, an array of exactly 32 KiB gets whole-line stores and not the row kernels.
+The row kernels are for float on x86-64 with AVX2 and FMA, and only in a library with
+`PFFFT_ALL_KERNELS` (`L::has_wide_rows` in `fft/layout.hpp`). Elsewhere these four thresholds have
+no effect. A row kernel holds two rows of four lanes in one 256-bit register. So it works on 16
+streams at the same time, 8 inputs and 8 outputs. The loop with four lanes has half as many. If the
+arrays are larger than the L1 cache, the stores to so many streams have to wait for each other. So
+the upper limit is 32 KiB. On CPUs that store whole lines from 32 KiB on, an array of exactly 32 KiB
+gets whole-line stores and not the row kernels.
 */
 #define WIDE_ROWS_MAX BYTES(32 * KIB), BYTES(32 * KIB)
 #define WIDE_ROWS BYTES(0), BYTES(0), WIDE_ROWS_MAX
@@ -264,6 +287,7 @@ split only above 8 MiB, and gained little with radix 8 there (docs/tuning.md).
 /** The table. The first row that matches a CPU counts. A CPU that no row matches gets the last
     one. */
 static const tuning_row tuning_rows[] = {
+#if PFFFT_CPU_BUILD == PFFFT_CPU_X86
   /* ---- x86 ---- */
 
   /* AMD Zen 1 to 5 (families 0x17 to 0x1A) and Hygon (Zen 1). Their L3 cache is fast, so only large
@@ -303,6 +327,7 @@ static const tuning_row tuning_rows[] = {
   {"x86", PFFFT_CPU_X86, 0, 0, 0xFFFFFFFF,
    BYTES(1 * MIB), BYTES(1 * MIB), CACHE(1, 1, 2, 24 * KIB), CACHE(1, 1, 2, 24 * KIB), BYTES(32 * KIB), NEVER, NEVER, NEVER, NEVER, WIDE_ROWS, WIDE_RI, EIGHT_LANES, SPLIT_RADIX8},
 
+#elif PFFFT_CPU_BUILD == PFFFT_CPU_ARM
   /* ---- Arm ---- */
 
   /* Apple. Real transforms store whole lines from the size of the L1 data cache on (128 KiB).
@@ -361,6 +386,7 @@ static const tuning_row tuning_rows[] = {
   {"Arm, other", PFFFT_CPU_ARM, 0, 0, 0xFFFFFFFF, NEOVERSE_THRESHOLDS},
 #endif
 
+#elif PFFFT_CPU_BUILD == PFFFT_CPU_RISCV
   /* ---- RISC-V ---- */
 
   /* The SpacemiT X60, the core of the K1 (Banana Pi F3) and of the M1. It has 32 KiB of L1 data
@@ -375,6 +401,7 @@ static const tuning_row tuning_rows[] = {
      Other RISC-V CPUs get the last row of the table. None of them was measured. */
   {"SpacemiT X60", PFFFT_CPU_RISCV, 0x710, 0x58000001, 0x58000001,
    BYTES(192 * KIB), BYTES(192 * KIB), NEVER, NEVER, BYTES(32 * KIB), BYTES(16 * KIB), BYTES(16 * KIB), NEVER, BLOCKS(0), WIDE_ROWS, WIDE_RI, BYTES(512 * KIB - 1), NO_SPLIT_RADIX8},
+#endif
 
   /* ---- All other CPUs ---- */
   {"other", PFFFT_CPU_OTHER, 0, 0, 0xFFFFFFFF,
