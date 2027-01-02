@@ -38,6 +38,7 @@ first. See `factors.hpp` for the order of the factors, and docs/glossary.md for 
 #include "../direction.hpp"
 #include "../factors.hpp"
 #include "../layout.hpp"
+#include "../named_radices.hpp"
 #include "../split_top.hpp"
 #include "pass_policy.hpp"
 #include "radix.hpp"
@@ -197,7 +198,8 @@ template <class L> struct Passes
   static ALWAYS_INLINE(void) rfft_pass_ps(Pass pass, const Vec* in, Vec* out, int flags)
   {
     RealPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      RealPass<L, P>::template call<D>(flags, pass.ido, pass.l1, in, out, pass.wa);
+      if constexpr (NamedRadices<L>.has_real(P))
+        RealPass<L, P>::template call<D>(flags, pass.ido, pass.l1, in, out, pass.wa);
     });
   }
 
@@ -211,7 +213,8 @@ template <class L> struct Passes
     // the drivers longer. The variable must not be const: GCC 7 stops with an internal error then.
     int row = 2 * pass.ido;
     CplxPassRadices<L>::dispatch(pass.ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      CplxPass<L, P>::call(pass.flags, row, pass.l1, in, out, pass.wa, sign);
+      if constexpr (NamedRadices<L>.has_complex(P))
+        CplxPass<L, P>::call(pass.flags, row, pass.l1, in, out, pass.wa, sign);
     });
   }
 
@@ -358,7 +361,8 @@ template <class L> struct Passes
     cfft_passes(first, last, arrays, sign_of(PFFFT_BACKWARD));
     // With four or eight lanes, factorize_complex() always puts an 8, a 6 or a 4 last.
     RadixList<8, 6, 4>::dispatch(last->ip, [&](auto P) ALWAYS_INLINE_LAMBDA {
-      CplxPass<L, P>::backward_interleaved(last->flags, last->l1, arrays.in, arrays.out);
+      if constexpr (NamedRadices<L>.has_complex(P))
+        CplxPass<L, P>::backward_interleaved(last->flags, last->l1, arrays.in, arrays.out);
     });
     return arrays.out;
   }

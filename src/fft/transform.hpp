@@ -345,7 +345,7 @@ template <class L> struct Transform
     const Plan&  plan  = setup->plan;
     // With eight lanes, transform_many_lanes() calls transform_top_interleaved() itself. A second
     // call here, which needs the result, would cost that function its tail calls with Clang.
-    if (lanes == 4 && !plan.levels)
+    if (L::has_complex && lanes == 4 && !plan.levels)
       return transform_top_interleaved(setup, in, out, work, direction, ordered);
     assert(plan.levels);
 
@@ -529,7 +529,7 @@ template <class L> struct Transform
 
     assert(VALIGNED(finput) && VALIGNED(foutput));
 
-    if (setup->route.long_path) {
+    if ((L::has_split || L::has_complex) && setup->route.long_path) {
       // With eight lanes, the transforms that are not split are called directly. Many of them are
       // short, and the call of transform_long() would cost time.
       if (L::has_split && (lanes == 4 || plan.levels)) {

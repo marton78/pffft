@@ -83,6 +83,7 @@ To add a radix, change `has_radix()`, `max_radix`, `bfly()` and `call_mode()`.
 #include "direction.hpp"
 #include "layout.hpp"
 #include "math_constants.hpp"
+#include "named_radices.hpp"
 #include "passes/butterflies.hpp"
 #include "passes/pass_policy.hpp"
 #include "passes/radix.hpp"
@@ -631,9 +632,11 @@ template <class L> struct SplitTop
   static ALWAYS_INLINE(void) call_mode(int p, int M, const Vec* in, Vec* ch, const Scalar* wa,
                                        const Vec* e, Vec* tmp, size_t chunk, int flags)
   {
-    if (p == 3) split_top<3, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
-    else if (p == 4) split_top<4, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
-    else split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
+    constexpr RadixSets radices = NamedRadices<L>;
+    if (radices.has_complex(3) && p == 3) split_top<3, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
+    else if (radices.has_complex(4) && p == 4)
+      split_top<4, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
+    else if (radices.has_complex(5)) split_top<5, Mode>(M, in, ch, wa, e, tmp, chunk, flags);
   }
 
   /**

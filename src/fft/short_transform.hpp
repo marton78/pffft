@@ -39,6 +39,7 @@ same array. It has two arrays for intermediate results on the stack, and needs n
 #include "direction.hpp"
 #include "factors.hpp"
 #include "layout.hpp"
+#include "named_lengths.hpp"
 #include "passes/pass_policy.hpp"
 #include "passes/passes.hpp"
 #include "passes/radix.hpp"
@@ -441,7 +442,8 @@ private:
     // have functions in both, for the CPUs without eight lanes and for a tuning that sets a limit.
     constexpr bool eight =
         most_lanes != main_lanes && (Real ? EightLayout::has_real && N % 128 == 0 : N % 64 == 0);
-    if constexpr (L::lanes == main_lanes ? Real || !eight : eight) {
+    constexpr bool named = has_length(N, Real) && L::can_get(N, Real);
+    if constexpr (named && (L::lanes == main_lanes ? Real || !eight : eight)) {
       if (ShortPlan<L, Real, N>::matches(plan)) {
         found = {short_forward<Real, N>, short_backward<Real, N>};
         return true;

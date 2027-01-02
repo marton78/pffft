@@ -59,6 +59,8 @@ arrays, their alignment, which arrays may be the same. The comments here do not 
 #include "convolution.hpp"
 #include "direction.hpp"
 #include "layout.hpp"
+#include "named_lengths.hpp"
+#include "named_radices.hpp"
 #include "setup.hpp"
 #include "short_transform.hpp"
 #include "sizes.hpp"
@@ -87,7 +89,7 @@ PF_EXTERN_C int PF_VNAME(min_fft_size)(pffft_transform_t transform)
 /// Says whether a transform can have the length `N`.
 /// @param N          the length
 /// @param transform  real or complex
-/// @returns 1 if the length is valid, else 0
+/// @returns 1 if the length is valid and the library has it, else 0
 PF_EXTERN_C int PF_VNAME(is_valid_size)(int N, pffft_transform_t transform)
 {
   return is_valid_size(N, transform);
@@ -181,6 +183,10 @@ template <int Lanes> struct Api
   {
     const Setup* setup = as_setup(s);
     if (run_short_transform(setup, input, output, direction, ordered)) return;
+    if constexpr (!NamedRadices<L>.any()) {
+      assert(!"each length of the library has functions of its own");
+      return;
+    }
     if (!work) Transform<L>::transform_on_stack(setup, input, output, direction, ordered);
     else
       Transform<L>::transform_with_work(setup, input, output, as_vectors<L>(work), direction,
@@ -294,13 +300,16 @@ template <auto Function, class... Args> NEVER_INLINE(auto) out_of_line(Args... a
 ///
 /// The public type of a setup has the number of lanes as a field (`pffft_setup_head.h`), so every
 /// setup has it, whatever its layout. In a copy without eight lanes, the answer is the constant
-/// false. The compiler then removes the calls of `EightApi`.
+/// false. The compiler then removes the calls of `EightApi`. In a library for named lengths, a
+/// layout can have no transforms. Then the answer is a constant too.
 ///
 /// @param s  the setup
 /// @returns true for eight lanes, false for the main layout
 ALWAYS_INLINE(bool) eight_lanes(const SETUP_STRUCT* s)
 {
-  return SimdBackend::has_eight && s->lanes != main_lanes;
+  constexpr bool any_eight = EightLayout::has_real || EightLayout::has_complex;
+  constexpr bool any_main  = MainLayout::has_real || MainLayout::has_complex;
+  return SimdBackend::has_eight && any_eight && (!any_main || s->lanes != main_lanes);
 }
 
 }  // namespace
@@ -311,12 +320,29 @@ ALWAYS_INLINE(bool) eight_lanes(const SETUP_STRUCT* s)
 /// @param t  gets the thresholds
 PF_EXTERN_C void pffft_priv_cpu_tuning(pffft_tuning_t* t);
 
+/// Gives the thresholds of a library where they are constants (`fixed_thresholds`): eight lanes
+/// where they are possible, and kernels with 256-bit registers as in most rows of `pffft_tuning.h`.
+/// @returns the thresholds
+static pffft_tuning_t fixed_tuning()
+{
+  pffft_tuning_t t;
+  memset(&t, 0xff, sizeof t);  // size_t(-1) in each field: never, or no limit
+  t.size    = sizeof t;
+  t.variant = t.reserved = 0;
+  t.radix6_max           = named_radix6_max;
+  t.wide_rows_min_real = t.wide_rows_min_complex = 0;
+  t.wide_rows_max_real = t.wide_rows_max_complex = 32 * 1024;
+  t.wide_ri_min_complex                          = 640;
+  return t;
+}
+
 /// Finds the default thresholds for the CPU on which the program runs.
 /// @returns the thresholds
 static pffft_tuning_t cpu_tuning()
 {
   pffft_tuning_t t;
-  pffft_priv_cpu_tuning(&t);
+  if constexpr (fixed_thresholds) t = fixed_tuning();
+  else pffft_priv_cpu_tuning(&t);
   return t;
 }
 
@@ -325,7 +351,8 @@ static pffft_tuning_t cpu_tuning()
 /// Later versions of pffft can add fields at the end of `pffft_tuning_t`. So the struct of a
 /// program that was compiled with another version can be shorter or longer than the struct of this
 /// library. Fields that the caller's struct lacks get the default for this CPU. Fields that this
-/// library does not know are ignored.
+/// library does not know are ignored. So are all fields of the caller if the thresholds are
+/// constants (`fixed_thresholds`), and `radix6_max` if the builder has named lengths.
 ///
 /// @param tuning  the struct of the caller. `tuning->size` is its size in bytes.
 /// @returns the complete struct
@@ -342,7 +369,10 @@ static pffft_tuning_t complete_tuning(const pffft_tuning_t* tuning)
                         offsetof(pffft_tuning_t, variant) + 2 * sizeof(int) &&
                     2 * sizeof(int) % sizeof(size_t) == 0 && sizeof t % sizeof(size_t) == 0,
                 "pffft_tuning_t: a field does not start at a multiple of sizeof(size_t)");
-  memcpy(&t, tuning, size - size % sizeof(size_t));
+  if constexpr (!fixed_thresholds) memcpy(&t, tuning, size - size % sizeof(size_t));
+  if constexpr (!all_lengths) t.radix6_max = named_radix6_max;
+  // If only complex lengths need the split, the library has no code to split real transforms.
+  if constexpr (MainLayout::has_split && !MainLayout::has_split_real) t.split_max_real = size_t(-1);
   return t;
 }
 
@@ -411,9 +441,10 @@ static SETUP_STRUCT* make_setup(int N, pffft_transform_t transform, const pffft_
         if (real) limit = limit < t.split_max_real ? limit : t.split_max_real;
         else if (limit == size_t(-1) && !EightLayout::has_split) limit = t.split_max_complex;
       }
-      if (bytes <= limit) return EightApi::make_setup(N, transform, t);
+      if (fixed_thresholds || bytes <= limit) return EightApi::make_setup(N, transform, t);
     }
   }
+  if constexpr (!MainLayout::has_real && !MainLayout::has_complex) return nullptr;
   return MainApi::make_setup(N, transform, t);
 }
 
