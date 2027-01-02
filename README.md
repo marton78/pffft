@@ -195,8 +195,8 @@ or, with the sources in a folder or submodule, `add_subdirectory(pffft)`.
   its SIMD variants when it is configured. If you set `OSX_ARCHITECTURES` on the target afterwards,
   a new architecture gets no variants, and a change from x86-64 to arm64 does not build.
 - **Other settings of the target** can follow later. Compile options and definitions reach the
-  kernels. But pffft's own flags for exceptions, RTTI and (with GCC) floating-point contraction come
-  after your options. Properties such as `INTERPROCEDURAL_OPTIMIZATION` reach the kernels with CMake
+  kernels. But pffft's own flags for exceptions, RTTI, (with GCC) floating-point contraction and
+  (with Clang for the MSVC ABI) `-fno-wrapv` come after your options. Properties such as `INTERPROCEDURAL_OPTIMIZATION` reach the kernels with CMake
   3.19 or later.
 
 ### Building by hand
@@ -214,6 +214,8 @@ ar rcs libpffft.a pffft_f32.o pffft_f64.o pffft_common.o pffft_dispatch_f32.o pf
 These are the flags for Clang. With GCC, add `-ffp-contract=on` to the C++ flags: GCC's default can
 give a transform other bits in place than out of place. (Except on RISC-V, where CMake asks for
 `-ffp-contract=fast`.) With clang-cl, use `/std:c++17 /GR- /EHs-c- /TP /D_USE_MATH_DEFINES`.
+For Windows with the MSVC ABI, Clang 23 (`clang-cl` or `clang++`) also needs `-fno-wrapv`. Without it,
+real forward transforms took up to 22% more time on x86-64.
 
 - Add the flags of your CPU, such as `-march=native`.
 - For scalar code, add `-DPFFFT_SIMD_DISABLE=1` to the C++ flags. For scalar code and on a CPU
