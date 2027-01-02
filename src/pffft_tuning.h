@@ -49,6 +49,11 @@ several cores share a cache, its whole size counts. `BLOCKS` is only for
 split transform. With `NEVER`, a transform is never split, never prefetches, and so on. As an upper
 limit, such as `wide_ri4_max_complex`, `NEVER` means that there is no limit.
 
+**Rows and kernels.** The library leaves out most of the kernels that no row chooses
+(`fft/chosen_kernels.hpp`). So a new or changed row can ask for a kernel that the library does not
+have. `tests/test_tuning_table.c` checks the rows for x86. For example, it fails if a row has row
+kernels, but no eight lanes.
+
 docs/tuning.md has the measurements behind the values. Its section "How to measure and choose" says
 how to add a CPU. A new row must stand above the rows that match the CPU without it.
 */
