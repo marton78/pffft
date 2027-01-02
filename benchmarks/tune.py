@@ -36,7 +36,8 @@ effect.
             wide_ri8_max_complex (16 KiB to 1 MiB and no limit, at the
             complex lengths from 2048 to 4194304 whose last pass has that
             radix), single precision only: the [re | im] kernels of x86-64
-            builds with AVX2 and FMA.
+            builds with AVX2 and FMA. These sweeps run without eight lanes,
+            because eight lanes have no such kernels.
 
 eight_lanes_max_complex and split_radix8_min_complex are not swept: the row keeps
 the default. On RISC-V, eight_lanes_max_complex is a limit for real transforms too,
@@ -267,15 +268,18 @@ def generic_x86_args() -> list:
 def run_sweep(target, harness, lib, knob, sweep, sizes, args):
     """One library under a label per value, plus the default; returns (meta, rows)."""
     libs = {"default": lib}
+    common = ["eight=0"] if knob in RI_KNOBS else []  # eight lanes have no [re | im] kernels
     bench_args = ["--sizes", ",".join(map(str, sizes)), "--xform", sweep["xforms"], "--trials", str(args.trials)]
     if sweep.get("prec"):  # a knob of one precision (ri_*: f32) measures that one, whatever --prec says
         bench_args += ["--prec", sweep["prec"]]
     elif args.prec:
         bench_args += ["--prec", args.prec]
+    if common:
+        bench_args += ["--tune", "default=" + ",".join(common)]
     for v in sweep["values"]:
         label = f"{knob}-{format_size(v)}"
         libs[label] = lib
-        settings = ",".join(f"{t.key}={format_size(v)}" for t in THRESHOLDS if t.knob == knob)
+        settings = ",".join([f"{t.key}={format_size(v)}" for t in THRESHOLDS if t.knob == knob] + common)
         bench_args += ["--tune", f"{label}={settings}"]
     rows, meta = [], {}
     for launch in range(args.launches):
